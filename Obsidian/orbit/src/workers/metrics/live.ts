@@ -100,12 +100,16 @@ export class Live {
         arrived.cut += change.minus;
         continue;
       }
-      tally.changes = (tally.changes ?? 0) + 1;
-      tally.hours[hour] = tally.hours[hour]! + 1;
       const key = "detail/" + bucket(day, apart) + "/" + note;
       const prior = batch.get(key) as Detail | undefined ?? await this.#store.get<Detail>(key);
+      const hours = prior?.hours ?? 0, bit = 1 << hour;
+      if (!(hours & bit)) {
+        tally.changes = (tally.changes ?? 0) + 1;
+        tally.hours[hour] = tally.hours[hour]! + 1;
+      }
       const kind = writer(by, agent, change, this.#limits.bulk);
-      batch.set(key, edited(prior, note, item.title, change, kind, !old ? "new" : text === null ? "deleted" : undefined));
+      const detail = edited(prior, note, item.title, change, kind, !old ? "new" : text === null ? "deleted" : undefined);
+      batch.set(key, { ...detail, hours: hours | bit });
     }
     await this.#store.write(batch);
     return vault.mark !== mark;

@@ -7,7 +7,7 @@ import { addDays, localDay, weekday } from "../../shared/day.ts";
 import { keywords } from "../../shared/writing/terms.ts";
 import { activity, onDay, Related, total, type Activity } from "./activity.ts";
 import type { Here, HereDays } from "./here.ts";
-import { byMemberAllowed, population, scored, teamFigures } from "./population.ts";
+import { byMemberAllowed, population, scored, teamFigures, writingConsent } from "./population.ts";
 import type { Sources, Told } from "./sources.ts";
 import { writingOf } from "./writing.ts";
 
@@ -102,8 +102,9 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const [told, local] = await Promise.all([sources.read(eye), here?.read(shift(span[0]!, -7), to, look.signal)]);
   const personal = own ? local : undefined;
   const onDevice = who === "everyone" && wantKeywords(input) && look.readPrivate() ? local : personal;
-  const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, ...local && { here: local } });
-  const roster = team ? population(context, eye, writing, told.counted) : null;
+  const consent = writingConsent(eye);
+  const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, consent, ...local && { here: local } });
+  const roster = team ? population(context, eye, writing, told.counted, consent) : null;
   const members = roster?.members ?? new Set([me]);
   if (who !== "everyone" && (!members.has(who) || who !== me && roster?.withheld.has(who))) refuse("no-person");
   const want = input.also ?? [], daily = want.includes("days");

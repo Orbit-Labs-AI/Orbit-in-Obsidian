@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { excludedFolders } from "../../../src/contracts/document.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
 import { transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { days, listMetrics, metricsModule, noteKey, runCount, shareWriting, type MetricsCommand } from "../../../src/contracts/metrics.ts";
+import { days, listMetrics, metricsModule, noteKey, runCount, shareWriting, updateDays, type MetricsCommand } from "../../../src/contracts/metrics.ts";
 import { vaultHistory, workers, type VaultHistory } from "../../../src/contracts/services.ts";
-import { contract, files, filesChanged, give, implement, offer, updateSettings, type Context, type Files, type Setup } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, files, filesChanged, give, implement, offer, updateSettings, type Context, type Day, type Files, type Setup } from "../../../src/kernel/index.ts";
+import { localDay } from "../../../src/shared/day.ts";
+import { documentEntry } from "../document/harness.ts";
 import { program } from "../../../src/workers/metrics/protocol.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -12,9 +15,9 @@ import { World } from "../../kit/world/world.ts";
 import { Device } from "../task/fixture.ts";
 
 const module = { of: metricsModule, load: () => import("../../../src/modules/metrics/index.ts") };
-const bridge = contract({ id: "bridge", gives: [give(transferGuard, { id: "bridge.guard", data: null, feature: "guard.private-folder" })] });
+const bridge = contract({ id: "agent", uses: [agentEntry], gives: [give(transferGuard, { id: "bridge.guard", data: null, feature: "guard.private-folder" })] });
 
-async function desk(history?: VaultHistory) {
+async function desk(history?: VaultHistory, excluded = false) {
   const world = new World(4), stop = new AbortController(), jobs = createFakeWorkers({ signal: stop.signal });
   const paths = new Map<string, string>([["Already.md", "already here"]]), reads: string[] = [];
   const info = (path: string) => ({ path, bytes: paths.get(path)!.length, changed: world.now, folder: false });
@@ -22,9 +25,13 @@ async function desk(history?: VaultHistory) {
     all: () => [...paths.keys()].map(info), get: (path: string) => paths.has(path) ? info(path) : undefined,
     read: async (path: string) => { reads.push(path); return paths.get(path)!; },
   } as unknown as Files;
+  const memory = new Map<string, unknown>();
   jobs.register("metrics", ({ post, onMessage }) => {
     const receive = program(post);
-    onMessage(message => void receive(message as MetricsCommand));
+    onMessage(message => {
+      const command = message as MetricsCommand;
+      void receive(command.do === "open" ? { ...command, memory } : command);
+    });
   });
   let events!: Context;
   const guard = { privacy: (path: string) => path.startsWith("Unknown/") ? "unknown" : path.startsWith("Personal/") ? "private" : "shared" } as Guard;
@@ -40,8 +47,12 @@ async function desk(history?: VaultHistory) {
       ] };
     }
   }
-  const device = new Desk(world, [host, module], "ann", { privacy: { tell() {} } }), orbit = await device.open();
+  const device = new Desk(world, [host, module, ...excluded ? [documentEntry] : []], "ann", { privacy: { tell() {} } }), orbit = await device.open();
   await world.finish(orbit.part(bridge.id).start());
+  if (excluded) {
+    paths.set("Excluded/Secret.md", "never read this");
+    await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [excludedFolders.id]: ["Excluded"] } }, { press: orbit.press() }));
+  }
   const unwatch = orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.part(metricsModule.id).start());
   await world.run(world.now + 100);
@@ -49,12 +60,12 @@ async function desk(history?: VaultHistory) {
     events.emit(filesChanged, { moved: [], files: Object.entries(entries).map(([path, text]) => {
       const exists = paths.has(path);
       paths.set(path, text);
-      return { path, is: exists ? "changed" : "created", origin: { is: "typed" } };
+      return { path, is: exists ? "changed" : "created", origin: { is: "typed" } } as const;
     }) });
     await world.run(world.now + 100);
   };
   const close = async () => { unwatch(); await device.close(); stop.abort(); };
-  return { write, close, world, jobs, device, orbit, reads };
+  return { write, close, world, jobs, device, orbit, reads, paths, entry: events.use(agentEntry) };
 }
 
 test("private and unknown notes, and all writing after opting out, leave no bytes in the shared log", { tags: ["metrics.attachments", "metrics.incremental"] }, async () => {
@@ -140,6 +151,125 @@ test("later Git backfill cannot publish a day of opted-out writing even after sh
   assert.equal(shared.includes(noteKey(path)), false);
   const { out } = await world.finish(orbit.me.call(listMetrics, { who: "me", days: 1, metrics: ["metrics.words"] }));
   assert.equal(out.figures[0]?.value, 2);
+  await close();
+});
+
+const ann = { name: "Ann", email: "ann@example.org", local: true };
+const bob = { name: "Bob", email: "bob@example.org", local: false };
+function historyFor(author: typeof ann & { person?: string }, files: Record<string, string>, at: () => number): VaultHistory {
+  return {
+    head: async () => "head",
+    async *commits() {
+      yield { id: "head", author, at: at(), message: "edit", changes: Object.keys(files).map(path => ({ path, before: null, after: path, was: null })) };
+    },
+    async *contents(ids) { for (const id of ids) yield new TextEncoder().encode(files[id]); },
+  };
+}
+
+test("later consent does not publish a delayed commit or an offline edit without a live row", async () => {
+  const files = { "Memo.md": "late", "Offline.md": "never observed" };
+  let at = 0;
+  const { world, orbit, device, write, close } = await desk(historyFor(ann, files, () => at));
+  const share = (value: boolean) => world.finish(orbit.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: value } }, { press: orbit.press() }));
+  await share(false);
+  await write({ "Memo.md": "late" });
+  await world.run(world.now + 86_400_000);
+  at = world.now;
+  await world.run(world.now + 2_000);
+  await share(true);
+  await world.finish(orbit.me.call(runCount, {}));
+  await world.finish(orbit.leaving());
+  const shared = device.disk.names("log").map(name => device.disk.peek(name)).join("");
+  assert.deepEqual(Object.keys(files).filter(path => shared.includes(noteKey(path))), []);
+  assert.ok([...orbit.me.all(days)].some(row => row.$.private && row.notes[noteKey("Offline.md")]?.own === 2));
+  await close();
+});
+
+test("resuming sharing before a delayed commit protects the private draft but allows new writing", async () => {
+  const { world, device, orbit, write, close } = await desk(historyFor(ann, { "Draft.md": "private", "Public.md": "public" }, () => world.now));
+  const share = (value: boolean) => world.finish(orbit.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: value } }, { press: orbit.press() }));
+  await share(false);
+  await write({ "Draft.md": "private" });
+  await share(true);
+  await world.run(world.now + 86_400_000);
+  await world.finish(orbit.me.call(runCount, {}));
+  const shared = device.disk.names("log").map(name => device.disk.peek(name)).join("");
+  assert.deepEqual(["Draft.md", "Public.md"].map(path => shared.includes(noteKey(path))), [false, true]);
+  await close();
+});
+
+for (const person of [undefined, "bob"]) test(`team history respects Bob's opt-out and synced totals (${person ?? "Git name only"})`, async () => {
+  const files = { "Paper.md": "word ".repeat(150), "Art.png": "binary" };
+  const { world, orbit, device, close } = await desk(historyFor({ ...bob, ...person && { person } }, files, () => world.now));
+  const peer = new Device(world, [module], "bob", { privacy: { tell() {} } }), other = await peer.open(), hub = new Hub(world);
+  const sync = async () => { for (const side of [peer, device]) await world.finish(hub.meet(side, "git")); };
+  const totals = async () => (await world.finish(orbit.me.call(listMetrics, { who: "everyone", days: 1, metrics: ["metrics.words", "metrics.attachments"] }))).out.figures.map(item => item.value);
+  await world.finish(other.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: other.press() }));
+  await sync();
+  await world.finish(orbit.me.call(runCount, {}));
+  const hidden = await totals();
+  await world.finish(other.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: true } }, { press: other.press() }));
+  await sync();
+  const resumed = await totals();
+  await world.run(world.now + 86_400_000);
+  await world.finish(other.me.call(updateDays, { days: [{ day: localDay(world.now) as Day, from: "counted", notes: { [noteKey("Paper.md")]: { own: 150 } }, attachments: 1 }] }));
+  await sync();
+  await world.finish(orbit.me.call(runCount, { again: true }));
+  assert.deepEqual([hidden, resumed, await totals()], [[0, 0], [0, 0], [150, 1]]);
+  await peer.close();
+  await close();
+});
+
+test("a cold scan after sync does not reclassify typed edits as bulk or agent writing", async () => {
+  const { world, device, paths, close } = await desk(), hub = new Hub(world);
+  const peer = new Device(world, [module], "ann", { privacy: { tell() {} } }), other = await peer.open();
+  await device.close();
+  const paper = "Paper.md", agent = "AgentNote.md";
+  paths.set(paper, "word ".repeat(300));
+  paths.set(agent, "---\nauthor: agent\n---\n" + "word ".repeat(50));
+  await world.finish(other.me.call(updateDays, { days: [{ day: localDay(world.now) as Day, from: "counted", notes: { [noteKey(paper)]: { own: 300 }, [noteKey(agent)]: { own: 50 } } }] }));
+  for (const side of [peer, device]) await world.finish(hub.meet(side, "git"));
+  const again = await device.open();
+  await world.finish(again.part(metricsModule.id).start());
+  await world.run(world.now + 100);
+  const { out } = await world.finish(again.me.call(listMetrics, { who: "me", days: 1, metrics: ["metrics.words", "metrics.bulk-words", "metrics.agent-words"] }));
+  assert.deepEqual(out.figures.map(item => item.value), [350, 0, 0]);
+  await peer.close();
+  await close();
+});
+
+test("startup loads the document exclusions before reading the first note", async () => {
+  const { world, orbit, close } = await desk(undefined, true);
+  const { out } = await world.finish(orbit.me.call(listMetrics, { who: "me", also: ["now"], metrics: ["metrics.vault-notes", "metrics.vault-words"] }));
+  assert.deepEqual(out.now?.map(item => item.n), [1, 2]);
+  await close();
+});
+
+test("an own-chat agent counts shared history without drawing private content", async () => {
+  const { world, orbit, entry, close, write } = await desk(historyFor(ann, { "Shared.md": "shared words", "Personal/Note.md": "only here" }, () => world.now));
+  await write({ "Personal/Note.md": "only here" });
+  await world.finish(orbit.leaving());
+  const run = entry.open({ answer: { at: "own-chat" }, from: orbit.me, agent: { id: "alphaino" }, signal: orbit.me.signal, bounds: () => ({ yes: true }) });
+  const { out } = await world.finish(run.call(runCount, {}));
+  assert.deepEqual([entry.drew(run), out.commits], [false, 1]);
+  const row = [...orbit.me.all(days, "shared")].find(item => item.from === "git");
+  assert.deepEqual(Object.keys(row!.notes), [noteKey("Shared.md")]);
+  await close();
+});
+
+test("a long Git walk reports progress even when the first commits are all excluded", async () => {
+  const { world, orbit, close } = await desk({
+    head: async () => "walk",
+    async *commits() {
+      for (let i = 0; i < 260; i++) yield { id: String(i), author: ann, at: world.now, message: "merge", changes: [] };
+    },
+    async *contents() {},
+  });
+  const call = orbit.me.call(runCount, {}), steps = [];
+  const collect = (async () => { for await (const step of call) steps.push(step); })();
+  await world.finish(call);
+  await collect;
+  assert.ok(steps.length >= 3);
   await close();
 });
 

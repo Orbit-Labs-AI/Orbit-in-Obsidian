@@ -7,6 +7,7 @@ export interface Detail {
   title: string;
   terms: Set<string>;
   numbers: NoteDay;
+  hours?: number;
 }
 
 export function agentNote(text: string): boolean {

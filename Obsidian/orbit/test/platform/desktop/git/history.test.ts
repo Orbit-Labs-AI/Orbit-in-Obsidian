@@ -31,6 +31,16 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   await assert.rejects(history.head(t.signal), { name: "AbortError" });
 });
 
+test("vault history skips over-limit blobs without truncating them or shifting their neighbours", async t => {
+  const { root, write, commit, git } = await lab(t);
+  await write("small.md", "one");
+  await write("huge.md", "x".repeat(1_048_577));
+  const tip = await commit();
+  const small = await git("rev-parse", tip + ":small.md"), huge = await git("rev-parse", tip + ":huge.md");
+  const rows = await all(createVaultHistory(root, t.signal).contents([small, huge, small], t.signal));
+  assert.deepEqual(rows.map(bytes => bytes?.length), [3, undefined, 3]);
+});
+
 test("one walk gives whole history, exact paths, blobs, authors and an incremental boundary", async t => {
   const { root, write, commit, git } = await lab(t);
   const from = "第[12]章.md", to = "commit 000\nmoved\t*.md";

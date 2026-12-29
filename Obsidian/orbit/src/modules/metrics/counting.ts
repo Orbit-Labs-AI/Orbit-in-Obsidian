@@ -1,8 +1,9 @@
-import { limits, noteKey, recounted, updateDays, type Daily, type History, type Observation } from "../../contracts/metrics.ts";
+import { countKey, days, limits, noteKey, recounted, updateDays, type Daily, type History, type Observation } from "../../contracts/metrics.ts";
 import { vaultHistory } from "../../contracts/services.ts";
 import { files, filesChanged, leaving, type Context, type Day, type FileChange, type FileInfo, type Files, type Origin, type Speaker } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
+import { addDays, localDay } from "../../shared/day.ts";
 import type { Here, HereDays } from "./here.ts";
+import { writingConsent } from "./population.ts";
 import { Scope, titleOf } from "./scope.ts";
 import { keepLargest } from "./update.ts";
 import { Counter } from "./worker.ts";
@@ -104,7 +105,27 @@ export class Counting implements Here {
       by, apart: apart || this.scope.apart(path), ...stamp(at) };
   }
 
+  async #synced(wants: string[], all: Map<string, FileInfo>, now: number) {
+    const context = this.#context, matched = new Set<string>();
+    const dates = new Map(wants.map(key => {
+      const day = localDay(all.get(key)!.changed || now);
+      return [key, { day, since: addDays(day, -7) }];
+    }));
+    let scanned = 0;
+    for (const row of context.all(days)) {
+      if (++scanned % 128 === 0) await context.work.breathe();
+      if (!row.day || row.from === "old" || row.count === countKey(row.day, "counted", context.me, context.device, row.$.private)) continue;
+      for (const [key, note] of Object.entries(row.notes)) {
+        const date = dates.get(key);
+        if (!date || date.day < row.day || date.since > row.day) continue;
+        if (note.own !== undefined || note.ownCut !== undefined || note.agent !== undefined || note.agentCut !== undefined) matched.add(key);
+      }
+    }
+    return matched;
+  }
+
   async #scan() {
+    await this.scope.ready;
     const context = this.#context, all = new Map<string, FileInfo>();
     this.#incomplete = false;
     let i = 0;
@@ -116,7 +137,10 @@ export class Counting implements Here {
     for (const [id, file] of all) notes.push([id, file.bytes, file.changed]);
     const { wants, gone } = await this.counter.ask("compare", { notes });
     const first = this.counter.fresh, now = context.now(), day = localDay(now) as Day;
-    if (!this.#started && !first) await this.#flush(context.own);
+    const restarting = !this.#started && !first;
+    if (restarting) await this.#flush(context.own);
+    const synced = restarting && wants.length ? await this.#synced(wants, all, now) : new Set<string>();
+    const cutoff = restarting && context.workspace.kind === "team" ? writingConsent(context).after(context.me) : -Infinity;
     let dirty = false;
     for (let offset = 0; offset < wants.length; offset += 16) {
       const batch = await Promise.all(wants.slice(offset, offset + 16).map(id => {
@@ -124,7 +148,12 @@ export class Counting implements Here {
         return this.#read(info.path, info, "other", info.changed || now);
       }));
       const seen = batch.filter((one): one is Observation => !!one);
-      dirty = await this.counter.ask("observe", { seen, baseline: first || this.#started }) || dirty;
+      const baseline = seen.filter(item => !restarting || synced.has(item.note));
+      if (baseline.length) await this.counter.ask("observe", { seen: baseline, baseline: true });
+      if (baseline.length !== seen.length) {
+        const changes = seen.filter(item => !synced.has(item.note)).map(item => item.changed <= cutoff ? { ...item, apart: true } : item);
+        dirty = await this.counter.ask("observe", { seen: changes }) || dirty;
+      }
       await context.work.breathe();
     }
     if (gone.length) {
@@ -141,6 +170,7 @@ export class Counting implements Here {
   }
 
   async #changed({ moved, files: changes }: FileChange) {
+    await this.scope.ready;
     const context = this.#context, now = context.now(), day = localDay(now) as Day, movedTo = new Set<string>();
     let dirty = false;
     for (const { from, to, folder } of moved) {

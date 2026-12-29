@@ -13,7 +13,24 @@ type Member = NonNullable<Answer["people"]>[number];
 
 export const byMemberAllowed = (look: Look) => look.get(settings, "metrics")?.values[byMember.id] === true;
 
-export function population(context: Context, look: Eye, writing: Writing, facts: readonly Counted[]) {
+export function writingConsent(look: Look) {
+  const since = new Map<string, number>();
+  let latest = -Infinity;
+  for (const row of look.all(settings, "shared")) {
+    if (!row.id.startsWith("metrics@")) continue;
+    const person = authorOf(row.$.made)?.person;
+    if (!person || personSettings("metrics", false, person) !== row.id) continue;
+    const stamp = look.wrote(settings, row.id, "values", shareWriting.id);
+    const blocked = row.values[shareWriting.id] === false || row.$.open.some(issue => "field" in issue && issue.field === "values/" + shareWriting.id);
+    const time = Date.parse((stamp ?? row.$.last).at ?? "");
+    const at = blocked || !Number.isFinite(time) ? Infinity : time;
+    since.set(person, at);
+    latest = Math.max(latest, at);
+  }
+  return { since, after: (person: string | null) => person ? since.get(person) ?? -Infinity : latest };
+}
+
+export function population(context: Context, look: Eye, writing: Writing, facts: readonly Counted[], consent: ReturnType<typeof writingConsent>) {
   const members = new Set([look.by.person]), since = new Map<string, Day>(), shared = new Set<string>(), withheld = new Set<string>();
   const seen = (person: string, day: Day) => {
     if (!person || person === "everyone") return;
@@ -35,10 +52,8 @@ export function population(context: Context, look: Eye, writing: Writing, facts:
     if (!prior || at < prior) first.set(by.person, at);
   }
   for (const [person, at] of first) seen(person, localDay(at) as Day);
-  for (const row of look.all(settings, "shared")) {
-    if (!row.id.startsWith("metrics@") || row.values[shareWriting.id] !== false) continue;
-    const person = authorOf(row.$.made)?.person;
-    if (!person || personSettings("metrics", false, person) !== row.id) continue;
+  for (const [person, at] of consent.since) {
+    if (at !== Infinity) continue;
     members.add(person);
     withheld.add(person);
     shared.delete(person);

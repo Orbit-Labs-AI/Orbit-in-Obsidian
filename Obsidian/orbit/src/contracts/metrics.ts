@@ -184,6 +184,7 @@ export interface GitCommit {
 }
 export interface PastDay {
   readonly day: Day;
+  readonly first?: number;
   readonly person: string | null;
   readonly notes: Readonly<Record<string, NoteDay>>;
   readonly commits: number;

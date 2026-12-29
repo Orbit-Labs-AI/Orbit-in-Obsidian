@@ -20,7 +20,7 @@ function rowsOf({ period, day }: Seen, shown: readonly Column[]): readonly Row[]
   const each = shown.map(one => ({ id: one.id, of: one.of.map(metric => eachDay(period, metric)) })), estimated = new Set(period.coverage.estimated);
   return period.days!.map((date, at) => ({ day: date, chosen: date === day, estimated: estimated.has(date), numbers: Object.fromEntries(each.map(({ id, of }) => [id, together(of.map(values => values[at] ?? null))])) })).reverse();
 }
-const facts = new Map<Column, Fact<Row>>(columns.map(one => [one, { id: one.id, name: one.name, width: 92, end: true, named: true, draw: ({ numbers }) => { const value = numbers[one.id] ?? null; return value === null ? null : numberOf(value); } }]));
+const facts = new Map<Column, Fact<Row>>(columns.map(one => [one, { id: one.id, name: one.name, width: 92, end: true, beside: one.id !== "words", named: true, draw: ({ numbers }) => { const value = numbers[one.id] ?? null; return value === null ? null : numberOf(value); } }]));
 const marks = ({ chosen, estimated }: Row) => [chosen && h(Chip, { key: "chosen", label: ["所选", "Chosen"] }), estimated && h(Chip, { key: "estimated", label: ["估算", "Estimated"] })];
 
 const Daily = component({

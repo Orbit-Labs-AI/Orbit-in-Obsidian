@@ -3,6 +3,7 @@ import type { Day } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { addDays } from "../../shared/day.ts";
 import type { HereDays } from "./here.ts";
+import type { writingConsent } from "./population.ts";
 import type { Amounts } from "./score.ts";
 import { addWords, sizeOf } from "./update.ts";
 
@@ -12,6 +13,7 @@ export interface Scope {
   device: string;
   here?: HereDays;
   private?: boolean;
+  consent?: ReturnType<typeof writingConsent>;
 }
 
 type Entry = Partial<DayCount> & { day: Day; person: string; notes: DayCount["notes"] };
@@ -48,7 +50,7 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
   if (note.is === "deleted") add(values, "metrics.deleted-notes", n);
 }
 
-function entries(records: Iterable<DayCount>, { me, device, who, here, private: allow = true }: Scope): Entry[] {
+function entries(records: Iterable<DayCount>, { me, device, who, here, consent, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
   for (const row of here?.pending ?? []) {
     if (row.apart && (!allow || who !== me)) continue;
@@ -70,7 +72,11 @@ function entries(records: Iterable<DayCount>, { me, device, who, here, private: 
     if (!person || row.$.private && (!allow || person !== me || who !== me)) continue;
     out.push({ ...row, person, day: row.day });
   }
+  const reported = new Set(out.filter(row => row.from === "git").map(row => row.day + "/" + row.person));
   for (const past of here?.past ?? []) {
+    if (past.person && reported.has(past.day + "/" + past.person)) continue;
+    const cutoff = consent?.after(past.person) ?? -Infinity;
+    if (cutoff !== -Infinity && !(past.first !== undefined && past.first > cutoff)) continue;
     if (past.person || who === "everyone") out.push({ ...past, person: past.person ?? "", from: "git" });
   }
   return out.sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0);
@@ -140,6 +146,14 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
   }
   for (const [{ values }, files] of gitFiles) values["metrics.attachments"] = Math.max(values["metrics.attachments"] ?? 0, files);
   for (const [owner, notes] of git) for (const [key, note] of notes) owner.notes.set(key, larger(owner.notes.get(key), note));
+  const anonymous = authors.get("");
+  if (anonymous) for (const [person, attributed] of authors) {
+    if (!person) continue;
+    for (const key of attributed.notes.keys()) anonymous.notes.delete(key);
+    for (const id of ["metrics.attachments", "metrics.commits"] as const) {
+      anonymous.values[id] = Math.max(0, (anonymous.values[id] ?? 0) - (attributed.values[id] ?? 0));
+    }
+  }
   for (const { notes } of authors.values()) {
     for (const [key, note] of notes) {
       if (note.own !== undefined || note.ownCut !== undefined || note.agent !== undefined || note.agentCut !== undefined) last.set(key, day);

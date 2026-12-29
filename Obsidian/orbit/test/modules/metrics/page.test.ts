@@ -249,6 +249,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     });
     assert.deepEqual([wide, low], [[], []]);
     const day = await page.day(1), at = await page.screen.at(`[data-tile="daily"] [data-id="${day}"]`);
+    assert.match(await page.screen.run((id: string) => document.querySelector<HTMLElement>(`[data-tile="daily"] [data-id="${id}"]`)!.innerText, day), /Written/);
     await page.screen.rest(80);
     await page.screen.touch("touchStart", at);
     await page.screen.touch("touchEnd");

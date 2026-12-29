@@ -7,7 +7,8 @@ import { Store, type Batch } from "./store.ts";
 import { agentNote, writer } from "./words.ts";
 
 interface Parsed { lines: readonly string[]; agent: boolean }
-interface Cursor { head: string; rules: string; days: { day: Day; apart: boolean }[] }
+interface Cursor { head: string; rules: string; size: number; days: { day: Day; apart: boolean }[] }
+const archiveIndex = (n: number) => String(n).padStart(12, "0");
 const idsOf = (file: GitChange) => file.attachment ? [] : [file.before, file.after].filter((id): id is string => !!id);
 
 export class Past {
@@ -48,7 +49,13 @@ export class Past {
     this.#me = me;
     this.#parsed.clear();
     this.#needed.clear();
-    this.#archive = reset ? [] : await this.#store.get<Recorded[]>("archive") ?? [];
+    this.#archive = [];
+    const size = reset ? 0 : this.#before?.size ?? 0;
+    for (let start = 0; start < size; start += 128) {
+      const page = await this.#store.range<Recorded>("archive/", archiveIndex(start), archiveIndex(start + 127));
+      this.#archive.push(...page.values());
+    }
+    this.#archive.reverse();
     const ids = new Set(this.#archive.map(commit => commit.id));
     const draft = await this.#store.get<{ head: string; rules: string }>("progress");
     if (draft?.head === head && draft.rules === this.#rules) {
@@ -131,8 +138,11 @@ export class Past {
     }
     for (const [day, clock] of rhythm) batch.set("rhythm/" + day, clock);
     for (const [i, other] of others.entries()) batch.set("past/" + other.day + "/" + i, other);
-    batch.set("archive", [...this.#done, ...this.#archive]);
-    batch.set("cursor", { head: this.#head, rules: this.#rules, days });
+    let size = this.#archive.length;
+    for (let i = this.#done.length - 1; i >= 0; i--) batch.set("archive/" + archiveIndex(size++), this.#done[i]);
+    for (let i = size; i < (this.#before?.size ?? 0); i++) batch.set("archive/" + archiveIndex(i), undefined);
+    if (this.#before && this.#before.size === undefined) batch.set("archive", undefined);
+    batch.set("cursor", { head: this.#head, rules: this.#rules, days, size });
     batch.set("progress", undefined);
     this.#staged = batch;
     const output: Daily[] = rows.slice();

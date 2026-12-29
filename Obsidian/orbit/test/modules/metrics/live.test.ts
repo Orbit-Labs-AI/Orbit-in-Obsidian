@@ -25,7 +25,7 @@ test("the first scan writes no words, cached edits use the diff and a cold save 
   await cold.observe([seen("One.md", "other four five")]);
   const { rows } = await cold.pending();
   assert.deepEqual(rows[0]?.notes[one.note], { own: 2, ownCut: 1 });
-  assert.equal(rows[0]?.changes, 2);
+  assert.equal(rows[0]?.changes, 1);
   assert.deepEqual((await cold.read(day, day)).vault, { notes: 1, words: 3 });
 });
 
@@ -52,13 +52,43 @@ test("renaming a draft carries its day and cached lines; a late log acknowledgem
   const restarted = new Live(store, options), pending = await restarted.pending(), row = pending.rows[0]!;
   assert.equal(row.notes[draft.note], undefined);
   assert.deepEqual(row.notes[noteKey("Plan")], { own: 1, outside: 1, is: "new" });
-  assert.equal(row.changes, 2);
+  assert.equal(row.changes, 1);
   await restarted.kept(pending.mark);
   assert.equal((await restarted.pending()).rows.length, 0);
   await restarted.observe([{ ...seen("Plan", "a b c", "other"), day: next }]);
   const { days } = await restarted.read(day, next);
-  assert.equal(days.get(day)?.hours[15], 2);
+  assert.equal(days.get(day)?.hours[15], 1);
   assert.equal(days.get(next)?.hours[15], 1);
+});
+
+test("changes count a note once per hour, even across a restart, but keep every word", async () => {
+  const store = new Store(), live = new Live(store, options);
+  await live.observe([seen("A", "one"), seen("A", "one two"), seen("B", "first")]);
+  const next = new Live(store, options);
+  await next.observe([seen("A", "one two three"), { ...seen("A", "one two three four"), hour: 16 }]);
+  const { rows: [row] } = await next.pending();
+  assert.deepEqual([row?.changes, row?.notes[noteKey("A")]?.own], [3, 4]);
+  assert.deepEqual((await next.read(day, day)).days.get(day)?.hours.slice(15, 17), [2, 1]);
+});
+
+test("incremental history persists separate records and keeps prior days without rewriting them", async () => {
+  const store = new Store(), past = new Past(store, 200);
+  const commit = (id: string, date: typeof day | typeof next) => ({
+    id, day: date, hour: 12, at: Date.parse(date), person: "me", author: "me", assisted: false,
+    changes: [{ note: id, title: id, before: null, after: id, was: null, apart: false, typed: false, attachment: true }],
+  });
+  await past.cursor("rule", false);
+  await past.plan([commit("b", day), commit("a", day)], true, "b", "me");
+  await past.finish();
+  await past.publish("b");
+  const previous = [...store.memory!.values()];
+  await past.cursor("rule", false);
+  await past.plan([commit("c", next)], false, "c", "me");
+  const result = await past.finish();
+  await past.publish("c");
+  assert.deepEqual(result.rows.map(row => row.attachments), [2, 1]);
+  assert.equal(store.memory!.has("archive"), false);
+  assert.equal([...store.memory!.values()].filter(item => previous.includes(item)).length, 2);
 });
 
 test("a stopped history import reuses complete diffs, ignores moves, copies and passing notes, and keeps other authors local", async () => {
@@ -66,7 +96,7 @@ test("a stopped history import reuses complete diffs, ignores moves, copies and 
   const file = (note: string, before: string | null, after: string | null) => ({ note, before, after, apart: false, was: null, title: note, typed: false });
   const git = (id: string, changes: ReturnType<typeof file>[], person = "me") => ({
     id, day, hour: 12, at, person, author: person, assisted: false, changes,
-  });
+  } as const);
   const commits = [
     git("third", [file("other", null, "b")], "friend"),
     git("second", [file("temporary", "a", null), file("clone", null, "c")]),

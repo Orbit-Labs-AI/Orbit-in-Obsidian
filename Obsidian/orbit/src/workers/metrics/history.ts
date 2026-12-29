@@ -62,6 +62,7 @@ function copies(commits: readonly Recorded[]) {
 
 interface Group {
   day: Day;
+  first: number;
   person: string | null;
   apart: boolean;
   commits: number;
@@ -85,9 +86,10 @@ export function summarize(newest: readonly Recorded[], me: string): Totals {
       const id = JSON.stringify([day, person, apart]);
       let value = groups.get(id);
       if (!value) {
-        value = { day, person, apart, commits: 0, attachments: 0, details: new Map() };
+        value = { day, first: commit.at, person, apart, commits: 0, attachments: 0, details: new Map() };
         groups.set(id, value);
       }
+      value.first = Math.min(value.first, commit.at);
       return value;
     };
     let shared = false, personal = false;
@@ -127,13 +129,13 @@ export function summarize(newest: readonly Recorded[], me: string): Totals {
     }
   }
   const rows: Daily[] = [], others: PastDay[] = [];
-  for (const { day, person, apart, commits, attachments, details } of groups.values()) {
+  for (const { day, first, person, apart, commits, attachments, details } of groups.values()) {
     if (!details.size && !commits && !attachments) continue;
     const notes = Object.fromEntries([...details].map(([key, detail]) => [key, detail.numbers]));
     if (person === me) {
       rows.push({ day, notes, commits, from: "git", apart, ...attachments && { attachments } });
       for (const detail of details.values()) rhythm.get(day)?.details.push(detail);
-    } else others.push({ day, person, commits, notes, attachments });
+    } else others.push({ day, first, person, commits, notes, attachments });
   }
   return { rows, others, rhythm };
 }
