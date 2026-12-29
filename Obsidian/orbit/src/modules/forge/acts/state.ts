@@ -1,9 +1,9 @@
 import { mergePull, react, resolveThread, updateItem, type Account } from "../../../contracts/forge-act.ts";
 import { repository } from "../../../contracts/project.ts";
-import { Refusal, type Json, type Of, type Reach } from "../../../kernel/index.ts";
+import { Refusal, type Of } from "../../../kernel/index.ts";
 import { object } from "../facts.ts";
-import { answered, once, refuse, type Act, type Line } from "../once.ts";
-import { positiveInt, sameLogin, scanPages, type AfterAct, type LineOf } from "./words.ts";
+import { answered, refuse, type Act, type Line } from "../once.ts";
+import { positiveInt, sameLogin, scanPages, withRefresh, type AfterAct, type LineOf } from "./words.ts";
 
 type RecordOf = Record<string, unknown>;
 
@@ -242,19 +242,6 @@ export const resolveThreadAct: Act<Of<typeof resolveThread.input>, void, { reado
     return { is: "done", data: undefined };
   },
 };
-
-function withRefresh<I extends { readonly account: Account; readonly repository: string; readonly number: number }, O, M extends Json>(
-  lineOf: LineOf, act: Act<I, O, M>, afterAct?: AfterAct,
-): Reach<I, O, never> {
-  const runner = once(lineOf, act);
-  return {
-    async run(input, turn) {
-      const out = await (runner.run(input, turn) as Promise<O>);
-      if (afterAct) await afterAct(input.repository, input.number).catch(() => {});
-      return out;
-    },
-  };
-}
 
 export function stateActs(lineOf: LineOf, afterAct?: AfterAct) {
   return {

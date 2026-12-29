@@ -1,6 +1,6 @@
 import { attempts, createComment, createIssue, refusals, reviewPull, settleAttempt, type Account, type AttemptKey } from "../../../contracts/forge-act.ts";
 import { repository } from "../../../contracts/project.ts";
-import { Refusal, type Gesture, type Name, type Of, type Reach, type Speaker } from "../../../kernel/index.ts";
+import { Refusal, type Gesture, type Json, type Name, type Of, type Reach, type Speaker } from "../../../kernel/index.ts";
 import { object } from "../facts.ts";
 import { Failure, nextPath } from "../line.ts";
 import { answered, keyOf, once, refuse, type Act, type Line } from "../once.ts";
@@ -170,7 +170,7 @@ export const issueAct: Act<Of<typeof createIssue.input>, Of<typeof createIssue.o
   },
 };
 
-function withRefresh<I extends { readonly account: Account; readonly repository: string; readonly number?: number }, O, M extends Mark>(
+export function withRefresh<I extends { readonly account: Account; readonly repository: string; readonly number?: number }, O, M extends Json>(
   lineOf: LineOf, act: Act<I, O, M>, afterAct?: AfterAct,
 ): Reach<I, O, never> {
   const runner = once(lineOf, act);

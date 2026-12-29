@@ -85,7 +85,7 @@ export const openGitHub = operation({
   id: "forge.open", feature: "forge.view", does: "read", agent: "may",
   name: { zh: "打开 GitHub", en: "Open GitHub" },
   what: { zh: "查看项目的拉取请求和议题。", en: "Show a project's pull requests and issues." },
-  input: shape({ project: maybe(key("project")), id: maybe(key("project")) }),
+  input: shape({ project: maybe(key("project")), id: maybe(key("project")), path: maybe(text(1_000)) }),
   output: shape({ shown: one(["here", "offered"]) }),
 });
 export const copyLink = operation({
@@ -105,7 +105,8 @@ const details = on.item({
   sentences: [{ words: { zh: "{state}", en: "{state}" } }],
   parts: {
     conversation: on.part({ name: { zh: "正文与讨论", en: "Description and thread" }, place: "centre", order: 1, as: "own" }),
-    tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "folded", order: 1, as: "own" }),
+    changes: on.part({ name: { zh: "文件与检查", en: "Files and checks" }, place: "centre", order: 2, as: "own" }),
+    tasks: on.part({ name: { zh: "关联任务与笔记", en: "Related tasks and notes" }, place: "folded", order: 1, as: "own" }),
   },
 });
 /**
@@ -127,6 +128,7 @@ export const forgeModule = contract({
   }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
+    way("menu", openGitHub, { id: "forge.folder", at: "file", only: ["folder"], group: "open", icon: "github" }),
     github,
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
@@ -134,6 +136,7 @@ export const forgeModule = contract({
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
     command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
+    way("ribbon", openGitHub, { id: "forge.ribbon", icon: "github" }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
   ],
 });

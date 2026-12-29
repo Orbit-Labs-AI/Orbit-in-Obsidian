@@ -23,7 +23,7 @@ Orbit 在这台设备上最多保留 16 份列表和 20 份条目详情，合计
 
 ## 加入一项操作
 
-会改变 GitHub 内容的操作在 [forge-act.ts](../../contracts/forge-act.ts) 中声明，发布在 [forge-publish.ts](../../contracts/forge-publish.ts) 中声明。目前都还没有提供：[forge.ts](../../contracts/forge.ts) 里的 `toBuild` 列出尚待实现的部分。每项操作都是 `does: "reach"`，由 [once.ts](once.ts) 中的 `once` 执行。你只需写两个函数：`look` 查明操作是否已经完成，以及一切是否仍与本人确认时一致；`send` 执行修改。`once` 会在这台设备上记下发出之前的情况，在崩溃或没有答复之后重新核对，只要结果还不清楚就绝不再次发出。用法见[测试](../../../test/modules/forge/once.test.ts)。
+会改变 GitHub 内容的操作在 [forge-act.ts](../../contracts/forge-act.ts) 中声明，发布在 [forge-publish.ts](../../contracts/forge-publish.ts) 中声明。条目的评论、审阅、合并、表情回应、状态操作、拉取请求的文件/提交/检查/行内讨论、笔记发布和按需延迟加载均已接入；[forge.ts](../../contracts/forge.ts) 里的 `toBuild` 列出尚待实现的部分。每项操作都是 `does: "reach"`，由 [once.ts](once.ts) 中的 `once` 执行。你只需写两个函数：`look` 查明操作是否已经完成，以及一切是否仍与本人确认时一致；`send` 执行修改。`once` 会在这台设备上记下发出之前的情况，在崩溃或没有答复之后重新核对，只要结果还不清楚就绝不再次发出。用法见[测试](../../../test/modules/forge/once.test.ts)。
 
 将绑定到当前会话的 `session.lineOf` 传给 `once`，用以 `/` 开头的路径，不要用网址。[请求通道](line.ts) 在获得网络请求名额时再次核对主机、登录名和连接。请求被拒绝与结果不确定不同：发出后 20 秒没有答复、答复损坏或服务器出错时，结果未知。读取和操作遵守同一等待时间。后台任务将 `true` 作为 `get` 或 `graph` 的最后一个参数，给本人预留 300 次请求或 5 次搜索。
 

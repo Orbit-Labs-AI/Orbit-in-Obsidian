@@ -250,7 +250,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
     "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
-    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.known",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection", "forge.publications", "identity.devices", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "lifecycle.moves", "lifecycle.outcomes",
     "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",

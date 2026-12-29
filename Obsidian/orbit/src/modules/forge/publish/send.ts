@@ -1,6 +1,6 @@
 import { attempts, keepAttempt, settleAttempt, type AttemptKey } from "../../../contracts/forge-act.ts";
 import { publishNote, publishSteps, recordPublication, stops as stopWords } from "../../../contracts/forge-publish.ts";
-import { digest, Refusal, type Context, type Of, type Reach } from "../../../kernel/index.ts";
+import { digest, Refusal, type Context, type Json, type Of, type Reach } from "../../../kernel/index.ts";
 import { norm, positiveInt, sameLogin, scanPages, userLogin, type AfterAct } from "../acts/words.ts";
 import { object } from "../facts.ts";
 import { answered, refuse } from "../once.ts";
@@ -23,6 +23,38 @@ interface PublishMark {
   readonly branch?: string;
   readonly number?: number;
   readonly after?: number;
+}
+
+function parsePublishMark(raw: unknown): PublishMark | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const m = raw as RecordOf;
+  if (m.kind !== "publish" || typeof m.file !== "string" || typeof m.repository !== "string" || typeof m.contentSum !== "string") return null;
+  if (m.step !== "begun" && m.step !== "commit" && m.step !== "branch" && m.step !== "item") return null;
+  return {
+    kind: "publish",
+    file: m.file,
+    repository: m.repository,
+    contentSum: m.contentSum,
+    step: m.step,
+    ...(typeof m.commit === "string" && { commit: m.commit }),
+    ...(typeof m.branch === "string" && { branch: m.branch }),
+    ...(typeof m.number === "number" && { number: m.number }),
+    ...(typeof m.after === "number" && { after: m.after }),
+  };
+}
+
+function encodePublishMark(mark: PublishMark): Record<string, Json> {
+  return {
+    kind: mark.kind,
+    file: mark.file,
+    repository: mark.repository,
+    contentSum: mark.contentSum,
+    step: mark.step,
+    ...(mark.commit !== undefined && { commit: mark.commit }),
+    ...(mark.branch !== undefined && { branch: mark.branch }),
+    ...(mark.number !== undefined && { number: mark.number }),
+    ...(mark.after !== undefined && { after: mark.after }),
+  };
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -62,13 +94,9 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
       const repo = built.plan.repository!;
       const base = built.plan.base ?? "main";
       const attemptKey: AttemptKey = `attempt:${digest(turn.key)}`;
-      const readMark = (): PublishMark | null => {
-        const row = turn.get(attempts, attemptKey);
-        const m = row?.mark;
-        return m && typeof m === "object" && !Array.isArray(m) && (m as RecordOf).kind === "publish" ? m as unknown as PublishMark : null;
-      };
+      const readMark = (): PublishMark | null => parsePublishMark(turn.get(attempts, attemptKey)?.mark);
       const keep = async (mark: PublishMark) => {
-        await turn.call(keepAttempt, { attempt: attemptKey, mark: mark as unknown as Record<string, string | number> });
+        await turn.call(keepAttempt, { attempt: attemptKey, mark: encodePublishMark(mark) });
       };
       const settle = async () => {
         const row = turn.get(attempts, attemptKey);

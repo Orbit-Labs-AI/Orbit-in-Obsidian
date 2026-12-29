@@ -1,4 +1,4 @@
-import { changed, connection, keepCopies, rotate, type Account, type Entry, type Mode, type Problem } from "../../contracts/forge.ts";
+import { changed, connection, keepCopies, rotate, type Account, type Entry, type Item, type Mode, type Problem } from "../../contracts/forge.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { empty, GitHub } from "./client.ts";
@@ -22,7 +22,6 @@ export class Session implements Entry {
     const saved = context.get(connection, account);
     this.#revision = saved?.revision ?? 0;
     context.live(connection, {}, () => this.#sync());
-    if (saved?.copies?.length && context.has(secrets) && context.has(net)) this.#loading = this.#restore(saved.revision);
   }
   get login() { return this.#login; }
   get problem(): Problem { return this.#problem; }
@@ -134,7 +133,21 @@ export class Session implements Entry {
       }
     }
   }
-  find(repo: string, number: number) { return this.#login ? this.#client?.find(repo, number) : undefined; }
+  find(repo: string, number: number): Item | undefined {
+    if (this.#client) return this.#login ? this.#client.find(repo, number) : undefined;
+    const revision = this.#sync();
+    if (!revision || this.#problem !== "signed-out") return undefined;
+    const copies = this.#ctx.get(connection, account)?.copies;
+    if (!copies?.length) return undefined;
+    const low = repo.toLowerCase();
+    for (const copy of copies) {
+      if (copy.key === low + "#" + number || copy.key === low) {
+        const found = copy.answer.items.find(item => item.number === number);
+        if (found) return found;
+      }
+    }
+    return undefined;
+  }
   async refreshAfterAct(repo: string, number?: number): Promise<void> {
     const point = { repository: repo, ...(number ? { number } : {}), reset: false };
     try {

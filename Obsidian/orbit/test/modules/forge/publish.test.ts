@@ -165,12 +165,13 @@ test("publish as PR creates one commit, resumes cleanly across a dropped PR repl
 
 test("publish as issue creates and updates the same issue, flags changedThere, and keeps both concurrent records", { tags: ["forge.publish-issue", "forge.publish-record"] }, async t => {
   const { fake, world, vault, me, press, account } = await desk(t, "solo");
-  vault.put("bug.md", "# Bug Report\nSteps to reproduce");
+  vault.put("bug.md", "# Bug Report\nSteps to reproduce with [[Internal Note|internal guide]] and [other](other.md).");
   const { out: { file } } = await world.finish(me().call(ensureFile, { path: "bug.md" }));
 
   const p1 = (await world.finish(me().call(checkNote, { path: "bug.md", as: "issue" }))).out;
   assert.equal(p1.title, "Bug Report");
-  assert.equal(p1.text, "Steps to reproduce");
+  assert.equal(p1.text, "Steps to reproduce with internal guide and other.");
+  assert.ok(!p1.text.includes("[[") && !p1.text.includes("other.md"));
 
   const created = await world.finish(me().call(publishNote, {
     account: account(), file, path: "bug.md", as: "issue", repository: repo, title: p1.title, sum: p1.sum,
@@ -185,7 +186,7 @@ test("publish as issue creates and updates the same issue, flags changedThere, a
   await world.finish(me().call(publishNote, {
     account: account(), file, path: "bug.md", as: "issue", repository: repo, into: created.out.number, title: p2.title, sum: p2.sum,
   }, { key: "iss-2", press: press() }));
-  assert.equal(fake.items.find(i => i.number === created.out.number)!.body, "Steps to reproduce");
+  assert.equal(fake.items.find(i => i.number === created.out.number)!.body, "Steps to reproduce with internal guide and other.");
 
   await world.finish(me().call(recordPublication, {
     file, path: "bug.md", host: "github.com", repository: repo, as: "issue", number: 99, login: "bob", sum: "abc".padEnd(64, "0"),

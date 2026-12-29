@@ -110,82 +110,73 @@ async function fetchArrayPages(line: Line, startPath: string, signal: AbortSigna
   return { ok: true as const, rows, partial };
 }
 
+async function collectCheckPages(
+  line: Line,
+  startPath: string,
+  signal: AbortSignal,
+  checks: Check[],
+  readPage: (data: RecordOf) => { readonly list: unknown[]; readonly total?: number; readonly map: (entry: RecordOf) => Check },
+) {
+  let path = startPath, page = 1, count = 0, ok = false, partial = false;
+  let problem: Problem | undefined, until: number | undefined;
+  while (path) {
+    const reply = await line.get(path, signal);
+    if (reply.is !== "done") {
+      const info = toProblem(reply);
+      problem ??= info.problem;
+      until ??= info.until;
+      partial = true;
+      break;
+    }
+    ok = true;
+    const data = reply.data && typeof reply.data === "object" ? reply.data as RecordOf : {};
+    const { list, total, map } = readPage(data);
+    for (const entry of list) {
+      if (checks.length >= MAX_CHECKS) { partial = true; break; }
+      if (typeof entry !== "object" || entry === null) continue;
+      checks.push(map(entry as RecordOf));
+      count++;
+    }
+    let next = "";
+    if (reply.link) {
+      try { next = nextPath(reply.link, path, page); }
+      catch { partial = true; problem ??= "failed"; break; }
+    }
+    if (!next || checks.length >= MAX_CHECKS || page >= 10) {
+      if (next || (total !== undefined && total > count)) partial = true;
+      break;
+    }
+    path = next;
+    page++;
+  }
+  return { ok, partial, problem, until };
+}
+
 export async function loadChecksForCommit(line: Line, repo: string, sha: string, signal: AbortSignal) {
   const checks: Check[] = [];
-  let partial = false, problem: Problem | undefined, until: number | undefined;
-
-  let runPath = `/repos/${repo}/commits/${sha}/check-runs?per_page=100&page=1`, runPage = 1, runCount = 0;
-  let runsOk = false;
-  while (runPath) {
-    const reply = await line.get(runPath, signal);
-    if (reply.is !== "done") {
-      const info = toProblem(reply);
-      problem ??= info.problem;
-      until ??= info.until;
-      partial = true;
-      break;
-    }
-    runsOk = true;
-    const data = reply.data && typeof reply.data === "object" ? reply.data as RecordOf : {};
-    const list = Array.isArray(data.check_runs) ? data.check_runs : [];
-    const total = typeof data.total_count === "number" ? data.total_count : null;
-    for (const entry of list) {
-      if (checks.length >= MAX_CHECKS) { partial = true; break; }
-      if (typeof entry !== "object" || entry === null) continue;
-      const r = entry as RecordOf;
+  const runs = await collectCheckPages(line, `/repos/${repo}/commits/${sha}/check-runs?per_page=100&page=1`, signal, checks, data => ({
+    list: Array.isArray(data.check_runs) ? data.check_runs : [],
+    ...(typeof data.total_count === "number" ? { total: data.total_count } : {}),
+    map: r => {
       const app = r.app && typeof r.app === "object" ? String((r.app as RecordOf).name ?? "") : "";
       const url = typeof r.html_url === "string" && /^https:\/\//.test(r.html_url) ? r.html_url.slice(0, 2_000) : undefined;
-      checks.push({ name: String(r.name ?? "").slice(0, 300), app: app.slice(0, 200), state: checkState(r.status, r.conclusion), ...(url && { url }) });
-      runCount++;
-    }
-    let next = "";
-    if (reply.link) {
-      try { next = nextPath(reply.link, runPath, runPage); }
-      catch { partial = true; problem ??= "failed"; break; }
-    }
-    if (!next || checks.length >= MAX_CHECKS || runPage >= 10) {
-      if (next || (total !== null && total > runCount)) partial = true;
-      break;
-    }
-    runPath = next;
-    runPage++;
-  }
-
-  let statusPath = `/repos/${repo}/commits/${sha}/status?per_page=100&page=1`, statusPage = 1;
-  let statusesOk = false;
-  while (statusPath) {
-    const reply = await line.get(statusPath, signal);
-    if (reply.is !== "done") {
-      const info = toProblem(reply);
-      problem ??= info.problem;
-      until ??= info.until;
-      partial = true;
-      break;
-    }
-    statusesOk = true;
-    const data = reply.data && typeof reply.data === "object" ? reply.data as RecordOf : {};
-    const list = Array.isArray(data.statuses) ? data.statuses : [];
-    for (const entry of list) {
-      if (checks.length >= MAX_CHECKS) { partial = true; break; }
-      if (typeof entry !== "object" || entry === null) continue;
-      const s = entry as RecordOf;
+      return { name: String(r.name ?? "").slice(0, 300), app: app.slice(0, 200), state: checkState(r.status, r.conclusion), ...(url && { url }) };
+    },
+  }));
+  const statuses = await collectCheckPages(line, `/repos/${repo}/commits/${sha}/status?per_page=100&page=1`, signal, checks, data => ({
+    list: Array.isArray(data.statuses) ? data.statuses : [],
+    map: s => {
       const url = typeof s.target_url === "string" && /^https:\/\//.test(s.target_url) ? s.target_url.slice(0, 2_000) : undefined;
-      checks.push({ name: String(s.context ?? "").slice(0, 300), app: "", state: statusState(s.state), ...(url && { url }) });
-    }
-    let next = "";
-    if (reply.link) {
-      try { next = nextPath(reply.link, statusPath, statusPage); }
-      catch { partial = true; problem ??= "failed"; break; }
-    }
-    if (!next || checks.length >= MAX_CHECKS || statusPage >= 10) {
-      if (next) partial = true;
-      break;
-    }
-    statusPath = next;
-    statusPage++;
-  }
-
-  return { ok: runsOk || statusesOk, checks, partial, problem, until };
+      return { name: String(s.context ?? "").slice(0, 300), app: "", state: statusState(s.state), ...(url && { url }) };
+    },
+  }));
+  return {
+    ok: runs.ok || statuses.ok,
+    checks,
+    partial: runs.partial || statuses.partial,
+    problem: runs.problem ?? statuses.problem,
+    until: runs.until ?? statuses.until,
+  };
 }
 
 const threadsQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
