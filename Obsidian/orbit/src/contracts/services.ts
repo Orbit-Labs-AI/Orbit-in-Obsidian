@@ -9,6 +9,11 @@ export interface NetRequest {
   readonly why: string;
 }
 
+/** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
+export interface NetOpening extends Omit<NetRequest, "body"> {
+  readonly body?: string | Uint8Array | (() => string);
+}
+
 export interface NetResponse {
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;
@@ -23,7 +28,7 @@ export interface NetAnswer {
 
 export interface Net {
   fetch(request: NetRequest, signal: AbortSignal): Promise<NetResponse>;
-  open(request: NetRequest, signal: AbortSignal): Promise<NetAnswer>;
+  open(request: NetOpening, signal: AbortSignal): Promise<NetAnswer>;
   readonly streams: boolean;
   readonly online: boolean;
 }

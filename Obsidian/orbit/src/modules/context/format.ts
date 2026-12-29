@@ -1,4 +1,4 @@
-import { commentModule, comments, projectThread, threads, visibleComment, visibleThread, type Comment, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import { commentModule, comments, projectThread, threads, visibleComment, type Comment, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { Discussion } from "../../contracts/context.ts";
 import { registeredFiles } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
@@ -19,11 +19,10 @@ function line(row: Comment): Discussion["lines"][number] {
 export const recordOf = (look: Pick<Look, "get">, key: Key) => key.startsWith("file:") ? look.get(registeredFiles, key as Key<"file">)
   : key.startsWith("task:") ? look.get(tasks, key as Key<"task">) : look.get(projects, key as Key<"project">);
 const revised = (thread: Thread | undefined, rows: readonly (Comment | undefined)[]): string => digest(JSON.stringify([thread?.$.revision, ...rows.map(row => row?.$.revision)]));
-/** The revision that a discussion would have now if it still consisted of the same lines. */
-export const revisionNow = (look: Pick<Look, "get" | "all">, { key, lines }: Discussion): string => {
-  if (key.startsWith("comment:")) return digest(visibleComment(look, key as Key<"comment">)?.$.revision ?? "");
-  const thread = visibleThread(look, key as ThreadKey);
-  return revised(thread, thread ? lines.map(line => look.get(comments, line.key)) : []);
+/** The revision that a discussion would have now if it still consisted of the same lines. A thread that could be read is deleted only by a change to its own row or to one of these lines, so nobody has to look for others. */
+export const revisionNow = (look: Pick<Look, "get">, { key, lines }: Discussion): string => {
+  const rows = lines.map(line => look.get(comments, line.key));
+  return key.startsWith("comment:") ? digest(rows[0]?.$.revision ?? "") : revised(look.get(threads, key as ThreadKey), rows);
 };
 
 export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {

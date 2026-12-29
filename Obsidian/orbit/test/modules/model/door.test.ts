@@ -188,6 +188,7 @@ const lasts: Record<string, { last?: (turn: number, body: string) => string | nu
   "it is taken back": { last: () => { throw new Refusal("changed", "Taken back"); }, asked: 1, no: ["changed"], sent: 0 },
   "it has grown beyond what was reserved": { last: (_, body) => body + " ".repeat(100), asked: 1, no: ["changed"], sent: 0 },
   "it is another kind of request": { last: () => "{}", asked: 1, no: ["changed"], sent: 0 },
+  "it can't be made": { last: () => { throw new Error("There is no place for it"); }, asked: 1, no: ["broken"], sent: 0 },
   "nobody gives it": { asked: 0, no: ["not-allowed"], sent: 0 },
 };
 for (const [when, { last, asked, no, sent }] of Object.entries(lasts)) test(`the door asks for the body when nothing is left to wait for; when ${when}, ${sent ? "the last one leaves" : "nothing leaves and nothing is spent"}`, { tags: ["model.disclosure", "model.cost-limit"] }, async t => {
@@ -269,11 +270,11 @@ test("terms that change while a request waits for its key stop it before it leav
 
 test("at whatever moment consent goes, no request leaves after it", { tags: ["model.disclosure"] }, async t => {
   const it = await open(t), { terms, account } = it, late: number[] = [];
-  let agreed = true, moment = 0, sent = 0;
-  it.here.orbit.me.live(consents, {}, rows => { agreed = rows.some(one => one.notice === terms.notice); });
-  it.web.setHandler((request, signal) => { sent++; if (!agreed) late.push(moment); return it.providers.answer(request, signal); });
+  let moment = 0, sent = 0;
+  const isAgreed = () => [...it.here.orbit.me.all(consents)].some(one => one.notice === terms.notice);
+  it.web.setHandler((request, signal) => { sent++; if (!isAgreed()) late.push(moment); return it.providers.answer(request, signal); });
   for (; moment < 40; moment++) {
-    if (!agreed) await it.agree({ account, model: NEON.model, notice: terms.notice });
+    if (!isAgreed()) await it.agree({ account, model: NEON.model, notice: terms.notice });
     const { answer, send, no } = await it.begun(`request:${moment}`);
     const go = () => it.here.orbit.me.call(deleteConsent, { account }, { press: it.here.orbit.press() }), before = (20 - moment) * 4;
     let gone: PromiseLike<unknown> | undefined;
@@ -475,10 +476,43 @@ test("two requests at once can't both take what is left of the month", { tags: [
   deepStrictEqual([whole.providers.answers.length, last.no()], [1, []]);
 });
 
+for (const [what, over, leaves] of [["takes exactly what is left of the month isn't kept back by its own reservation", 0, true], ["would go beyond a limit for the month that was lowered just now stays here", 1, false]] as const) {
+  test(`a request that ${what}`, { tags: ["model.cost-limit"] }, async t => {
+    const it = await open(t, { month: 2 }), body = bodyOf(1_000), cost = sizeOf(body) * 3 + 1_000 * 15;
+    await answered(it, await it.begun("request:before"), id => known(id, { written: 1, cost: 1_000_000 - cost + over }));
+    const { answer, no } = await it.begun();
+    answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body }, async () => {
+      strictEqual(it.rows().at(-1)!.cost, cost, "it is reserved under the old limit");
+      await it.here.orbit.me.call(updateSettings, { for: "device", set: { "model.month-limit": 1 } }, { press: it.here.orbit.press() });
+      return () => body;
+    });
+    await it.settle();
+    deepStrictEqual([it.providers.answers.length - 1, no(), it.rows().at(-1)!.cost], leaves ? [1, [], cost] : [0, ["month-limit"], 0]);
+  });
+}
+for (const [when, written, leaves] of [["less than was reserved for them, what leaves stays as long as was reserved for it", 300, 800], ["more than was reserved for them, only what is left may be written", 1_500, 500]] as const) {
+  test(`when the words before turn out to be ${when}`, { tags: ["model.longest-answer", "model.cost-limit"] }, async t => {
+    const it = await open(t, { longest: 2_000 }), { answer, send } = await it.begun(), body = bodyOf(2_000), before = send({ body: bodyOf(1_200) });
+    await it.until(() => it.providers.answers.length === 1, "the first request");
+    it.providers.answers[0]!.say("In halves.");
+    it.providers.answers[0]!.end();
+    await it.settle();
+    answer.take({ kind: "send", callId: "call", exchangeId: "next", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body }, async () => {
+      answer.take(known(before, { written, cost: written * 15 }));
+      while (!it.rows().some(one => one.counted)) await it.world.pause(1);
+      return () => body;
+    });
+    await it.settle();
+    deepStrictEqual([it.rows().map(row => row.written), it.providers.answers[1]!.parsed.generationConfig.maxOutputTokens], [[written, 800], leaves]);
+  });
+}
+
 test("what never left or was turned away costs nothing, and no reply repeats the provider's words", { tags: ["model.usage", "model.why-not"] }, async t => {
   for (const [name, before, reason, counted] of [
     ["offline", (it: Opened) => { it.web.setOnline(false); }, "offline", 0],
     ["switched off", (it: Opened) => { it.web.setEnabled(false); }, "net-off", 0],
+    ["without a connection", (it: Opened) => { it.web.setHandler(async () => { throw Object.assign(new Error("no route"), { sent: false }); }); }, "unreachable", 0],
+    ["cut off on its way", (it: Opened) => { it.web.setHandler(async () => { throw new Error("reset"); }); }, "broken", 1],
     ["busy", (it: Opened) => { it.providers.refuse(429); }, "used-up", 0],
     ["refused", (it: Opened) => { it.providers.refuse(400); }, "refused", 0],
     ...[408, 409, 425, 499, 500, 503].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),

@@ -12,7 +12,7 @@ import { MemoryPages } from "../docmodel/pages.ts";
 import { Lab } from "./lab.ts";
 
 export const NOTE = "Notes/Harbour.md", LINE = "Nine of the boats pay.", NOW = `# Harbour\n\n${LINE}\n\nThe rest is typed later.\n`;
-const more: readonly Module[] = [
+export const parts: readonly Module[] = [
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
@@ -24,7 +24,7 @@ export type Harbour = Lab & { readonly notes: MemoryPages };
 export async function harbour(extra: readonly Module[] = []): Promise<Harbour> {
   const notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
-  return Object.assign(await new Lab({ notes, more: [...more, ...extra] }).open(), { notes });
+  return Object.assign(await new Lab({ notes, more: [...parts, ...extra] }).open(), { notes });
 }
 export const here = (on: Handle["on"], seen: string | null = null, words: string | null = null): Handle => ({ on, seen, words, why: "here" });
 export const about = (key: Key, why: Handle["why"] = "here"): Handle => ({ ...here({ to: "item", item: key }), why });

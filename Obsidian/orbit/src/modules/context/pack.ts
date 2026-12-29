@@ -1,12 +1,12 @@
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason, type Takes,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason, type Reader, type Takes,
 } from "../../contracts/context.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Key, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Key } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
 import { recordOf, revisionNow, taskHeader } from "./format.ts";
@@ -32,9 +32,8 @@ const different = (seen: string | null, revision: string) => !!seen && seen !== 
 const denied = () => new Refusal("not-allowed", "Not allowed");
 type Classify = (key: Key, path?: string) => Promise<boolean>;
 
+/** Says at once what a note is at this moment. */
 export interface Moments { of(path: string): unknown }
-/** What can be asked at once about what was read: what a note is at this moment, and how often rights have changed. */
-export interface Sights { notes(): Promise<Moments>; rights(): number }
 type Checks = (() => boolean)[];
 const TURNS = 20;
 const current = new WeakMap<ContextPacket, Checks>();
@@ -49,19 +48,24 @@ export async function pack(...given: Given): Promise<ContextPacket> {
   throw new Refusal("changed", contextRefusals.changed);
 }
 
-type Given = readonly [context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify, sights: Sights, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, classify, sights, takes = () => () => true]: Given): Promise<ContextPacket> {
+type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, classify: Classify, notesNow: () => Promise<Moments>, takes?: Takes];
+async function compose(checks: Checks, ...[context, as, ask, limit, classify, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
   const packet = new Packet(ask, limit), isTaken = takes();
   const holds = <T>(now: () => T, was: T): void => { checks.push(() => now() === was); };
-  const call: Speaker["call"] = (operation, input, options) => {
+  const call: Reader["call"] = (operation, input, options) => {
     const may = () => as.may(operation, input).yes;
     holds(may, may());
     return as.call(operation, input, options);
   };
-  holds(sights.rights, sights.rights());
+  /** Whether each of these is marked as private; one that can't be seen has no answer. */
+  const marks = async (keys: readonly (FileKey | TaskKey | ProjectKey)[]): Promise<readonly (boolean | null)[]> => {
+    const { out } = await call(recordPrivacy, { keys });
+    keys.forEach((key, i) => holds(() => recordOf(as, key)?.$.private ?? null, out[i]!));
+    return out;
+  };
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
@@ -70,9 +74,9 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
 
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
-    const { out } = await call(recordPrivacy, { keys: [key] });
-    if (out[0] == null) throw new Refusal("missing", "Not found");
-    return out[0] || await classify(key, path);
+    const [mark] = await marks([key]);
+    if (mark == null) throw new Refusal("missing", "Not found");
+    return mark || await classify(key, path);
   }
 
   async function note(pick: Picked, file: FileKey) {
@@ -90,7 +94,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    const moments = await sights.notes();
+    const moments = await notesNow();
     holds(() => moments.of(out.path), moments.of(out.path));
     const value = await Note.read(call, file, out.path, privateNote);
     notes.set(file, value);
@@ -100,7 +104,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
   async function project(pick: Picked, project: ProjectKey) {
     if (!context.isOn(projectModule)) throw denied();
     const { out } = await call(getProject, { project });
-    holds(() => recordOf(context, project)?.$.revision as string | undefined, out.revision);
+    holds(() => recordOf(as, project)?.$.revision as string | undefined, out.revision);
     const hidden = await privacy(project);
     if (hidden && !own) throw denied();
     const team = context.workspace.kind === "team";
@@ -119,7 +123,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
     const { address, seen, why } = pick;
     if (row.key !== address && done.has(row.key)) return;
     done.add(row.key);
-    holds(() => revisionNow(context, row), row.revision);
+    holds(() => revisionNow(as, row), row.revision);
     let hidden = row.private || await classify(row.key);
     for (const line of row.lines) hidden ||= line.private || await classify(line.key);
     if (row.on?.startsWith("task:")) hidden ||= await privacy(row.on as TaskKey);
@@ -163,18 +167,18 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
   }
 
   async function links(profile: TaskProfile) {
-    const rows: { key: Key; text: string }[] = [];
+    const rows: { key: Key; title?: string; text: string }[] = [];
     for (const part of ["related", "subtasks", "dependents"] as const) {
-      for (const r of profile[part].rows) rows.push({ key: r.key as Key, text: `${part}: ${r.title} (${r.key})` });
+      for (const { key, title } of profile[part].rows) rows.push({ key: key as Key, title, text: `${part}: ${title} (${key})` });
     }
     for (const r of profile.waiting.rows) {
-      if (r.on === "prerequisite") rows.push({ key: r.key, text: `Prerequisite: ${r.title} (${r.key})` });
+      if (r.on === "prerequisite") rows.push({ key: r.key, title: r.title, text: `Prerequisite: ${r.title} (${r.key})` });
       else if (r.on === "start") rows.push({ key: r.through ?? profile.task, text: "Starts: " + r.day });
       else if (r.on === "circle") for (const key of r.tasks) rows.push({ key, text: "Cycle: " + key });
     }
     const keys = [...new Set(rows.flatMap(r => r.key.startsWith("task:") ? [r.key as TaskKey] : []))];
-    const flags = keys.length ? (await call(recordPrivacy, { keys })).out : [];
-    for (const part of ["related", "subtasks", "dependents"] as const) for (const { key, title } of profile[part].rows) if (key.startsWith("task:")) holds(() => context.get(tasks, key as TaskKey)?.title, title);
+    const flags = keys.length ? await marks(keys) : [];
+    for (const { key, title } of rows) if (title !== undefined && key.startsWith("task:")) holds(() => as.get(tasks, key as TaskKey)?.title, title);
     const text: string[] = [];
     for (const { key, text: line } of rows) {
       const index = keys.indexOf(key as TaskKey);
@@ -189,7 +193,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
   async function task(pick: Picked, task: TaskKey) {
     if (!context.isOn(taskModule)) throw denied();
     const { out } = await call(getTask, { task });
-    holds(() => recordOf(context, task)?.$.revision as string | undefined, out.revision);
+    holds(() => recordOf(as, task)?.$.revision as string | undefined, out.revision);
     const fields = out.fields;
     if (!fields) throw new Refusal("missing", "Not found");
     const hidden = fields.private || await classify(task);

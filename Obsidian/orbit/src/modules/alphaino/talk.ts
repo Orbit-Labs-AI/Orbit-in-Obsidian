@@ -5,7 +5,8 @@ import type { RouteFailureReason } from "../../shared/model/exchange.ts";
 import type { Call, Command, WorkerEvent } from "../../shared/model/session.ts";
 
 const failures: Partial<Record<string, Why>> = {
-  "month-limit": "limit", "used-up": "provider", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model", changed: "changed",
+  "month-limit": "limit", "used-up": "provider", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model",
+  changed: "changed", consent: "changed", "no-account": "changed", "no-key": "changed",
 } satisfies Partial<Record<RouteFailureReason, Why>>;
 export const whyOf = (code: string): Why => failures[code] ?? "unavailable";
 

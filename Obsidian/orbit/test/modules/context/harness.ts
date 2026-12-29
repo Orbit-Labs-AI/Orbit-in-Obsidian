@@ -107,7 +107,7 @@ export async function openHarness(options: {
     });
   }));
   const pack = async (ask: Ask, limit = 8_000, speaker = bot) => {
-    const result = await world.finish(code.pack(speaker, ask, limit));
+    const result = await world.finish(code.pack(orbit.stay(speaker, orbit.me.signal), ask, limit));
     contextPacket.check(result, "packet");
     return result;
   };
