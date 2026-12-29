@@ -19,7 +19,7 @@ const t = (chinese: string, english: string) => zh ? chinese : english, wait = (
 /** What stands below the edge of its page or dialog comes into sight first, as a wheel would bring it. */
 const press = async (label: string, words: string) => {
   const find = (words: string, look: boolean) => {
-    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
     if (found && !look) found.scrollIntoView({ block: "center" });
     return !!found;
   };
@@ -27,7 +27,7 @@ const press = async (label: string, words: string) => {
   await pane.run(find, words, false);
   if (scenario !== "phone") return pane.press(label, words);
   await wait(300);
-  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
+  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
   for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
 };
 const flat = () => document.body.innerText.replace(/\s+/g, " ");
