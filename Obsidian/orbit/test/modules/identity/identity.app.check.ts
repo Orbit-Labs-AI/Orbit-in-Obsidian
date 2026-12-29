@@ -458,14 +458,11 @@ const steps: [string, () => Promise<void>][] = [
       assert.ok(current.saved && current.private && current.code);
       for (const other of [false, true]) {
         const before = current;
-        if (other) {
-          await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:identity.open"); });
-          await pageHas("the device can start anew again", L.advanced);
-          if (!(await pageText()).includes(L.renew)) {
-            await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
-          }
+        await pageHas("Identity shows the current comparison code", before.code);
+        if (!(await pageText()).includes(L.renew)) {
+          await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
         }
-        await clickRowAction(L.renew, L.start);
+        await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
         if (other) await hand.press("somebody else used it", L.other);
         await hand.press("confirm restart", L.confirm);
         await hand.until("Orbit restarted under the new device", old => {
@@ -478,7 +475,9 @@ const steps: [string, () => Promise<void>][] = [
         assert.notEqual(current.code, before.code);
         assert.equal(current.person === before.person, !other);
         assert.equal(current.draft, "unfinished");
+        await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
         await hand.picture(other ? "renew-person" : "renew-device");
+        if (!other) await hand.reach("dismiss the first notice", () => document.querySelector(".orbit-toast [data-note] button"));
       }
     },
   ],
