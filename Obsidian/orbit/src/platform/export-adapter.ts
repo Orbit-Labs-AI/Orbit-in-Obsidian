@@ -18,6 +18,7 @@ import {
   type Plugin,
 } from "obsidian";
 
+import { createMarkdownPlace, type PackMarkdown, type MarkdownPlace } from "./markdown-place.ts";
 import { resolveLinkPath } from "./services/links.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
 import { createMobilePdfBackend, type MobilePdfBackend } from "./mobile-pdf.ts";
@@ -29,7 +30,7 @@ export type PdfMarginPreset = "normal" | "narrow" | "wide" | "none" | "custom";
 export type PdfZoomMode = "manual" | "match";
 export type PdfThemeMode = "light" | "dark" | "app";
 export type PdfBreakBefore = "none" | "h1" | "h2" | "hr";
-export type PdfInternalLinksMode = "obsidian" | "plain";
+export type PdfInternalLinksMode = "obsidian" | "plain" | "path" | "embed";
 export type PdfMultiMode = "merge" | "separate";
 
 export interface PdfSettings {
@@ -74,7 +75,11 @@ export interface PdfSettings {
 }
 
 export type ExportChoices = Pick<PdfSettings, "replaceBuiltin" | "customCss">;
-export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices>;
+export type MarkdownMemory = { readonly reader: "github" | "plain"; readonly as: "folder" | "archive" };
+export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices> & {
+  readonly markdownReader?: "github" | "plain";
+  readonly markdownAs?: "folder" | "archive";
+};
 
 export interface PdfPrintOptions extends PdfSettings {
   pageRange?: string | undefined;
@@ -183,6 +188,7 @@ export interface PdfRenderHost {
 }
 
 export interface ExportHostAdapter extends PdfRenderHost {
+  markdownPlace?(pack: PackMarkdown): MarkdownPlace;
   availability(): ExportAvailability;
   /** The language of Orbit. */
   getLanguage(): string;
@@ -236,7 +242,7 @@ const PDF_ENUMS: Readonly<Partial<Record<keyof PdfSettings, ReadonlySet<string>>
   zoomMode: new Set<PdfZoomMode>(["manual", "match"]),
   theme: new Set<PdfThemeMode>(["light", "dark", "app"]),
   breakBefore: new Set<PdfBreakBefore>(["none", "h1", "h2", "hr"]),
-  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain"]),
+  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain", "path", "embed"]),
   multiMode: new Set<PdfMultiMode>(["merge", "separate"]),
 };
 
@@ -340,6 +346,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     availability,
     desktop: loadDesktop,
     mobilePdf: loadMobilePdf,
+    markdownPlace: pack => createMarkdownPlace(loadDesktop, app.vault, pack),
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {

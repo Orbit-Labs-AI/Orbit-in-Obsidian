@@ -1,16 +1,18 @@
-# Make a PDF or Word document
+# Make a PDF, Word or Markdown file
 
 English | [简体中文](export.zh-CN.md)
 
-Open a note, choose PDF or Word inside Orbit's export window, adjust the layout if needed, and press **Export** to write a clean file without changing your note.
+Open a note, choose PDF, Word or Markdown inside Orbit's export window, adjust the options if needed, and press **Export** to write clean files without changing your note.
 
 ## Choose the format
 
-Take PDF when the layout must stay fixed for reading or printing, and Word when someone needs to keep editing the text.
+Take PDF when the layout must stay fixed for reading or printing, Word when someone needs to edit the text in Word, and Markdown when the note goes to GitHub, another editor or a mail.
 
-On a computer, open the note and run **Export this note** or **Export this note to Word** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). You can also open the export window from the ribbon. Switch between PDF and Word at the top of the window. Before you save a Word file, check the preview for any differences or omissions. Mermaid diagrams and heatmaps go into the file as pictures on white paper, whatever the look of the app. Nothing is written until you press **Export** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
+On a computer, open the note and run **Export this note**, **Export this note to Word** or **Export this note to Markdown** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). You can also open the export window from the ribbon and switch between PDF, Word and Markdown at the top of the window. To paste a selection or a whole note straight into a mail or chat without private content, run **Copy as Markdown** from the command palette, the editor menu or the file menu. Before saving Word or Markdown, check the preview for what was left out or goes along. Mermaid diagrams and heatmaps go into the file as pictures on white paper, whatever the look of the app. Nothing is written until you press **Export** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
 
-On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** from the command palette. You can save a Word file here. PDF export needs the print window on a computer.
+For Markdown, choose **For whom** (**GitHub and the like** or **Any other editor, or a mail**), whether to save as a **Folder** or a **ZIP archive**, and which **Properties** to keep (none by default). Switch between **Preview** and **Source** above the text, and review **Going along** and **Stays in the vault** beside it. If words from embedded notes are included, a banner above the preview names them with **Leave them out**.
+
+On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** or **Export this note to Markdown** from the command palette. Word files and Markdown archives save here; PDF export needs the print window on a computer.
 
 ## Set the page
 
@@ -32,15 +34,15 @@ PDF exports can keep readers moving inside the file, while links to outside note
 
 **Bookmarks from headings** starts on and creates a sidebar outline from your headings. Links to headings in the same note, footnotes, and other notes merged into the same PDF keep working inside the file.
 
-Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the choices says that links carry the name of the vault and the paths of notes. Press **text only** in it before saving a file that leaves your vault.
+Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the choices warns that links carry the name of the vault and the paths of notes. From that line you can **preview linked notes**, switch to **text only** or **path text**, or include their preview with **embedded preview**. Word and Markdown always turn links to notes outside the export into plain text.
 
 ## Choose where the file goes
 
-Where the finished file lands depends on your device, and exporting several separate files never overwrites an existing one.
+Where the finished file lands depends on your device, and exporting never overwrites an existing folder or merges unrelated files.
 
-On a computer, pressing **Export** opens the system save window (or a folder window for separate files), starting in the folder you used last time. If saving fails, a file that was there before stays as it was. When **Open when saved** under **Links and saving** (for Word, **After saving**) is on, Orbit opens the file or folder afterwards and shows its path. When separate files are saved and a name is taken, Orbit adds 2, 3 and so on to the new one.
+On a computer, pressing **Export** opens the system save window (or a folder window for separate files and Markdown folders), starting in the folder you used last time. If saving fails, a file that was there before stays as it was. When **Open when saved** under **Links and saving** (for Word and Markdown, **After saving**) is on, Orbit opens the file or folder afterwards and shows its path. When separate files or a Markdown folder collide with an existing name, Orbit adds 2, 3 and so on to the new one.
 
-On a phone or tablet, there is no system save window. Orbit writes the `.docx` file into your vault root, adds a number suffix if that name already exists, and shows the vault path in a notice.
+On a phone or tablet, there is no system save window. Orbit writes the `.docx` file or Markdown `.zip` archive into your vault root, adds a number suffix if that name already exists, and shows the vault path in a notice.
 
 ## Export again, or several notes at once
 

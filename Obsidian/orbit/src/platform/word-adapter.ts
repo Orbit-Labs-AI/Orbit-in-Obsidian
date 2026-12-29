@@ -1,7 +1,7 @@
 import { Component, MarkdownRenderer, Platform, TFile, type App, type Plugin } from "obsidian";
 
 import { titleIn } from "../shared/diagram/svg.ts";
-import { exportFolder } from "./export-files.ts";
+import { saveVaultExport } from "./export-files.ts";
 import { svgElementToPngBytes } from "./services/image-copy.ts";
 
 export interface DrawnPicture {
@@ -131,14 +131,7 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
     drawDiagram: (language, source, sourcePath) => drawDiagramInObsidian(app, language, source, sourcePath),
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
-      const dir = folderPath?.replace(/\/+$/, "") || "/";
-      const { files, folders } = await app.vault.adapter.list(dir);
-      const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
-      const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);
-      let candidate = folder.reserve(defaultName, "docx");
-      while (await app.vault.adapter.exists(candidate)) candidate = folder.reserve(defaultName, "docx");
-      await app.vault.createBinary(candidate, new Uint8Array(bytes).buffer);
-      return candidate;
+      return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath);
     },
   };
 }

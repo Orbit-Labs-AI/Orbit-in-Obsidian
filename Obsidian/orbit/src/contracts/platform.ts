@@ -14,7 +14,7 @@ type ServiceName = {
   [K in keyof typeof services]: (typeof services)[K] extends Service ? K : never
 }[keyof typeof services];
 
-type Capability = ServiceName | "web" | "files" | "pages" | "disk" | "local" | "wake" | "git" | "cli" | "unknown" | "link";
+type Capability = ServiceName | "web" | "files" | "noteLinks" | "pages" | "disk" | "local" | "wake" | "git" | "cli" | "unknown" | "link";
 
 export interface PlatformException {
   readonly kind: "another way" | "no";
