@@ -96,7 +96,7 @@ test("comment.long-text folds and expands long comment bodies and contextual pas
     same: (a, b) => a === b,
     device: device.orbit.store.device,
     trash: { comments: () => [] },
-    passages: { watch: (_, show) => { show([{ anchor: anchorKey!, shown: { standing: { is: "found" }, now: { is: "here" }, span: { from: 0, to: 10 }, version: SINCE } as any }]); return () => {}; } },
+    passages: { watch: (_, show) => { show([{ thread, anchor: anchorKey!, nth: 0, of: 1, resolved: false, shown: { standing: { is: "found" }, now: { is: "here" }, span: { from: 0, to: 10 }, version: SINCE } as any }]); return () => {}; } },
     choose: async () => {},
     show: async () => {},
     snapshot: async () => null,
