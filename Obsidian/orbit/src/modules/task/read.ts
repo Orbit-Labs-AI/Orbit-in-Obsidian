@@ -12,7 +12,7 @@ import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
 import { previewText, stripPreview } from "../../shared/whole-text.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
-import { changed, need, type Work } from "./work.ts";
+import { changed, missing as missingTask, need, type Work } from "./work.ts";
 
 type Reads = Pick<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks">;
 type Request = Of<typeof getTask.input>;
@@ -105,6 +105,7 @@ export function belongs(row: Task, index: TaskIndex<Task>, eye: Pick<Eye, "get" 
 async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
   const { task: key, part } = input;
   const row = need(eye, key);
+  if (!work.here(row, eye)) throw missingTask();
   const { context } = work;
   const [words, threads] = await Promise.all([
     part ? null : eye.text(tasks, key, "description"),
@@ -118,7 +119,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const missing = (task: Task) => index.missing.has(task.key) || !!index.project(task.key) && !belongs(task, index, eye)
     || task.prerequisites.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) && eye.fate(tasks, link as TaskKey) !== "deleted" : !work.other(link, eye))
     || task.related.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) : !work.other(link, eye))
-    || task.files.some(file => eye.nameOf(file) === file);
+    || task.files.some(file => !work.fileName(eye, file));
   const lines = (keys: readonly TaskKey[] = []): Item<TaskLine>[] => keys.map(key => {
     const { title, rank, status, due } = index.rows.get(key)!;
     return { place: JSON.stringify([rank, key]), row: { key, title, status, due, ready: index.ready.has(key) } };
@@ -157,8 +158,8 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
       return other ? [{ place: at, row: { key: at, ...other } }] : [];
     }).sort(ordered), true),
     files: page(input, "files", () => row.files.flatMap(key => {
-      const name = eye.nameOf(key);
-      return name === key ? [] : [{ place: key, row: { key, name } }];
+      const name = work.fileName(eye, key);
+      return !name ? [] : [{ place: key, row: { key, name } }];
     })),
     threads: page(input, "threads", () => threads.flat().map(row => ({ row, place: row.key }))),
     runs: page(input, "runs", () => (runsFor(work, [key], eye).get(key) ?? []).map(row => ({ row, place: row.key }))),
@@ -172,7 +173,7 @@ export function reads(work: Work): Reads {
   return {
     getTask: (input, eye) => profile(work, input, eye),
     async getDescription({ task }, eye) {
-      need(eye, task);
+      if (!work.here(need(eye, task), eye)) throw missingTask();
       const { text, revision, clashes } = await eye.text(tasks, task, "description");
       if (need(eye, task).$.revision !== revision) throw changed();
       return { text, digest: digest(text), revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
@@ -234,12 +235,12 @@ export function reads(work: Work): Reads {
         const details = facts(row, index, today);
         const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
         if (tests.length) {
-          const files = row.files.filter(file => eye.nameOf(file) !== file);
+          const files = row.files.filter(file => work.fileName(eye, file));
           const finished = status === "done" ? eye.wrote(tasks, key, "status") : null;
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
-            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
+            file: row.home && work.fileName(eye, row.home.file) ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
             created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),
