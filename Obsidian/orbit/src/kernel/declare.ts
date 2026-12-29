@@ -170,7 +170,7 @@ export type LineWord =
 export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
@@ -301,7 +301,7 @@ export interface Contract {
   readonly what?: Words;
   readonly when?: When;
   readonly fixed?: true;
-  readonly guards?: true;
+  readonly guards?: true | "shared";
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];

@@ -4,7 +4,7 @@ import test from "node:test";
 import { projects as collection } from "../../../../src/contracts/project.ts";
 import { inTurns } from "../../../../src/shared/old.ts";
 import { pathKey, projectSteps, readPersonalProjects, readTeamProjects, settleProjects } from "../../../../src/modules/project/old/index.ts";
-import { oldBindings, uuid } from "../../task/old/old-build.ts";
+import { assertOldValues, oldBindings, uuid } from "../../task/old/old-build.ts";
 import { seeded } from "../../../kit/world/world.ts";
 
 const team = (projects: Record<string, unknown>) => readTeamProjects(JSON.stringify({ schema: 1, projects }));
@@ -44,7 +44,7 @@ test("one bad row never costs the others, and stands there word for word", () =>
   const { projects, remarks } = settleProjects([team(rows)], []);
   assert.deepEqual(projects.map(one => [one.key, one.record.values.name.length, one.later.folders, one.later.targets]), [["project:good", 4, ["Docs"], {}], ["project:long", 100, [], { "github.com/acme/long": "" }]]);
   assert.deepEqual(remarks.filter(one => one.is !== "later").map(one => [one.is, one.field, one.words]), [["damaged", undefined, '{"bad":7}'], ["value", "folder", "Archive/x"], ["damaged", undefined, '{"lost":{"folder":"X"}}'], ["value", "name", "L".repeat(120)]].sort((a, b) => Number(a[1] === "name") - Number(b[1] === "name")));
-  for (const { record } of projects) for (const [field, type] of Object.entries(collection.fields)) { const value = (record.values as Record<string, unknown>)[field]; if (value !== null) type.check(value, field); }
+  for (const { record } of projects) assertOldValues(collection.fields, record.values);
 });
 
 test("a file that is no list at all is given back whole", () => {
@@ -116,7 +116,7 @@ test("an ID too long to be kept still leads to its project, and the exact name g
 
 test("names that become equal when they are shortened are kept once, and an empty file says nothing", () => {
   const { projects, remarks } = settleProjects([], ["A".repeat(120) + "x", "a".repeat(120) + "X", "Ａ".repeat(120) + "x"]);
-  for (const { record } of projects) for (const [field, type] of Object.entries(collection.fields)) { const value = (record.values as Record<string, unknown>)[field]; if (value !== null) type.check(value, field); }
+  for (const { record } of projects) assertOldValues(collection.fields, record.values);
   assert.equal(remarks.filter(one => one.is === "value").length, 2);
   for (const text of ["", "  \n", "\ufeff"]) assert.deepEqual(readPersonalProjects(text), { projects: [], remarks: [] });
 });

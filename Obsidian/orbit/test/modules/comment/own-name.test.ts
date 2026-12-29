@@ -238,8 +238,10 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
         parent.appendChild(box);
       },
     }) as never,
-    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on] }),
+    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on], scope: "shared" }),
     same: (a, b) => a === b,
+    asker: signal(null),
+    fileOf: async path => path as Key<"file">,
   };
   drawWindow(around)(
     {

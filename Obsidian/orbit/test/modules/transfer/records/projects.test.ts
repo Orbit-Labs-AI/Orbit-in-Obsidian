@@ -18,7 +18,7 @@ test("project roles remain an explicit decision after the first import", { tags:
   files.set(bindings, Buffer.from(JSON.stringify({ projects: { ref: { name: "Reference" } } })));
   await run();
   const key = "project:ref" as const;
-  const { key: _key, $: _about, ...values } = orbit.me.get(projects, key)!;
+  const { key: _key, $: _about, about: _words, ...values } = orbit.me.get(projects, key)!;
   const result = await world.finish(orbit.me.call(oldProjectWriter.team, {
     key, record: { from: "orbit-collab", place: bindings, values: { ...values, members: ["eve"], lead: "eve" } },
   }, { press: orbit.press() }));

@@ -141,6 +141,7 @@ export const updated = event({ id: "project.updated", feature: "project.record",
 export const deleted = event({ id: "project.deleted", feature: "project.end", name: { zh: "项目已删除", en: "Project deleted" }, ...about, is: "deleted" });
 export const restored = event({ id: "project.restored", feature: "project.end", name: { zh: "项目已恢复", en: "Project restored" }, ...about, is: "restored" });
 
+export const oldProjectWriter = oldWriter(projects, "project.legacy-records");
 // A declaration without its handler does not compile, so what is still to build stands here. Each piece moves its own into projectModule; the last one removes `toBuild`.
 
 const at = text(1_000, { zh: "笔记或文件夹的路径", en: "The path of a note or a folder" });
@@ -265,7 +266,6 @@ export const toBuild = {
   destination: { operations: { getDestination } },
 } as const;
 
-export const oldProjectWriter = oldWriter(projects, "project.legacy-records");
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   collections: [projects],

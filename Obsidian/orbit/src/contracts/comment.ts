@@ -2,10 +2,13 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
+import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
+import { parts } from "./detail.ts";
+import { tasks } from "./task.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -458,7 +461,11 @@ export const openNew = operation({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
   }),
   output: shape({ shown: one(["here", "offered"]) }),
-  refuses: { "no-note": { zh: "先打开一篇笔记", en: "Open a note first" } },
+  refuses: {
+    "no-note": { zh: "先打开一篇笔记", en: "Open a note first" },
+    "needs-key": { zh: "请先以 Agent 自己的身份登记笔记，再打开评论。", en: "Register the note as the agent before opening comments." },
+    private: commentRefusals.private,
+  },
   replaces: ["team/orbit-identity/operation/comment.capture", "personal/orbit-personal/operation/comment.capture"],
   example: { input: { on: "file:k7m2q9xd4p" } },
 });
@@ -499,6 +506,18 @@ export const commentWindowDialog = dialog({
 
 export const oldCommentsWriter = oldWriter(comments, "comment.legacy-records");
 export const oldThreadsWriter = oldWriter(threads, "comment.legacy-records");
+
+export interface BelowComment { readonly on: CommentKey }
+/** What one can do with a comment, shown beside its name. */
+export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; run(press: Gesture | undefined): Promise<void> }
+export interface BelowCode {
+  readonly draw: Draw;
+  /** `on`: the comments that are shown; it is asked again when others are. */
+  acts?(stay: Stay, on: readonly CommentKey[], show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
+}
+export const below = point<Record<never, never>, BelowCode>({
+  id: "comment.below", feature: "comment.reply", name: { zh: "评论下方的内容", en: "What stands below a comment" }, eager: true,
+});
 
 export interface NotePassage {
   readonly thread: ThreadKey;
@@ -851,7 +870,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, registeredFiles],
+  reads: [passages, registeredFiles, tasks],
   operations: {
     addPassage,
     createComment,
@@ -871,12 +890,14 @@ export const commentModule = contract({
     restoreThread,
     setSelection,
   },
-  points: [commentPassages],
+  points: [below, commentPassages],
   events: [created, deleted, reopened, resolved, restored, updated],
+  settings: [showResolved],
   gives: [
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
     give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
@@ -893,6 +914,7 @@ export const commentModule = contract({
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "main", order: 300, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },
@@ -925,6 +947,8 @@ export const commentModule = contract({
     copy: { zh: "复制 Markdown", en: "Copy as Markdown" },
     task: { zh: "转为任务", en: "Make a task of it" },
     "whole-note": { zh: "整篇笔记", en: "Whole note" },
+    perhaps: { zh: "原文可能在这里", en: "The passage may be here" },
+    "several-here": { zh: "这里有几段讨论", en: "Several threads here" },
     "beside-lost": { zh: "未找到原文 {n} 段", en: "{n|passage|passages} not found" },
     "other-place": { zh: "正在别处写这条评论", en: "You are writing this in another place" },
     change: { zh: "修改", en: "Edit" },
