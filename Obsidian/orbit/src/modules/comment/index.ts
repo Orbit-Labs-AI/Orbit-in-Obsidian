@@ -2,7 +2,7 @@ import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
-  type CommentKey, type CommentPassages, type Said, type Thread,
+  type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -353,6 +353,26 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": draw,
       comments: {
+        counts(stay, show) {
+          let last = "";
+          const update = () => {
+            const owner = new Map<ThreadKey, Key>();
+            for (const row of stay.all(threads)) if (visibleThread(stay, row.thread)) owner.set(row.thread, row.on);
+            const counts = new Map<Key, number>();
+            if (owner.size) for (const one of stay.all(comments)) {
+              const target = one.thread && owner.get(one.thread);
+              if (target) counts.set(target, (counts.get(target) ?? 0) + 1);
+            }
+            const sign = JSON.stringify([...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+            if (sign === last) return;
+            last = sign;
+            show(counts);
+          };
+          const stopThreads = stay.live(threads, {}, update);
+          const stopComments = stay.live(comments, {}, update);
+          update();
+          return () => { stopThreads(); stopComments(); };
+        },
         draw(screen, stay) {
           const { item, at } = screen.input as Place;
           const comment = at?.startsWith("comments/comment:") ? at.slice("comments/".length) as CommentKey : null;

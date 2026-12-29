@@ -1,6 +1,5 @@
 import type { FieldsService } from "../../contracts/editor.ts";
-import type { Draw, Stay } from "../../kernel/index.ts";
-import { asWritten, Button, confirm, fill, h, inlay, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, Button, confirm, fill, h, menu, openDialog, toast, type Child, type DialogSpec, type From, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
@@ -18,6 +17,7 @@ export class Screen implements Stage {
   desk!: Desk;
   #form: DetailForm | null = null;
   readonly #pages = new WeakMap<Shown, PageView>();
+  readonly #blanks = new WeakMap<Blank, BlankView>();
   readonly #leaving = new Map<Shown, Promise<boolean>>();
 
   constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
@@ -73,16 +73,12 @@ export class Screen implements Stage {
     toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(/[?!.…？！。]$/.test(title) ? words.asked : words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
   }
 
-  draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {
-    inlay(draw, el, life, stay, { host: this.ui.host, input, close: () => { this.close(); }, pressed: event => this.ui.pressed(event) });
-  }
-
   #spec(shown: Shown): DialogSpec<Record<string, never>> {
     let view: PageView | BlankView | null = null;
     const viewOf = (form: DetailForm) => {
       if (view) return view;
       this.#form = form;
-      if (shown instanceof Blank) view = new BlankView(this, shown, form.layer.life);
+      if (shown instanceof Blank) this.#blanks.set(shown, view = new BlankView(this, shown, form.layer.life));
       else this.#pages.set(shown, view = new PageView(this, shown, form.layer.life));
       view.form = form;
       this.#keys(form);
@@ -106,7 +102,7 @@ export class Screen implements Stage {
       if (!command) return;
       event.preventDefault();
       event.stopPropagation();
-      if (top instanceof Blank) { void desk.create(top, event); return; }
+      if (top instanceof Blank) { void (this.#blanks.get(top)?.create(event) ?? desk.create(top, event)); return; }
       if (!top) return;
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
       else if (command === "up" || command === "down") void top.shift(row!.closest('[role="region"]')?.querySelector<HTMLElement>("[data-part]")?.dataset["part"] ?? "", row!.dataset["id"]!, command === "down" ? 1 : -1, event);

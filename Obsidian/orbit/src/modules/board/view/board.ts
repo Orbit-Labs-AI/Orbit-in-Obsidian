@@ -1,6 +1,6 @@
 import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { act, amongOf, cameOf, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
@@ -75,6 +75,7 @@ export class Board {
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
   readonly inboxWaiting = state(0)
+  readonly commentCounts = state<ReadonlyMap<Key, number>>(new Map())
   /** The rows that are chosen, by their IDs, to be changed in one act. */
   readonly chosen = state<ReadonlySet<string>>(new Set())
   readonly trash = state(0)
@@ -119,6 +120,20 @@ export class Board {
     life.effect(() => { sizes = `board/${stay.me}/${opened.start.value}/columns`; const kept = host.keep.read(sizes); this.widths.value = sized = isWidths(kept) ? kept : {} })
     life.effect(() => { const now = this.widths.value; if (now !== sized) host.keep.write(sizes, sized = now) })
     this.today = state(localDay(clock.now()))
+    let stopComments: (() => void) | undefined
+    life.own(stay.items(detailParts, all => {
+      stopComments?.()
+      stopComments = undefined
+      const comments = all.find(one => one.id === "comments")
+      if (!comments) { this.commentCounts.value = new Map(); return }
+      const watch = (code: { readonly counts?: (stay: Stay, show: (counts: ReadonlyMap<Key, number>) => void) => () => void } | undefined) => {
+        if (!code?.counts || life.ended) return
+        stopComments = code.counts(stay, counts => { this.commentCounts.value = counts })
+      }
+      if (comments.code) watch(comments.code)
+      else void comments.load().then(watch).catch(() => {})
+    }))
+    life.own(() => { stopComments?.() })
 
     let seen = true
     const late = new Map<State<never>, unknown>()
@@ -371,9 +386,9 @@ export class Board {
     return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
   }
 
-  open(item: Pick<Item, "key">) {
+  open(item: Pick<Item, "key">, at?: string) {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
-    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key) })
+    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...(at && { at }) })
   }
   /** Why the board cannot write right now, or null when writes are allowed. */
   readOnlyReason(): Words | null {
