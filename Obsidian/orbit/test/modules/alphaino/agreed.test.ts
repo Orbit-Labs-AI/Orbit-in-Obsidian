@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { reasons, requestsOn, type RequestSeen, type Why } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { commentOf, comments, createComment, deleteComment, replyTo, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
-import { privacy, readDiscussion, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
+import { privacy, readDiscussion, type ContextPacket, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
@@ -236,7 +236,13 @@ test("a question about a whole note goes out at the first press while somebody t
 
 /** Has the model ask for a tool that isn't there, so that the worker sends a second time. */
 async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnType<typeof aboutLine>>["type"]) => void) {
-  const lab = await harbour([rules.part]), { request, type } = await aboutLine(lab, "twice");
+  const lab = await harbour([rules.part]), { request, type } = await aboutLine(lab, "twice"), begin = lab.answering.begin.bind(lab.answering), told: string[] = [];
+  const tell = (packet: ContextPacket | undefined): void => { told.push(packet!.sources.map(({ text }) => text).join("\n")); };
+  lab.answering.begin = (handoff, packet) => {
+    const draft = begin(handoff, packet), read = draft.read.bind(draft);
+    tell(packet);
+    return Object.assign(draft, { read: (next: ContextPacket) => { tell(next); read(next); } });
+  };
   lab.door.play = out => {
     if (lab.door.sent.length > 1) out.say("Nine.");
     else {
@@ -247,14 +253,15 @@ async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnT
   };
   await lab.send(request);
   await lab.ends(request);
-  return { lab, request };
+  return { lab, request, told };
 }
-test("a second sending carries what stands there then, and nothing of the first reading", { tags: ["agent.offer", "agent.once"] }, async () => {
-  const { lab, request } = await twice(new Rules(), (_, type) => type(REST, "Now it is typed."));
+test("a second sending carries what stands there then, nothing of the first reading, and the answer learns of both", { tags: ["agent.offer", "agent.once"] }, async () => {
+  const { lab, request, told } = await twice(new Rules(), (_, type) => type(REST, "Now it is typed."));
   deepStrictEqual([lab.state(request), lab.door.sent.length], [["answered", null], 2]);
   match(sent(lab, 0), /typed later/);
   match(sent(lab, 1), /Now it is typed/);
   doesNotMatch(sent(lab, 1), /typed later/);
+  deepStrictEqual(told.map(text => [/typed later/.test(text), /Now it is typed/.test(text)]), [[true, false], [false, true]]);
 });
 test("each sending is judged anew: what is withdrawn after the first keeps the second from leaving", { tags: ["agent.offer", "agent.once"] }, async () => {
   const rules = new Rules(), { lab, request } = await twice(rules, () => { rules.denies = forbids(getBlocks, "agent"); });

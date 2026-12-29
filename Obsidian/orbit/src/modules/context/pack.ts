@@ -102,7 +102,6 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     if (hidden && !own) throw denied();
     if (!row.lines.length) throw new Refusal("missing", "Not found");
     const lines = row.lines.filter(takes);
-    if (!lines.length) return;
     const focusIndex = lines.findIndex(line => line.key === address);
     const picked = new Set<number>();
     const order: number[] = [];
