@@ -52,7 +52,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
           ? ["请求来自未确认的设备，尚未开始处理。", "A request from an unconfirmed device is waiting."]
           : ["请求来自未受信任的设备，未接受。", "The request came from a device that isn’t trusted."];
         return h(ActionRow, { label }, sentence(label, {}), h(Button, {
-          label: aside.why === "waiting" ? ["确认设备", "Confirm device"] : ["查看设备", "Review device"],
+          label: aside.why === "waiting" ? ["确认设备", "Confirm device"] : ["查看设备", "Check device"],
           onPress: act(press => stay.call(openIdentity, aside.source ? { source: aside.source } : {}, { press })),
         }), trouble.value && sentence(trouble.value, {}));
       }
@@ -90,13 +90,13 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
             reason && sentence(reason, {}, "side"),
             canStop && h(Button, { label: ["撤回", "Withdraw"], onPress: act(press => stay.call(stop, { request, to: { key: to.key, device: to.device } }, { press })) }),
             ready && !waiting && rule === undefined && h(Button, { label: ["撤销许可", "Withdraw approval"], onPress: decide(false, true) }),
-            rule !== undefined && h(Button, { label: rule ? ["不再允许此设备", "Stop allowing this device"] : ["重新允许此设备", "Allow this device again"], onPress: decide(rule ? null : true, false) })),
-          waiting && sentence(["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared discussion and related material and reply here."], {}),
+            rule !== undefined && h(Button, { label: rule ? ["不再允许这台设备", "Stop allowing this device"] : ["重新允许这台设备", "Allow this device again"], onPress: decide(rule ? null : true, false) })),
+          waiting && sentence(["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared thread and related material and reply here."], {}),
           waiting && h(ActionRow, { key: "allow:" + request, label },
-            h(Button, { tone: "main", label: ["总是允许此设备", "Always allow this device"], onPress: decide(true, false) }),
+            h(Button, { tone: "main", label: ["总是允许这台设备", "Always allow this device"], onPress: decide(true, false) }),
             h(Button, { label: ["仅允许这一次", "Allow once"], onPress: decide(true, true) }),
             h(Button, { label: ["拒绝", "Decline"], onPress: decide(false, true) }),
-            h(Button, { label: ["总是拒绝此设备", "Always decline this device"], onPress: decide(false, false) })),
+            h(Button, { label: ["总是拒绝这台设备", "Always decline this device"], onPress: decide(false, false) })),
           trouble.value && sentence(trouble.value, {}),
         ];
       });

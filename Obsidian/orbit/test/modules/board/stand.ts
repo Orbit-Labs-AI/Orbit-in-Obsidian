@@ -9,6 +9,6 @@ export function boardOn(orbit: Orbit, who: Parameters<Orbit["stay"]>[0], signal:
   return new Board({
     stay, screen: { input, el: {}, pressed: () => orbit.press(), title() {} },
     life: { own, effect: (run: () => void) => own(effect(run)), on: () => () => {}, seen() {}, after: () => () => {} },
-    ground: { host: { life: { ended: true }, keep: { read: (key: string) => kept.get(key) ?? null, write: (key: string, value: unknown) => { kept.set(key, value) } }, language: { value: "en", peek: () => "en" } }, clock: { now }, win: { value: win, peek: () => win } },
+    ground: { host: { hands: { value: { form: "computer", keyboard: "keys" } }, life: { ended: true }, keep: { read: (key: string) => kept.get(key) ?? null, write: (key: string, value: unknown) => { kept.set(key, value) } }, language: { value: "en", peek: () => "en" } }, clock: { now }, win: { value: win, peek: () => win } },
   } as never, orbit.store.device, { ...around, lines }, cache)
 }

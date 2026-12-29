@@ -76,7 +76,7 @@ function fakeVault(initial: Record<string, string> = {}): { readonly vault: File
   return { vault, store }
 }
 
-test("board.many dry-runs person-only finishTask and edits several tasks in one act with one Undo", async () => {
+test("board.many dry-runs person-only finishTask and edits several tasks in one act with one Undo", { tags: ["board.many"] }, async () => {
   const { world, orbit, me, make, row, target } = await desk()
   const a = await make({ title: "Alpha" })
   const b = await make({ title: "Beta" })
@@ -103,7 +103,7 @@ test("board.many dry-runs person-only finishTask and edits several tasks in one 
   strictEqual(row(b).status, "todo")
 })
 
-test("board.many separates refused tasks with reasons and applies to the rest in one act", async () => {
+test("board.many separates refused tasks with reasons and applies to the rest in one act", { tags: ["board.many"] }, async () => {
   const { world, orbit, me, make, row, target } = await desk()
   const open1 = await make({ title: "Open one" })
   const open2 = await make({ title: "Open two" })
@@ -128,7 +128,7 @@ test("board.many separates refused tasks with reasons and applies to the rest in
   strictEqual(row(open2).priority, "low")
 })
 
-test("task.author-stays cancels pending batch writes when account changes in team mode and writes for nobody", async () => {
+test("task.author-stays cancels pending batch writes when account changes in team mode and writes for nobody", { tags: ["task.author-stays"] }, async () => {
   const { world, orbit, me, make, row, target } = await desk(Member as unknown as typeof Alone)
   const a = await make({ title: "Team task A" })
   const b = await make({ title: "Team task B" })
@@ -154,7 +154,7 @@ test("task.author-stays cancels pending batch writes when account changes in tea
   assertAuthorStays("person:ada", "person:bob", "solo")
 })
 
-test("board.many handles 500 chosen tasks in one act and one Undo", async () => {
+test("board.many handles 50 chosen tasks in one act and one Undo", { tags: ["board.many"] }, async () => {
   const { world, orbit, me, make, row, target } = await desk()
   const proj = (await world.finish(me.call(createProject, { name: "Bulk" }))).out.project
   const keys: TaskKey[] = []
@@ -173,7 +173,7 @@ test("board.many handles 500 chosen tasks in one act and one Undo", async () => 
   ok(keys.every(k => row(k).project === null))
 })
 
-test("board.refresh invalidates BoardCache and succeeds offline", async () => {
+test("board.refresh invalidates BoardCache and succeeds offline", { tags: ["board.refresh"] }, async () => {
   const { world, me } = await desk()
   const out = (await world.finish(me.call(refreshBoard, {}))).out
   strictEqual(out.refreshed, true)
@@ -190,7 +190,7 @@ test("board.refresh invalidates BoardCache and succeeds offline", async () => {
   cache.dispose()
 })
 
-test("board.create-member-note is team-only, excludes private tasks, and avoids case-insensitive collisions", async () => {
+test("board.create-member-note is team-only, excludes private tasks, and avoids case-insensitive collisions", { tags: ["board.visit-view"] }, async () => {
   const { me, make, row } = await desk(Member as unknown as typeof Alone)
   const sharedKey = await make({ title: "Shared report", assignees: [{ to: "person", person: "person:ada" }] })
   const otherKey = await make({ title: "Secret diary", assignees: [{ to: "person", person: "person:ada" }] })
@@ -230,7 +230,7 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
   )
 })
 
-test("board.swimlanes computes bands across columns and toggleChosenSet supports shift range selection", () => {
+test("board.swimlanes computes bands across columns and toggleChosenSet supports shift range selection", { tags: ["board.swimlanes"] }, () => {
   const items = [
     { id: "1", status: "todo", priority: "high" },
     { id: "2", status: "in-progress", priority: "low" },

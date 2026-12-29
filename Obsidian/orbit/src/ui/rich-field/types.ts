@@ -14,6 +14,7 @@ export type {
 } from "../../contracts/editor.ts";
 
 export interface FieldHost {
+  readonly language?: import("./words.ts").FieldLocale;
   readonly app: App;
   readonly owner: Component;
 }

@@ -5,7 +5,6 @@ interface Kit {
   readStore(name: string): { files: Map<string, Buffer> };
   readExpected(name: string): {
     edition: "team" | "personal";
-    referenceClock: string;
     collections: { tasks: Record<string, any>[]; comments: Record<string, any>[] };
     expectedWarnings: { path: string; kind: string }[];
   };
@@ -16,7 +15,7 @@ export const { readExpected, readStore, listAvailableStores } = kit;
 export function oldStore(name: string) {
   const { files } = readStore(name), expected = readExpected(name), reads: string[] = [], counts: ImportCount[] = [], reports: ImportReport[] = [];
   const host: RecordHost = {
-    workspace: expected.edition === "team" ? "team" : "solo", maintainer: true, now: () => Date.parse(expected.referenceClock), settled: async () => true,
+    workspace: expected.edition === "team" ? "team" : "solo", maintainer: true, settled: async () => true,
     roster: [], person: login => login, file: path => files.has(path) ? `file:${path}` : null, moved: () => null,
     paths: () => files.keys(), read: async path => { reads.push(path); return files.get(path)?.toString("utf8"); },
     private: () => false, pause: async () => {}, progress: count => counts.push({ ...count }), report: result => reports.push(result),

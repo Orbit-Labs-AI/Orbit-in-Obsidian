@@ -48,7 +48,7 @@ export default implement(obsidianSyncModule, context => {
           if (!adapter.openSettings()) {
             throw new Refusal("off", {
               en: "Orbit cannot open Obsidian Sync settings in this version of Obsidian. Open Settings -> Sync yourself.",
-              zh: "Orbit 无法在此版本的 Obsidian 中打开 Obsidian Sync 设置，请手动前往设置 → Sync。",
+              zh: "Orbit 无法在此版本的 Obsidian 中打开 Obsidian Sync 设置，请手动前往“设置”中的“同步”。",
             });
           }
         },
@@ -58,7 +58,7 @@ export default implement(obsidianSyncModule, context => {
           if (!adapter.enableOtherTypes()) {
             throw new Refusal("off", {
               en: "Orbit cannot change Obsidian Sync file types right now. Open Settings -> Sync to turn on “Sync all other types”.",
-              zh: "Orbit 当前无法修改 Obsidian Sync 文件类型开关，请前往设置 → Sync 手动开启“同步所有其他文件类型”。",
+              zh: "Orbit 当前无法修改 Obsidian Sync 文件类型开关，请前往“设置”中的“同步”，手动开启“同步所有其他文件类型”。",
             });
           }
         },

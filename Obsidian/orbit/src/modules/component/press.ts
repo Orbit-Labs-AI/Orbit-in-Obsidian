@@ -13,11 +13,11 @@ const SAYS = {
   left: { zh: "没有执行。", en: "Nothing was done." },
   off: { zh: "这项操作现在不可用。", en: "This isn't available right now." },
   other: { zh: "上一次提交还没有写完，请稍等。", en: "What you sent before is still on its way. Wait a moment." },
-  failed: { zh: "没有完成，请再试一次。", en: "That did not work. Try again." },
+  failed: { zh: "操作未完成，请重试。", en: "Action could not be completed. Try again." },
   unsure: { zh: "这一次可能已经完成，请先看一下。", en: "This may have been done already. Look before you try again." },
   undone: { zh: "已撤销。", en: "Undone." },
   undoneSoon: { zh: "已从打开的笔记中撤回，会随笔记一起保存。", en: "Taken out of the open note; it is saved with the note." },
-  kept: { zh: "之后又有改动，所以没有撤销。", en: "It has been changed since, so nothing was undone." },
+  kept: { zh: "之后又有修改，所以未撤销。", en: "It has been changed since, so nothing was undone." },
 } satisfies Record<string, Words>;
 type Why = Exclude<PressOutcome, { readonly done: true }>["why"];
 const STALE = new Set(["changed", "stale", "plan-changed", "unsure", "gone", "missing", "deleted", "no-note", "no-column", "conflict"]);
