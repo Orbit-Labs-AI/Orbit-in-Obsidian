@@ -36,7 +36,7 @@ export const readGitHub = operation({
   input: shape({ repository: text(200), number: maybe(number), mode: maybe(mode) }), output: reading,
 });
 export const rotate = operation({
-  id: "forge.change-account", feature: "forge.account-pinned", does: "write", silent: true, agent: "never", uses: [processes],
+  id: "forge.change-account", feature: "forge.account-pinned", does: "write", silent: true, agent: "never",
   name: { zh: "更换 GitHub 连接", en: "Change GitHub connection" },
   what: { zh: "立即停用旧连接。新令牌只能在窗口里填写。", en: "End the old connection. A new token can only be entered in the window." },
   input: shape({ old: maybe(flag()), discover: maybe(number) }), output: shape({ revision: number }),

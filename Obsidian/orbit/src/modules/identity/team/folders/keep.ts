@@ -145,7 +145,8 @@ export function folders(context: Context, me: () => Member | undefined, changed:
     if (moved.length) for (const row of context.all(memberFolders)) for (const which of KINDS) {
       const from = row[which];
       if (!from) continue;
-      const before = seen.get(row.person)?.[which], now = before?.from === from ? before.to : from, to = path(now);
+      const before = seen.get(row.person)?.[which];
+      const now = before && before.from === from ? before.to : from, to = path(now);
       if (to && to !== now) seen.set(row.person, { ...seen.get(row.person), [which]: { from, to } });
     }
     if (seen.size) context.work.once("folders-moved", "now", async turn => {
