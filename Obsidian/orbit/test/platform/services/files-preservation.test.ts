@@ -6,6 +6,7 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "obsidian";
+import { digest } from "../../../src/kernel/index.ts";
 import { clock } from "../../kit/world/platform/desktop/node.ts";
 import { protection } from "../../../src/platform/host/protection.ts";
 
@@ -70,13 +71,21 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
   };
   const { createObsidianFiles } = await import("../../../src/platform/services/files.ts");
   const kept: string[] = [];
+  const preferences = { trash: "local" };
+  const deletions = new Map<string, { path: string; bytes: Uint8Array }>();
   const policy = protection(app as unknown as App, () => undefined, () => 0, path => /^(?:Private|Archive|Templates|Memory|Guides|Tools)\//.test(path));
   const files = createObsidianFiles({
     app: app as unknown as App, clock, signal: t.signal, emit() {}, desktop: device === "desktop",
+    trashOption: () => preferences.trash,
+    readDeletion: async (id, path) => {
+      const saved = deletions.get(id);
+      if (!saved || saved.path !== path) throw new Error("not a copy of the selected file");
+      return saved.bytes;
+    },
     protection: { check: guarded ? policy.check : () => {}, async keep(_path, bytes) { kept.push(new TextDecoder().decode(bytes)); } },
   });
   t.after(() => files.dispose());
-  return { app, root, calls, seed, onDisk, fault, kept, for: files.provider.for, ...files.service };
+  return { app, root, calls, seed, onDisk, fault, kept, preferences, deletions, for: files.provider.for, ...files.service };
 }
 
 test("normal notes remain readable but invalid and reserved names never reach vault I/O", async t => {
@@ -126,6 +135,26 @@ test("a requested move into the archive and back is not a permit for a pull, job
   await person.trash("Private/Added.md");
   assert.equal(v.kept.at(-1), "kept version");
   assert.equal(v.onDisk("Private/Added.md"), false);
+});
+
+test("a reviewed deletion uses its verified copy exactly once and rejects a late edit or trash change", { tags: ["lifecycle.delete", "guard.kept-versions"] }, async t => {
+  const v = await fixture(t, "desktop");
+  const person = v.for({ by: { person: "ada" }, module: "lifecycle", localOperation: "lifecycle.delete", signal: t.signal });
+  const path = "Approved.md";
+  await v.seed(path, "original");
+  const review = { copy: "deletion-1", goes: "vault", evidence: digest("original") + ":8:1" } as const;
+  v.deletions.set(review.copy, { path, bytes: new TextEncoder().encode("original") });
+  await writeFile(join(v.root, path), "replaced");
+  await assert.rejects(person.trash(path, review), { code: "changed" });
+  assert.equal(v.onDisk(path), true);
+  await writeFile(join(v.root, path), "original");
+  v.preferences.trash = "none";
+  await assert.rejects(person.trash(path, review), { code: "changed" });
+  assert.equal(v.onDisk(path), true);
+  v.preferences.trash = "local";
+  await person.trash(path, review);
+  assert.equal(v.onDisk(path), false);
+  assert.equal(v.kept.length, 0);
 });
 
 test("archive leaves other notes alone; an ordinary move still follows the person's link setting", { tags: ["lifecycle.archive"] }, async t => {

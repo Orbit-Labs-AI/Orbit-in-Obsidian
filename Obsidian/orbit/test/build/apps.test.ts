@@ -116,6 +116,26 @@ test("a package run uses those bytes without building and runs just its ordered 
     assert.match(readFileSync(join(root, "results", report.checks[1].tries[0].log), "utf8"), /previous/);
 });
 
+test("hosted shards partition the staged app by discovered part without rebuilding", t => {
+  const parts = ["1/2", "2/2"].map(shard => {
+    const { exit, output, report } = run(t, {
+      "supplied/main.js": "production",
+      "test/e2e/person.app.check.ts": begin,
+      "test/modules/a.app.check.ts": `export const appParts = ["a", "b", "c"]; ${begin}`,
+      "test/z.app.check.ts": begin,
+    }, "", "throw Error('must not build')", `packageDir: "supplied", shard: "${shard}"`);
+    assert.equal(exit, 0, output);
+    return report.checks.map(({ part, file }: { part: string | null; file: string }) => part ?? file);
+  });
+  assert.deepEqual(parts, [["Obsidian/orbit/test/e2e/person.app.check.ts", "b", "Obsidian/orbit/test/z.app.check.ts"], ["a", "c"]]);
+});
+
+test("an out-of-range app shard cannot silently run all checks", t => {
+  const { exit, output } = run(t, { "test/a.app.check.ts": begin }, "", build, 'shard: "2/1"');
+  assert.equal(exit, 2, output);
+  assert.match(output, /--shard/);
+});
+
 test("an empty package selection cannot be green", t => {
     const { exit } = run(t, { "test/a.app.check.ts": begin }, "", build, "selection: []");
     assert.equal(exit, 2);

@@ -774,7 +774,73 @@ test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labe
   assert.equal(parseCommentAuthorLabel("@maint", "bob"), "maint");
   assert.equal(parseCommentAuthorLabel("bob", "maint"), "bob");
   assert.equal(parseCommentAuthorLabel("你", "maint"), "maint");
+  assert.equal(parseCommentAuthorLabel("Somebody not known yet", "maint"), "Somebody not known yet");
   assert.equal(parseCommentAuthorLabel("", "maint"), "");
+});
+
+test("quality-44: stored author ids match the two real peer identities, while unknown ids stay explicit", () => {
+  const c = goodCommentRun();
+  c.here.personId = "1".repeat(32);
+  c.mini.personId = "2".repeat(32);
+  for (const report of [c.here, c.mini]) {
+    report.looks.answer!.comments = [
+      { ...qComment, author: c.here.personId },
+      { ...aComment, author: c.mini.personId },
+    ];
+  }
+  const passed = judge(c.plan, [c.here, c.mini], c.pair);
+  assert.equal(passed.word, "passed", passed.reason);
+
+  for (const report of [c.here, c.mini]) {
+    report.looks.answer!.comments = [
+      { ...qComment, author: c.here.personId },
+      { ...aComment, author: "f".repeat(32) },
+    ];
+  }
+  const unknown = judge(c.plan, [c.here, c.mini], c.pair);
+  assert.equal(unknown.word, "failed");
+  assert.match(unknown.reason, /the answer from f{32} instead of bob/);
+});
+
+test("quality-44: the wrong peer's person id is named and an unknown visible badge stays explicit", () => {
+  const c = goodCommentRun();
+  c.here.personId = "1".repeat(32);
+  c.mini.personId = "2".repeat(32);
+  for (const report of [c.here, c.mini]) {
+    report.looks.answer!.comments = [
+      { ...qComment, author: c.here.personId },
+      { ...aComment, author: c.here.personId },
+    ];
+  }
+  const wrong = judge(c.plan, [c.here, c.mini], c.pair);
+  assert.equal(wrong.word, "failed");
+  assert.match(wrong.reason, /the answer from maint instead of bob/);
+
+  const d = goodCommentRun();
+  d.here.looks.question!.shownComments = [{ author: "Somebody not known yet", words: qComment.words }];
+  const visible = judge(d.plan, [d.here, d.mini], d.pair);
+  assert.equal(visible.word, "failed");
+  assert.match(visible.reason, /visibly attributed to Somebody not known yet instead of maint/);
+});
+
+test("quality-45: refused and empty expected threads are named as explicit evidence", () => {
+  const run = goodOfflineRun();
+  const after = run.here.looks.after!;
+  const hereWords = run.plan.words.here.comment!;
+  after.shown = [hereWords];
+  after.shownComments = [{ author: "maint", words: hereWords }];
+  after.commentThreads = [
+    { thread: "thread:here", initiallyVisible: true, opened: true, missing: [], comments: [{ author: "maint", words: hereWords }] },
+    { thread: "thread:mini", initiallyVisible: false, opened: false, error: "other-thread: refused", missing: [after.comments[1]!.id], comments: [] },
+  ];
+  const refused = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(refused.word, "failed");
+  assert.match(refused.reason, /other words in the comments pane.*thread thread:mini could not be opened: other-thread: refused/);
+
+  after.commentThreads[1] = { thread: "thread:mini", initiallyVisible: false, opened: true, missing: [after.comments[1]!.id], comments: [] };
+  const empty = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(empty.word, "failed");
+  assert.match(empty.reason, /thread thread:mini did not show 在线批注/);
 });
 
 function orbitAdapter() {
