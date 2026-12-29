@@ -560,8 +560,8 @@ export const logsModule = contract({
   points: [stateSources, runSources],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
-    zh: "需要查过去发生了什么、某次 Agent 运行读了改了什么，或现在哪里正在进行、等待、同步或无法继续时，分别用 logs.list、logs.get-run、logs.state。日志与状态由程序维护，不要试图改写它们。",
-    en: "Use logs.list to inspect past acts and failures by day, logs.get-run for one agent run's sources, changes, duration and cost, and logs.state for what is running, waiting, syncing or blocked right now. Logs and state are governed by the program; never try to edit them.",
+    zh: "日志与状态由这台设备上的程序维护。不要改写记录，也不要把日志内容发给他人。",
+    en: "Orbit maintains logs and state on this device. Do not edit the records or send their contents to others.",
   },
 });
 
