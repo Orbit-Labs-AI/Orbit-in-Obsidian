@@ -80,7 +80,9 @@ function compareChecked(a: Checked, b: Checked): number {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
-const yieldSlice = (): Promise<void> => new Promise(resolve => { setTimeout(resolve, 0); });
+const yieldSlice = (work: Context["work"], own: Context["own"]): Promise<void> => new Promise(resolve => {
+  work.after(0, "lint:slice", () => resolve(), own);
+});
 
 interface LoadedRule {
   readonly id: string;
@@ -190,7 +192,7 @@ export function createDesk(context: Context): LintDesk {
         if (settled) return;
         settled = true;
         signal.removeEventListener("abort", onAbort);
-        queueMicrotask(() => stop?.());
+        void Promise.resolve().then(() => stop?.());
         resolve(value);
       };
       const onAbort = () => done(undefined);
@@ -256,7 +258,7 @@ export function createDesk(context: Context): LintDesk {
           ruleItems = items;
           if (!done) {
             done = true;
-            queueMicrotask(() => stop?.());
+            void Promise.resolve().then(() => stop?.());
             resolve();
           }
         });
@@ -479,7 +481,7 @@ export function createDesk(context: Context): LintDesk {
         if (apiFindings.length) notes.push({ path, findings: [...apiFindings] });
       }
       if (performance.now() - sliceStart >= SLICE_MS) {
-        await yieldSlice();
+        await yieldSlice(context.work, context.own);
         sliceStart = performance.now();
       }
     }
@@ -517,7 +519,7 @@ export function createDesk(context: Context): LintDesk {
       }
       if (performance.now() - sliceStart >= SLICE_MS) {
         show({ notes: [...notes], looked, all: allPaths.length, unread: [...unread] });
-        await yieldSlice();
+        await yieldSlice(context.work, context.own);
         sliceStart = performance.now();
       }
     }

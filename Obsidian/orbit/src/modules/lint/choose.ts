@@ -1,7 +1,6 @@
-import { createElement } from "preact";
 import { putAside, quietRules, type NoteRule } from "../../contracts/lint.ts";
 import { updateSettings, type Context, type Stay } from "../../kernel/index.ts";
-import { Button, EmptyState, h, popover, screens, state, Switch, type Child, type Words } from "../../ui/index.ts";
+import { ActionRow, asWritten, Button, EmptyState, h, popover, screens, sentence, state, Switch, type Child, type Words } from "../../ui/index.ts";
 import type { LintDesk } from "./desk.ts";
 
 const CONFLICT_RULE = "lint.conflict";
@@ -23,6 +22,7 @@ export function rulesPopover(context: Context, desk: LintDesk, stay: Stay) {
       const rules: readonly NoteRule[] = desk.allRules();
       const quiet = desk.quietSet();
       const asides = desk.asideRows();
+      const ui = context.has(screens) ? context.use(screens) : undefined;
 
       const toggleRule = async (ruleId: string, on: boolean) => {
         if (ruleId === CONFLICT_RULE) return;
@@ -32,46 +32,38 @@ export function rulesPopover(context: Context, desk: LintDesk, stay: Stay) {
         await stay.call(updateSettings, { set: { [quietRules.id]: [...next].sort() }, for: "person" });
       };
 
-      const ui = context.has(screens) ? context.use(screens) : undefined;
       const restoreAside = async (rule: string, words: string, event?: unknown) => {
         const press = ui?.pressed(event);
         await stay.call(putAside, { rule, words, aside: false }, press ? { press } : undefined);
       };
 
-      return createElement("div", { class: "orbit-lint-choose" },
-        createElement("div", { class: "orbit-lint-choose-rules" },
-          ...rules.map(rule => {
-            const locked = rule.id === CONFLICT_RULE;
-            const on = state(locked || !quiet.has(rule.id));
-            return createElement("div", { class: "orbit-lint-rule-row", key: rule.id },
-              h(Switch, {
-                label: pair(rule.name),
-                note: locked ? W.alwaysOn : pair(rule.why),
-                on,
-                locked: locked ? W.alwaysOn : undefined,
-                onChange: (next: boolean) => void toggleRule(rule.id, next),
-              }),
-            );
-          }),
-        ),
-        createElement("div", { class: "orbit-lint-aside-section" },
-          createElement("div", { class: "orbit-lint-aside-head" }, context.say({ zh: W.asideHead[0], en: W.asideHead[1] })),
-          asides.length
-            ? createElement("div", { class: "orbit-lint-aside-list" },
-                ...asides.map(item =>
-                  createElement("div", { class: "orbit-lint-aside-row", key: item.key },
-                    createElement("span", { class: "orbit-lint-aside-words" }, item.words || item.rule),
-                    h(Button, {
-                      label: W.bringBack,
-                      tone: "quiet",
-                      onPress: from => restoreAside(item.rule, item.words, from.event),
-                    }),
-                  ),
-                ),
-              )
-            : h(EmptyState, { reason: W.noAside, density: "inline" }),
-        ),
-      );
+      return [
+        ...rules.map(rule => {
+          const locked = rule.id === CONFLICT_RULE;
+          const on = state(locked || !quiet.has(rule.id));
+          return h(Switch, {
+            key: rule.id,
+            label: pair(rule.name),
+            note: locked ? W.alwaysOn : pair(rule.why),
+            on,
+            locked: locked ? W.alwaysOn : undefined,
+            onChange: (next: boolean) => void toggleRule(rule.id, next),
+          });
+        }),
+        sentence(W.asideHead, {}),
+        ...(asides.length
+          ? asides.map(item =>
+              h(ActionRow, { key: item.key, label: W.asideHead },
+                sentence(asWritten(item.words || item.rule), {}),
+                h(Button, {
+                  label: W.bringBack,
+                  tone: "quiet",
+                  onPress: from => restoreAside(item.rule, item.words, from.event),
+                }),
+              ),
+            )
+          : [h(EmptyState, { reason: W.noAside, density: "inline" })]),
+      ];
     },
   });
 }

@@ -1,9 +1,8 @@
-import { createElement } from "preact";
 import { patchNote } from "../../contracts/docmodel.ts";
 import type { NoteMark, NoteMarkClick, NoteMarkHost, NoteMarksCode } from "../../contracts/editor.ts";
 import { markInNotes, putAside, type NoteRepair } from "../../contracts/lint.ts";
 import { Refusal, type Context, type Stop } from "../../kernel/index.ts";
-import { Button, h, popover, screens, toast, type Child, type Words } from "../../ui/index.ts";
+import { ActionRow, asWritten, Button, h, popover, screens, sentence, toast, type Child, type Words } from "../../ui/index.ts";
 import type { LintDesk } from "./desk.ts";
 import type { Checked, Found } from "./parts.ts";
 
@@ -130,10 +129,9 @@ export function createMarks(context: Context, desk: LintDesk): NoteMarksCode {
 
       const open = popover({
         title: W.title,
-        draw: (close): Child =>
-          createElement("div", { class: "orbit-lint-popover" },
-            createElement("p", { class: "orbit-lint-popover-says" }, finding.says),
-            createElement("div", { class: "orbit-lint-popover-actions" },
+        draw: (close): Child => [
+            sentence(asWritten(finding.says), {}),
+            h(ActionRow, { label: W.title },
               ...finding.repairs.map((repair, idx) =>
                 h(Button, {
                   key: String(idx),
@@ -148,7 +146,7 @@ export function createMarks(context: Context, desk: LintDesk): NoteMarksCode {
                 onPress: from => stopShowing(close, from.event),
               }),
             ),
-          ),
+          ],
       });
       open({ ground, life: ground.host.life, at: click.target, spot: click.rect, event: click.event });
     },
