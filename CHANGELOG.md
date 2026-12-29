@@ -50,6 +50,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
 - GitHub publishing now stops when Orbit cannot verify that the note, its attachments, embeds and linked files are shared. Issues, comments and reviews also check vault links before sending.
 - The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.
 - A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
