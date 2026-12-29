@@ -401,9 +401,55 @@ Lists every change, vote, objection, comment and rule-derived step (vote start, 
 }
 ```
 
+### Import from an older store: Decisions (`decision.import-decisions`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `decision.record` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Decisions (`decision.import-decisions-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `decision.record` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
 ### Import legacy decision drafts (`decision.import-drafts`)
 
-Imports unsaved decision drafts left on this device by earlier Team and Personal versions without duplicates.
+Imports unsaved decision drafts left on this device by dev.23 team spaces (`orbit-decisions-drafts`) and personal spaces (`orbit-ui-draft:choice`) without duplicates.
 
 | Property | Value |
 | --- | --- |
@@ -499,7 +545,7 @@ Finds decisions by words, state and relation. Without a state: those to decide f
 
 ### List unsaved decision drafts (`decision.list-drafts`)
 
-Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from earlier Team or Personal versions.
+Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from dev.23 or Personal.
 
 | Property | Value |
 | --- | --- |
@@ -921,3 +967,4 @@ Takes one's own ballot back while the vote runs.
 | --- | --- | --- | --- |
 | `decision.discussion` | Discuss a decision | `decision.object` | Record your objection to this outcome. Leave it empty to withdraw it. |
 | `decision.history` | History of a decision | `decision.history` | Lists every change, vote, objection, comment and rule-derived step (vote start, extensions, deadline, tie, outcome and carry-out) for a decision in chronological order, with author and agent attribution. |
+| `decision.record` | Record of a decision | `decision.import-decisions`, `decision.import-decisions-solo` | Keep the old source, author and date without editing the original. Keep the old source, author and date without editing the original. |
