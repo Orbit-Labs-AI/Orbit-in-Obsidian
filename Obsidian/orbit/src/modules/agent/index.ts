@@ -1,11 +1,13 @@
 import { agentModule, cannot, createRequest, permission, requests, type Permit, type Terms, requestsOn, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { fields } from "../../contracts/editor.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
-import { implement, Refusal, type Eye, type Key, type Of, type Tx } from "../../kernel/index.ts";
+import { implement, Refusal, type Eye, type Item, type Key, type Of, type Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { admit, checked, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
+import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
 import { Runs } from "./requests.ts";
 import { drawRequests, undoBeside } from "./view.ts";
@@ -35,12 +37,26 @@ export default implement(agentModule, async context => {
     },
   });
   const answers = new Answers(context, runs);
+  let identity: IdentityReads | undefined;
+  let identityItem: Item<Record<never, never>, IdentityReads> | undefined;
+  context.defer(context.items(identityReads, items => {
+    identityItem = items[0];
+    identity = items[0]?.code;
+  }));
+  const readIdentity = async (): Promise<IdentityReads | undefined> => {
+    if (identity) return identity;
+    if (!identityItem) return undefined;
+    identity = identityItem.code ?? await identityItem.load().catch(() => undefined);
+    return identity;
+  };
   const draw = drawRequests(answers, () => ({ host: context.use(screens).host, fields: context.use(fields) }));
   const asked: PartCode["rows"] = (item, stay, show) => requestsOn(stay, item, found => { show(found.map(({ request }) => ({ key: request, title: "" }))); });
   return {
-    gives: { "agent.rules": drawBounds, "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
+    gives: { "agent.rules": drawBounds, "agent.counted": agentCounted(context), "agent.happened": agentHappened(context), "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
     operations: {
       ...answers.operations,
+      creditActivity: creditActivityHandler(context),
+      describeAttribution: describeAttributionHandler(context, readIdentity),
       settleRequest(tx, { request, answer }) {
         if (!answers.proves(request, answer)) throw cannot("over");
         const row = tx.get(requests, request);
