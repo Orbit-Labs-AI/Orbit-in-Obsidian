@@ -1886,3 +1886,24 @@ test(
     host.deactivate();
   },
 );
+
+test("an act without words puts no button into the text and is done by Mod+Enter, and a panel beside the text is a sign at the end of its line", { tags: ["editor.live-field", "editor.submit-keys"] }, async () => {
+  const host = createNoteHost(), hosts: NotePanelHost[] = [], runs: NotePickRun[] = [], line = "@Ada which paper?", text = line + "\nIts second line\n\nAfterwards";
+  host.activate({
+    triggers: () => [{ ...mention, waiting: () => ({ label: "" }), act: run => { runs.push(run); } }], noteMarks: () => [], isSuggestOpen: () => false,
+    notePanels: () => [{ id: "mention.box", data: {}, code: { watch(panelHost) { hosts.push(panelHost); return () => {}; } } }],
+  });
+  const pane = new NotePaneHarness(text, host.extension, { note: "Work.md" }), placed = (of: string) => pane.mountedWidgets.filter(({ el }) => el.classList.contains(of));
+  await flushMicrotasks();
+  pane.dispatch({ effects: addPicks.of([{ ...ada, from: 0, to: ada.text.length }]), selection: { anchor: line.length } });
+  assert.deepEqual(placed("orbit-note-pick-action"), []);
+  pane.fireDom("keydown", new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS }));
+  assert.equal(runs.length, 1);
+  const panel = { id: "undo", at: 4, pickId: ada.id, render(el: HTMLElement) { el.textContent = "Undo"; } };
+  hosts[0]!.set([{ ...panel, beside: true }]);
+  assert.deepEqual(placed("orbit-note-panel").map(({ from, block, el }) => [from, Boolean(block), el.tagName.toLowerCase()]), [[line.length, false, "span"]]);
+  hosts[0]!.set([panel]);
+  assert.deepEqual(placed("orbit-note-panel").map(({ block }) => Boolean(block)), [true], "the same panel with something to say stands below again");
+  assert.equal(pane.state.doc.toString(), text);
+  pane.destroy();
+});

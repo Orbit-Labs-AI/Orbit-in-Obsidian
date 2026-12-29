@@ -65,6 +65,7 @@
 @import "./parts/thread/thread.css";
 @import "./parts/margin/margin.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./contrast.css";
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";

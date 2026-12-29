@@ -114,6 +114,7 @@ const version = shape({
   reason: one({
     carrier: { zh: "同步", en: "Sync" }, takeover: { zh: "接管", en: "Takeover" },
     module: { zh: "编辑", en: "Edit" }, merge: { zh: "合并", en: "Merge" }, restore: { zh: "恢复", en: "Restore" },
+    deletion: { zh: "删除", en: "Deletion" },
   }),
 });
 export type Version = Of<typeof version>;
