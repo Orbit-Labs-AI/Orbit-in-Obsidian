@@ -3,12 +3,13 @@ import { comments } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { requestKey, type Known, type Requests } from "../../contracts/mention.ts";
+import { putAwayRequest, requestKey, type Known, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
 import { derived, screens, state, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
+import { leftOn } from "./left.ts";
 import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
@@ -111,15 +112,27 @@ export function wireMention(context: Context): { readonly around: Around; readon
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path); return file ? { to: "file", file } : { to: "file", path }; },
   });
-  const seen = state<{ readonly draw: Draw } | undefined>(undefined);
+  const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
+  context.modules(() => { hasAgent.value = context.isOn(agentModule); });
+  let unfile: (() => void) | undefined;
+  context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
+  context.defer(() => unfile?.());
   only(context, requestsView, code => { seen.value = code; });
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines,
     now: () => context.now(),
     after: (ms, key, run) => context.work.after(ms, key, run),
+    forget: key => context.work.forget(key),
+    left(note, show) {
+      const files = derived(() => { void filed.value; return (hasAgent.value && register.value?.keysOf(note) || []).join(" "); });
+      let end = (): void => undefined;
+      const stop = files.subscribe(on => { end(); end = leftOn(stay, on.split(" ").filter(Boolean) as FileKey[], show); });
+      return () => { stop(); end(); };
+    },
     report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
     press: event => ui.pressed(event),
     nameOf: agent => nameOf(agents.peek(), agent),
+    async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
     draw(request, el, life, hide) {
       const { draw } = seen.peek() ?? {};
       if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });

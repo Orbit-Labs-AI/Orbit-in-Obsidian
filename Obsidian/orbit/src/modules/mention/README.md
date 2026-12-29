@@ -16,12 +16,15 @@ Turns an @ into an agent or a note, and hands what somebody asks to the module `
 | `names.ts` | Reads and writes names in a text |
 | `ask.ts`, `sendings.ts`, `intent.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
 | `waiting.ts` | An agent's name in the text of a note: it waits with Ask beside it, and what is below the paragraph |
+| `left.ts` | Which requests of a note are at work or ended without an answer in its place |
 | `question.ts` | The question before another person's agent gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
 
 ## In the text of a note
 
-A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A box below the paragraph, which is drawn and never written, shows the model before the question, then how far the request came; Hide takes it away. If nobody could be asked, the reason stands there and the name waits again.
+A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A box below the paragraph, which is drawn and never written, shows the model before the question, then how far the request came; Hide puts it away. If nobody could be asked, the reason stands there and the name waits again.
+
+**A request that was sent doesn't hang on its name.** If the paragraph or the name is cut, one box stays in the note where the question stood. It repeats the question and says why the answer wasn't written, and the answer can be read and copied there; nothing is written at a guessed place. When the note is opened again, also after a restart, the box stands at its top. It stays until the answer is put in a place or thrown away, or until Hide, which holds on this device (`mention.put-away`). Hide while the agent works lasts only until the request ends without an answer in its place.
 
 What waits is known only to the window in which it was picked. It is kept while other notes are open, but after a restart the name is plain text. In a team, a note without a lasting key is refused, because Orbit can't tell yet whether it is private.
 

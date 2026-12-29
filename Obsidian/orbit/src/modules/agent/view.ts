@@ -5,7 +5,7 @@ import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, type Child, type From, type Host, type Life, type Surface, type Words,
+  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
 } from "../../ui/index.ts";
 
 type Looked = Of<typeof viewAnswer.output>;
@@ -21,6 +21,8 @@ const words = {
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
   partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
+  copy: ["复制回答", "Copy the answer"],
+  copied: ["回答已复制", "Answer copied"],
   drop: ["丢弃", "Throw it away"],
   part: ["已写出的部分", "What was written so far"],
   now: ["原处现在的文字", "What stands there now"],
@@ -51,7 +53,7 @@ export const lineOf = (is: RequestSeen["state"], answer: { readonly state: KeptA
   : answer?.state === "dropped" || answer?.state === "undone" ? { mark: "canceled", says: words[answer.state] }
   : { mark: MARKS[is], says: answer?.state === "placed" && is === "stopped" ? words.partial : both(states[is]) };
 
-function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live }: Surface<any, Stay>): () => Child {
+function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
   const { on, done, end } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const ids = derived(() => found.value.map(({ request }) => request).join(" "));
@@ -120,6 +122,10 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
           if (press.does === "place") return stay.call(placeAnswer, { request, seen: press.seen }, { press: by });
           reviewed.set(request, press.seen);
           return look(request);
+        }) }),
+        h(Button, { key: "copy", icon: "copy", label: words.copy, onPress: act(request, async () => {
+          await ground.host.home.win.peek().navigator.clipboard.writeText(text);
+          toast(ground, { key: `copy ${request}`, text: words.copied });
         }) }),
         h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
     ];

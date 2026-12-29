@@ -1,4 +1,4 @@
-import { canonical, isWhole, mentionModule, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import { canonical, isWhole, mentionModule, putAway, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture } from "../../kernel/index.ts";
 import { Asking, type Around } from "./ask.ts";
@@ -28,6 +28,9 @@ export const createMentionModule = (around: Around, front?: Front) => implement(
   return {
     gives: { "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels },
     operations: {
+      putAwayRequest(tx, { request, at }) {
+        if (!tx.get(putAway, request)) tx.create(putAway, { at }, { key: request });
+      },
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;
         if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && ask.request === requestKey(key, ask.to) && isWhole(ask))) return refuse("invalid");

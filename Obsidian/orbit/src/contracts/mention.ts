@@ -335,6 +335,15 @@ export const sendings = collection({
   fields: { asks: allAsked, source: maybe(text<Key>(400)), at: text(40), until: text(40) },
 });
 
+export const putAway = collection({
+  id: "mention.put-away",
+  feature: "mention.ask-here",
+  name: { zh: "在笔记里收起的请求", en: "Requests put away in a note" },
+  place: "device",
+  key: { request: key("request") },
+  fields: { at: text(40) },
+});
+
 export const refusals = {
   stored: { zh: "这次发送已经存下，内容不能再改", en: "This sending is already stored and can’t be changed" },
   invalid: { zh: "请求与它的摘要不符", en: "A request doesn’t match its digest" },
@@ -376,12 +385,24 @@ export const settleSending = operation({
   refuses: { open: refusals.open, "other-person": refusals["other-person"] },
 });
 
+export const putAwayRequest = operation({
+  id: "mention.put-away-request",
+  feature: "mention.ask-here",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "收起笔记里的请求", en: "Put a request away in its note" },
+  what: { zh: "一个已经结束的请求不再显示在它的笔记里；保留的回答仍在这台设备上。", en: "A request that has ended is no longer shown in its note; an answer that was kept stays on this device." },
+  input: shape({ request: key("request"), at: text(40) }),
+  writes: [writes(putAway, { create: true })],
+});
+
 export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
-  collections: [sendings],
-  operations: { settleSending, storeSending },
+  collections: [putAway, sendings],
+  operations: { putAwayRequest, settleSending, storeSending },
   points: [asking],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
