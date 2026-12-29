@@ -41,6 +41,7 @@ function fakeScreens(getOrbit: () => Orbit): Screens {
     notes: {} as never,
     open: async () => {},
     lines: () => [],
+    again() {},
   };
 }
 

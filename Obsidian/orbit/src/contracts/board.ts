@@ -164,7 +164,7 @@ export interface LayoutData {
  * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
  */
 export interface LayoutSeat<Rows, Read> {
-  /** What the view shows, as List, Table and Columns get it. */
+  /** What the view shows, as List, Table and Columns get it. The `id` of a row is the key of its record, as in `read`. */
   readonly rows: Rows
   /** The one reading of all tasks, also of those that the view leaves out. */
   readonly read: Read

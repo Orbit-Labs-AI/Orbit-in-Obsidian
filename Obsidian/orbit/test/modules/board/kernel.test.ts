@@ -15,7 +15,7 @@ import { lineOf } from "../../../src/modules/board/view/words.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
 import type { Spot } from "../../../src/ui/index.ts"
 import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
-import { boardOn } from "./stand.ts"
+import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -297,7 +297,7 @@ function boardSurface(orbit: Orbit) {
   const ground = { host, view, clock: { now: () => 0, after: () => () => {} }, win: { value: {}, peek: () => ({}) }, report: (error: unknown) => { throw error } }
   const shelf = footShelf(ground as never, life as never, () => true)
   const stay = orbit.stay(orbit.me, end.signal)
-  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device)
+  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device, around)
   return {
     board: viewBoard, ground, shelf,
     close() { host.life.ended = true; end.abort(); for (const stop of cleanups.splice(0).reverse()) stop() },
