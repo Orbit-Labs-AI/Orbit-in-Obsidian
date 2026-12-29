@@ -1,10 +1,10 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { comments, threads } from "../../../src/contracts/comment.ts";
-import { ensureFile, fileKey, getFile, pagePrivacy, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
-import { contract, implement, operation, shape, text, writes, type Module } from "../../../src/kernel/index.ts";
-import { World } from "../../kit/world/world.ts";
-import { expectState, VaultDevice } from "./harness.ts";
+import { ensureFile, fileKey, fileRegister, getFile, pagePrivacy, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
+import { contract, files, implement, offer, operation, shape, text, writes, type Module } from "../../../src/kernel/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { documentEntry, expectState, VaultDevice, VaultFiles } from "./harness.ts";
 import preview from "./preview-a9fef3178.json" with { type: "json" };
 
 const add = operation({
@@ -74,30 +74,71 @@ function words(device: VaultDevice, keys: readonly FileKey[]) {
   }).sort();
 }
 
+test("The first lookup of a private preview note reports it present only to the owner while its private key is pending", { tags: ["document.move-tracking"] }, async () => {
+  const path = "私有/Pay.md", file = "file:x07b32bd9g";
+  for (const who of ["owner", "path", "agent", "colleague", "register"]) {
+    const world = new World(6908), vault = new VaultFiles(() => world.now, () => {});
+    const device = new class extends Device {
+      override setup() { return { ...super.setup(), services: [offer(files, vault.service)] }; }
+    }(world, [documentEntry], "ada");
+    for (const [name, contents] of Object.entries(preview)) device.disk.put(name, contents);
+    vault.seed(path, "Pay", 1000);
+    const orbit = await device.open();
+    if (who === "register") {
+      const states: string[] = [];
+      const stop = orbit.me.items(fileRegister, items => {
+        const register = items[0]?.code;
+        if (register) states.push(register.about(file, orbit.me).is);
+      });
+      await world.finish(orbit.still());
+      stop();
+      strictEqual(states[0], "unknown");
+    } else {
+      const reader = who === "agent" ? orbit.as({ person: "ada", agent: { id: "bot" } }, "agent")
+        : who === "colleague" ? orbit.as({ person: "ben" }, "window") : orbit.me;
+      const { out } = await world.finish(reader.call(getFile, who === "path" ? { path } : { file }));
+      if (who === "owner" || who === "path") {
+        strictEqual(out.is, "here");
+        strictEqual(out.private, true);
+        strictEqual(out.path, path);
+      } else {
+        strictEqual(out.is, "deleted");
+        strictEqual(out.path, null);
+        deepStrictEqual(out.keys, [file]);
+      }
+    }
+    await world.finish(orbit.still());
+    const settled = (await world.finish(orbit.me.call(getFile, { file }))).out;
+    strictEqual(settled.is, "here");
+    strictEqual(settled.keys.length, 2);
+    await device.close();
+  }
+});
+
 test("Opening the preview store restores discussions before a command, only for notes on this device, and only once", { tags: ["document.move-tracking"] }, async () => {
   const world = new World(6653), device = new CommentDevice(world);
   const path = "私有/Pay.md", old = "file:x07b32bd9g";
   for (const [name, contents] of Object.entries(preview)) device.disk.put(name, contents);
   const shared = log(device);
   await device.open();
-  strictEqual((await device.register()).about(old).is, "deleted");
+  strictEqual((await device.register()).about(old, device.orbit.me).is, "deleted");
   strictEqual(log(device, "private/log/"), "");
   await device.close();
   device.vault.seed(path, "Pay", 1000);
   await device.open();
   const register = await device.register();
-  const current = register.keyOf(path);
+  const current = register.keyOf(path, device.orbit.me);
   ok(current && current !== old);
-  deepStrictEqual(register.keysOf(path), [current, old]);
-  strictEqual(expectState(register.about(old), "here").private, true);
-  deepStrictEqual(words(device, register.keysOf(path)), ["Before the update"]);
+  deepStrictEqual(register.keysOf(path, device.orbit.me), [current, old]);
+  strictEqual(expectState(register.about(old, device.orbit.me), "here").private, true);
+  deepStrictEqual(words(device, register.keysOf(path, device.orbit.me)), ["Before the update"]);
   strictEqual(log(device), shared);
   const acts = await device.countActs();
   const privateLog = log(device, "private/log/");
   ok(privateLog.includes(old) && privateLog.includes(current));
   await device.close();
   await device.open();
-  deepStrictEqual((await device.register()).keysOf(path), [current, old]);
+  deepStrictEqual((await device.register()).keysOf(path, device.orbit.me), [current, old]);
   strictEqual(await device.countActs(), acts);
   strictEqual(log(device, "private/log/"), privateLog);
   strictEqual(log(device), shared);
@@ -125,7 +166,7 @@ for (const scenario of ["preview a9fef3178", "move in", "move out", "make a fold
         const other = await comment(d, "Work/Other.md", "Unrelated");
         d.vault.moveFolder("Work", "私有");
         await world.run();
-        ok((await d.register()).keysOf("私有/Other.md").includes(other));
+        ok((await d.register()).keysOf("私有/Other.md", d.orbit.me).includes(other));
       } else ok(d.vault.rename(start, path));
       await world.run();
     }
@@ -136,24 +177,24 @@ for (const scenario of ["preview a9fef3178", "move in", "move out", "make a fold
     const check = async (device: VaultDevice) => {
       const register = await device.register();
       const keys = [current, old];
-      strictEqual(register.keyOf(path), current);
-      deepStrictEqual(register.keysOf(path), keys);
+      strictEqual(register.keyOf(path, device.orbit.me), current);
+      deepStrictEqual(register.keysOf(path, device.orbit.me), keys);
       deepStrictEqual(words(device, keys), ["After the update", "Before the update"]);
       for (const key of keys) {
-        const about = expectState(register.about(key), "here");
+        const about = expectState(register.about(key, device.orbit.me), "here");
         strictEqual(about.key, current);
         strictEqual(about.path, path);
         strictEqual(about.private, !out);
         deepStrictEqual(about.keys, keys);
-        deepStrictEqual(register.keysOf(key), keys);
-        strictEqual(register.canonical(key), current);
+        deepStrictEqual(register.keysOf(key, device.orbit.me), keys);
+        strictEqual(register.canonical(key, device.orbit.me), current);
         const answer = (await world.finish(device.orbit.me.call(getFile, { file: key }))).out;
         strictEqual(answer.is, "here");
         strictEqual(answer.path, path);
         strictEqual(answer.private, !out);
         deepStrictEqual(answer.keys, keys);
       }
-      ok(register.same(current, old));
+      ok(register.same(current, old, device.orbit.me));
       const bot = device.orbit.as({ person: "ben", agent: { id: "bot" } }, "agent");
       const hidden = (await world.finish(bot.call(getFile, { file: personal }))).out;
       strictEqual(hidden.is, "unknown");
@@ -161,7 +202,7 @@ for (const scenario of ["preview a9fef3178", "move in", "move out", "make a fold
       strictEqual(visible.is, out ? "here" : "deleted");
       deepStrictEqual(visible.keys, [common]);
       ok(!JSON.stringify(visible).includes(mine));
-      deepStrictEqual(register.keysOf(path), keys);
+      deepStrictEqual(register.keysOf(path, device.orbit.me), keys);
       strictEqual(device.orbit.problems.length, 0);
     };
     await check(d);
@@ -182,15 +223,55 @@ for (const scenario of ["preview a9fef3178", "move in", "move out", "make a fold
     if (out) colleague.vault.seed(path, "Pay", 1000);
     await colleague.open();
     const theirs = await colleague.register();
-    deepStrictEqual(theirs.keysOf(common), [common]);
-    strictEqual(theirs.about(common).is, out ? "here" : "deleted");
-    strictEqual(theirs.about(personal).is, "unknown");
+    deepStrictEqual(theirs.keysOf(common, colleague.orbit.me), [common]);
+    strictEqual(theirs.about(common, colleague.orbit.me).is, out ? "here" : "deleted");
+    strictEqual(theirs.about(personal, colleague.orbit.me).is, "unknown");
     deepStrictEqual(words(colleague, [common, personal]), [out ? "After the update" : "Before the update"]);
     ok(!log(colleague).includes(personal));
     await colleague.close();
     await d.close();
   });
 }
+
+test("A colleague renaming a formerly private note cannot strand the owner's private discussion", { tags: ["document.move-tracking"] }, async () => {
+  const world = new World(6759), owner = new CommentDevice(world);
+  const mine = "Private/Note.md", shared = "Work/Report.md", next = "Work/Archived report.md";
+  owner.vault.seed(mine, "report", 1000);
+  await owner.open();
+  const register = await owner.register();
+  const personal = await comment(owner, mine, "Only for me");
+  ok(owner.vault.rename(mine, shared));
+  await world.run();
+  const common = await comment(owner, shared, "For everyone");
+  deepStrictEqual(register.keysOf(shared, owner.orbit.me), [common, personal]);
+  const colleague = copy(owner, "ben");
+  colleague.vault.seed(shared, "report", 1000);
+  await colleague.open();
+  ok(colleague.vault.rename(shared, next));
+  await world.run();
+  strictEqual((await colleague.register()).keyOf(next, colleague.orbit.me), common);
+  ok(owner.vault.rename(shared, next, { is: "carrier" }));
+  await world.run();
+  for (const name of colleague.disk.names("log/")) {
+    if (!owner.disk.peek(name)) owner.disk.put(name, colleague.disk.peek(name)!);
+  }
+  await world.run();
+  const check = (reg: typeof register) => {
+    deepStrictEqual(reg.keysOf(next, owner.orbit.me), [common, personal]);
+    strictEqual(expectState(reg.about(personal, owner.orbit.me), "here").path, next);
+    deepStrictEqual(words(owner, reg.keysOf(next, owner.orbit.me)), ["For everyone", "Only for me"]);
+  };
+  check(register);
+  strictEqual(log(owner), log(colleague));
+  ok(!log(owner).includes(personal));
+  ok(log(owner, "private/log/").includes(common));
+  await owner.close();
+  await owner.open();
+  check(await owner.register());
+  strictEqual(owner.orbit.problems.length, 0);
+  await owner.close();
+  await colleague.close();
+});
 
 test("Repeated moves, even to different private paths, reuse the same two keys", { tags: ["document.move-tracking"] }, async () => {
   const world = new World(6403), d = new CommentDevice(world);
@@ -202,12 +283,12 @@ test("Repeated moves, even to different private paths, reuse the same two keys",
   for (const path of ["Private/One.md", "私人/Two.md", "Private/Three.md"]) {
     ok(d.vault.rename("Plan.md", path));
     await world.run();
-    second ??= register.keyOf(path);
+    second ??= register.keyOf(path, d.orbit.me);
     ok(second);
-    deepStrictEqual(register.keysOf(path), [second, first]);
+    deepStrictEqual(register.keysOf(path, d.orbit.me), [second, first]);
     ok(d.vault.rename(path, "Plan.md"));
     await world.run();
-    deepStrictEqual(register.keysOf("Plan.md"), [first, second]);
+    deepStrictEqual(register.keysOf("Plan.md", d.orbit.me), [first, second]);
   }
   strictEqual([...d.orbit.me.all(registeredFiles)].length, 2);
   strictEqual(d.orbit.problems.length, 0);

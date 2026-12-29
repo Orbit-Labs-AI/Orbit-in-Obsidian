@@ -32,11 +32,11 @@ test("follows single renames from typed, other and orbit origins and emits regis
   device.vault.rename("Notes/C.md", "Notes/C-renamed.md", { is: "orbit", by: { person: "ada" }, module: "lifecycle" });
   await world.finish(device.orbit.still());
 
-  strictEqual(reg.keyOf("Notes/A.md"), undefined);
-  strictEqual(reg.keyOf("Notes/A-renamed.md"), kA);
-  strictEqual(expectState(reg.about(kA), "here").path, "Notes/A-renamed.md");
-  strictEqual(reg.keyOf("Notes/B-renamed.md"), kB);
-  strictEqual(reg.keyOf("Notes/C-renamed.md"), kC);
+  strictEqual(reg.keyOf("Notes/A.md", device.orbit.me), undefined);
+  strictEqual(reg.keyOf("Notes/A-renamed.md", device.orbit.me), kA);
+  strictEqual(expectState(reg.about(kA, device.orbit.me), "here").path, "Notes/A-renamed.md");
+  strictEqual(reg.keyOf("Notes/B-renamed.md", device.orbit.me), kB);
+  strictEqual(reg.keyOf("Notes/C-renamed.md", device.orbit.me), kC);
   ok(watched > 0);
   ok(changes.some(c => c.moved.some(m => m.key === kA && m.from === "Notes/A.md" && m.to === "Notes/A-renamed.md")));
   unwatch();
@@ -72,13 +72,13 @@ test("moving a folder of 500 notes updates all 500 keys in one act, leaves sibli
 
   strictEqual(actsAfter - actsBefore, 1);
   for (const [k, nextPath] of expected) {
-    const state = reg.about(k);
+    const state = reg.about(k, device.orbit.me);
     strictEqual(state.is, "here");
     strictEqual(state.path, nextPath);
-    strictEqual(reg.keyOf(nextPath), k);
+    strictEqual(reg.keyOf(nextPath, device.orbit.me), k);
   }
-  strictEqual(reg.keyOf("Archive/New/unregistered.md"), undefined);
-  strictEqual(expectState(reg.about(siblingKey), "here").path, "Projects/Old2/sibling.md");
+  strictEqual(reg.keyOf("Archive/New/unregistered.md", device.orbit.me), undefined);
+  strictEqual(expectState(reg.about(siblingKey, device.orbit.me), "here").path, "Projects/Old2/sibling.md");
   strictEqual(device.vault.counts.reads, 0);
   strictEqual(device.vault.counts.writes, 0);
 });
@@ -106,8 +106,8 @@ test("a rename that arrived from another device via carrier is not written a sec
   const k2 = (await world.finish(mac.orbit.me.call(ensureFile, { path: "Notes/Shared2.md" }))).out.file;
   await syncLogs();
   const miniReg = await mini.register();
-  strictEqual(miniReg.about(k1).is, "here");
-  strictEqual(miniReg.about(k2).is, "here");
+  strictEqual(miniReg.about(k1, mini.orbit.me).is, "here");
+  strictEqual(miniReg.about(k2, mini.orbit.me).is, "here");
 
   mac.vault.rename("Notes/Shared1.md", "Notes/Shared1-moved.md", { is: "typed" });
   await world.finish(mac.orbit.still());
@@ -119,7 +119,7 @@ test("a rename that arrived from another device via carrier is not written a sec
   mini.vault.rename("Notes/Shared1.md", "Notes/Shared1-moved.md", { is: "carrier" });
   await world.finish(mini.orbit.still());
   strictEqual(await mini.countActs(), actsAfterLogSync);
-  strictEqual(expectState(miniReg.about(k1), "here").path, "Notes/Shared1-moved.md");
+  strictEqual(expectState(miniReg.about(k1, mini.orbit.me), "here").path, "Notes/Shared1-moved.md");
 
   mac.vault.rename("Notes/Shared2.md", "Notes/Shared2-moved.md", { is: "typed" });
   await world.finish(mac.orbit.still());
@@ -129,7 +129,7 @@ test("a rename that arrived from another device via carrier is not written a sec
   strictEqual(await mini.countActs(), actsBeforeFileFirst);
   await syncLogs();
   strictEqual(await mini.countActs(), actsBeforeFileFirst + 1);
-  strictEqual(expectState(miniReg.about(k2), "here").path, "Notes/Shared2-moved.md");
+  strictEqual(expectState(miniReg.about(k2, mini.orbit.me), "here").path, "Notes/Shared2-moved.md");
 });
 
 for (const closed of [true, false]) test(`an inferred edit survives restart without blocking the delayed rename, closed: ${closed}`, async () => {
@@ -164,7 +164,7 @@ for (const closed of [true, false]) test(`an inferred edit survives restart with
   await b.open();
   await sync();
   const reg = await b.register();
-  strictEqual(expectState(reg.about(key), "here").path, "Archive.md");
+  strictEqual(expectState(reg.about(key, b.orbit.me), "here").path, "Archive.md");
   strictEqual((await world.finish(b.orbit.me.call(ensureFile, { path: "Archive.md" }))).out.file, key);
 });
 
@@ -200,12 +200,12 @@ test("a carrier move onto a deleted note cannot link the two keys before the log
     await world.finish(d.orbit.still());
   }
   const reg = await b.register();
-  strictEqual(reg.same(mover, displaced), false);
-  strictEqual(reg.about(displaced).is, "on-its-way");
+  strictEqual(reg.same(mover, displaced, b.orbit.me), false);
+  strictEqual(reg.about(displaced, b.orbit.me).is, "on-its-way");
   await sync();
-  strictEqual(reg.about(displaced).is, "deleted");
-  strictEqual(expectState(reg.about(mover), "here").path, "To.md");
-  strictEqual(reg.same(mover, displaced), false);
+  strictEqual(reg.about(displaced, b.orbit.me).is, "deleted");
+  strictEqual(expectState(reg.about(mover, b.orbit.me), "here").path, "To.md");
+  strictEqual(reg.same(mover, displaced, b.orbit.me), false);
 });
 
 for (const order of ["log first", "files first"]) test(`a carrier swap waits for both files and log: ${order}`, async () => {
@@ -239,13 +239,13 @@ for (const order of ["log first", "files first"]) test(`a carrier swap waits for
   const reg = await b.register();
   if (order === "log first") await sync();
   else await swap(b, { is: "carrier" });
-  strictEqual(reg.about(alpha).is, "on-its-way");
-  strictEqual(reg.about(beta).is, "on-its-way");
+  strictEqual(reg.about(alpha, b.orbit.me).is, "on-its-way");
+  strictEqual(reg.about(beta, b.orbit.me).is, "on-its-way");
   if (order === "log first") await swap(b, { is: "carrier" });
   else await sync();
-  strictEqual(expectState(reg.about(alpha), "here").path, "B.md");
-  strictEqual(expectState(reg.about(beta), "here").path, "A.md");
-  strictEqual(reg.same(alpha, beta), false);
+  strictEqual(expectState(reg.about(alpha, b.orbit.me), "here").path, "B.md");
+  strictEqual(expectState(reg.about(beta, b.orbit.me), "here").path, "A.md");
+  strictEqual(reg.same(alpha, beta, b.orbit.me), false);
 });
 
 test("while Orbit was closed: clear single rename and clear 500-note folder move are followed without reading notes; ambiguous cases become deleted and new", async () => {
@@ -299,26 +299,26 @@ test("while Orbit was closed: clear single rename and clear 500-note folder move
   strictEqual(device.vault.counts.bytes, 0);
   strictEqual(device.vault.counts.writes, 0);
 
-  strictEqual(expectState(reg.about(kSolo), "here").path, "Notes/Solo-renamed.md");
-  strictEqual(reg.keyOf("Notes/Solo-renamed.md"), kSolo);
+  strictEqual(expectState(reg.about(kSolo, device.orbit.me), "here").path, "Notes/Solo-renamed.md");
+  strictEqual(reg.keyOf("Notes/Solo-renamed.md", device.orbit.me), kSolo);
 
   for (const [k, newPath] of packKeys) {
-    strictEqual(expectState(reg.about(k), "here").path, newPath);
-    strictEqual(reg.keyOf(newPath), k);
+    strictEqual(expectState(reg.about(k, device.orbit.me), "here").path, newPath);
+    strictEqual(reg.keyOf(newPath, device.orbit.me), k);
   }
 
-  strictEqual(reg.about(kTwinA).is, "deleted");
-  strictEqual(reg.about(kTwinB).is, "deleted");
-  strictEqual(reg.keyOf("Notes/TwinA-moved.md"), undefined);
-  strictEqual(reg.keyOf("Notes/TwinB-moved.md"), undefined);
+  strictEqual(reg.about(kTwinA, device.orbit.me).is, "deleted");
+  strictEqual(reg.about(kTwinB, device.orbit.me).is, "deleted");
+  strictEqual(reg.keyOf("Notes/TwinA-moved.md", device.orbit.me), undefined);
+  strictEqual(reg.keyOf("Notes/TwinB-moved.md", device.orbit.me), undefined);
 
-  strictEqual(reg.about(kGone).is, "deleted");
-  strictEqual(reg.keyOf("Notes/BrandNew.md"), undefined);
+  strictEqual(reg.about(kGone, device.orbit.me).is, "deleted");
+  strictEqual(reg.keyOf("Notes/BrandNew.md", device.orbit.me), undefined);
 
-  strictEqual(expectState(reg.about(kComeBack), "here").path, "Notes/ComeBack.md");
-  strictEqual(reg.keyOf("Notes/ComeBack.md"), kComeBack);
+  strictEqual(expectState(reg.about(kComeBack, device.orbit.me), "here").path, "Notes/ComeBack.md");
+  strictEqual(reg.keyOf("Notes/ComeBack.md", device.orbit.me), kComeBack);
 
-  strictEqual(expectState(reg.about(kNeverSeen), "on-its-way").path, "Notes/StillSyncing.md");
+  strictEqual(expectState(reg.about(kNeverSeen, device.orbit.me), "on-its-way").path, "Notes/StillSyncing.md");
   deepStrictEqual(device.orbit.problems, []);
 });
 
@@ -332,11 +332,11 @@ test("an offline edit stays put if no other file carries the earlier size and ti
   await d.close();
   d.vault.seed("A.md", "revision", 2000);
   await d.open();
-  strictEqual((await d.register()).keyOf("A.md"), out.file);
+  strictEqual((await d.register()).keyOf("A.md", d.orbit.me), out.file);
   await d.close();
   d.vault.renameSilent("A.md", "B.md");
   await d.open();
-  strictEqual((await d.register()).keyOf("B.md"), out.file);
+  strictEqual((await d.register()).keyOf("B.md", d.orbit.me), out.file);
 });
 
 test("external delete+create pair in one filesChanged batch with matching unique metadata is recognized as a move", async () => {
@@ -360,8 +360,8 @@ test("external delete+create pair in one filesChanged batch with matching unique
   });
   await world.finish(device.orbit.still());
 
-  strictEqual(expectState(reg.about(k), "here").path, "Notes/MovedExternally.md");
-  strictEqual(reg.keyOf("Notes/MovedExternally.md"), k);
+  strictEqual(expectState(reg.about(k, device.orbit.me), "here").path, "Notes/MovedExternally.md");
+  strictEqual(reg.keyOf("Notes/MovedExternally.md", device.orbit.me), k);
 });
 
 test("same-batch swap, delete-then-move onto replaced path, and move-then-delete preserve distinct keys without false merges", async () => {
@@ -404,18 +404,18 @@ test("same-batch swap, delete-then-move onto replaced path, and move-then-delete
   device.vault.emitRaw(batch);
   await world.finish(device.orbit.still());
 
-  strictEqual(expectState(reg.about(kAlpha), "here").path, "Notes/Beta.md");
-  strictEqual(expectState(reg.about(kBeta), "here").path, "Notes/Alpha.md");
-  strictEqual(reg.keyOf("Notes/Beta.md"), kAlpha);
-  strictEqual(reg.keyOf("Notes/Alpha.md"), kBeta);
-  strictEqual(reg.same(kAlpha, kBeta), false);
+  strictEqual(expectState(reg.about(kAlpha, device.orbit.me), "here").path, "Notes/Beta.md");
+  strictEqual(expectState(reg.about(kBeta, device.orbit.me), "here").path, "Notes/Alpha.md");
+  strictEqual(reg.keyOf("Notes/Beta.md", device.orbit.me), kAlpha);
+  strictEqual(reg.keyOf("Notes/Alpha.md", device.orbit.me), kBeta);
+  strictEqual(reg.same(kAlpha, kBeta, device.orbit.me), false);
 
-  strictEqual(expectState(reg.about(kKeep), "here").path, "Notes/Replaced.md");
-  strictEqual(reg.keyOf("Notes/Replaced.md"), kKeep);
-  strictEqual(reg.about(kReplaced).is, "deleted");
-  strictEqual(reg.same(kKeep, kReplaced), false);
+  strictEqual(expectState(reg.about(kKeep, device.orbit.me), "here").path, "Notes/Replaced.md");
+  strictEqual(reg.keyOf("Notes/Replaced.md", device.orbit.me), kKeep);
+  strictEqual(reg.about(kReplaced, device.orbit.me).is, "deleted");
+  strictEqual(reg.same(kKeep, kReplaced, device.orbit.me), false);
 
-  strictEqual(reg.about(kShort).is, "deleted");
+  strictEqual(reg.about(kShort, device.orbit.me).is, "deleted");
 });
 
 test("carrier rename in log-first order updates device snapshot so later offline rename and delete reconcile cleanly", async () => {
@@ -456,9 +456,9 @@ test("carrier rename in log-first order updates device snapshot so later offline
   await mini.open();
   const miniReg = await mini.register();
 
-  strictEqual(expectState(miniReg.about(kMove), "here").path, "Notes/CarrierMove-v3.md");
-  strictEqual(miniReg.keyOf("Notes/CarrierMove-v3.md"), kMove);
-  strictEqual(miniReg.about(kDel).is, "deleted");
+  strictEqual(expectState(miniReg.about(kMove, mini.orbit.me), "here").path, "Notes/CarrierMove-v3.md");
+  strictEqual(miniReg.keyOf("Notes/CarrierMove-v3.md", mini.orbit.me), kMove);
+  strictEqual(miniReg.about(kDel, mini.orbit.me).is, "deleted");
 });
 
 test("registerChanged emits moved entries for >200-file folder moves and even when keyOf runs before the live frame ticks", async () => {
@@ -486,7 +486,7 @@ test("registerChanged emits moved entries for >200-file folder moves and even wh
 
   device.vault.renameSilent("Notes/Single.md", "Notes/Single-v2.md");
   await world.finish(device.orbit.me.call(updateRegister, { moved: [{ from: "Notes/Single.md", to: "Notes/Single-v2.md" }] }));
-  strictEqual(reg.keyOf("Notes/Single-v2.md"), kSingle);
+  strictEqual(reg.keyOf("Notes/Single-v2.md", device.orbit.me), kSingle);
   await world.finish(device.orbit.still());
 
   ok(changes.some(c => c.moved.some(m => m.key === kSingle && m.from === "Notes/Single.md" && m.to === "Notes/Single-v2.md")));
@@ -513,18 +513,18 @@ test("macOS NFD and NFC equivalent paths resolve to the same registered file dur
 
   const k = (await world.finish(device.orbit.me.call(ensureFile, { path: nfc }))).out.file;
   await world.finish(device.orbit.still());
-  strictEqual(reg.keyOf(nfc), k);
-  strictEqual(reg.keyOf(nfd), k);
-  strictEqual(expectState(reg.about(k), "here").key, k);
+  strictEqual(reg.keyOf(nfc, device.orbit.me), k);
+  strictEqual(reg.keyOf(nfd, device.orbit.me), k);
+  strictEqual(expectState(reg.about(k, device.orbit.me), "here").key, k);
 
   await device.close();
   await device.open();
   const regAfter = await device.register();
-  strictEqual(regAfter.keyOf(nfc), k);
-  strictEqual(regAfter.keyOf(nfd), k);
+  strictEqual(regAfter.keyOf(nfc, device.orbit.me), k);
+  strictEqual(regAfter.keyOf(nfd, device.orbit.me), k);
 
   device.vault.rename(nfd, "Notes/latte.md", { is: "typed" });
   await world.finish(device.orbit.still());
-  strictEqual(expectState(regAfter.about(k), "here").path, "Notes/latte.md");
-  strictEqual(regAfter.keyOf("Notes/latte.md"), k);
+  strictEqual(expectState(regAfter.about(k, device.orbit.me), "here").path, "Notes/latte.md");
+  strictEqual(regAfter.keyOf("Notes/latte.md", device.orbit.me), k);
 });

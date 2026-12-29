@@ -54,7 +54,8 @@ export async function runAnchorAppCheck() {
       if (!anchorsPoint) throw new Error("anchor.anchors point missing");
       const anchorsApi = await new Promise<any>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("anchor.anchors point timed out")), 5000);
-        const stop = orbit.me.items(anchorsPoint, (items: any[]) => {
+        let stop = () => {};
+        stop = orbit.me.items(anchorsPoint, (items: any[]) => {
           const item = items[0];
           if (!item) return;
           if (item.code) {
