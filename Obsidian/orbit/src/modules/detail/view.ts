@@ -437,7 +437,7 @@ export class PageView extends View {
     });
   }
   mark(name: string): Child {
-    return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
+    return h(Native, { key: `mark:${name}`, mount: (element: HTMLElement, life: Life) => {
       element.dataset["part"] = name;
       life.effect(() => { void this.screen.desk.atTurn.value; if (this.screen.desk.at.value?.split("/")[0] === name) element.scrollIntoView({ block: "center" }); });
     } });
