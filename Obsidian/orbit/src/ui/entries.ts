@@ -36,6 +36,26 @@ export type Group = {
   readonly more?: Cell;
   /** Collapsed until somebody opens it. */
   readonly folded?: boolean;
+  /** No new one can begin here, so no plus stands there. */
+  readonly adds?: false;
+  readonly actions?: readonly ToolbarAction[];
+};
+
+/** Where a row can go: under a heading or into a column, into the cell of a column and a band, onto another row, or between two rows that stand below each other. The IDs are those of headings and rows. */
+export type Spot =
+  | { readonly at: "group"; readonly id: string; readonly end?: true }
+  | { readonly at: "cell"; readonly id: string; readonly band: string }
+  | { readonly at: "onto"; readonly id: string }
+  | { readonly at: "between"; readonly after: string | null; readonly before: string | null };
+/** What a move means, said before it is made; or why it cannot be. */
+export type Verdict = Words | { readonly refused: Words };
+/** Moving rows, the same by pointer, finger, key and menu. Nothing is done before the person lets go or chooses, and it gets the event of that. */
+export type Moves<T> = {
+  readonly stamp?: (row: T) => unknown;
+  readonly onMenu?: (row: T, event: Event) => unknown;
+  readonly beginOrder?: () => boolean;
+  readonly means: (row: T, to: Spot) => Verdict;
+  readonly onMove: (row: T, to: Spot, event: Event) => unknown;
 };
 
 /**
@@ -74,6 +94,12 @@ export type Entries<T> = {
   readonly onOpen?: ((row: T, beside: boolean) => unknown) | undefined;
   /** What one can do with a row: a single action stands there, several open from one sign. */
   readonly actions?: ((row: T) => readonly ToolbarAction[]) | undefined;
+  /** With it rows can be moved. */
+  readonly moves?: Moves<T> | undefined;
+  /** With it a plus stands at each heading or column where a new one can begin; it gets the ID of that. */
+  readonly onAdd?: ((group: string) => unknown) | undefined;
+  /** More rows in the same height. */
+  readonly dense?: boolean | undefined;
   /** What is said when there are no rows; a component where there is a way out. */
   readonly empty: Cell;
 };
@@ -86,4 +112,5 @@ export const entryProps = {
   title: s.optional(s.own<Of<"title">>()), sign: s.optional(s.own<Of<"sign">>()), after: s.optional(s.own<Of<"after">>()), more: s.optional(s.own<Of<"more">>()),
   parent: s.optional(s.own<Of<"parent">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
   done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()),
+  moves: s.optional(s.own<Of<"moves">>()), onAdd: s.optional(s.act<[group: string]>()), dense: s.preset(s.flag(), false),
 };

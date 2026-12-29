@@ -72,7 +72,7 @@ test("every source layer enforces its row for each target and import form", t =>
   const rows = [
     ["main", "src/main.ts", "kernel contracts platform ui shared registry host"],
     ["registry", "src/modules/index.ts", "kernel contracts modules other"],
-    ["shared", "src/shared/from.ts", "shared contracts:type"],
+    ["shared", "src/shared/from.ts", "shared contracts:type yaml"],
     ["contracts", "src/contracts/from.ts", "contracts kernel"],
     ["kernel", "src/kernel/from.ts", "kernel shared"],
     ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
@@ -85,7 +85,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ...rows.map(([layer, file]) => [layer, file.replace("/from.ts", "/to.ts")] as const),
     ["other", "src/modules/b/to.ts"], ["outside", "test/kit.ts"],
     ["host", "obsidian"], ["host", "@codemirror/view"], ["host", "@lezer/common"],
-    ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"],
+    ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"], ["yaml", "yaml"],
     ["drawing", "preact"], ["drawing", "@preact/signals"], ["npm", "@preact/signals-core"], ["npm", "preact/hooks"],
     ["pi", "@earendil-works/pi-durable"], ["pi", "@earendil-works/pi-durable/storage/indexeddb"],
     ["pi", "@earendil-works/pi-ai"], ["pi", "@earendil-works/pi-ai/utils/event-stream"],

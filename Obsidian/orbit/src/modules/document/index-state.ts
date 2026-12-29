@@ -112,8 +112,12 @@ export class RegisterIndex {
     return this.#byKey.get(key);
   }
 
-  cloneRows(): Map<FileKey, FileRecord> {
-    return new Map(this.#byKey);
+  rows(): Iterable<FileRecord> {
+    return this.#byKey.values();
+  }
+
+  get hasLinkedPaths(): boolean {
+    return this.#privateLinks.size > 0 || this.#collidingPaths.size > 0;
   }
 
   rebuild(rows: Iterable<FileRecord>): void {
@@ -360,7 +364,7 @@ export class RegisterIndex {
     return [...keys];
   }
 
-  about(key: FileKey, look: Look, vault: Files | undefined): FileState {
+  about(key: FileKey, look: Look, vault: Files | undefined, viewer: "owner" | "shared" | "register" = "register"): FileState {
     const keys = this.keysOf(key, look);
     const root = keys[0] ?? key;
     const row = look.get(registeredFiles, root);
@@ -374,10 +378,13 @@ export class RegisterIndex {
     }
 
     const mine = this.#privatePath(row.path);
-    if (mine && !row.$.private) return { is: "deleted", key: root, path: null, keys };
+    const info = row.gone || this.#liveKeyAtClean(row.path) !== root || this.#awaiting(row) ? undefined : findFileInfo(vault, row.path);
+    if (mine && !row.$.private) {
+      if (!info || viewer === "shared") return { is: "deleted", key: root, path: null, keys };
+      if (viewer === "register") return { is: "unknown", key };
+    }
     const state = { key: root, path: row.path, keys, private: mine };
     if (row.gone) return { is: "deleted", ...state };
-    const info = this.#liveKeyAtClean(row.path) !== root || this.#awaiting(row) ? undefined : findFileInfo(vault, row.path);
     if (info) {
       return { is: "here", ...state, file: info };
     }

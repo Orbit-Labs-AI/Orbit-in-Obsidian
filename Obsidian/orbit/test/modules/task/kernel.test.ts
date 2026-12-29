@@ -1,9 +1,11 @@
-import { resolveConflict, undo } from "../../../src/kernel/index.ts";
+import { resolveConflict, undo, updateSettings } from "../../../src/kernel/index.ts";
+import { addDays, localDay } from "../../../src/shared/day.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { act, sift } from "../../../src/contracts/detail.ts";
 import type { Task, TaskKey } from "../../../src/contracts/task.ts";
 import {
-  archiveTask, assignTask, cancelTask, createTask, deleteTask, finishTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask,
 } from "../../../src/contracts/task.ts";
 import { helper, judged, only, people, two } from "./fixture.ts";
 
@@ -43,7 +45,7 @@ test("A1: an agent brings no task to done: not by create, split, update, import 
   await bob.me(updateTask, { tasks: [other], status: "in-progress" });
   await meet();
   const take = carol.get(other).status === "done" ? "shown" : carol.open(other).find((one: any) => one.field === "status" && one.value === "done").wrote.act;
-  await assert.rejects(carol.agent(resolveConflict, { of: tasks.id, key: other, field: "status", take }, { expect: carol.get(other).$.revision }), only("person-only"));
+  await assert.rejects(carol.agent(resolveConflict, { of: tasks.id, key: other, field: "status", take }, { expect: carol.get(other).$.revision }), only("not-allowed"));
 });
 
 test("a person takes back each step: submit, cancel, reopen, archive", async () => {
@@ -264,4 +266,76 @@ test("A8: an agent that read an older state is refused what changed since", { ta
   await alice.me(updateTask, { tasks: [key], set: { title: "Print 200 copies" } });
   await meet();
   await assert.rejects(bob.agent(updateTask, { tasks: [key], set: { title: "Print the book (draft)" } }, { expect: saw }), only("stale|changed"));
+});
+
+test("several tasks that are put below another in one act stand there in the order that was given, each with a rank of its own", async () => {
+  const { alice, key } = await two(), make = async (title: string) => (await alice.me(createTask, { title })).out.tasks[0] as TaskKey, [first, second, third] = [await make("One"), await make("Two"), await make("Three")];
+  await alice.me(moveTask, { tasks: [third, first, second], parent: key, rank: "n00000001H1" });
+  const ranks = [third, first, second].map(one => alice.get(one).rank);
+  assert.deepEqual([...ranks].sort(), ranks);
+  assert.equal(new Set(ranks).size, 3);
+  await assert.rejects(alice.me(moveTask, { tasks: [first], rank: "0" }), only("invalid"));
+});
+
+test("of several that were chosen, those that would be refused stay out with the reason of the refusal, and trying writes nothing", async () => {
+  const { alice, bob, key, meet, world } = await two(), make = async (title: string) => (await alice.me(createTask, { title })).out.tasks[0] as TaskKey;
+  const [closed, moved, above] = [await make("Closed"), await make("Changed"), await make("Above")];
+  await alice.me(moveTask, { tasks: [key], parent: above });
+  await meet();
+  const seen = new Map([key, closed, moved, above].map(one => [one, alice.get(one).$.revision]));
+  await alice.me(cancelTask, { tasks: [closed] });
+  seen.set(closed, alice.get(closed).$.revision);
+  await bob.me(updateTask, { tasks: [moved], status: "backlog" });
+  await meet();
+  const before = [key, closed, moved, above].map(one => alice.get(one).$.revision);
+  const due = await world.finish(sift(alice.orbit.me, [key, closed, moved], one => act(updateTask, { tasks: [one], status: "in-progress" }, [seen.get(one)!])));
+  assert.deepEqual([due.goes, due.left.map(({ one, why }) => [one, why.en.length > 0])], [[key], [[closed, true], [moved, true]]]);
+  const below = await world.finish(sift(alice.orbit.me, [moved, above], one => act(moveTask, { tasks: [one], parent: key }, [alice.get(one).$.revision])));
+  assert.deepEqual([below.goes, below.left.map(({ one, why }) => [one, why.en])], [[moved], [[above, moveTask.refuses.circle.en]]]);
+  const done = await world.finish(sift(alice.orbit.me, [key, above], one => act(finishTask, { tasks: [one] }, [alice.get(one).$.revision])));
+  assert.deepEqual([done.goes, done.left.map(({ one, why }) => [one, why.en])], [[key], [[above, finishTask.refuses["open-below"].en]]]);
+  assert.deepEqual([key, closed, moved, above].map(one => alice.get(one).$.revision), before);
+  const expect = done.goes.map(one => alice.get(one).$.revision);
+  await assert.rejects(world.finish(alice.orbit.me.call(finishTask, { tasks: done.goes }, { expect })), only("person-only"));
+  await world.finish(alice.orbit.me.call(finishTask, { tasks: done.goes }, { expect, press: alice.orbit.press() }));
+  assert.equal(alice.get(key).status, "done");
+});
+
+test("task.default-due: createTask defaults to 7 days ahead and names the day; null, explicit day, setting 0/14, subtasks and checkbox lines follow the rule", { tags: ["task.default-due"] }, async () => {
+  const { alice, key, world } = await two(), today = localDay(world.now), week = addDays(today, 7);
+  const plain = (await alice.me(createTask, { title: "Default week", subtasks: [{ title: "Sub default" }] })).out;
+  assert.equal(plain.due, week);
+  assert.equal(alice.get(plain.tasks[0]!).due, week);
+  assert.equal(alice.get(plain.tasks[1]!).due, null);
+
+  const byAgent = (await alice.agent(createTask, { title: "Agent default" })).out;
+  assert.equal(byAgent.due, week);
+  assert.equal(alice.get(byAgent.tasks[0]!).due, week);
+
+  const cleared = (await alice.me(createTask, { title: "Explicit null", due: null })).out;
+  assert.equal(cleared.due, null);
+  assert.equal(alice.get(cleared.tasks[0]!).due, null);
+
+  const chosen = (await alice.me(createTask, { title: "Explicit day", due: "2027-04-15" })).out;
+  assert.equal(chosen.due, "2027-04-15");
+  assert.equal(alice.get(chosen.tasks[0]!).due, "2027-04-15");
+
+  const sub = (await alice.me(createTask, { title: "Under parent", parent: key })).out;
+  assert.equal(sub.due, null);
+  assert.equal(alice.get(sub.tasks[0]!).due, null);
+
+  const split = (await alice.me(splitTask, { task: key, into: [{ title: "Split child" }] })).out;
+  assert.equal(alice.get(split.tasks[0]!).due, null);
+
+  const line = (await alice.me(createTask, { title: "From box", home: { as: "line", file: "file:notes1", at: "3", words: "- [ ] From box" } })).out;
+  assert.equal(line.due, null);
+  assert.equal(alice.get(line.tasks[0]!).due, null);
+
+  await alice.me(updateSettings, { for: "person", set: { [defaultDue.id]: 14 } });
+  const twoWeeks = (await alice.me(createTask, { title: "Two weeks" })).out;
+  assert.equal(twoWeeks.due, addDays(today, 14));
+
+  await alice.me(updateSettings, { for: "person", set: { [defaultDue.id]: 0 } });
+  const none = (await alice.me(createTask, { title: "No default" })).out;
+  assert.equal(none.due, null);
 });

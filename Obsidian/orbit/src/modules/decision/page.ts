@@ -3,9 +3,11 @@ import {
   type Decision, type DecisionKey,
 } from "../../contracts/decision.ts";
 import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, type Seen, type Step } from "../../contracts/detail.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { tasks, updateTask, type Task } from "../../contracts/task.ts";
 import { screens } from "../../ui/index.ts";
 import type { Context, Stay } from "../../kernel/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
 import { options } from "./options.ts";
@@ -24,12 +26,9 @@ function steps(row: Decision, deleted: boolean, stay: Stay): Step[] {
     if (standing(row)) steps.push({ id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", after: decisionStates.open, act: () => act(reopenDecision, { decision: key }, [revision]) });
     steps.push({ id: "archive", name: { zh: "归档", en: "Archive" }, item, icon: "archive", after: decisionFields.archived, rare: true, act: () => act(archiveDecision, which, [revision]) });
   }
-  const frees = row.archived || standing(row) ? [] : waiting(stay, key).filter(one => !one.archived && !closed(one));
   steps.push({
     id: "delete", name: { zh: "删除", en: "Delete" }, item, icon: "trash-2", rare: true, destroys: true,
     after: { zh: "已移到回收站", en: "Moved to the trash" },
-    says: [{ words: { zh: "决策和理由可以从回收站恢复。", en: "You can restore the decision and its reason from the trash." } },
-      ...frees.map(one => ({ words: { zh: "“{title}”将不必再等这个决定。", en: "“{title}” will no longer wait for this decision." }, with: { title: one.title } }))],
     act: () => act(deleteDecision, which, [revision]),
   });
   return steps;
@@ -37,10 +36,20 @@ function steps(row: Decision, deleted: boolean, stay: Stay): Step[] {
 
 function follow(stay: Stay, tell: () => void) {
   const stop = [stay.live(decisions, {}, tell), stay.live(tasks, {}, tell), stay.rights(tell)];
+  if (typeof stay.items === "function") stop.push(stay.items(identityReads, tell));
+  if (typeof stay.on === "function") stay.on(identityChanged, tell);
   return () => { for (const end of stop) end(); };
 }
 
 export function page(context: Context): ItemCode {
+  let identityNow: IdentityReads | undefined;
+  const stopIdentity = context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; return; }
+    if (item.code) { identityNow = item.code; return; }
+    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
+  });
+  context.defer(stopIdentity);
   const rows = (make: (row: Decision, stay: Stay) => Row[]): PartCode => ({
     rows: (item, stay, show) => follow(stay, () => {
       const row = stay.get(decisions, item as DecisionKey);
@@ -123,6 +132,18 @@ export function page(context: Context): ItemCode {
       }
       return;
     },
-    nameOf: (_, value, stay) => stay.nameOf(String(value)),
+    nameOf: (of, value, stay) => {
+      if (of === "person") {
+        const [zh, en] = authorLabel(nameAuthor({ person: String(value) }, {
+          me: stay.me,
+          workspace: stay.workspace.kind,
+          device: context.device,
+          identity: identityNow,
+          nameOf: id => stay.nameOf(id),
+        }));
+        return stay.say({ zh, en });
+      }
+      return stay.nameOf(String(value));
+    },
   };
 }

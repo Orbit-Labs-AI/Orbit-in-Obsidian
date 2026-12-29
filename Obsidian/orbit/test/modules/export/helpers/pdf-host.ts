@@ -2,28 +2,24 @@ import zlib from "node:zlib";
 import { createClock, type VirtualClock } from "../../../../../orbit-testkit/clock.mjs";
 import { createDom, type VirtualDom } from "../../../../../orbit-testkit/dom.mjs";
 import type {
-  DebouncedFn,
   ElectronPrintOptions,
   ExportAvailability,
-  ExportCommandHandle,
-  ExportFolderRef,
   ExportHostAdapter,
-  ExportMenuHandle,
-  ExportModalHandle,
   ExportNoteRef,
   ExportRenderLifetime,
-  ExportRibbonHandle,
-  ExportSettingsLoadResult,
   PdfDesktopBackend,
   PdfJsLib,
   PdfPrintOptions,
-  ExportDialogMemory,
   PdfSettings,
   PrintWindowHandle,
 } from "../../../../src/platform/export-adapter.ts";
-import { ExportDialogController } from "../../../../src/modules/export/pdf/dialog.ts";
+import { ExportModule } from "../../../../src/modules/export/module.ts";
+import { ExportSession, type Format } from "../../../../src/modules/export/session.ts";
+import { Life, state, type Host, type Screens } from "../../../../src/ui/index.ts";
+import { exportFolder } from "../../../../src/platform/export-files.ts";
+import { createMockWordAdapter } from "./word-host.ts";
 import { PrintDocument } from "../../../../src/modules/export/pdf/engine.ts";
-import { ExportPdfModule } from "../../../../src/modules/export/pdf/module.ts";
+import type { ExportPdfModule } from "../../../../src/modules/export/pdf/module.ts";
 
 const A4_PT = Object.freeze({ width: 595, height: 842 });
 
@@ -61,7 +57,6 @@ export interface MockPdfHostOptions {
   readonly files?: Record<string, string>;
   readonly existingOutFiles?: Record<string, string>;
   readonly settings?: Record<string, unknown> | null;
-  readonly settingsState?: "ok" | "missing" | "unreadable";
   readonly legacySettings?: Record<string, unknown> | null;
   readonly vaultConfig?: Record<string, unknown>;
   readonly language?: string;
@@ -70,7 +65,7 @@ export interface MockPdfHostOptions {
   readonly pagesFor?: (payload: Record<string, unknown>) => number;
   readonly saveDialog?: () => Promise<string | null>;
   readonly folderDialog?: () => Promise<string | null>;
-  readonly failSaveWrite?: boolean;
+  readonly word?: Parameters<typeof createMockWordAdapter>[0];
   readonly useRealEngine?: boolean;
 }
 
@@ -78,31 +73,24 @@ export interface MockPdfWorld {
   readonly clock: VirtualClock;
   readonly dom: VirtualDom;
   readonly adapter: ExportHostAdapter;
+  readonly exports: ExportModule;
   readonly module: ExportPdfModule;
+  readonly word: ReturnType<typeof createMockWordAdapter> & { written: Map<string, Uint8Array>; opened: string[] };
   readonly resources: ResourceCounters;
   readonly messages: string[];
-  readonly commands: Map<string, { name: string; check: (checking: boolean) => boolean }>;
-  readonly ribbons: { icon: string; label: string; onClick: () => void }[];
   readonly writtenFiles: Map<string, Uint8Array>;
   readonly openedPaths: string[];
   readonly asked: { save: (string | undefined)[]; folder: (string | undefined)[] };
   readonly prints: PrintedRecord[];
   readonly jobs: PrintDocument[];
-  readonly legacyWrites: string[];
   readonly builtinState: { calls: number; proto: { printToPdf: (note: ExportNoteRef) => unknown } };
   storedOwnData: Record<string, unknown> | null;
-  storedState: "ok" | "missing" | "unreadable";
-  externalChanged: boolean;
-  language: string;
-  activeNote: ExportNoteRef | null;
   onBuild: ((job: PrintDocument, settings: PdfSettings) => Promise<void> | void) | null;
   onApply: ((job: PrintDocument, settings: PdfSettings) => Promise<void> | void) | null;
   onPrint: ((job: PrintDocument, options: PdfPrintOptions) => Promise<Uint8Array | void> | Uint8Array | void) | null;
   triggerCssChange(): void;
-  triggerLanguageChange(): void;
-  triggerPageHide(): void;
-  triggerFileMenu(target: ExportNoteRef | ExportFolderRef, source: string, inMarkdownView: boolean): { title: string; onClick: () => void }[];
-  triggerFilesMenu(targets: readonly (ExportNoteRef | ExportFolderRef)[]): { title: string; onClick: () => void }[];
+  /** One export as its window has it, with a place for the pages. Closing it is what closing the window does. */
+  open(paths: readonly string[], options?: { readonly title?: string; readonly format?: Format }): Promise<{ readonly session: ExportSession; close(): void }>;
   note(path: string): ExportNoteRef;
   settle(ms?: number): Promise<void>;
   readJsonFile(targetPath: string): Record<string, unknown>;
@@ -153,21 +141,11 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     desktopLoads: 0,
   };
   const messages: string[] = [];
-  const commands = new Map<string, { name: string; check: (checking: boolean) => boolean }>();
-  const ribbons: { icon: string; label: string; onClick: () => void }[] = [];
   const openedPaths: string[] = [];
   const asked: { save: (string | undefined)[]; folder: (string | undefined)[] } = { save: [], folder: [] };
   const prints: PrintedRecord[] = [];
   const jobs: PrintDocument[] = [];
-  const legacyWrites: string[] = [];
   const cssListeners = new Set<() => void>();
-  const langListeners = new Set<() => void>();
-  const pageHideListeners = new Set<() => void>();
-  const fileMenuListeners = new Set<(menu: ExportMenuHandle, target: ExportNoteRef | ExportFolderRef, source: string, inView: boolean) => void>();
-  const filesMenuListeners = new Set<(menu: ExportMenuHandle, targets: readonly (ExportNoteRef | ExportFolderRef)[]) => void>();
-  const cleanups: (() => void)[] = [];
-  const openModals = new Set<{ modalEl: HTMLElement; close: () => void }>();
-
   const builtinState = {
     calls: 0,
     proto: {
@@ -179,11 +157,8 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
   };
 
   let storedOwnData: Record<string, unknown> | null = opts.settings ? { ...opts.settings } : null;
-  let storedState: "ok" | "missing" | "unreadable" = opts.settingsState ?? (opts.settings ? "ok" : "missing");
   const legacyData = opts.legacySettings ? { ...opts.legacySettings } : null;
-  let externalChanged = false;
-  let language = opts.language ?? "zh-CN";
-  let activeNote: ExportNoteRef | null = null;
+  const language = opts.language ?? "zh-CN";
 
   const noteRef = (notePath: string): ExportNoteRef => {
     const base = notePath.split("/").pop() ?? notePath;
@@ -279,10 +254,10 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
         },
       };
     },
-    async pickSavePath(defaultName: string, lastDir?: string): Promise<string | null> {
+    async pickSavePath(defaultName, lastDir, format = "pdf") {
       asked.save.push(lastDir);
       if (opts.saveDialog) return opts.saveDialog();
-      return "/out/" + defaultName + ".pdf";
+      return "/out/" + defaultName + "." + format;
     },
     async pickFolder(lastDir?: string): Promise<string | null> {
       asked.folder.push(lastDir);
@@ -293,25 +268,14 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       openedPaths.push(targetPath);
     },
     async writeFile(targetPath: string, bytes: Uint8Array): Promise<void> {
-      if (targetPath.includes("orbit-pdf/data.json")) {
-        legacyWrites.push(targetPath);
-        throw new Error("Refused to write back to legacy orbit-pdf/data.json");
-      }
       writtenFiles.set(targetPath, new Uint8Array(bytes));
     },
-    async listDirNames(dirPath: string): Promise<string[]> {
-      const prefix = dirPath.endsWith("/") ? dirPath : dirPath + "/";
-      const out: string[] = [];
-      for (const full of writtenFiles.keys()) {
-        if (!full.startsWith(prefix)) continue;
-        const rest = full.slice(prefix.length);
-        if (!rest.includes("/")) out.push(rest);
-      }
-      return out.sort();
+    async folder(dir) {
+      if (!dir.startsWith("/")) throw new Error("The folder dialog is not available.");
+      const prefix = dir.replace(/\/+$/, "") + "/";
+      const names = [...writtenFiles.keys()].filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
+      return exportFolder(dir, names, (_, name) => prefix + name);
     },
-    isAbsolutePath: p => p.startsWith("/"),
-    normalizePath: p => p.replace(/\/+/g, "/").replace(/\/$/, "") || "/",
-    joinPath: (...parts) => parts.join("/").replace(/\/+/g, "/"),
     dirnamePath: p => {
       const idx = p.lastIndexOf("/");
       return idx <= 0 ? "/" : p.slice(0, idx);
@@ -354,23 +318,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     getLanguage: () => language,
     getVaultName: () => "TestVault",
     getVaultConfig: key => opts.vaultConfig?.[key],
-    async loadSettings(): Promise<ExportSettingsLoadResult> {
-      if (storedState === "unreadable") return { state: "unreadable", data: null };
-      if (storedOwnData) return { state: "ok", data: { ...storedOwnData } };
-      if (legacyData) return { state: "ok", data: { ...legacyData } };
-      return { state: "missing", data: null };
-    },
-    readOldChoices: async () => storedState === "unreadable" ? {} : { ...legacyData, ...storedOwnData },
-    async saveSettings(settings: ExportDialogMemory): Promise<"ok" | "changed"> {
-      if (opts.failSaveWrite) throw new Error("The settings were not saved: the settings file could not be written.");
-      if (externalChanged) {
-        externalChanged = false;
-        return "changed";
-      }
-      storedOwnData = { ...storedOwnData, ...settings };
-      storedState = "ok";
-      return "ok";
-    },
+    readOldChoices: async () => ({ ...legacyData, ...storedOwnData }),
     patchBuiltinExport(handler) {
       const orig = builtinState.proto.printToPdf;
       let active = true;
@@ -386,96 +334,10 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
         }
       };
     },
-    addRibbonIcon(icon, label, onClick): ExportRibbonHandle {
-      const rec = { icon, label, onClick };
-      ribbons.push(rec);
-      return {
-        setLabel(nextLabel: string) {
-          rec.label = nextLabel;
-        },
-      };
-    },
-    addCommand(spec): ExportCommandHandle {
-      const rec = { name: "Orbit: " + spec.name, check: spec.check };
-      commands.set("orbit:" + spec.id, rec);
-      return {
-        setName(nextName: string) {
-          rec.name = "Orbit: " + nextName;
-        },
-      };
-    },
-    onFileMenu(handler) {
-      fileMenuListeners.add(handler);
-      return () => fileMenuListeners.delete(handler);
-    },
-    onFilesMenu(handler) {
-      filesMenuListeners.add(handler);
-      return () => filesMenuListeners.delete(handler);
-    },
     onCssChange(handler) {
       cssListeners.add(handler);
       return () => cssListeners.delete(handler);
     },
-    onLanguageChange(handler) {
-      langListeners.add(handler);
-      return () => langListeners.delete(handler);
-    },
-    onPageHide(handler) {
-      pageHideListeners.add(handler);
-      return () => pageHideListeners.delete(handler);
-    },
-    registerCleanup(fn) {
-      cleanups.push(fn);
-    },
-    openModal(onOpen, onClose): ExportModalHandle {
-      const modalEl = doc.createElement("div");
-      modalEl.className = "modal";
-      const contentEl = doc.createElement("div");
-      modalEl.appendChild(contentEl);
-      doc.body.appendChild(modalEl);
-      let isClosed = false;
-      const handle: ExportModalHandle = {
-        modalEl,
-        contentEl,
-        registerModEnter() {},
-        close() {
-          if (isClosed) return;
-          isClosed = true;
-          openModals.delete(entry);
-          onClose();
-          modalEl.remove();
-        },
-      };
-      const entry = { modalEl, close: () => handle.close() };
-      openModals.add(entry);
-      onOpen(handle);
-      return handle;
-    },
-    showNotice(message: string) {
-      messages.push(message);
-    },
-    debounce<T extends (...args: never[]) => void>(fn: T, waitMs: number, resetTimer = true): DebouncedFn<T> {
-      let id: number | null = null;
-      const wrapped = (...args: Parameters<T>) => {
-        if (id !== null) {
-          if (!resetTimer) return;
-          clock.clearTimeout(id);
-        }
-        id = clock.setTimeout(() => {
-          id = null;
-          fn(...args);
-        }, waitMs);
-      };
-      return Object.assign(wrapped, {
-        cancel() {
-          if (id !== null) {
-            clock.clearTimeout(id);
-            id = null;
-          }
-        },
-      });
-    },
-    getActiveNote: () => activeNote,
     getNoteByPath: p => (files.has(p) ? noteRef(p) : null),
     listNotesInFolder(folderPath: string): ExportNoteRef[] {
       const prefix = folderPath === "" || folderPath === "/" ? "" : (folderPath.endsWith("/") ? folderPath : folderPath + "/");
@@ -500,6 +362,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       container.appendChild(p);
     },
     async finishRenderMath(): Promise<void> {},
+    formulas: async () => latex => { const node = doc.createElement("i"); node.textContent = latex; return node; },
     parseFrontmatter: () => null,
     parseLinktext(linktext: string) {
       const hash = linktext.indexOf("#");
@@ -523,50 +386,46 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     isAppDarkTheme: () => false,
   };
 
-  const module = new ExportPdfModule(adapter);
+  const word = { ...createMockWordAdapter(opts.word), written: writtenFiles, opened: openedPaths };
+  const around = {
+    win: state(win), report: (error: unknown) => { throw error; },
+    clock: { now: () => clock.now(), after: (ms: number, run: () => void) => { const id = clock.setTimeout(run, ms); return () => { clock.clearTimeout(id); }; } },
+  };
+  const home = new Life(around), host = { language: state(language.startsWith("zh") ? "zh" : "en"), life: home, clock: around.clock } as unknown as Host;
+  const exports = new ExportModule(adapter, word.adapter, { host, here: { ...around, host, view: home } } as unknown as Screens, {
+    read: () => storedOwnData, write: async options => { storedOwnData = { ...options }; },
+  });
+  exports.say = said => { messages.push(exports.inLanguage(said)); };
+  const module = exports.pdf;
   const world: MockPdfWorld = {
     clock,
     dom,
     adapter,
+    exports,
     module,
+    word,
     resources,
     messages,
-    commands,
-    ribbons,
     writtenFiles,
     openedPaths,
     asked,
     prints,
     jobs,
-    legacyWrites,
     builtinState,
     get storedOwnData() { return storedOwnData; },
     set storedOwnData(v) { storedOwnData = v; },
-    get storedState() { return storedState; },
-    set storedState(v) { storedState = v; },
-    get externalChanged() { return externalChanged; },
-    set externalChanged(v) { externalChanged = v; },
-    get language() { return language; },
-    set language(v) { language = v; },
-    get activeNote() { return activeNote; },
-    set activeNote(v) { activeNote = v; },
     onBuild: null,
     onApply: null,
     onPrint: null,
     triggerCssChange() { for (const fn of cssListeners) fn(); },
-    triggerLanguageChange() { for (const fn of langListeners) fn(); },
-    triggerPageHide() { for (const fn of pageHideListeners) fn(); },
-    triggerFileMenu(target, source, inMarkdownView) {
-      const items: { title: string; onClick: () => void }[] = [];
-      const menu: ExportMenuHandle = { addItem: spec => items.push({ title: spec.title, onClick: spec.onClick }) };
-      for (const fn of fileMenuListeners) fn(menu, target, source, inMarkdownView);
-      return items;
-    },
-    triggerFilesMenu(targets) {
-      const items: { title: string; onClick: () => void }[] = [];
-      const menu: ExportMenuHandle = { addItem: spec => items.push({ title: spec.title, onClick: spec.onClick }) };
-      for (const fn of filesMenuListeners) fn(menu, targets);
-      return items;
+    async open(paths, { title, format = "pdf" } = {}) {
+      const life = home.child(), notes = paths.map(noteRef), session = new ExportSession(exports, life, notes, title ?? notes[0]!.basename, format), place = doc.createElement("div");
+      doc.body.append(place);
+      if (format === "pdf") session.show(place, life);
+      const window = { close: () => { life.end(); place.remove(); exports.dialogs.delete(window); } };
+      exports.dialogs.add(window);
+      await world.settle(1000);
+      return { session, ...window };
     },
     note: noteRef,
     async settle(ms = 0) {
@@ -578,11 +437,8 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
     },
     dispose() {
-      module.stop();
-      for (const modal of Array.from(openModals)) modal.close();
-      for (const fn of cleanups) {
-        try { fn(); } catch {}
-      }
+      exports.stop();
+      home.end();
       (globalThis as Record<string, unknown>).window = prevWin;
       (globalThis as Record<string, unknown>).document = prevDoc;
       (globalThis as Record<string, unknown>).IntersectionObserver = prevIO;
@@ -663,11 +519,4 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
   }
 
   return world;
-}
-
-export async function openTestDialog(world: MockPdfWorld, paths: readonly string[], title?: string): Promise<ExportDialogController> {
-  const dialog = world.module.openDialog(paths.map(p => world.note(p)), title);
-  if (!dialog) throw new Error("Expected ExportDialogController to open");
-  await world.settle(1000);
-  return dialog;
 }
