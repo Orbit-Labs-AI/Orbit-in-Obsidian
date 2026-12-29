@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
 import { systemModule } from "../../../src/contracts/system.ts";
-import { contract, implement, offer, Orbit, settings, updateSettings } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, Orbit, settings, updateSettings, type Setting } from "../../../src/kernel/index.ts";
 import { groupMinutes } from "../../../src/contracts/notify.ts";
 import { settingLayout } from "../../../src/contracts/split.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
@@ -127,9 +127,13 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
   });
   const notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
   async function openSettings(ids: readonly string[]) {
-    const modules = [groupMinutes, settingLayout, ...systemModule.settings].map(setting => {
+    const byModule = new Map<string, Setting[]>();
+    for (const setting of [groupMinutes, settingLayout, ...systemModule.settings]) {
       const id = setting.id.split(".")[0]!;
-      const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
+      byModule.set(id, [...(byModule.get(id) ?? []), setting]);
+    }
+    const modules = [...byModule].map(([id, list]) => {
+      const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: list });
       return { of, load: async () => ({ default: implement(of, () => ({})) }) };
     });
     const person = ids === team ? "linwei" : "me";

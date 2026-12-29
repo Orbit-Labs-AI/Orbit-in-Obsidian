@@ -13,7 +13,7 @@ import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
 import { transport, type CarrierState, type HeldWhy, type Transport } from "../../../src/contracts/sync.ts";
 import { tasks } from "../../../src/contracts/task.ts";
-import { deviceTakers, listRemarks, retry, start } from "../../../src/contracts/transfer.ts";
+import { deviceTakers, listRemarks, retry, start, transferStatus } from "../../../src/contracts/transfer.ts";
 import { digest, files, offer, sha256, updateSettings, type FileInfo, type Files, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
@@ -152,7 +152,7 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
   const quote = "Important specification";
   const from = noteText.indexOf(quote);
 
-  const { orbit, runTransfer } = await openTeamTransfer(t, {
+  const { world, orbit, runTransfer } = await openTeamTransfer(t, {
     "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }),
     "Collaboration/team/members.json": JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] }),
     "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { [notePath]: { owners: ["ada"], editors: ["ada"] } } }),
@@ -176,6 +176,7 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
 
   const result = await runTransfer();
   equal(result.out.whole, true);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
 
   const specFile = [...orbit.me.all(registeredFiles)].find(row => row.path === notePath);
   const cKey = `comment:${digest(commentId)}` as const;
