@@ -207,6 +207,12 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
       assert.ok(centre.bars <= 1, `bars above content: ${JSON.stringify(centre)}`);
       const above = await hand.run(sel => [...document.querySelectorAll<HTMLElement>(sel + " :is(.orbit-page-bar, .orbit-page-second)")].filter(line => line.getClientRects().length).length, view);
       assert.ok(above <= 2, `lines above the messages at ${width}: ${above}`);
+      const covered = await hand.run(sel => [...document.querySelectorAll<HTMLElement>(sel + " .orbit-page-counts .orbit-filter-chip")].filter(chip => {
+        const [word, count] = [".orbit-filter-chip-words", ".orbit-filter-chip-count"].map(part => chip.querySelector(part)?.getBoundingClientRect());
+        const text = chip.querySelector(".orbit-filter-chip-words")!;
+        return !!word && !!count && (word.right > count.left || text.scrollWidth > text.clientWidth + 1);
+      }).map(chip => chip.innerText), view);
+      assert.deepEqual(covered, [], `a count covers its word at ${width}`);
       assert.ok(centre.accentCount <= 2, `accent controls at ${width}: ${JSON.stringify(centre)}`);
       assert.ok(centre.factsCount <= 2, `row facts at ${width}: ${JSON.stringify(centre)}`);
       await hand.picture(`board-${dark ? "dark" : "light"}-${width}`);

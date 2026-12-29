@@ -71,19 +71,22 @@ export function history(surface: Surface<Screen, Stay>, apply: (next: Question) 
       }],
     });
   };
-  const lines = (current: Question): readonly Line[] => {
+  const saving = (current: Question) => Object.assign((from: From) => {
     const name = state(current.words.trim().slice(0, limits.name));
+    return popover({ title: save, draw: finish => [
+      h(PlainField, { first: true, value: name, label: ["名称", "Name"], kind: "words" }),
+      h(Button, { tone: "main", label: save, onPress: async () => {
+        await stay.call(saveSearch, { name: name.peek(), question: current });
+        finish();
+        notice(["已保存搜索", "Search saved"]);
+      } }),
+    ] })(from);
+  }, { opens: "dialog" as const });
+  const lines = (current: Question): readonly Line[] => {
     const all = recent.value;
     return [
       ...hasTerms(current) ? [{
-        id: "search.save", icon: "bookmark", label: save, section: "change" as const, onPress: popover({ title: save, draw: finish => [
-          h(PlainField, { first: true, value: name, label: ["名称", "Name"], kind: "words" }),
-          h(Button, { tone: "main", label: save, onPress: async () => {
-            await stay.call(saveSearch, { name: name.peek(), question: current });
-            finish();
-            notice(["已保存搜索", "Search saved"]);
-          } }),
-        ] }),
+        id: "search.save", icon: "bookmark", label: save, section: "change" as const, onPress: saving(current),
       }, {
         id: "search.copy", icon: "copy", label: ["复制结果链接", "Copy result links"] as Words, section: "share" as const, onPress: async (from: From) => {
           const { out } = await stay.call(copyFound, current, { press: screen.pressed(from.event) });
