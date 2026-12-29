@@ -1,4 +1,4 @@
-import { canRegisterPath, fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
+import { canExportSource, canIncludeExportTarget, fileRegister, pagePrivacy, type ExportPrivacy, type FileRegister } from "../../contracts/document.ts";
 import type { Context, Item, Speaker } from "../../kernel/index.ts";
 import { noNote } from "./markdown/bundle.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfRenderHost } from "../../platform/export-adapter.ts";
@@ -18,13 +18,23 @@ export function protectExports(context: Context, turn: Speaker, adapter: ExportH
   let current: Item<Record<string, never>, FileRegister> | undefined;
   const look = context.look(turn);
   context.defer(context.items(fileRegister, ([item]) => { current = item; }));
-  const shared = (path: string) => {
-    if (context.signal.aborted || turn.signal.aborted || !canRegisterPath(path)) return false;
-    if (current) return current.code?.privacy(path, look) === "shared";
-    return context.workspace.kind === "solo" && pagePrivacy(context.workspace, path) === "shared";
+  const scopeOf = (path: string): ExportPrivacy => {
+    const scope = current?.code ? current.code.privacy(path, look) : pagePrivacy(context.workspace, path);
+    if (scope !== "unknown") return scope;
+    const fallback = pagePrivacy(context.workspace, path);
+    return fallback === "private" && context.workspace.kind === "solo" ? "private" : scope;
   };
+  const shared = (path: string) => {
+    if (context.signal.aborted || turn.signal.aborted) return false;
+    return canExportSource(context.workspace, path, scopeOf(path), look.readPrivate());
+  };
+  const sharedTarget = (path: string) => {
+    if (context.signal.aborted || turn.signal.aborted) return false;
+    return canIncludeExportTarget(path, scopeOf(path));
+  };
+  const privateNote = (path: string) => shared(path) && scopeOf(path) === "private";
   return {
-    ...adapter, shared,
+    ...adapter, shared, sharedTarget, privateNote,
     async readNoteMarkdown(note) {
       if (!shared(note.path)) noNote();
       const text = await adapter.readNoteMarkdown(note);
@@ -40,6 +50,11 @@ export class ExportSources {
 
   constructor(host: PdfRenderHost) {
     this.#host = host;
+  }
+
+  canInclude(path: string): boolean {
+    const allowed = this.#host.sharedTarget ?? this.#host.shared;
+    return !allowed || allowed(path);
   }
 
   include(path: string) {
@@ -81,14 +96,17 @@ function buildNoteWays(
 ): NoteExportWays {
   return {
     path: note.path,
+    privateTarget: (target, from) => {
+      const resolved = adapter.resolveLink(target, from);
+      return Boolean(resolved && !sources.canInclude(resolved));
+    },
     ...(options?.orbit ? { orbit: options.orbit } : {}),
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
     note: async (ref, from) => {
       const targetPath = adapter.resolveLink(ref.target, from);
-      if (!targetPath) return null;
-      sources.include(targetPath);
+      if (!targetPath || !sources.canInclude(targetPath)) return null;
       const targetNote = adapter.getNoteByPath(targetPath);
       if (!targetNote) return null;
       const md = await sources.read(targetNote);
@@ -100,10 +118,10 @@ function buildNoteWays(
     },
     picture: async (ref, from) => {
       if (/^[a-z][a-z0-9+.-]*:/i.test(ref.target)) return null;
-      const resolvedPath = adapter.resolveLink(ref.target, from) ?? ref.target;
+      const resolvedPath = adapter.resolveLink(ref.target, from);
+      if (!resolvedPath || !sources.canInclude(resolvedPath)) return null;
       sources.include(resolvedPath);
       const bytes = await wordAdapter.readBinaryAsset(resolvedPath);
-      sources.include(resolvedPath);
       if (!bytes || bytes.byteLength === 0) return null;
       const kind = detectImageKind(resolvedPath, bytes);
       if (!kind) return null;

@@ -88,6 +88,7 @@ export interface NoteExportWays {
   readonly note?: (
     ref: NoteEmbedTarget, from: string,
   ) => ResolvedNoteEmbed | null | undefined | Promise<ResolvedNoteEmbed | null | undefined>;
+  readonly privateTarget?: (target: string, from: string) => boolean;
   readonly picture?: (ref: {
     readonly target: string;
     readonly alt: string;
@@ -497,6 +498,12 @@ export async function renderInlineRange(
       return;
     }
     const name = stripVaultPath(tok.target);
+    if (state.ways.privateTarget?.(tok.target, ctx.file)) {
+      const alias = tok.alias?.trim() ?? "";
+      state.omissions.add("vault-link");
+      if (alias && alias !== name) flow.push(makeTextRun(alias, activeMarks));
+      return;
+    }
     const words = tok.alias?.trim() || (tok.heading ? name + " > " + tok.heading : name);
     state.omissions.add("vault-link");
     if (words) flow.push(makeTextRun(words, activeMarks));
@@ -522,6 +529,12 @@ export async function renderInlineRange(
       : PRIVATE_SCHEME_RE.test(address)
         ? privateAddressName(address)
         : stripVaultPath(decodeUriSafe(address));
+    if (!EXTERNAL_URL_RE.test(address) && !address.startsWith("#") && state.ways.privateTarget?.(decodeUriSafe(address), ctx.file)) {
+      const base = stripVaultPath(decodeUriSafe(address));
+      state.omissions.add("vault-link");
+      if (inner.length > 0 && stillRunsToPlain(inner).trim() !== base) flow.push(...inner);
+      return;
+    }
     const runs = inner.length > 0 ? inner : fallback ? [makeTextRun(fallback, activeMarks)] : [];
     flow.push(...linkRuns(ctx, state, address, title, runs));
   };

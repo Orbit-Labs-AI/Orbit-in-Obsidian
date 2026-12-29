@@ -22,6 +22,7 @@ export interface MarkdownSource {
   readonly vault: string;
   readonly breaks: boolean;
   shared(path: string): boolean;
+  privatePath?(path: string): boolean;
   read(path: string): Promise<{ readonly text: string; readonly version: string }>;
   follow(target: string, from: string): string | null;
   asset(path: string): Omit<BundleFile, "to"> | null;
@@ -480,6 +481,6 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     };
     for (const output of texts) checkText(output.text, context, output.to);
     checkPaths(names.name, [...texts.map(t => t.to), ...[...files.values()].map(f => f.to)], context);
-    return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), check };
+    return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), private: roots.some(path => source.privatePath?.(path) ?? false), check };
   };
 }

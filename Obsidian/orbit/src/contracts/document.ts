@@ -49,6 +49,28 @@ export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | unde
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
+export type ExportPrivacy = ReturnType<typeof pathPrivacy>;
+
+export function canExportSource(
+  workspace: { readonly kind: "solo" | "team" } | undefined,
+  path: string,
+  scope: ExportPrivacy,
+  readPrivate = false,
+): boolean {
+  if (!canRegisterPath(path)) return false;
+  if (scope === "shared") return true;
+  return workspace?.kind === "solo" && readPrivate && scope === "private";
+}
+
+export function canIncludeExportTarget(path: string, scope: ExportPrivacy): boolean {
+  return canRegisterPath(path) && scope === "shared";
+}
+
+export function privateVaultFolder(folder: string): boolean {
+  const clean = folder.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+  return pagePrivacy({ kind: "solo" }, clean ? clean + "/note.md" : "note.md") === "private";
+}
+
 /** A note in such a folder is kept to be read: nobody votes, answers or fills in a form there. */
 export const archivedPath = (path: string) => path.replaceAll("\\", "/").split("/").slice(0, -1).some(part => /^(?:archive|archives|archived|归档)$/i.test(part));
 

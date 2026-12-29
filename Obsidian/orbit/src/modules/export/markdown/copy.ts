@@ -18,7 +18,7 @@ import { makeBundle, noNote, type MarkdownSource, type MarkdownTools } from "./b
 import type { MakeBundle } from "./parts.ts";
 
 type Live = Operation<{ file: string; at: string; since?: string }, { markdown: string }, unknown>;
-export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "getVaultConfig" | "markdownPlace">,
+export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "getVaultConfig" | "markdownPlace" | "shared" | "sharedTarget" | "privateNote">,
   Pick<WordHostAdapter, "drawDiagram"> {
   language(): "zh" | "en";
   picked(): Picked | null;
@@ -101,8 +101,8 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
     const source: MarkdownSource = {
       vault: host.getVaultName(), language: host.language(),
       breaks: host.getVaultConfig("strictLineBreaks") !== true,
-      shared: path => canRegisterPath(path) && register.privacy(path, look) === "shared",
-      follow: (target, from) => links.follow(target, from, source.shared)?.path ?? null,
+      shared: host.shared ?? (path => canRegisterPath(path) && register.privacy(path, look) === "shared"),
+      follow: (target, from) => links.follow(target, from, host.sharedTarget ?? (path => source.shared(path)))?.path ?? null,
       async read(path) {
         try {
           const current = await notes.read({ file: path }, turn);
@@ -133,6 +133,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
         return liveText(context, host.getBlock!, turn, path, block, info, version, now.text);
       } },
       ...host.prepare && { prepare: host.prepare },
+      ...host.privateNote && { privatePath: host.privateNote },
       ...host.drawDiagram && { async draw(diagram, path) {
         return (await host.drawDiagram!(diagram.info, diagram.source, path))?.png ?? null;
       } },
