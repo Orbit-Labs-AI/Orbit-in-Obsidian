@@ -5,12 +5,14 @@ import {
   transport, type Transport,
 } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Context, type Name, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { meant } from "./said.ts";
 
 const day = 86_400_000;
 const pending = { zh: "还有修改没有同步完成，请检查同步页。", en: "Some changes are not in step. Check the sync page." };
 const paused = { zh: "本机已暂停同步。", en: "Sync is paused on this device." };
 const damaged = { zh: "无法读取本机的同步设置，Git 同步已关闭。", en: "Git sync is off because this device’s settings could not be read." };
 const changed = () => new Refusal("outdated", { zh: "同步状态已变化，请重新检查。", en: "The sync state changed. Check again." });
+const holdBusy = (label: Name): Name => ({ zh: "“" + label.zh + "”仍在进行中，请等待完成后再试。", en: label.en + " is still in progress. Wait for it to finish, then try again." });
 
 export async function controls(context: Context, tell: () => void, carrier: () => Transport) {
   const road = context.has(transport) ? context.use(transport) : null;
@@ -74,7 +76,7 @@ export async function controls(context: Context, tell: () => void, carrier: () =
     let count = 0;
     for (const prior of tx.all(stops)) {
       if (prior.token === "pause") continue;
-      if (prior.operation === input.operation && active.has(prior.token) && !prior.left) throw new Refusal("busy", prior.for);
+      if (prior.operation === input.operation && active.has(prior.token) && !prior.left) throw new Refusal("busy", holdBusy(prior.for));
       count++;
     }
     if (count >= 128) throw new Refusal("full", pending);
@@ -102,7 +104,7 @@ export async function controls(context: Context, tell: () => void, carrier: () =
     const state = snapshot();
     if (state.damaged) return no(damaged);
     if (state.teamGit) return no(state.teamGit);
-    if (state.holds) return no(state.holds[0]!.for);
+    if (state.holds) return no(holdBusy(state.holds[0]!.for));
     if (state.paused || reserved.size) return no(paused);
     if (byNative()) {
       const report = native?.inspect();
@@ -111,8 +113,8 @@ export async function controls(context: Context, tell: () => void, carrier: () =
     if (byGit()) {
       const git = carrier();
       await git.now(signal);
-      const { phase, waiting, says, ownCommits } = git.state;
-      if (phase !== "settled" || waiting || ownCommits || [...git.held()].some(([, why]) => !["private", "excluded", "hidden"].includes(why))) return no(says ?? pending);
+      const { phase, waiting, says, ownCommits, apart } = git.state;
+      if (phase !== "settled" || waiting || apart || ownCommits || [...git.held()].some(([, why]) => !meant(why))) return no(says ?? pending);
       const after = snapshot();
       if (after.damaged || after.holds || after.paused || !byGit()) return no(pending);
     }

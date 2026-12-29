@@ -166,6 +166,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
 
 export interface ComposerOptions extends WritingOptions {
   readonly sendLabel?: string;
+  readonly sendTone?: "main" | "quiet";
   readonly sendEmpty?: string;
   readonly more?: readonly FurtherAction[];
   readonly onCancel?: () => void;
@@ -425,7 +426,7 @@ export interface EditorDraftCheckpoints {
 export interface EditorDraftPort {
   attachCheckpoints?(checkpoints: EditorDraftCheckpoints): void;
   get(key: DraftKey): Promise<DraftRecord | undefined>;
-  put(draft: DraftRecord): Promise<void>;
+  put(draft: DraftRecord, options?: { readonly replace: false }): Promise<void>;
   delete(key: DraftKey): Promise<void>;
   list(): Promise<readonly DraftRecord[]>;
 }
@@ -461,6 +462,7 @@ export interface EditorMountedHost {
   syncNotePanels?(): void;
   focusPanel?(): boolean;
   flush(): Promise<void>;
+  forgetDraft?(key: DraftKey): void; syncDrafts?(): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;

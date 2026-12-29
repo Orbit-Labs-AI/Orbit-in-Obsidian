@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { act, detailModule } from "../../../src/contracts/detail.ts";
 import { fields, type FieldsService } from "../../../src/contracts/editor.ts";
-import { inboxModule, updateEntries, waiting, type Found, type WaitingSource } from "../../../src/contracts/inbox.ts";
+import { inboxModule, saveSnapshot, updateEntries, waiting, type Found, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { contract, give, implement, Refusal, type Key, type Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { page } from "../../../src/modules/inbox/page.ts";
@@ -186,8 +186,30 @@ test("inbox.diagnostics names failed sources above the list with retry and dismi
   await settle(world, dom);
   assert.ok(!hasDiag(mounted.el), "diagnostic banner can be dismissed");
 
-  broken = false;
+  const title = "Spring delivery, tickets and mooring fees for harbour boats. ".repeat(4).trim();
+  await world.finish(device.orbit.me.call(saveSnapshot, {
+    of: "waiting", entries: [], all: 0, counts: { away: 1, waiting: 0, unread: 0 },
+    settled: [{ entry: "answer/thread:done", round: "r1", item: "thread:done", kind: "answer", title, where: null, at: new Date(world.now).toISOString(), reason: "resolved" }],
+  }));
+  await world.finish(device.orbit.me.call(updateEntries, { entries: [{ entry: "answer/thread:ok", round: "r1" }], set: { away: true } }));
   mounted.unmount();
+  const away = mountInbox(world, device, dom, makeFields().service);
+  assert.equal(away.el.querySelector(".orbit-page-beside")?.textContent, "Updating…");
+  assert.equal(away.el.querySelectorAll(".orbit-alert-bar").length, 0);
+  await settle(world, dom);
+  const tab = [...away.el.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(one => one.textContent?.includes("Put away"))!;
+  assert.equal(tab.querySelector(".orbit-segmented-count")?.textContent?.trim(), "1");
+  tab.click();
+  await settle(world, dom);
+  assert.ok(hasDiag(away.el));
+  assert.equal(away.el.querySelectorAll(".orbit-alert-bar").length, 1, "missing source outranks settlement");
+  away.el.querySelector<HTMLButtonElement>(".orbit-alert-bar .orbit-unfolding-action")!.click();
+  await settle(world, dom);
+  const settled = away.el.querySelector<HTMLElement>(".orbit-alert-bar-text[data-brief]");
+  assert.ok(settled?.textContent?.includes(title));
+  assert.equal(settled!.title, settled!.textContent, "the two-line summary has the complete title");
+  away.unmount();
+  broken = false;
   const mounted2 = mountInbox(world, device, dom, makeFields().service);
   await settle(world, dom);
   assert.ok(!hasDiag(mounted2.el), "recovered source clears diagnostic");
@@ -233,29 +255,30 @@ test("inbox.excerpts renders metadata and expands and collapses long excerpts in
 
   assert.ok(mounted.el.textContent?.includes("Northern quay notes"));
   assert.ok(mounted.el.textContent?.includes("Harbour guide.md"));
-  assert.ok(!mounted.el.textContent?.includes("for spring review."), "long excerpt starts folded");
+  assert.equal(mounted.el.querySelectorAll(".orbit-list-more").length, 0, "no third line while folded");
+  assert.ok(!mounted.el.textContent?.includes("First sentence"));
 
-  const openRowMenu = async () => {
-    const moreBtn = [...mounted.el.querySelectorAll("button")].find(b => /More|更多/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+  const findRowAction = async (re: RegExp) => {
+    const direct = [...mounted.el.querySelectorAll<HTMLButtonElement>("[data-id] button")].find(b => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+    if (direct) return direct;
+    const moreBtn = [...mounted.el.querySelectorAll<HTMLButtonElement>("[data-id] button")].find(b => /More|更多/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     assert.ok(moreBtn, "row More menu button is rendered");
     moreBtn.click();
     await settle(world, dom);
+    return [...dom.win.document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(b => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
   };
-  const findDocAction = (re: RegExp) => [...dom.win.document.querySelectorAll<HTMLElement>("button, [role='menuitem']")].find(b => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
 
-  await openRowMenu();
-  const expandBtn = findDocAction(/Expand excerpt/i);
+  const expandBtn = await findRowAction(/Expand excerpt/i);
   assert.ok(expandBtn, "Expand excerpt action is offered for long excerpts");
   expandBtn.click();
   await settle(world, dom);
   assert.ok(mounted.el.textContent?.includes("for spring review."), "clicking Expand excerpt reveals full text in place");
 
-  await openRowMenu();
-  const collapseBtn = findDocAction(/Collapse excerpt/i);
+  const collapseBtn = await findRowAction(/Collapse excerpt/i);
   assert.ok(collapseBtn, "Collapse excerpt action is offered once expanded");
   collapseBtn.click();
   await settle(world, dom);
-  assert.ok(!mounted.el.textContent?.includes("for spring review."), "clicking Collapse excerpt folds it back");
+  assert.ok(!mounted.el.textContent?.includes("First sentence"), "Collapse removes the whole excerpt");
 
   mounted.unmount();
   dom.dispose();
@@ -277,6 +300,7 @@ test("inbox.reply opens inline composer by keyboard, prevents duplicate sends, a
 
   const row = mounted.el.querySelector<HTMLElement>("[data-id^='answer/']");
   assert.ok(row);
+  assert.deepEqual([...row.querySelectorAll(".orbit-list-actions button")].slice(0, 3).map(button => button.textContent?.trim()), ["Reply", "Snooze", "Put away"]);
   row.focus();
   row.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "r", bubbles: true }));
   await settle(world, dom);

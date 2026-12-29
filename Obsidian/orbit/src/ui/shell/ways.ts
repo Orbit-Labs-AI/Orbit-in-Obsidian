@@ -29,25 +29,32 @@ const unfit = ({ zh, en }: { readonly zh: string; readonly en: string }) => new 
 const SECTIONS: Record<NonNullable<Way["group"]>, Section> = { open: "open", change: "change", copy: "share", danger: "danger" };
 const isObject = (value: unknown): value is Readonly<Record<string, Json>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
+const atPlace = (wayAt: Way["at"], at: string) => Array.isArray(wayAt) ? wayAt.includes(at) : wayAt === at;
+function fitAbout(invokes: AnyOperation, about: Json | undefined): Json | undefined {
+  if (!isObject(about) || typeof about.path !== "string") return about;
+  const fields = invokes.input.fields;
+  if (!fields || fields.path) return about;
+  const { path, ...rest } = about;
+  if (fields.paths && !("paths" in about)) return { ...rest, paths: [path] };
+  if (fields.folder && !("folder" in about)) return { ...rest, folder: path };
+  return about;
+}
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
-export function ask({ orbit, note, link, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+export function ask(offers: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+  const { orbit, note, dialogs, open } = offers;
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
   let spot: LinkSpot | null | undefined;
   if (needs === "link") {
     spot = isObject(about) && typeof about.path === "string" && typeof about.line === "number"
       ? { path: about.path, line: about.line }
-      : link;
+      : offers.link;
     if (!spot) return new Refusal("missing", { zh: "先把光标放在链接所在的行。", en: "Put the cursor on a line with a link first." });
   }
+  const fitted = fitAbout(invokes, about);
   const fields = invokes.input.fields;
-  const injected: Record<string, Json> = {};
-  if (needs === "note" && fields?.path) injected.path = note!;
-  if (needs === "link" && spot) {
-    if (fields?.path) injected.path = spot.path;
-    if (fields?.line) injected.line = spot.line;
-  }
-  const given = over(input, Object.keys(injected).length ? over(injected, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  const active = needs === "note" && (fields?.path || fields?.paths) ? fitAbout(invokes, { path: note! }) : spot ? { ...fields?.path && { path: spot.path }, ...fields?.line && { line: spot.line } } : undefined;
+  const given = over(input, over(active, fitted)), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
@@ -89,8 +96,16 @@ const commandOffers = (offers: Offers, way: AnyWay) => way.data.fits
   ? !(absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way) instanceof Refusal)
   : offered(offers, way);
 /** Obsidian keeps a command that only lacks what is open now or fails fits, so that its hotkey can be set and pressed at any time. */
-const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && ((way.data.needs && !offers.note) || way.data.fits)
-  ? !absence(offers.orbit, way.module, way.data.when) && offers.orbit.me.may(way.data.invokes, way.data.input).yes : offered(offers, way);
+function stands(offers: Offers, way: AnyWay) {
+  const { data } = way;
+  if (data.kind !== "command" || !(data.needs || data.fits)) return offered(offers, way);
+  if (!data.fits && data.needs === "note" && offers.note) {
+    const go = goes(offers, way);
+    if (!(go instanceof Refusal)) return true;
+    if (go.reason !== "unchanged") return false;
+  }
+  return !absence(offers.orbit, way.module, data.when) && offers.orbit.me.may(data.invokes, data.input).yes;
+}
 
 /** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
 export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string): AnyWay | undefined {
@@ -100,7 +115,17 @@ export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string)
 
 /** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
-  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
+  const checked = new Map<AnyOperation, { module: string; yes: boolean }>();
+  return ways.filter(way => {
+    const { data } = way;
+    if (!(at === "commands" ? data.kind === "command" : at === "ribbon" ? data.kind === "ribbon" : data.kind === "menu" && atPlace(data.at, at))) return false;
+    if (data.input !== undefined || data.needs || data.fits || data.when) return offered(offers, way, about);
+    const known = checked.get(data.invokes);
+    if (known?.module === way.module) return known.yes;
+    const yes = offered(offers, way, about);
+    checked.set(data.invokes, { module: way.module, yes });
+    return yes;
+  }).map((way): Line => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
@@ -114,14 +139,27 @@ export const isSide = ({ what }: Declared) => (what.data as ViewData).place !== 
 /** The views that are places, in their order, those beside the notes last; with `orbit` only those that are there now for this person, by the question that every way is asked. */
 export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views].filter(one => rankOf(one) !== undefined && !(orbit && absence(orbit, one.module, one.what.when))).sort((a, b) => Number(isSide(a)) - Number(isSide(b)) || rankOf(a)! - rankOf(b)!);
 
-/** A menu of Obsidian gets the same lines, in one group of its own. */
-export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Host["language"], press: (line: Line, event: Event) => void) {
-  for (const line of lines.flat()) menu.addItem(item => {
-    item.setSection("orbit").onClick(event => press(line, event));
-    menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
-    if (line.icon) item.setIcon(line.icon);
-    if (line.section === "danger") item.setWarning(true);
-  });
+const inMenu = new WeakMap<Menu, Map<string, Set<string>>>();
+
+export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Host["language"], press: (line: Line, event: Event) => void, paths: readonly string[] = []) {
+  let selections = inMenu.get(menu);
+  if (!selections) {
+    inMenu.set(menu, selections = new Map());
+    menu.onHide(() => { inMenu.delete(menu); });
+  }
+  const key = JSON.stringify(paths);
+  let seen = selections.get(key);
+  if (!seen) selections.set(key, seen = new Set());
+  for (const line of lines.flat()) {
+    if (seen.has(line.id)) continue;
+    seen.add(line.id);
+    menu.addItem(item => {
+      item.setSection("orbit").onClick(event => press(line, event));
+      menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
+      if (line.icon) item.setIcon(line.icon);
+      if (line.section === "danger") item.setSection("danger").setWarning(true);
+    });
+  }
 }
 
 type Known = { readonly item: AnyWay; end(): void };

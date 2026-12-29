@@ -42,7 +42,7 @@ export const archiveFolder = setting({
   type: text(200, { en: "Folder in the vault", zh: "仓库中的文件夹" }),
   normal: "Archive",
   name: { zh: "归档文件夹", en: "Archive folder" },
-  what: { zh: "原来的子文件夹会保留，归档的笔记可以恢复。", en: "Subfolders are kept, and an archived note can be restored." },
+  what: { zh: "指定归档笔记的存放目录。归档时会保留原有子文件夹结构，已归档的笔记随时可恢复至原路径。", en: "Destination folder for archived notes (defaults to Archive). Original subfolder structure is preserved, and archived notes can be restored to their previous path at any time." },
   says: { some: { zh: "归档的笔记移到{<text>}。", en: "Archived notes move to {<text>}." } },
   words: [
     { zh: "归档 目录 存档 移动到哪里", en: "archive destination folder move old notes" },
@@ -319,15 +319,15 @@ export const ownWays = service<OwnWays>("vault.own-ways", { en: "Obsidian’s ow
 
 export const archiveDays = setting({
   id: "lifecycle.archive-days", feature: "lifecycle.health-check", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 31, type: whole(0, 3650), normal: 0,
-  name: { zh: "归档保留天数", en: "Days to keep archived files" },
-  what: { zh: "到期后 Orbit 提醒你决定是否删除归档文件，填 0 则一直保留。", en: "Orbit reminds you to review archived files after this many days (0 keeps them for good)." },
+  name: { zh: "归档保留天数", en: "Archive retention period" },
+  what: { zh: "设置归档文件保留的天数，到期后 Orbit 会提醒你决定是否永久删除；设为 0 表示长期保留且不发送清理提醒。到期不会自动删除文件。", en: "Number of days before Orbit reminds you to decide whether to delete archived files; set to 0 to keep archived files indefinitely without reminders. Expired files are never deleted automatically." },
   says: { some: { zh: "归档的文件保留 {<n>} 天后提醒清理。", en: "Orbit reminds you to clean up archived files after {<n|day|days>}." }, none: { zh: "归档的文件{一直保留}。", en: "Archived files are {kept for good}." } },
   words: [{ zh: "归档 过期 清理 保留", en: "archive retention expire clean up old files" }],
 });
 export const attachmentLists = setting({
   id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
-  name: { zh: "附件清单", en: "Attachment lists" },
-  what: { zh: "Orbit 按所在文件夹里的附件更新这些 JSON 清单：路径、曾用名和引用它的笔记。", en: "Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them." },
+  name: { zh: "附件清单", en: "Attachment manifests" },
+  what: { zh: "指定由 Orbit 自动维护的附件 JSON 清单路径，记录所在文件夹中附件的路径、曾用名及引用该附件的笔记。便于批量核对未引用附件与追踪重命名记录。", en: "Paths of JSON manifests automatically kept up to date by Orbit for folder attachments, recording current paths, former names, and referencing notes." },
   says: { none: { zh: "Orbit {不维护附件清单}。", en: "Orbit {keeps no attachment list}." }, one: { zh: "Orbit 维护附件清单{<first>}。", en: "Orbit keeps the attachment list {<first>}." }, some: { zh: "Orbit 维护{<first> 等 <n> 份}附件清单。", en: "Orbit keeps {<first> and <more|other list|other lists>}." } },
   words: [{ zh: "附件 清单 登记 引用", en: "attachments manifest registry list" }],
 });
@@ -344,14 +344,10 @@ export const lifecycleModule = contract({
   gives: [
     command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
     archiveDialog,
-    way("menu", archiveNote, { id: "lifecycle.archive-files-multi", at: "files-multi", group: "change", icon: "archive" }),
-    way("menu", archiveNote, { id: "lifecycle.archive-folder", at: "folder", group: "change", icon: "archive" }),
-    way("menu", archiveNote, { id: "lifecycle.archive-menu", at: "file", group: "change", icon: "archive" }),
+    way("menu", archiveNote, { id: "lifecycle.archive-menu", at: ["file", "folder", "files-multi"], group: "change", icon: "archive" }),
     care,
     deleteDialog,
-    way("menu", deleteNote, { id: "lifecycle.delete-files-multi", at: "files-multi", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
-    way("menu", deleteNote, { id: "lifecycle.delete-folder", at: "folder", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
-    way("menu", deleteNote, { id: "lifecycle.delete-menu", at: "file", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    way("menu", deleteNote, { id: "lifecycle.delete-menu", at: ["file", "folder", "files-multi"], group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
     findsDialog,
     movesDialog,
     give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
@@ -359,9 +355,7 @@ export const lifecycleModule = contract({
     give(oldKinds, { id: "lifecycle.old-outcomes", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -90 }),
     command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
     restoreDialog,
-    way("menu", restoreNote, { id: "lifecycle.restore-file", at: "file", group: "change", icon: "archive-restore" }),
-    way("menu", restoreNote, { id: "lifecycle.restore-files-multi", at: "files-multi", group: "change", icon: "archive-restore" }),
-    way("menu", restoreNote, { id: "lifecycle.restore-folder", at: "folder", group: "change", icon: "archive-restore" }),
+    way("menu", restoreNote, { id: "lifecycle.restore-file", at: ["file", "folder", "files-multi"], group: "change", icon: "archive-restore" }),
     give(waiting, { id: "lifecycle.waiting", feature: "lifecycle.notice-digest", data: {} }),
   ],
   follows: {

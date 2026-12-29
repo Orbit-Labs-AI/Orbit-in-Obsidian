@@ -113,7 +113,7 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "fromOld": "Copy the stored boolean kinds.agent; a missing one means on."
   },
   {
-    "edition": "team",
+    "edition": "both",
     "plugin": "orbit-notify",
     "key": "foldMinutes",
     "to": "notify.group-minutes",
@@ -190,7 +190,7 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "key": "guidePage",
     "to": "system.guide-note",
     "for": "team",
-    "fromOld": "Copy stored relative note path guidePage directly; empty string means no custom team link."
+    "fromOld": "Keep a validated guidePage only on this device for the previous member. An explicit team setting, including blank, takes precedence."
   },
   {
     "edition": "team",
@@ -207,7 +207,31 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "to": "detail.open-notes",
     "for": "device",
     "fromOld": "reuse is the tab that shows it, tab is a new one."
-  }
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-comments",
+    "key": "marginWidth",
+    "to": "comment.margin-width",
+    "for": "device",
+    "fromOld": "Copy stored integer width from 220 to 400; anything else falls back to the default 280."
+  },
+  {
+    "edition": "personal",
+    "plugin": "orbit-personal",
+    "key": "comments.marginWidth",
+    "to": "comment.margin-width",
+    "for": "device",
+    "fromOld": "Copy stored integer width from 220 to 400; anything else falls back to the default 280."
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-comments",
+    "key": "showResolved",
+    "to": "comment.show-resolved",
+    "for": "device",
+    "fromOld": "Copy stored boolean showResolved directly (defaults to false)."
+  },
 ] as const;
 
 export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
@@ -239,13 +263,6 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "key": "check",
     "reason": "state-not-setting",
     "fate": "Migrated from localStorage orbit-notify-device into notify device banner-test status."
-  },
-  {
-    "edition": "team",
-    "plugin": "orbit-comments",
-    "key": "showResolved",
-    "reason": "view-or-dialog-memory",
-    "fate": "Migrated from localStorage orbit-comments-show-resolved into device comments toolbar view state."
   },
   {
     "edition": "both",
@@ -420,30 +437,9 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
   {
     "edition": "both",
     "plugin": "orbit-split-explorer",
-    "key": "newestFirst",
-    "reason": "remembered-instead",
-    "fate": "Carried over once as the order of the file list; the sort menu of the list changes it."
-  },
-  {
-    "edition": "both",
-    "plugin": "orbit-split-explorer",
     "key": "switcher",
     "reason": "record-not-setting",
     "fate": "Read once by transfer into the panes of split view (split.panes); the menu of a folder pins and unpins it."
-  },
-  {
-    "edition": "team",
-    "plugin": "orbit-comments",
-    "key": "marginWidth",
-    "reason": "remembered-instead",
-    "fate": "Carried over once as the width on this device; dragging the edge changes it."
-  },
-  {
-    "edition": "personal",
-    "plugin": "orbit-personal",
-    "key": "comments.marginWidth",
-    "reason": "remembered-instead",
-    "fate": "Carried over once as the width on this device; dragging the edge changes it."
   },
   {
     "edition": "team",

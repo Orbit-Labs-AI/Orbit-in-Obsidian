@@ -1,9 +1,10 @@
 import { scores } from "../../../contracts/metrics.ts";
-import { BarChart, fill, h, type Words } from "../../../ui/index.ts";
+import { pair, BarChart, fill, h, type Words } from "../../../ui/index.ts";
+import { points } from "./days.ts";
 import type { Widget } from "../widget.ts";
 import { changeOf } from "../words.ts";
 
-const name = ({ name }: typeof scores.team[number]): Words => [name.zh, name.en];
+const name = ({ name }: typeof scores.team[number]): Words => pair(name);
 
 export function members(label: (person: string) => Words, show: (person: string) => void): Widget {
   return {
@@ -20,7 +21,7 @@ export function members(label: (person: string) => Words, show: (person: string)
           value: one.score, parts,
         }];
       });
-      return h(BarChart, { title: ["按各自参与的时间计算", "Based on each person’s time in the team"], unit: ["分", "points"], bars, onPick: bar => show(bar.id) });
+      return h(BarChart, { title: ["按各自参与的时间计算", "Based on each person’s time in the team"], unit: points, bars, onPick: bar => show(bar.id) });
     },
     rows: ({ shown }) => [
       [["成员", "Member"], ["从哪天起", "Since"], ["活跃度", "Score"], ["上期", "Previous"], ...scores.team.map(name)],

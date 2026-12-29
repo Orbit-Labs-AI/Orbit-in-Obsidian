@@ -52,7 +52,7 @@ export class Hand {
   }
   async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
     const find = (words: string, which: number) => {
-      const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
+      const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role^=menuitem], [role=option], .menu-item, .nav-file-title, .side-dock-ribbon-action, .suggestion-item")];
       const found = all.filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(which);
       if (!found) return null;
       const { left, top, width, height } = found.getBoundingClientRect();
@@ -168,15 +168,29 @@ export class Hand {
 
   async picture(name: string) {
     if (!this.#shots) return;
+    await this.#rests();
     const file = `${this.#shots}${name}.png`;
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  }
+  /** Two frames in which nothing finite still moves, so that the picture shows what stays. */
+  async #rests() {
+    await this.run(() => new Promise<void>(done => {
+      let calm = 0;
+      const end = performance.now() + 1000;
+      const tick = () => {
+        calm = document.getAnimations().some(one => one.playState === "running" && one.effect?.getComputedTiming().iterations !== Infinity) ? 0 : calm + 1;
+        if (calm >= 2 || performance.now() >= end) done();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
   }
 }
 
 export const shows = (words: string) => document.body.innerText.includes(words);
 
-/** In a new vault "Orbit is ready" comes once. Whoever checks something else presses Start and goes on. */
+/** In a new vault "Orbit is ready" comes once. Whoever checks something else closes it, because Start opens the board. */
 export async function pastFirstPage(at: Hand | OrbitAppSession) {
   const hand = at instanceof Hand ? at : new Hand((method, params) => at.host.cdp!.send(method, params));
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
@@ -188,7 +202,7 @@ export async function pastFirstPage(at: Hand | OrbitAppSession) {
     return false;
   });
   if (!comes) return;
-  await hand.press("the first page", "Start").catch(() => hand.press("the first page", "开始使用"));
+  await hand.press("the first page", "Close").catch(() => hand.press("the first page", "关闭"));
   await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 }
 

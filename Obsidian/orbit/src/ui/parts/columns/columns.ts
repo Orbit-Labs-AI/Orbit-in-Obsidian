@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { drawCell, entryProps, isNothing, type Cell, type Entries, type Group, type Row, type Verdict } from "../../entries.ts";
+import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { foldingAt } from "../../folds.ts";
 import { isCut } from "../../hint.ts";
@@ -9,11 +9,12 @@ import { Icon } from "../../icon.ts";
 import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
 import { long, type Long } from "../../long.ts";
+import type { CheckedFacts } from "../../needs.ts";
 import { byKeys, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { walk } from "../../walk.ts";
-import { asWritten, fill, inLanguage, type Language, type Words } from "../../words.ts";
+import { asWritten, assertWords, fill, inLanguage, type Language, type Words } from "../../words.ts";
 import { Path, type Step } from "../path/path.ts";
 import { Segmented } from "../segmented/segmented.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
@@ -85,10 +86,22 @@ const EntryView = component({
   const { doing } = ui.props.peek(), name = createRef<HTMLElement>(), whole = state(false), cut = state(false);
   const stop = derived(() => doing.here.value === ui.props.value.id), lifted = derived(() => doing.lifted.value === ui.props.value.id);
   /** A name is folded only when that saves two lines at least: the word that unfolds it takes one itself. */
-  ui.drawn(() => {
+  const measure = () => {
     const at = name.current;
     if (!at || whole.peek()) return;
-    if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
+    const clipped = isCut(at);
+    if (clipped && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true;
+    else cut.value = clipped;
+  };
+  let watched: HTMLElement | null = null;
+  let stopWatching: (() => void) | undefined;
+  ui.drawn(() => {
+    if (watched !== name.current) {
+      stopWatching?.();
+      watched = name.current;
+      stopWatching = watched ? ui.life.size(watched, measure) : undefined;
+    }
+    measure();
   });
   return ({ card, row, id, kind, depth, count, lead, how, doing }) => {
     const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && Boolean(how.done?.(row));
@@ -183,6 +196,13 @@ export const Columns = component({
     headed: ["长的列有小标题", "Headings in a long column"], sized: ["列宽自己定", "Columns as wide as one wants"], refused: ["不能移到那里，并说明原因", "It cannot go there, with the reason"], narrow: ["窄处一次一列", "One column at a time in a narrow place"], long: ["几千项", "Thousands of items"], empty: ["没有内容", "Nothing there"],
   },
 }, ui => {
+  {
+    const { facts, lanes, bands = [], parts = [], widths } = ui.props.peek();
+    assertFacts(facts, "columns.facts");
+    for (const own of [...lanes, ...bands]) assertWords(own.name, `columns.lanes.${own.id}`);
+    for (const own of parts) assertWords(own.name, `columns.parts.${own.id}`);
+    for (const [id, width] of Object.entries(widths?.peek() ?? {})) assertWidth(width, `columns.widths.${id}`);
+  }
   const { life, ground, host } = ui, { folds, set } = foldingAt(host, () => ui.props.value.place);
   const root = createRef<HTMLElement>(), tabs = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
   const moving = state<{ readonly id: string; readonly from: string; readonly fromBand?: string | null; readonly to: string | null; readonly toBand?: string | null; readonly x: number; readonly y: number } | null>(null);
@@ -371,7 +391,7 @@ export const Columns = component({
       said.value = WORDS.back;
     }
   });
-  /** Re-resolves row, target lane and verdict by ID at the moment of the act, and announces success only after onMove settles without error. */
+  /** Re-resolves row, target lane and verdict by ID at the moment of the act, and puts back what was said when the move fails; what came of it is said by the operation. */
   const move = (id: string, to: string, event: Event, expectedFrom?: string, toBand?: string | null, expectedFromBand?: string | null) => {
     const current = byId.peek().get(id), target = lanes.peek().find(one => one.id === to), { onMove, moves } = ui.props.peek();
     if (!current || !target || (!onMove && !moves) || expectedFrom !== undefined && current.lane !== expectedFrom) { said.value = WORDS.back; return; }
@@ -573,7 +593,7 @@ export const Columns = component({
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
           createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
         own.rows > 0 && createElement(Foot, { lane: lane.id, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
-        widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
+        widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-ignore-swipe": "true", "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
     };
     return createElement("div", {
       ...ui.at(undefined, { single: one, moving: now !== null, pulling: pulling.value !== null, dense: how.value.dense, opens: onOpen !== undefined }), ref: root, role: "group", "aria-labelledby": ui.id("label"), style: { blockSize: one || !rows.length ? null : `${high.value}px` },
@@ -634,4 +654,4 @@ export type ColumnsProps<T> = Entries<T> & {
   readonly widths?: State<Widths> | undefined; readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string, event: Event) => unknown) | undefined;
 };
 /** The columns with the type of their rows. */
-export const columns = <T>(props: ColumnsProps<T>): Child => createElement(Columns, props as unknown as ColumnsProps<Row>);
+export const columns = <T, const F extends Fact<T> = Fact<T>>(props: ColumnsProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(Columns, props as unknown as ColumnsProps<Row>);

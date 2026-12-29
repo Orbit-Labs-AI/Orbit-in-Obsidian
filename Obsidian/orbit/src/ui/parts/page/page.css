@@ -113,7 +113,7 @@
   }
 
   .orbit-page-field .orbit-plain-field-input {
-    padding-inline: var(--orbit-target) clamp(0px, 100% - var(--orbit-target), var(--orbit-target));
+    padding-inline: var(--orbit-target) 0;
     text-overflow: ellipsis;
   }
 

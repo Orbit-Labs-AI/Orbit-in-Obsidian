@@ -23,6 +23,7 @@ import {
   styleOf,
   type Axis,
   type Bounds,
+  type Collected,
   type ElementRule,
   type InspectContext,
   type NodeRef,
@@ -39,7 +40,8 @@ export type GeometryKind =
   | "overlap"
   | "horizontal-spill"
   | "unreachable-clipping"
-  | "small-target";
+  | "small-target"
+  | "scan";
 
 export type FindingCode =
   | "control-overlap"
@@ -52,7 +54,8 @@ export type FindingCode =
   | "element-clipped"
   | "truncated-without-reveal"
   | "placeholder-clipped"
-  | "target-too-small";
+  | "target-too-small"
+  | "scan-truncated";
 
 export interface Finding {
   readonly kind: GeometryKind;
@@ -155,14 +158,15 @@ function collectTextRuns(
   ctx: InspectContext,
   maxElements: number,
   ignore: ((el: Element) => boolean) | null,
-): TextRun[] {
+): Collected<TextRun> {
   const runs: TextRun[] = [];
-  if (typeof ctx.doc.createTreeWalker !== "function") return runs;
+  if (typeof ctx.doc.createTreeWalker !== "function") return { items: runs, truncated: false };
   const walker = ctx.doc.createTreeWalker(ctx.rootEl, 4);
   const range = typeof ctx.doc.createRange === "function" ? ctx.doc.createRange() : null;
   const seenSvgText = new Set<Element>();
 
-  for (let node = walker.nextNode(); node && runs.length < maxElements; node = walker.nextNode()) {
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (runs.length >= maxElements) return { items: runs, truncated: true };
     const rawText = node.nodeValue;
     if (!rawText) continue;
     const text = normalizeText(rawText);
@@ -200,7 +204,7 @@ function collectTextRuns(
     }
     if (rects.length > 0) runs.push({ owner: parent, text, rects });
   }
-  return runs;
+  return { items: runs, truncated: false };
 }
 
 function pairKey(a: number, b: number): string {
@@ -843,7 +847,6 @@ function checkSmallTargets(
 
 export function inspect(root: Element | Document, options: InspectOptions = {}): Finding[] {
   const ctx = createContext(root, options.pannable);
-  if (!ctx) return [];
   if (ctx.isDocRoot) {
     if (styleOf(ctx.rootEl, ctx).display === "none" || styleOf(ctx.scrollRoot, ctx).display === "none") return [];
   } else if (isHidden(ctx.rootEl, ctx)) {
@@ -865,24 +868,33 @@ export function inspect(root: Element | Document, options: InspectOptions = {}):
   const checkOcclusion = options.checkOcclusion ?? true;
 
   const elements = collectElements(ctx.rootEl, maxElements, ignore);
-  const controls = elements.filter(el => el !== ctx.rootEl && !isHidden(el, ctx) && isControlElement(el));
+  const controls = elements.items.filter(el => el !== ctx.rootEl && !isHidden(el, ctx) && isControlElement(el));
   const needsText = activeChecks.has("overlap") || activeChecks.has("unreachable-clipping");
-  const textRuns = needsText ? collectTextRuns(ctx, maxElements, ignore) : [];
+  const textRuns = needsText ? collectTextRuns(ctx, maxElements, ignore) : { items: [] as TextRun[], truncated: false };
 
   const collector = createCollector(maxFindings, maxPerCode);
 
   if (activeChecks.has("overlap")) {
-    checkOverlap(ctx, controls, textRuns, overlapPx, overlapAreaPx, checkOcclusion, collector);
+    checkOverlap(ctx, controls, textRuns.items, overlapPx, overlapAreaPx, checkOcclusion, collector);
   }
   if (activeChecks.has("horizontal-spill")) {
-    checkHorizontalSpill(ctx, elements, tolerancePx, overflowRules, collector);
+    checkHorizontalSpill(ctx, elements.items, tolerancePx, overflowRules, collector);
   }
   if (activeChecks.has("unreachable-clipping")) {
-    checkUnreachableClipping(ctx, elements, controls, textRuns, tolerancePx, isTouch, options.fullTextOf, collector);
+    checkUnreachableClipping(ctx, elements.items, controls, textRuns.items, tolerancePx, isTouch, options.fullTextOf, collector);
   }
   if (activeChecks.has("small-target")) {
     checkSmallTargets(ctx, controls, minTargetPx, collector);
   }
 
-  return collector.findings;
+  if (!elements.truncated && !textRuns.truncated) return collector.findings;
+  const ref = nodeRefOf(ctx.rootEl, ctx.rootEl, ctx);
+  return [{
+    kind: "scan",
+    severity: "error",
+    code: "scan-truncated",
+    target: ref,
+    metrics: { maxElements },
+    message: `Scan stopped at ${maxElements} elements; what lies beyond was not measured (${ref.selector})`,
+  }, ...collector.findings];
 }

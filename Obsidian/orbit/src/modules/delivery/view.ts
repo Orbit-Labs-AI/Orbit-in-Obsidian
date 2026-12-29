@@ -90,7 +90,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
             reason && sentence(reason, why === "day-limit" ? { person: asWritten(identity.byline({ by: { person: to.person }, device: to.device }).name) } : {}, "side"),
             canStop && h(Button, { label: ["撤回", "Withdraw"], onPress: act(press => stay.call(stop, { request, to: { key: to.key, device: to.device } }, { press })) }),
             ready && !waiting && rule === undefined && h(Button, { label: ["撤销许可", "Withdraw approval"], onPress: decide(false, true) }),
-            rule !== undefined && h(Button, { label: rule ? ["不再允许这台设备", "Stop allowing this device"] : ["重新允许这台设备", "Allow this device again"], onPress: decide(rule ? null : true, false) })),
+            rule !== undefined && h(Button, { label: rule ? ["不再允许这台设备", "Stop allowing this device"] : ["以后重新问我", "Ask me again"], onPress: decide(null, false) })),
           waiting && sentence(["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared thread and related material and reply here."], {}),
           waiting && h(ActionRow, { key: "allow:" + request, label },
             h(Button, { tone: "main", label: ["总是允许这台设备", "Always allow this device"], onPress: decide(true, false) }),

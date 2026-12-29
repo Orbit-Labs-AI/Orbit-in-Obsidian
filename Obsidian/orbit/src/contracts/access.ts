@@ -30,7 +30,7 @@ export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: 
   return { solo, maintains: !by.agent && (solo || local && here.role() === "maintainer") };
 }
 
-export { recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
+export { recordAccess, recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
 
 declare const readsOf: unique symbol;
 
@@ -254,6 +254,7 @@ export const carryRules = operation({
 export const enforceRules = setting({
   id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, unverified: true, when: { workspace: "team", role: "maintainer" },
   name: { zh: "强制执行编辑规则", en: "Enforce folder edit rules" },
+  replaces: [{ key: "team/orbit-identity/setting/access.enforce", read: was => typeof was === "boolean" ? was : undefined }],
   what: { zh: "不让修改时，笔记以只读打开，同步也会拦下越权的修改。", en: "When edits are stopped, such notes open read-only and sync holds back edits against the rules." },
   says: {
     on: { zh: "成员修改受保护的文件夹时，Orbit {不让修改}。", en: "When a member edits a protected folder, Orbit {stops the edit}." },
@@ -266,7 +267,7 @@ export const enforceRules = setting({
 });
 
 const protectWay = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
-  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "change", input, name, icon, order });
+  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "open", input, name, icon, order });
 
 export const editRequests = collection({
   id: "access.requests", feature: "access.ask", name: { zh: "修改申请", en: "Requests to edit" },
@@ -373,10 +374,10 @@ export const accessModule = contract({
     } }),
     foldersPart,
     give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
-    protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
-    protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
+    protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", -1),
+    protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", -1),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
-    protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
+    protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", -2),
     give(oldKinds, { id: "access.old", feature: "access.read-recovery", data: { feature: oldPlaceWriter.team.feature } }),
     command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
     way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
@@ -389,7 +390,7 @@ export const accessModule = contract({
       : { yes: false, code: "not-yours", says: { zh: "只有申请人才能更改申请。", en: "Only the requester can change this request." } }),
     touching(setPriority, ({ path }) => [{ does: "edit", path }]),
     command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
-    protectWay("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
+    protectWay("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", -2),
     accessWindow,
   ],
   skill: {

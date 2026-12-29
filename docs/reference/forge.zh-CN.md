@@ -308,6 +308,7 @@
 | `missing` | GitHub 上找不到它，或这个账号没有权限查看。 |
 | `offline` | 当前离线。没有发出任何内容。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ### 新建 GitHub 议题 (`forge.create-issue`)
@@ -347,6 +348,7 @@
 | `missing` | GitHub 上找不到它，或这个账号没有权限查看。 |
 | `offline` | 当前离线。没有发出任何内容。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ### 断开 GitHub 连接 (`forge.disconnect`)
@@ -696,6 +698,7 @@
 | `missing` | GitHub 上找不到它，或这个账号没有权限查看。 |
 | `offline` | 当前离线。没有发出任何内容。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ### 打开 GitHub (`forge.open`)
@@ -823,7 +826,7 @@
 | `read-only` | 这个 GitHub 账号不能写入该 GitHub 仓库。 |
 | `refused` | GitHub 拒绝了这项操作。 |
 | `signed-out` | 请先连接 GitHub。 |
-| `stays-here` | 它在私有、归档或 Orbit 自己的文件夹里，不会离开这个仓库。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `too-long` | 议题最多容纳 65536 个字符，请改为拉取请求。 |
 | `unconfirmed` | 发布位置由非维护者改过，先由维护者确认。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
@@ -864,6 +867,7 @@
 | `missing` | GitHub 上找不到它，或这个账号没有权限查看。 |
 | `offline` | 当前离线。没有发出任何内容。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ### 查看 GitHub 议题和拉取请求 (`forge.read`)
@@ -991,6 +995,7 @@
 | `missing` | GitHub 上找不到它，或这个账号没有权限查看。 |
 | `offline` | 当前离线。没有发出任何内容。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ### 重试 GitHub 连接 (`forge.retry-connection`)
@@ -1059,6 +1064,7 @@
 | `offline` | 当前离线。没有发出任何内容。 |
 | `own` | 这是你自己的拉取请求。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ### 确认 GitHub 操作的结果 (`forge.settle-attempt`)
@@ -1122,6 +1128,7 @@
 | `offline` | 当前离线。没有发出任何内容。 |
 | `only-pull` | 只有拉取请求可以这样做。 |
 | `refused` | GitHub 拒绝了这项操作。 |
+| `stays-here` | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
 ## 无需单独说明的功能

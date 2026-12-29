@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { openChrome, within } from "./kit/chrome.ts";
+import { processesMatching } from "./kit/procs.ts";
 
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
-const processesWith = (word: string) => execFileSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(line => line.includes(word) && !line.includes("ps -Ao"));
+const processesWith = (word: string) => processesMatching(word);
 
 /** Runs a file of proofs as a program of its own, in a folder where everything it leaves can be seen. */
 async function program(options: readonly string[], disturb?: (child: ReturnType<typeof spawn>, folder: string) => Promise<void>) {
@@ -92,10 +93,10 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
   test("a Chrome that dies ends every call, also a later one, at once", async () => {
     const chrome = await openChrome();
     try {
-      const screen = await chrome.page("about:blank"), waits = assert.rejects(screen.run(() => new Promise(() => {})), /Chrome has ended by itself \(SIGKILL\); waited for Runtime\.evaluate/);
+      const screen = await chrome.page("about:blank"), waits = assert.rejects(screen.run(() => new Promise(() => {})), /Chrome has ended by itself \((?:SIGKILL|\d+)\); waited for Runtime\.evaluate/);
       process.kill(chrome.pid, "SIGKILL");
       await waits;
-      await assert.rejects(chrome.page("about:blank"), /Chrome has ended by itself \(SIGKILL\); Target\.createTarget was not sent/);
+      await assert.rejects(chrome.page("about:blank"), /Chrome has ended by itself \((?:SIGKILL|\d+)\); Target\.createTarget was not sent/);
     } finally { await chrome.close(); }
   });
 

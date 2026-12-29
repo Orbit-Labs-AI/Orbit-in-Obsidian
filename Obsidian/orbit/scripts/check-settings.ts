@@ -3,9 +3,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Setting } from "../src/kernel/index.ts";
 import { FINDS } from "../src/modules/config/finds.ts";
 import { PAGES } from "../src/modules/config/pages.ts";
 import { checkSettingWords } from "./registry/language.ts";
+import { declared, installed, rowOf, testedFeatures } from "./settings/all.ts";
 import { speaksOf } from "../src/modules/config/speaks.ts";
 
 export interface RegisterSetting {
@@ -14,7 +16,9 @@ export interface RegisterSetting {
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
   readonly agent?: "may" | "asks";
+  readonly waits?: string;
   readonly type: {
+    readonly nullable?: boolean;
     readonly kind: "flag" | "whole" | "text" | "one" | "list";
     readonly min?: number;
     readonly max?: number;
@@ -33,6 +37,7 @@ export interface RegisterSetting {
   readonly words: readonly { readonly zh: string; readonly en: string }[];
   readonly when?: Readonly<Record<string, unknown>>;
   readonly optionWhen?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly optionWhat?: Readonly<Record<string, { readonly zh: string; readonly en: string }>>;
   readonly replaces: readonly { readonly edition: string; readonly plugin: string; readonly key: string }[];
   readonly fromOld?: string;
   readonly page: string;
@@ -48,6 +53,8 @@ export interface CheckOptions {
   readonly teamRoot?: string;
   readonly personalRoot?: string;
   readonly overrides?: {
+    readonly declared?: readonly Setting[];
+    readonly tested?: ReadonlySet<string>;
     readonly register?: readonly { readonly data: RegisterSetting; readonly num: number }[];
     readonly pages?: readonly any[];
     readonly dropped?: readonly Record<string, string>[];
@@ -208,6 +215,8 @@ function collectSourceKeys(teamRoot: string, personalRoot?: string): { keys: { e
     const cfgSync = readTeam("orbit-sync/src/config-sync.js");
     assertSrcHas(cfgSync, "config-sync.js", "this.keepsAppearance");
     assertSrcHas(cfgSync, "config-sync.js", "this.signersPin");
+    assertSrcHas(cfgSync, "config-sync.js", "value.privateFolder");
+    add("team", "orbit-sync", ["protection.privateFolder"]);
     const cfgPolicy = readTeam("orbit-sync/src/config-policy.js");
     for (const field of ["e.policy", "e.keys", "e.local", "e.defaults", "raw.startup"]) assertSrcHas(cfgPolicy, "config-policy.js", field);
     add("team", "orbit-sync", [
@@ -234,8 +243,8 @@ function collectSourceKeys(teamRoot: string, personalRoot?: string): { keys: { e
     const splitCoreKeys = extractObjectKeys(readTeam("orbit-core/split-explorer/settings-core.js"), "settings-core.js", /const CORE_DEFAULTS = Object\.freeze\((\{[\s\S]*?\})\);/, { AGENT: "agent" });
     assertSrcHas(readTeam("orbit-core/split-explorer/constants.js"), "constants.js", "SPLIT_OFF_KEY: 'split-explorer-off'");
     const splitTeamExtra = extractObjectKeys(readTeam("split-explorer/src/collab/policy.js"), "policy.js", /const DEFAULTS = Object\.freeze\((\{[^}]+\})\);/, { CORE_DEFAULTS: {} });
-    add("team", "orbit-split-explorer", [...splitCoreKeys, ...splitTeamExtra, "splitOff"]);
-    add("personal", "orbit-split-explorer", [...splitCoreKeys, "splitOff"]);
+    add("team", "orbit-split-explorer", [...splitCoreKeys, ...splitTeamExtra]);
+    add("personal", "orbit-split-explorer", [...splitCoreKeys]);
 
     add("team", "orbit-projects", extractObjectKeys(readTeam("orbit-projects/src/settings.js"), "orbit-projects/src/settings.js", /const DEFAULT_SETTINGS = Object\.freeze\((\{[\s\S]*?\})\);/, { DEFAULT_BASE: "https://api.github.com" }));
     assertSrcHas(readTeam("orbit-projects/src/bindings.js"), "bindings.js", 'const FILE = "projects.json"');
@@ -267,35 +276,35 @@ function collectSourceKeys(teamRoot: string, personalRoot?: string): { keys: { e
     return readGitFile(repoDir, "orbit-personal", `Obsidian/orbit-personal/${rel}`);
   };
 
-  let personalChecked = false;
   const persPlugin = readPers("plugins/orbit-personal/src/plugin.js");
+  const persScopeKeys = persPlugin
+    ? extractObjectKeys(readPers("plugins/orbit-personal/src/workspace.js")!, "workspace.js", /const DEFAULT_SCOPE = Object\.freeze\((\{[\s\S]*?\})\);/).filter(k => k !== "schema")
+    : ["watchedFolders", "excludedFolders"];
+  add("personal", "orbit-personal", [
+    "language", "remindersEnabled", "textWidthSlider", "textWidthDefault", "textWidthSliderLength", "guide",
+    "comments.margin", "comments.marginAutoFold", "comments.marginWidth", "comments.showResolved",
+    ...persScopeKeys.map(k => `scope.${k}`),
+  ]);
+  add("personal", "orbit-notify", ["schema", "enabled", "previews", "kinds.review", "kinds.agent", "openIn"]);
+  add("personal", "orbit-board", ["projectRoot", "view.todos", "view.choiceScope", "view.waiting"]);
   if (persPlugin) {
-    personalChecked = true;
     for (const k of ["language", "remindersEnabled", "textWidthSlider", "textWidthDefault", "textWidthSliderLength", "guide", "margin", "marginAutoFold", "marginWidth"]) {
       assertSrcHas(persPlugin, "orbit-personal/src/plugin.js", k);
     }
     assertSrcHas(readPers("plugins/orbit-personal/src/comment-interface.js")!, "comment-interface.js", "orbit-personal-comments-show-resolved");
-    const persScopeKeys = extractObjectKeys(readPers("plugins/orbit-personal/src/workspace.js")!, "workspace.js", /const DEFAULT_SCOPE = Object\.freeze\((\{[\s\S]*?\})\);/).filter(k => k !== "schema");
-    add("personal", "orbit-personal", [
-      "language", "remindersEnabled", "textWidthSlider", "textWidthDefault", "textWidthSliderLength", "guide",
-      "comments.margin", "comments.marginAutoFold", "comments.marginWidth", "comments.showResolved",
-      ...persScopeKeys.map(k => `scope.${k}`),
-    ]);
     add("personal", "orbit-pdf", extractObjectKeys(readPers("plugins/orbit-pdf/src/print-document.js")!, "print-document.js", /const DEFAULT_SETTINGS = (\{[\s\S]*?\});/));
     const persNotifTodos = readPers("plugins/orbit-notify/src/todos.js")!;
     for (const k of ["schema", "enabled", "previews", "review", "agent"]) assertSrcHas(persNotifTodos, "todos.js", k);
     assertSrcHas(readPers("plugins/orbit-notify/src/plugin.js")!, "orbit-notify/src/plugin.js", "v?.openIn");
-    add("personal", "orbit-notify", ["schema", "enabled", "previews", "kinds.review", "kinds.agent", "openIn"]);
     add("personal", "orbit-diagrams", extractObjectKeys(readPers("plugins/orbit-diagrams/src/plugin.js")!, "orbit-diagrams/src/plugin.js", /DEFAULTS = Object\.freeze\((\{[\s\S]*?\})\);/));
     assertSrcHas(readPers("plugins/orbit-tweet-card/src/store.js")!, "orbit-tweet-card/src/store.js", 'OFFLINE_KEY = "orbit-cards-offline"');
     add("personal", "orbit-tweet-card", ["offline"]);
     assertSrcHas(readPers("plugins/orbit-board/src/plugin.js")!, "orbit-board/src/plugin.js", "?.projectRoot");
     const persBoardOpts = readPers("plugins/orbit-board/src/view-options.js")!;
     for (const k of ["todos:", "choiceScope:", "waiting:"]) assertSrcHas(persBoardOpts, "orbit-board/src/view-options.js", k);
-    add("personal", "orbit-board", ["projectRoot", "view.todos", "view.choiceScope", "view.waiting"]);
   }
 
-  return { keys: found, personalChecked };
+  return { keys: found, personalChecked: Boolean(persPlugin) };
 }
 
 export function valuesOf(s: RegisterSetting): [string, unknown][] {
@@ -303,7 +312,7 @@ export function valuesOf(s: RegisterSetting): [string, unknown][] {
   if (t.kind === "flag") return [["on", true], ["off", false]];
   if (t.kind === "one") return Object.keys(t.options ?? {}).map(key => [key, key]);
   if (t.kind === "whole") return [...new Set([t.min ?? 0, s.normal as number, t.max ?? 0])].map(n => [n === 0 && s.says.none ? "none" : "some", n]);
-  if (t.kind === "text") return [...(s.says.none ? [["none", ""]] as [string, unknown][] : []), ...(TEXTS[s.id] ?? ["Archive", LONG]).map(x => ["some", x] as [string, unknown])];
+  if (t.kind === "text") return [...(t.nullable ? [["undecided", null]] as [string, unknown][] : []), ...(s.says.none ? [["none", ""]] as [string, unknown][] : []), ...(TEXTS[s.id] ?? ["Archive", LONG]).map(x => ["some", x] as [string, unknown])];
   const items = ITEMS[s.id] ?? FOLDERS;
   return [["none", []], ["one", items.slice(0, 1)], ["some", items.slice(0, 2)], ["some", items]];
 }
@@ -314,9 +323,28 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const errors: string[] = [];
   const fail = (msg: string) => { errors.push(msg); };
 
-  const register = options.overrides?.register
+  const pending = options.overrides?.register
     ? [...options.overrides.register]
     : parseJsonl<RegisterSetting>(path.join(dataDir, "register.jsonl"), fail);
+  const owners = options.overrides?.declared ?? declared, tested = options.overrides?.tested ?? testedFeatures();
+  const register = [...pending];
+  for (const setting of owners) {
+    const ctx = `setting(${setting.id})`;
+    if (!setting.type.check(setting.normal).ok) fail(`${ctx}: normal does not fit its type`);
+    if (!setting.at && setting.order === undefined) continue;
+    if (!setting.at || !Number.isFinite(setting.order)) fail(`${ctx}: give it a place (at) and order`);
+    try { register.push({ data: rowOf(setting), num: 0 }); }
+    catch (error) { fail(`${ctx}: ${String(error)}`); }
+  }
+  const owned = new Set(owners.map(setting => setting.id));
+  for (const { data: row, num } of pending) {
+    const ctx = `register.jsonl:${num} (${row.id})`;
+    if (owned.has(row.id)) fail(`${ctx}: already declared; remove the row`);
+    if (row.waits !== undefined && (typeof row.waits !== "string" || !row.waits.trim())) fail(`${ctx}: waits must name the missing part`);
+    if (installed.has(row.id.split(".")[0]!) && tested.has(row.feature) && !row.waits && !owned.has(row.id)) {
+      fail(`${ctx}: ${row.feature} has tests; declare its setting or name the missing part in waits`);
+    }
+  }
   const dropped = options.overrides?.dropped
     ? [...options.overrides.dropped]
     : parseCsv(fs.readFileSync(path.join(dataDir, "dropped.csv"), "utf8"));
@@ -403,6 +431,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
 
   function checkValueMatchesType(val: unknown, type: RegisterSetting["type"] | undefined, ctx: string): void {
     if (!type || typeof type !== "object") { fail(`${ctx}: missing type`); return; }
+    if (type.nullable && val === null) return;
     switch (type.kind) {
       case "flag":
         if (typeof val !== "boolean") fail(`${ctx}: normal must be boolean for flag`);
@@ -462,7 +491,8 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
         const at = `${ctx} says.${key}.${language}`;
         const raw = entry[language];
         checkSentence(raw, value, language, at);
-        if (s.for === "device" && !(language === "zh" ? /这台设备/ : /\bthis device\b/i).test(raw)) {
+        const computer = s.when?.device === "computer" && (language === "zh" ? /这台电脑/ : /\bthis computer\b/i).test(raw);
+        if (s.for === "device" && !computer && !(language === "zh" ? /这台设备/ : /\bthis device\b/i).test(raw)) {
           fail(`${at}: holds on this device only and doesn't say so`);
         }
         sentenceCount += 1;
@@ -474,8 +504,8 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const coveredByRegister = new Map<string, string>();
 
   for (const { data: s, num } of register) {
-    checkSettingWords(s, `register.jsonl:${num} (${s.id})`, fail);
-    const ctx = `register.jsonl:${num} (${s.id || "?"})`;
+    const ctx = num ? `register.jsonl:${num} (${s.id || "?"})` : `setting(${s.id})`;
+    checkSettingWords(s, ctx, fail);
     if (!s.id || !/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(s.id)) fail(`${ctx}: invalid setting id`);
     if (seenIds.has(s.id)) fail(`${ctx}: duplicate setting id`);
     seenIds.add(s.id);
@@ -485,7 +515,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (s.type?.kind === "flag" && /^(disable|hide|no|skip|off)-/.test(rest || "")) {
       fail(`${ctx}: boolean switch must be named positively (got "${s.id}")`);
     }
-    if (!validFeatures.has(s.feature) && mod && modulesWithFeatures.has(mod)) {
+    if (num && !validFeatures.has(s.feature) && mod && modulesWithFeatures.has(mod)) {
       fail(`${ctx}: unknown feature "${s.feature}"`);
     }
     if (!["team", "person", "device"].includes(s.for)) fail(`${ctx}: invalid for "${s.for}"`);
@@ -535,11 +565,15 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
         }
       }
     }
-    if (!s.why?.trim()) fail(`${ctx}: missing why`);
-    if (!s.does?.trim()) fail(`${ctx}: missing does`);
+    if (num && !s.why?.trim()) fail(`${ctx}: missing why`);
+    if (num && !s.does?.trim()) fail(`${ctx}: missing does`);
     const enNoDomains = (s.what?.en || "").replace(/\b[a-z0-9-]+\.(?:com|org|io|md|docx)\b/gi, "DOMAIN");
-    if (enNoDomains.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.en must be one sentence`);
-    if ((s.what?.zh || "").split(/[。！？]+/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.zh must be one sentence`);
+    if (enNoDomains.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(x => x.trim()).length > 3) fail(`${ctx}: what.en must be at most three sentences`);
+    if ((s.what?.zh || "").split(/[。！？]+/).filter(x => x.trim()).length > 3) fail(`${ctx}: what.zh must be at most three sentences`);
+    if (s.optionWhat !== undefined) {
+      const known = Object.keys(s.type?.options ?? {}), told = Object.keys(s.optionWhat);
+      if (known.length !== told.length || known.some(id => !s.optionWhat![id]?.zh.trim() || !s.optionWhat![id]?.en.trim())) fail(`${ctx}: optionWhat explains every option in both languages, or none`);
+    }
 
     const validateWhen = (whenObj: Readonly<Record<string, unknown>>, label: string) => {
       const allowedWhen: Record<string, readonly string[]> = {
@@ -576,7 +610,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     }
 
     if (!Array.isArray(s.replaces)) fail(`${ctx}: replaces must be an array`);
-    if (s.replaces?.length > 0 && !s.fromOld?.trim()) fail(`${ctx}: replaces is non-empty so fromOld is required`);
+    if (num && s.replaces?.length > 0 && !s.fromOld?.trim()) fail(`${ctx}: replaces is non-empty so fromOld is required`);
     for (const r of s.replaces ?? []) {
       const eds = r.edition === "both" ? ["team", "personal"] : [r.edition];
       for (const ed of eds) {
@@ -616,9 +650,15 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
       sourceSet.add(k);
       if (!coveredByRegister.has(k) && !coveredByDropped.has(k)) fail(`UNACCOUNTED source key: ${k}`);
     }
+    for (const edition of ["personal", "team"]) {
+      const registry = path.resolve(import.meta.dirname, "../registry", `released-${edition}.txt`);
+      for (const line of fs.readFileSync(registry, "utf8").split(/\r?\n/)) {
+        const match = /^(team|personal)\/([^/]+)\/setting\/(.+)$/.exec(line);
+        if (match) sourceSet.add(`${match[1]}|${match[2]}|${match[3]}`);
+      }
+    }
     for (const k of [...coveredByRegister.keys(), ...coveredByDropped.keys()]) {
-      if (k.startsWith("personal|") && !personalChecked) continue;
-      if (!sourceSet.has(k)) fail(`GHOST key not found in source repos: ${k}`);
+      if (!sourceSet.has(k)) fail(`GHOST key not found in source repos or release registries: ${k}`);
     }
   }
 

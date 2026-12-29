@@ -67,10 +67,10 @@ export const exchanges = collection({
 export const longestAnswer = setting({
   id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 16_000, for: "person", level: "advanced", agent: "asks",
   at: "agents/runs", order: 5,
-  name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
+  name: { zh: "单次回答 Token 上限", en: "Maximum tokens per answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
   what: {
-    zh: "回答连同思考写到这么多 Token（一小段文字）就会截断并标明，模型自己的上限更小时以模型为准，设为 0 则由模型决定。",
-    en: "An answer, with its thinking, is cut and marked at this many tokens (small pieces of text), or sooner if the model allows fewer; 0 lets the model decide.",
+    zh: "限制单次回答（含思考过程）最多生成的 Token 数量，超出即截断并给出提示。若所选模型自身上限更低则以模型为准；设为 0 表示交由模型自行决定。",
+    en: "Caps the maximum number of tokens (including reasoning) generated in a single answer, truncating and marking output at the limit. Lower model-specific caps still apply; set to 0 to let the model decide.",
   },
   words: [
     { zh: "输出长度 最大输出 Token 限制", en: "output length max tokens limit" },
@@ -85,8 +85,8 @@ export const longestAnswer = setting({
 export const monthLimit = setting({
   id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", agent: "asks",
   at: "agents/answers", order: 30,
-  name: { zh: "每月费用上限（估算）", en: "Most per month, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
-  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单；发出后停下的提问，或没有完整用量的回答，会按最高估算计入，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; a question stopped after sending, or answered without a complete count, stays at its highest estimate, and 0 means no limit." },
+  name: { zh: "每月费用限额（估算）", en: "Monthly cost limit (estimated)" }, short: { zh: "每月费用限额", en: "Most per month" },
+  what: { zh: "为这台设备设置每月模型调用的估算费用限额（美元），基于服务商公开单价计算，并非实际账单。发出后中断或缺少完整用量的请求会按最高估算计入；设为 0 表示不限制。", en: "Sets a monthly estimated spending limit (in US dollars) for model requests on this device based on published pricing; actual provider bills may differ. Interrupted requests or responses missing usage counts reserve their maximum estimate; set to 0 for no limit." },
   words: [
     { zh: "费用 花钱 预算 限额 账单 美元", en: "cost money budget limit bill dollars" },
     { zh: "担心模型花太多钱", en: "afraid of a high bill for models" },
@@ -298,8 +298,8 @@ export const recordServerCheck = operation({
 export const localInfo = operation({
   id: "model.local-info", feature: "model.search-models", does: "read", agent: "may", uses: [localEmbeddings],
   name: { zh: "查看本地搜索模型", en: "Check the local search model" },
-  what: { zh: "只查看本机的运行程序、模型大小和可用空间，不联网。", en: "Checks the runtime, model size and free space on this computer without going online." },
-  input: shape({}), output: shape({ supported: flag(), storageBlocked: maybe(flag({ zh: "本机无法在库外安全存放模型文件", en: "This device cannot store the model safely outside the vault" })), free: whole(0, most), bytes: whole(0, most), sha: text(64) }), example: { input: {} },
+  what: { zh: "只查看本机的运行程序、模型大小和可用空间，以及是否有其他成员仍在使用它，不联网。", en: "Checks the runtime, model size and free space on this computer, and whether another member still uses it, without going online." },
+  input: shape({}), output: shape({ supported: flag(), storageBlocked: maybe(flag({ zh: "本机无法在库外安全存放模型文件", en: "This device cannot store the model safely outside the vault" })), free: whole(0, most), bytes: whole(0, most), sha: text(64), usedByOthers: flag({ zh: "这台设备上还有其他成员仍在使用这个模型", en: "Another member on this device still uses this model" }) }), example: { input: {} },
 });
 
 const localActions = {
@@ -310,7 +310,7 @@ const localActions = {
 export const manageLocal = operation({
   id: "model.manage-local", feature: "model.search-models", does: "reach", agent: "never", uses: [localEmbeddings],
   name: { zh: "管理本地搜索模型", en: "Manage the local search model" },
-  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file." },
+  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件；其他成员仍在这台设备上使用时，移除只清除自己的选择。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; while another member on this device still uses it, removing only clears your own choice." },
   input: shape({ action: one(localActions), ticket: maybe(text(80, { zh: "下载确认编号，或要移除的文件的 SHA-256", en: "Download confirmation or SHA-256 of the file to remove" })) }),
   output: orNull(shape({ bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80) })),
   progress: whole(0, most), says: ({ action }, language) => localActions[action][language], example: { input: { action: "review" } },

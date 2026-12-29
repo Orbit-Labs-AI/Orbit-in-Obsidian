@@ -13,6 +13,8 @@ import { missing, need, requireResolved, type Work } from "./work.ts";
 type Actions = Pick<Implementation<typeof taskModule>["operations"], "promoteCheckbox" | "takeLine" | "writeLine" | "reconcileNote" | "readSource">;
 const ticked = (row: Task) => row.status === "done" || row.status === "in-review";
 const idOf = (key: TaskKey) => "^orbit-" + key.slice(5);
+const replaceLine = (box: Box, insert: string) => [{ from: box.from + box.start, to: box.from + box.raw.length, insert }];
+const scopeOf = (row: Task) => row.$.private ? "private" : "shared";
 const part = (box: Box) => box.raw.slice(box.start);
 const uniqueHome = (row: Task) => !row.$.open.some(one => one.is === "incomplete" || "field" in one && one.field === "home");
 const lineHome = (row: Task) => row.home?.as === "line" && uniqueHome(row);
@@ -57,10 +59,11 @@ function sameExceptTick(box: Box, target: string | null) {
 
 export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (file: FileKey) => void) {
   const { context } = work, solo = context.workspace.kind === "solo";
+  const read = async (file: FileKey, turn: Speaker) => (await open()).read({ file }, turn);
   const pending = new Map<TaskKey, Task>(), previous = new Map<TaskKey, Task>();
   const submitted = new Map<TaskKey, { before: Task; title: string }>();
   const byFile = work.homes;
-  context.live(tasks, {}, (rows, diff, caller) => {
+  context.defer(context.live(tasks, {}, (rows, diff, caller) => {
     const touched = diff.all ? new Set([...previous.keys(), ...rows.filter(row => row.home && uniqueHome(row)).map(row => row.key)]) : [...diff.came, ...diff.changed, ...diff.went];
     for (const key of touched) {
       const old = previous.get(key), row = context.get(tasks, key), source = submitted.get(key);
@@ -92,7 +95,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         }
       }, caller);
     }
-  });
+  }));
   function linked(file: FileKey, look: Look) {
     return work.register?.keysOf(file, look).some(key => [...byFile.get(key) ?? []].some(task => previous.get(task)?.home?.as === "line"));
   }
@@ -120,7 +123,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
   });
 
   async function reconcile(file: FileKey, turn: Speaker, look: Look, take: (box: Box) => boolean, version?: string) {
-    const note = await (await open()).read({ file }, turn);
+    const note = await read(file, turn);
     if (version && note.version !== version || conflictsIn(note.text).length) return;
     const { text } = note;
     const target = work.requireScope(file, look);
@@ -152,12 +155,12 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
   async function bind(row: Task, input: Of<typeof promoteCheckbox.input>, turn: Speaker, look: Look) {
     const home = row.home!, expected = project(row, solo);
     if (!expected) throw different();
-    const act = row.$.made.act, expectedScope = row.$.private ? "private" : "shared";
+    const act = row.$.made.act;
     try {
       await (await open()).write({
         file: home.file, key: "mark:" + act, undo: "none",
         make({ text }) {
-          work.requireScope(home.file, look, expectedScope);
+          work.requireScope(home.file, look, scopeOf(row));
           requireResolved(text);
           if (need(look, row.key).$.revision !== row.$.revision) throw different();
           const marked = find(text, row.key);
@@ -165,7 +168,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
           if (marked === "duplicate-id" || row.$.last.act !== act) throw different();
           const box = plain(text, home.at);
           if (part(box) !== home.words) throw different();
-          return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
+          return replaceLine(box, expected);
         },
       }, { operation: promoteCheckbox, input, turn });
       forget(home.file);
@@ -183,19 +186,19 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     const row = need(look, task);
     if (!row.home || !lineHome(row)) throw missing();
     const expected = project(row, solo), before = pending.get(task);
-    const prior = before && project(before, solo), expectedScope = row.$.private ? "private" : "shared";
+    const prior = before && project(before, solo);
     try {
       await (await open()).write({
         file: row.home.file, key, undo: "none",
         make({ text }) {
-          work.requireScope(row.home!.file, look, expectedScope);
+          work.requireScope(row.home!.file, look, scopeOf(row));
           requireResolved(text);
           const box = find(text, task);
           if (typeof box === "string") throw new Refusal(box, { en: "The task ID is missing or repeated.", zh: "任务编号缺失或重复。" });
           if (box.repeats || !expected || need(look, task).$.revision !== row.$.revision) throw different();
           if (part(box) === expected || box.ticked === ticked(row) && sameExceptTick(box, expected)) return [];
           if (!prior || part(box) !== prior) throw different();
-          return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
+          return replaceLine(box, expected);
         },
       }, { operation: writeLine, input: { task }, turn });
       if (pending.get(task) === before) pending.delete(task);
@@ -223,15 +226,15 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       if (!event.undoes || event.operation !== createTask.id) return;
       const look = context.look(turn), task = event.record, row = work.deleted(look, task);
       if (!row?.home || !lineHome(row) || row.$.made.act !== event.undoes) return;
-      const home = row.home, expected = project(row, solo), expectedScope = row.$.private ? "private" : "shared";
+      const home = row.home, expected = project(row, solo);
       try {
         await (await open()).write({
           file: home.file, key: event.key, undo: "none",
           make({ text }) {
-            work.requireScope(home.file, look, expectedScope);
+            work.requireScope(home.file, look, scopeOf(row));
             const box = find(text, task);
             if (typeof box === "string" || part(box) !== expected || look.get(tasks, task)) return [];
-            return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: home.words }];
+            return replaceLine(box, home.words);
           },
         }, { operation: writeLine, input: { task }, turn });
         forget(home.file);
@@ -249,16 +252,16 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       if (prior.is === "done") {
         const row = need(turn, prior.out.tasks[0]!);
         if (!row.home || !lineHome(row) || row.home.at !== at || !work.register?.same(file, row.home.file, turn)) throw different();
-        const { text } = await (await open()).read({ file }, turn);
+        const { text } = await read(file, turn);
         requireResolved(text);
-        const expectedScope = row.$.private ? "private" : "shared";
+        const expectedScope = scopeOf(row);
         work.requireScope(file, turn, expectedScope);
         work.requireScope(row.home.file, turn, expectedScope);
         if (typeof find(text, row.key) !== "string") return { task: row.key, line: "written", undo: row.$.made.act };
         if (part(plain(text, at)) !== row.home.words) throw different();
         return bind(row, input, turn, turn);
       }
-      const source = await (await open()).read({ file }, turn);
+      const source = await read(file, turn);
       requireResolved(source.text);
       const box = plain(source.text, at);
       const target = work.requireScope(file, turn);
@@ -294,8 +297,8 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     takeLine: { async run({ task, at, revision }, turn) {
       const row = need(turn, task);
       if (!row.home || !lineHome(row) || row.$.revision !== revision) throw different();
-      const { text } = await (await open()).read({ file: row.home.file }, turn);
-      work.requireScope(row.home.file, turn, row.$.private ? "private" : "shared");
+      const { text } = await read(row.home.file, turn);
+      work.requireScope(row.home.file, turn, scopeOf(row));
       requireResolved(text);
       const box = find(text, task);
       if (typeof box === "string" || box.at !== at || box.repeats || !box.title || box.ticked && !ticked(row)) throw different();
@@ -313,7 +316,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       if (!home || !uniqueHome(row)) throw missing();
       const old = { state: "gone" as const, at: null, path: null, line: null, words: home.words };
       try {
-        const { text, path } = await (await open()).read({ file: home.file }, turn);
+        const { text, path } = await read(home.file, turn);
         if (home.as === "note") return { state: "here", at: null, path, line: null, words: text.slice(0, 2_000).toWellFormed() };
         const box = find(text, task);
         if (typeof box === "string") return { ...old, path, state: box };

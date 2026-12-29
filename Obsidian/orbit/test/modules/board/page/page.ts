@@ -1,11 +1,12 @@
 import { boardModule, createView, deleteView, listViews, updateView, views as savedViews, type BoardView } from "../../../../src/contracts/board.ts"
 import { detailModule } from "../../../../src/contracts/detail.ts"
+import { documentModule, ensureFile } from "../../../../src/contracts/document.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
 import { inboxModule } from "../../../../src/contracts/inbox.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
 import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import { createTask, moveTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
-import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
+import { files, offer, Orbit, views, type Disk, type Draw, type FileInfo, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import { retry } from "../../../../src/ui/shell/absence.ts"
 import type { Host } from "../../../../src/ui/index.ts"
@@ -36,6 +37,12 @@ const kernel = (): Kernel => ({
   random: length => Array.from(crypto.getRandomValues(new Uint8Array(length)), one => "abcdefghijklmnopqrstuvwxyz0123456789"[one % 36]).join(""),
   hash: async text => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), one => one.toString(16).padStart(2, "0")).join(""),
 })
+
+/** A vault of empty notes, by their paths. */
+const vault = (paths: readonly string[]) => {
+  const all = new Map(paths.map((path): [string, FileInfo] => [path, { path, bytes: path.length, changed: 1, folder: false }]))
+  return offer(files, { all: () => all.values(), get: path => all.get(path), read: async () => "", bytes: async () => new Uint8Array(), write: async () => false, move: async () => false, trash: async () => {} })
+}
 
 function wear(name: string, size: string) {
   document.body.className = `theme-${name.endsWith("-dark") ? "dark" : "light"} mod-macos`
@@ -92,15 +99,9 @@ export async function start() {
     pressCount += 1
     return orbit.press()
   }
-  const show = async (input: unknown = {}) => {
-    shown?.abort()
-    const { signal } = shown = new AbortController()
-    place.replaceChildren()
-    const code = await new Promise<Draw>((done, fail) => {
-      const stop = orbit.me.items(views, all => { const found = all.find(one => one.id === "board.main"); if (found) { void (found.load() as Promise<Draw>).then(done, fail); queueMicrotask(() => stop()) } })
-    })
+  const stayFor = (signal: AbortSignal) => {
     const realStay = orbit.stay(orbit.me, signal)
-    const stay = Object.create(realStay, {
+    return Object.create(realStay, {
       live: {
         value(of: unknown, query: unknown, cb: (rows: readonly unknown[], diff: unknown, caller: unknown) => void) {
           if (of === tasks && stalled) return () => {}
@@ -118,15 +119,25 @@ export async function start() {
         },
       },
     })
-    await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stay)
+  }
+  const show = async (input: unknown = {}) => {
+    shown?.abort()
+    const { signal } = shown = new AbortController()
+    place.replaceChildren()
+    const code = await new Promise<Draw>((done, fail) => {
+      const stop = orbit.me.items(views, all => { const found = all.find(one => one.id === "board.main"); if (found) { void (found.load() as Promise<Draw>).then(done, fail); queueMicrotask(() => stop()) } })
+    })
+    await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stayFor(signal))
   }
   const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : kind === "order" ? order : (kind === "solo" ? solo : ugly) as unknown as Data
   const names = new Map([...data?.people ?? [], ...data?.agents ?? []].map(one => [one.id, one.name]))
-  orbit = await Orbit.open(kernel(), [...modules, named(names, me), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("guests") ? guests : []], {
+  const notes = asked.getAll("note")
+  orbit = await Orbit.open(kernel(), [...modules, ...notes.length ? [{ of: documentModule, load: () => import("../../../../src/modules/document/index.ts") }] : [], named(names, me), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
+      ...notes.length ? [vault(notes)] : [],
       offer(screens, {
-        host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+        host, here: host.home, stay: stayFor,
         again: (module: string) => { retry(orbit, module) },
         pressed,
         lines: (at: string, about?: Json) => [...(asked.has("guests") ? lines(about => { opened.push(about) })(at, about) : []), ...extraLines(at, about)],
@@ -159,6 +170,8 @@ export async function start() {
     deleteView: (view: string) => orbit.me.call(deleteView, { view } as never, { expect: [orbit.me.get(savedViews, view as never)!.$.revision] }),
     get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, rank: row.rank, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
+    file: (path: string) => orbit.me.call(ensureFile, { path }).then(done => done.out.file),
+    call: (name: string, input: object) => orbit.me.call(orbit.named(name)!, input as never).then(done => (done as { out: unknown }).out),
     make: (input: object) => orbit.me.call(createTask, input as never).then(done => done.out.tasks[0]!),
     moveParent: (task: string, parent: string | null) => orbit.me.call(moveTask, { tasks: [task as TaskKey], parent: parent as TaskKey | null }).then(() => null),
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),

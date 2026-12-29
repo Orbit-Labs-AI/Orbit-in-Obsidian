@@ -7,6 +7,7 @@ import type { TaskKey } from "../../../src/contracts/task.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
+import { TooLate } from "../../kit/timing.ts";
 import type { Bench } from "./page/page.ts";
 
 declare const votes: Bench;
@@ -38,7 +39,14 @@ async function use(t: TestContext, work: (one: Hands) => Promise<void>, { query 
   t.after(() => screen.close());
   await screen.size(width, height, touch);
   const until: Hands["until"] = async (test, ...all) => {
-    for (let turn = 0; turn < 150; turn += 1) { if (await screen.run(test, ...all).catch(() => false)) return; await new Promise(done => setTimeout(done, 40)); }
+    for (let turn = 0; turn < 150; turn += 1) {
+      try {
+        if (await screen.run(test, ...all)) return;
+      } catch (error) {
+        if (error instanceof TooLate || turn === 149) throw error;
+      }
+      await new Promise(done => setTimeout(done, 40));
+    }
     throw new Error(`never: ${test} ${JSON.stringify(all)}\n${await screen.run(() => document.body.innerText.replace(/\s+/g, " ").slice(0, 420))}\n${JSON.stringify(await screen.run(() => votes.errors.map(String)).catch(() => []))}\n${chrome.logs.join("\n").slice(-1500)}`);
   };
   await until(() => "votes" in window);
@@ -278,6 +286,32 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog .orbit-answers button.orbit-answers-press").length), 0, "who isn’t among the voters can’t vote");
   }));
 
+  test("a decision question survives leaving the form and is sent with a later edit to a different option", { tags: ["decision.wording"] }, t => use(t, async ({ screen, open, press, until }) => {
+    const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); return key; }, PAPER);
+    const edit = async () => {
+      await open(key);
+      if (!await screen.run(() => document.body.innerText.includes("Change the question or options"))) await press("1 of 4 have voted, 沈以宁, Jonas Weber haven’t");
+      await press("Change the question or options");
+      await until(() => document.activeElement?.matches("input[data-first]") === true);
+    };
+    await edit();
+    await screen.key("End");
+    await screen.type(" And the plates?");
+    await screen.key("Tab");
+    await screen.click(await screen.at(".orbit-dialog-controls > button:last-of-type"));
+    await until(() => !document.querySelector(".orbit-dialog"));
+    await edit();
+    const expected = PAPER.question + " And the plates?";
+    strictEqual(await screen.run(() => (document.activeElement as HTMLInputElement).value), expected);
+    await screen.run((text: string) => [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")].find(one => one.value === text)!.focus(), PAPER.options[0]!.words);
+    await screen.key("End");
+    await screen.type(" (recycled)");
+    await screen.click(await screen.at(".orbit-dialog .orbit-segmented [role=radio]", 0));
+    await press("Save");
+    await until((key: DecisionKey) => votes.row(key).options.some(one => one.words.endsWith("(recycled)")), key);
+    strictEqual(await screen.run((key: DecisionKey) => votes.row(key).question, key), expected);
+  }));
+
   test("a change of the question says how many votes each kind concerns, and neither is chosen before", { tags: ["decision.wording"] }, t => use(t, async ({ screen, open, answer, press, shows, heard, picture, until }) => {
     const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); return key; }, PAPER);
     await open(key);
@@ -301,16 +335,22 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await heard("2 of 4 have voted, 沈以宁, Jonas Weber haven’t");
   }));
 
-  test("by finger at 360 px, in Chinese: twelve voters, eight long answers, several and own answers; nothing leaves the page and every press is 44 high", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, picture }) => {
-    const key = await screen.run(async () => {
+  test("by finger at 360 px, in Chinese: twelve voters, eight long answers, several and own answers; nothing leaves the page and every press is 44 high", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, until, picture }) => {
+    const { key, voters } = await screen.run(async () => {
       const voters = ["p-lin", "p-shen", "p-marta", "p-jonas", "p-max", "p-ouyang", "p-bart", "p-aygul", "p-situ", "p-wei", "p-chen", "p-ola"];
       const long = "先印一百本校样，由三位审稿人各自核对彩插的颜色和页码，确认无误后再把余下的两千九百本交给同一家印厂，用同一批纸印完", print = "Print a hundred copies as proofs first, let the three reviewers check the plates, and only then order the rest";
       const key = await votes.make({ question: "封面、彩插和正文分别用哪种纸，才能既看得清颜色又不超出预算？", options: Array.from({ length: 8 }, (_, at) => ({ words: String(at + 1) + ". " + (at % 2 ? print : long) })), voters, several: true, own: true } as never, { closes: new Date(Date.now() + 65_000).toISOString() });
-      for (const [at, person] of voters.slice(1).entries()) await votes.cast(person, key, at % 3 ? [0, 1] : [0], at === 4 ? "用再生纸，封面另外压膜" : "");
-      return key;
+      return { key, voters };
     });
+    for (const [at, person] of voters.slice(1).entries()) {
+      await screen.run((key: DecisionKey, person: string, at: number) =>
+        votes.cast(person, key, at % 3 ? [0, 1] : [0], at === 4 ? "用再生纸，封面另外压膜" : ""), key, person, at);
+    }
     await open(key);
-    await answer(2);
+    const target = await screen.at(".orbit-dialog button.orbit-answers-press", 2);
+    await screen.touch("touchStart", target);
+    await screen.touch("touchEnd");
+    await until((key: DecisionKey) => Object.keys(votes.row(key).ballots).length === 12, key);
     await picture("ugly-360-zh");
     const foot = await screen.run(() => { const { bottom, left } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [2, 8, 16].map(up => Boolean(document.elementFromPoint(left + 60, bottom - up)?.closest(".orbit-action-row"))); });
     deepStrictEqual(foot, [true, true, true], "the line of actions stands at the lower edge, and no answer shows below it");
@@ -328,6 +368,46 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     match(await screen.run(() => document.querySelector(".orbit-dialog .orbit-disclosure")?.textContent ?? ""), /12 人中 12 人已投票/);
     ok(!/p-(lin|max|ouyang)|undefined|null/.test(told), told);
   }, { language: "zh", width: 360, height: 780, touch: true }));
+
+  test("two versions of the question stop the vote for everybody; its owner chooses one in the dialog, and people vote again", { tags: ["decision.conflict"] }, t => use(t, async ({ screen, open, answer, press, shows, until, picture }) => {
+    const key = await screen.run(async (paper: object) => {
+      const key = await votes.make(paper as never), { orbit } = votes, made = votes.row(key).$.made.act;
+      await votes.cast("p-marta", key, [0]);
+      for (const question of ["Which paper for the cover?", "Which paper for the plates?"]) await orbit.store.commit({
+        op: "decision.correct-wording", via: "window", by: { person: orbit.me.me }, do: [{ in: "decision.decisions", id: key, set: { question }, seen: [made], over: { question: [made] } }],
+      } as never);
+      return key;
+    }, PAPER);
+    await open(key);
+    await shows("Question has two versions");
+    await picture("two-versions");
+    const [here, other] = await screen.run((key: DecisionKey) => { const row = votes.row(key); return [row.question, (row.$.open[0] as unknown as { value: string }).value]; }, key);
+    deepStrictEqual([here, other].toSorted(), ["Which paper for the cover?", "Which paper for the plates?"]);
+    deepStrictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog button.orbit-answers-press:not([aria-disabled=true])").length), 0, "no answer can be pressed");
+    await press("Take the other one");
+    await until((key: DecisionKey) => votes.row(key).$.open.length === 0, key);
+    strictEqual(await screen.run((key: DecisionKey) => votes.row(key).question, key), other);
+    await shows("Voting");
+    await answer(1);
+    await until((key: DecisionKey) => votes.row(key).ballots["p-lin"]?.length === 1, key);
+    await picture("one-version");
+  }));
+
+  test("a voter reads the two versions of an option, and only its owner is offered the choice", { tags: ["decision.conflict", "decision.rights"] }, t => use(t, async ({ screen, open, shows }) => {
+    const key = await screen.run(async (paper: object) => {
+      const { orbit } = votes, own = await votes.make(paper as never), { asked, options: [first], $: { made } } = votes.row(own), theirs = "decision:00000000-0000-4000-8000-000000000001" as DecisionKey;
+      const [created] = (await orbit.store.log.find(made.act))!.do, by = { person: "p-marta" };
+      const { act } = await orbit.store.commit({ op: "decision.create", via: "sync", by, do: [{ ...created!, id: theirs, set: { ...created!.set, asked } }] } as never) as unknown as { act: string };
+      const root = votes.row(theirs).$.made.act ?? act, field = "options/" + first!.id;
+      for (const words of ["130 g lightweight paper", "110 g lightweight paper"]) await orbit.store.commit({
+        op: "decision.correct-wording", via: "sync", by, do: [{ in: "decision.decisions", id: theirs, set: { [field]: { ...first, words } }, seen: [root], over: { [field]: [root] } }],
+      } as never);
+      return theirs;
+    }, PAPER);
+    await open(key);
+    await shows("130 g lightweight paper"); await shows("110 g lightweight paper"); await shows("has two versions");
+    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].map(one => one.innerText.trim()).filter(words => /Keep the one here|Take the other one/.test(words))), []);
+  }));
 
   test("at rest one thing stands out: while a vote runs at most four quiet actions, one folded line and no open field, for the act is the press on an answer", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, until }) => {
     const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]); await votes.cast("p-jonas", key, [1]); return key; }, PAPER);

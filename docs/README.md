@@ -35,6 +35,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Start with Orbit](guide/start.md) | How do I install it, and what do I try first? |
 | [Make Orbit fit you](guide/settings.md) | How do I change how it behaves, and switch off what I don't need? |
 | [Come from an earlier Orbit](guide/earlier.md) | What becomes of my tasks, comments and settings? |
+| [When something is wrong](guide/trouble.md) | It doesn't do what it should: what now? |
 
 ## Write
 
@@ -48,6 +49,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Cite sources](guide/cite.md) | How do I cite a work correctly, and how do I know that it exists? |
 | [Begin notes from a template](guide/templates.md) | How do I stop writing the same kind of note from nothing? |
 | [Check a note](guide/check-note.md) | Is anything broken in this note, and how do I mend it? |
+| [Keep properties tidy](guide/properties.md) | What does Orbit write at the top of my notes, and how do I tidy old properties? |
 | [Make a PDF, Word or Markdown file](guide/export.md) | How do I turn a note into a good-looking file? |
 
 ## Tasks and decisions
@@ -61,6 +63,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
 | [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
+| [Let something happen by itself](guide/automate.md) | How do I set up steps or a rule that runs by itself, and how do I stop it? |
 
 ## Agents
 
@@ -81,12 +84,15 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Find something again](guide/find.md) | Where did I write that? |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
+| [See what was done](guide/done.md) | What did I and my agents do last week? |
+| [Read your numbers](guide/numbers.md) | How much did I write and finish, and what does each number count? |
 
 ## Files and devices
 
 | Page | Question |
 | --- | --- |
 | [Keep files in order](guide/files.md) | How do I archive, delete or restore a note and its tasks? |
+| [Arrange the file list](guide/panes.md) | How do I keep my files and my agents' files apart, and make the list my own? |
 | [Get an earlier version back](guide/versions.md) | What did this note say before, and how do I get it back? |
 | [Keep your computers in step](guide/devices.md) | How do my notes and tasks reach my other computer or phone? |
 | [When two devices changed the same thing](guide/two-versions.md) | Both of my devices changed it: is anything lost, and which version counts? |

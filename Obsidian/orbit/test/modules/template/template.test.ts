@@ -3,15 +3,17 @@ import test from "node:test";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { docmodelModule, getOutline } from "../../../src/contracts/docmodel.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
-import { taskModule, tasks } from "../../../src/contracts/task.ts";
+import { finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
+import { reconcileNote } from "../../../src/contracts/task-notes.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
   templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
 } from "../../../src/contracts/template.ts";
-import { files, offer, pages, Refusal, switchModule, updateSettings } from "../../../src/kernel/index.ts";
+import { files, offer, pages, Refusal, switchModule, undo, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileInfo, Files, Setup } from "../../../src/kernel/index.ts";
 import { formatMoment } from "../../../src/platform/services/templates.ts";
 import { fillTemplate } from "../../../src/modules/template/fill.ts";
@@ -38,6 +40,7 @@ class TemplateDevice extends Device {
 
   constructor(world: World, workspace: { readonly kind: "solo" | "team"; readonly name: string } = { kind: "team", name: "Harbour" }) {
     super(world, [
+      { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
       { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
       { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
@@ -49,6 +52,9 @@ class TemplateDevice extends Device {
     this.ws = workspace;
   }
 
+  override host() {
+    return { ...super.host(), privacy: { sharedSync: true, tell: () => {} } };
+  }
   override setup(): Setup {
     const info = (path: string): FileInfo => ({ path, bytes: this.pages.files.get(path)!.length, changed: 1, folder: false });
     const store: Files = {
@@ -73,6 +79,7 @@ class TemplateDevice extends Device {
     return {
       ...base,
       workspace: this.ws,
+      environment: { role: "maintainer" },
       services: [
         ...base.services!,
         offer(files, { for: () => store }),
@@ -87,10 +94,18 @@ class TemplateDevice extends Device {
 async function openTemplatesEnv(notes: Readonly<Record<string, string>>, workspace?: { readonly kind: "solo" | "team"; readonly name: string }) {
   const dev = new TemplateDevice(new World(), workspace);
   for (const [p, text] of Object.entries(notes)) dev.pages.files.set(p, text);
+  await startTemplates(dev);
+  return dev;
+}
+
+async function startTemplates(dev: TemplateDevice) {
   await dev.open();
+  await dev.world.finish(dev.orbit.part("guard").start());
+  if (dev.ws.kind === "team") await dev.world.finish(dev.orbit.me.call(updateSettings, {
+    for: "team", set: { [privateFolder.id]: "Private" },
+  }, { press: dev.orbit.press() }));
   await dev.world.finish(dev.orbit.part("template").start());
   await dev.world.finish(dev.orbit.part("task").start());
-  return dev;
 }
 
 test("dates, YAML escaping, orbit form blocks, Templater static reading and Windows filenames work safely", {
@@ -184,6 +199,34 @@ test("template.list, template.get, template.create and template.folder discover,
   await dev.close();
 });
 
+test("an undecided template cannot create a note, task or run", { tags: ["template.note"] }, async t => {
+  const dev = new TemplateDevice(new World(9203));
+  dev.pages.files.set("Templates/Undecided.md", "# {{title}}\n- [ ] Secret task");
+  await dev.open();
+  t.after(() => dev.close());
+  for (const id of ["guard", "document", "docmodel", "task", "template"]) await dev.world.finish(dev.orbit.part(id).start());
+  await dev.world.finish(dev.orbit.still());
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(createNote, {
+    template: "Templates/Undecided.md", title: "Out", folder: "Notes", answers: { title: "Leaked" },
+  })), { code: "private" });
+  assert.ok(!dev.pages.files.has("Notes/Out.md"));
+  assert.equal([...dev.orbit.me.all(tasks)].length, 0);
+  assert.equal([...dev.orbit.me.all(templateRuns)].length, 0);
+});
+
+test("a private note can only be saved as a template in a private folder", { tags: ["template.save"] }, async t => {
+  const path = "Private/SecretBrief.md", text = "# Secret Brief\nTOP_SECRET_MERGE";
+  const dev = await openTemplatesEnv({ [path]: text });
+  t.after(() => dev.close());
+  const { out: { file } } = await dev.world.finish(dev.orbit.me.call(ensureFile, { path }));
+  const save = () => dev.world.finish(dev.orbit.me.call(createTemplate, { from: { file }, name: "SharedCopy" }));
+  await assert.rejects(save(), { code: "private" });
+  assert.ok(!dev.pages.files.has("Templates/SharedCopy.md"));
+  await dev.world.finish(dev.orbit.me.call(updateSettings, { for: "team", set: { [folderSetting.id]: "Private/Templates" } }));
+  await save();
+  assert.equal(dev.pages.files.get("Private/Templates/SharedCopy.md"), text);
+});
+
 test("private template includes never enter shared notes or tasks, including through a nested include", {
   tags: ["template.note", "template.insert", "template.tasks"],
 }, async t => {
@@ -244,6 +287,74 @@ test("oversized template answers are refused before create or insert and can be 
   assert.ok(dev.pages.files.get("Copy.md")?.endsWith("\nA"));
 });
 
+test("ticking a template checkbox submits its task and finishing the other task ticks only its own line", { tags: ["template.tasks"] }, async t => {
+  const dev = await openTemplatesEnv({ "Templates/Tide.md": "- [ ] {{task}} Check tide\n- [ ] {{task}} Launch boat 📅 2027-01-01\n- [ ] Leave alone\n" });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Tide", title: "Trip" }));
+  const [check, launch] = out.tasks;
+  assert.ok(check && launch);
+  const { out: { file } } = await dev.world.finish(me.call(ensureFile, { path: out.path }));
+  const text = () => dev.pages.files.get(out.path)!;
+  assert.equal(me.get(tasks, check)?.home?.file, file);
+  dev.pages.outside(out.path, text().replace("[ ] Check tide", "[x] Check tide"));
+  await dev.world.finish(me.call(reconcileNote, { file }));
+  assert.equal(me.get(tasks, check)?.status, "in-review");
+  assert.equal(me.get(tasks, launch)?.status, "todo");
+  const seen = finishSeen([me.get(tasks, launch)!]);
+  await dev.world.finish(me.call(finishTask, seen.input, { ...seen.options, press: dev.orbit.press() }));
+  await dev.world.run();
+  assert.equal(me.get(tasks, launch)?.status, "done");
+  assert.ok(text().includes("- [x] Launch boat 📅 2027-01-01"));
+  assert.ok(text().endsWith("- [ ] Leave alone\n"));
+});
+
+test("ambiguous, repeated, already identified and non-checkbox lines keep their tasks without changing the note", { tags: ["template.tasks"] }, async t => {
+  const raw = "- [ ] {{task}} Review\n- [ ] {{task}} Review\n- [ ] {{task}} Check ^keep\n- [ ] {{task}} Repeat 🔁 every day";
+  const dev = await openTemplatesEnv({
+    "Templates/Review.md": raw, "Templates/Code.md": "    - [ ] {{task}} Code",
+    "Templates/Patch.md": "- [ ] {{task}} Ship patch", "Target.md": "- [ ] Ship patch\n",
+  });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  for (const [template, count] of [["Review", 4], ["Code", 1]] as const) {
+    const { out } = await dev.world.finish(me.call(createNote, { template, title: template }));
+    assert.equal(out.tasks.length, count);
+    assert.ok(out.tasks.every(key => me.get(tasks, key) && !me.get(tasks, key)!.home));
+    assert.equal(dev.pages.files.get(out.path), dev.pages.files.get("Templates/" + template + ".md")!.replaceAll("{{task}} ", ""));
+  }
+  const { out: { version } } = await dev.world.finish(me.call(getOutline, { file: "Target.md" }));
+  const { out } = await dev.world.finish(me.call(insertTemplate, { template: "Patch", file: "Target.md", since: version }));
+  assert.ok(me.get(tasks, out.tasks[0]!));
+  assert.equal(dev.pages.files.get(out.path), "- [ ] Ship patch\n\n- [ ] Ship patch");
+});
+
+test("task links preserve priority, spacing, prior ticks and agent mentions without breaking Take back", { tags: ["template.tasks", "template.undo"] }, async t => {
+  const raw = "- [ ] {{task}} Urgent fix ⏫\n- [ ] {{task}} Two  spaces\n- [x] {{task}} Already done\n- [ ] {{task}} Assign @ada/agent";
+  const dev = await openTemplatesEnv({ "Templates/Plan.md": raw });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Plan", title: "Today" }));
+  const urgent = me.get(tasks, out.tasks[0]!);
+  assert.equal(urgent?.priority, "high");
+  assert.ok(urgent?.home);
+  assert.equal(dev.pages.files.get(out.path), raw.replaceAll("{{task}} ", "").replace("⏫", "⏫ ^orbit-" + urgent.key.slice(5)));
+  assert.equal((await dev.world.finish(me.call(undoTemplate, { run: out.run, path: out.path }))).out.note, "gone");
+});
+
+test("undoing a task separately restores the plain text and still allows Take back", { tags: ["template.undo"] }, async t => {
+  const dev = await openTemplatesEnv({ "Templates/Plan.md": "- [ ] {{task}} Verify" });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Plan", title: "Verify" }));
+  const row = me.get(tasks, out.tasks[0]!)!;
+  await dev.world.finish(me.call(undo, { act: row.$.made.act }, { press: dev.orbit.press() }));
+  assert.equal(dev.pages.files.get(out.path), "- [ ] Verify");
+  const taken = await dev.world.finish(me.call(undoTemplate, { path: out.path, run: out.run }));
+  assert.equal(taken.out.note, "gone");
+  assert.ok(!dev.pages.files.has(out.path));
+});
+
 test("template.create-note creates note + tasks idempotently and template.undo reverses or keeps modified notes", {
   tags: ["template.note", "template.tasks", "template.undo"],
 }, async () => {
@@ -265,7 +376,8 @@ test("template.create-note creates note + tasks idempotently and template.undo r
 
   assert.equal(first.out.path, "Meetings/Standup Harbour.md");
   assert.equal(first.out.tasks.length, 2);
-  assert.equal([...dev.orbit.me.all(tasks)].length, 2);
+  const { out: { file } } = await dev.world.finish(dev.orbit.me.call(ensureFile, { path: first.out.path }));
+  assert.deepEqual([...dev.orbit.me.all(tasks)].map(row => row.files), [[file], [file]]);
   assert.ok(!dev.pages.files.get(first.out.path)!.includes("{{task}}"));
 
   const replay = await dev.world.finish(dev.orbit.me.call(createNote, {
@@ -382,9 +494,7 @@ async function templateWindow(t: import("node:test").TestContext, template?: str
     open: async () => {}, lines: () => [], again() {}, pressed: (event: unknown) => { presses.push(event); return dev.orbit.press(); },
     stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
   } as unknown as Screens;
-  await dev.open();
-  await dev.world.finish(dev.orbit.part("template").start());
-  await dev.world.finish(dev.orbit.part("task").start());
+  await startTemplates(dev);
   const pages = new Pages(dev.orbit, ui.host);
   const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
   t.after(async () => {

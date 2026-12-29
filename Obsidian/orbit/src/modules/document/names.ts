@@ -1,6 +1,6 @@
 import { nameProblems, type FileRegister } from "../../contracts/document.ts";
 import { files, filesChanged, type Context, type Eye, type Files } from "../../kernel/index.ts";
-import { dirname } from "./paths.ts";
+import { parentOf } from "../../shared/paths.ts";
 import type { ScopeController } from "./scope.ts";
 
 type Problem = keyof typeof nameProblems;
@@ -45,7 +45,7 @@ export function noteNames(context: Context, scope: ScopeController, register: Fi
       if (register.privacy(folder, eye) !== "shared" && !eye.readPrivate()) return no("no-folder");
       const entry = vault.get(folder);
       if (!entry) return no("no-folder");
-      folder = entry.folder ? entry.path : dirname(entry.path);
+      folder = entry.folder ? entry.path : parentOf(entry.path);
     }
     const path = (folder ? folder + "/" : "") + stem + ".md";
     if (path.length > 1_000) return no("long");

@@ -5,6 +5,7 @@ import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders 
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
+import { VIEW } from "../comment/side-walk.ts";
 
 const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
 const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
@@ -57,7 +58,10 @@ const small = async (name: string) => {
   await look(true, "zh");
   await new Promise(done => setTimeout(done, 400));
   await hand.picture(name + "-360-dark-zh");
-  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel:not([data-beside])'); return box ? box.scrollWidth - box.clientWidth : 0; });
+  const over = await hand.run((surface: string) => {
+    const box = document.querySelector<HTMLElement>(surface) ?? document.querySelector<HTMLElement>(".orbit-margin") ?? document.querySelector<HTMLElement>(".orbit-note-panel:not([data-beside])");
+    return box ? box.scrollWidth - box.clientWidth : 0;
+  }, SURFACE);
   await look(false, "en");
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await new Promise(done => setTimeout(done, 200));
@@ -79,6 +83,12 @@ const into = async (field: string, words: string) => {
   await hand.type(words);
 };
 const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
+const SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`;
+const COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
+const composerFocused = (surface: string) => {
+  const active = document.activeElement as HTMLElement | null;
+  return !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
+};
 const begin: Steps = [
   ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
     await hand.run(async () => {
@@ -100,7 +110,7 @@ const begin: Steps = [
     await hand.picture("0-terms");
     await pressBelow("agree", "Agree");
     await closed();
-    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Your Google account pays."));
+    await hand.until("nothing is left to do", () => !!document.querySelector('.orbit-setting-state[data-tone="good"]'));
     await hand.picture("0-ready");
     await hand.run(() => { (window as any).app.setting.close(); });
   }],
@@ -113,9 +123,9 @@ const comment: Steps = [
       await new Promise(done => setTimeout(done, 300));
       app.commands.executeCommandById("orbit:comment.open-new");
     });
-    await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
+    await hand.until("the box", composerFocused, SURFACE);
     await mention("how many boats pay?");
-    await hand.until("the line", shows, ", on your ");
+    await hand.until("the line", shows, "on your Google account");
     await hand.press("send", "Comment");
     asking = await next();
     assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
@@ -132,12 +142,15 @@ const comment: Steps = [
   }],
   ["at its end the answer stands in the thread as a comment of the agent", async () => {
     asking.end();
-    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine of the twelve boats pay.") && !document.body.innerText.includes("Working"));
+    await hand.until("the answer", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.querySelectorAll("[data-entry]").length === 2 && document.body.innerText.includes("Nine of the twelve boats pay.") && !document.body.innerText.includes("Working");
+    }, SURFACE);
     await hand.picture("3-answer");
     await small("3-answer");
   }],
   ["Stop ends the call at the provider and places the partial reply once", async () => {
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("and at night?");
     await hand.press("reply", "Reply");
     asking = await next();
@@ -147,7 +160,10 @@ const comment: Steps = [
     await hand.until("stopped", shows, "AlphainO · Stopped");
     for (const end = Date.now() + 3000; !asking.left && Date.now() < end; await new Promise(done => setTimeout(done, 50)));
     assert.ok(asking.left, "the call goes on at the provider");
-    await hand.until("the partial answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && document.body.innerText.includes("Twice as"));
+    await hand.until("the partial answer", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.querySelectorAll("[data-entry]").length === 4 && document.body.innerText.includes("Twice as");
+    }, SURFACE);
     await hand.picture("4-stopped");
   }],
   ["one press takes the answer back, and the question stays", async () => {
@@ -180,43 +196,70 @@ const MARKED = "nine of them pay", passage: Steps = [
       editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + words.length));
       app.commands.executeCommandById("orbit:comment.open-new");
     }, MARKED);
-    await hand.until("the box with the marked words", (words: string) => document.querySelector<HTMLElement>('[role="dialog"] .orbit-thread-passage-text')?.innerText === words && !!document.activeElement?.classList.contains("cm-content"), MARKED);
+    await hand.until("the box with the marked words", (words: string, surface: string) => {
+      const active = document.activeElement as HTMLElement | null, box = document.querySelector<HTMLElement>(surface);
+      return box?.querySelector<HTMLElement>(".orbit-thread-passage-text")?.innerText === words
+        && !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
+    }, MARKED, SURFACE);
     await mention("is this right?");
-    await hand.until("the line", shows, ", on your ");
+    await hand.until("the line", shows, "on your Google account");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();
     inOrder(questionIn(asking.body), ["is this right?", "The discussion above is about this passage.\nIn the note today: unchanged", `As it was chosen and as it stands now, under "Harbour fees":\n${MARKED}\n`, "Twelve boats lie in the harbour", "Question:\n"]);
     asking.say("Yes, nine of them pay.");
     asking.end();
-    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && !document.body.innerText.includes("Working"));
+    await hand.until("the answer", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.querySelectorAll("[data-entry]").length === 2 && !document.body.innerText.includes("Working");
+    }, SURFACE);
     await hand.picture("2-answer");
     await small("2-answer");
   }],
   ["once the words were typed over, the next question has both, with the standing that the thread itself shows", async () => {
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("closed", () => !document.querySelector('[role="dialog"]'));
-    await hand.run((words: string) => {
+    await hand.until("the comment place", (surface: string) => Boolean(document.querySelector(surface + " .orbit-composer")), SURFACE);
+    if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("closed", () => !document.querySelector(".orbit-dialog"));
+    } else {
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
+    }
+    const marginPath = await hand.run(() => Boolean(document.querySelector(".orbit-margin")) && !document.querySelector('.workspace-leaf-content[data-type="orbit-comment.side"]'));
+    await hand.run((words: string, openNew: boolean) => {
       const { app } = window as any, { editor } = app.workspace.activeEditor, from = editor.getValue().indexOf(words);
       editor.replaceRange("eleven of them pay", editor.offsetToPos(from), editor.offsetToPos(from + words.length));
       editor.setCursor({ line: 0, ch: 0 });
-      app.commands.executeCommandById("orbit:comment.open-new");
-    }, MARKED);
-    await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("is this right?")));
-    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("is this right?")).at(-1)!.click(); });
-    const standing = () => document.querySelector<HTMLElement>('[role="dialog"] .orbit-thread-passage :is(.orbit-state-mark, .orbit-thread-passage-says)')?.innerText.trim() ?? "";
-    await hand.until("what became of the passage", standing);
-    const said = await hand.run(standing);
+      if (openNew) app.commands.executeCommandById("orbit:comment.open-new");
+    }, MARKED, !marginPath);
+    if (marginPath) {
+      await hand.reach("the thread in the margin", () => {
+        const margin = document.querySelector(".orbit-margin");
+        return margin ? [...margin.querySelectorAll<HTMLElement>("button")].find(one => (one.textContent ?? "").includes("is this right?")) ?? null : null;
+      });
+    } else {
+      await hand.until("the thread in the list", (surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " *")].some(one => !one.children.length && one.textContent!.includes("is this right?")), SURFACE);
+      await hand.run((surface: string) => { [...document.querySelectorAll<HTMLElement>(surface + " *")].filter(one => !one.children.length && one.textContent!.includes("is this right?")).at(-1)!.click(); }, SURFACE);
+    }
+    const standing = (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return box?.querySelector<HTMLElement>(".orbit-thread-passage :is(.orbit-state-mark, .orbit-thread-passage-says)")?.innerText.trim() ?? "";
+    };
+    await hand.until("what became of the passage", standing, SURFACE);
+    const said = await hand.run(standing, SURFACE);
     console.log("    the thread says: " + said);
     await hand.picture("3-standing");
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("and now?");
     await hand.press("reply", "Reply");
     asking = await next();
     inOrder(questionIn(asking.body), ["and now?", "In the note today: " + said, `As it was chosen, under "Harbour fees":\n${MARKED}\n`, "eleven of them pay", "Question:\n"]);
     asking.say("Now it says eleven.");
     asking.end();
-    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && !document.body.innerText.includes("Working"));
+    await hand.until("the answer", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.querySelectorAll("[data-entry]").length === 4 && !document.body.innerText.includes("Working");
+    }, SURFACE);
     await hand.picture("3-changed");
     await small("3-changed");
   }],
@@ -341,7 +384,7 @@ const task: Steps = [
     await hand.clickOn(BOX);
     await hand.until("the caret", selector => !!document.activeElement?.closest(selector), BOX);
     await mention("how many boats pay?");
-    await hand.until("the line", shows, ", on your ");
+    await hand.until("the line", shows, "on your Google account");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();
@@ -402,10 +445,17 @@ const restart: Steps = [
       const { app } = window as any;
       await app.workspace.openLinkText("Notes/Harbour.md", "", false);
       await new Promise(done => setTimeout(done, 300));
-      app.commands.executeCommandById("orbit:comment.open-new");
     });
-    await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")));
-    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); });
+    if (phone) {
+      await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:comment.open-new"); });
+      await hand.until("the thread in the list", (surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " *")].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")), SURFACE);
+      await hand.run((surface: string) => { [...document.querySelectorAll<HTMLElement>(surface + " *")].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); }, SURFACE);
+    } else {
+      await hand.reach("the thread in the margin", () => {
+        const margin = document.querySelector(".orbit-margin");
+        return margin ? [...margin.querySelectorAll<HTMLElement>("button")].find(one => (one.textContent ?? "").includes("how many boats pay?")) ?? null : null;
+      });
+    }
     await hand.until("the reason", () => ["no answer was written", "the connection broke"].some(words => document.body.innerText.includes(words)) && !document.body.innerText.includes("Working"));
     if (phone) {
       await hand.press("read the interrupted answer", "What was written so far");
@@ -415,18 +465,24 @@ const restart: Steps = [
       assert.deepEqual(done(await call("model.list-usage", {})), before);
     }
     await hand.picture("1-after-restart");
-    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 1);
+    assert.equal(await hand.run((surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return box ? box.querySelectorAll("[data-entry]").length : 0;
+    }, SURFACE), 1);
     await new Promise(done => setTimeout(done, 1500));
     assert.equal(providers.answers.length, sent, "something went out again by itself");
   }],
   ["the account, the model and the yes are still there, and the next question is answered", async () => {
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("once more, how many?");
     await hand.press("reply", "Reply");
     asking = await next();
     asking.say("Nine.");
     asking.end();
-    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 3 && !document.body.innerText.includes("Working"));
+    await hand.until("the answer", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.querySelectorAll("[data-entry]").length === 3 && !document.body.innerText.includes("Working");
+    }, SURFACE);
     if (phone) {
       const { lines } = done(await call("model.list-usage", {}));
       assert.deepEqual([providers.answers.length, lines.length, lines[0]?.requests, lines[0]?.atMost], [2, 1, 2, 1]);

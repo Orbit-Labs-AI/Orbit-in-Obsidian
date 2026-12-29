@@ -290,21 +290,24 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     }
 
     if (el !== root && el.parentElement && root.contains(el.parentElement)) {
-      const pBox = visibleBox(el.parentElement);
-      if (!pBox) {
+      if (!visibleBox(el.parentElement)) {
         visCache.set(el, null);
         return null;
       }
-      const pcs = styleOf(el.parentElement);
-      if (
-        (pcs.overflowX === "hidden" || pcs.overflowX === "clip" || pcs.overflowX === "auto" || pcs.overflowX === "scroll"
-          || pcs.overflowY === "hidden" || pcs.overflowY === "clip" || pcs.overflowY === "auto" || pcs.overflowY === "scroll")
-        && cs.position !== "fixed"
-      ) {
-        box = intersect(box, pBox);
-        if (!box) {
-          visCache.set(el, null);
-          return null;
+      if (cs.position !== "fixed") {
+        for (let around: HTMLElement | null = el.parentElement; around && root.contains(around); around = around.parentElement) {
+          const acs = styleOf(around);
+          if (
+            acs.overflowX === "hidden" || acs.overflowX === "clip" || acs.overflowX === "auto" || acs.overflowX === "scroll"
+            || acs.overflowY === "hidden" || acs.overflowY === "clip" || acs.overflowY === "auto" || acs.overflowY === "scroll"
+          ) {
+            const aBox = visibleBox(around);
+            box = aBox ? intersect(box, aBox) : null;
+            if (!box) {
+              visCache.set(el, null);
+              return null;
+            }
+          }
         }
       }
     }
@@ -688,7 +691,9 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
       const ownGround = !tiny && bg[3] > 0.04 && rgbDist(blendedBg, parentGround) >= 7;
       const ownBorder = !tiny && isEnclosingBorder(cs, parentGround);
       const ownShadow = !tiny && isEnclosingShadow(cs.boxShadow);
-      const isSurface = ownGround || ownBorder || ownShadow;
+      /** A control and a mark that only stands for something carry no level: what is nested is a panel. */
+      const isMark = child.getAttribute("aria-hidden") === "true" && !child.querySelector("a[href],button,input,select,textarea,[contenteditable],[tabindex]");
+      const isSurface = (ownGround || ownBorder || ownShadow) && !isNativePressable(child) && !isMark;
 
       const nextDepth = isSurface ? depth + 1 : depth;
       const nextGround = ownGround ? blendedBg : parentGround;

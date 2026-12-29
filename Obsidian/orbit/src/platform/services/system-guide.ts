@@ -8,11 +8,13 @@ const hasRibbon = (workspace: object, name: string): boolean => {
 };
 
 /** What the tour points at. Obsidian draws the signs in the first window only; a phone keeps them in a menu, a tablet in its sidebar. */
-export function createGuideHost(app: App, page: Document): GuideHost {
+export function createGuideHost(app: App, page: Document, previousGuide: GuideHost["previousGuide"]): GuideHost {
   const { workspace, vault } = app;
   const seen = (selector: string, fits: (one: HTMLElement) => boolean = () => true) =>
     [...page.querySelectorAll<HTMLElement>(selector)].find(one => one.isShown() && fits(one)) ?? null;
   return {
+    previousGuide,
+    hasNote: path => Boolean(vault.getFileByPath(path)),
     places(name) {
       const kept = hasRibbon(workspace, name), tab = workspace.getMostRecentLeaf()?.view.containerEl;
       const sign = seen(".side-dock-ribbon-action", one => one.getAttribute("aria-label") === name), menu = kept ? seen(".mobile-navbar-action-menu") : null;

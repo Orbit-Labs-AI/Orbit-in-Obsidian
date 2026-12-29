@@ -1,16 +1,17 @@
-import { computed, signal } from "@preact/signals";
-import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { computed, signal, untracked } from "@preact/signals";
+import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { createGuideHelp } from "../guide-help.ts";
+import type { LayoutHost } from "../../contracts/layout.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Child, type Ground } from "../component.ts";
-import { screens, type Host } from "../host.ts";
+import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
-import { focusDialog } from "../layers.ts";
+import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -32,8 +33,9 @@ import { renderedMarks } from "../rich-field/rendered.ts";
 import { guardBlock, Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
+import { WindowStatusBar } from "./status-bar.ts";
 import { Looks } from "./looks.ts";
-import { isQuiet, isUnsaid, refusals } from "./refusal.ts";
+import { isQuiet, isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
 import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
@@ -43,6 +45,7 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 
 /** Puts on the screen of Obsidian what the modules declare, and takes it away with them. It knows none of them by name. */
 export class Shell extends Component {
+  readonly statusBar = new WindowStatusBar();
   readonly #pluginHost: Host;
   #session: { readonly life: Life; readonly host: Host; person: string | null; used: boolean };
   readonly #plugin: Plugin;
@@ -71,10 +74,7 @@ export class Shell extends Component {
   });
   readonly #around: Around;
   readonly pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.pressed, async (path, line) => {
-    const before = (await this.#notes.text(path) ?? "").split("\n").slice(0, line), to = before.join("\n").length;
-    await this.#notes.show(path, { from: to - (before.at(-1)?.length ?? 0), to });
-  });
+  readonly #refused: ReturnType<typeof refusals>;
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
@@ -89,9 +89,16 @@ export class Shell extends Component {
   #unloading = false;
   #restart: (() => void) | undefined;
 
-  constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"]) {
+  constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"], reload?: () => unknown) {
     super();
     this.#plugin = plugin;
+    this.#refused = refusals(() => this.#running, this.pressed, {
+      reload,
+      show: async (path, line) => {
+        const before = (await this.#notes.text(path) ?? "").split("\n").slice(0, line), to = before.join("\n").length;
+        await this.#notes.show(path, { from: to - (before.at(-1)?.length ?? 0), to });
+      },
+    });
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
@@ -199,12 +206,14 @@ export class Shell extends Component {
   get here(): Ground { return { ...this.#session.host.home, win: signal(activeWindow as Win) }; }
 
   /** For the setup of the kernel: what a module gets that opens something itself. */
-  serviceFor() {
+  #screensFor(session: { readonly life: Life; readonly host: Host; person: string | null; used: boolean }): Screens {
     const shell = this;
-    const session = this.#session;
     session.used = true;
-    return offer(screens, {
+    return {
       host: session.host,
+      whenAttached: run => session.life.effect(() => {
+        if (this.#orbit.value && this.#running) untracked(() => run(session.life.signal));
+      }),
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
@@ -248,10 +257,12 @@ export class Shell extends Component {
         return { again: view.again, end: session.life.own(view.end) };
       },
       pasting: given => session.life.own(this.#pasting.register(given)),
-    });
+    };
   }
 
   get pastingExtension() { return this.#pastingExtension; }
+
+  serviceFor() { return offer(screens, this.#screensFor(this.#session)); }
 
   get service() { return this.serviceFor(); }
   /** What a person's own act did not do, and nobody has taken the answer. */
@@ -272,15 +283,18 @@ export class Shell extends Component {
     const { app } = this.#plugin, registry = "viewRegistry" in app && app.viewRegistry;
     const registered = registry && typeof registry === "object" && "viewByType" in registry && registry.viewByType;
     const commands = new Ways(this.#plugin, this.host.language.peek(),
-      () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event)); });
+      () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event), { what: pair(way.data.name ?? way.data.invokes.name), again: from => this.#press(way, undefined, from.event) }); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around);
+        const { type } = what.data as ViewData;
         const types = [typeOf(declared), ...type && registered && typeof registered === "object" && !Object.hasOwn(registered, type) ? [type] : []];
-        for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
+        for (const one of types) {
+          const View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around, one);
+          this.#plugin.registerView(one, leaf => new View(leaf));
+        }
         shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
@@ -320,8 +334,16 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.host.language, this.#choose)));
-    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.host.language, this.#choose)));
+    const menuLines = (places: readonly string[], about: Json, files: readonly TAbstractFile[]) =>
+      arrange(places.flatMap(at => this.#lines(at, about, files)));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => {
+      const places = file instanceof TFolder ? ["folder", "file"] : ["file"];
+      intoMenu(menu, menuLines(places, { path: file.path }, [file]), this.host.language, this.#choose, [file.path]);
+    }));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => {
+      const paths = files.map(({ path }) => path);
+      intoMenu(menu, menuLines(["files", "files-multi"], { paths }, files), this.host.language, this.#choose, paths);
+    }));
     this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
       if (!file) return;
       const line = this.#linkLineOf(editor);
@@ -349,13 +371,15 @@ export class Shell extends Component {
     this.#restart = restart;
   }
 
-  attach(orbit: Orbit) {
+  /** The kernel runs, or runs again. */
+  attach(orbit: Orbit, layout?: LayoutHost) {
     if (this.#running !== null || (this.#session.person !== null && this.#session.person !== orbit.person)) this.detach();
     else if (this.#session.life.ended) this.#session = this.#makeSession();
     this.#session.person = orbit.person;
     void this.#pictures?.keepOnly([...this.#openPictures]).catch(() => {});
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
+    if (layout) this.statusBar.attach(stay, layout, this.#screensFor(this.#session));
     for (const declared of this.#declared.values()) if (declared.what.to === views) substitute(this.#plugin.app, declared, stay, this.refused);
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
@@ -398,7 +422,7 @@ export class Shell extends Component {
     if (!this.#belongs(declared)) throw this.#running ? gone() : notReady();
     const type = (what.data as ViewData | DialogData).input, found = taken(type, input);
     if (!found.ok) throw lacking(declared.what.name);
-    if (what.to === views) await reveal(this.#plugin.app, declared, found.value, activeWindow);
+    if (what.to === views) { closeDialogs(this.here); await reveal(this.#plugin.app, declared, found.value, activeWindow); }
     else this.#dialog(declared, found.value);
   }
 
@@ -522,9 +546,16 @@ export class Shell extends Component {
     if (go instanceof Refusal) throw go;
     await go(this.pressed(event));
   };
-  #told(work: Promise<unknown>) { const { here } = this; work.catch(error => this.host.report(error, here)); }
+  #told(work: Promise<unknown>, context?: RefusalContext) {
+    const { here } = this;
+    work.catch(error => {
+      if (isUnsaid(error) && !isQuiet(error)) console.error(error);
+      this.#refused(error, here, context);
+    });
+  }
   readonly #choose = (line: Line, event: Event) => {
     const { here } = this;
-    this.#told((async () => { await line.onPress({ at: here.win.peek().document.body, ground: here, life: this.#session.life, event }); })());
+    const run = (atEvent: Event) => line.onPress({ at: here.win.peek().document.body, ground: here, life: this.#session.life, event: atEvent });
+    this.#told((async () => { await run(event); })(), { what: line.label, again: from => run(from.event) });
   };
 }

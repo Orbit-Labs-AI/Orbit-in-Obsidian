@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { guardModule, privateFolder } from "../../../../src/contracts/guard.ts";
-import { identityModule, identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
+import { earlierNames, identityModule, identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
 import { tasks } from "../../../../src/contracts/task.ts";
 import { taskModules } from "../../task/fixture.ts";
 import { ensureFile, getFile, registeredFiles, type FileRegister } from "../../../../src/contracts/document.ts";
-import { impact, lifecycleModule, moves, outcomes, restoreNote, retryMove } from "../../../../src/contracts/lifecycle.ts";
+import { impact, moves, outcomes, restoreNote, retryMove } from "../../../../src/contracts/lifecycle.ts";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { contract, implement, operation, shape, updateSettings, type Module } from "../../../../src/kernel/index.ts";
+import { modules } from "../../../../src/modules/index.ts";
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
 import { trackMoves } from "../../../../src/modules/transfer/records/moves.ts";
 import { World } from "../../../kit/world/world.ts";
@@ -18,7 +19,7 @@ const name = { zh: "接管旧笔记", en: "Import old notes" };
 const read = operation({ id: "earlier.run", feature: "transfer.import-records", name, what: name, does: "reach", imports: true,
   agent: "never", input: shape({}), says: () => "Import old notes" });
 const of = contract({ id: "earlier", name, operations: { read }, points: [oldKinds] });
-const lifecycle: Module = { of: lifecycleModule, load: () => import("../../../../src/modules/lifecycle/index.ts") };
+const lifecycle = modules.find(m => m.of.id === "lifecycle")!;
 
 async function open(t: TestContext, store: string) {
   const { host, files, expected, reports, reads } = oldStore(store);
@@ -31,7 +32,7 @@ async function open(t: TestContext, store: string) {
   } })) }) };
   const identity: Module = { of: identityModule, load: () => import("../../../../src/modules/identity/index.ts") };
   const guard: Module = { of: guardModule, load: () => import("../../../../src/modules/guard/index.ts") };
-  const device = new VaultDevice(world, [lifecycle, runner, ...host.workspace === "team" ? [guard, identity] : [...taskModules]], "linwei");
+  const device = new VaultDevice(world, [lifecycle, runner, ...host.workspace === "team" ? [guard, identity, ...modules.filter(m => m.of.id === "access")] : [...taskModules]], "linwei");
   for (const [path, bytes] of files) if (/^(Docs|Archive)\/.+\.md$/.test(path)) device.vault.seed(path, bytes.toString());
   const base = device.setup();
   device.setup = () => ({ ...base, workspace: { kind: host.workspace, name: "History" }, environment: { role: "maintainer" } });
@@ -47,6 +48,21 @@ async function open(t: TestContext, store: string) {
   const run = () => world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
   return { device, orbit, world, files, run, reports, host, reads };
 }
+
+test("historical member and weekly folders need matching maps and markers and grant no membership", { tags: ["identity.member-folders","transfer.import-records"] }, async t => {
+  const { files, orbit, run, reports } = await open(t, "team-dev23");
+  const member = "团队/成员与分工/林微 (@linwei)", weekly = "团队/进展汇报/周报/林微 (@linwei)";
+  files.set("Agent/collaboration/member-folders/linwei.json", files.get("Collaboration/team/folders/linwei.json")!);
+  const other = [...files.keys()].find(path => path.includes("(@chenmo)/orbit-member-folder.json"))!;
+  files.set(other, Buffer.from(JSON.stringify({ ...JSON.parse(files.get(other)!.toString()), login: "linwei" })));
+  await run();
+  const row = orbit.me.get(earlierNames, "linwei")!;
+  assert.deepEqual([row.own, row.weekly], [member, weekly]);
+  assert.equal(reports.flatMap(report => report.private?.remarks ?? []).some(issue => issue.is === "folder" && issue.path?.includes("linwei")), false);
+  const wrong = orbit.me.get(earlierNames, "chenmo")!;
+  assert.ok(wrong.own === null || wrong.weekly === null);
+  assert.ok(reports.some(report => [...report.remarks, ...report.private?.remarks ?? []].some(issue => issue.is === "folder")));
+});
 
 test("the old roster decorates a historical byline but grants no membership, signer or author status", { tags: ["identity.alias", "transfer.import-records"] }, async t => {
   const { orbit, run } = await open(t, "team-dev23");

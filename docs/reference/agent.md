@@ -13,20 +13,20 @@ Hands a request that the person confirmed to the agent on this device and says t
 
 ## Settings
 
-### Requests at the same time (`agent.at-once`)
+### Parallel Swarm subtasks (`agent.at-once`)
 
-The others wait in line and begin by themselves.
+This device handles one request at a time, with at most four Swarm subtasks in parallel.
 
 | Property | Value |
 | --- | --- |
-| Normal | `2` requests |
-| Type and limits | `integer (1..8), step 1` requests |
+| Normal | `2` subtasks |
+| Type and limits | `integer (1..8), step 1` subtasks |
 | Who may set it | This device only |
 | Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |
-| `2` | This device works on 2 requests at once. |
+| `2` | This device runs up to 2 subtasks at once per Swarm request. |
 
 ### Daily remote requests (`agent.daily-remote`)
 
@@ -111,6 +111,119 @@ It may cost a second request to the model, so it is off at first.
 
 ## Operations
 
+### Answer an agent’s question (`agent.answer-ask-back`)
+
+Answers the waiting question so the run continues; uses the pre-filled default answer when left blank.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `agent.ask-back` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `askBack` | `key(ask-back)` | Yes | — |
+| `answer` | `string (<= 4000)` | No | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | Only the person on this device can answer |
+| `over` | The request was withdrawn or its time has passed |
+
+#### Example
+
+```json
+{
+  "input": {
+    "askBack": "ask-back:k7m2q9xd4p",
+    "answer": "Use the Q4 template"
+  }
+}
+```
+
+### Apply proposed changes (`agent.apply-proposal`)
+
+Applies the agent’s proposed changes once under your current rights and revisions, with ordinary Undo.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only |
+| Feature | `agent.proposals` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+| `applied` | `integer (0..50)` | Yes | — |
+| `acts` | `array<string (<= 200)> (<= 50)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `already-applied` | This proposed change was already handled |
+| `not-found` | This proposed change wasn’t found |
+| `not-trusted` | Only the person can apply a proposed change |
+
+#### Example
+
+```json
+{
+  "input": {
+    "proposal": "proposal:k7m2q9xd4p"
+  }
+}
+```
+
+### Record a question from an agent (`agent.ask-back`)
+
+Recorded only by the active run: at most one live question per request at a time, while the run clock rests.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.ask-back` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `askBack` | `key(ask-back)` | Yes | — |
+| `request` | `key(request)` | Yes | — |
+| `run` | `key(run)` | Yes | — |
+| `question` | `string (<= 2000)` | Yes | — |
+| `defaultAnswer` | `string (<= 2000)` | Yes | — |
+| `options` | `array<string (<= 400)> (<= 10)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `already-asking` | This request already has a question waiting for an answer |
+| `over` | The request was withdrawn or its time has passed |
+
 ### Hand a question to an agent program (`agent.ask-program`)
 
 Called only by the run that works on a request: hands the confirmed question and what is read for it to the program he has connected, once for each run.
@@ -127,6 +240,32 @@ Called only by the run that works on a request: hands the confirmed question and
 | --- | --- | --- | --- |
 | `request` | `key(request)` | Yes | — |
 | `run` | `key(run)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `over` | The request was withdrawn or its time has passed |
+
+### End a waiting question (`agent.cancel-ask-back`)
+
+Orbit alone cancels an unanswered question when its run stops or ends.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.ask-back` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `askBack` | `key(ask-back)` | Yes | — |
 
 #### Answer
 
@@ -238,6 +377,7 @@ Hands one whole request to the built-in agent on this device: a dry run shows th
 
 | Code | Meaning |
 | --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
 | `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
 | `not-trusted` | This device hasn’t authorized the request |
@@ -363,6 +503,43 @@ No output.
 {
   "input": {
     "kind": "claude"
+  }
+}
+```
+
+### Dismiss proposed changes (`agent.dismiss-proposal`)
+
+Dismisses this proposed change without applying it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `agent.proposals` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `already-applied` | This proposed change was already handled |
+| `not-trusted` | Only the person can dismiss a proposed change |
+
+#### Example
+
+```json
+{
+  "input": {
+    "proposal": "proposal:k7m2q9xd4p"
   }
 }
 ```
@@ -509,11 +686,16 @@ Recorded only by the run that works on the request.
 | --- | --- | --- | --- |
 | `request` | `key(request)` | Yes | — |
 | `run` | `key(run)` | Yes | — |
-| `to` | `enum: working \| publishing \| answered \| failed` | Yes | — |
+| `to` | `enum: waiting \| working \| publishing \| answered \| failed` | Yes | — |
 | `why` | `enum (36) \| null` | Yes | — |
 | `answer` | `string (<= 400) \| null` | Yes | — |
 | `unread` | `integer (0..1000000)` | Yes | — |
 | `cost` | `object` | No | — |
+| `hadStep` | `boolean` | No | — |
+| `session` | `string (<= 80)` | No | — |
+| `nextRun` | `key(run)` | No | — |
+| `terms` | `object` | No | — |
+| `attempt` | `integer (0..1000)` | No | — |
 
 #### Answer
 
@@ -618,6 +800,58 @@ Removes device-local kept answers referencing permanently erased records.
 | --- | --- |
 | `not-trusted` | This device hasn’t authorized the request |
 
+### Erase a follow-up question (`agent.purge-ask-back`)
+
+Remove the question and reply on this device when its request is erased.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.ask-back` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `askBack` | `key(ask-back)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
+### Erase a proposed change (`agent.purge-proposal`)
+
+Remove the proposed change on this device when its request is erased.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.proposals` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
 ### Remove device requests referencing erased records (`agent.purge-requests`)
 
 Removes device-local agent requests referencing permanently erased records.
@@ -682,6 +916,7 @@ Accepts only a request verified and allowed on this device.
 
 | Code | Meaning |
 | --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
 | `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
 | `not-trusted` | This device hasn’t authorized the request |
@@ -691,9 +926,94 @@ Accepts only a request verified and allowed on this device.
 | `too-long` | This is too long for the agent |
 | `unavailable` | The agent can’t work here now; nothing was sent to it |
 
+### Record changes proposed by an agent (`agent.record-proposal`)
+
+Recorded only by Orbit when an agent cannot apply changes directly, so the recipient can apply them with one click.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.proposals` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+| `request` | `key(request)` | No | — |
+| `run` | `key(run)` | No | — |
+| `agent` | `string (<= 40)` | No | — |
+| `why` | `string (<= 1000)` | No | — |
+| `steps` | `array<object> (<= 50)` | No | — |
+| `state` | `enum: open \| partial \| applied \| undone` | No | — |
+| `appliedActs` | `array<string (<= 200)> (<= 50)` | No | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `over` | The request was withdrawn or its time has passed |
+
+### Resume an interrupted request (`agent.resume-request`)
+
+Starts a new attempt for an interrupted request only after the owner clicks Resume and current rights and allowance still hold.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `agent.go-on` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | Which request |
+| `ask` | `object` | No | — |
+| `question` | `string (<= 1000000)` | No | Re-entered question text after a restart |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | — |
+| `attempt` | `integer (1..1000)` | Yes | — |
+| `run` | `key(run)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `changed` | The passage or its discussion changed; nothing was sent to the agent |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
+| `limit` | The queue is full or the limit is reached |
+| `need-question` | The original question isn’t kept across restarts; re-enter it to resume |
+| `no-home` | This agent isn’t on this device |
+| `not-trusted` | This device hasn’t authorized the request |
+| `over` | The request was withdrawn or its time has passed |
+| `reused` | The agent already has this request; it can’t be changed |
+| `rule` | Your settings don’t allow this request |
+| `too-long` | This is too long for the agent |
+| `unavailable` | The agent can’t work here now; nothing was sent to it |
+
+#### Example
+
+```json
+{
+  "input": {
+    "request": "request:k7m2q9xd4p"
+  }
+}
+```
+
 ### Check external agent programs (`agent.scan-programs`)
 
-On the person’s press, finds these agent programs on this computer and asks them only for their version and list of models, which costs nothing.
+Checks versions, model lists and the selected Pi profile’s local sign-in status on a person’s press, without refreshing credentials or asking a question.
 
 | Property | Value |
 | --- | --- |
@@ -706,6 +1026,7 @@ On the person’s press, finds these agent programs on this computer and asks th
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `kinds` | `array<enum: claude \| codex \| agy \| pi> (<= 4)` | No | — |
+| `pi` | `object` | No | — |
 
 #### Answer
 
@@ -805,6 +1126,44 @@ Hands one part of an active own-person request to another of your own agents, wi
 }
 ```
 
+### Ask the agent as agreed beforehand (`agent.start-request`)
+
+Called only by Orbit itself. A request the person agreed to beforehand begins once its words, model, account and destination are proven to be those of the agreement.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person, or agent after confirmation |
+| Feature | `agent.request` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `consent` | `string (<= 400)` | Yes | — |
+| `ask` | `object` | Yes | — |
+| `until` | `date-time` | Yes | Nobody begins after this |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
+| `gone` | What the request is about is no longer there |
+| `limit` | The queue is full or the limit is reached |
+| `no-home` | This agent isn’t on this device |
+| `not-agreed` | The person hasn’t agreed to this request |
+| `not-trusted` | This device hasn’t authorized the request |
+| `over` | The request was withdrawn or its time has passed |
+| `reused` | The agent already has this request; it can’t be changed |
+| `rule` | Your settings don’t allow this request |
+| `too-long` | This is too long for the agent |
+| `unavailable` | The agent can’t work here now; nothing was sent to it |
+
 ### Stop a swarm part (`agent.stop-part`)
 
 Stops one active swarm part and its children while other parts continue.
@@ -857,6 +1216,7 @@ Stops a request that is being worked on; one that hasn’t arrived yet can never
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `request` | `key(request)` | Yes | Which request |
+| `next` | `key(request)` | No | Queued request to start next |
 
 #### Answer
 
@@ -868,6 +1228,48 @@ No output.
 | --- | --- |
 | `late` | The answer is already being written, so it can’t be stopped |
 | `not-trusted` | Only the person of this device can stop a request |
+
+### Undo applied proposed changes (`agent.undo-proposal`)
+
+Reverses all applied steps of this proposal in reverse order under a single click.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only |
+| Feature | `agent.proposals` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+| `undone` | `integer (0..50)` | Yes | — |
+| `stayed` | `integer (0..50)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-found` | This proposed change wasn’t found |
+| `not-trusted` | Only the person can undo a proposed change |
+| `nothing-to-undo` | This proposed change has nothing to undo |
+
+#### Example
+
+```json
+{
+  "input": {
+    "proposal": "proposal:k7m2q9xd4p"
+  }
+}
+```
 
 ### Update swarm part progress (`agent.update-part`)
 

@@ -159,8 +159,9 @@ export function computeTextMasks(
 export function buildQueryPlan(rawQuery: string): QueryPlan {
   const folded = foldText(rawQuery).trim();
   const norm = folded.replace(/\s+/g, " ");
-  const compact = norm.replace(/\s+/g, "");
-  const words = norm ? norm.split(" ") : [];
+  const readingNorm = norm.replace(/([a-z])['’](?=[a-z])/g, "$1").replaceAll("lyu", "lv");
+  const compact = readingNorm.replace(/\s+/g, "");
+  const words = readingNorm ? readingNorm.split(" ") : [];
 
   let hanMaskLo = 0;
   let hanMaskHi = 0;

@@ -1,7 +1,8 @@
-import { deepStrictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { stop, updateRemark, type OldPlace } from "../../../src/contracts/transfer.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { loadTransferSupport, registeredReaders } from "../../../src/modules/transfer/ready.ts";
 import { oldPlaces, placesOf } from "../../../src/modules/transfer/places.ts";
 
 const kit: { listAvailableStores(): string[]; readStore(name: string): { files: Map<string, Buffer>; localStorage: Record<string, unknown>; secretStorage: Record<string, string> } } =
@@ -25,12 +26,6 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
   ["storage", "orbit-decisions-homes"], ["storage", "orbit-notify-releases"], ["storage", "orbit-view-snapshot"], ["storage", "orbit-identity-access"], ["storage", "orbit-identity-protection"], ["storage", "orbit-sync-choice:x"],
   ["storage", "split-explorer-scope"], ["storage", "split-explorer-reveals"], ["storage", "split-explorer-unified"], ["storage", "split-explorer-off"],
 ];
-
-/** Readers that are still to be built, each in its piece of library/core/design/transfer.md. */
-const toBuild = new Set([
-  "review.old", "graph.old",
-  "activity.old", "activity.take-over", "metrics.old", "split.take-over", "split",
-]);
 
 function namesOf(store: ReturnType<typeof kit.readStore>): [OldPlace["in"], string][] {
   const names: [OldPlace["in"], string][] = [];
@@ -63,11 +58,14 @@ test("whatever an old build has kept is taken over by somebody or stays for a re
   deepStrictEqual(oldPlaces.map(place => place.id).filter((id, at, ids) => ids.indexOf(id) !== at), []);
 });
 
-test("each reader on the list is declared, or stands among those to build", { tags: ["transfer.import-records"] }, t => {
-  const declared = new Set(modules.flatMap(({ of }) => [of.id, ...Object.values(of.operations ?? {}).map(one => one.id), ...(of.gives ?? []).map(one => one.id)]));
-  const named = new Set(oldPlaces.flatMap(place => place.by ?? []));
-  const open = [...named].filter(id => !declared.has(id));
-  deepStrictEqual(open.filter(id => !toBuild.has(id)), []);
-  deepStrictEqual([...toBuild].filter(id => !named.has(id)), [], "no longer needed: take it off");
-  t.diagnostic(`${open.length} readers still to build: ${open.join(", ")}`);
+test("every listed reader is registered and can unblock a switch", { tags: ["transfer.import-records"] }, async () => {
+  const readers = registeredReaders(modules);
+  const ready = await loadTransferSupport({ readers, details: async () => ({ team: false, sync: false, git: false, policy: false }) });
+  ok(ready.unread);
+  deepStrictEqual(await ready.unread(), []);
+  for (const id of ["activity.old", "activity.take-over"]) {
+    readers.delete(id);
+    deepStrictEqual(await ready.unread(), oldPlaces.filter(place => place.by === id).map(place => place.name));
+    readers.add(id);
+  }
 });

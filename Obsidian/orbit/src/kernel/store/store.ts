@@ -1,6 +1,7 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, written, type Act, type ActId } from "./act.ts";
 import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, type EraseStatusInfo, type RedactResult, type Rule, type Target } from "./erase.ts";
 import type { Rec, Stamp } from "../declare.ts";
+import type { Plan } from "../gate.ts";
 import type { AnyCollection, Archive, Difference, Health, KeyOf, Look, PastAsk, Revision } from "./record.ts";
 import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
@@ -28,6 +29,7 @@ export interface Head {
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
 const HEAD = "kernel/head.json";
+const QUESTIONS = "ops.questions";
 export const IMAGES = "kernel:images";
 const DELTA = 200;
 const RETRY_LOAD = "kernel:retry-load";
@@ -723,7 +725,7 @@ export class Store {
     const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
-  commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: () => void): Promise<Act> {
+  commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: (act: Act) => void): Promise<Act> {
     const reachesOnly = what.op === "store.erase" && what.do.length > 0 && what.do.every(c => c.in === "ops.reaches");
     if (what.erase || what.redacted || (what.op === "store.erase" && !reachesOnly) || what.do.some(c => c.redacted)) throw new Refusal("not-allowed", "use the reviewed erase operation");
     if (what.do.some(c => this.isErased(c.in, c.id))) throw new Refusal("erased", "this record was erased for good");
@@ -758,9 +760,28 @@ export class Store {
     for (const c of what.do) this.#reserved.set(c.in + "/" + c.id, saved);
     return saved;
   }
+  #erasedPlan(plan: Plan): boolean {
+    return plan.records.some(record => this.isErased(record.in, record.id));
+  }
+  async #scrubQuestions(table: Table): Promise<Table> {
+    let kept: Table | undefined;
+    for (const row of table.all()) {
+      if (!this.#erasedPlan(row.plan as Plan)) continue;
+      kept ??= table.copy([]);
+      kept.erase(table.key(row));
+    }
+    if (!kept) return table;
+    await writeWhole(this.#host.local, "kernel/device." + QUESTIONS, kept.toText());
+    return kept;
+  }
   async purgeDeviceAnswers(targets: readonly Target[]): Promise<number> {
     const keys = new Set(targets.map(targetKey));
     return this.#work.do([IMAGES], "now", async () => {
+      const questions = this.#tables.get(QUESTIONS);
+      if (questions) {
+        const kept = await this.#scrubQuestions(questions);
+        if (kept !== questions) this.#publish(kept);
+      }
       const local = this.#host.local, prefix = "kernel/device.";
       let removed = 0;
       for (const path of await local.list("kernel")) {
@@ -798,6 +819,9 @@ export class Store {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
         zh: "无法读取这台设备的设置。请重新打开工作空间后再修改。",
       });
+      if (name === QUESTIONS && act.do.some(c => c.set.plan && this.#erasedPlan(c.set.plan as Plan))) {
+        throw new Refusal("erased", "this record was erased for good");
+      }
       const table = this.#tables.get(name)!, of = table.of, next = table.copy(act.do.map(c => c.id));
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
@@ -1033,6 +1057,7 @@ export class Store {
         if (deviceSettings && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
         else this.#unavailable.delete(name);
         table ??= new Table(of, undefined, recovery);
+        if (name === QUESTIONS) table = await this.#scrubQuestions(table);
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
         if (table.last) this.#n = Math.max(this.#n, table.last.n);

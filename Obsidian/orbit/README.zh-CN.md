@@ -137,7 +137,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
 
-`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。清单缩短后，`npm run check:craft -- --renew` 会更新文件。请勿将这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
+`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。清单缩短后，`npm run check:craft -- --renew` 会更新文件。请勿将这个文件放进自己的提交。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)拒绝生成其他文件；`npm run check:budgets` 同时列出各部分的体积，并核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
@@ -160,6 +160,8 @@ npm run test:apps
 `node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：不同格式下标记是否落在指定文字上、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
 
 ## 同步与备份
+
+撤销修改或选择冲突版本时，Orbit 会核对你目前的权限。例如，如果你已不再是维护者，就不能撤销对团队启动列表的修改。[权限检查的范围](../../docs/guide/lead-rules.zh-CN.md)
 
 [Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
 
@@ -187,7 +189,7 @@ npm run test:apps
 每轮依次单独收集 legacy、candidate、bare 的空闲记录，测三轮。`--mode combine file1.json file2.json …` 会检查记录能否放在一起比较，再报告范围和中位数。打开看板时，基线仍用未装插件且未打开看板的记录。JSON 中，`overBare` 比较新插件各次结果与同轮基线的差，`absolute` 直接检查实测值，`worst` 是这些差值或实测值中的最大值。使用 `--check` 时，只要有指标超限或样本不足以判断，命令就会以失败状态退出。正式构建仍会检查每个文件各自的上限。
 
 每次实测都要独占机器。如果有其他任务干扰，命令会以失败状态退出，把此前未受干扰的结果和 `rejected` 写入 JSON，不保留受干扰的样本。缺样本不等于零。只比较模式、时长、机器和输入摘要均相同的中位数和范围。安装包变小或启动变快，也可能是因为有些功能还没接入。
-[项目](../../docs/guide/projects.zh-CN.md)只能关联共享文件夹。在团队中，只有维护者可以修改关联的仓库。智能体需要先征得确认，发布位置有冲突时无法向该位置发布。
+[项目](../../docs/guide/projects.zh-CN.md)只能关联共享文件夹。在团队中，只有维护者可以修改关联的仓库。[项目负责人和维护者](../../docs/guide/share-tasks.zh-CN.md#了解项目的事该问谁)可以调整项目人员、删除项目或从回收站恢复项目。智能体需要先征得确认，发布位置有冲突时无法向该位置发布。
 
 [项目中的 GitHub](src/modules/forge/README.zh-CN.md)介绍如何查看议题和拉取请求、使用本机副本并把条目与任务关联起来。
 
@@ -225,6 +227,8 @@ npm run test:apps
 ## 本机诊断
 
 如果 Orbit 暂时读不了记录，手机和电脑的设置列表都会在维护页旁显示提示。打开后可以看到哪些内容可能暂时看不到，以及这台设备是否需要更新。记录恢复后，提示就会消失。展开高级设置可以按本地时间或事件搜索本机日志。复制的反馈报告包含 Orbit 版本和全部近期记录的精确 UTC 时间，不限于搜索结果。重建缓存只会重建本机索引，不会改动笔记、草稿或设置。
+
+在团队空间中，已验证的维护者可以在启用 Git 同步的电脑上打开**维护 → 高级 → 过期共享文件**。迁移完成后，先查看旧索引快照和长期不用的设备标记的路径与大小。取消会保留所有文件；确认后，Orbit 会在一次 Git 提交中移除列出的文件。文件、设备活动、权限或分支发生变化时，需要重新预览。清理只针对共享副本。`Collaboration/` 中的本机副本会保留，Git 历史中也有副本。笔记、账号数据、设置和未同步的修改都不会被清理。
 
 每件事由发起它的模块发送一次 [`diagnostic`](src/contracts/system.ts) 事件。日志只保留预先定义的步骤和类型、耗时、数量与本机时间。事件里不要放消息正文、路径、姓名或凭据。本机只保留最近 500 条记录，退出时会保存尚未写入的记录。`system.recent` 最多返回 500 条记录，最近的排在前面，可以按功能、步骤、类型和时间筛选。`system.stats` 统计保留、待保存和因写满而跳过的条数。`system.flush` 保存待写入的记录。只有本人点击或按键才能调用 `system.copy-report`。
 

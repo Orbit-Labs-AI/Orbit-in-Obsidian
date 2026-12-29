@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { authModule } from "../../../src/contracts/auth.ts";
-import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
-import type { Account } from "../../../src/contracts/forge-act.ts";
+import { createComment, createIssue, reviewPull, settleAttempt, type Account } from "../../../src/contracts/forge-act.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, secrets, surroundings, type Secrets } from "../../../src/contracts/services.ts";
-import { files, offer, Orbit, type FileInfo, type Files } from "../../../src/kernel/index.ts";
+import { files, offer, Orbit, updateSettings, type FileInfo, type Files } from "../../../src/kernel/index.ts";
 import { keyOf } from "../../../src/modules/forge/once.ts";
 import { fields } from "../../../src/contracts/editor.ts";
 import { openPublishWindow } from "../../../src/modules/forge/publish/window.ts";
@@ -114,6 +115,99 @@ test("publish window keeps its folds when a property, a file and an embedded not
   assert.deepEqual(dom.errors.map(String), []);
 });
 
+test("the last-publish banner buttons publish at once: Continue resumes the left attempt and Start anew settles it", async t => {
+  for (const choice of ["Continue last publish", "Start anew"] as const) {
+    const dom = domHost();
+    t.after(dom.dispose);
+    const plan = {
+      as: "pull", account: { host: "github.com", login: "alice" }, base: "main", repository: repo,
+      title: "Guide", text: "read the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+      taken: [], ticked: { keep: [], notes: [], along: [] },
+      files: [{ to: "Guide.md", there: "nothing", bytes: 60 }],
+      left: { attempt: "attempt:left", branch: "previous", sameWords: true },
+    };
+    const calls: { readonly id: string }[] = [];
+    const reply = (out: unknown) => Object.assign(Promise.resolve({ out, act: "act-1" }), { [Symbol.asyncIterator]: async function* () {} });
+    const stay = {
+      get: () => ({ "$": { revision: "r1" } }),
+      call: async (op: { readonly id: string }) => {
+        calls.push(op);
+        return reply(op.id === publishNote.id ? { publication: "publication:x", as: "pull", number: 1 } : plan);
+      },
+    };
+    const ui = { here: dom.ground, host: dom.host, stay: () => stay, pressed: () => undefined };
+    const editor = () => ({ show(el: HTMLElement) { el.textContent = "rendered guide"; return { unload() {} }; } });
+    const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: "computer" } : ui, now: () => 1000 };
+    openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+    const body = dom.win.document.body;
+    const buttons = () => [...body.querySelectorAll("button")];
+    const settle = async () => { for (let i = 0; i < 8; i++) { await Promise.resolve(); dom.flushFrames(); } };
+    await settle();
+    assert.deepEqual(dom.errors.map(String), []);
+    const button = buttons().find(b => b.textContent?.includes(choice));
+    assert.ok(button, choice + " stands in the banner");
+    button!.click();
+    await settle();
+    assert.ok(calls.some(op => op.id === publishNote.id), choice + " publishes");
+    assert.equal(calls.some(op => op.id === settleAttempt.id), choice === "Start anew");
+    assert.deepEqual(dom.errors.map(String), []);
+  }
+});
+
+test("Start anew after a lost reply retries without settling the new attempt, for pull requests and issues", async t => {
+  for (const as of ["pull", "issue"] as const) {
+    const dom = domHost();
+    t.after(dom.dispose);
+    const base = {
+      as, account: { host: "github.com", login: "alice" }, base: "main", repository: repo,
+      title: "Guide", text: "read the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+      taken: [], ticked: { keep: [], notes: [], along: [] },
+      files: [{ to: "Guide.md", there: "nothing", bytes: 60 }],
+    };
+    const old = { ...base, left: { attempt: "attempt:old", branch: "previous", sameWords: true } };
+    const fresh = { ...base, left: { attempt: "attempt:new", branch: as === "pull" ? "fresh" : null, sameWords: true } };
+    let publishes = 0;
+    const settled: string[] = [];
+    const reply = (out: unknown) => Object.assign(Promise.resolve({ out, act: "act-1" }), { [Symbol.asyncIterator]: async function* () {} });
+    const lost = (error: unknown) => ({ async *[Symbol.asyncIterator]() { throw error; } });
+    const stay = {
+      get: () => ({ "$": { revision: "r1" } }),
+      call: (op: { readonly id: string }, input: { attempt?: string }) => {
+        if (op.id === checkNote.id) return reply(publishes === 0 ? old : fresh);
+        if (op.id === settleAttempt.id) { settled.push(input.attempt!); return reply({}); }
+        if (op.id === publishNote.id) {
+          publishes += 1;
+          if (publishes === 1) return lost(Object.assign(new Error("unsure"), { code: "unsure", says: { zh: "结果不确定", en: "The reply was lost" } }));
+          return reply({ publication: "publication:x", as, number: 2 });
+        }
+        return reply({});
+      },
+    };
+    const ui = { here: dom.ground, host: dom.host, stay: () => stay, pressed: () => undefined };
+    const editor = () => ({ show(el: HTMLElement) { el.textContent = "rendered guide"; return { unload() {} }; } });
+    const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: "computer" } : ui, now: () => 1000 };
+    openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+    const body = dom.win.document.body;
+    const buttons = () => [...body.querySelectorAll("button")];
+    const settle = async () => { for (let i = 0; i < 10; i++) { await Promise.resolve(); dom.flushFrames(); } };
+    await settle();
+    const anew = buttons().find(b => b.textContent?.includes("Start anew"));
+    assert.ok(anew, "Start anew stands in the banner for " + as);
+    anew!.click();
+    await settle();
+    assert.deepEqual(settled, ["attempt:old"], "Start anew settles only the old attempt for " + as);
+    assert.equal(publishes, 1);
+    assert.match(body.textContent!, /The reply was lost/);
+    const retry = buttons().find(b => b.textContent?.includes("Publish to "));
+    assert.ok(retry, "Publish stands after the lost reply for " + as);
+    retry!.click();
+    await settle();
+    assert.equal(publishes, 2, "retry publishes again for " + as);
+    assert.deepEqual(settled, ["attempt:old"], "the new uncertain attempt is resumed, never settled for " + as);
+    assert.deepEqual(dom.errors.map(String), []);
+  }
+});
+
 class MemoryVault implements Files {
   readonly data = new Map<string, Uint8Array>();
   readonly enc = new TextEncoder();
@@ -153,10 +247,10 @@ class MemoryVault implements Files {
   async trash(path: string): Promise<void> { this.data.delete(path); }
 }
 
-async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub()) {
+async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub(), undecided = false) {
   const world = new World();
   const vault = new MemoryVault();
-  const mods = [...taskModules, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const mods = [...taskModules, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, mods, "alice");
   const secretStore = new Map<string, string>();
   const sec: Secrets = {
@@ -169,7 +263,12 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
       services: [offer(net, fake.controller.service), offer(secrets, sec), offer(files, vault)],
     }));
     await world.finish(device.orbit.caughtUp());
-    if (first) await asMaintainer(device.orbit, () => world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] })));
+    await world.finish(device.orbit.part("guard").start());
+    await world.finish(device.orbit.part("document").start());
+    if (first) await asMaintainer(device.orbit, async () => {
+      if (kind === "team" && !undecided) await world.finish(device.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }));
+      await world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] }));
+    });
   }
   await open(true);
   t.after(() => device.close());
@@ -185,6 +284,95 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   };
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
 }
+
+test("risk-agent 1: forge.check-note and forge.publish-note must block notes with unknown privacy in an undecided team vault", { tags: ["forge.publish-guard"] }, async t => {
+  const { world, vault, device, fake, me, press, account } = await desk(t, "team", new FakeGitHub(), true);
+  const path = "UndecidedPrivate/roadmap.md";
+  vault.put(path, "# Confidential Roadmap\nAcquisition target: Acme");
+  let register: FileRegister | undefined;
+  const stop = me().items(fileRegister, all => { register = all[0]?.code; });
+  await world.run();
+  stop();
+  assert.equal(register?.privacy(path, me()), "unknown");
+  const before = fake.requests.length, count = fake.items.length;
+  const plan = (await world.finish(me().call(checkNote, { path, as: "issue" }))).out;
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: plan.file, path, as: "issue", repository: repo, title: plan.title, sum: plan.sum,
+  }, { key: keyOf(publishNote, [path, plan.sum], "unk"), press: press() })), { code: "stays-here" });
+  assert.equal(fake.items.length, count);
+  const agent = device.orbit.as({ person: "alice", agent: { id: "helper" } }, "tool");
+  for (const preview of [plan, (await world.finish(agent.call(checkNote, { path, as: "issue" }))).out]) {
+    assert.ok(preview.stops.includes("stays-here"));
+    assert.equal(preview.text, null);
+    assert.equal(preview.title, "");
+    assert.deepEqual(preview.files, []);
+  }
+  assert.equal(fake.requests.length, before);
+});
+
+test("a press cannot send missing or private files, nested embeds, linked names or GitHub replies", { tags: ["forge.publish-guard", "forge.comment"] }, async t => {
+  const { world, vault, me, fake, press, account } = await desk(t);
+  vault.put("doc.md", "# Ready\n![[chapter]]");
+  vault.put("chapter.md", "[[Diary/hidden]]");
+  vault.put("Diary/hidden.md", "Private chapter");
+  vault.put("Diary/chart.png", new Uint8Array([1]));
+  const before = fake.requests.length;
+  for (const ticked of [
+    { keep: [], along: [], notes: ["chapter"] },
+    { keep: [], along: [], notes: ["missing"] },
+    { keep: [], along: ["Diary/chart.png"], notes: [] },
+    { keep: [], along: ["missing.png"], notes: [] },
+  ]) {
+    const { out } = await world.finish(me().call(checkNote, { path: "doc.md", ticked }));
+    assert.ok(out.stops.includes("stays-here"));
+    assert.equal(out.text, null);
+  }
+  const target = { account: account(), repository: repo, number: 1 }, text = "See [[Diary/hidden]]";
+  await assert.rejects(world.finish(me().call(createComment, { ...target, text }, { press: press(), key: "private-comment" })), { code: "stays-here" });
+  await assert.rejects(world.finish(me().call(reviewPull, { ...target, text, seen: { head: "abc", base: "main" }, verdict: "comment" }, { press: press(), key: "private-review" })), { code: "stays-here" });
+  await assert.rejects(world.finish(me().call(createIssue, { account: account(), repository: repo, title: text, text: "Body" }, { press: press(), key: "private-issue" })), { code: "stays-here" });
+  assert.equal(fake.requests.length, before);
+});
+
+test("a file disappearing in the network queue blocks the first blob before dispatch", { tags: ["forge.publish-guard"] }, async t => {
+  const fake = new FakeGitHub();
+  const net = fake.controller.service, open = net.open.bind(net);
+  t.mock.method(net, "open", (request: Parameters<typeof open>[0], signal: AbortSignal) => {
+    if (request.url.endsWith("/git/blobs")) {
+      vault.del("chart.png");
+    }
+    return open(request, signal);
+  });
+  const { world, vault, me, press, account } = await desk(t, "solo", fake);
+  const path = "guide.md", ticked = { keep: [], notes: [], along: ["chart.png"] };
+  vault.put(path, "# Guide\n![[chart.png]]");
+  vault.put("chart.png", new Uint8Array([1, 2]));
+  const { out: plan } = await world.finish(me().call(checkNote, { path, as: "pull", ticked }));
+  assert.deepEqual(plan.stops, []);
+  assert.equal(plan.files.length, 2);
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), path, file: plan.file, as: "pull", repository: repo, ticked, sum: plan.sum,
+  }, { press: press(), key: "gone-before-blob" })), { code: "stays-here" });
+  assert.equal(vault.get("chart.png"), undefined);
+  assert.equal(fake.requests.some(request => request.path.endsWith("/git/blobs")), false);
+});
+
+test("a note disappearing during the final issue lookup cannot be sent", { tags: ["forge.publish-guard"] }, async t => {
+  const { world, vault, me, fake, press, account } = await desk(t, "solo");
+  const path = "guide.md";
+  vault.put(path, "# My guide\nDraft");
+  const { out: plan } = await world.finish(me().call(checkNote, { path, as: "issue" }));
+  assert.deepEqual(plan.stops, []);
+  const count = fake.items.length;
+  fake.intercept = (url, _, reply) => {
+    if (url.pathname.endsWith("/issues")) vault.del(path);
+    return reply;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), path, file: plan.file, as: "issue", repository: repo, sum: plan.sum,
+  }, { press: press(), key: "gone-before-post" })), { code: "stays-here" });
+  assert.equal(fake.items.length, count);
+});
 
 test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts", "access.card-publish"] }, async t => {
   const { fake, world, vault, device, me, press, account } = await desk(t, "team");
@@ -267,6 +455,8 @@ test("publish as PR creates one commit, resumes cleanly across a dropped PR repl
 
 test("publish as issue creates and updates the same issue, flags changedThere, and keeps both concurrent records", { tags: ["forge.publish-issue", "forge.publish-record"] }, async t => {
   const { fake, world, vault, me, press, account } = await desk(t, "solo");
+  vault.put("Internal Note.md", "Internal guide");
+  vault.put("other.md", "Other");
   vault.put("bug.md", "# Bug Report\nSteps to reproduce with [[Internal Note|internal guide]] and [other](other.md).");
   const { out: { file } } = await world.finish(me().call(ensureFile, { path: "bug.md" }));
 
@@ -402,11 +592,11 @@ test("risk-forge-astra #15613 blockers: no private filename GET, sanitized PR ti
     title: "Release [[Private/secret-salary|Q4 plan]]",
     message: "Context [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
   }))).out;
-  assert.equal(linkPlan.title.includes("[["), false, "PR title must not keep raw wikilinks");
-  assert.equal(linkPlan.message.includes("[["), false, "PR message must not keep raw wikilinks");
-  assert.equal(linkPlan.message.includes("secret-salary"), false, "PR message must not leak raw private target path");
-  assert.ok(linkPlan.taken.some(row => row.kind === "vault-link"), "PR title/body internal links must produce a Q19 taken warning");
-  assert.ok(linkPlan.taken.some(row => row.kind === "embed"), "PR body embeds must produce a taken warning");
+  assert.ok(linkPlan.stops.includes("stays-here"));
+  assert.equal(linkPlan.title, "");
+  assert.equal(linkPlan.message, "");
+  assert.equal(fake.requests.length, reqsBeforePrivate);
+  vault.put("shared.md", "A shared note");
 
   await world.finish(me().call(recordPublication, {
     file, path: "note.md", host: "ghe.example.com", repository: repo, as: "issue", number: 1, login: "alice", sum: "a".repeat(64),
@@ -439,13 +629,15 @@ test("risk-forge-astra #15613 blockers: no private filename GET, sanitized PR ti
 
   const newPlan = (await world.finish(me().call(checkNote, {
     path: "note.md", as: "pull", to: "docs/new.md",
-    title: "Release [[Private/secret-salary|Q4 plan]]",
-    message: "Notes [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
+    title: "Release [[shared|Q4 plan]]",
+    message: "Notes [[shared|hidden]] and ![[shared]]",
   }))).out;
+  assert.ok(newPlan.taken.some(row => row.kind === "vault-link"));
+  assert.ok(newPlan.taken.some(row => row.kind === "embed"));
   assert.equal(newPlan.left?.sameWords, false, "changed target path must not claim sameWords reuse of old Git tree");
   const movedRes = await world.finish(me().call(publishNote, {
     account: account(), file, path: "note.md", as: "pull", repository: repo,
-    to: "docs/new.md", title: newPlan.title, message: newPlan.message, sum: newPlan.sum,
+    to: "docs/new.md", title: "Release [[shared|Q4 plan]]", message: "Notes [[shared|hidden]] and ![[shared]]", sum: newPlan.sum,
   }, { key: "publish-new-path", press: press() }));
   assert.equal(movedRes.out.as, "pull");
   const prHeadSha = String((fake.pulls.get(movedRes.out.number)?.head as { sha?: string } | undefined)?.sha ?? "");

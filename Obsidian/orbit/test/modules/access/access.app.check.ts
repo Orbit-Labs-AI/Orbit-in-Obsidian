@@ -2,12 +2,22 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { PlaceRow } from "../../../src/contracts/access.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 const [shots] = process.argv.slice(2), TODAY = "Dear diary, today it rained.\n", PLAN = "---\nstage: draft\n---\n\n# Plan\n\nFirst the roof.\n";
 const session = await openOrbitApp({ name: "access", deadlineMs: 170_000, seedFiles: { "Diary/Today.md": TODAY, "Diary/2025/May.md": "Sun.\n", "Work/Plan.md": PLAN } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "access-"));
+class ExplorerHand extends Hand {
+  async openMenu(path: string) {
+    const { x, y } = await this.point("Explorer row for " + path, path =>
+      [...document.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title")].find(row => row.dataset.path === path && row.getClientRects().length), path);
+    await this.click(x, y, "right");
+    await this.until("the menu of " + path, () => document.querySelector(".menu .menu-item"));
+  }
+}
+
+const hand = new ExplorerHand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "access-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8");
 const LINES = ["Lock", "Unlock", "Keep agents out", "Let agents change it"];
 
@@ -18,19 +28,28 @@ const write = (path: string, by: "agent" | "me" = "agent"): Promise<string> => h
   try { await speaker.call(orbit.named("docmodel.patch"), { file: path, edits: [{ do: "insert", text: "Written by " + by + "." }] }); return "written"; } catch (error: any) { return error.code + ": " + error.says?.en; }
 }, path, by);
 /** The lines of this module in the menu of a folder or file. */
-const menuOf = async (name: string) => {
-  const at = await hand.run((name: string) => {
-    const one = [...document.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title")].find(one => one.innerText.trim() === name && one.getClientRects().length), box = one?.getBoundingClientRect();
-    return box ? { x: box.left + Math.min(60, box.width / 2), y: box.top + box.height / 2 } : null;
-  }, name);
-  assert.ok(at, name);
-  await hand.click(at.x, at.y, "right");
-  await hand.until("the menu of " + name, () => document.querySelector(".menu .menu-item"));
-  return hand.run((lines: string[]) => [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].map(one => one.innerText.trim()).filter(one => lines.includes(one)), LINES);
+const menuOf = async (path: string) => {
+  await hand.openMenu(path);
+  return hand.run((lines: string[]) => {
+    const actions = [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].filter(one => lines.includes(one.innerText.trim()));
+    actions[0]?.scrollIntoView({ block: "center" });
+    return actions.map(one => one.innerText.trim());
+  }, LINES);
 };
 const words = () => hand.run(() => document.querySelector<HTMLElement>(".menu")!.innerText);
 const leave = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the menu is gone", () => !document.querySelector(".menu")); };
-const press = async (line: string, picture?: string) => { if (picture) await hand.picture(picture); await hand.press("line", line); await hand.until("the menu is gone", () => !document.querySelector(".menu")); };
+const press = async (line: string, picture?: string) => {
+  if (picture) await hand.picture(picture);
+  await hand.reach(line, line => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(one => one.querySelector<HTMLElement>(".menu-item-title")?.innerText.trim() === line), line);
+  await hand.until("the menu is gone", () => !document.querySelector(".menu"));
+};
+const waitForRule = (label: string, path: string, state: "no-agents" | "locked" | "unlocked") => hand.until(label, async (path, state) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  const { out } = await orbit.me.call(orbit.named("access.list-places"), {});
+  const rows: PlaceRow[] = out.rows;
+  if (state === "unlocked") return !rows.some(row => row.locked);
+  return rows.some(row => row.path === path && !row.gone && (state === "locked" ? row.locked : row.agents === "never"));
+}, path, state);
 const unfold = () => hand.run(() => { for (const one of document.querySelectorAll<HTMLElement>(".nav-folder.is-collapsed > .nav-folder-title")) one.click(); });
 
 await walk(session, hand, "access", ready, [
@@ -40,7 +59,7 @@ await walk(session, hand, "access", ready, [
     assert.deepEqual((await menuOf("Diary")).sort(), ["Keep agents out", "Lock"].sort());
     assert.doesNotMatch(await words(), /member|maintainer|in charge|owner|who can edit/i);
     await press("Keep agents out", "folder-menu");
-    await hand.until("it is set", () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return [...orbit.me.all(orbit.part("access").of.collections[0])].some((row: any) => row.path === "Diary" && row.agents === "never"); });
+    await waitForRule("it is set", "Diary", "no-agents");
   }],
   ["an agent can't write there any more and is told so, his person can, and elsewhere nothing has changed", async () => {
     const before = await file("Diary/Today.md");
@@ -54,7 +73,7 @@ await walk(session, hand, "access", ready, [
   }],
   ["renamed in Obsidian, the folder keeps its limit, and a new folder with the old name has none", async () => {
     await hand.run(async () => { const { app } = window as any; await app.fileManager.renameFile(app.vault.getFolderByPath("Diary"), "Journal"); });
-    await hand.until("the rule went along", () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return [...orbit.me.all(orbit.part("access").of.collections[0])].some((row: any) => row.path === "Journal"); });
+    await waitForRule("the rule went along", "Journal", "no-agents");
     assert.match(await write("Journal/Today.md"), /^agents:/);
     await hand.run(async () => { const { app } = window as any; await app.vault.createFolder("Diary"); await app.vault.create("Diary/New.md", "New.\n"); });
     await hand.until("the new note is known", () => (window as any).app.vault.getFileByPath("Diary/New.md"));
@@ -71,9 +90,9 @@ await walk(session, hand, "access", ready, [
       const editor = app.workspace.activeLeaf.view.editor;
       editor.replaceRange("Keep this line.\n", editor.offsetToPos(editor.getValue().length));
     });
-    assert.ok((await menuOf("Plan")).includes("Lock"));
+    assert.ok((await menuOf("Work/Plan.md")).includes("Lock"));
     await press("Lock", "note-menu");
-    await hand.until("it is locked", () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return [...orbit.me.all(orbit.part("access").of.collections[0])].some((row: any) => row.locked); });
+    await waitForRule("it is locked", "Work/Plan.md", "locked");
     await hand.until("both panes and their titles are read-only", () => {
       const leaves = (window as any).app.workspace.getLeavesOfType("markdown").filter((leaf: any) => leaf.view.file.path === "Work/Plan.md");
       return leaves.length === 2 && leaves.every(({ view }: any) => view.editor.cm.state.readOnly && view.inlineTitleEl?.contentEditable === "false");
@@ -123,9 +142,9 @@ await walk(session, hand, "access", ready, [
     assert.ok(first.every(one => /^(locked|agents|not-ready):/.test(one)), first.join(" | "));
     await hand.until("the register is read", () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return orbit.part("document").state === "running"; });
     assert.match(await write("Work/Plan.md", "me"), /^locked:/);
-    assert.deepEqual((await menuOf("Plan")).sort(), ["Keep agents out", "Unlock"].sort());
+    assert.deepEqual((await menuOf("Work/Plan.md")).sort(), ["Keep agents out", "Unlock"].sort());
     await press("Unlock");
-    await hand.until("it is open", () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return ![...orbit.me.all(orbit.part("access").of.collections[0])].some((row: any) => row.locked); });
+    await waitForRule("it is open", "Work/Plan.md", "unlocked");
     await hand.until("the same editor can be used again", () => {
       const page = (window as any).app.workspace.getLeavesOfType("markdown").find(({ view }: any) => view.file?.path === "Work/Plan.md")?.view;
       return page && !page.editor.cm.state.readOnly && !page.containerEl.querySelector(".metadata-container")?.hasAttribute("inert") && page.inlineTitleEl?.contentEditable !== "false";

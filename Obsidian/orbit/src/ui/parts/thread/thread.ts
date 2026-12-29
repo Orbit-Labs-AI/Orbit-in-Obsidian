@@ -9,7 +9,6 @@ import { long } from "../../long.ts";
 import { Native } from "../../native.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
-import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
 import { Disclosure } from "../disclosure/disclosure.ts";
 import { EmptyState } from "../empty-state/empty-state.ts";
@@ -162,6 +161,7 @@ export const Thread = component({
     resolve: ["解决", "Resolve"],
     reopen: ["重新打开", "Reopen"],
     resolvedLine: ["这段讨论已标为已解决。", "This thread is resolved."],
+    undrawn: ["这条记录的内容没能显示。", "The text of this entry could not be shown."],
     unread: ["以下为未读", "Unread below"],
     lost: ["未找到原文", "Passage not found"],
     choose: ["重新选择原文", "Choose the passage again"],
@@ -504,7 +504,10 @@ export const Thread = component({
           span("step-title", say(step.title)),
           step.detail && span("step-detail", step.detail),
           step.duration && span("step-dur", step.duration))))),
-    createElement("div", part("entry-body"), createElement(Native, { key: activeBody.key, mount: activeBody.draw }),
+    createElement("div", part("entry-body"), createElement(Native, { key: activeBody.key, mount: (element, life) => {
+      try { activeBody.draw(element, life); }
+      catch (error) { ground.report(error); element.textContent = say(words("undrawn")); }
+    } }),
       Boolean(fold) && foldButton(openBodies, id, expanded)),
     plain ? drawEntryActions(actions, id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(actions),
     entry.block && createElement("div", part("entry-block"), entry.block),
@@ -521,8 +524,9 @@ export const Thread = component({
   const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
     const expandable = Boolean(full && full !== text);
     const expanded = Boolean(openPassages.value[key]);
-    const shown = expandable && expanded ? full! : text;
-    const note = says ?? (lost ? words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", part("passage-text", { expanded }), shown)];
+    const shortLines = full && full.length <= 80 && text.endsWith("…") && full.startsWith(text.slice(0, -1) + "\n");
+    const shown = expandable && (expanded || shortLines) ? full! : text;
+    const note = says ?? (lost ? words("lost") : null), quote = createElement("span", part("passage-text", { expanded, expandable }), shown);
     return createElement("li", { ...part("passage", { lost }), key },
       createElement("div", part("passage-line"),
         onJump
@@ -566,7 +570,7 @@ export const Thread = component({
 
     const open = status === "resolved" && resolvedOpen.value;
     const region = {
-      ...part(undefined, { status, look, open }), ref: rootRef, role: "region", "aria-labelledby": elementId("label"),
+      ...part(undefined, { status, look, open, pointed: passages.length > 0 }), ref: rootRef, role: "region", "aria-labelledby": elementId("label"),
       onKeyDown, onPointerDown: releaseHold, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
     };
     const name = unseen(elementId("label"), say(label));
@@ -583,7 +587,7 @@ export const Thread = component({
           chevron("resolved-chevron"),
         createElement(StateMark, { state: "done", label: ["已解决", "Resolved"] }),
         span("resolved-text",
-          say(fill(["{count} 条记录已归档为已解决。", "{count} entries resolved."], { count: entries.length })))),
+          say(fill(["{count} 条记录", "{count} entries"], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
           createElement(Button, { label: words("reopen"), tone: "quiet", onPress: resumeAfter("composer", onReopen) }))),
       open && passages.length > 0 && createElement("header", part("head"), drawPassages(passages)),
@@ -600,8 +604,10 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", part("head", { wide: passages.some(({ unfold }) => unfold?.open) }),
-      createElement("div", part("about"), passages.length > 0 && shownPassages(), says),
+    hasHeader && createElement("header", part("head"),
+      createElement("div", part("about"), says,
+        says && passageSummary && createElement("span", { class: "orbit" }, " · "),
+        passages.length > 0 && shownPassages()),
       createElement("div", part("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: words("waiting") }),
@@ -620,6 +626,6 @@ export const Thread = component({
           life.own(() => { composerFocusHandle = null; });
         },
       })),
-      footer && createElement("div", part("foot-extra", { inside: composer !== undefined }), footer)));
+      footer && createElement("div", part("foot-extra"), footer)));
   };
 });

@@ -35,6 +35,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [开始使用 Orbit](guide/start.zh-CN.md) | 怎么安装，先试什么？ |
 | [按你的习惯设置 Orbit](guide/settings.zh-CN.md) | 怎么改变它的行为，停用不需要的功能？ |
 | [从旧版本换过来](guide/earlier.zh-CN.md) | 原来的任务、评论和设置会怎样？ |
+| [出了问题](guide/trouble.zh-CN.md) | 不对劲的时候怎么办？ |
 
 ## 写笔记
 
@@ -48,6 +49,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [引用文献](guide/cite.zh-CN.md) | 怎样正确引用一篇文献，并确认它确实存在？ |
 | [从模板开始写笔记](guide/templates.zh-CN.md) | 怎样不用每次都从头写同一类笔记？ |
 | [检查笔记](guide/check-note.zh-CN.md) | 这篇笔记有没有问题，怎样修好？ |
+| [整理笔记属性](guide/properties.zh-CN.md) | Orbit 会在笔记顶部写什么，旧属性怎样整理？ |
 | [导出 PDF、Word 或 Markdown](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
 
 ## 任务和决策
@@ -61,6 +63,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [笔记里的任务](guide/note-tasks.zh-CN.md) | 怎样把笔记里的一行变成任务，并让两边保持一致？ |
 | [把一个项目放在一起](guide/projects.zh-CN.md) | 怎样把同一个目标的笔记、文件夹和任务归到一起？ |
 | [做决定](guide/decide.zh-CN.md) | 怎样比较几个办法，以后还知道当初为什么这样选？ |
+| [让事情自动进行](guide/automate.zh-CN.md) | 怎样设置自动进行的步骤或规则，怎样停下来？ |
 
 ## Agent
 
@@ -81,12 +84,15 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [找回以前写的内容](guide/find.zh-CN.md) | 我把它写在哪里了？ |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
+| [回看做过的事](guide/done.zh-CN.md) | 上周我和我的 Agent 做了什么？ |
+| [看懂统计数字](guide/numbers.zh-CN.md) | 我写了多少、完成了多少，每个数字是怎么算的？ |
 
 ## 文件和设备
 
 | 页面 | 回答的问题 |
 | --- | --- |
 | [整理文件](guide/files.zh-CN.md) | 怎样归档、删除或恢复一篇笔记和它的任务？ |
+| [整理文件列表](guide/panes.zh-CN.md) | 怎样把自己的文件和 Agent 的文件分开，并按习惯排列？ |
 | [找回以前的版本](guide/versions.zh-CN.md) | 这篇笔记以前怎么写的，怎样找回来？ |
 | [让几台设备保持同步](guide/devices.zh-CN.md) | 笔记和任务怎样到另一台电脑或手机上？ |
 | [两台设备改了同一处时](guide/two-versions.zh-CN.md) | 两台设备都改过，会不会丢内容，以哪个为准？ |

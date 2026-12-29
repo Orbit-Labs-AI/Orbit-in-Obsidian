@@ -5,7 +5,7 @@ import { folded, usernameOf } from "../members/naming.ts";
 export const KINDS = ["own", "weekly"] as const satisfies readonly WhichFolder[];
 export type Folders = Readonly<Record<WhichFolder, string>>;
 /** What dev.23 left in the folders it had made. It is read once and never written. */
-export const MARKER = "orbit-member-folder.json";
+export { oldFolderMarker as MARKER } from "../../../../shared/old.ts";
 
 const called = (key: PersonId, name: string) => { const username = usernameOf(key); return username ? `${name} (@${username})` : name; };
 export const below = (path: string, folder: string) => path.startsWith(`${folder}/`);
@@ -47,7 +47,7 @@ export function standing(all: Iterable<FileInfo>, path: string): { readonly path
   for (const one of all) {
     const at = folded(one.path);
     if (at === wanted) { found = one.path; if (!one.folder) files += 1; }
-    else if (at.startsWith(`${wanted}/`)) { found ??= one.path.slice(0, path.length); if (!one.folder) files += 1; }
+    else if (at.startsWith(`${wanted}/`)) { found ??= one.path.split("/", path.split("/").length).join("/"); if (!one.folder) files += 1; }
   }
   return found === null ? null : { path: found, files };
 }

@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { componentModule, kinds } from "../../../src/contracts/component.ts";
-import { decisionBlockKind } from "../../../src/contracts/decision.ts";
+import { copyDecision, decisionBlockKind, decisionItem, placeDecision } from "../../../src/contracts/decision.ts";
 import { taskBlockKind } from "../../../src/contracts/task.ts";
 import { decisionKindCode } from "../../../src/modules/decision/blocks.ts";
 import { taskKindCode } from "../../../src/modules/task/blocks.ts";
 import { read } from "../../../src/shared/block/read.ts";
 import { act, detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
-import { docmodelModule } from "../../../src/contracts/docmodel.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
+import { docmodelModule, type ManagedNotes, type ManagedWrite } from "../../../src/contracts/docmodel.ts";
+import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
 import { embedModule, getLink, linkedKinds, listItems, listPlaces, openHere, openPicker, updateLink, updateTitles, type LinkedNow } from "../../../src/contracts/embed.ts";
-import { contract, files, give, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts";
-import type { FileInfo, Files, Key, Module, Setup } from "../../../src/kernel/index.ts";
+import { exportNotes } from "../../../src/contracts/export.ts";
+import { lintRules, type NoteRulesCode } from "../../../src/contracts/lint.ts";
+import { itemSources } from "../../../src/contracts/search.ts";
+import { screens, type Pasted, type PastedAt, type Pasting, type Screens } from "../../../src/ui/host.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { contract, dialogs, files, give, implement, offer, pages, Refusal, type Draw } from "../../../src/kernel/index.ts";
+import { createInserter } from "../../../src/modules/embed/insert.ts";
+import type { KnownItems } from "../../../src/modules/embed/known.ts";
+import { apply } from "../../../src/shared/markdown/text.ts";
+import type { Context, Eye, FileInfo, Files, Key, Module, Setup, Stay } from "../../../src/kernel/index.ts";
 import { findItemLinks, paperItemText, parseItemAddress, writeItemAddress, writeItemMarkdown } from "../../../src/shared/item-link.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -214,7 +222,10 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
   assert.ok(dev.pages.files.get("A.md")!.includes("[Ship release](obsidian://orbit?task=t1)"));
   assert.ok(dev.pages.files.get("A.md")!.includes("[see custom](obsidian://orbit?task=t1)"));
 
-  await dev.world.finish(dev.orbit.me.call(openPicker, { path: "A.md" }));
+  await assert.rejects(
+    () => dev.world.finish(dev.orbit.me.call(openPicker, { path: "A.md" })),
+    (e: unknown) => e instanceof Refusal && e.code === "no-cursor",
+  );
 
   const found = findItemLinks(parse(dev.pages.files.get("A.md")!));
   assert.equal(found.length, 2);
@@ -250,6 +261,51 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
   assert.equal(marksSeen.at(-1)?.length, 2);
   stopMarks();
   void detailItems;
+});
+
+test("inserting an item respects block IDs and refuses code or a note changed during lookup", { tags: ["embed.insert"] }, async () => {
+  const file = "Harbour.md";
+  async function insert(marked: string, changed = false, title = "Check tide") {
+    const before = { path: file, version: "1", text: marked.replace("¦", ""), headings: [] };
+    const ui = { note: { value: { path: file, selected: false }, peek: () => ({ path: file, selected: false }) }, notes: { caret: () => marked.indexOf("¦") }, stay: () => ({}) };
+    const context = { has: () => true, use: () => ui } as unknown as Context;
+    const known = { snapshot: async () => ({ is: "here", title }) } as unknown as KnownItems;
+    let result = before.text;
+    const notes = {
+      read: async () => before,
+      async write(request: ManagedWrite) {
+        const now = changed ? { ...before, version: "2", text: "New\n" + before.text } : before;
+        result = apply(now.text, request.make(now));
+      },
+    } as unknown as ManagedNotes;
+    const inserter = createInserter(context, known, () => notes);
+    await inserter.insertItemAtCursor(file, "task:t1", { signal: new AbortController().signal } as Eye);
+    return result;
+  }
+  const link = "[Check tide](obsidian://orbit?task=t1)";
+  const afterBang = await insert("Done!¦");
+  assert.equal(afterBang, "Done! " + link);
+  assert.equal(findItemLinks(parse(afterBang))[0]?.item, "task:t1");
+  assert.equal(await insert("First\\¦\nNext"), "First" + link + "\\\nNext");
+  assert.equal(await insert("First\\\\\\¦\nNext"), "First\\\\" + link + "\\\nNext");
+  assert.equal(await insert("Work: ¦"), "Work: " + link);
+  assert.equal(await insert("Work: ¦ ^abc"), "Work: " + link + " ^abc");
+  assert.equal(await insert("Work:¦ ^abc"), "Work:" + link + " ^abc");
+  assert.equal(await insert("Work: ¦^abc"), "Work:" + link + " ^abc");
+  assert.equal(await insert("one  ¦\ntwo"), "one" + link + "  \ntwo");
+  assert.equal(await insert("one ¦\ntwo"), "one " + link + "\ntwo");
+  assert.equal(await insert("one  ¦\n\ntwo"), "one  " + link + "\n\ntwo");
+  assert.equal(await insert("# Work: ¦"), "# Work: " + link);
+  assert.equal(await insert("High water ^bank¦\n"), "High water" + link + " ^bank\n");
+  assert.equal(await insert("¦# Harbour"), "# Harbour" + link);
+  assert.equal(await insert("See [Tide](htt¦ps://sea.test) now"), "See [Tide](https://sea.test)" + link + " now");
+  await assert.rejects(insert("A `co¦de`"), { code: "here" });
+  await assert.rejects(insert("Hi¦gh water", true), { code: "changed" });
+  const inTable = await insert("| a¦ | b |\n| - | - |\n| c | d |", false, "Fix A | B");
+  assert.equal(inTable, "| a[Fix A \\| B](obsidian://orbit?task=t1) | b |\n| - | - |\n| c | d |");
+  const parsedTable = parse(inTable);
+  assert.deepEqual([...parsedTable.blocks()].filter(b => b.kind === "row").map(r => r.children.length), [2, 2]);
+  assert.equal(findItemLinks(parsedTable)[0]?.label, "Fix A | B");
 });
 
 const realKinds = [{ ...taskBlockKind.data, ...taskKindCode }, { ...decisionBlockKind.data, ...decisionKindCode }];
@@ -308,9 +364,890 @@ test("a block-only note follows a rename without changing neighbouring code or l
   assert.equal(dev.pages.files.get(file), note.replace("Old", "Ship release"));
 });
 
+test("a title too long for the live block reader is refused without changing the link or stale block", { tags: ["embed.block", "embed.titles"] }, async t => {
+  const file = "Names.md", title = "a".repeat(300), item = "task:t1";
+  const original = writeItemMarkdown(item, title) + "\n\n```orbit\ntask: Old\nid: task:t1\n```";
+  const dev = await openEmbed({ [file]: original });
+  t.after(() => dev.close());
+  dev.state.get(item)!.title = title;
+  const { out } = await dev.world.finish(dev.orbit.me.call(listItems, { file }));
+  const refused = (error: unknown) => error instanceof Refusal && error.code === "no-block" && /title/i.test(error.message);
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(updateLink, { file, item, at: out.items[0]!.at, as: "block" })), refused);
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(getLink, { item, as: "block" })), refused);
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(updateTitles, { file })), refused);
+  assert.equal(dev.pages.files.get(file), original);
+});
+
 test("a review without a declared block kind cannot be made a live block", { tags: ["embed.block"] }, async t => {
   const dev = await openEmbed({});
   t.after(() => dev.close());
   await assert.rejects(dev.world.finish(dev.orbit.me.call(getLink, { item: "review:r1", as: "block" })),
     (error: unknown) => error instanceof Refusal && error.code === "no-block");
+});
+
+
+
+test("embed.paper converts readable item links on export and hides missing or private items", { tags: ["embed.paper"] }, async t => {
+  const note = [
+    "# Summary",
+    "",
+    "Inline [Old title](obsidian://orbit?task=t1), [Ghost](obsidian://orbit?task=missing), [Secret link](obsidian://orbit?task=priv1) and [Secret detail](obsidian://orbit?review=priv2).",
+    "",
+    '[Pick harbour](obsidian://orbit?decision=d1 "card")',
+    "",
+    "Old [North coast](obsidian://orbit?project=p1).",
+    "",
+    "| Item | Notes |",
+    "| --- | --- |",
+    "| [Pipe](obsidian://orbit?task=pipe) | ok |",
+    "",
+    "```md",
+    "[In code](obsidian://orbit?task=t1)",
+    "```",
+    "",
+    "```orbit",
+    "task: Ship release",
+    "id: task:t1",
+    "```",
+  ].join("\n");
+
+  const world = new World();
+  const privateDetail = contract({
+    id: "fakeprivate",
+    name: { zh: "私密条目测试", en: "Private detail test" },
+    what: { zh: "测试", en: "Test" },
+    gives: [
+      give(detailItems, {
+        id: "fakeprivate.review",
+        feature: "detail.item",
+        data: {
+          kind: "review",
+          name: { zh: "审阅", en: "Review" },
+          icon: "eye",
+          fields: { title: { name: { zh: "标题", en: "Title" }, type: { kind: "text" } as never, in: "title" } },
+          sentences: [{ words: { zh: "{state}", en: "{state}" } }],
+          parts: {},
+        },
+      }),
+    ],
+  });
+  const privateMod: Module = {
+    of: privateDetail,
+    load: async () => ({
+      default: implement(privateDetail, () => ({
+        gives: {
+          "fakeprivate.review": {
+            isPrivate: (item: Key) => item === "review:priv2",
+            now: (item: Key) => item === "review:priv2"
+              ? {
+                  fate: "here" as const,
+                  private: true as const,
+                  item: { key: item, title: "Secret Review Title", revision: "r1" as never },
+                  values: {},
+                  texts: {},
+                  path: [],
+                  state: { words: { zh: "进行中", en: "Open" }, mark: "in-progress" as const },
+                  lines: [],
+                  steps: [],
+                  mayNot: [],
+                  open: [],
+                }
+              : { fate: "unknown" as const },
+            watch: (_item: Key, _stay: unknown, show: (now: { fate: "unknown" }) => void) => { show({ fate: "unknown" }); return () => {}; },
+            parts: {},
+            choices: () => [],
+            nameOf: () => "",
+          },
+        },
+      })),
+    }),
+  };
+
+
+  const dev = new EmbedDevice(world);
+  const origLinked = dev.state;
+  origLinked.set("project:p1" as Key, { title: "North coast", state: "Active", deleted: true });
+  origLinked.set("task:pipe" as Key, { title: "Fix A | B", state: "Open" });
+  dev.pages.files.set("Plan.md", note);
+
+  const customLinked = contract({
+    id: "fakeprivlink",
+    name: { zh: "私密链接测试", en: "Private linked test" },
+    what: { zh: "测试", en: "Test" },
+    gives: [
+      give(linkedKinds, {
+        id: "fakeprivlink.message" as const,
+        feature: "embed.link",
+        data: { kind: "message", name: { zh: "消息", en: "Message" }, icon: "mail", opens: (item: Key) => act(openHere, { path: item }, []) },
+      }),
+    ],
+  });
+  const customLinkedMod: Module = {
+    of: customLinked,
+    load: async () => ({
+      default: implement(customLinked, () => ({
+        gives: {
+          "fakeprivlink.message": {
+            watch: (item: Key, stay: { readPrivate(): boolean }, show: (now: LinkedNow) => void) => {
+              if (item === "message:priv3") {
+                show(stay.readPrivate()
+                  ? { is: "here", title: "Private Message Canary", state: { words: { zh: "私密", en: "Private" }, mark: "in-progress" }, steps: [] }
+                  : { is: "unknown" });
+              } else {
+                show({ is: "unknown" });
+              }
+              return () => {};
+            },
+          },
+        },
+      })),
+    }),
+  };
+
+
+
+  const extraDev = new Device(world, [
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    privateMod,
+    customLinkedMod,
+  ], "ada");
+  const pages2 = new MemoryPages();
+  const noteWithAll = note.replace("task=priv1", "message=priv3");
+  pages2.files.set("Plan.md", noteWithAll);
+  const baseSetup = extraDev.setup.bind(extraDev);
+  extraDev.setup = () => {
+    const info = (path: string): FileInfo => ({ path, bytes: pages2.files.get(path)!.length, changed: 1, folder: false });
+    const vault: Files = {
+      all: () => [...pages2.files.keys()].map(info),
+      get: path => (pages2.files.has(path) ? info(path) : undefined),
+      read: async path => pages2.files.get(path)!,
+      bytes: async path => new TextEncoder().encode(pages2.files.get(path)!),
+      write: async () => false,
+      move: async () => false,
+      trash: async () => {},
+    };
+    const b = baseSetup();
+    return { ...b, services: [...b.services!, offer(files, { for: () => vault }), offer(pages, pages2)] };
+  };
+
+  await dev.open();
+  t.after(() => dev.close());
+  await dev.world.finish(dev.orbit.part("embed").start());
+  await dev.world.finish(dev.orbit.part("fakeembed").start());
+
+  let paperPrepare: ((path: string, text: string) => string | Promise<string>) | undefined;
+  const stop = dev.orbit.me.items(exportNotes, items => {
+    paperPrepare = items.find(one => one.id === "embed.paper")?.code;
+  });
+  await dev.world.run();
+  stop();
+  assert.ok(paperPrepare, "embed.paper must be registered on export.notes");
+
+  const out = await paperPrepare!("Plan.md", note);
+  assert.match(out, /Inline Ship release（In progress，\d{4}-\d{2}-\d{2}）, 未知条目, 未知条目 and 未知条目\./);
+  assert.match(out, /Pick harbour（Open，\d{4}-\d{2}-\d{2}）/);
+  assert.match(out, /Old North coast（已删除，\d{4}-\d{2}-\d{2}）\./);
+  assert.match(out, /\| Fix A \\\| B（Open，\d{4}-\d{2}-\d{2}） \| ok \|/);
+  assert.ok(out.includes("[In code](obsidian://orbit?task=t1)"));
+  assert.ok(out.includes("```orbit\ntask: Ship release\nid: task:t1\n```"));
+
+  await extraDev.open();
+  t.after(() => extraDev.close());
+  await world.finish(extraDev.orbit.part("embed").start());
+  await world.finish(extraDev.orbit.part("fakeprivate").start());
+  await world.finish(extraDev.orbit.part("fakeprivlink").start());
+  let privPrepare: ((path: string, text: string) => string | Promise<string>) | undefined;
+  const stop2 = extraDev.orbit.me.items(exportNotes, items => {
+    privPrepare = items.find(one => one.id === "embed.paper")?.code;
+  });
+  await world.run();
+  stop2();
+  const privOut = await privPrepare!("Plan.md", noteWithAll);
+  assert.ok(!privOut.includes("Secret Review Title"), "private detail item title must never leak on export");
+  assert.ok(!privOut.includes("Private Message Canary"), "private linked item title must never leak on export");
+  assert.ok(!privOut.includes("obsidian://orbit?review=priv2"));
+  assert.ok(!privOut.includes("obsidian://orbit?message=priv3"));
+  assert.match(privOut, /未知条目 and 未知条目\./);
+});
+
+test("embed.open-picker opens the item picker dialog, respects scope, inserts chosen item, and wires item pasting", { tags: ["embed.insert"] }, async t => {
+  const opened: { id: string; input: unknown }[] = [];
+  const pastings: Pasting[] = [];
+  const seenScopes: string[] = [];
+  const world = new World();
+
+  const fakeSearch = contract({
+    id: "fakesearch",
+    name: { zh: "测试搜索来源", en: "Fake search source" },
+    what: { zh: "测试", en: "Test" },
+    gives: [
+      give(itemSources, { id: "fakesearch.tasks", feature: "embed.insert", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check" } }),
+      give(linkedKinds, { id: "fakesearch.task" as const, feature: "embed.link", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: (item: Key) => act(openHere, { path: item }, []) } }),
+      give(kinds, { id: "fakesearch.task-block", feature: "embed.block", data: taskBlockKind.data }),
+    ],
+  });
+  const fakeSearchMod: Module = {
+    of: fakeSearch,
+    load: async () => ({
+      default: implement(fakeSearch, () => ({
+        gives: {
+          "fakesearch.tasks": {
+            entries: (_eye, scope) => {
+              seenScopes.push(scope);
+              const shared = [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }];
+              return scope === "all"
+                ? [...shared, { item: "task:priv1" as Key, title: "Private Canary Task", state: { zh: "私密", en: "Private" } }]
+                : shared;
+            },
+            watch: () => () => {},
+          },
+          "fakesearch.task": {
+            watch: (item: Key, stay: { readPrivate(): boolean }, show: (now: LinkedNow) => void) => {
+              if (item === "task:t1") show({ is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] });
+              else if (item === "task:priv1" && stay.readPrivate()) show({ is: "here", title: "Private Canary Task", state: { words: { zh: "私密", en: "Private" }, mark: "in-progress" }, steps: [] });
+              else show({ is: "unknown" });
+              return () => {};
+            },
+          },
+          "fakesearch.task-block": taskKindCode,
+        },
+      })),
+    }),
+  };
+
+  const memPages = new MemoryPages();
+  memPages.files.set("Plan.md", "Work: \n");
+  memPages.files.set("Private/Diary.md", "Secret: \n");
+  let currentNote = "Plan.md";
+
+  const dom = domHost();
+  t.after(() => dom.dispose());
+
+  let orbitRef!: Device["orbit"];
+  const dev = new Device(world, [
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    fakeSearchMod,
+  ], "ada");
+
+  const origSetup = dev.setup.bind(dev);
+  dev.setup = () => {
+    const info = (path: string): FileInfo => ({ path, bytes: memPages.files.get(path)!.length, changed: 1, folder: false });
+    const vault: Files = {
+      all: () => [...memPages.files.keys()].map(info),
+      get: path => (memPages.files.has(path) ? info(path) : undefined),
+      read: async path => memPages.files.get(path)!,
+      bytes: async path => new TextEncoder().encode(memPages.files.get(path)!),
+      write: async () => false,
+      move: async () => false,
+      trash: async () => {},
+    };
+    const fakeUi = {
+      here: null,
+      host: dom.host,
+      note: { get value() { return { path: currentNote, selected: false }; }, peek: () => ({ path: currentNote, selected: false }) },
+      notes: {
+        caret: (p: string) => Math.max(0, (memPages.files.get(p) ?? "").length - 1),
+        picked: () => null,
+        text: async (p: string) => memPages.files.get(p) ?? null,
+        show: async () => "shown" as const,
+        cursor: () => null,
+      },
+      stay: (signal: AbortSignal) => orbitRef.stay(orbitRef.me, signal),
+      open: async (what: { id: string }, input?: unknown) => { opened.push({ id: what.id, input }); },
+      pasting: (given: Pasting) => { pastings.push(given); return () => {}; },
+    } as unknown as Screens;
+    const base = origSetup();
+    return { ...base, services: [...base.services!, offer(files, { for: () => vault }), offer(pages, memPages), offer(screens, { for: () => fakeUi })] };
+  };
+
+  await dev.open();
+  orbitRef = dev.orbit;
+  t.after(() => dev.close());
+  await world.finish(dev.orbit.part("embed").start());
+  await world.finish(dev.orbit.part("fakesearch").start());
+
+  await world.finish(dev.orbit.me.call(openPicker, { path: "Plan.md" }));
+  assert.deepEqual(opened, [{ id: "embed.picker", input: { path: "Plan.md" } }]);
+
+  let pickerDraw: Draw | undefined;
+  const stopDialogs = dev.orbit.me.items(dialogs, items => {
+    pickerDraw = items.find(one => one.id === "embed.picker")?.code;
+  });
+  await world.run();
+  stopDialogs();
+  assert.ok(pickerDraw, "embed.picker dialog must be contributed");
+
+  const stopCtrl = new AbortController();
+  t.after(() => stopCtrl.abort());
+  let closed = false;
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  await pickerDraw!({ el, host: dom.host, signal: stopCtrl.signal, input: { path: "Plan.md" }, title() {}, close() { closed = true; }, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+
+  assert.deepEqual(seenScopes, ["shared"]);
+  assert.ok(el.textContent?.includes("Ship release"), "picker dialog should list shared task");
+  assert.ok(!el.textContent?.includes("Private Canary Task"), "picker dialog on shared note must omit private items");
+
+  const optionEl = el.querySelector<HTMLElement>('[role="option"]');
+  assert.ok(optionEl, "picker must render selectable option");
+  optionEl.click();
+  await world.finish(dev.orbit.still());
+  await world.run();
+  assert.deepEqual(dom.errors.map(String), []);
+  assert.equal(closed, true);
+  assert.equal(memPages.files.get("Plan.md"), "Work: [Ship release](obsidian://orbit?task=t1)\n");
+
+  currentNote = "Private/Diary.md";
+  const privEl = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(privEl);
+  await pickerDraw!({ el: privEl, host: dom.host, signal: stopCtrl.signal, input: { path: "Private/Diary.md" }, title() {}, close() {}, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+  assert.deepEqual(seenScopes, ["shared", "all"]);
+  assert.ok(privEl.textContent?.includes("Private Canary Task"), "picker dialog on private note should include private items");
+
+  assert.equal(pastings.length, 1);
+  const pasting = pastings[0]!;
+  const standalone: Pasted = { text: "obsidian://orbit?task=t1", path: "Plan.md", isAlone: true };
+  assert.equal(pasting.instead?.(standalone), "[Ship release](obsidian://orbit?task=t1)");
+  const offers = pasting.offers(standalone);
+  assert.deepEqual(offers.map(o => o.id), ["embed.paste.link", "embed.paste.card", "embed.paste.block", "embed.paste.plain"]);
+  let replaced = "";
+  const at: PastedAt = { ...standalone, from: 0, to: 10, replace: next => { replaced = next; } };
+  await offers.find(o => o.id === "embed.paste.card")!.onPress(at, { how: "key" } as never);
+  assert.equal(replaced, '[Ship release](obsidian://orbit?task=t1 "card")');
+  await offers.find(o => o.id === "embed.paste.block")!.onPress(at, { how: "key" } as never);
+  checkBlock(replaced, "task:t1", "Ship release");
+  await offers.find(o => o.id === "embed.paste.plain")!.onPress(at, { how: "key" } as never);
+  assert.equal(replaced, "obsidian://orbit?task=t1");
+
+  const inline: Pasted = { text: "obsidian://orbit?task=t1", path: "Plan.md", isAlone: false };
+  assert.deepEqual(pasting.offers(inline).map(o => o.id), ["embed.paste.link", "embed.paste.plain"]);
+
+  const privInShared: Pasted = { text: "obsidian://orbit?task=priv1", path: "Plan.md", isAlone: true };
+  assert.equal(pasting.instead?.(privInShared), null, "pasting private item URL in shared note must not leak title");
+  replaced = "";
+  await pasting.offers(privInShared).find(o => o.id === "embed.paste.link")!.onPress({ ...privInShared, from: 0, to: 10, replace: next => { replaced = next; } }, { how: "key" } as never);
+  assert.ok(!replaced.includes("Private Canary Task"), "link offer on shared note must never leak private title");
+
+  const privInPrivate: Pasted = { text: "obsidian://orbit?task=priv1", path: "Private/Diary.md", isAlone: true };
+  assert.equal(pasting.instead?.(privInPrivate), "[Private Canary Task](obsidian://orbit?task=priv1)");
+});
+
+test("embed.open-picker and embed.picker reject mismatched paths or missing carets on open and on selection", { tags: ["embed.insert"] }, async t => {
+  const opened: { id: string; input: unknown }[] = [];
+  const world = new World();
+  const fakeSearch = contract({
+    id: "fakecaret",
+    name: { zh: "测试光标来源", en: "Fake caret source" },
+    what: { zh: "测试", en: "Test" },
+    gives: [
+      give(itemSources, { id: "fakecaret.tasks", feature: "embed.insert", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check" } }),
+      give(linkedKinds, { id: "fakecaret.task" as const, feature: "embed.link", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: (item: Key) => act(openHere, { path: item }, []) } }),
+    ],
+  });
+  const fakeSearchMod: Module = {
+    of: fakeSearch,
+    load: async () => ({
+      default: implement(fakeSearch, () => ({
+        gives: {
+          "fakecaret.tasks": {
+            entries: () => [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }],
+            watch: () => () => {},
+          },
+          "fakecaret.task": {
+            watch: (item: Key, _stay: unknown, show: (now: LinkedNow) => void) => {
+              show(item === "task:t1"
+                ? { is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] }
+                : { is: "unknown" });
+              return () => {};
+            },
+          },
+        },
+      })),
+    }),
+  };
+
+  const memPages = new MemoryPages();
+  memPages.files.set("A.md", "Alpha: \n");
+  memPages.files.set("B.md", "Beta: \n");
+  let activePath: string | null = "A.md";
+  const carets = new Map<string, number | null>([["A.md", 7], ["B.md", null]]);
+  const dom = domHost();
+  t.after(() => dom.dispose());
+
+  let orbitRef!: Device["orbit"];
+  const dev = new Device(world, [
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    fakeSearchMod,
+  ], "ada");
+
+  const origSetup = dev.setup.bind(dev);
+  dev.setup = () => {
+    const info = (path: string): FileInfo => ({ path, bytes: memPages.files.get(path)!.length, changed: 1, folder: false });
+    const vault: Files = {
+      all: () => [...memPages.files.keys()].map(info),
+      get: path => (memPages.files.has(path) ? info(path) : undefined),
+      read: async path => memPages.files.get(path)!,
+      bytes: async path => new TextEncoder().encode(memPages.files.get(path)!),
+      write: async () => false,
+      move: async () => false,
+      trash: async () => {},
+    };
+    const fakeUi = {
+      here: null,
+      host: dom.host,
+      note: {
+        get value() { return activePath ? { path: activePath, selected: false } : null; },
+        peek: () => (activePath ? { path: activePath, selected: false } : null),
+      },
+      notes: {
+        caret: (p: string) => carets.get(p) ?? null,
+        picked: () => null,
+        text: async (p: string) => memPages.files.get(p) ?? null,
+        show: async () => "shown" as const,
+        cursor: () => null,
+      },
+      stay: (signal: AbortSignal) => orbitRef.stay(orbitRef.me, signal),
+      open: async (what: { id: string }, input?: unknown) => { opened.push({ id: what.id, input }); },
+      pasting: () => () => {},
+    } as unknown as Screens;
+    const base = origSetup();
+    return { ...base, services: [...base.services!, offer(files, { for: () => vault }), offer(pages, memPages), offer(screens, { for: () => fakeUi })] };
+  };
+
+  await dev.open();
+  orbitRef = dev.orbit;
+  t.after(() => dev.close());
+  await world.finish(dev.orbit.part("embed").start());
+  await world.finish(dev.orbit.part("fakecaret").start());
+
+  await assert.rejects(
+    () => world.finish(dev.orbit.me.call(openPicker, { path: "B.md" })),
+    (e: unknown) => e instanceof Refusal && e.code === "no-cursor",
+  );
+  assert.deepEqual(opened, []);
+  assert.equal(memPages.files.get("B.md"), "Beta: \n");
+
+  carets.set("A.md", null);
+  await assert.rejects(
+    () => world.finish(dev.orbit.me.call(openPicker, { path: "A.md" })),
+    (e: unknown) => e instanceof Refusal && e.code === "no-cursor",
+  );
+  assert.deepEqual(opened, []);
+
+  carets.set("A.md", 7);
+  let pickerDraw: Draw | undefined;
+  const stopDialogs = dev.orbit.me.items(dialogs, items => {
+    pickerDraw = items.find(one => one.id === "embed.picker")?.code;
+  });
+  await world.run();
+  stopDialogs();
+  assert.ok(pickerDraw);
+
+  const stopCtrl = new AbortController();
+  t.after(() => stopCtrl.abort());
+  let closed = false;
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  await pickerDraw!({ el, host: dom.host, signal: stopCtrl.signal, input: { path: "A.md" }, title() {}, close() { closed = true; }, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+
+  activePath = "B.md";
+  carets.set("B.md", 6);
+  const opt1 = el.querySelector<HTMLElement>('[role="option"]');
+  assert.ok(opt1);
+  opt1.click();
+  await world.finish(dev.orbit.still());
+  await world.run();
+  assert.equal(closed, false);
+  assert.equal(memPages.files.get("A.md"), "Alpha: \n");
+  assert.equal(memPages.files.get("B.md"), "Beta: \n");
+  assert.ok(dom.errors.length > 0);
+  dom.errors.length = 0;
+
+  activePath = "A.md";
+  carets.set("A.md", null);
+  const el2 = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el2);
+  let closed2 = false;
+  carets.set("A.md", 7);
+  await pickerDraw!({ el: el2, host: dom.host, signal: stopCtrl.signal, input: { path: "A.md" }, title() {}, close() { closed2 = true; }, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+  carets.set("A.md", null);
+  const opt2 = el2.querySelector<HTMLElement>('[role="option"]');
+  assert.ok(opt2);
+  opt2.click();
+  await world.finish(dev.orbit.still());
+  await world.run();
+  assert.equal(closed2, false);
+  assert.equal(memPages.files.get("A.md"), "Alpha: \n");
+  assert.ok(dom.errors.length > 0);
+  dom.errors.length = 0;
+
+  carets.set("A.md", 7);
+  const el3 = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el3);
+  let closed3 = false;
+  await pickerDraw!({ el: el3, host: dom.host, signal: stopCtrl.signal, input: { path: "A.md" }, title() {}, close() { closed3 = true; }, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+  const opt3 = el3.querySelector<HTMLElement>('[role="option"]');
+  assert.ok(opt3);
+  opt3.click();
+  await world.finish(dev.orbit.still());
+  await world.run();
+  assert.equal(closed3, true);
+  assert.equal(memPages.files.get("A.md"), "Alpha: [Ship release](obsidian://orbit?task=t1)\n");
+});
+
+test("embed.update-titles and embed.stale-title never write or suggest private item titles in shared notes", { tags: ["embed.titles"] }, async t => {
+  const world = new World();
+  const snapshots: Stay[] = [];
+  const events: string[] = [];
+  const fakePriv = contract({
+    id: "fakeprivtitle",
+    name: { zh: "测试私密标题", en: "Fake private titles" },
+    what: { zh: "测试", en: "Test" },
+    gives: [
+      give(kinds, { id: "fakeprivtitle.decision-block", feature: "embed.block", data: decisionBlockKind.data }),
+      give(detailItems, { id: "fakeprivtitle.decision", feature: "detail.item", data: decisionItem }),
+      give(linkedKinds, { id: "fakeprivtitle.task" as const, feature: "embed.link", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: (item: Key) => act(openHere, { path: item }, []) } }),
+      give(detailItems, {
+        id: "fakeprivtitle.review",
+        feature: "detail.item",
+        data: {
+          kind: "review",
+          name: { zh: "审阅", en: "Review" },
+          icon: "eye",
+          fields: { title: { name: { zh: "标题", en: "Title" }, type: { kind: "text" } as never, in: "title" } },
+          sentences: [{ words: { zh: "{state}", en: "{state}" } }],
+          parts: {},
+        },
+      }),
+    ],
+  });
+  const fakePrivMod: Module = {
+    of: fakePriv,
+    load: async () => ({
+      default: implement(fakePriv, () => ({
+        gives: {
+          "fakeprivtitle.decision-block": decisionKindCode,
+          "fakeprivtitle.decision": {
+            watch: (_item: Key, stay: Stay) => {
+              snapshots.push(stay);
+              let active = true;
+              void Promise.all([Promise.resolve()]).then(() => {
+                if (active) events.push("late refresh");
+              });
+              return () => { active = false; events.push("stopped"); };
+            },
+            parts: {},
+            choices: () => [],
+            nameOf: () => "",
+          },
+          "fakeprivtitle.task": {
+            watch: (item: Key, stay: { readPrivate(): boolean }, show: (now: LinkedNow) => void) => {
+              if (item === "task:t1") show({ is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] });
+              else if (item === "task:priv1" && stay.readPrivate()) show({ is: "here", title: "Private Canary Task", state: { words: { zh: "私密", en: "Private" }, mark: "in-progress" }, steps: [] });
+              else show({ is: "unknown" });
+              return () => {};
+            },
+          },
+          "fakeprivtitle.review": {
+            isPrivate: (item: Key) => item === "review:priv2",
+            now: (item: Key) => item === "review:priv2"
+              ? {
+                  fate: "here" as const,
+                  private: true as const,
+                  item: { key: item, title: "Secret Review Title", revision: "r1" as never },
+                  values: {},
+                  texts: {},
+                  path: [],
+                  state: { words: { zh: "进行中", en: "Open" }, mark: "in-progress" as const },
+                  lines: [],
+                  steps: [],
+                  mayNot: [],
+                  open: [],
+                }
+              : { fate: "unknown" as const },
+            watch: (_item: Key, _stay: unknown, show: (now: { fate: "unknown" }) => void) => { show({ fate: "unknown" }); return () => {}; },
+            parts: {},
+            choices: () => [],
+            nameOf: () => "",
+          },
+        },
+      })),
+    }),
+  };
+
+  const memPages = new MemoryPages();
+  const sharedBefore = "[Old shared](obsidian://orbit?task=t1) and [task:priv1](obsidian://orbit?task=priv1) and [review:priv2](obsidian://orbit?review=priv2)\n";
+  const privBefore = "[Old shared](obsidian://orbit?task=t1) and [task:priv1](obsidian://orbit?task=priv1)\n";
+  memPages.files.set("Plan.md", sharedBefore);
+  memPages.files.set("Private/Diary.md", privBefore);
+
+  const dev = new Device(world, [
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    fakePrivMod,
+  ], "ada");
+
+  const origSetup = dev.setup.bind(dev);
+  dev.setup = () => {
+    const info = (path: string): FileInfo => ({ path, bytes: memPages.files.get(path)!.length, changed: 1, folder: false });
+    const vault: Files = {
+      all: () => [...memPages.files.keys()].map(info),
+      get: path => (memPages.files.has(path) ? info(path) : undefined),
+      read: async path => memPages.files.get(path)!,
+      bytes: async path => new TextEncoder().encode(memPages.files.get(path)!),
+      write: async () => false,
+      move: async () => false,
+      trash: async () => {},
+    };
+    const base = origSetup();
+    return { ...base, services: [...base.services!, offer(files, { for: () => vault }), offer(pages, memPages)] };
+  };
+
+  await dev.open();
+  t.after(() => dev.close());
+  await world.finish(dev.orbit.part("embed").start());
+  await world.finish(dev.orbit.part("fakeprivtitle").start());
+
+  let rule: NoteRulesCode | undefined;
+  const stopRules = dev.orbit.me.items(lintRules, items => {
+    rule = items.find(one => one.id === "embed.rules")?.code;
+  });
+  await world.run();
+  stopRules();
+  assert.ok(rule);
+
+  const paper = { path: "Paper.md", text: "```orbit\ndecision: Paper stock\nid: decision:d1\n```" };
+  const ownEye: Eye = Object.create(dev.orbit.me, { may: { value: undefined }, call: { value: undefined } });
+  await rule.check(paper, ownEye);
+  assert.equal(snapshots[0]!.readPrivate(), false);
+  assert.equal(snapshots[0]!.may(placeDecision).yes, false);
+  assert.equal(snapshots[0]!.may(copyDecision).yes, false);
+  assert.throws(() => snapshots[0]!.call(copyDecision, { decision: "decision:d1" }), { code: "read-only" });
+  const authorized: Eye = Object.create(dev.orbit.me, {
+    may: { value: function (this: Eye, operation: typeof copyDecision) {
+      return { yes: this === authorized && operation === copyDecision };
+    } },
+  });
+  await rule.check(paper, authorized);
+  assert.equal(snapshots[1]!.may(placeDecision).yes, false);
+  assert.equal(snapshots[1]!.may(copyDecision).yes, true);
+  assert.deepEqual(events, ["stopped", "stopped"]);
+  const sharedFindings = await rule!.check({ path: "Plan.md", text: sharedBefore }, dev.orbit.me);
+  assert.equal(sharedFindings.length, 1);
+  assert.ok(!JSON.stringify(sharedFindings).includes("Private Canary Task"));
+  assert.ok(!JSON.stringify(sharedFindings).includes("Secret Review Title"));
+
+  const nullPathFindings = await rule!.check({ path: null, text: sharedBefore }, dev.orbit.me);
+  assert.equal(nullPathFindings.length, 1);
+  assert.ok(!JSON.stringify(nullPathFindings).includes("Private Canary Task"));
+
+  const { out: sharedUpdated } = await world.finish(dev.orbit.me.call(updateTitles, { file: "Plan.md" }));
+  assert.equal(sharedUpdated.changed, 1);
+  const sharedAfter = memPages.files.get("Plan.md")!;
+  assert.ok(sharedAfter.includes("[Ship release](obsidian://orbit?task=t1)"));
+  assert.ok(sharedAfter.includes("[task:priv1](obsidian://orbit?task=priv1)"));
+  assert.ok(sharedAfter.includes("[review:priv2](obsidian://orbit?review=priv2)"));
+  assert.ok(!sharedAfter.includes("Private Canary Task"));
+  assert.ok(!sharedAfter.includes("Secret Review Title"));
+
+  const privFindings = await rule!.check({ path: "Private/Diary.md", text: privBefore }, dev.orbit.me);
+  assert.equal(privFindings.length, 2);
+  assert.ok(JSON.stringify(privFindings).includes("Private Canary Task"));
+
+  const { out: privUpdated } = await world.finish(dev.orbit.me.call(updateTitles, { file: "Private/Diary.md" }));
+  assert.equal(privUpdated.changed, 2);
+  assert.ok(memPages.files.get("Private/Diary.md")!.includes("[Private Canary Task](obsidian://orbit?task=priv1)"));
+});
+
+test("embed.picker rechecks scope and invalidates stale private rows when a note turns shared while open", { tags: ["embed.insert"] }, async t => {
+  const world = new World();
+  let notePrivacy: "private" | "shared" = "private";
+  const watchers = new Set<() => void>();
+  const fakeRegContract = contract({
+    id: "fakereg",
+    name: { zh: "测试登记", en: "Fake register" },
+    what: { zh: "测试", en: "Test" },
+    gives: [
+      give(fileRegister, { id: "fakereg.register", feature: "document.move-tracking", data: {} }),
+      give(itemSources, { id: "fakereg.tasks", feature: "embed.insert", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check" } }),
+      give(linkedKinds, { id: "fakereg.task" as const, feature: "embed.link", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: (item: Key) => act(openHere, { path: item }, []) } }),
+    ],
+  });
+  const fakeRegMod: Module = {
+    of: fakeRegContract,
+    load: async () => ({
+      default: implement(fakeRegContract, () => {
+        const reg: FileRegister = {
+          privacy: (path, eye) => {
+            if (path === "Switch.md") return notePrivacy === "private" && !eye.readPrivate() ? "unknown" : notePrivacy;
+            return "shared";
+          },
+          keyOf: () => undefined,
+          about: key => ({ is: "unknown", key }),
+          canonical: key => key,
+          keysOf: () => [],
+          same: (a, b) => a === b,
+          watch: listener => {
+            watchers.add(listener);
+            return () => { watchers.delete(listener); };
+          },
+        };
+        return {
+          gives: {
+            "fakereg.register": reg,
+            "fakereg.tasks": {
+              entries: (eye, scope) => {
+                const shared = [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }];
+                return scope === "all" && eye.readPrivate()
+                  ? [...shared, { item: "task:priv1" as Key, title: "Private Canary Task", state: { zh: "私密", en: "Private" } }]
+                  : shared;
+              },
+              watch: () => () => {},
+            },
+            "fakereg.task": {
+              watch: (item: Key, stay: { readPrivate(): boolean }, show: (now: LinkedNow) => void) => {
+                if (item === "task:t1") show({ is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] });
+                else if (item === "task:priv1" && stay.readPrivate()) show({ is: "here", title: "Private Canary Task", state: { words: { zh: "私密", en: "Private" }, mark: "in-progress" }, steps: [] });
+                else show({ is: "unknown" });
+                return () => {};
+              },
+            },
+          },
+        };
+      }),
+    }),
+  };
+
+  const memPages = new MemoryPages();
+  memPages.files.set("Switch.md", "Note: \n");
+  const dom = domHost();
+  t.after(() => dom.dispose());
+
+  let orbitRef!: Device["orbit"];
+  const dev = new Device(world, [
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    fakeRegMod,
+  ], "ada");
+
+  const origSetup = dev.setup.bind(dev);
+  dev.setup = () => {
+    const info = (path: string): FileInfo => ({ path, bytes: memPages.files.get(path)!.length, changed: 1, folder: false });
+    const vault: Files = {
+      all: () => [...memPages.files.keys()].map(info),
+      get: path => (memPages.files.has(path) ? info(path) : undefined),
+      read: async path => memPages.files.get(path)!,
+      bytes: async path => new TextEncoder().encode(memPages.files.get(path)!),
+      write: async () => false,
+      move: async () => false,
+      trash: async () => {},
+    };
+    const fakeUi = {
+      here: null,
+      host: dom.host,
+      note: { value: { path: "Switch.md", selected: false }, peek: () => ({ path: "Switch.md", selected: false }) },
+      notes: {
+        caret: (p: string) => (p === "Switch.md" ? 6 : null),
+        picked: () => null,
+        text: async (p: string) => memPages.files.get(p) ?? null,
+        show: async () => "shown" as const,
+        cursor: () => null,
+      },
+      stay: (signal: AbortSignal) => orbitRef.stay(orbitRef.me, signal),
+      open: async () => {},
+      pasting: () => () => {},
+    } as unknown as Screens;
+    const base = origSetup();
+    return { ...base, services: [...base.services!, offer(files, { for: () => vault }), offer(pages, memPages), offer(screens, { for: () => fakeUi })] };
+  };
+
+  await dev.open();
+  orbitRef = dev.orbit;
+  t.after(() => dev.close());
+  await world.finish(dev.orbit.part("embed").start());
+  await world.finish(dev.orbit.part("fakereg").start());
+
+  let pickerDraw: Draw | undefined;
+  const stopDialogs = dev.orbit.me.items(dialogs, items => {
+    pickerDraw = items.find(one => one.id === "embed.picker")?.code;
+  });
+  await world.run();
+  stopDialogs();
+  assert.ok(pickerDraw);
+
+  const stopCtrl = new AbortController();
+  t.after(() => stopCtrl.abort());
+  let closed = false;
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  await pickerDraw!({ el, host: dom.host, signal: stopCtrl.signal, input: { path: "Switch.md" }, title() {}, close() { closed = true; }, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+  assert.ok(el.textContent?.includes("Private Canary Task"));
+
+  notePrivacy = "shared";
+  const privOption = [...el.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.includes("Private Canary Task"));
+  assert.ok(privOption);
+  privOption.click();
+  await world.finish(dev.orbit.still());
+  await world.run();
+  dom.flushFrames();
+
+  assert.equal(closed, false);
+  assert.equal(memPages.files.get("Switch.md"), "Note: \n");
+  assert.ok(!memPages.files.get("Switch.md")!.includes("Private Canary Task"));
+  assert.ok(!memPages.files.get("Switch.md")!.includes("task:priv1"));
+  assert.ok(!el.textContent?.includes("Private Canary Task"));
+  assert.ok(dom.errors.length > 0);
+  dom.errors.length = 0;
+
+  notePrivacy = "private";
+  for (const w of watchers) w();
+  await world.run();
+  dom.flushFrames();
+  const elWatch = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(elWatch);
+  await pickerDraw!({ el: elWatch, host: dom.host, signal: stopCtrl.signal, input: { path: "Switch.md" }, title() {}, close() {}, pressed: () => undefined }, dev.orbit.stay(dev.orbit.me, stopCtrl.signal));
+  await world.run();
+  dom.flushFrames();
+  assert.ok(elWatch.textContent?.includes("Private Canary Task"));
+
+  notePrivacy = "shared";
+  for (const w of watchers) w();
+  await world.run();
+  dom.flushFrames();
+  assert.ok(!elWatch.textContent?.includes("Private Canary Task"));
+  assert.ok(elWatch.textContent?.includes("Ship release"));
 });

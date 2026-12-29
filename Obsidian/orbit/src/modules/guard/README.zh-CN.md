@@ -61,6 +61,8 @@ Orbit 替换文件或在保存时合并别处的更改前，先在本机保留�
 
 替换或移除已有文件前，先用原文件的确切字节调用 `guard.beforeWrite(path, previous, "carrier")`，等待完成，再检查原文件是否仍是这些字节。保存失败时，跳过这个文件并显示拒绝原因。交给笔记写入模块 `note` 方法的笔记由它处理。宿主启动前，接管流程使用同一本机存储调用 `keepVersion`，原因是 `takeover`。新文件没有先前版本。
 
+`privacyReady` 表示私有文件夹规则是否已经确定。该值缺失或为假时，不能共享团队写作统计。它不能替代对具体路径的共享检查。
+
 使用[保护模块](../../contracts/guard.ts)提供的 `transferGuard`。缺少保护模块就不能传输。在共享记录、消息或冲突中写入路径或内容之前，请先询问 `privacy(path)`。只有 `shared` 允许共享。查询不会改变待核对的删除。
 
 把每个方向的整批更改分别交给 `going` 和 `coming`，即使为空也要调用。新增和移除的内容都要在 `version` 中提供 Git 对象编号。用 `created` 标记原来不存在的目标，用 `earlier` 标记即将发送的回退版本。检查 Git 忽略规则时不参考索引。如果检查遭拒、标准错误输出有警告，或无法读取规则（包括子目录中的 `.gitignore` 和 `.git/info/exclude`），传入 `ignored: null`。通过 `ignoresChanged` 提供当前查询方法，规则变化时替换，Git 停用时移除。收到 `policyChanged` 和 `deletionDecided` 后重新检查。`generation` 变化时，丢弃原传输计划。

@@ -1,4 +1,5 @@
 edition,plugin,key,reason,old_value_fate,source
+personal,orbit-personal,comments.showResolved,view-or-dialog-memory,Migrated from localStorage orbit-personal-comments-show-resolved into device comments toolbar view state.,wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/comment-interface.js:305
 team,orbit-identity,enableFolderAttribution,dead,Ignored; standard New note already records the author when property.auto-author is enabled.,Obsidian/orbit-identity/src/plugin.js:83
 team,orbit-identity,defaultFolder,decided-by-program,Ignored; Obsidian's built-in default new-note folder applies after removing the redundant attributed-note command.,Obsidian/orbit-identity/src/plugin.js:84
 team,orbit-identity,textWidthSliderLength,decided-by-program,Discarded; the status bar width slider is sized adaptively in CSS.,Obsidian/orbit-identity/src/plugin.js:27
@@ -6,7 +7,6 @@ team,orbit-identity,decisionFormat,decided-by-program,"Read once by transfer dur
 team,orbit-identity,storeLayout,decided-by-program,"Read once by transfer to locate legacy layout-1 or layout-2 folders during migration, then retired.",Obsidian/orbit-identity/src/settings-tab.js:324
 personal,orbit-personal,textWidthSliderLength,decided-by-program,Discarded; the status bar width slider is sized adaptively in CSS.,Obsidian/orbit-core/ui/text-width.js:12
 personal,orbit-personal,guide,state-not-setting,Migrated into device onboarding state so existing Personal users are not shown first-start prompts again.,wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/plugin.js:100
-personal,orbit-personal,comments.showResolved,view-or-dialog-memory,Migrated from localStorage orbit-personal-comments-show-resolved into device comments toolbar view state.,wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/comment-interface.js:305
 team,orbit-sync,obsidianGit,state-not-setting,Migrated into device Git handover state so saved Obsidian Git timer values can still be restored if handed back.,Obsidian/orbit-sync/src/plugin.js:32
 team,orbit-sync,upstream,state-not-setting,Discarded; Git upstream branch reference is read directly from the repository.,Obsidian/orbit-sync/src/plugin.js:32
 team,orbit-sync,sync.json:plugins.*.policy,merged-into:config.team-policy,Read once by transfer to seed team-layer locks for eligible team settings; device and personal settings are never locked.,Obsidian/orbit-sync/src/config-policy.js:68
@@ -19,7 +19,6 @@ team,orbit-notify,threadFoldMinutes,decided-by-program,Discarded; had no UI whil
 both,orbit-notify,schema,state-not-setting,"Read by transfer to parse legacy notify data format, then superseded by dev.24 store schema.",Obsidian/orbit-core/collab/notifications.js:146; wt/personal/Obsidian/orbit-personal/plugins/orbit-notify/src/todos.js:15
 team,orbit-notify,actors,state-not-setting,"Migrated by transfer into per-person inbox, receipt, and fold records in the store.",Obsidian/orbit-core/collab/notifications.js:146
 team,orbit-notify,check,state-not-setting,Migrated from localStorage orbit-notify-device into notify device banner-test status.,Obsidian/orbit-notify/src/plugin.js:483
-team,orbit-comments,showResolved,view-or-dialog-memory,Migrated from localStorage orbit-comments-show-resolved into device comments toolbar view state.,"Obsidian/orbit-core/comments/plugin-core.js:30,33"
 both,orbit-split-explorer,labels,decided-by-program,Discarded; two-list layout always displays clear section headings.,Obsidian/orbit-core/split-explorer/settings-core.js:7
 both,orbit-split-explorer,position,decided-by-program,Discarded; two-list layout keeps the Agent section below the Human section consistently.,Obsidian/orbit-core/split-explorer/settings-core.js:7
 team,orbit-split-explorer,author,dead,"Discarded; fallback author string was only used when Identity was not installed, impossible in single-package Orbit.",Obsidian/split-explorer/src/collab/policy.js:28
@@ -80,10 +79,7 @@ team,orbit-board,groupBy,remembered-instead,Carried over once as the state of th
 team,orbit-board,density,remembered-instead,Carried over once as the state of the board on this device; the view menu of the board changes it.,"Obsidian/orbit-board/src/view-options.js:42,111"
 team,orbit-board,showDone,remembered-instead,Carried over once as a filter of the board; the count of finished tasks above the list shows and hides them.,"Obsidian/orbit-board/src/view-options.js:42,112"
 team,orbit-board,showCanceled,remembered-instead,"Carried over once as a filter of the board, beside finished tasks.","Obsidian/orbit-board/src/view-options.js:42,112"
-both,orbit-split-explorer,newestFirst,remembered-instead,Carried over once as the order of the file list; the sort menu of the list changes it.,Obsidian/orbit-core/split-explorer/settings-core.js:9
 both,orbit-split-explorer,switcher,record-not-setting,Read once by transfer into the panes of split view (split.panes); the menu of a folder pins and unpins it.,Obsidian/orbit-core/split-explorer/settings-core.js:9
-team,orbit-comments,marginWidth,remembered-instead,Carried over once as the width on this device; dragging the edge changes it.,Obsidian/orbit-core/comments/plugin-core.js:30; wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/plugin.js:91
-personal,orbit-personal,comments.marginWidth,remembered-instead,Carried over once as the width on this device; dragging the edge changes it.,Obsidian/orbit-core/comments/plugin-core.js:30; wt/personal/Obsidian/orbit-personal/plugins/orbit-personal/src/plugin.js:91
 team,orbit-notify,bulletinOnStart,remembered-instead,Carried over once: true leaves Activity open in the workspace; Obsidian opens again what was open.,Obsidian/orbit-notify/src/plugin.js:485
 team,orbit-projects,openIn,remembered-instead,Carried over once as the place of the Projects view; Obsidian opens a view again where it was left.,Obsidian/orbit-projects/src/settings.js:14
 both,orbit-board,projectRoot,record-not-setting,"Read once by transfer; the subfolders are offered as projects (project.md, Settings: none).",Obsidian/orbit-board/src/view-options.js:117; wt/personal/Obsidian/orbit-personal/plugins/orbit-board/src/plugin.js:296

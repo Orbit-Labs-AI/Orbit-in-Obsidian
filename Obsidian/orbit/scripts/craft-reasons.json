@@ -1,8 +1,0 @@
-{
-  "src/kernel/gate.ts": "Each call carries its caller, read boundary, approval and cancellation through one decision and commit. The private checks must see the same state on retries and replay.",
-  "src/kernel/orbit.ts": "One session owns module lifetimes and resolves live speakers, contributions and services. Passing its private caller maps to a second owner would let a stopped speaker outlive the session.",
-  "src/platform/desktop/git-carrier/exchange.ts": "One Git exchange owns the two trees, held paths, pending moves and delivery receipts. Reconciliation and publication must use the same snapshot until the exchange ends.",
-  "src/platform/pages/engine.ts": "One per-note queue orders edits, renames and recovery against the live panes and their disk base. Splitting ownership would allow recovery to race a queued write.",
-  "src/platform/services/link-guard.ts": "The native rename hook and explicit move repair must use identical link positions, live canvas nodes and exclusion rules. One guard owns the hooks and restores them together on disposal.",
-  "src/contracts/editor.ts": "Declares the single editor module contract (rich fields, triggers, note marks, drafts, paste, and note panel contribution points) in one contract file."
-}

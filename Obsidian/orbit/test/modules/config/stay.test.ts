@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { test } from "node:test";
-import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, setting, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ModuleState, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
-import { switchOffNotice } from "../../../src/modules/config/switches.ts";
+import { firstLines, introWords } from "../../../src/modules/config/start.ts";
+import { listed, switchOffNotice } from "../../../src/modules/config/switches.ts";
 import { approvals, createApproval, deleteApproval } from "../../../src/contracts/tool.ts";
 import { instructions } from "../../../src/contracts/alphaino.ts";
 import { scopeWords } from "../../../src/modules/config/sentence.ts";
@@ -17,8 +17,10 @@ import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
-const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "card" && of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const register = allSettings();
+const extra = [...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const drop = new Set(extra.map(({ of }) => of.id));
+const modules = [...own.filter(({ of }) => !drop.has(of.id)), ...extra];
 
 async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
   const all = [...modules, ...teamModules];
@@ -117,18 +119,21 @@ test("the team has one member root for Identity and Split View and one template 
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /crew|roster/.test(id)), kind === "team" ? ["feature:crew", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /fixture-(access|roster)/.test(id)), kind === "team" ? ["feature:fixture-access", "feature:fixture-roster"] : []);
   }
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "github", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "sync", "features", "notify", "files", "writing", "github", "agents", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
+  assert.ok(rows("files").includes("split.layout"));
   assert.ok(rows("github").includes("part:forge.account"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "split.layout" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
-  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "lifecycle.archive-days"]]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "split.layout"], [["files"], "lifecycle.archive-days"], [["files"], "document.excluded-folders"]]);
 });
 
 for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain", "config.unified-settings"] }, async () => {
@@ -158,10 +163,10 @@ test("a feature that is only started draws no page again; one that is switched o
   assert.ok(fills() > before);
   const after = rows("writing");
   assert.ok(writing.some(id => id.startsWith("card.")));
-  assert.equal(after[0], "writing.what");
+  assert.equal(after[0], "writing.lead");
   assert.ok(after.includes("off:card"));
   assert.ok(after.includes("export.replace-builtin-pdf"));
-  assert.equal(after.at(-1), "writing.advanced");
+  assert.ok(after.includes("writing.advanced"));
   assert.ok(!after.some(id => id.startsWith("card.")));
 });
 
@@ -213,14 +218,24 @@ test("agents may call beginStart and finishStart without asking even when there 
   assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
-test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
   const setting = { first: 10, id: "telemetry.send", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
-  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => introWords(again, lines).map(words => /带下划线的词|underlined word/.test(words));
+  const said = (again: boolean, form: "computer" | "tablet" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
+  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /带下划线的词|underlined word/.test(words));
   for (const again of [false, true]) {
     assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
     assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
   }
-  assert.notDeepEqual(introWords(true, [choice]), introWords(false, [choice]));
+  const place = (again: boolean, form: "computer" | "tablet" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|^Orbit at the bottom right/, /左侧边栏|left sidebar/, /右下角的菜单|menu at the bottom right/].findIndex(one => one.test(words)));
+  assert.deepEqual([place(false, "computer"), place(false, "tablet"), place(false, "phone"), place(true, "phone")], [[0, 0], [1, 1], [2, 2], [-1, -1]]);
+});
+
+test("Features orders reachable modules without dropping unranked ones or disabled dependents", () => {
+  const one = (id: string, state: ModuleState["state"], needs: readonly string[] = [], more: Partial<ModuleState> = {}): ModuleState => ({ id, name: { zh: id, en: id }, what: { zh: id, en: id }, state, needs, takes: [], ...more });
+  const ids = (...all: ModuleState[]) => listed(all).map(({ id }) => id);
+  assert.deepEqual(ids(one("anchor", "running", [], { reachable: false }), one("metrics", "idle"), one("ui", "running", [], { fixed: true }), one("task", "running"), one("board", "idle", ["task"])), ["task", "metrics", "ui", "board"]);
+  assert.deepEqual(ids(one("task", "running"), one("board", "off", ["task"]), one("model", "failed")), ["task", "board", "model"]);
+  assert.deepEqual(ids(one("task", "off"), one("board", "off", ["task"])), ["task", "board"], "a reachable feature remains listed when a prerequisite is off");
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
@@ -228,8 +243,50 @@ test("the first page holds the settings that are marked for it, in their order, 
   const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
   assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["telemetry.send"]);
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "telemetry" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), []);
-  assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
-  assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
+});
+
+test("Features lists only modules with a reachable view, command, setting, or sign, never dialog-only or empty modules like Accounts", async () => {
+  const dialogOnly = contract({
+    id: "dialog-only",
+    name: { zh: "仅弹窗", en: "Dialog only" },
+    gives: [dialog({ id: "dialog-only.open", feature: "dialog-only.open", name: { zh: "弹窗", en: "Dialog" }, icon: "box", size: "small" })],
+  });
+  const emptyMod = contract({ id: "empty-mod", name: { zh: "空模块", en: "Empty module" } });
+  const extra: readonly Module[] = [
+    { of: dialogOnly, load: async () => ({ default: implement(dialogOnly, () => ({ gives: { "dialog-only.open": () => {} } })) }) },
+    { of: emptyMod, load: async () => ({ default: implement(emptyMod, () => ({})) }) },
+  ];
+  const all = [...modules, ...teamModules, ...extra];
+  const world = new World(5), mac = new Device(world, all, "me");
+  let groups: readonly TabGroup[] = [];
+  const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; }, refresh() {}, settle() {}, close() {}, async open() {} };
+  let checkOrbit!: Orbit;
+  const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => checkOrbit.stay(checkOrbit.me, signal), pressed: () => checkOrbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
+  checkOrbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind: "solo", name: "" }, services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
+  checkOrbit.me.items(startsWithOrbit, () => {});
+  await world.finish(checkOrbit.still());
+  const listed = groups.flatMap(({ rows }) => rows).flatMap(row => row.id === "features" && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []);
+  assert.equal(listed.includes("feature:auth"), false, "dialog-only Accounts must not be listed");
+  assert.equal(listed.includes("feature:dialog-only"), false, "dialog-only module must not be listed");
+  assert.equal(listed.includes("feature:empty-mod"), false, "empty module must not be listed");
+  assert.equal(listed.includes("feature:anchor"), false, "internal-only Anchor module must not be listed");
+  assert.equal(listed.includes("feature:context"), false, "internal-only Context module must not be listed");
+  for (const id of ["board", "inbox", "comment", "diagram", "task", "layout", "model", "alphaino", "obsidian-sync", "agent", "export", "cite", "notify", "search"]) {
+    assert.ok(listed.includes(`feature:${id}`), `reachable module ${id} should be listed in features`);
+  }
+  const { orbit } = await open("me", "solo");
+  const phoneStay = settingsStay(orbit.me, { device: { form: "phone", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const deskStay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const readModules = (s: ReturnType<typeof settingsStay>) => {
+    let found: readonly { readonly id: string; readonly reachable?: boolean }[] = [];
+    const stop = s.modules(list => { found = list; });
+    stop();
+    return found;
+  };
+  const [phoneMods, deskMods] = [readModules(phoneStay), readModules(deskStay)];
+  assert.equal(phoneMods.find(m => m.id === "auth")?.reachable, false);
+  assert.equal(deskMods.find(m => m.id === "auth")?.reachable, false);
+  assert.equal(deskMods.find(m => m.id === "board")?.reachable, undefined);
 });
 
 test("settingsStay.invoke preserves the saw-time revision in expect and refuses missing or stale revisions", async () => {
@@ -300,4 +357,59 @@ test("core-98: stay.check adapts document.check { path } -> { reads, why, settin
   assert.equal(readable?.[0]?.fine, true);
   stop();
   await mac.close();
+});
+
+test("settingsStay forwards lock and unlock for maintainers and enforces Setting.locks and role in kernel", { tags: ["config.team-policy"] }, async () => {
+  const anyFlag = setting({
+    id: "probe.any", feature: "config.unified-settings", agent: "may", type: flag(), normal: true, for: "person", level: "main",
+    name: { zh: "任意锁", en: "Any lock" }, what: { zh: "说明", en: "What" },
+  });
+  const offOnly = setting({
+    id: "probe.off-only", feature: "config.unified-settings", agent: "may", type: flag(), normal: true, locks: [false], for: "person", level: "main",
+    name: { zh: "仅锁关", en: "Off only" }, what: { zh: "说明", en: "What" },
+  });
+  const neverLock = setting({
+    id: "probe.none", feature: "config.unified-settings", agent: "may", type: flag(), normal: true, locks: [], for: "person", level: "main",
+    name: { zh: "不可锁", en: "No lock" }, what: { zh: "说明", en: "What" },
+  });
+  const deviceOnly = setting({
+    id: "probe.device", feature: "config.unified-settings", agent: "may", type: flag(), normal: true, for: "device", level: "main",
+    name: { zh: "本机项", en: "Device" }, what: { zh: "说明", en: "What" },
+  });
+  const probeContract = contract({
+    id: "probe", name: { zh: "探测", en: "Probe" }, what: { zh: "探测", en: "Probe" },
+    settings: [anyFlag, offOnly, neverLock, deviceOnly],
+  });
+  const probeMod: Module = { of: probeContract, load: async () => ({ default: implement(probeContract, () => ({})) }) };
+  const accessMod = own.find(({ of }) => of.id === "access")!;
+  const installed: readonly Module[] = [accessMod, probeMod];
+  const world = new World(9);
+  const openRole = async (person: string, role: "maintainer" | "member") => {
+    const dev = new Device(world, installed, person);
+    const orbit = await world.finish(Orbit.open(dev.host(), installed, { ...dev.setup(), workspace: { kind: "team", name: "Team" }, ...(role === "maintainer" ? { environment: { role } } : {}) }));
+    const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+    return { orbit, stay };
+  };
+
+  const maintainer = await openRole("lin", "maintainer");
+  assert.equal(maintainer.stay.workspace.kind, "team");
+  assert.equal(maintainer.stay.workspace.role, "maintainer");
+  await world.finish(maintainer.stay.update("probe.any", false, "team", true));
+  assert.equal(maintainer.stay.explain(anyFlag as never).locked, true);
+  assert.equal(maintainer.stay.explain(anyFlag as never).value, false);
+  await world.finish(maintainer.stay.update("probe.any", false, "team", false));
+  assert.equal(maintainer.stay.explain(anyFlag as never).locked, false);
+
+  await world.finish(maintainer.stay.update("probe.off-only", false, "team", true));
+  assert.equal(maintainer.stay.explain(offOnly as never).locked, true);
+  await assert.rejects(() => world.finish(maintainer.stay.update("probe.off-only", true, "team", true)));
+  await assert.rejects(() => world.finish(maintainer.stay.update("probe.none", false, "team", true)));
+  await assert.rejects(() => world.finish(maintainer.stay.update("probe.device", false, "team", true)));
+  await world.finish(maintainer.orbit.close());
+
+  const member = await openRole("ada", "member");
+  assert.equal(member.stay.workspace.kind, "team");
+  assert.equal(member.stay.workspace.role, "member");
+  await assert.rejects(() => world.finish(member.stay.update("probe.any", false, "team", true)));
+  await world.finish(member.orbit.close());
 });

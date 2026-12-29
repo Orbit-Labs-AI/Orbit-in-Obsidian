@@ -9,9 +9,9 @@ Before changing a setting for the team, press the underlined word and read where
 
 ## Suggest a setting, or lock it
 
-In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. For a personal setting such as **Deletion limit**, choose the value and press **Suggest this value to everyone**. Use **Remove team suggestion** to withdraw it. Where locking is allowed, **Lock for everyone** makes the current value mandatory. A maintainer can change the locked value without unlocking it, or choose **Unlock for everyone** to leave it as a suggestion. Private and device-only settings cannot be shared this way.
+In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. The settings interface does not yet provide a control to suggest or lock personal settings for the team.
 
-When a team suggestion exists, each person keeps their own choice—changing the suggestion won't replace it, and they can press **Remove my choice** to follow the suggestion again. Locked team settings appear read-only to other members.
+A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can reset their choice on that row to follow the suggestion again. Locked settings appear read-only to members.
 
 ## Say what everybody sees first
 

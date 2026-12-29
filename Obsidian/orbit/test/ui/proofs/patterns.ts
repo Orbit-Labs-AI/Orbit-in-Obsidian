@@ -1242,24 +1242,25 @@ export const patterns: readonly Proof[] = [
       await screen.run(() => {
         orbit.clear();
         const text = "核对鸻鹬类物种页的翅长与体重标注。".repeat(6);
+        const late = new Map<string, () => void>();
         const list = orbit.state(Array.from({ length: 5 }, (_, i) => ({
           id: `m${i}`,
           author: { name: "林澈", kind: "person" as const },
           at: "2026-12-28T16:20:00+08:00",
           body: {
             key: `w${i}`,
-            draw(el: HTMLElement, life: { after(ms: number, run: () => void): void; own(end: () => void): void }) {
-              life.after(300, () => {
+            draw(el: HTMLElement, life: { own(end: () => void): void }) {
+              late.set(`m${i}`, () => {
                 const p = el.ownerDocument.createElement("p");
                 p.className = "orbit";
                 p.textContent = `#${i} ${text}`;
                 el.replaceChildren(p);
               });
-              life.own(() => el.replaceChildren());
+              life.own(() => { late.delete(`m${i}`); el.replaceChildren(); });
             },
           },
         })));
-        orbit.stand("thr-write", () => orbit.h(orbit.Thread, {
+        const stand = (id: string) => orbit.stand(id, () => orbit.h(orbit.Thread, {
           label: ["输入释放", "Write releases hold"],
           entries: list.value,
           at: "m1",
@@ -1274,11 +1275,14 @@ export const patterns: readonly Proof[] = [
             },
           },
         }), "width:420px;height:385px;overflow:auto");
+        Object.assign(window, { thrWrite: { late, stand } });
+        stand("thr-write");
       });
       await screen.click(await screen.at("#thr-write textarea"));
       await screen.type("正在回复");
       const afterWrite = await screen.run(async () => {
-        await new Promise(r => setTimeout(r, 420));
+        const { late } = (window as unknown as { thrWrite: { late: Map<string, () => void> } }).thrWrite;
+        for (const put of [...late.values()]) put();
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const s = document.querySelector<HTMLElement>("#thr-write")!;
         return { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight, text: document.querySelector<HTMLTextAreaElement>("#thr-write textarea")!.value };
@@ -1286,6 +1290,27 @@ export const patterns: readonly Proof[] = [
       assert.equal(afterWrite.text, "正在回复");
       assert.ok(afterWrite.max > 200, `late bodies did not expand: ${JSON.stringify(afterWrite)}`);
       assert.equal(afterWrite.top, 0, `writing in composer must release opening hold: ${JSON.stringify(afterWrite)}`);
+
+      const opened = await screen.run(async () => {
+        const { late, stand } = (window as unknown as { thrWrite: { late: Map<string, () => void>; stand(id: string): void } }).thrWrite;
+        orbit.clear();
+        stand("thr-wrote");
+        for (const put of [...late.values()]) put();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return Math.round(document.querySelector<HTMLElement>("#thr-wrote")!.scrollTop);
+      });
+      const where = await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#thr-wrote textarea")!.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      await screen.click(where);
+      await screen.type("正在回复");
+      const afterWrote = await screen.run(async () => {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return Math.round(document.querySelector<HTMLElement>("#thr-wrote")!.scrollTop);
+      });
+      assert.ok(opened > 100, `the hold did not keep the opening place once the bodies came: ${opened}`);
+      assert.equal(afterWrote, opened, `writing after the bodies came must leave the view where it was: ${afterWrote} instead of ${opened}`);
     },
   },
   {
@@ -1427,6 +1452,68 @@ export const patterns: readonly Proof[] = [
       assert.equal(result.latestAfterDeleteAbove, false, `deleting above must not show Jump to latest: ${JSON.stringify(result)}`);
       assert.equal(result.latestAfterDeleteLast, false, `deleting last entry must not show Jump to latest: ${JSON.stringify(result)}`);
       assert.equal(result.latestAfterNewAppend, true, `real new entry must still show Jump to latest: ${JSON.stringify(result)}`);
+    },
+  },
+  {
+    name: "an interactive block keeps its distance from the text around it and from the next block",
+    async run({ screen }) {
+      await screen.run(() => {
+        const block = () => orbit.createElement(orbit.InteractiveBlock, { kind: "form", title: ["表单", "Form"] });
+        orbit.stand("blk-gap", () => [orbit.createElement("p", { class: "orbit" }, "before"), block(), block(), orbit.createElement("p", { class: "orbit" }, "after")], "width:420px;padding:12px");
+      });
+      await screen.rest(40);
+      const gaps = await screen.run(() => {
+        const [before, first, second, after] = [...document.querySelectorAll<HTMLElement>("#blk-gap > .orbit-root > *")].map(one => one.getBoundingClientRect());
+        return [first!.top - before!.bottom, second!.top - first!.bottom, after!.top - second!.bottom].map(Math.round);
+      });
+      assert.ok(gaps.every(gap => gap >= 4), "the distances around the blocks: " + gaps);
+    },
+  },
+  {
+    name: "an entry whose text cannot be drawn says so in one line, and the other entries stay",
+    async run({ screen }) {
+      await screen.run(() => {
+        const body = (text: string) => ({ key: text, draw(el: HTMLElement) { el.textContent = text; } }), person = { name: "林澈", kind: "person" as const };
+        orbit.stand("thr-undrawn", () => orbit.h(orbit.Thread, { label: ["讨论", "Thread"], entries: [
+          { id: "e1", author: person, body: body("第一条") },
+          { id: "e2", author: person, body: { key: "bad", draw() { throw new Error("draw failed"); } } },
+          { id: "e3", author: person, body: body("第三条") },
+        ] }), "width:420px;height:420px;overflow:auto");
+      });
+      await screen.rest(60);
+      const seen = await screen.run(() => ({ bodies: [...document.querySelectorAll("#thr-undrawn .orbit-thread-entry-body")].map(one => one.textContent), errors: orbit.errors.splice(0) }));
+      assert.deepEqual(seen, { bodies: ["第一条", "这条记录的内容没能显示。", "第三条"], errors: ["draw failed"] });
+    },
+  },
+  {
+    name: "a resolved thread says so once, and the count of its entries stands beside the sign",
+    async run({ screen }) {
+      await screen.size(360, 600);
+      await screen.run(() => {
+        const body = (text: string) => ({ key: text, draw(el: HTMLElement) { el.textContent = text; } }), person = { name: "林澈", kind: "person" as const };
+        orbit.stand("thr-done", () => orbit.h(orbit.Thread, { label: ["已解决讨论", "Resolved thread"], status: "resolved", onReopen: () => {}, entries: [1, 2, 3].map(n => ({ id: "e" + n, author: person, body: body("第 " + n + " 条") })) }), "width:360px");
+      });
+      await screen.rest(60);
+      const row = await screen.run(() => {
+        const toggle = document.querySelector<HTMLElement>("#thr-done .orbit-thread-resolved-toggle")!;
+        return { said: (toggle.textContent!.match(/已解决|resolved/gi) ?? []).length, entries: toggle.textContent!.includes("3 条记录") };
+      });
+      assert.deepEqual(row, { said: 1, entries: true });
+    },
+  },
+  {
+    name: "the seal of a person mark stands on the middle of the name beside it, alone and in a picker",
+    async run({ screen }) {
+      await screen.run(() => {
+        const value = orbit.state("a");
+        orbit.stand("pm", () => [orbit.h(orbit.PersonMark, { name: "林澈", kind: "person", seal: true }), orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], kind: "people", options: [{ id: "a", label: ["林澈", "Lin"], person: { name: "林澈", kind: "person" } }], value })], "width:400px;padding:20px");
+      });
+      await screen.rest(60);
+      const offs = await screen.run(() => [...document.querySelectorAll("#pm .orbit-person-mark")].map(mark => {
+        const seal = mark.querySelector(".orbit-person-mark-seal")!.getBoundingClientRect(), name = mark.querySelector(".orbit-person-mark-name")!.getBoundingClientRect();
+        return Math.round(((seal.top + seal.bottom) / 2 - (name.top + name.bottom) / 2) * 10) / 10;
+      }));
+      assert.ok(offs.length >= 2 && offs.every(off => Math.abs(off) <= 1), "seal middle against name middle, in px: " + offs);
     },
   },
 ];

@@ -296,7 +296,7 @@ export class MemoryPages {
         this.files.set(file.path, wanted);
       },
       panesOf: cleanPath => (this.#open.get(cleanPath) ?? []).map(pane => this.#wrapPane(pane)),
-      departing: path => [...this.#leaving].filter(pane => pane.path === path).map(pane => ({ base: plain(pane.lastSavedData), text: pane.text })),
+      departing: path => [...this.#leaving].filter(pane => pane.path === path).map(pane => ({ pane, base: plain(pane.lastSavedData), text: pane.text })),
       looseOf: path => [...this.#sections].filter(card => card.path === path).map((card): LooseWords => {
         const { data } = card;
         return { base: plain(card.lastSavedData), text: data, saved: whole => {
@@ -405,7 +405,7 @@ export class MemoryPages {
     if (remaining.length) this.#open.set(clean, remaining);
     else this.#open.delete(clean);
     try {
-      return await this.engine.onPaneClosing(clean, text, pane.lastSavedData);
+      return await this.engine.onPaneClosing(clean, text, pane.lastSavedData, pane);
     } finally {
       this.engine.onPaneClosed(clean);
     }
@@ -507,7 +507,7 @@ export class MemoryPages {
       },
       apply: (nextText, options) => {
         if (pane.composing) return false;
-        const changes = minimalChanges(pane.text, nextText);
+        const changes = options.changes ?? minimalChanges(pane.text, nextText);
         if (!changes.length) return true;
         try {
           pane.dispatchInternal({

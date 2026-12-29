@@ -199,7 +199,8 @@ step("How this works appears beside Export in Settings and opens export#page", a
       group: btn.closest(".setting-group")?.querySelector(".setting-item-heading .setting-item-name")?.textContent?.trim() ?? "",
     })));
   assert.ok(helpButtons.some(b => b.group === "Export"), `Export heading shows How this works: ${JSON.stringify(helpButtons)}`);
-  assert.equal(helpButtons.some(b => b.group === "Comments"), false, "Comments (unowned advanced feature) hides How this works");
+  assert.ok(helpButtons.some(b => b.group === "Comments"), `Comments heading shows How this works: ${JSON.stringify(helpButtons)}`);
+  assert.equal(helpButtons.some(b => b.group === "Reviews"), false, "Reviews (unowned advanced feature) hides How this works");
 
   await hand.run(() => {
     const btn = [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")]
@@ -209,7 +210,7 @@ step("How this works appears beside Export in Settings and opens export#page", a
 
   await hand.until("How this works closes Settings and opens export page", () =>
     !document.querySelector(".modal.mod-settings")
-    && (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Make a PDF or Word document");
+    && (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Make a PDF, Word or Markdown file");
 });
 
 step("measure plugin start time before and after packing the guide", async () => {

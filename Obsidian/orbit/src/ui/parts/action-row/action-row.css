@@ -11,6 +11,11 @@
     min-inline-size: 0;
   }
 
+  /* With a button at the end the sentence keeps half the row, and what one can do goes to the next line. */
+  .orbit-action-row:has(> .orbit-action-row-end > .orbit-button) > .orbit-sentence-pattern {
+    min-inline-size: 50%;
+  }
+
   .orbit-action-row > .orbit-button:not([data-tone="quiet"]) {
     margin-inline-start: 10px;
   }
@@ -49,8 +54,8 @@
     inset-inline-end: 0;
   }
 
-  .orbit-action-row:has(> .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child) {
-    margin-inline-end: -10px;
+  .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child {
+    padding-inline-end: 0;
   }
 
   .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {

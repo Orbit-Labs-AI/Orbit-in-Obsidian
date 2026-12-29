@@ -21,7 +21,7 @@ const { labels } = commentModule;
 const words = {
   title: both(commentModule.name), everywhere: ["全部评论", "All comments"], search: both(labels.search), write: shared.placeholder,
   noNote: ["打开一篇笔记，它的讨论会显示在这里", "Open a note, and its threads appear here"], all: ["看全部讨论", "Show all threads"],
-  none: both(labels.none), how: both(labels["how-to"]), noneAnywhere: ["还没有评论", "No comments yet"], noneOpen: both(labels["none-open"]),
+  none: both(labels.none), how: both(labels["how-to"]), noneAnywhere: ["还没有评论", "No comments yet"],
   back: shared.back, openItem: ["打开条目", "Open the item"], reply: shared.reply, resolve: shared.resolve, reopen: shared.reopen, inNote: both(labels["show-in-note"]),
   settled: ["讨论已解决", "Thread resolved"], undo: shared.undo, some: ["显示前 {n} 段，共 {all} 段", "The first {n} of {all}"], more: ["再显示一些", "Show more"], again: ["重试", "Try again"],
 } as const satisfies Record<string, Words>;
@@ -59,7 +59,8 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     surface.title(words.title);
 
     const intoThread = () => { [...el.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.focus({ preventScroll: true }); };
-    const desk = discussionOf({ ...around, onEscape: intoThread }, surface, { embedded: true }, {
+    const desk = discussionOf({ ...around, onEscape: intoThread }, surface, {}, {
+      place: "side",
       backLabel: () => words.back,
       onBack: () => { back(); },
     });
@@ -211,12 +212,13 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
       const writing = key && (whole.value || desk.note.drafted(key)) && desk.note.writer(key);
       if (filter.on.value) return [writing, shown.value.length ? talks({ id: "found", label: words.title, rows: shown.value, stay: rowStay, ...common }) : filter.nothing()];
       const live = shown.value.filter(one => !isResolved(one)), resolved = shown.value.filter(isResolved);
-      const rest = key && desk.note.rest(key, { count: resolved.length, draw: () => talks({ id: "resolved", label: shared.resolved, rows: resolved, ...common }) });
+      const views = key && desk.note.views(key,
+        { count: live.length, draw: () => talks({ id: "open", label: shared.open, rows: live, stay: rowStay, ...common }) },
+        { count: resolved.length, draw: () => talks({ id: "resolved", label: shared.resolved, rows: resolved, ...common }) });
       return [
         writing,
-        live.length ? talks({ id: "open", label: shared.open, rows: live, stay: rowStay, ...common })
-          : !writing && h(EmptyState, { key: "none", density: rest ? "inline" : "page", reason: resolved.length ? words.noneOpen : words.none, ...!resolved.length && { detail: words.how }, icon: "message-square", primary: { label: words.write, onPress: start } }),
-        rest,
+        !rows.value.length && !writing && h(EmptyState, { key: "none", density: views ? "inline" : "page", reason: words.none, detail: words.how, icon: "message-square", primary: { label: words.write, onPress: start } }),
+        views,
       ];
     };
     const everywhere = (): Child => {

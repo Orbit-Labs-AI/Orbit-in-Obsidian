@@ -29,6 +29,27 @@ export async function inTurns<T>(work: Generator<void, T>, pause: () => Promise<
   return step.value;
 }
 
+export function *oldLines(text: string) {
+  let line = 0;
+  for (const words of text.split(/\r?\n/)) {
+    line++;
+    if (!words.trim()) continue;
+    let value: unknown;
+    try { value = JSON.parse(words); } catch { value = null; }
+    yield { words, value, line };
+  }
+}
+
+export const deviceSilence = 180 * 86_400_000;
+export const oldTeamLayouts = [
+  ["Collaboration", "team/", "state/"],
+  ["Agent/collaboration", "", ""],
+  ["Collaboration", "", ""],
+] as const;
+
+export const hiddenEvent = /^\.orbit-collab\/events\/(?:[a-z0-9_-]+\/)?[a-z0-9_-]+\.json$/i;
+export const oldFolderMarker = "orbit-member-folder.json";
+export const isOldMarker = (path: string) => path.endsWith("/" + oldFolderMarker);
 export const oldTeamConfig = /^Tools\/obsidian\/(?:(?:projects|sync|protection|collaboration-plugins|team-plugins|access)\.json|allowed_signers)$/i;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();

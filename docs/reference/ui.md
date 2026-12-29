@@ -15,6 +15,7 @@ Orbit's interface and the look of the window.
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
+| `ui.newest-message` | Go to the newest message | — | `ui.newest-message` | — |
 | `ui.use-orbit-look` | Use Orbit's own look | — | `ui.set-look` | — |
 | `ui.use-own-theme` | Go back to my own theme | — | `ui.set-look` | — |
 
@@ -38,6 +39,34 @@ Sets the language of Orbit's buttons, menus and messages.
 | `en` (English) | Orbit speaks English; notes are never translated. |
 
 ## Operations
+
+### Go to the newest message (`ui.newest-message`)
+
+Moves the keyboard focus to the newest message in the window, so its action (such as Undo) can be used with the keyboard too, also from a note.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only |
+| Feature | `ui.components` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `focused` | `boolean` | Yes | Whether there was a message |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
 
 ### Change the look of the window (`ui.set-look`)
 

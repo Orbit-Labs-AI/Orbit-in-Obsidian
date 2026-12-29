@@ -20,7 +20,9 @@ test("an explicit missing Git or directory is not replaced by PATH, and a native
   if (process.platform === "darwin") {
     await assert.rejects(openGit(root, t.signal, { gitPath: "/usr/bin/git" }), { kind: "no-git" });
   }
-  const native = await realpath(join(await git("--exec-path"), name));
+  const native = await realpath(process.platform === "linux"
+    ? (await promisify(execFile)("which", ["git"], { timeout: 5000 })).stdout.trim()
+    : join(await git("--exec-path"), name));
   const gitPath = process.platform === "win32" ? native : join(bin, name);
   if (gitPath !== native) await symlink(native, gitPath);
   const opened = await openGit(root, t.signal, { gitPath });

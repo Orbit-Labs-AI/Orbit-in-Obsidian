@@ -30,8 +30,10 @@
 | `personal/orbit-notify/operation/notify.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `personal/orbit-notify/operation/notify.read` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `personal/orbit-notify/operation/notify.review` | 操作 | [`review.hand-in`](review.zh-CN.md) | — |
+| `personal/orbit-notify/operation/notify.stats` | 操作 | [`metrics.list`](metrics.zh-CN.md) | — |
 | `personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | 记录 | [`inbox.marks`](inbox.zh-CN.md) | — |
 | `personal/orbit-notify/setting/enabled` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
+| `personal/orbit-notify/setting/foldMinutes` | 设置 | [`notify.group-minutes`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | 设置 | [`notify.agents`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
@@ -45,21 +47,20 @@
 | `personal/orbit-personal/command/archive-note-safely` | 命令 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/command/comment-document` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/command/comment-selection` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
-| `personal/orbit-personal/command/comment-structure` | 命令 | [`comment.create-on-block`](comment.zh-CN.md) | — |
-| `personal/orbit-personal/command/comment-structure` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/command/comment-structure` | 命令 | [`comment.open-on-block`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/command/insert-choice` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
 | `personal/orbit-personal/command/normalize-all-document-properties` | 命令 | 已停用 | 设置，维护，整理所有笔记的属性。 |
 | `personal/orbit-personal/command/normalize-document-properties` | 命令 | [`property.tidy`](property.zh-CN.md) | — |
 | `personal/orbit-personal/command/open-guide` | 命令 | [`system.open-guide`](system.zh-CN.md) | — |
-| `personal/orbit-personal/command/rebuild-caches` | 命令 | 已停用 | 设置，维护，修复 Orbit。 |
+| `personal/orbit-personal/command/rebuild-caches` | 命令 | [`system.clean-device`](system.zh-CN.md) | — |
 | `personal/orbit-personal/command/show-history` | 命令 | [`history.open`](history.zh-CN.md) | — |
-| `personal/orbit-personal/command/show-my-reminders` | 命令 | [`inbox.open`](inbox.zh-CN.md) | — |
-| `personal/orbit-personal/command/show-sidebar` | 命令 | [`comment.open`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/command/show-my-reminders` | 命令 | [`calendar.open-reminders`](calendar.zh-CN.md) | — |
+| `personal/orbit-personal/command/show-sidebar` | 命令 | [`comment.open-list`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/command/text-width-narrower` | 命令 | [`layout.narrow-text`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/command/text-width-reset` | 命令 | [`layout.reset-text-width`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/command/text-width-wider` | 命令 | [`layout.widen-text`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/command/toggle-margin` | 命令 | [`comment.toggle-margin`](comment.zh-CN.md) | — |
-| `personal/orbit-personal/command/undo-normalize-document-properties` | 命令 | [`ops.undo`](ops.zh-CN.md) | — |
+| `personal/orbit-personal/command/undo-normalize-document-properties` | 命令 | [`property.open`](property.zh-CN.md) | — |
 | `personal/orbit-personal/event/orbit-board-layout:changed` | 事件 | [`graph.card-moved`](graph.zh-CN.md) | — |
 | `personal/orbit-personal/event/orbit-comments:changed` | 事件 | 已停用 | — |
 | `personal/orbit-personal/event/orbit-comments:changes` | 事件 | 已停用 | — |
@@ -80,6 +81,7 @@
 | `personal/orbit-personal/operation/choice.update` | 操作 | [`decision.update`](decision.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.add` | 操作 | [`comment.create`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.capture` | 操作 | [`comment.open-new`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/operation/comment.edit` | 操作 | [`comment.update`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.open` | 操作 | [`comment.open`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.post` | 操作 | [`comment.create`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.query` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
@@ -101,11 +103,14 @@
 | `personal/orbit-personal/operation/lifecycle.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/lifecycle.collect` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/lifecycle.health` | 操作 | [`lifecycle.list-finds`](lifecycle.zh-CN.md) | — |
+| `personal/orbit-personal/operation/lifecycle.impact` | 操作 | [`lifecycle.impact`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/lifecycle.restore` | 操作 | [`lifecycle.restore`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/lifecycle.scan` | 操作 | [`lifecycle.list-finds`](lifecycle.zh-CN.md) | — |
+| `personal/orbit-personal/operation/maintenance.rebuild` | 操作 | [`system.clean-device`](system.zh-CN.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.approve` | 操作 | [`review.approve`](review.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.changes` | 操作 | [`review.send-back`](review.zh-CN.md) | — |
+| `personal/orbit-personal/operation/review.get` | 操作 | [`review.check`](review.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.list` | 操作 | [`review.list`](review.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.request` | 操作 | [`review.submit`](review.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.revised` | 操作 | [`review.revise`](review.zh-CN.md) | — |
@@ -115,6 +120,7 @@
 | `personal/orbit-personal/operation/task.unlink` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `personal/orbit-personal/operation/task.update` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `personal/orbit-personal/operation/workspace.canvas` | 操作 | [`graph.create-canvas`](graph.zh-CN.md) | — |
+| `personal/orbit-personal/operation/workspace.migrate` | 操作 | [`transfer.start`](transfer.zh-CN.md) | — |
 | `personal/orbit-personal/operation/workspace.query` | 操作 | [`task.list`](task.zh-CN.md) | — |
 | `personal/orbit-personal/property/Agent` | 属性 | [`Agent`](property.zh-CN.md) | — |
 | `personal/orbit-personal/property/Types` | 属性 | [`Types`](property.zh-CN.md) | — |
@@ -124,9 +130,13 @@
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | 记录 | [`decision.decisions`](decision.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | 记录 | [`comment.threads`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json` | 记录 | [`graph.places`](graph.zh-CN.md) | — |
+| `personal/orbit-personal/record/Orbit/data/state/lifecycle-ops--<device>.json` | 记录 | [`lifecycle.outcomes`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
+| `personal/orbit-personal/record/Orbit/任务.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | 设置 | [`comment.show-in-margin`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | 设置 | [`comment.auto-collapse-margin`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/setting/comments.marginAutoFold` | 设置 | [`comment.collapse-margin`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/setting/comments.marginWidth` | 设置 | [`comment.margin-width`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `personal/orbit-personal/setting/language` | 设置 | [`ui.language`](ui.zh-CN.md) | — |
 | `personal/orbit-personal/setting/remindersEnabled` | 设置 | [`calendar.reminders`](calendar.zh-CN.md) | — |
@@ -135,10 +145,12 @@
 | `personal/orbit-personal/setting/textWidthDefault` | 设置 | [`layout.text-width-default`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/setting/textWidthSlider` | 设置 | [`layout.status-bar-entries`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/setting/watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
+| `personal/orbit-personal/view/orbit-comments-sidebar` | 视图 | [`comment.side`](comment.zh-CN.md) | — |
 | `personal/orbit-projects/command/bind-folder` | 命令 | 已停用 | 在项目的弹窗里，或文件夹的菜单里。 |
 | `personal/orbit-projects/command/open-projects` | 命令 | [`forge.open`](forge.zh-CN.md) | — |
 | `personal/orbit-projects/command/publish-note` | 命令 | [`forge.publish-note`](forge.zh-CN.md) | — |
 | `personal/orbit-projects/operation/projects.list` | 操作 | [`project.list`](project.zh-CN.md) | — |
+| `personal/orbit-projects/operation/projects.set` | 操作 | [`project.connect`](project.zh-CN.md) | — |
 | `personal/orbit-projects/operation/projects.status` | 操作 | [`project.list`](project.zh-CN.md) | — |
 | `personal/orbit-projects/record/Orbit/data/publications/<uuid>.json` | 记录 | [`forge.publications`](forge.zh-CN.md) | — |
 | `personal/orbit-projects/record/Orbit/projects.json` | 记录 | [`project.projects`](project.zh-CN.md) | — |
@@ -171,12 +183,17 @@
 | `personal/orbit-split-explorer/setting/splitOff` | 设置 | [`split.layout`](split.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/refresh-cards` | 命令 | [`card.refresh`](card.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/switch-card-link` | 命令 | [`card.toggle`](card.zh-CN.md) | — |
-| `personal/orbit-tweet-card/command/toggle-offline` | 命令 | 已停用 | 设置，写作与导出，这台设备会联网加载链接卡片。 |
+| `personal/orbit-tweet-card/command/toggle-offline` | 命令 | [`card.set-online`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/operation/cards.refresh` | 操作 | [`card.refresh`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/operation/cards.resize` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/operation/cards.switch` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | 记录 | [`card.cache`](card.zh-CN.md) | — |
 | `personal/orbit-tweet-card/setting/offline` | 设置 | [`card.fetch-online`](card.zh-CN.md) | — |
 | `team/orbit-board/command/new-task` | 命令 | [`task.new`](task.zh-CN.md) | — |
 | `team/orbit-board/command/open-board` | 命令 | [`board.open`](board.zh-CN.md) | — |
 | `team/orbit-board/command/refresh-board` | 命令 | [`board.refresh`](board.zh-CN.md) | — |
 | `team/orbit-board/link/obsidian://orbit-board` | 链接 | [`board.link`](board.zh-CN.md) | — |
+| `team/orbit-board/record/<member folder>/任务与待办.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | 记录 | [`graph.places`](graph.zh-CN.md) | — |
 | `team/orbit-board/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
@@ -188,9 +205,8 @@
 | `team/orbit-board/view/orbit-board` | 视图 | [`board.main`](board.zh-CN.md) | — |
 | `team/orbit-comments/command/comment-document` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
 | `team/orbit-comments/command/comment-selection` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
-| `team/orbit-comments/command/comment-structure` | 命令 | [`comment.create-on-block`](comment.zh-CN.md) | — |
-| `team/orbit-comments/command/comment-structure` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
-| `team/orbit-comments/command/show-sidebar` | 命令 | [`comment.open`](comment.zh-CN.md) | — |
+| `team/orbit-comments/command/comment-structure` | 命令 | [`comment.open-on-block`](comment.zh-CN.md) | — |
+| `team/orbit-comments/command/show-sidebar` | 命令 | [`comment.open-list`](comment.zh-CN.md) | — |
 | `team/orbit-comments/command/toggle-margin` | 命令 | [`comment.toggle-margin`](comment.zh-CN.md) | — |
 | `team/orbit-comments/event/orbit-comments:changed` | 事件 | 已停用 | — |
 | `team/orbit-comments/event/orbit-comments:changes` | 事件 | 已停用 | — |
@@ -203,7 +219,11 @@
 | `team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json` | 记录 | [`anchor.passages`](anchor.zh-CN.md) | — |
 | `team/orbit-comments/setting/margin` | 设置 | [`comment.show-in-margin`](comment.zh-CN.md) | — |
 | `team/orbit-comments/setting/marginAutoFold` | 设置 | [`comment.auto-collapse-margin`](comment.zh-CN.md) | — |
+| `team/orbit-comments/setting/marginAutoFold` | 设置 | [`comment.collapse-margin`](comment.zh-CN.md) | — |
+| `team/orbit-comments/setting/marginWidth` | 设置 | [`comment.margin-width`](comment.zh-CN.md) | — |
 | `team/orbit-comments/setting/showResolved` | 设置 | [`comment.show-resolved`](comment.zh-CN.md) | — |
+| `team/orbit-comments/view/orbit-comments-sidebar` | 视图 | [`comment.side`](comment.zh-CN.md) | — |
+| `team/orbit-comments/view/settings:orbit-comments` | 视图 | 已停用 | — |
 | `team/orbit-decisions/command/insert-decision` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/command/open-decision` | 命令 | [`decision.open`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/command/start-vote` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
@@ -213,10 +233,13 @@
 | `team/orbit-decisions/operation/decision.create` | 操作 | [`decision.create`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.delete` | 操作 | [`decision.delete`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.edit` | 操作 | [`decision.update`](decision.zh-CN.md) | — |
+| `team/orbit-decisions/operation/decision.end` | 操作 | [`decision.conclude`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.get` | 操作 | [`decision.get`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.link` | 操作 | [`decision.update`](decision.zh-CN.md) | — |
+| `team/orbit-decisions/operation/decision.open` | 操作 | [`decision.reopen`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.propose` | 操作 | [`decision.create`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.query` | 操作 | [`decision.list`](decision.zh-CN.md) | — |
+| `team/orbit-decisions/operation/decision.tiebreak` | 操作 | [`decision.conclude`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md` | 记录 | [`decision.decisions`](decision.zh-CN.md) | — |
 | `team/orbit-diagrams/command/redraw` | 命令 | 已停用 | 主题改变时，示意图自己重绘。 |
 | `team/orbit-diagrams/event/orbit-split-view:changed` | 事件 | 已停用 | — |
@@ -235,25 +258,34 @@
 | `team/orbit-identity/command/open-guide` | 命令 | [`system.open-guide`](system.zh-CN.md) | — |
 | `team/orbit-identity/command/open-identity` | 命令 | [`identity.open`](identity.zh-CN.md) | — |
 | `team/orbit-identity/command/publish-member-card` | 命令 | [`identity.open`](identity.zh-CN.md) | — |
-| `team/orbit-identity/command/rebuild-caches` | 命令 | 已停用 | 设置，维护，修复 Orbit。 |
+| `team/orbit-identity/command/rebuild-caches` | 命令 | [`system.clean-device`](system.zh-CN.md) | — |
 | `team/orbit-identity/command/refresh-identity` | 命令 | 已停用 | 身份自己保持最新。 |
 | `team/orbit-identity/command/restore-document` | 命令 | [`lifecycle.restore`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/command/set-document-policy` | 命令 | [`access.open`](access.zh-CN.md) | — |
-| `team/orbit-identity/command/show-my-reminders` | 命令 | [`inbox.open`](inbox.zh-CN.md) | — |
+| `team/orbit-identity/command/show-my-reminders` | 命令 | [`calendar.open-reminders`](calendar.zh-CN.md) | — |
 | `team/orbit-identity/command/start-tour` | 命令 | [`system.open-guide`](system.zh-CN.md) | — |
 | `team/orbit-identity/command/text-width-narrower` | 命令 | [`layout.narrow-text`](layout.zh-CN.md) | — |
 | `team/orbit-identity/command/text-width-reset` | 命令 | [`layout.reset-text-width`](layout.zh-CN.md) | — |
 | `team/orbit-identity/command/text-width-wider` | 命令 | [`layout.widen-text`](layout.zh-CN.md) | — |
+| `team/orbit-identity/event/orbit-access:changed` | 事件 | [`access.rule-changed`](access.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-board-layout:changed` | 事件 | [`graph.card-moved`](graph.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-identity:changed` | 信号 | [`identity.updated`](identity.zh-CN.md) | — |
+| `team/orbit-identity/event/orbit-reminders:changed` | 信号 | [`calendar.reminded`](calendar.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-reviews:changed` | 事件 | [`review.changed`](review.zh-CN.md) | — |
+| `team/orbit-identity/fence/orbit-access` | 代码块 | [`component.old-access`](component.zh-CN.md) | — |
+| `team/orbit-identity/operation/access.check` | 操作 | [`access.check`](access.zh-CN.md) | — |
+| `team/orbit-identity/operation/access.get` | 操作 | [`access.list-places`](access.zh-CN.md) | — |
+| `team/orbit-identity/operation/access.remove` | 操作 | [`access.delete-rule`](access.zh-CN.md) | — |
+| `team/orbit-identity/operation/access.set` | 操作 | [`access.update`](access.zh-CN.md) | — |
 | `team/orbit-identity/operation/board.layout.get` | 操作 | [`graph.list-places`](graph.zh-CN.md) | — |
 | `team/orbit-identity/operation/board.layout.set` | 操作 | [`graph.move-card`](graph.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.add` | 操作 | [`comment.create`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.capture` | 操作 | [`comment.open-new`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/comment.edit` | 操作 | [`comment.update`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.open` | 操作 | [`comment.open`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.post` | 操作 | [`comment.create`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.query` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/comment.react` | 操作 | [`comment.react`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.reactions` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.reattach` | 操作 | [`anchor.move`](anchor.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.reply` | 操作 | [`comment.reply`](comment.zh-CN.md) | — |
@@ -272,19 +304,27 @@
 | `team/orbit-identity/operation/document.owner` | 操作 | [`property.hand-over`](property.zh-CN.md) | — |
 | `team/orbit-identity/operation/document.restore` | 操作 | [`lifecycle.restore`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/document.reviewers` | 操作 | [`property.update-people`](property.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.update` | 操作 | [`access.set-priority`](access.zh-CN.md) | — |
 | `team/orbit-identity/operation/identity.get` | 操作 | [`identity.get`](identity.zh-CN.md) | — |
+| `team/orbit-identity/operation/journal.capacity` | 操作 | [`store.status`](store.zh-CN.md) | — |
+| `team/orbit-identity/operation/journal.held` | 操作 | [`store.status`](store.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.collect` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.health` | 操作 | [`lifecycle.list-finds`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/operation/lifecycle.impact` | 操作 | [`lifecycle.impact`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.log` | 操作 | [`lifecycle.result`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.retry` | 操作 | [`lifecycle.retry`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.scan` | 操作 | [`lifecycle.list-finds`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.settle` | 操作 | [`lifecycle.settle`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/operation/maintenance.clean` | 操作 | [`system.clean-device`](system.zh-CN.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-identity/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `team/orbit-identity/operation/review.list` | 操作 | [`review.list`](review.zh-CN.md) | — |
 | `team/orbit-identity/operation/review.request` | 操作 | [`review.submit`](review.zh-CN.md) | — |
 | `team/orbit-identity/operation/review.revised` | 操作 | [`review.revise`](review.zh-CN.md) | — |
 | `team/orbit-identity/operation/review.timeline` | 操作 | [`review.list-steps`](review.zh-CN.md) | — |
+| `team/orbit-identity/operation/store.catalog` | 操作 | [`store.catalog`](store.zh-CN.md) | — |
+| `team/orbit-identity/operation/store.status` | 操作 | [`store.status`](store.zh-CN.md) | — |
+| `team/orbit-identity/operation/task.accept` | 操作 | [`mention.convert`](mention.zh-CN.md) | — |
 | `team/orbit-identity/operation/task.create` | 操作 | [`task.create`](task.zh-CN.md) | — |
 | `team/orbit-identity/operation/task.link` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `team/orbit-identity/operation/task.toggle` | 操作 | [`task.finish`](task.zh-CN.md) | — |
@@ -300,9 +340,15 @@
 | `team/orbit-identity/property/Types` | 属性 | [`Types`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/added` | 属性 | [`added`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/editor-width` | 属性 | [`editor-width`](layout.zh-CN.md) | — |
+| `team/orbit-identity/property/orbit_notify_rewrites` | 属性 | [`orbit_notify_rewrites`](mention.zh-CN.md) | — |
+| `team/orbit-identity/property/orbit_notify_round` | 属性 | [`orbit_notify_round`](mention.zh-CN.md) | — |
+| `team/orbit-identity/property/orbit_notify_senders` | 属性 | [`orbit_notify_senders`](mention.zh-CN.md) | — |
 | `team/orbit-identity/property/updated` | 属性 | [`updated`](property.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/log/documents/<id>.json` | 记录 | [`document.files`](document.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/log/events/<uuid>.json` | 记录 | [`comment.threads`](comment.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/log/lifecycle/<uuid>.json` | 记录 | [`lifecycle.outcomes`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json` | 记录 | [`identity.devices`](identity.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/team/members.json` | 记录 | [`identity.earlier-names`](identity.zh-CN.md) | — |
 | `team/orbit-identity/setting/access.enforce` | 设置 | [`access.enforce-rules`](access.zh-CN.md) | — |
 | `team/orbit-identity/setting/autoAttributeNewNotes` | 设置 | [`property.auto-author`](property.zh-CN.md) | — |
 | `team/orbit-identity/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
@@ -319,7 +365,7 @@
 | `team/orbit-notify/command/open-bulletin` | 命令 | [`activity.open`](activity.zh-CN.md) | — |
 | `team/orbit-notify/command/open-inbox` | 命令 | [`inbox.open`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/command/request-permission` | 命令 | [`notify.send-test`](notify.zh-CN.md) | — |
-| `team/orbit-notify/command/resend-mentions` | 命令 | 已停用 | 在笔记的菜单里：再通知一次被提到的人。 |
+| `team/orbit-notify/command/resend-mentions` | 命令 | [`mention.resend`](mention.zh-CN.md) | — |
 | `team/orbit-notify/command/retry-banners` | 命令 | [`notify.send-test`](notify.zh-CN.md) | — |
 | `team/orbit-notify/command/send-test-banner` | 命令 | [`notify.send-test`](notify.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.ack` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
@@ -330,8 +376,10 @@
 | `team/orbit-notify/operation/notify.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.notice` | 操作 | [`message.create`](message.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.read` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
+| `team/orbit-notify/operation/notify.resend` | 操作 | [`mention.resend`](mention.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.restore` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.review` | 操作 | [`review.hand-in`](review.zh-CN.md) | — |
+| `team/orbit-notify/operation/notify.stats` | 操作 | [`metrics.list`](metrics.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.withdraw` | 操作 | [`message.withdraw`](message.zh-CN.md) | — |
 | `team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | 记录 | [`inbox.marks`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json` | 记录 | [`message.messages`](message.zh-CN.md) | — |
@@ -356,6 +404,7 @@
 | `team/orbit-projects/command/publish` | 命令 | [`forge.publish-note`](forge.zh-CN.md) | — |
 | `team/orbit-projects/command/refresh` | 命令 | 已停用 | 项目视图自己更新，视图里有“重新加载”。 |
 | `team/orbit-projects/operation/projects.list` | 操作 | [`project.list`](project.zh-CN.md) | — |
+| `team/orbit-projects/operation/projects.set` | 操作 | [`project.connect`](project.zh-CN.md) | — |
 | `team/orbit-projects/operation/projects.status` | 操作 | [`project.list`](project.zh-CN.md) | — |
 | `team/orbit-projects/record/Collaboration/records/publications/<uuid>.json` | 记录 | [`forge.publications`](forge.zh-CN.md) | — |
 | `team/orbit-projects/record/Tools/obsidian/projects.json` | 记录 | [`project.projects`](project.zh-CN.md) | — |
@@ -403,8 +452,12 @@
 | `team/orbit-sync/operation/sync.signers` | 操作 | [`guard.pin-signers`](guard.zh-CN.md) | — |
 | `team/orbit-sync/operation/sync.status` | 操作 | [`sync.status`](sync.zh-CN.md) | — |
 | `team/orbit-sync/record/.git/orbit-sync.pause` | 记录 | [`sync.stops`](sync.zh-CN.md) | — |
+| `team/orbit-sync/record/.git/orbit-sync/signers-pin.json` | 记录 | [`guard.signer-pin`](guard.zh-CN.md) | — |
 | `team/orbit-sync/record/<config>/plugins/orbit-sync/device.json` | 记录 | [`sync.decisions`](sync.zh-CN.md) | — |
+| `team/orbit-sync/record/Collaboration/state/conflicts/<uuid>.json` | 记录 | [`sync.conflicts`](sync.zh-CN.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | 记录 | [`layout.team-template`](layout.zh-CN.md) | — |
+| `team/orbit-sync/record/Tools/obsidian/protection.json` | 记录 | [`guard.protected`](guard.zh-CN.md) | — |
+| `team/orbit-sync/record/Tools/obsidian/sync.json` | 记录 | [`guard.maintainers`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/branch` | 设置 | [`git.branch`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/enabled` | 设置 | [`sync.method`](sync.zh-CN.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | 设置 | [`git.check-interval`](git.zh-CN.md) | — |
@@ -413,10 +466,15 @@
 | `team/orbit-sync/setting/letObsidianGit` | 设置 | [`git.runner`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/protection.privateFolder` | 设置 | [`guard.private-folder`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/remoteHeadProbe` | 设置 | [`git.ask-github-first`](git.zh-CN.md) | — |
-| `team/orbit-tweet-card/command/line-card-menu` | 命令 | 已停用 | 在卡片上按右键或菜单键。 |
+| `team/orbit-tweet-card/command/line-card-menu` | 命令 | [`card.open-menu`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/command/refresh-cards` | 命令 | [`card.refresh`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/command/toggle-line-card` | 命令 | [`card.toggle`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/operation/cards.refresh` | 操作 | [`card.refresh`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/operation/cards.resize` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/operation/cards.switch` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | 记录 | [`card.cache`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/align` | 设置 | [`card.align`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/blurSensitive` | 设置 | [`card.x-cover-sensitive`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/cacheSize` | 设置 | [`card.cache-limit`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/dateStyle` | 设置 | [`card.date-format`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/density` | 设置 | [`card.density`](card.zh-CN.md) | — |
@@ -426,18 +484,19 @@
 | `team/orbit-tweet-card/setting/namedLinks` | 设置 | [`card.named-links`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/offline` | 设置 | [`card.fetch-online`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/pasteLinks` | 设置 | [`card.paste-as-card`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/playInline` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/playInline` | 设置 | [`card.x-play-here`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/readingView` | 设置 | [`card.show-in`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/refreshHours` | 设置 | [`card.refresh-hours`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/scheme` | 设置 | [`card.color-scheme`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showMedia` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showMetrics` | 设置 | [`card.x-show-details`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showNotes` | 设置 | [`card.x-show-details`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showPreviews` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showQuotes` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showReplyTo` | 设置 | [`card.x-show-details`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showMedia` | 设置 | [`card.x-media`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showMetrics` | 设置 | [`card.x-counts`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showNotes` | 设置 | [`card.x-community-notes`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showPreviews` | 设置 | [`card.x-previews`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showQuotes` | 设置 | [`card.x-quotes`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showReplyTo` | 设置 | [`card.x-reply-to`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/skipArchive` | 设置 | [`card.show-in-archive`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/width` | 设置 | [`card.width`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/view/settings:orbit-tweet-card` | settings | [`card.kept`](card.zh-CN.md) | — |
 
 ## 已停用的旧设置
 
@@ -488,7 +547,6 @@
 | 个人版 | `orbit-pdf` | `usePrintStyles` | 由界面记住 |
 | 个人版 | `orbit-pdf` | `wrapCode` | 由界面记住 |
 | 个人版 | `orbit-pdf` | `zoomMode` | 由界面记住 |
-| 个人版 | `orbit-personal` | `comments.marginWidth` | 自动记住上次选择 |
 | 个人版 | `orbit-personal` | `comments.showResolved` | 由界面记住 |
 | 个人版 | `orbit-personal` | `guide` | 改为状态记录 |
 | 个人版 | `orbit-personal` | `textWidthSliderLength` | 由程序自动决定 |
@@ -508,8 +566,6 @@
 | 团队版 | `orbit-board` | `showDone` | 自动记住上次选择 |
 | 团队版 | `orbit-board` | `showSecondary` | 自动记住上次选择 |
 | 团队版 | `orbit-board` | `sorts` | 由界面记住 |
-| 团队版 | `orbit-comments` | `marginWidth` | 自动记住上次选择 |
-| 团队版 | `orbit-comments` | `showResolved` | 由界面记住 |
 | 团队版 | `orbit-identity` | `decisionFormat` | 由程序自动决定 |
 | 团队版 | `orbit-identity` | `defaultFolder` | 由程序自动决定 |
 | 团队版 | `orbit-identity` | `enableFolderAttribution` | 已移除 |
@@ -531,12 +587,35 @@
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.policy` | 合并入 `config.team-policy` |
 | 团队版 | `orbit-sync` | `sync.json:startup` | 改为数据记录 |
 | 团队版 | `orbit-sync` | `upstream` | 改为状态记录 |
-| 团队版 | `orbit-tweet-card` | `blurSensitive` | 由程序自动决定 |
 
 ## 功能对应关系
 
 | 旧功能来源 | 现在 |
 | --- | --- |
+| `content/card.agent` | [`card.agent`](card.zh-CN.md) |
+| `content/card.cache` | [`card.cache`](card.zh-CN.md) |
+| `content/card.diagnostics` | [`card.diagnostics`](card.zh-CN.md) |
+| `content/card.github` | [`card.github`](card.zh-CN.md) |
+| `content/card.github-private` | [`card.github-private`](card.zh-CN.md) |
+| `content/card.language` | [`card.language`](card.zh-CN.md) |
+| `content/card.link-rule` | [`card.link-rule`](card.zh-CN.md) |
+| `content/card.load-policy` | [`card.load-policy`](card.zh-CN.md) |
+| `content/card.look` | [`card.look`](card.zh-CN.md) |
+| `content/card.menu` | [`card.menu`](card.zh-CN.md) |
+| `content/card.offline` | [`card.offline`](card.zh-CN.md) |
+| `content/card.paste` | [`card.paste`](card.zh-CN.md) |
+| `content/card.refresh` | [`card.refresh`](card.zh-CN.md) |
+| `content/card.refused-reason` | [`card.refused-reason`](card.zh-CN.md) |
+| `content/card.respect-rules` | [`card.respect-rules`](card.zh-CN.md) |
+| `content/card.safe-fetch` | [`card.safe-fetch`](card.zh-CN.md) |
+| `content/card.show` | [`card.show`](card.zh-CN.md) |
+| `content/card.skip-archive` | [`card.skip-archive`](card.zh-CN.md) |
+| `content/card.team-settings` | [`card.team-settings`](card.zh-CN.md) |
+| `content/card.web` | [`card.web`](card.zh-CN.md) |
+| `content/card.width` | [`card.width`](card.zh-CN.md) |
+| `content/card.x-article` | [`card.x-article`](card.zh-CN.md) |
+| `content/card.x-fetch` | [`card.x-fetch`](card.zh-CN.md) |
+| `content/card.x-post` | [`card.x-post`](card.zh-CN.md) |
 | `content/component.choice-block` | [`component.decision-block`](component.zh-CN.md) |
 | `content/component.vote-block` | [`component.decision-block`](component.zh-CN.md) |
 | `content/diagram.buttons` | [`diagram.buttons`](diagram.zh-CN.md) |
@@ -1049,6 +1128,7 @@
 | `kernel/board.bridge-layout` | [`graph.positions`](graph.zh-CN.md) |
 | `kernel/calendar.bridge-ack` | [`calendar.acknowledge`](calendar.zh-CN.md) |
 | `kernel/calendar.bridge-reminders` | [`calendar.reminders`](calendar.zh-CN.md) |
+| `kernel/card.bridge-control` | [`card.agent`](card.zh-CN.md) |
 | `kernel/comment.bridge-attributed` | [`comment.agent-write`](comment.zh-CN.md) |
 | `kernel/comment.bridge-reactions` | [`comment.react`](comment.zh-CN.md) |
 | `kernel/comment.bridge-receipt` | [`comment.send-once`](comment.zh-CN.md) |
@@ -1200,11 +1280,13 @@
 | `kernel/ui.owner-overlays` | [`ui.owner-overlays`](ui.zh-CN.md) |
 | `kernel/ui.window-styles` | [`ui.window-styles`](ui.zh-CN.md) |
 | `settings/board.commands-and-menus` | [`board.open`](board.zh-CN.md) |
+| `settings/card.commands-and-menus` | [`card.menu`](card.zh-CN.md) |
 | `settings/comment.commands-hotkeys-menus` | [`comment.write`](comment.zh-CN.md) |
 | `settings/config.appearance-keep` | [`config.own-appearance`](config.zh-CN.md) |
 | `settings/config.board-project-root` | [`config.project-root`](config.zh-CN.md) |
 | `settings/config.board-scan-scope` | [`document.scan-scope`](document.zh-CN.md) |
 | `settings/config.board-team-defaults` | [`board.shared-views`](board.zh-CN.md) |
+| `settings/config.cards-settings` | [`card.look`](card.zh-CN.md) |
 | `settings/config.comments-settings` | [`comment.margin`](comment.zh-CN.md) |
 | `settings/config.corrupt-settings-guard` | [`config.corrupt-guard`](config.zh-CN.md) |
 | `settings/config.diagrams-settings` | [`diagram.settings`](diagram.zh-CN.md) |

@@ -78,15 +78,15 @@ export function isDocumentNode(value: Element | Document): value is Document {
   return value.nodeType === 9;
 }
 
-export function createContext(root: Element | Document, pannable?: ElementRule): InspectContext | null {
+export function createContext(root: Element | Document, pannable?: ElementRule): InspectContext {
   const isDoc = isDocumentNode(root);
   const doc = isDoc ? root : root.ownerDocument;
-  if (!doc) return null;
+  if (!doc) throw new Error("inspect: the root belongs to no page");
   const view = doc.defaultView;
-  if (!view) return null;
+  if (!view) throw new Error("inspect: the page has no view");
   const rootEl = isDoc ? (root.body ?? root.documentElement) : root;
-  if (!rootEl || rootEl.nodeType !== 1) return null;
-  if (rootEl.isConnected === false) return null;
+  if (!rootEl || rootEl.nodeType !== 1) throw new Error("inspect: the page has no element to measure");
+  if (rootEl.isConnected === false) throw new Error("inspect: the root is not attached to its page");
   const scrollRoot = isDoc ? (doc.scrollingElement ?? doc.documentElement ?? rootEl) : rootEl;
   return {
     doc,
@@ -515,10 +515,16 @@ export function nodeRefOf(el: Element, rootEl: Element, ctx?: InspectContext): N
   return safeRole ? { ...base, role: safeRole } : base;
 }
 
-export function collectElements(rootEl: Element, maxElements: number, ignore: ((el: Element) => boolean) | null): Element[] {
+export interface Collected<T> {
+  readonly items: readonly T[];
+  readonly truncated: boolean;
+}
+
+export function collectElements(rootEl: Element, maxElements: number, ignore: ((el: Element) => boolean) | null): Collected<Element> {
   const result: Element[] = [];
   const stack: Element[] = [rootEl];
-  while (stack.length > 0 && result.length < maxElements) {
+  while (stack.length > 0) {
+    if (result.length >= maxElements) return { items: result, truncated: true };
     const current = stack.pop()!;
     if (ignore && ignore(current)) continue;
     result.push(current);
@@ -528,5 +534,5 @@ export function collectElements(rootEl: Element, maxElements: number, ignore: ((
       if (child) stack.push(child);
     }
   }
-  return result;
+  return { items: result, truncated: false };
 }

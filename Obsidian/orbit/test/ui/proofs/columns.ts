@@ -3,6 +3,7 @@ import type { Bench } from "../gallery/bench.ts";
 import type { Task } from "../gallery/ugly.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
+import { LEAST, TRACK } from "../../../src/ui/parts/columns/layout.ts";
 
 declare const orbit: Bench;
 type Row = { readonly id: string; readonly lane: string; readonly of?: string };
@@ -65,7 +66,7 @@ export const columns: readonly Proof[] = [
     }, width);
     assert.deepEqual(wrong, []);
   } })),
-  { name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
+  { tags: ["ui.components"], name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
     await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
     const seen = await screen.run(() => {
       const lane = document.querySelector('.orbit-columns-lane[data-lane="a"]')!, card = lane.querySelector('[data-id="p1"]')!.closest("[data-card]")!;
@@ -312,14 +313,15 @@ export const columns: readonly Proof[] = [
     assert.ok(Math.abs(keyed.c - pulled.c - 32) <= 2 && Math.abs(keyed.a - pulled.a) <= 34 && !keyed.outside, `the last column takes from the one before it: ${JSON.stringify([pulled, keyed])}`);
     assert.match(await screen.run(said) ?? "", /^“丙”宽 \d+ 个字$/);
 
+    const em = await screen.run(() => parseFloat(getComputedStyle(document.querySelector(".orbit-columns")!).fontSize));
     const far = await line("a");
-    await screen.drag(far, { x: far.x + 400, y: far.y });
+    await screen.drag(far, { x: far.x + keyed.b + keyed.c - (2 * LEAST - LEAST / 2) * em + 3, y: far.y });
     await screen.rest(80);
     const shut = await screen.run(seen);
     assert.ok(shut.b === 0 && shut.c > 0 && shut.a > keyed.a + 100 && !shut.outside, `pulled over it, a column is a strip: ${JSON.stringify(shut)}`);
     await screen.click(await screen.at('.orbit-columns-strip[data-lane="b"]'));
     await screen.rest(80);
-    assert.ok((await screen.run(seen)).b >= 16 * 16 - 1, "and comes back at a click");
+    assert.ok((await screen.run(seen)).b >= TRACK * em - 1, "and comes back at a click");
 
     for (const lane of ["a", "b"]) { await screen.run((lane: string) => { document.querySelector(`.orbit-columns-edge[data-line="${lane}"]`)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); }, lane); await screen.rest(50); }
     const even = await screen.run(seen);

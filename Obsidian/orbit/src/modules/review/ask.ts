@@ -1,4 +1,5 @@
 import { reviewLimits, reviewModule, reviews, type Enough, type Review, type ReviewRequest } from "../../contracts/review.ts";
+import { localRights } from "../../contracts/access.ts";
 import type { Context, Day, Eye, Implementation, Tx } from "../../kernel/index.ts";
 import type { Prepared, Reviews } from "./read.ts";
 import type { Held } from "./rights.ts";
@@ -32,7 +33,9 @@ function apply(tx: Tx, rows: readonly Review[], target: Review, plan: Plan, entr
 export function asking(context: Context, reads: Reviews): Pick<Ops, "submitReview" | "reviseReview" | "reopenReview" | "giveBackReview" | "updateReview" | "withdrawReview"> {
   const look = async (input: TargetInput, eye: Eye, needed = true) => reads.prepare(await prepare(input, eye, await reads.register(), reads.vault, needed), eye);
   const write = (tx: Tx, seen: Prepared, kind: Step, note = "", changes: Changes = {}) => {
-    if (seen.private && !reads.solo) refuse("private");
+    const solo = localRights(context, tx.by).solo;
+    if (reads.solo && !solo) refuse("not-yours");
+    if (seen.private && !solo) refuse("private");
     const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note;
     const now = rows.length ? reads.of(tx, seen.register, rows, version, seen.holds) : null;
     if (!now && kind !== "submit") refuse("no-review");
@@ -48,7 +51,7 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
     const previous = now?.held, prior = previous?.asked ?? [];
     const remove = new Set(kind === "give-back" ? [tx.by.person] : changes.remove);
     if (now?.people.some(one => one.decision && remove.has(one.person))) refuse("answered");
-    const plan: Plan = reads.solo ? { asked: [], enough: "one", due: null } : (() => {
+    const plan: Plan = solo ? { asked: [], enough: "one", due: null } : (() => {
       const { reviewers } = reads;
       const names = changes.add ?? (kind === "submit" && tx.by.agent ? [tx.by.person] : []);
       if (kind === "submit" && !names.length) refuse("nobody-asked");
@@ -66,11 +69,11 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       round, kind, version, versionAt, note: note.trim(), by: tx.by.person, agent: tx.by.agent?.id ?? null, at: momentOf(tx),
     };
     const held: Held = { ...plan, requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [], void: previous?.void ?? [] };
-    const review = now?.review ?? createReview(tx, file, { requests: held.requests, decisions: [], ...!reads.solo && plan }, seen.private);
+    const review = now?.review ?? createReview(tx, file, { requests: held.requests, decisions: [], ...!solo && plan }, seen.private);
     if (now) {
       const target = reads.recordFor(tx, rows, kind === "give-back" ? "reviewer" : "asker");
       if (!target && kind === "give-back") refuse("not-asked");
-      apply(tx, rows, target ?? rows[0]!, plan, entry, reads.solo ? {} : changes);
+      apply(tx, rows, target ?? rows[0]!, plan, entry, solo ? {} : changes);
     }
     return { review, file, round, state: reads.evaluate(held, version, seen.holds).evaluation.state, version };
   };

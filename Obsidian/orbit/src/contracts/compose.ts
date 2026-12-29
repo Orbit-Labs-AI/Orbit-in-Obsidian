@@ -43,7 +43,7 @@ export const along = shape({
   tasks: count({ zh: "一起过去的任务", en: "Tasks that went along" }),
 }, { zh: "什么跟着一起走了", en: "What went along" });
 export type Along = Of<typeof along>;
-const work = key("work", { zh: "这一次整理的编号，用来撤回", en: "The key of this piece of work, to take it back" });
+const work = key("work", { zh: "这一次重组的编号，用来撤回", en: "The key of this piece of work, to take it back" });
 const done = {
   work, along,
   stayed: list(text(500), 50, { zh: "什么没有跟着走，为什么", en: "What stayed behind, and why" }),
@@ -162,7 +162,7 @@ export const editThrough = operation({
 
 export const undoWork = operation({
   ...noteWork("compose.undo"),
-  name: { zh: "撤回整理", en: "Take a piece of work back" },
+  name: { zh: "撤回重组", en: "Undo a rearrangement" },
   what: { zh: "撤销移动、拆分或合并，还原内容、讨论、任务和链接。保留并列出后续改动。", en: "Undoes a move, split or join, restoring text, threads, tasks and links. Preserves and lists later edits." },
   input: shape({ work }),
   output: shape({ stayed: done.stayed }),
@@ -200,7 +200,7 @@ const pairs = list(pair, limits.blocks);
 const route = shape({ source: position, target: position, version: text(80), blocks: pairs });
 export type Route = Of<typeof route>;
 export const works = collection({
-  id: "compose.device", feature: "compose.recover", name: { zh: "笔记整理", en: "Work on notes" }, place: "device", most: 200, shownAs: "title",
+  id: "compose.device", feature: "compose.recover", name: { zh: "笔记重组", en: "Note rearrangements" }, place: "device", most: 200, shownAs: "title",
   key: { work: key("work") },
   fields: {
     does: acts, title: text(500, { zh: "一句话说明", en: "What it is, in one sentence" }),
@@ -213,10 +213,10 @@ export const works = collection({
 export type Work = Of<typeof keepWork.input>;
 export const keepWork = operation({
   id: "compose.set-work", feature: "compose.recover", does: "write", silent: true, agent: "never",
-  name: { zh: "记下整理的进度", en: "Keep how far a piece of work is" },
+  name: { zh: "记下重组的进度", en: "Keep how far a piece of work is" },
   what: { zh: "模块在每篇笔记写入前后记录进度，中断后继续或报告状态。", en: "The module records progress before and after each write for crash recovery and reporting." },
   input: shape({ work, ...works.fields }),
-  refuses: { "not-prepared": { zh: "只能记录正在进行的整理。", en: "Only work in progress can be recorded." } },
+  refuses: { "not-prepared": { zh: "只能记录正在进行的重组。", en: "Only work in progress can be recorded." } },
   writes: [writes(works, { create: true, fields: ["state", "steps", "pairs", "along", "stayed", "agent", "tracked"] })],
 });
 
@@ -251,14 +251,14 @@ export const movedBack = event({ id: "compose.moved-back", feature: "compose.fol
 
 export const resumeWork = operation({
   ...noteWork("compose.recover"),
-  name: { zh: "检查中断的整理", en: "Check interrupted work" },
+  name: { zh: "检查中断的重组", en: "Check interrupted work" },
   what: { zh: "由 Orbit 在启动时检查两篇笔记，只有原文没有变化时才继续。", en: "At startup Orbit checks both notes and resumes only if the source is unchanged." },
-  input: undoWork.input, says: (_, language) => language === "zh" ? "检查中断的整理" : "Check interrupted work",
+  input: undoWork.input, says: (_, language) => language === "zh" ? "检查中断的重组" : "Check interrupted work",
 });
 
 export const listWorks = operation({
   id: "compose.list", feature: "compose.recover", does: "read", agent: "may",
-  name: { zh: "列出最近的整理", en: "List recent work on notes" },
+  name: { zh: "列出最近的重组", en: "List recent work on notes" },
   what: { zh: "列出这台设备上最近的移动、拆分与合并，以及哪些没有做完。", en: "Lists recent moves, splits and joins on this device, including unfinished work." },
   input: shape({ open: maybe(flag({ zh: "只看没有做完的", en: "Only what isn't finished" })) }),
   output: shape({ works: list(shape({ work, does: acts, title: works.fields.title, state: states, paths: list(file({ zh: "涉及的笔记", en: "The notes that it touched" }), limits.steps) }), 200) }),
@@ -268,8 +268,8 @@ export const listWorks = operation({
 export const leaveSetting = setting({
   id: "compose.leave", feature: "compose.take-out", agent: "may", for: "person", level: "advanced", at: "general/window", order: 40, normal: "link",
   type: one(leaves),
-  name: { zh: "取出内容后，原处留下", en: "After taking text out, leave" }, short: { zh: "原处留下", en: "Left in place" },
-  what: { zh: "把内容变成新笔记或移走以后，原来的地方留下什么。", en: "What stays in the old place when text becomes a note of its own." },
+  name: { zh: "取出内容后原处保留", en: "Leave in place after extract" }, short: { zh: "原处留下", en: "Left in place" },
+  what: { zh: "决定将一段内容提取为新笔记或移走后，原位置保留链接、保留嵌入原文还是不留内容。可在单次操作中按需调整。", en: "Choose whether extracting text into another note leaves a link, embeds the moved text, or leaves nothing behind." },
   words: [
     { zh: "拆分 提取 移动 链接 嵌入 笔记重组", en: "split extract move link embed note composer" },
     { zh: "取出一段后原来的地方空了", en: "nothing is left where I took a passage out" },
@@ -284,12 +284,12 @@ export const leaveSetting = setting({
 const openAs = one({ move: { zh: "移到另一篇笔记", en: "Move to another note" }, split: { zh: "拆分笔记", en: "Split the note" }, join: { zh: "合并笔记", en: "Join notes" }, show: { zh: "在另一篇笔记里显示", en: "Show in another note" } });
 export const openCompose = operation({
   id: "compose.open", feature: "compose.choose", does: "read", agent: "may",
-  name: { zh: "整理笔记", en: "Rearrange notes" },
+  name: { zh: "重组笔记", en: "Rearrange notes" },
   what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Choose a destination or notes to split or join." },
   input: shape({ as: openAs, path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })), paths: maybe(list(text(1_100), limits.notes, { zh: "哪些笔记", en: "Which notes" })) }),
 });
 const icon = { move: "corner-up-right", split: "scissors", join: "combine", show: "copy-plus" } as const;
-export const composeDialog = dialog({ id: "compose.window", feature: "compose.choose", name: { zh: "整理笔记", en: "Rearrange notes" }, icon: "scissors", size: "medium", input: openCompose.input });
+export const composeDialog = dialog({ id: "compose.window", feature: "compose.choose", name: { zh: "重组笔记", en: "Rearrange notes" }, icon: "scissors", size: "medium", input: openCompose.input });
 
 const split = { input: { as: "split" }, icon: icon.split, name: { zh: "按小标题拆分…", en: "Split at headings…" } } as const;
 const join = { input: { as: "join" }, icon: icon.join, name: { zh: "合并笔记…", en: "Join notes…" } } as const;

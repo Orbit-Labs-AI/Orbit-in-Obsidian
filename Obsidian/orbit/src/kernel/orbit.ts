@@ -3,7 +3,7 @@ import type { Review, TeamWrite } from "./store/team-rights.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, type Call, type Caller, type Doing, type Eye, type Guard, type Looking, type May, type OperationEnd, type Options, type Outcome } from "./gate.ts";
+import { Gate, requestOf, type Call, type Caller, type Doing, type Eye, type Guard, type Looking, type May, type OperationEnd, type Options, type Outcome } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, layerAllowed, own, personSettings, settingLockAllowed, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -136,7 +136,10 @@ export interface Stay extends Speaker, Watch {
 export interface Context extends Watch {
   look(from: Speaker): Look & { readonly requested: RequestVia | undefined; readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
+  readonly privateCarried: boolean;
   readonly linked?: string | undefined;
+  /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
+  reread(): Promise<void>;
   receiveLog(paths: readonly string[]): Promise<void>;
   reviewTeamWrites(judge: (write: TeamWrite) => boolean): Review;
   readyToFoundTeam(): Promise<boolean>;
@@ -187,12 +190,6 @@ export interface Setup { readonly person?: string; readonly language?: keyof Wor
 export type ServiceCall = { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean; readonly via?: RequestVia; readonly localOperation?: string } &
   ({ readonly pressed: true; readonly operation: string; takePress(): boolean } | { readonly pressed?: false });
 
-function requestOf(who: Caller, person: string): RequestVia | undefined {
-  if (who.own || who.importing || who.external || who.cause || who.by.person !== person || who.signal.aborted) return;
-  if (who.by.agent) return who.via === "agent" && who.run && !who.run.shared && !who.run.signal.aborted ? "agent" : undefined;
-  return who.via === "window" || who.via === "note" ? who.via : undefined;
-}
-
 export type Provider<T> = T | { readonly for: (who: ServiceCall) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
@@ -200,6 +197,8 @@ export const operationEnded = signal<OperationEnd>("host.operationEnded");
 export const thrown = signal<{ readonly where: string; readonly error: unknown }>("host.thrown");
 type Hear = (value: any, from: Caller) => Promise<void>;
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
+/** Somebody asked that what lies on this device be read again. */
+export const rereading = signal<null>("host.rereading");
 const PATIENCE = 3000;
 const cycle = (path: Iterable<Part>, part: Part): Refusal => {
   const list = [...path], names = [...list.slice(list.indexOf(part)), part].map(one => one.id);
@@ -994,10 +993,13 @@ export class Orbit {
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };
     };
+    const privateFiles = this.store.privateFiles, host = this.host;
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
+      get privateCarried() { return privateFiles.carried && host.carrier !== undefined && host.carrier.kind !== "none"; },
       linked: this.store.log.linked,
+      reread: () => { living(); return this.reread(); },
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
@@ -1118,9 +1120,7 @@ export class Orbit {
           const readPrivate = this.#gate.look(who.by, life, from ? this.#gate.moduleReads(() => [who]).observe : reads.observe).readPrivate;
           const press = from && turn.pressed?.owner === part.id ? turn.pressed : undefined;
           const via = from && requestOf(who, this.person);
-          const cause = from && who.cause;
-          const localOperation = cause && cause.device === this.store.device && cause.by.person === this.person
-            && !cause.by.agent && (cause.via === "window" || cause.via === "note") && !cause.cause ? cause.op : undefined;
+          const localOperation = from && who.cause && this.#gate.localOperation(who.cause);
           const base = { module: part.id, by: who.by, signal: life, readPrivate,
             ...(via && { via }), ...(localOperation && { localOperation }) };
           return provider.for(Object.freeze(press ? {
@@ -1182,6 +1182,12 @@ export class Orbit {
   }
 
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
+
+  async reread(): Promise<void> {
+    await this.store.look();
+    const from = { by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
+    await Promise.all([...this.#hears.get(rereading) ?? []].map(hear => this.work.watch(rereading.id, () => hear(null, from))));
+  }
 
   async leaving(): Promise<void> {
     const value = Object.freeze({ until: new Date(this.host.clock.now() + 3000).toISOString() });

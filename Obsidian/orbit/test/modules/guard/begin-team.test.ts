@@ -5,7 +5,7 @@ import { beginTeam, handOverMaintainers, maintainerRoster, teamGuardStatus, team
 import { excludedFolders, watchedFolders } from "../../../src/contracts/document.ts";
 import { readScopeConfig } from "../../../src/modules/document/scope.ts";
 import { deletionLimit, guardStatus, privateFolder } from "../../../src/contracts/guard.ts";
-import { teamPolicy } from "../../../src/modules/config/sentence.ts";
+import { canLockValue } from "../../../src/modules/config/sentence.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -67,11 +67,9 @@ test("only a maintainer can suggest, lock, change and unlock the team deletion l
   await alice.start();
   await world.finish(alice.orbit.still());
   assert.equal(owner.workspace.kind === "team" && owner.workspace.role, "maintainer");
-  assert.equal(teamPolicy(deletionLimit, member.workspace, member.explain(deletionLimit)), undefined);
-  const policy = teamPolicy(deletionLimit, owner.workspace, owner.explain(deletionLimit));
-  assert.ok(policy?.canSuggest && policy.canLock);
-  assert.equal(teamPolicy({ ...deletionLimit, locks: [] }, owner.workspace, owner.explain(deletionLimit))?.canLock, false);
-  assert.equal(teamPolicy({ ...deletionLimit, private: true }, owner.workspace, owner.explain(deletionLimit)), undefined);
+  assert.ok(canLockValue(deletionLimit, owner.explain(deletionLimit).value));
+  assert.equal(canLockValue({ ...deletionLimit, locks: [] }, owner.explain(deletionLimit).value), false);
+  assert.equal(canLockValue({ ...deletionLimit, private: true }, owner.explain(deletionLimit).value), false);
   const agent = alice.orbit.as({ person: "alice", agent: { id: "helper" } }, "agent");
   const proposed = { for: "team" as const, set: { [watchedFolders.id]: ["Shared"] } };
   await assert.rejects(world.finish(agent.call(updateSettings, proposed, { key: "watch" })), { reason: "ask-first" });

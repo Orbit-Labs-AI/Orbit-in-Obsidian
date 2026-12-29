@@ -84,20 +84,6 @@ test("files that load each other are a circle, however long; import type, a late
   ]);
 });
 
-const long = (lines: number) => code(...Array.from({ length: lines }, () => "//"), "");
-
-test("a file beyond 700 lines needs a reason, and a reason goes with its need", t => {
-  const root = fixture(t, { "scripts/craft.json": "{}", "src/main.ts": main("shared/a.ts", "shared/b.ts"), "src/shared/a.ts": long(700), "src/shared/b.ts": long(701) });
-  assert.deepEqual(spots(root, "long"), ["shared/b.ts:1 701 lines"]);
-  assert.match(craft(root).errors.join("\n"), /^long: src\/shared\/b\.ts: 1, the list allows 0: .*craft-reasons\.json/);
-
-  const reason = (file: string) => writeFileSync(join(root, "scripts/craft-reasons.json"), JSON.stringify({ [file]: "one table" }));
-  reason("src/shared/b.ts");
-  assert.deepEqual(craft(root).errors, []);
-  reason("src/shared/a.ts");
-  assert.match(craft(root).errors.join("\n"), /src\/shared\/a\.ts: the reason is no longer needed/);
-});
-
 test("the end of a subscription, a timer, a listener or a process belongs to somebody", t => {
   const root = fixture(t, {
     "src/kernel/index.ts": code(

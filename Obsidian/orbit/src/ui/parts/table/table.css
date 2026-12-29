@@ -107,7 +107,7 @@
     background:
       linear-gradient(var(--orbit-line) 0 0) var(--orbit-gutter) 100% / 100% 1px no-repeat,
       linear-gradient(var(--orbit-bed) 0 0) calc(var(--orbit-gutter) - 8px) 0 / 100% 100% no-repeat,
-      var(--orbit-ground);
+      var(--orbit-bed);
   }
 
   .orbit-table-line:focus-visible > .orbit-table-title {

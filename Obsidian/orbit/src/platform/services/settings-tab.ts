@@ -7,6 +7,7 @@ import {
   type SettingDefinitionItem,
   type SettingDefinitionPage,
   type SettingDefinitionRender,
+  type SettingGroup,
   type SettingGroupItem,
 } from "obsidian";
 import type { SettingsTab, TabGroup, TabPage, TabRow } from "../../contracts/config.ts";
@@ -28,7 +29,7 @@ type SettingManager = {
 };
 
 type ExtendedRenderDef = SettingDefinitionRender & { id?: string };
-type ExtendedPageDef = SettingDefinitionPage & { id?: string };
+type ExtendedPageDef = SettingDefinitionPage & { id?: string; icon?: string };
 type ExtendedGroupDef = SettingDefinitionGroup & { id?: string };
 
 export interface SettingsTabController extends SettingsTab {
@@ -38,6 +39,27 @@ export interface SettingsTabController extends SettingsTab {
 }
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
+
+type RenderedItem = { readonly type?: string; readonly def?: ExtendedPageDef; readonly setting?: Setting & { setIcon?(name: string): void } };
+type RenderedGroup = { readonly children?: readonly RenderedItem[] };
+
+function isRenderedItem(value: unknown): value is RenderedItem {
+  if (typeof value !== "object" || value === null) return false;
+  return (!("type" in value) || typeof value.type === "string")
+    && (!("def" in value) || typeof value.def === "object" && value.def !== null)
+    && (!("setting" in value) || typeof value.setting === "object" && value.setting !== null);
+}
+
+function isRenderedGroup(value: unknown): value is RenderedGroup {
+  if (typeof value !== "object" || value === null) return false;
+  return !("children" in value) || Array.isArray(value.children) && value.children.every(isRenderedItem);
+}
+
+/** What Obsidian drew of the definitions it read, in a field its typings leave out. */
+function renderedGroupsOf(tab: object): readonly RenderedGroup[] {
+  const items: unknown = Reflect.get(tab, "renderedItems");
+  return Array.isArray(items) ? items.filter(isRenderedGroup) : [];
+}
 
 function containingPage(groups: readonly TabGroup[], target: string, path: readonly string[] = []): readonly string[] | undefined {
   for (const group of groups) for (const item of group.rows) {
@@ -91,6 +113,7 @@ export function createObsidianSettingsTab(
       left = null;
       for (const { stop } of gone.values()) end(stop);
     }
+    if ((manager()?.pageStack?.length ?? 0) === 0) paintIcons();
     for (const page of open) {
       const id = page.pagePath.at(-1);
       const def = id && defsById.get(id);
@@ -103,17 +126,48 @@ export function createObsidianSettingsTab(
     if (focused instanceof (doc.defaultView ?? window).HTMLElement && focused.isConnected && doc.activeElement !== focused) focused.focus({ preventScroll: true });
   };
 
-  const toItem = (row: TabRow | TabPage): SettingGroupItem => {
+  const paintIcons = () => {
+    for (const group of renderedGroupsOf(tab)) {
+      for (const child of group.children ?? []) {
+        if (child.type === "def" && child.def?.type === "page" && child.def.icon && typeof child.setting?.setIcon === "function") {
+          child.setting.setIcon(child.def.icon);
+        }
+      }
+    }
+  };
+
+  /** The heading with what belongs to it. Obsidian itself takes only the words of a heading. */
+  const head = (group: SettingGroup, { heading, says, scope }: TabGroup) => {
+    if (!heading || !says && !scope) return;
+    const view = group.listEl.ownerDocument, all = view.createDocumentFragment();
+    for (const [name, words] of [["title", heading], ["scope", scope], ["says", says]] as const) {
+      if (!words) continue;
+      const one = view.createElement("span");
+      one.className = "orbit-settings-heading-" + name;
+      one.textContent = words;
+      all.append(one);
+    }
+    group.setHeading(all);
+  };
+
+  let validatingIds = false;
+
+  const toItem = (row: TabRow | TabPage, group?: TabGroup): SettingGroupItem => {
     if (isPage(row)) {
+      let built: SettingDefinitionGroup[] | undefined;
       const def: ExtendedPageDef = {
         type: "page",
         id: row.id,
+        ...(row.icon ? { icon: row.icon } : {}),
         name: row.name,
         desc: row.desc,
         displayValue: () => row.value(),
         status: () => (row.warns() ? "warning" : null),
         visible: () => row.shown(),
-        items: row.groups.map(toGroup),
+        get items(): SettingDefinitionItem[] {
+          if (validatingIds) return [];
+          return built ??= row.groups.map(one => toGroup(one));
+        },
       };
       defsById.set(row.id, def);
       return def;
@@ -125,7 +179,8 @@ export function createObsidianSettingsTab(
       aliases: [...row.aliases],
       searchable: row.searchable,
       visible: () => row.shown(),
-      render: (setting: Setting) => {
+      render: (setting: Setting, around: SettingGroup) => {
+        if (group && around) head(around, group);
         const withNoInfo = setting as Setting & { setNoInfo?: () => Setting };
         if (typeof withNoInfo.setNoInfo === "function") withNoInfo.setNoInfo();
         else setting.infoEl.style.display = "none";
@@ -161,7 +216,7 @@ export function createObsidianSettingsTab(
       type: "group",
       ...(group.id ? { id: group.id } : {}),
       ...(group.heading ? { heading: group.heading } : {}),
-      cls: "orbit-settings-plain",
+      cls: "orbit-settings" + (group.look ? " orbit-settings-" + group.look : ""),
       ...(group.heading && features?.length && options.guide ? {
         extraButtons: [btn => {
           const placeholder = btn.extraSettingsEl;
@@ -185,7 +240,7 @@ export function createObsidianSettingsTab(
           placeholder.replaceWith(button);
         }],
       } : {}),
-      items: group.rows.map(toItem),
+      items: group.rows.map((row, at) => toItem(row, at === 0 ? group : undefined)),
     };
     return def;
   };
@@ -199,11 +254,30 @@ export function createObsidianSettingsTab(
 
     override getSettingDefinitions(): SettingDefinitionItem[] {
       defsById.clear();
-      return currentGroups.map(toGroup);
+      return currentGroups.map(one => toGroup(one));
+    }
+
+    loadSettingItems(): void {
+      validatingIds = true;
+      try {
+        const proto = Object.getPrototypeOf(OrbitSettingsTab.prototype) as { loadSettingItems?: () => void };
+        if (typeof proto.loadSettingItems === "function") proto.loadSettingItems.call(this);
+        else this.settingItems = this.getSettingDefinitions();
+      } finally {
+        validatingIds = false;
+      }
+    }
+
+    renderTab(): void {
+      const proto = Object.getPrototypeOf(OrbitSettingsTab.prototype) as { renderTab?: () => void };
+      if (typeof proto.renderTab === "function") proto.renderTab.call(this);
+      else super.display();
+      paintIcons();
     }
 
     override display(): void {
       super.display();
+      paintIcons();
     }
 
     override hide(): void {
@@ -250,12 +324,26 @@ export function createObsidianSettingsTab(
       setting.open();
       const tabId = (tab as unknown as { id?: string }).id ?? plugin.manifest.id;
       const pages = row ? containingPage(currentGroups, row) ?? path : path;
-      if (pages.length > 0 && setting.openPagePath) {
-        setting.openPagePath(tabId, [...pages], true);
+      let targetPath: readonly string[] = pages;
+      if (pages.length > 0 && defsById.size > 0) {
+        const valid: string[] = [];
+        for (const segment of pages) {
+          const def = defsById.get(segment);
+          if (!def || !("type" in def) || def.type !== "page") break;
+          valid.push(segment);
+        }
+        targetPath = valid;
+      }
+      if (targetPath.length > 0 && setting.openPagePath) {
+        setting.openPagePath(tabId, [...targetPath], true);
       } else {
         setting.openTabById(tabId);
       }
       if (row && setting.scrollToDefinition) {
+        if (!defsById.has(row) && path.length > 0) {
+          const pageDef = defsById.get(path[0]!) as ExtendedPageDef | undefined;
+          void pageDef?.items;
+        }
         const def = defsById.get(row);
         if (def) setting.scrollToDefinition(tab, def);
       }

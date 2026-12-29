@@ -35,6 +35,10 @@
     margin-inline-start: 16px;
   }
 
+  .orbit-list.orbit-stems:has(.orbit-checkbox) {
+    --orbit-pick: 24px;
+  }
+
   .orbit-list-line {
     --orbit-bed: var(--orbit-ground);
     align-items: center;
@@ -211,6 +215,13 @@
   .orbit-list-line[data-kind="group"] {
     min-block-size: 0;
     padding-block: 24px 4px;
+  }
+
+  /* A finger folds a group as well: its line is as high as a row there. */
+  @media (hover: none) {
+    .orbit-list-line[data-kind="group"] {
+      min-block-size: var(--orbit-row);
+    }
   }
 
   .orbit-list-line[data-kind="group"] > .orbit-list-name {

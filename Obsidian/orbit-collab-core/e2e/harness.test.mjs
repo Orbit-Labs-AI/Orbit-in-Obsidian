@@ -61,10 +61,31 @@ function fakePluginManager({ installed, enabled = installed, trusted = true, fet
   return { plugins, loads, overlaps, failures, hold };
 }
 
-function fakeVault(manager, { trust = false } = {}) {
+function fakeVault(manager, { trust = false, trustLabel = 'Trust author and enable plugins', modalClass = 'mod-trust-folder', keepModalOpen = false } = {}) {
   const screen = { trust, settings: false };
-  const button = { textContent: 'Trust author and enable plugins', click() { screen.trust = false; void manager.plugins.setEnable(true).then(() => { screen.settings = true; }); } };
-  globalThis.document = { querySelectorAll: selector => (selector === '.modal-container button' && screen.trust ? [button] : []) };
+  const cancel = { textContent: 'Browse vault in Restricted Mode', classList: { contains: name => name === 'mod-cancel' }, click() {} };
+  const enable = {
+    textContent: trustLabel,
+    classList: { contains: () => false },
+    click() {
+      if (keepModalOpen) {
+        void manager.plugins.setEnable(true);
+        return;
+      }
+      void (async () => {
+        await manager.plugins.setEnable(true);
+        screen.settings = true;
+        screen.trust = false;
+      })();
+    },
+  };
+  const modal = {
+    classList: { contains: name => name === modalClass },
+    querySelectorAll: selector => (selector === 'button' ? [cancel, enable] : []),
+  };
+  globalThis.document = {
+    querySelectorAll: selector => (selector === '.modal-container .modal' && screen.trust ? [modal] : []),
+  };
   globalThis.window = { app: { plugins: manager.plugins, setting: { close() { screen.settings = false; } } } };
   const host = Object.create(Host.prototype);
   host.device = { name: 'bob1' };
@@ -289,6 +310,25 @@ describe('starting the plugins of a device', () => {
     assert.deepEqual(result.missing, []);
     assert.equal(result.trusted, true);
     assert.equal(screen.settings, false);
+  });
+
+  it('clicks the Simplified Chinese trust button and leaves no dialog covering the page', async () => {
+    const manager = fakePluginManager({ installed: ['orbit'], enabled: ['orbit'], trusted: false });
+    const { host, screen } = fakeVault(manager, { trust: true, trustLabel: '信任仓库作者并启用插件', modalClass: 'mod-trust-folder' });
+    const result = await host.enablePlugins(['orbit'], { timeout: 3000 });
+    assert.equal(result.trusted, true);
+    assert.equal(screen.trust, false);
+    assert.equal(manager.plugins.isEnabled(), true);
+    assert.deepEqual(result.enabled, ['orbit']);
+    assert.deepEqual(result.errors, {});
+    assert.equal(screen.settings, false);
+  });
+
+  it('refuses to hand the walk a trust dialog that stayed open after enabling plugins', async () => {
+    const manager = fakePluginManager({ installed: ['a'], enabled: ['a'], trusted: false });
+    const { host, screen } = fakeVault(manager, { trust: true, keepModalOpen: true });
+    await assert.rejects(host.enablePlugins(['a'], { timeout: 250 }), /Trust dialog is still open/);
+    assert.equal(screen.trust, true);
   });
 
   it('lists a plugin that Obsidian has not loaded within the wait as missing, and never loads it a second time', async () => {

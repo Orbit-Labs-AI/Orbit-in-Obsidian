@@ -4,7 +4,7 @@ import { editorModule, fields, type FieldsService } from "../../../../src/contra
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
 import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import { createTask, submitTask, taskModule, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
-import { offer, Orbit, type Disk, type Host as Kernel, type Module } from "../../../../src/kernel/index.ts";
+import { files, offer, Orbit, type Disk, type Host as Kernel, type Module } from "../../../../src/kernel/index.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
@@ -44,7 +44,7 @@ export async function start() {
   const guard = rights();
   orbit = await Orbit.open(kernel(), [...modules, ...asked.has("comments") ? [{ of: commentModule, load: () => import("../../../../src/modules/comment/wire.ts") }] : [], named(new Map([["bob", "Bob Chen"]]), "ada"), ...asked.has("rights") ? [guard.module] : []], {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
-    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
+    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing), offer(files, { all: () => [], get: () => undefined, read: async () => "", bytes: async () => new Uint8Array(), write: async () => false, move: async () => false, trash: async () => {} })],
   });
   await orbit.caughtUp();
   const { me } = orbit;

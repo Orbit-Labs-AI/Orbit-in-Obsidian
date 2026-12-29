@@ -28,11 +28,11 @@ export function property<T, const M extends Meta>(spec: Omit<Property<T>, "kind"
 }
 
 export interface Writes<P extends "space" | "device" = "space" | "device"> {
-  readonly in: string; readonly place?: P; readonly create?: true; readonly delete?: true; readonly fields?: readonly string[]; readonly only?: Readonly<Record<string, readonly Json[]>>;
+  readonly in: string; readonly place?: P; readonly create?: true; readonly delete?: true; readonly restore?: true; readonly fields?: readonly string[]; readonly only?: Readonly<Record<string, readonly Json[]>>;
   readonly takes?: Readonly<Record<string, readonly Json[]>>;
 }
 export function writes<C extends AnyCollection>(of: C, what: {
-  readonly create?: true; readonly delete?: true; readonly fields?: readonly FieldOf<C>[];
+  readonly create?: true; readonly delete?: true; readonly restore?: true; readonly fields?: readonly FieldOf<C>[];
   readonly only?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
   readonly takes?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
 }): Writes<C extends Collection<any, any, any, infer P> ? P : "space" | "device"> {
@@ -157,6 +157,7 @@ export interface ViewData extends Surface {
   readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
   /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
   readonly picture?: true;
+  readonly keepLayout?: true;
 }
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number; readonly words?: readonly Words[] }
@@ -175,13 +176,19 @@ export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
   | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+  | { readonly kind: "act"; readonly id: string; readonly act: Press }
+  /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
+  | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Words; readonly says?: Words; readonly act?: Press; readonly or?: readonly Press[] }
+  /** A heading; what follows stands in its box. */
+  | { readonly kind: "section"; readonly id: string; readonly name: Words; readonly says?: Words; readonly scope?: "device" | "person" | "team" }
+  /** As a setting stands: its name, the full explanation, and its control at the right. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Words; readonly what: Words; readonly control: LineWord; readonly note?: Words };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }
 export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
-  readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
+  readonly at?: string | readonly string[]; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
   readonly needs?: "note" | "link";
@@ -236,7 +243,7 @@ export interface Pane {
   readonly composing: boolean;
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
-export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export interface PageNow { readonly path: string; readonly raw: string; readonly panes: readonly Pane[] }
 export type RequestVia = "window" | "note" | "agent";
 export type Origin =
   | { readonly is: "typed"; readonly pasted?: true; readonly history?: true }

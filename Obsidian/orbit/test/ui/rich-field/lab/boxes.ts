@@ -1,4 +1,5 @@
 import type { Base, Draft, DraftKey, Picked, SendingQuestion, Sent } from "../../../../src/ui/rich-field/index.ts";
+import type { FieldLanguage } from "../../../../src/ui/rich-field/words.ts";
 import { OTHERS, sleep, type LabHost } from "./harness.ts";
 
 export const BASE: Base = {
@@ -29,7 +30,7 @@ export interface BoxState {
   readonly locked: boolean | null;
 }
 
-export function boxes(lab: LabHost) {
+export function boxes(lab: LabHost, language?: FieldLanguage) {
   const box = { id: -1 };
   const on = <T>(fn: (id: number, ...rest: any[]) => T | Promise<T>, at?: number, ...rest: unknown[]): Promise<T> =>
     lab.eval(fn, at ?? box.id, ...rest);
@@ -39,7 +40,7 @@ export function boxes(lab: LabHost) {
     async open(options: Record<string, unknown> = {}): Promise<number> {
       box.id = await lab.eval(
         (opts: Record<string, unknown>) => (globalThis as any).__lab.open(opts),
-        { kind: "composer", note: OTHERS, ...options },
+        { kind: "composer", note: OTHERS, language, ...options },
       );
       await sleep(120);
       return box.id;

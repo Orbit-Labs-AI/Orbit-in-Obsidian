@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, readdir, rename, stat, writeFile } from "node:fs/promises";
@@ -12,8 +12,19 @@ import { projection } from "../../../../src/platform/host/storage.ts";
 import { handClock } from "../git-carrier/two.ts";
 import { sourceSays } from "../../../../src/contracts/history.ts";
 import { gitSource } from "../../../../src/platform/desktop/history/git.ts";
-import { bindBackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
+import { BackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
 
+
+function ownViews(t: TestContext, home: string) {
+  const key = process.platform === "win32" ? "TEMP" : "TMPDIR", previous = process.env[key];
+  process.env[key] = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+  assert.equal(tmpdir(), home);
+  return async () => (await readdir(home)).filter(name => name.startsWith("orbit-refs-"));
+}
 
 async function snapshotTree(dir: string, prefix = ""): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -49,19 +60,19 @@ async function streamFastImport(root: string, env: NodeJS.ProcessEnv, feed: (wri
 }
 
 test("starts no Git process before the first question and leaves the repository untouched", { tags: ["history.git-source"] }, async t => {
-  const { root, write, commit } = await lab(t);
+  const { root, write, commit, home } = await lab(t);
+  const views = ownViews(t, home);
   await write("note.md", "hello\nworld\n");
   const head = await commit("initial", "Alice");
   const before = await snapshotTree(root);
-  const viewsBefore = (await readdir(tmpdir())).filter(name => name.startsWith("orbit-refs-"));
 
   const source = gitSource(root);
   t.after(() => source.dispose());
   assert.equal(source.id, "git");
-  assert.deepEqual((await readdir(tmpdir())).filter(name => name.startsWith("orbit-refs-")), viewsBefore);
+  assert.deepEqual(await views(), []);
   assert.equal((await source.read([], new AbortController().signal)).size, 0);
   assert.equal((await source.authors!(new Map(), new AbortController().signal)).size, 0);
-  assert.deepEqual((await readdir(tmpdir())).filter(name => name.startsWith("orbit-refs-")), viewsBefore);
+  assert.deepEqual(await views(), []);
 
   const signal = new AbortController().signal;
   const listed = await source.list("note.md", { most: 20, after: null, since: null }, signal);
@@ -307,9 +318,10 @@ test("a failed backup read with readable HEAD reports partial Git history and wo
   const { root, write, commit } = await lab(t);
   await write("note.md", "head\n");
   const head = await commit("head");
-  const detach = bindBackupHistory(root, async () => { throw new Error("backup unreadable"); });
+  const backupHistory = new BackupHistory();
+  const detach = backupHistory.bind(root, async () => { throw new Error("backup unreadable"); });
   t.after(detach);
-  const source = gitSource(root);
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const listed = await source.list("note.md", { most: 20, after: null, since: null }, t.signal);
   assert.equal(listed.state, "partial");
@@ -472,18 +484,18 @@ test("lists 1,000 versions of a 700 KB note across a rename in under 300 ms", { 
 });
 
 test("rejects on caller abort and removes temporary view on dispose", { tags: ["history.git-source"] }, async t => {
-  const { root, write, commit } = await lab(t);
+  const { root, write, commit, home } = await lab(t);
+  const views = ownViews(t, home);
   await write("note.md", "hi\n");
   await commit("init");
-  const viewsBefore = new Set((await readdir(tmpdir())).filter(name => name.startsWith("orbit-refs-")));
 
   const source = gitSource(root);
   await assert.rejects(source.list("note.md", { most: 10, after: null, since: null }, AbortSignal.abort()));
   const listed = await source.list("note.md", { most: 10, after: null, since: null }, new AbortController().signal);
   assert.equal(listed.state, "ready");
+  assert.ok((await views()).length > 0);
   await source.dispose();
-  const viewsAfter = (await readdir(tmpdir())).filter(name => name.startsWith("orbit-refs-") && !viewsBefore.has(name));
-  assert.deepEqual(viewsAfter, []);
+  assert.deepEqual(await views(), []);
 });
 
 test("approved backup heads join HEAD once across moves and pages and lose access on desk close", { tags: ["history.git-source", "git.live-backup"] }, async t => {
@@ -512,7 +524,8 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
   await git("switch", "-q", "main");
   await write(path, "head");
   const main = await save("main", 1700000002);
-  const source = gitSource(root);
+  const backupHistory = new BackupHistory();
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const ask = { most: 10, after: null, since: null };
   const initial = await source.list(path, ask, signal);
@@ -521,7 +534,7 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
   const options = { root, configDir: ".obsidian", clock: handClock().clock, deviceDir: async () => home };
   let failed = false;
   const desk = createDesk({
-    options, carrier: new GitCarrier(options), local: projection(), mixed: () => false, paused: () => false,
+    options, backupHistory, carrier: new GitCarrier(options), local: projection(), mixed: () => false, paused: () => false,
     scope: async () => "c".repeat(64), sign: async line => ({ line, key: "key", signature: "sig" }),
   }, () => ({
     async approved(_, request) {
@@ -533,6 +546,10 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
     async confirm() { return false; },
   }), catalogue);
   t.after(() => desk.close());
+  const independent = gitSource(root);
+  t.after(() => independent.dispose());
+  const separate = await independent.list(path, ask, signal);
+  assert.deepEqual(separate.versions.map(v => v.id), ["git:" + main], "an unrelated source at the same root has no approval");
   const page = await source.list(path, { ...ask, most: 2, since: initial.mark }, signal);
   assert.equal(page.state, "ready");
   assert.deepEqual(page.versions.map(v => [v.id, v.isNew]), [["git:" + deleted, true], ["git:" + empty, true]]);
@@ -583,9 +600,10 @@ test("a failed HEAD walk cannot grant later backup pages permanent access after 
   await git("switch", "-q", "main");
   await rename(join(root, ".git/objects", tree.slice(0, 2), tree.slice(2)), join(home, "removed-tree"));
 
-  const detach = bindBackupHistory(root, async () => binding);
+  const backupHistory = new BackupHistory();
+  const detach = backupHistory.bind(root, async () => binding);
   t.after(detach);
-  const source = gitSource(root);
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const first = await source.list(path, { most: 1, after: null, since: null }, t.signal);
   assert.equal(first.state, "partial");

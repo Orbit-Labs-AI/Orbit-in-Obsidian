@@ -12,11 +12,17 @@ export function localAttribution(context: Context, scope: Pick<ScopeController, 
     const proof = pending.get(path);
     if (proof?.by === turn.by && proof.valid()) return proof;
   };
-  async function record(path: string, text: string, turn: Speaker) {
+  async function record(path: string, text: string, turn: Speaker, requested = false) {
     if (!host || !credit || turn.by.person !== context.me || pending.has(path) || !/\.md$/i.test(path) ||
       /\.excalidraw\.md$/i.test(path) || archivedPath(path) || !turn.may(credit, { path }).yes) return false;
-    const eligible = () => !context.signal.aborted && !turn.signal.aborted && context.isOn(property) && shared(path) &&
-      scope.check(path, context).reads && (context.workspace.kind === "team" ? context.setting(auto) && context.setting(teamScheme) !== "none" : context.setting(ownScheme) !== "none");
+    const team = context.workspace.kind === "team";
+    const creditMe = requested && team && context.look(turn).requested === "window";
+    const eligible = () => {
+      if (context.signal.aborted || turn.signal.aborted || !context.isOn(property) || !shared(path) || !scope.check(path, context).reads) return false;
+      if (!team) return context.setting(ownScheme) !== "none";
+      const scheme = context.setting(teamScheme);
+      return scheme !== "none" && (context.setting(auto) || creditMe && scheme === "seven");
+    };
     if (!eligible()) return false;
     const current = host.current(path);
     if (!current?.()) return false;
@@ -25,7 +31,7 @@ export function localAttribution(context: Context, scope: Pick<ScopeController, 
       if (!head.ok || head.keys.some(key => /^(?:(?:orbit_)?(?:authors?|owner|reviewers?)|excalidraw-plugin|template-.+)$/i.test(key))) return false;
     }
     const proof: Birth & Pick<Speaker, "by"> = {
-      by: turn.by, text, valid: () => pending.get(path) === proof && eligible() && current(),
+      by: turn.by, text, creditMe, valid: () => pending.get(path) === proof && eligible() && current(),
     };
     pending.set(path, proof);
     try {

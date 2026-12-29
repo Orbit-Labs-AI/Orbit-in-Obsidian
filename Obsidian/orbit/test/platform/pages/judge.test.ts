@@ -280,6 +280,165 @@ describe("judge of the one door into notes", () => {
   const records = (kit: MemoryPages) => [...kit.files].filter(([key]) => key.startsWith("device:private/conflicts/"))
     .map(([, record]) => JSON.parse(record) as { path: string; ours: string; theirs: string });
 
+  it("keeps the person's words from before a turn, once, when another program deletes the note mid-turn", async () => {
+    for (const [eventDuringTurn, closeDuringTurn, writeTo] of [
+      [true, false, "orbit-words"], [false, false, "orbit-words"],
+      [true, true, "orbit-words"], [true, false, "base line\n"],
+    ] as const) {
+      const { world, kit } = open("base line\n");
+      const pane = kit.openPane(path);
+      pane.type("mine-", 0);
+      kit.beforeProcess = async target => {
+        kit.beforeProcess = null;
+        if (closeDuringTurn) void kit.detachPane(pane);
+        kit.files.delete(target);
+        if (eventDuringTurn) await kit.engine.onFileDeleted(target);
+      };
+      assert.equal(await kit.service.turn(path, orbit, () => ({ write: writeTo, then: saved => saved }), never()), null);
+      if (!eventDuringTurn) {
+        kit.delete(path);
+        await kit.engine.settled();
+      }
+      await kit.engine.settled();
+      await world.run(world.now + 500);
+      assert.deepEqual(records(kit).map(record => record.ours), ["mine-base line\n"], JSON.stringify({ eventDuringTurn, closeDuringTurn, writeTo }));
+      assert.deepEqual(kit.outlived, [path], JSON.stringify({ eventDuringTurn, closeDuringTurn, writeTo }));
+      kit.dispose();
+    }
+  });
+
+  for (const close of ["closePane", "detachPane"] as const) {
+    it(`deletion does not undo a turn in a pane that started to ${close} before the edit`, async () => {
+      const { kit } = open("base\n");
+      const leaving = kit.openPane(path);
+      leaving.type("A", 0);
+      kit.openPane(path, "other");
+      kit.beforeProcess = () => { kit.beforeProcess = null; kit.delete(path); };
+      const writing = kit.service.turn(path, orbit, put("A", "X"), never());
+      const closing = kit[close](leaving);
+      assert.equal(await writing, null);
+      await closing;
+      await kit.engine.settled();
+      assert.deepEqual(records(kit).map(row => row.ours), ["Abase\n"]);
+      assert.deepEqual(kit.outlived, [path]);
+      kit.dispose();
+    });
+  }
+
+  for (const late of [false, true]) {
+    it(`a closed replacement accepts its own turn after a ${late ? "late" : "mid-turn"} deletion`, async () => {
+      const { kit, world } = open("base\n");
+      kit.openPane(path).type("A", 0);
+      let next: Promise<boolean | null> | undefined;
+      const replace = () => {
+        kit.seed(path, "new\n");
+        next = kit.service.turn(path, orbit, put("new", "finished"), never());
+      };
+      kit.beforeProcess = async () => {
+        kit.beforeProcess = null;
+        if (late) kit.files.delete(path);
+        else {
+          kit.delete(path);
+          replace();
+          await world.run(world.now + 1);
+        }
+      };
+      assert.equal(await kit.service.turn(path, orbit, put("A", "X"), never()), null);
+      if (late) {
+        kit.delete(path);
+        await kit.engine.settled();
+        await world.run(world.now + 500);
+        replace();
+      }
+      assert.equal(await next, true);
+      assert.equal(kit.readRaw(path), "finished\n");
+      assert.deepEqual(records(kit).map(row => row.ours), ["Abase\n"]);
+      assert.deepEqual(kit.outlived, [path]);
+      kit.dispose();
+    });
+  }
+
+  it("a transient missing file does not prevent later saves from its still-open pane", async () => {
+    const { kit } = open("base\n");
+    const pane = kit.openPane(path);
+    pane.type("mine-", 0);
+    kit.beforeProcess = target => { kit.beforeProcess = null; kit.files.delete(target); };
+    assert.equal(await kit.service.turn(path, orbit, put("mine-", "orbit"), never()), null);
+    kit.seed(path, "base\n");
+    pane.type(" more", pane.text.length);
+    assert.equal(await kit.save(path), true);
+    assert.equal(kit.readRaw(path), "mine-base\n more");
+    await kit.closePane(pane);
+    assert.equal(kit.readRaw(path), "mine-base\n more");
+    kit.dispose();
+  });
+
+  for (const remove of [true, false]) {
+    it(`an untouched closing section is not reversed when the turn ${remove ? "loses the file" : "is cancelled"}`, async () => {
+      const { kit } = open("base\n"), stop = new AbortController();
+      kit.openPane(path).type("A", 0);
+      let closing: Promise<boolean> | undefined;
+      kit.beforeProcess = () => {
+        kit.beforeProcess = null;
+        closing = kit.engine.onPaneClosing(path, "Abase\n", "base\n");
+        if (remove) kit.delete(path);
+        else stop.abort();
+      };
+      assert.equal(await kit.service.turn(path, orbit, put("A", "X"), stop.signal), null);
+      await closing;
+      await kit.engine.settled();
+      if (remove) {
+        assert.deepEqual(records(kit).map(row => row.ours), ["Abase\n"]);
+        assert.deepEqual(kit.outlived, [path]);
+      } else assert.equal(kit.readRaw(path), "Abase\n");
+      kit.dispose();
+    });
+  }
+
+  it("deleting during a two-pane turn keeps the later typing once, without the earlier pane snapshot", async () => {
+    const { kit } = open("base\n");
+    const pane = kit.openPane(path);
+    pane.type("A", 0);
+    kit.openPane(path, "other");
+    kit.beforeProcess = () => {
+      kit.beforeProcess = null;
+      pane.type("!", pane.text.indexOf("\n"));
+      kit.delete(path);
+    };
+    assert.equal(await kit.service.turn(path, orbit, put("A", "X"), never()), null);
+    await kit.engine.settled();
+    assert.deepEqual(records(kit).map(row => row.ours), ["Abase!\n"]);
+    assert.deepEqual(kit.outlived, [path]);
+    kit.dispose();
+  });
+
+  it("a recreated note waits for the deleted note's turn without giving it the new draft", async () => {
+    const { kit, world } = open("base\n");
+    kit.openPane(path).type("A", 0);
+    let second: Promise<boolean | null> | undefined, inside = false, overlap = false;
+    kit.beforeProcess = async () => {
+      kit.beforeProcess = null;
+      kit.delete(path);
+      kit.seed(path, "new\n");
+      kit.openPane(path).type("typed ", 0);
+      inside = true;
+      second = kit.service.turn(path, orbit, now => {
+        overlap = inside;
+        return put("new", "finished")(now);
+      }, never());
+      await world.run(world.now + 1);
+      inside = false;
+    };
+    assert.equal(await kit.service.turn(path, orbit, put("A", "X"), never()), null);
+    assert.equal(await second, true);
+    assert.equal(overlap, false);
+    await kit.engine.settled();
+    assert.equal(kit.readRaw(path), "typed finished\n");
+    assert.deepEqual(records(kit).map(row => row.ours), ["Abase\n"]);
+    assert.deepEqual(kit.outlived, [path]);
+    kit.dispose();
+  });
+
   it("keeps unsaved words on the disk when their note is deleted, and tells the person once", async () => {
     const { kit } = open("one\n\ntwo\n");
     const pane = kit.openPane(path);

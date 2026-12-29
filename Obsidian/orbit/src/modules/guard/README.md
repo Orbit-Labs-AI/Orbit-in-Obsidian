@@ -61,6 +61,8 @@ Only a person can use these operations, each with a fresh confirmation:
 
 Before replacing or removing an existing file, await `guard.beforeWrite(path, previous, "carrier")` with the exact previous bytes, then check that those bytes are still current. If saving fails, leave that file alone and show the refusal. Pages handles notes handed to its `note` method. Before the host opens, takeover calls `keepVersion` with the same device storage and the reason `takeover`. New files have no previous version.
 
+`privacyReady` tells a module whether the private folder policy is settled. A missing or false value blocks team-wide writing counts. It never grants permission to share a particular path.
+
 Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contribution. No guard means no transfer. Ask `privacy(path)` before exposing a path or its contents in a shared record, message or clash. Only `shared` is permission. This query does not change a review.
 
 Call `going` and `coming` with the entire proposed change in each direction, even if empty. Pass the blob ID as `version` for both arrivals and removals. Mark a new destination with `created` and an outgoing return to an earlier version with `earlier`. Check Git ignores without consulting the index. Pass `ignored: null` on a refused check, a warning on stderr or unreadable rules, including nested `.gitignore` files and `.git/info/exclude`. Install the current lookup with `ignoresChanged`; replace it when rules change and detach it when Git stops. Check again on `policyChanged` and `deletionDecided`. Discard a transfer plan if `generation` changes.
