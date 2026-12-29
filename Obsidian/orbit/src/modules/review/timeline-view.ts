@@ -311,7 +311,7 @@ export function timelinePart(context: Context, reads: Reviews, names: Names): Pa
     const { held } = reads.standing(stay, records, null), looker = lookerOf(context, stay, names);
     const row = (id: string, { kind, round, at, by }: { readonly kind: keyof typeof ROW_KINDS; readonly round: number; readonly at: string; readonly by: string }, said: string, agent: string | null, mark: Mark): { readonly at: string; readonly row: Row } => {
       const label = stay.say({ zh: `第 ${round} 轮 · ${ROW_KINDS[kind].zh}`, en: `Round ${round} · ${ROW_KINDS[kind].en}` }), day = localDay(Date.parse(at)) as Day;
-      const who: Name | null = agent ? names.of(by, agent) : looker.solo ? null : peopleOf([by], looker);
+      const who: Name | null = agent ? names.of(by, agent) : looker.solo || !by ? null : peopleOf([by], looker);
       return { at, row: { key: id, title: said ? `${label} — ${said}` : label, mark, under: who ? { words: { zh: "{who}，{day}", en: "{who}, {day}" }, with: { who, day: { day } } } : { words: { zh: "{day}", en: "{day}" }, with: { day: { day } } } } };
     };
     show([
