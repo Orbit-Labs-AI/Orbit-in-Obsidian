@@ -52,7 +52,7 @@ type Steps = readonly (readonly [string, () => Promise<void>])[];
 const pressBelow = async (label: string, words: string) => {
   await hand.until(label, words => {
     const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
-    found?.scrollIntoView({ block: "nearest" });
+    found?.scrollIntoView({ block: "center" });
     return !!found;
   }, words);
   await hand.press(label, words);
@@ -296,15 +296,15 @@ const note: Steps = [
     const closed = open + "\n```";
     await hand.until("the exact preview", (expected: string) => [...document.querySelectorAll(".orbit-agent-text")].some(box => box.textContent === expected), closed);
     await hand.until("the insertion press", shows, "Insert partial answer below the paragraph");
-    await hand.press("copy", "Copy the answer");
+    await pressBelow("copy", "Copy the answer");
     await hand.until("what was copied", () => (window as any).copied !== undefined);
     assert.equal(await hand.run(() => (window as any).copied), open);
     await reads(before);
     await hand.picture("7-open-code");
     await small("7-open-code");
-    await hand.press("insert", "Insert partial answer below the paragraph");
+    await pressBelow("insert", "Insert partial answer below the paragraph");
     await reads(before + "\n\n" + closed);
-    await hand.press("undo code", "Undo the answer");
+    await pressBelow("undo code", "Undo the answer");
     await reads(before);
     await hand.picture("8-code-undone");
   }],
