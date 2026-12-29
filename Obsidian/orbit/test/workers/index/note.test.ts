@@ -1,8 +1,46 @@
 import { strict as assert } from "node:assert";
+import { resolve as resolvePath } from "node:path";
 import { test } from "node:test";
+import { build } from "esbuild";
+import { buildWorkers } from "../../../scripts/build.ts";
+import { readYaml } from "../../../src/shared/markdown/yaml.ts";
 import { blockKinds } from "../../../src/shared/search/types.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import { sheetOf } from "../../../src/workers/index/note.ts";
+
+test("the isolated index validates properties without shipping editor diagnostics", async () => {
+  const root = resolvePath(import.meta.dirname, "../../..");
+  const { metafile } = await buildWorkers(root, ["src/workers/index.ts"]);
+  const inputs = metafile!.outputs["workers/index.js"]!.inputs;
+  assert.ok(inputs["src/workers/index/note.ts"]!.bytesInOutput > 0);
+  for (const file of ["yaml-errors", "yaml-read"]) {
+    assert.equal(inputs[`src/shared/markdown/${file}.ts`]?.bytesInOutput ?? 0, 0, file);
+  }
+});
+
+test("meaning and ranking leave sheet matching in the index worker", async () => {
+  const { metafile } = await build({
+    absWorkingDir: resolvePath(import.meta.dirname, "../../.."),
+    entryPoints: ["src/modules/search/meaning.ts", "src/modules/search/rank.ts"],
+    bundle: true, outdir: "out", write: false, metafile: true, platform: "browser", external: ["obsidian", "node:*"],
+  });
+  for (const { inputs } of Object.values(metafile.outputs)) {
+    assert.equal(inputs["src/shared/search/words.ts"]?.bytesInOutput ?? 0, 0);
+  }
+});
+
+test("index properties follow the editor's YAML validation, including alias and depth limits", () => {
+  for (const body of [
+    "a: &value [first, second]\nb: *value", "a: true\nb: false\nc: 0\nd: null", "a: {x: [1, false]}",
+    "a: &loop [*loop]", "a: *unknown", "a: one\na: two", "a: \"unfinished", "a: !!set {value: null}",
+    "a: &x value\nb: [" + Array(51).fill("*x").join(",") + "]", "a: " + "[".repeat(33) + "]".repeat(33),
+    "? [one, two]\n: three", "- a\n- b", "# nothing", "a: !local value",
+  ]) {
+    const parsed = readYaml(body);
+    const sheet = sheetOf("Index.md", `---\n${body}\n---\nBody`, () => null);
+    assert.deepEqual(Object.keys(sheet.properties), parsed.ok ? parsed.keys : [], body);
+  }
+});
 
 const resolve = (files: readonly string[]) => (link: string, from: string) => {
   const clean = link.split("#", 1)[0]!.toLowerCase();
