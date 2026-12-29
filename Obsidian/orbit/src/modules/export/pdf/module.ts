@@ -1,4 +1,5 @@
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
+import { priorChoices } from "../choices.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
 import { defaultPaperForLanguage } from "../../../shared/word-themes.ts";
@@ -29,7 +30,8 @@ export class ExportPdfModule {
   unloaded = false;
   readonly #memory: ExportMemory;
   readonly #language: () => "zh" | "en";
-  #choices: ExportChoices = { replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss };
+  #prior: ExportChoices = priorChoices({});
+  #choices: Partial<ExportChoices> = {};
   #documentFactory: ((files: readonly ExportNoteRef[], title: string) => PrintDocument) | null = null;
 
   constructor(adapter: ExportHostAdapter, memory: ExportMemory, language: () => "zh" | "en") {
@@ -130,20 +132,22 @@ export class ExportPdfModule {
   }
 
   async load(): Promise<void> {
-    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
-    this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
+    const old = await this.adapter.readOldChoices(), own = this.#memory.read() ?? old;
+    const found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
+    this.#prior = priorChoices(old);
+    this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#prior, ...this.#choices };
   }
 
   async rememberSettings(next: PdfSettings | null, dir?: string): Promise<void> {
     if (this.unloaded) return;
-    this.settings = { ...this.settings, ...next, ...this.#choices, lastDir: dir || this.settings.lastDir };
+    this.settings = { ...this.settings, ...next, ...this.#prior, ...this.#choices, lastDir: dir || this.settings.lastDir };
     const { replaceBuiltin: _replaceBuiltin, customCss: _customCss, ...memory } = this.settings;
     await this.#memory.write(memory);
   }
 
-  choose(next: ExportChoices): void {
+  choose(next: Partial<ExportChoices>): void {
     this.#choices = next;
-    this.settings = { ...this.settings, ...next };
+    this.settings = { ...this.settings, ...this.#prior, ...next };
   }
 
   stop(): void {
