@@ -340,7 +340,7 @@ test("With finished declared, view.done picks the latest-finished items regardle
   assert.equal(allByFilter.hidden.done, 0)
 })
 
-test("Every head, cell and total carry all and done beside count, including done left out by view.done alone", () => {
+test("Every head, cell and total carry all and done beside count, including done left out by view.done alone", { tags: ["board.progress"] }, () => {
   interface Item { id: string; project: string; status: string; finished?: string }
   const src: RowSource<Item> = {
     id: x => x.id,

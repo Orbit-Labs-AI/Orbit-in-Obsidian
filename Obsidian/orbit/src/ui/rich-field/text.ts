@@ -188,8 +188,8 @@ export class OrbitText extends Writer implements Text {
     }
   }
 
-  protected override restore(text: string, picks?: readonly Picked[]): void {
-    super.restore(text, picks);
+  protected override restore(text: string, picks?: readonly Picked[], lapsed?: readonly Picked[]): void {
+    super.restore(text, picks, lapsed);
     if (!this.field && !this.gone && (text !== this.#base.text || this.writing.sending)) this.#open();
   }
 
