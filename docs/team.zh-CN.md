@@ -16,6 +16,7 @@
 | 页面 | 回答的问题 |
 | --- | --- |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
+| [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
 
 ## 通用指南页面
 
@@ -25,6 +26,7 @@
 | --- | --- |
 | [开始使用 Orbit](guide/start.zh-CN.md) | 怎么安装，先试什么？ |
 | [按你的习惯设置 Orbit](guide/settings.zh-CN.md) | 怎么改变它的行为，停用不需要的功能？ |
+| [从旧版本换过来](guide/earlier.zh-CN.md) | 原来的任务、评论和设置会怎样？ |
 
 ### 写笔记
 
@@ -40,13 +42,19 @@
 | 页面 | 回答的问题 |
 | --- | --- |
 | [管理任务](guide/tasks.zh-CN.md) | 怎样记下要做的事，看清接下来做什么？ |
+| [安排看板的显示方式](guide/board.zh-CN.md) | 怎样得到需要的视图，并把它保存下来？ |
+| [看清任务之间的先后](guide/plan.zh-CN.md) | 先要做什么，全部什么时候能完成？ |
 | [做决定](guide/decide.zh-CN.md) | 怎样比较几个办法，以后还知道当初为什么这样选？ |
 
 ### Agent
 
 | 页面 | 回答的问题 |
 | --- | --- |
+| [在笔记里叫 Agent](guide/ask-agent.zh-CN.md) | 怎样在写作的地方让 Agent 做事？ |
+| [和 AlphainO 对话](guide/chat.zh-CN.md) | 怎样带着自己的笔记，和 Agent 把一件事谈清楚？ |
 | [审阅 Agent 写的笔记](guide/agent-notes.zh-CN.md) | Agent 写完了一篇笔记，怎样通过或退回？ |
+| [选择模型，控制费用](guide/models.zh-CN.md) | 用哪个模型，要花多少钱，会把什么发给它？ |
+| [决定 Agent 能做什么](guide/agents.zh-CN.md) | 这里有哪些 Agent，能用什么工具，哪些事不用问我就能做？ |
 
 ### 查找和回顾
 

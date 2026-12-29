@@ -738,7 +738,7 @@ export const Picker = component({
     return createElement("div", ui.at(undefined, { multiple, open: open.value }),
       createElement(Field, {
         label, place, note, problem, locked, scope, onReset, changed,
-        framed: !multiple,
+        framed: false,
         invalid: Boolean(problem),
         controlId: ids.control,
         labelId: ids.label,

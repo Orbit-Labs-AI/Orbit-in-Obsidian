@@ -341,10 +341,11 @@ export class PagesEngine {
 
   async recover(): Promise<RecoveryReport> {
     const journal = this.#adapter.journal;
-    if (!journal || this.#adapter.signal.aborted) return { recovered: [], cleared: 0, skipped: [] };
+    if (!journal || this.#adapter.signal.aborted) return { recovered: [], kept: [], cleared: 0, skipped: [] };
     const entries = await journal.all();
-    if (!entries.length) return { recovered: [], cleared: 0, skipped: [] };
     const recovered: string[] = [];
+    const kept: RecoveryReport["kept"][number][] = [];
+    const offers = new Map<string, { bytes: Uint8Array; records: string[] }>();
     const skipped: string[] = [];
     let cleared = 0;
     for (const entry of entries) {
@@ -360,26 +361,50 @@ export class PagesEngine {
           const { path } = page;
           if (page.gone || this.#adapter.signal.aborted) return;
           const stamp = await this.#adapter.stamp?.(path);
-          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) {
-            await journal.clear(entry.id);
-            cleared++;
-            return;
-          }
           const disk = await this.#adapter.readBytes(path);
           const decode = entry.kind === "bytes" ? decodeBytes : encodeUtf8;
           const was = decode(entry.was), wanted = entry.confirmed ? was : decode(entry.wanted);
-          if (disk ? !isTruncatedBytes(disk, was, wanted) : !was.byteLength) {
+          if (disk ? bytesEqual(disk, was) || bytesEqual(disk, wanted) : !was.byteLength) {
             await journal.clear(entry.id);
             cleared++;
-            return;
-          }
-          if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
-            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) {
-            skipped.push(path);
             return;
           }
           if (page.gone || page.path !== path || this.#adapter.signal.aborted) return;
           this.#adapter.protection?.check(path);
+          const keep = async (notify = true) => {
+            const previous = offers.get(path);
+            if (previous && bytesEqual(previous.bytes, was)) {
+              previous.records.push(entry.id);
+              return;
+            }
+            const id = await this.#adapter.protection?.keep(path, was, "restore");
+            if (!notify && this.#adapter.protection) {
+              await journal.clear(entry.id);
+              cleared++;
+              return;
+            }
+            if (!id) {
+              skipped.push(path);
+              return;
+            }
+            const records = [entry.id];
+            offers.set(path, { bytes: was, records });
+            kept.push({ path, id, async told() {
+              for (const record of records) await journal.clear(record);
+            } });
+          };
+          const empty = disk !== null && disk.every(byte => byte === 0);
+          const cut = !disk || empty || isTruncatedBytes(disk, was, wanted);
+          if (!cut) {
+            if (!entry.confirmed && was.length) return keep(false);
+            await journal.clear(entry.id);
+            cleared++;
+            return;
+          }
+          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) return keep(empty);
+          if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
+            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) return keep();
+          if (empty && disk.length > 0) return keep();
           let restored: boolean;
           if (entry.kind === "text" && this.#adapter.restoreText) {
             restored = await this.#adapter.restoreText(path, entry.was, entry.wanted, stamp, disk ? decodeUtf8(disk) : undefined);
@@ -391,7 +416,8 @@ export class PagesEngine {
           }
           const after = await this.#adapter.stamp?.(path);
           const verify = await this.#adapter.readBytes(path);
-          if (!verify || (restored ? !bytesEqual(verify, was) : isTruncatedBytes(verify, was, wanted))) {
+          if (!restored && verify && isTruncatedBytes(verify, was, wanted)) return keep();
+          if (!verify || restored && !bytesEqual(verify, was)) {
             skipped.push(path);
             return;
           }
@@ -407,7 +433,7 @@ export class PagesEngine {
         skipped.push(clean);
       }
     }
-    return { recovered, cleared, skipped };
+    return { recovered, kept, cleared, skipped };
   }
 
   flushChanges(path?: string): void {
@@ -490,6 +516,7 @@ export class PagesEngine {
         outcome.is = "changed";
         return null;
       }
+      step.check?.();
       outcome.is = "written";
       return write;
     }, expected, () => { outcome.is = "changed"; });
@@ -523,6 +550,7 @@ export class PagesEngine {
       }
       const write = step.write === null ? null : bare(step.write);
       target = write === null ? panes[0]!.text() : plain(write);
+      if (write !== null) step.check?.();
       if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
         await this.#undo(page, before, own, written, origin);
         return { answer: () => null };
@@ -552,6 +580,7 @@ export class PagesEngine {
             outcome.is = "changed";
             return null;
           }
+          step.check?.();
           outcome.is = "written";
           return write;
         }, expected, () => { outcome.is = "changed"; });

@@ -6,7 +6,7 @@ import { s } from "../../schema.ts";
 export const FilterChip = component({
   id: "filter-chip",
   name: ["筛选片", "Filter chip"],
-  purpose: ["一个可以开关的筛选条件，写着它会留下几项；或者一个正在起作用、可以移除的条件。", "A filter that is switched on and off and says how many it leaves; or one that is in effect and can be removed."],
+  purpose: ["一个可以开关的筛选条件，写着它会留下几项，打开时有一层强调色的底；或者一个正在起作用、可以移除的条件。前面没有圆圈，那是任务的标志。", "A filter that is switched on and off and says how many it leaves, on a soft ground of the accent while it is on; or one that is in effect and can be removed. No circle before it: that is the sign of a task."],
   props: {
     label: s.words(),
     /** How many items it leaves. */
@@ -26,7 +26,7 @@ export const FilterChip = component({
   const press = () => { const { on, onRemove } = ui.props.peek(); if (on) on.value = !on.peek(); else onRemove?.(); };
   const byKey = (event: KeyboardEvent) => { const { on, onRemove } = ui.props.peek(); if (!on && onRemove && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); onRemove(); } };
   return ({ label, count, digits, on, tone }) => createElement("button", { ...ui.at(undefined, { tone, on: on?.value ?? false, removable: !on }), type: "button", "aria-pressed": on?.value, onClick: press, onKeyDown: byKey },
-    on ? createElement("i", ui.at("ring"), on.value && createElement(Icon, { name: "check" })) : createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("remove")),
+    !on && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("remove")),
     createElement("span", ui.at("words"), ui.say(label)),
     count !== undefined && createElement("span", { ...ui.at("count"), style: digits ? { minInlineSize: `${digits}ch` } : undefined }, count),
     !on && createElement(Icon, { name: "x" }));
