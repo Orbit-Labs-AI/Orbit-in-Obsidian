@@ -3,7 +3,7 @@ import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
 import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
-import { Refusal, updateSettings, type Draw, type Of, type Speaker } from "../../kernel/index.ts";
+import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
@@ -39,12 +39,20 @@ export const page: Draw = (screen, stay) => {
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
     follow(stay, guardStatus, () => ({}), next => { waiting.value = next.waiting; }, () => { waiting.value = []; });
     const checks = state<Of<typeof listCrossings.output>["rows"]>([]);
-    const review = (caller: Speaker) => {
+    let scheduled = false, asked = 0;
+    const review = () => {
       if (stay.workspace.kind !== "team" || stay.role() !== "maintainer") { checks.value = []; return; }
-      void caller.call(listCrossings, {}).then(({ out }) => { if (stay.role() === "maintainer") checks.value = out.rows; }, busy);
+      if (scheduled || surface.life.ended) return;
+      scheduled = true;
+      surface.life.frame(() => {
+        scheduled = false;
+        if (stay.signal.aborted) return;
+        const at = ++asked;
+        void stay.call(listCrossings, {}).then(({ out }) => { if (at === asked && !stay.signal.aborted && stay.role() === "maintainer") checks.value = out.rows; }, error => { if (at === asked && !stay.signal.aborted) busy(error); });
+      });
     };
     surface.life.own(stay.rights(review));
-    stay.on(syncChanged, (_, caller) => review(caller));
+    stay.on(syncChanged, review);
     const turn = (to: number) => { offset.value = to; again(); };
 
     const attempt = (work: (from: From) => PromiseLike<unknown>) => async (from: From) => {
@@ -237,7 +245,7 @@ export const page: Draw = (screen, stay) => {
             h(Button, { label: pair(clearCrossings.name), onPress: attempt(async ({ event }) => {
               const press = screen.pressed(event);
               await stay.call(clearCrossings, { seen: rows.map(row => row.crossing) }, { expect: rows.map(row => row.revision), ...press && { press } });
-              review(stay);
+              review();
             }) })];
         },
       }] }),
