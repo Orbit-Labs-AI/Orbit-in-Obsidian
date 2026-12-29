@@ -87,7 +87,7 @@ export function phone(
   skipped?: (path: string) => void,
 ): Storage & { devices(): Promise<string[]> } {
   const full = (path: string) => parts(path).join("/");
-  async function writeStaged(path: string, put: (tmp: string) => Promise<void>, confirm?: () => void) {
+  async function writeStaged(path: string, put: (tmp: string) => Promise<void>, verified: (target: string) => Promise<boolean>, confirm?: () => void) {
     const names = parts(path), target = names.join("/"), name = names.pop()!;
     let dir = "";
     for (const part of names) {
@@ -103,13 +103,19 @@ export function phone(
       confirm?.();
       await put(tmp);
       if (replace) { confirm?.(); await adapter.rename(target, old); }
-      try { confirm?.(); await adapter.rename(tmp, target); }
-      catch (error) {
+      let installed = false;
+      try {
+        confirm?.();
+        await adapter.rename(tmp, target);
+        installed = true;
+        if (!await verified(target)) throw new Error("Orbit could not verify the saved file");
+      } catch (error) {
+        if (installed && await adapter.stat(target)) await adapter.remove(target);
         if (replace && !await adapter.stat(target)) await adapter.rename(old, target);
         throw error;
       }
     } catch (error) {
-      try { if (await adapter.stat(tmp)) await adapter.remove(tmp); } catch {}
+      if (await adapter.stat(tmp)) await adapter.remove(tmp);
       throw error;
     }
     if (replace) await adapter.remove(old);
@@ -135,7 +141,7 @@ export function phone(
       try { return await adapter.read(file); }
       catch (error) { if (!await adapter.stat(file)) return undefined; throw error; }
     },
-    write: (path, text, confirm) => writeStaged(path, tmp => adapter.write(tmp, text), confirm),
+    write: (path, text, confirm) => writeStaged(path, tmp => adapter.write(tmp, text), async target => await adapter.read(target) === text, confirm),
     ...(adapter.readBinary && {
       async readBytes(path) {
         const file = full(path);
@@ -143,8 +149,11 @@ export function phone(
         catch (error) { if (!await adapter.stat(file)) return undefined; throw error; }
       },
     }),
-    ...(adapter.writeBinary && {
-      writeBytes: (path, bytes, confirm) => writeStaged(path, tmp => adapter.writeBinary!(tmp, bytes.slice().buffer), confirm),
+    ...(adapter.readBinary && adapter.writeBinary && {
+      writeBytes: (path, bytes, confirm) => writeStaged(path, tmp => adapter.writeBinary!(tmp, bytes.slice().buffer), async target => {
+        const saved = new Uint8Array(await adapter.readBinary!(target));
+        return saved.length === bytes.length && saved.every((value, index) => value === bytes[index]);
+      }, confirm),
     }),
     async stat(path) {
       const info = await adapter.stat(full(path));
