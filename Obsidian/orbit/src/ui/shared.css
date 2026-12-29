@@ -416,6 +416,9 @@
   .orbit-table-words,
   .orbit-table-cell,
   .orbit-columns-ghost-name,
+  .orbit-columns-fact-name,
+  .orbit-list-fact-name,
+  .orbit-step-rows-fact-name,
   .orbit-suggest-way-step {
     overflow: hidden;
     text-overflow: ellipsis;

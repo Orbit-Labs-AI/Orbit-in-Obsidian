@@ -108,6 +108,10 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
               const groundRoot = fig.querySelector<HTMLElement>(".gallery-ground > .orbit-root")
                 ?? fig.querySelector<HTMLElement>(".gallery-ground");
               if (!groundRoot) continue;
+              if (["list", "table", "thread", "action-row", "segmented"].includes(id)) {
+                const over = groundRoot.scrollWidth - groundRoot.clientWidth;
+                if (over > 1) throw new Error(`${id}#${idx} overflows by ${over}px at ${payload.sizeName}`);
+              }
               let target: HTMLElement = groundRoot;
               let kind: CentreKind = "page";
               let restoreInert = false;
