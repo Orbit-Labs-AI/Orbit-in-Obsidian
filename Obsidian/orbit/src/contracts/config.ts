@@ -428,8 +428,6 @@ export interface TabGroup {
   readonly id?: string;
   readonly heading?: string;
   readonly features?: readonly string[];
-  /** Words that belong to the page and not to a setting: no card, no stop for the keyboard. */
-  readonly plain?: true;
   readonly rows: readonly (TabRow | TabPage)[];
 }
 
