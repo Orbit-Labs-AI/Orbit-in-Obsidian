@@ -488,15 +488,18 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   const notices = (await import("obsidian")).Notice as unknown as { active: number; total: number };
   const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
   const quitting: ((tasks: { add(task: () => Promise<void>): void }) => void)[] = [];
+  const opened = new Set<() => void>();
   const workspace = {
-    on(name: string, hear: typeof quitting[number]) { if (name === "quit") quitting.push(hear); },
-    offref() {},
+    on(name: string, hear: typeof quitting[number] | (() => void)) {
+      if (name === "quit") quitting.push(hear);
+      if (name === "active-leaf-change") opened.add(hear as () => void);
+      return hear;
+    },
+    offref(ref: () => void) { opened.delete(ref); },
     onLayoutReady(ready: () => void) { ready(); },
     leftRibbon: { removeRibbonAction() {} },
     getActiveViewOfType() { return null; },
     getMostRecentLeaf() { return null; },
-    getActiveViewOfType() { return null; },
-    leftRibbon: { removeRibbonAction() {} },
     getLeavesOfType() { return []; },
     iterateAllLeaves() {},
     containerEl: { ownerDocument: { defaultView: window } },
@@ -508,7 +511,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
     await Promise.all(tasks);
   };
-  return { orbit, asked: asked.promise, quit, notices };
+  return { orbit, asked: asked.promise, quit, notices, openPage: () => { for (const hear of opened) hear(); } };
 }
 
 const within = (ms: number, work: Promise<unknown>) => {
@@ -568,7 +571,7 @@ test("before the first download settles, a private write stays off the vault eve
 test("the running plugin warns without opening settings, once per start, only on the device missing the switch", { tags: ["obsidian-sync.settings-status"] }, async t => {
   profile(t);
   const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"] });
-  const { orbit, notices } = await plugin(t, obsidian(), f.syncPluginWrapper);
+  const { orbit, notices, openPage } = await plugin(t, obsidian(), f.syncPluginWrapper);
   try {
     await orbit.onload();
     await orbit.ready;
@@ -586,7 +589,7 @@ test("the running plugin warns without opening settings, once per start, only on
     f.instance.setSyncType("unsupported", false);
     assert.ok(warning.peek() && notices.total === before + 1);
     f.syncPluginWrapper.enabled = false;
-    f.emit("status-change");
+    openPage();
     assert.equal(warning.peek(), null);
   } finally { await orbit.close(); }
   assert.equal(f.listenerCount(), 0);
