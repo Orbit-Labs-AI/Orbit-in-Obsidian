@@ -141,7 +141,7 @@ export const createRequest = operation({
     pays: text(200),
     stays: one(["device"]),
     starts: one(["at-once"]),
-    change: one({ suggest: { zh: "只回答，不改动其他内容", en: "Only answers; changes nothing else" } }),
+    change: one({ suggest: { zh: "只回答，不修改其他内容", en: "Only answers; changes nothing else" } }),
     ...terms.fields,
   }),
   writes: [writes(requests, { create: true })],

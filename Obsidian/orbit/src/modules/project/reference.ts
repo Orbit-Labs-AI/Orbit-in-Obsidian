@@ -12,10 +12,10 @@ const stay = {
   archived: { en: "Already archived.", zh: "已经归档。" },
   open: { en: "Two versions of it wait for a choice.", zh: "有两个版本等待选择。" },
   shared: { en: "Another note uses it too.", zh: "还有其他笔记关联它。" },
-  scope: { en: "Stored in a different privacy scope than this note.", zh: "此记录的私密范围与这篇笔记不同。" },
+  scope: { en: "Stored in a different privacy scope than this note.", zh: "这条记录的私密范围与这篇笔记不同。" },
   outdated: { en: "Something changed since the preview. Look at it again.", zh: "预览之后内容有变化，请重新查看。" },
-  notAllowed: { zh: "无法更改这个项目", en: "You cannot change this project." },
-  unavailable: { zh: "当前状态下不能执行此操作", en: "Not available in this state" },
+  notAllowed: { zh: "没有权限修改这个项目。", en: "You cannot change this project." },
+  unavailable: { zh: "当前状态下无法执行这项操作。", en: "Not available in this state." },
 };
 
 const changed = () => new Refusal("outdated", stay.outdated);
