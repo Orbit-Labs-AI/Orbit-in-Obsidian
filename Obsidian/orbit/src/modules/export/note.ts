@@ -58,7 +58,7 @@ import {
   type FromNoteResult,
   type NoteEmbedTarget,
   type NoteExportWays,
-  type ResolvedMermaid,
+  type ResolvedDiagram,
   type ResolvedNoteEmbed,
   type ResolvedPicture,
 } from "./note/inline.ts";
@@ -70,7 +70,7 @@ export {
   type FromNoteResult,
   type NoteEmbedTarget,
   type NoteExportWays,
-  type ResolvedMermaid,
+  type ResolvedDiagram,
   type ResolvedNoteEmbed,
   type ResolvedPicture,
 };
@@ -470,26 +470,20 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
       const info = block.info.trim();
       const lang = info.split(/\s+/)[0]?.toLowerCase() ?? "";
 
-      if (lang === "mermaid") {
-        if (state.ways.mermaid) {
+      if (lang === "mermaid" || lang === "heatmap") {
+        const draw = async (): Promise<Still> => {
+          const source: Still = { is: "code", code: body, language: lang };
           try {
-            const drawn = await state.ways.mermaid(body);
-            if (drawn) {
-              return [
-                {
-                  is: "picture",
-                  data: drawn.data,
-                  widthPx: drawn.width,
-                  heightPx: drawn.height,
-                  says: drawn.says ?? "Mermaid diagram",
-                },
-              ];
-            }
+            const drawn = await state.ways.diagram?.(lang, body);
+            return drawn ? { is: "picture", data: drawn.data, widthPx: drawn.width, heightPx: drawn.height, says: drawn.says } : source;
           } catch {
+            return source;
           }
-        }
-        state.omissions.add("mermaid-fallback");
-        return [{ is: "code", code: body, language: "mermaid" }];
+        };
+        if (state.ways.later) return [state.ways.later(draw)];
+        const block = await draw();
+        if (block.is === "code") state.omissions.add("diagram-fallback");
+        return [block];
       }
 
       if (lang === "orbit" || lang.startsWith("orbit-")) {
