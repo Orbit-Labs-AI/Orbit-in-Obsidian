@@ -23,7 +23,7 @@ To pick the model or thinking level for one request alone, use the line below th
 
 Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, and payer account before anything leaves your device. Unfold **Thinking level and destination** to see the thinking level and destination. Press **Don’t ask it, keep only the name** to keep the mention as plain text without sending a request.
 
-Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. Private sources are included only when the answer stays in a private place.
+Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources. A colleague’s request leaves out private quotes even in a shared note.
 
 ## Follow it, correct it, stop it
 

@@ -1,17 +1,18 @@
 import { doesNotMatch, equal, match } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { ContextPacket, Handle, Visibility } from "../../../src/contracts/context.ts";
+import { createComment } from "../../../src/contracts/comment.ts";
+import type { ContextPacket, Handle, PrivacyClassifier, Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
-import { type FileKey, getFile } from "../../../src/contracts/document.ts";
+import { type FileKey, getFile, registeredFiles, updateRegister } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { updateSettings, type Key } from "../../../src/kernel/index.ts";
+import { updateSettings } from "../../../src/kernel/index.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 
 const note = (file: FileKey): Handle => ({ on: { to: "file", file }, why: "here", seen: null, words: null });
 const colleague = { asker: "lee", toPerson: "me" };
 const body = (packet: ContextPacket) => packet.sources.map(s => s.text).join("\n");
 
-async function team(t: TestContext, classify?: (key: Key) => Visibility) {
+async function team(t: TestContext, classify?: PrivacyClassifier["classify"]) {
   const denied = new Set<string>();
   const lab = await openHarness({
     workspace: "team",
@@ -38,6 +39,49 @@ test("a colleague's request can bring a shared team note to the named agent with
   match(body(packet), /west jetty/);
   equal(packet.hasPrivate, false);
   equal(lab.isCurrent(packet), true);
+});
+
+test("a whole-note thread expires when its file moves into a private folder", { tags: ["context.privacy", "context.freshness"] }, async t => {
+  const lab = await team(t);
+  await lab.folder("Private");
+  lab.notes.open("Plans/Berth.md");
+  const { comment } = (await lab.call(createComment, { on: { item: lab.file }, text: "Use the south entrance." })).out;
+  const here: Handle = { ...note(lab.file), on: { to: "item", item: comment } };
+  const packet = await lab.pack(makeAsk("Which entrance?", [here], colleague));
+  match(body(packet), /south entrance/);
+  equal(lab.isCurrent(packet), true);
+  await lab.world.finish(lab.orbit.store.commit({ by: { person: "lee" }, via: "window", op: updateRegister.id, do: [
+    { in: registeredFiles.id, id: lab.file, seen: [], set: { path: "Private/Berth.md" } },
+  ] }));
+  const moved = lab.orbit.me.get(registeredFiles, lab.file)!;
+  equal(moved.path, "Private/Berth.md");
+  equal(moved.$.private, false);
+  equal(lab.isCurrent(packet), false);
+  equal(lab.isCurrent(packet, "publishing"), false);
+});
+
+test("a non-Markdown omission expires when its file is gone", { tags: ["context.privacy", "context.freshness"] }, async t => {
+  const lab = await team(t);
+  const file = await lab.addNote("Plans/Fees.pdf", "Fees");
+  const packet = await lab.pack(makeAsk("How much?", [note(file)], colleague));
+  equal(packet.omitted[0]?.title, "Fees.pdf");
+  equal(lab.isCurrent(packet), true);
+  lab.vault.removeSilent("Plans/Fees.pdf");
+  await lab.call(updateRegister, { deleted: ["Plans/Fees.pdf"] });
+  equal(lab.orbit.me.get(registeredFiles, file)?.gone, true);
+  equal(lab.isCurrent(packet), false);
+});
+
+test("a shared note expires when a classifier changes its verdict", { tags: ["context.privacy", "context.freshness"] }, async t => {
+  let visibility: Visibility | Promise<Visibility> = "shared";
+  const lab = await team(t, () => visibility);
+  const packet = await lab.read();
+  match(body(packet), /west jetty/);
+  equal(lab.isCurrent(packet), true);
+  for (visibility of ["private", Promise.resolve("shared" as const)] as const) {
+    equal(lab.isCurrent(packet), false);
+    doesNotMatch(JSON.stringify(await lab.read()), /Berth|west jetty/);
+  }
 });
 
 for (const read of [getFile, getBlocks]) {
