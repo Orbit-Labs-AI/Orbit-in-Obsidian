@@ -80,6 +80,7 @@ export interface Eye extends Look, Archive {
 type Speak = (caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
 export interface Doing<I = any, O = any, P = any, S = any> {
   checkUndo?(act: Act, eye: Eye): Promise<void>;
+  direct?(input: I): boolean;
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
   do(tx: Tx, input: I, seen: S): O;
 }
@@ -1100,9 +1101,10 @@ export class Gate {
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
-        if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
+        if (!outer.with?.includes(used) || !doing || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
+        if (doing.look && !doing.direct?.(given)) throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         allow(this.may(stepCaller(caller), used, given));
         if (used.shown) shown.push([used, given]);
         const inputs = invoked.get(used);

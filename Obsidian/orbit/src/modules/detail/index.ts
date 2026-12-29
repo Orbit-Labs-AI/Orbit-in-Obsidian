@@ -1,5 +1,6 @@
 import { blanks, detailModule, history, openNote, showing, type BlankKey, type Values } from "../../contracts/detail.ts";
-import { fileRegister, type FileRegister } from "../../contracts/document.ts";
+import { fileRegister } from "../../contracts/document.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { fields } from "../../contracts/editor.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -37,7 +38,7 @@ export default implement(detailModule, context => {
     const all = new Pair(near => seated(new Screen(context.use(screens), context.use(fields), all, near), all));
     return pair = all;
   };
-  const registers = new Promise<FileRegister>((found, missing) => { context.items(fileRegister, async ([one]) => { if (one) try { found(one.code ?? await one.load()); } catch (error) { missing(error); } }); });
+  const register = watchPoint(context, fileRegister);
   const { name: workspace } = context.workspace;
   const own = (look: Look, blank: BlankKey) => {
     const row = look.get(blanks, blank);
@@ -56,8 +57,9 @@ export default implement(detailModule, context => {
       dropBlank(tx, { blank }) { if (own(tx, blank)) tx.delete(blanks, blank); },
       async openItem(input, eye) { return { shown: await start().open(input, eye.by.agent !== undefined) }; },
       async openNote({ file, line, block, words, beside }, eye) {
-        const found = (await registers).about(file, eye), ui = context.use(screens), place = line === undefined && !block && !words ? undefined : { ...line !== undefined && { line }, ...block && { block }, ...words && { words } };
-        if (found.is !== "here") throw new Refusal("missing", openNote.refuses.missing);
+        await register.ready;
+        const found = register.now?.about(file, eye), ui = context.use(screens), place = line === undefined && !block && !words ? undefined : { ...line !== undefined && { line }, ...block && { block }, ...words && { words } };
+        if (!found || found.is !== "here") throw new Refusal("missing", openNote.refuses.missing);
         const show = async () => {
           const at = await ui.notes.show(found.path, place, { fresh: !!beside });
           if (at === "none") throw new Refusal("missing", openNote.refuses.missing);

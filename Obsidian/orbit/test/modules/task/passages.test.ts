@@ -138,6 +138,57 @@ test("private, missing, renamed and deleted note passages never leak words to un
   assert.equal(hiddenFile.partial, true);
 });
 
+test("reusing a shared mention anchor with private:true refuses scope mismatch without leaking passage text", { tags: ["task.create"] }, async () => {
+  const world = new World(51), hub = new Hub(world);
+  const fileMod = (): Module => ({
+    of: taskModule,
+    load: async () => ({ default: createTaskModule({ fileKnown: () => true }) }),
+  });
+  const alice = new TeamDevice(world, [project, detail, editor, access, anchorStand, fileMod()], "gh-alice", { privacy: { tell() {} } });
+  const bob = new TeamDevice(world, [project, detail, editor, access, anchorStand, fileMod()], "gh-bob", { privacy: { tell() {} } });
+  const oa = await start(alice, ["anchor", "task"]), ob = await start(bob, ["anchor", "task"]);
+
+  const anchorA = (await world.finish(oa.me.call(createAnchor, { file: NOTE, read: standRead("Public mention") }))).out.anchor;
+  const anchorB = (await world.finish(oa.me.call(createAnchor, { file: NOTE, read: standRead("Second anchor") }))).out.anchor;
+  const shared = await world.finish(oa.me.call(createTask, {
+    title: "Shared mention task",
+    mention: anchorA,
+    passages: [{ anchor: anchorA, words: "Public mention" }],
+  }));
+  const taskKey = shared.out.tasks[0]! as TaskKey;
+  const sharedLogBefore = alice.disk.names("log/").map(p => alice.disk.peek(p)).join("");
+
+  await assert.rejects(world.finish(oa.me.call(createTask, {
+    title: "Private reuse attempt",
+    private: true,
+    mention: anchorA,
+    passages: [{ anchor: anchorA, words: "Public mention" }, { anchor: anchorB, words: "CONFIDENTIAL_PRIVATE_QUOTE" }],
+  })), { code: "private" });
+
+  assert.equal(alice.disk.names("log/").map(p => alice.disk.peek(p)).join(""), sharedLogBefore);
+  assert.equal(alice.disk.names("log/").some(p => alice.disk.peek(p)?.includes("CONFIDENTIAL_PRIVATE_QUOTE")), false);
+  await world.finish(hub.meet(alice, "git"));
+  await world.finish(hub.meet(bob, "git"));
+  const bobView = await world.finish(ob.me.call(getTask, { task: taskKey }));
+  assert.equal(JSON.stringify(bobView.out).includes("CONFIDENTIAL_PRIVATE_QUOTE"), false);
+  assert.equal(bobView.out.passages.rows.length, 1);
+
+  const privAnchor = (await world.finish(oa.me.call(createAnchor, { file: NOTE, read: standRead("Private mention") }))).out.anchor;
+  await world.finish(oa.me.call(createTask, {
+    title: "Private mention task",
+    private: true,
+    mention: privAnchor,
+    passages: [{ anchor: privAnchor, words: "Private mention" }],
+  }));
+  await assert.rejects(world.finish(oa.me.call(createTask, {
+    title: "Shared reuse attempt",
+    mention: privAnchor,
+    passages: [{ anchor: privAnchor, words: "Private mention" }, { anchor: anchorB, words: "Extra quote" }],
+  })), { code: "private" });
+  await alice.close();
+  await bob.close();
+});
+
 test("checkbox lines are recognized for promote-checkbox delegation and quiet task marks show state", () => {
   const note = "Intro paragraph\n- [ ] Plain task\n- [x] Tracked task ^orbit-abc123\n> - [ ] Quoted box";
   const plainStart = note.indexOf("- [ ] Plain");

@@ -1143,7 +1143,7 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part;
-    if (data.as === "text") return this.written(name, "long");
+    if (data.as === "text") return page.text(name)?.text || this.hasDraft(name) || page.may(name) && page.data.fields[name]?.shown !== "set" ? this.written(name, "long") : undefined;
     if (data.as === "own") {
       const at = this.editing() === name ? `${name}/edit` : screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
       const turn = here ? screen.desk.atTurn.value : 0;

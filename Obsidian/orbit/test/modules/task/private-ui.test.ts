@@ -52,7 +52,7 @@ async function begin(Kind: typeof Alone, person = "ada") {
   const orbit: Orbit = await device.open(), end = new AbortController();
   for (const name of ["project", "task", "detail", "board"]) await world.finish(orbit.part(name).start());
   let code!: ItemCode;
-  orbit.me.items(items, all => { code = all[0]!.code!; });
+  orbit.me.items(items, all => { code = all.find(one => one.id === "task.item")!.code!; });
   await world.run();
   const stay = orbit.stay(orbit.me, end.signal);
   const shown: Shown[] = [];
@@ -69,7 +69,7 @@ async function begin(Kind: typeof Alone, person = "ada") {
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as [TaskKey, ...TaskKey[]];
   const open = async (item: Key) => { await world.finish(desk.open({ item })); await world.run(); return desk.top as Page; };
   const openNew = async (known?: Record<string, unknown>) => { await world.finish(desk.openNew(createTask.id, (known ?? {}) as never)); await world.run(); return desk.top as Blank; };
-  const screen = { desk, ui: { here: { host: null }, lines: (at: string) => at === "item" ? [{ id: copyLinkMenu.id, label: ["复制链接", "Copy link"], icon: "link", onPress: () => {} }] : [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen;
+  const screen = { desk, places: () => [], ui: { here: { host: null }, lines: (at: string) => at === "item" ? [{ id: copyLinkMenu.id, label: ["复制链接", "Copy link"], icon: "link", onPress: () => {} }] : [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen;
   const pageView = (page: Page) => new PageView(screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
   const blankView = (blank: Blank) => new BlankView(screen, blank, new Life({ report: (error: unknown) => { throw error; } } as never));
   return { world, device, orbit, me: orbit.me, stay, desk, code, make, open, openNew, pageView, blankView, close: async () => { await world.run(); end.abort(); await device.close(); } };

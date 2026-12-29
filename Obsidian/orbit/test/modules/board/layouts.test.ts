@@ -10,14 +10,14 @@ import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { unsupportedIn } from "../../../src/modules/board/views.ts"
 import { derived } from "../../../src/ui/index.ts"
 import { Device, World } from "../../kit/world/world.ts"
-import { module, project } from "../task/fixture.ts"
+import { anchor, module, project } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 
 const data: LayoutData = { layout: "map", name: { zh: "地图", en: "Map" }, of: ["task"], begins: { layout: "map", fields: ["due"], done: 0 }, takes: ["closed", "fields"] }
 const mapModule = contract({ id: "map", name: data.name, what: { zh: "测试用的布局", en: "A layout for a test" }, gives: [give(boardLayouts, { id: "map.layout", feature: "map.layout", data })] })
 const map: Module = { of: mapModule, load: async () => ({ default: implement(mapModule, () => ({ gives: { "map.layout": screen => { screen.el.textContent = "drawn" } } })) }) }
 const others: readonly Module[] = [
-  project, module, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  project, anchor, module, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
 ]
 

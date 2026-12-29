@@ -11,7 +11,7 @@ import { changedBetween, patchBetween, rebase, startOf, unsupportedIn, viewOf } 
 import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { data, type Data } from "./world.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -22,7 +22,7 @@ const beside: readonly Module[] = [
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
 
 async function desk(Kind: typeof Alone = Alone, person = "ada") {
-  const world = new World(7), device = new Kind(world, [projectMod, taskMod, ...beside, board], person), orbit = await device.open()
+  const world = new World(7), device = new Kind(world, [projectMod, anchor, taskMod, ...beside, board], person), orbit = await device.open()
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey
   return { world, device, orbit, me: orbit.me, make }
@@ -32,7 +32,7 @@ async function teamPair() {
   const world = new World(11), hub = new Hub(world)
   const pair: { readonly name: string; readonly device: Member; readonly orbit: Orbit }[] = []
   for (const name of ["ada", "bob"]) {
-    const device = new Member(world, [projectMod, taskMod, ...beside, board], name), orbit = await device.open()
+    const device = new Member(world, [projectMod, anchor, taskMod, ...beside, board], name), orbit = await device.open()
     await world.finish(orbit.part("board").start())
     pair.push({ name, device, orbit })
   }
@@ -454,7 +454,7 @@ test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent
 test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", async () => {
   const world = new World(7), hidden = new Set<string>(), title = { en: "Access", zh: "权限" }, of = contract({ id: "access", name: title, what: title, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => !by.agent || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
-  const device = new Member(world, [projectMod, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
+  const device = new Member(world, [projectMod, anchor, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0]!
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Quiet" })), top = await make({ title: "Top", project }), middle = await make({ title: "Middle", parent: top }), leaf = await make({ title: "Leaf", parent: middle })

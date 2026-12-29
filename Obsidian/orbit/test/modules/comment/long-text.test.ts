@@ -71,7 +71,7 @@ test("comment.long-text folds and expands long comment bodies and contextual pas
     },
   };
   const commentMod: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: () => "Harbour", anchors: () => longEngine }) }) };
-  const world = new World(410), device = new Device(world, [...taskModules, anchorStand, commentMod], "me");
+  const world = new World(410), device = new Device(world, [...taskModules.filter(m => m.of.id !== "anchor"), anchorStand, commentMod], "me");
   await device.open();
   await world.finish(device.orbit.part("comment").start());
 

@@ -454,10 +454,9 @@ export function doings(
           }
           undone++;
         }
-        const partial = kept.length > 0;
         for (const { of, id, target } of created) {
           if (count++ === UNDO_CHUNK) { count = 1; yield; }
-          if (keep.has(of.id) || partial) { kept.push(target); continue; }
+          if (keep.has(of.id)) { kept.push(target); continue; }
           tx.delete(of, id);
           undone++;
         }
