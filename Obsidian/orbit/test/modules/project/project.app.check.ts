@@ -111,7 +111,9 @@ await walk(session, hand, "project", ready, [
     await toMain();
     await hand.key("k", "KeyK", 75, MOD);
     await hand.until("what can be done", () => document.querySelector("[role='menu']"));
-    await hand.run(archive => { [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(one => one.innerText.trim() === archive)!.focus(); }, say("归档", "Archive"));
+    const marked = () => hand.run(() => document.getElementById(document.querySelector("[aria-activedescendant]")?.getAttribute("aria-activedescendant") ?? "")?.innerText.trim() ?? "");
+    for (let turn = 0; turn < 12 && await marked() !== say("归档", "Archive"); turn += 1) await hand.key("ArrowDown", "ArrowDown", 40);
+    assert.equal(await marked(), say("归档", "Archive"));
     await enter();
     await stands(say("取消归档", "Take out of the archive"));
     await picture("3-archived");
