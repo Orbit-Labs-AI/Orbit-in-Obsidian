@@ -346,22 +346,20 @@ ${expandedText}`)
   test("filter: combines multiple filters at once and narrows by clicking a person face; solo hides people", { timeout: 55_000, tags: ["board.filter"] }, async () => {
     await open({ data: "ugly", team: true, view: { layout: "list" } }, async screen => {
       const total = await screen.run(() => document.querySelectorAll(".orbit-list-line[data-kind=row]").length)
-      await screen.click(await screen.at(".orbit-page-more button"))
-      await press(screen, "Filter", ".orbit-menu")
+      await screen.click(await screen.at("[data-tool='board.filter'] > button"))
       await until(screen, "filter popover", () => Boolean(document.querySelector(".orbit-layer .orbit-property-list")))
       await press(screen, "Todo", ".orbit-layer")
       await press(screen, "High", ".orbit-layer")
       await screen.key("Escape")
       await until(screen, "combined filters applied", () => {
-        const said = document.querySelector(".orbit-page-narrowed")?.textContent ?? ""
+        const said = document.querySelector(".orbit-page-counts")?.textContent ?? ""
         return said.includes("Todo") && said.includes("High")
       })
       const combinedCount = await screen.run(() => document.querySelectorAll(".orbit-list-line[data-kind=row]").length)
       ok(combinedCount > 0 && combinedCount < total)
-      await screen.click(await screen.at(".orbit-page-narrowed button"))
-      await until(screen, "cleared", () => !document.querySelector(".orbit-page-narrowed"))
-      await screen.click(await screen.at(".orbit-page-more button"))
-      await press(screen, "Filter", ".orbit-menu")
+      await screen.click(await screen.at("[data-tool='board.filter'] > button"))
+      await press(screen, "Clear all", ".orbit-layer")
+      await until(screen, "cleared", () => !document.querySelector(".orbit-page-counts :is([data-on], [data-removable])"))
       await until(screen, "people", () => document.querySelector(".orbit-layer .orbit-property-list-line:nth-child(2) .orbit-filter-chip"))
       const face = await screen.run(() => {
         const chip = document.querySelector<HTMLElement>(".orbit-layer .orbit-property-list-line:nth-child(2) .orbit-filter-chip")!

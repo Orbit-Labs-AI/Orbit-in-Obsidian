@@ -5,8 +5,8 @@ import { projects, repository, updateProject, type Project } from "../../contrac
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Revision, Screen, Stay } from "../../kernel/index.ts";
 import {
-  AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, StateMark, Thread, Time,
-  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type Words,
+  AlertBar, Button, EmptyState, FilterChip, FootLine, ItemLink, LoadingState, Native, Page, Picker, PlainField, StateMark, Thread, Time,
+  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { empty, lifetime, withoutItem } from "./client.ts";
 import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
@@ -183,40 +183,35 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       typed.value = "";
       repo.value = name;
     };
-    const kinds = (["all", "issue", "pull"] as const).map(id => ({ id, label: words[id] }));
-    const states = (["all", "open", "closed", "merged"] as const).map(id => ({ id, label: words[id] }));
-    const turns = (): Line[] => [
-      ...all.value.map((row, order): Line => ({
-        id: "forge.project." + order, label: asWritten(row.name), note: words.project, section: "open", order,
-        icon: selected.value === row.key ? "check" : "folder", onPress: () => { selected.value = row.key; },
-      })),
-      ...(project.value?.repositories ?? []).map((id, order): Line => ({
-        id: "forge.repository." + order, label: asWritten(id), note: words.repository, section: "change", order,
-        icon: repo.value === id ? "check" : "github", onPress: () => { repo.value = id; },
-      })),
-    ];
+    const kinds = [{ id: "all", label: words.all, icon: "list" }, { id: "issue", label: words.issue, icon: "circle-dot" }, { id: "pull", label: words.pull, icon: "git-pull-request" }];
+    const scopes = (["open", "closed", "merged"] as const).map(id => {
+      const on = state(false);
+      life.effect(() => { on.value = scope.value === id; });
+      life.effect(() => { if (on.value !== (scope.peek() === id)) scope.value = on.value ? id : "all"; });
+      return { id, on };
+    });
+    /** Each repository of each project is a place under the title. */
+    const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
+      id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) }, icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      onPress: () => { selected.value = row.key; repo.value = id; },
+    })));
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
       const rows = select(reading?.items ?? [], search.value, kind.value, scope.value);
       const listed = !!reading && reading.source !== "none";
-      const more: Line[] = [];
-      if (listed) {
-        for (const { id, label } of states) more.push({
-          id: "forge.state." + id, label, note: words.status, section: "change",
-          icon: scope.value === id ? "check" : undefined, onPress: () => { scope.value = id; },
-        });
-      }
-      if (current) more.push({ id: "forge.add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } });
-      if (login) more.push({ id: "forge.disconnect", label: words.disconnect, note: asWritten("@" + login), icon: "log-out", onPress: connect(true) });
-      const active = states.find(one => one.id === scope.value && one.id !== "all");
-      const filter = (at: 0 | 1) => [active?.label[at], search.value.trim()].filter(Boolean).join(" · ");
+      const more: Line[] = [
+        ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: connect(true) }] : []),
+      ];
+      const told = reading && status(reading, ctx.now(), reader.refresh), calm = !!reading && !reading.problem && !reading.partial && !(reading.until && reading.until > ctx.now());
       return h(Page, {
-        title: current ? asWritten(["GitHub", current.name, name].filter(Boolean).join(" · ")) : words.github,
-        ...current && { turns },
-        ...name && login && { act: { label: words.refresh, icon: "refresh-cw", onPress: reader.refresh } },
-        ...listed && { views: { label: words.kind, value: kind, options: kinds }, find: { label: words.search, value: search } },
-        ...listed && filter(0) && { narrowed: { text: [filter(0), filter(1)], clear: { label: words.clear, onPress: () => { search.value = ""; scope.value = "all"; } } } },
-        more, news: reading && status(reading, ctx.now(), reader.refresh),
+        title: name ? asWritten(name) : words.github, turns: places, ...(login && { beside: asWritten("@" + login) }), more,
+        ...name && login && { tools: [{ id: "forge.refresh", icon: "refresh-cw", label: words.refresh, onPress: reader.refresh }] },
+        ...listed && {
+          find: { label: words.search, value: search }, views: { label: words.kind, value: kind, options: kinds },
+          counts: scopes.map(({ id, on }) => h(FilterChip, { key: id, label: words[id], count: select(reading.items, search.value, kind.value, id).length, on })),
+        },
+        news: !calm && told, foot: calm && h(FootLine, {}, told),
       },
       error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : [

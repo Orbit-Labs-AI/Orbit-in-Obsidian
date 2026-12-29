@@ -156,6 +156,7 @@ export class Page {
     const now = this.now.peek(), item = this.item;
     if (now?.fate !== "here" || !item || now.mayNot.includes(name)) return false;
     const part = this.parts.find(one => one.name === name)?.data, write = this.data.fields[name]?.write as ((item: Seen, change: unknown) => Act) | undefined;
+    if (part?.edit) return true;
     const add = part?.add as { typed?(item: Seen, words: string, rank: string): Act; chosen?(item: Seen, all: readonly Seen[], rank: string): Act } | undefined;
     const asked = write ? write(item, this.data.fields[name]!.type.merges === "each" ? {} : now.values[name] ?? null) : add?.typed?.(item, "x", "a") ?? add?.chosen?.(item, [item], "a");
     return asked !== undefined && this.stay.may(asked.by).yes;

@@ -26,7 +26,7 @@ export const FilterChip = component({
   const press = () => { const { on, onRemove } = ui.props.peek(); if (on) on.value = !on.peek(); else onRemove?.(); };
   const byKey = (event: KeyboardEvent) => { const { on, onRemove } = ui.props.peek(); if (!on && onRemove && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); onRemove(); } };
   return ({ label, count, digits, on, tone }) => createElement("button", { ...ui.at(undefined, { tone, on: on?.value ?? false, removable: !on }), type: "button", "aria-pressed": on?.value, onClick: press, onKeyDown: byKey },
-    on ? createElement("i", ui.at("ring"), on.value && createElement(Icon, { name: "check" })) : createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("remove")),
+    !on && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("remove")),
     createElement("span", ui.at("words"), ui.say(label)),
     count !== undefined && createElement("span", { ...ui.at("count"), style: digits ? { minInlineSize: `${digits}ch` } : undefined }, count),
     !on && createElement(Icon, { name: "x" }));

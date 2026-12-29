@@ -39,7 +39,7 @@ const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 3
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
-  below: ["下面还有 {count} 项", "{count} more below"], all: ["到底了", "That is all"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
+  below: ["下面还有 {count} 项", "{count} more below"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
   whole: ["全文", "Full name"], more: ["更多", "More"], move: ["移到…", "Move to…"], to: ["移到“{name}”", "Move to “{name}”"], is: ["现在就在这里", "It is here now"], add: ["新建", "Add"], unread: ["未读", "Unread"],
   lift: ["拿起“{name}”。左右键选一列，空格放下，Esc 取消。", "Picked up “{name}”. Left and right choose a column, Space drops it, Escape cancels."], back: ["没有移动", "Not moved"],
   wide: ["“{name}”宽 {n} 个字", "“{name}” is {n} letters wide"], least: ["“{name}”不能再窄了", "“{name}” can’t get narrower"], most: ["没有更多位置了，可以先收起别的列", "No more room; collapse another column first"], even: ["这里的列又平分位置", "These columns share the room again"],
@@ -97,17 +97,17 @@ const EntryView = component({
     const root = path[0]?.row ?? row, project = (one: Row) => how.group ? how.groups.get(how.group(one) ?? "") : undefined, own = project(row), top = project(root);
     const steps: Step[] = [...top ? [{ id: "\ngroup", name: top }] : [], ...path.map(step => ({ id: step.id, name: asWritten(how.name(step.row)), onOpen: (beside: boolean) => doing.open(step.row, beside) }))];
     const { facts } = how, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
-    const more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row, true) : null;
+    const after = how.after?.(row), more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row, true) : null;
     const fact = ([one, cell]: typeof last[number]) => createElement("span", { ...at("fact", { end: one.end === true }), key: one.id }, createElement("span", { ...at("fact-name"), "data-unseen": one.named ? undefined : "" }, say(one.name), " "), drawCell(say, cell));
     return createElement("div", about,
-      lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1 })),
-      !isNothing(belongs) && cell("path", drawCell(say, belongs)),
       cell("line",
         how.sign && createElement("span", at("sign"), how.sign(row)),
-        createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named(how, row, say, at("after")) as Child[]),
+        createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row)),
         how.acts && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu(id) })),
       cut.value && !whole.value && cell("full", createElement("span", { ...at("full-word"), role: "button", tabIndex: 0, onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, say(WORDS.whole))),
-      last.length > 0 && cell("main", last.map(fact)),
+      (last.length > 0 || !isNothing(after)) && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
+      lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1, line: true })),
+      !isNothing(belongs) && cell("path", drawCell(say, belongs)),
       (before.length > 0 || own !== top && own !== undefined) && cell("quiet", own !== top && own !== undefined && createElement("span", at("fact"), say(own)), before.map(fact)),
       !isNothing(more) && cell("quiet", drawCell(say, more)));
   };
@@ -143,7 +143,7 @@ const Foot = component({
   const { lane, tracks, page } = ui.props.peek(), mine = derived(() => [...tracks.value].filter(track => track.lane === lane));
   const below = derived(() => mine.value.reduce((sum, { long, cards }) => { const rest = long.rest.value, at = Math.floor(rest), cut = cards.value[at]; return sum + countOf(cards.value.slice(at + 1)) + (cut ? Math.ceil(cut.parts.length * (1 - rest + at)) : 0); }, 0));
   return ({ at }) => createElement("div", { ...at("foot", { more: below.value > 0 }), onClick: () => { if (below.peek()) mine.peek()[0]?.long.scroll(page()); } },
-    below.value > 0 && createElement(Icon, { name: "arrow-down" }), ui.say(below.value > 0 ? fill(WORDS.below, { count: below.value }) : WORDS.all));
+    below.value > 0 && [createElement(Icon, { name: "arrow-down" }), ui.say(fill(WORDS.below, { count: below.value }))]);
 });
 
 export const Columns = component({

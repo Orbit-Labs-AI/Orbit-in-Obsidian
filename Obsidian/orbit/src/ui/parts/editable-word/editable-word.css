@@ -1,8 +1,9 @@
 @layer orbit.parts {
   .orbit-editable-word {
     --orbit-below: 5px;
+    --orbit-air: 3px;
     margin-inline: 0;
-    padding: var(--orbit-below) 3px;
+    padding: var(--orbit-below) var(--orbit-air);
     border-radius: var(--radius-s);
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
@@ -36,13 +37,11 @@
   }
 
   .orbit-editable-word[data-tiny] {
-    margin-inline: 0;
-    padding-inline: 5px;
+    --orbit-air: 5px;
   }
 
   .orbit-editable-word[data-tiny="1"] {
-    margin-inline: 0;
-    padding-inline: 8px;
+    --orbit-air: 8px;
   }
 
   .orbit-editable-word:not([data-state="locked"]):is(:hover, [aria-expanded="true"]) {
@@ -146,7 +145,7 @@
   @media (hover: none) {
     .orbit-editable-word {
       --orbit-below: calc((45px - 1.2em) / 2);
-      padding-inline: 5px;
+      --orbit-air: 5px;
     }
 
     .orbit-editable-word:focus-visible {
@@ -154,12 +153,11 @@
     }
 
     .orbit-editable-word[data-tiny] {
-      padding-inline: 7px;
+      --orbit-air: 7px;
     }
 
     .orbit-editable-word[data-tiny="1"] {
-      margin-inline: 0;
-      padding-inline: 14px;
+      --orbit-air: 14px;
     }
   }
 

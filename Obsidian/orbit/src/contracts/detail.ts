@@ -76,6 +76,8 @@ export interface PartData {
   readonly waits?: true;
   readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
+  /** What Add calls changing a part that draws itself. It is then drawn at "options/edit", with the name of the part in front. */
+  readonly edit?: Name;
 }
 export interface Moved { readonly rank: string; readonly order: readonly string[] }
 
@@ -87,12 +89,14 @@ export interface ItemData {
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
   readonly addLabel?: Name;
-  /** Its centre needs the width, such as two versions side by side. */
-  readonly wide?: true;
+  /** The part of its centre that needs the width while it stands there, such as two versions side by side. */
+  readonly wide?: string;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;
     readonly needs: readonly string[];
+    /** What the empty title asks: "What needs doing?" */
+    readonly asks: Name;
     readonly stays?: true;
     readonly missing: Name;
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };

@@ -112,6 +112,60 @@
     overflow-wrap: anywhere;
   }
 
+  /* While they are written the answers stay where they are, and each of their words is a field. */
+  .orbit-answers-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--orbit-target);
+    align-items: center;
+    column-gap: 8px;
+  }
+
+  .orbit-answers-row:has(> .orbit-icon) {
+    grid-template-columns: 1em minmax(0, 1fr) var(--orbit-target);
+    padding-inline-start: 18px;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-answers-row > .orbit-icon {
+    inline-size: 1em;
+    block-size: 1em;
+  }
+
+  .orbit-answers-row:not(:hover, :focus-within) .orbit-field-frame[data-framed] > .orbit-field-frame-control {
+    border-block-end-color: transparent;
+  }
+
+  .orbit-answers-end {
+    display: inline-flex;
+  }
+
+  @media (hover: hover) {
+    .orbit-answers-row:not(:hover, :focus-within) > .orbit-answers-end {
+      opacity: 0;
+    }
+  }
+
+  .orbit-answers-points {
+    grid-column: var(--orbit-from) / -1;
+    display: grid;
+    margin-block-start: 2px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-answers-point {
+    display: grid;
+    grid-template-columns: 1.125em minmax(0, 1fr);
+    column-gap: 6px;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-answers-point > .orbit-icon {
+    inline-size: 1em;
+    block-size: 1em;
+    margin-block-start: 0.25em;
+  }
+
   .orbit-answers-share {
     grid-column: var(--orbit-from) / -1;
     block-size: 3px;

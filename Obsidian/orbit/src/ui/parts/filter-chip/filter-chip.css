@@ -32,23 +32,6 @@
   .orbit-filter-chip[data-tone="warn"] { color: var(--orbit-warn); }
   .orbit-filter-chip[data-tone="ai"] { color: var(--orbit-ai); }
 
-  .orbit-filter-chip-ring {
-    display: grid;
-    place-items: center;
-    flex: none;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1.5px var(--orbit-soft);
-    font-size: calc(var(--orbit-side) * 0.72);
-    inline-size: calc(var(--orbit-side) * 1.07);
-    block-size: calc(var(--orbit-side) * 1.07);
-  }
-
-  .orbit-filter-chip[data-on] > .orbit-filter-chip-ring {
-    background: var(--orbit-here);
-    box-shadow: none;
-    color: var(--orbit-ground);
-  }
-
   .orbit-filter-chip-count {
     font-variant-numeric: tabular-nums;
     font-weight: 600;

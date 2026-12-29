@@ -93,7 +93,7 @@ export class Rows {
       ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],
       ...own ? item.path.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })) : [],
     ]
-    return steps.length > 0 && h(Path, { steps })
+    return steps.length > 0 && h(Path, { steps, line: true })
   }
   about = (row: Row) => about(this.board, row.item)
   project = (row: Row) => String(row.item.project ?? "")
@@ -101,7 +101,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...layout === "columns" && !board.fields.value.includes("waits") && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...layout === "columns" && !board.fields.value.includes("waits") && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, ...!board.phone.value && { actions: this.actions }, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
       ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
       belongs: this.belongs,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },
@@ -115,8 +115,8 @@ export class Rows {
     return groups.filter(head => !head.empty).map(head => {
       const own = projectTotals?.get(head.value), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
       const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
-      return { id, name, ...!this.defaults(id) && { adds: false as const },
-        ...project && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },
+      return { id, name, ...(board.phone.value || !this.defaults(id)) && { adds: false as const },
+        ...project && !board.phone.value && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },
         more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
     })
   }

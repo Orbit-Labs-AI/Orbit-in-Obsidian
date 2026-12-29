@@ -8,7 +8,7 @@ import { AlertBar, asWritten, Button, EmptyState, FootLine, dayWords, h, list, m
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
 const tabs = [
-  { id: "current", label: ["当前", "Current"] }, { id: "archive", label: ["归档", "Archive"] }, { id: "trash", label: ["回收站", "Trash"] },
+  { id: "current", label: ["当前", "Current"], icon: "scale" }, { id: "archive", label: ["归档", "Archive"], icon: "archive" }, { id: "trash", label: ["回收站", "Trash"], icon: "trash-2" },
 ] as const;
 const teamGroups = [
   { id: "draft", name: pair(decisionStates.draft) }, { id: "open", name: ["投票中", "Voting"] },
@@ -38,14 +38,10 @@ export const listView: Draw = (screen, stay) => {
     return () => {
       const page = result.value.value, rows = page?.decisions ?? [];
       const error = result.error.value ? why(result.error.value) : failure.value;
-      const scope = tabs.find(one => one.id === tab.value)!.label;
-      const filter = (at: 0 | 1) => [tab.value !== "current" && scope[at], search.value].filter(Boolean).join(" · ");
-      const clear = () => { search.value = ""; tab.value = "current"; };
       return h(Page, {
-        title, act: { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create },
+        title: tab.value === "current" ? title : tabs.find(one => one.id === tab.value)!.label, act: { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create },
         find: { label: ["查找决策", "Find decisions"], value: search },
-        more: tabs.map(({ id, label }) => ({ id: `decision.${id}`, label, icon: tab.value === id ? "check" : undefined, onPress: () => { tab.value = id; } })),
-        ...filter(0) && { narrowed: { text: [filter(0), filter(1)], clear: { label: ["全部清除", "Clear all"], onPress: clear } } },
+        views: { label: ["哪些决策", "Which decisions"], value: tab, options: tabs },
         news: error && h(AlertBar, { tone: "crit", text: error }),
         foot: (page?.more || after.value) && h(FootLine, {}, [
           page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),

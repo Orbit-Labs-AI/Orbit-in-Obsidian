@@ -14,7 +14,7 @@ Start a decision when you want to weigh options in one place and keep the reason
 
 If you close the window before pressing **Create**, your draft is kept. Next time you run **New decision**, press **Go on with it** to bring it back or **Throw it away** to drop it.
 
-After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Edit options and points** to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, but only you can decide.
+After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Add details**, then **Edit options and points**, to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, but only you can decide.
 
 ## Decide, with a reason
 
@@ -28,7 +28,7 @@ To change your mind later, press **Decide again** at the top, pick an option, an
 
 Edit the question or options when a typo needs fixing or pros and cons change while the decision still stands. When you want a different outcome, press **Decide again** first.
 
-Press **Edit options and points** to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. Orbit keeps your chosen outcome unless you try to remove the chosen option, which is refused while the decision stands. An agent can't edit a decided question until you press **Decide again**.
+Press **Add details**, then **Edit options and points**, to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. Orbit keeps your chosen outcome unless you try to remove the chosen option, which is refused while the decision stands. An agent can't edit a decided question until you press **Decide again**.
 
 ## Look at it again
 

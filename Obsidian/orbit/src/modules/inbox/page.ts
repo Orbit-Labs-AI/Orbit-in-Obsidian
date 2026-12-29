@@ -191,7 +191,6 @@ export const page = (context: Context): Draw => (screen, stay) => {
         ...some && hasUnread && { act: { label: words.all, icon: "check-check", onPress: readAll } },
         ...some && { find: { label: words.search, value: search } },
         ...some && (of.value === "away" || answer.counts.away > 0) && { views: { label: words.which, options: options.value, value: of } },
-        ...search.value && { narrowed: { text: asWritten(search.value), clear: { label: words.clear, onPress: () => { search.value = ""; } } } },
         news: [
           renewing && sentence(words.renewing, {}),
           problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),

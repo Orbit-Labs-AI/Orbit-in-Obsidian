@@ -7,9 +7,9 @@ import {
 import type { BoardCache } from "../cache.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
-import { displayLines } from "./display.ts"
+import { closedLines, displayTool } from "./display.ts"
 import { Faults } from "./faults.ts"
-import { filters, narrowedOf, wordsOfFilter } from "./find.ts"
+import { filters, narrowing, wordsOfFilter } from "./find.ts"
 import { additionally, Foot } from "./foot.ts"
 import { GuestLayout } from "./guest.ts"
 import { Lanes } from "./lanes.ts"
@@ -25,6 +25,7 @@ const words = {
   showDone: ["显示已完成的", "Show finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], showArchived: ["显示已归档的", "Show archived ones"],
 } as const satisfies Record<string, Words>
 
+const SIGNS: Readonly<Record<string, string>> = { today: "sun", list: "list", table: "table", columns: "square-kanban" }
 const KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
 
 const narrowed = ({ view }: Board) => view.value.search !== undefined || view.value.filters !== undefined
@@ -81,7 +82,7 @@ const BoardPage = component({
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
   life.effect(() => { if (typed.value.trim() !== (board.view.peek().search ?? "").trim()) board.search(typed.value) })
 
-  const { el } = board.surface.screen
+  const { el } = board.surface.screen, counts = narrowing(board)
   life.on(el, "keydown", event => {
     const at = event.target as HTMLElement, mod = event.metaKey || event.ctrlKey
     if (event.isComposing || event.defaultPrevented || at.closest("input, textarea, [contenteditable='true']")) return
@@ -90,7 +91,7 @@ const BoardPage = component({
     if (mod || event.altKey) return
     if (board.trash.peek()) { if (event.key === "Escape") { take(); board.trash.value = 0 } return }
     if (event.key === "/") { take(); find(el); return }
-    if (event.key === "f") { take(); filters(board)({ ...from, at: el.querySelector(".orbit-page-more > button") ?? at }); return }
+    if (event.key === "f") { take(); filters(board)({ ...from, at: [...el.querySelectorAll<HTMLElement>("[data-tool='board.filter'] > button, .orbit-page-more > button")].find(one => one.getClientRects().length) ?? at }); return }
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
     if (event.key === "n") { take(); void board.create(item && item.project ? { project: item.project } : {}); return }
     if (!item) return
@@ -100,31 +101,31 @@ const BoardPage = component({
 
   const options = derived(() => {
     const guests = (board.guests.value ?? []).filter(({ data }) => !data.level || data.layout === board.layout.value).map(({ data }) => [data.layout, data.name] as const)
-    return [...Object.entries(layouts), ...guests].map(([id, name]) => ({ id, label: pair(name) }))
+    return [...Object.entries(layouts), ...guests].map(([id, name]) => ({ id, label: pair(name), icon: SIGNS[id] ?? "workflow" }))
   })
   const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
   return () => {
     if (board.trash.value) return h(Page, { title: trashWords.title, act: { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }, foot: h(TrashFoot, { board }) }, h(Trash, { board }))
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0
-    const { all } = board.deleted.value, narrowed = narrowedOf(board)
+    const { all } = board.deleted.value, filter = { id: "board.filter", label: wordsOfFilter, icon: "list-filter", keys: "f", onPress: filters(board) }
     const more = () => {
       const more: Line[] = []
       if (some) {
-        more.push({ id: "board.filter", label: wordsOfFilter, icon: "list-filter", section: "change", keys: "f", onPress: filters(board) })
-        if (!today) more.push(...displayLines(board))
-        const extra = board.layout.value === "table" && additionally(board)
+        more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
+        const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
         if (extra) more.push({ id: "board.extra", ...extra })
         more.push(...board.menu().map((line): Line => ({ ...line, section: "share" })))
       }
       if (all) more.push({ id: "board.trash", label: fill(trashWords.deleted, { n: all }), icon: "trash-2", onPress: () => { board.trash.value = TRASH_STEP } })
       return more
     }
-    const name = board.name.value
+    const name = board.name.value, display = displayTool(board)
     return h(Page, {
-      title: today ? [`${name[0]} · ${date.value[0]}`, `${name[1]} · ${date.value[1]}`] : name, turns: () => viewsLines(board), news: h(ViewNews, { board }),
-      ...some && { find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
+      title: name, ...today && { beside: date.value }, turns: () => viewsLines(board), news: h(ViewNews, { board }),
+      wide: !today && (board.layout.value === "columns" || board.guest.value != null),
+      ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() },
-      ...(some || all) && { more }, ...narrowed && { narrowed }, foot: h(Foot, { board }),
+      ...some && !today && { counts: counts() }, ...(some || all) && { more }, foot: h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }
 })

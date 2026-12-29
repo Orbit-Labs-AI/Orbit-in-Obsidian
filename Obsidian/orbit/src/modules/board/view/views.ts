@@ -138,13 +138,13 @@ export const viewsLines = (board: Board): Line[] => {
 export const ViewNews = component({
   id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["一行说明已保存的视图：谁能看到它；被自己或别人修改、或者不在了，则说明情况并给出出路。", "One line about a saved view: who sees it, or that it was changed, by oneself or by somebody else, or is gone, with the ways out."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["谁能看到它", "Who sees it"], changed: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
-}, () => ({ board }) => {
+}, ui => ({ board }) => {
   const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (opened.today.value) {
-    const waiting = board.inboxWaiting.value
-    if (waiting <= 0) return null
-    return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
+    const waiting = board.inboxWaiting.value, above = !board.phone.value && ui.ground.places?.value.some(({ count }) => count !== undefined)
+    if (waiting <= 0 || above) return null
+    return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", icon: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
   }
   if (!row) return null
   if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))

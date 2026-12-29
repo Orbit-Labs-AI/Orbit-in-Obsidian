@@ -348,10 +348,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
       const word = place.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
       const btn = place.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
       const dlg = document.querySelector<HTMLElement>(".orbit-dialog")!.getBoundingClientRect();
-      return { text: line.innerText, w: btn.width, h: btn.height, gap: btn.left - word.right, inside: btn.left >= dlg.left && btn.right <= dlg.right, sameRow: Math.abs(btn.top + btn.height / 2 - (word.top + word.height / 2)) < 16 };
+      return { text: line.innerText, w: btn.width, h: btn.height, inside: btn.left >= dlg.left && btn.right <= dlg.right, atCorner: Math.abs(btn.top - word.bottom) < 16 };
     });
     ok(before.text.includes("due ") && !before.text.includes("no due date"), before.text);
-    ok(before.w >= 24 && before.h >= 24 && before.inside && before.sameRow && before.gap >= 0, JSON.stringify(before));
+    ok(before.w >= 24 && before.h >= 24 && before.inside && before.atCorner, JSON.stringify(before));
     await press("Clear due date");
     await until(() => {
       const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-editable-word"));

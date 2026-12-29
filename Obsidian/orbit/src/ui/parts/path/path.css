@@ -33,6 +33,31 @@
     max-inline-size: 100%;
   }
 
+  .orbit-path[data-line] {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .orbit-path[data-line] > .orbit-path-steps,
+  .orbit-path[data-line] .orbit-path-item {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+  }
+
+  .orbit-path[data-line] .orbit-path-item > .orbit-icon {
+    flex: none;
+  }
+
+  .orbit-path[data-line] .orbit-path-step {
+    min-block-size: 0;
+    padding-block: 0;
+    max-inline-size: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .orbit-path-step[data-leads],
   .orbit-path-more {
     cursor: pointer;

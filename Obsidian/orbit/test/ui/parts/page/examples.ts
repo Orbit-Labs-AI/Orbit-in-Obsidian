@@ -2,6 +2,7 @@ import { createElement } from "preact";
 import type { Child, Example } from "../../../../src/ui/component.ts";
 import { state } from "../../../../src/ui/component.ts";
 import { fill } from "../../../../src/ui/words.ts";
+import { FilterChip } from "../../../../src/ui/parts/filter-chip/filter-chip.ts";
 import { FootLine } from "../../../../src/ui/parts/foot-line/foot-line.ts";
 import { entries, TASKS } from "../list/examples.ts";
 import { list } from "../../../../src/ui/parts/list/list.ts";
@@ -12,14 +13,18 @@ const layout = state("list"), many = Array.from({ length: 40 }, (_, round) => TA
 const views = { label: ["布局", "Layout"], value: layout, options: [{ id: "today", label: ["今天", "Today"] }, { id: "list", label: ["列表", "List"] }, { id: "columns", label: ["分列", "Columns"] }] } as const;
 const foot = (count: number) => createElement(FootLine, null, sentence(fill(["共 {count} 项", "{count} in all"], { count }), {}));
 const box = (high: string, wide: string, draw: Child) => createElement("div", { class: "orbit", style: { blockSize: high, inlineSize: wide, containerType: "inline-size", containerName: "orbit" } }, draw);
-const search = state("");
+const search = state(""), late = state(false), waits = state(false), urgent = state(true);
 const page = (place: string, rows: typeof TASKS, filtered = false) => createElement(Page, {
   title: ["全部任务", "All tasks"], views,
   turns: [{ id: "board", label: ["看板", "Board"], icon: "check", onPress: () => {} }, { id: "decision", label: ["决策", "Decisions"], icon: "scale", onPress: () => {} }],
   act: { label: ["新建任务", "New task"], icon: "plus", tone: "main", onPress: () => {} },
-  more: [{ id: "filter", icon: "list-filter", label: ["筛选", "Filter"], onPress: () => {} }],
+  tools: [{ id: "filter", icon: "list-filter", label: ["筛选", "Filter"], onPress: () => {} }],
+  more: [{ id: "trash", icon: "trash-2", label: ["回收站", "Trash"], onPress: () => {} }],
   find: { label: ["搜索任务", "Search tasks"], value: search },
-  ...filtered && { narrowed: { text: ["等我处理", "Waiting for me"], clear: { label: ["清除", "Clear"], onPress: () => {} } } },
+  counts: [
+    filtered && createElement(FilterChip, { key: "in-effect", label: ["优先级：高", "Priority: High"], onRemove: () => {} }),
+    createElement(FilterChip, { key: "late", label: ["逾期", "Overdue"], count: 2, tone: "crit", on: filtered ? urgent : late }), createElement(FilterChip, { key: "waits", label: ["在等待", "Waiting"], count: 5, on: waits }),
+  ],
   foot: foot(rows.length),
 }, list(entries(place, rows)));
 export const examples: readonly Example[] = [
