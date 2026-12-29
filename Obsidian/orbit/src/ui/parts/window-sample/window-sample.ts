@@ -21,7 +21,7 @@ export const WindowSample = component({
     archive: ["归档", "Archive"],
     title: ["这个星期", "This week"],
     text: ["先写完第二章，再回复编辑。", "Chapter two first, then the editor."],
-    task: ["写完第二章", "Finish chapter two"],
+    task: ["写完第二章", "Chapter two"],
     done: ["完成", "Done"],
   },
   role: "presentation",

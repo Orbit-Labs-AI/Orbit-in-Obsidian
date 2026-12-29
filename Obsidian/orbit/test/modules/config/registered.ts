@@ -1,8 +1,8 @@
 import { command, contract, flag, implement, list, one, operation, setting, shape, text, view, way, whole, type Module, type Setting, type Type } from "../../../src/kernel/index.ts";
 import { screens } from "../../../src/ui/host.ts";
 
-const access = contract({ id: "access", name: { zh: "权限", en: "Access" }, when: { workspace: "team" } });
-const roster = contract({ id: "roster", name: { zh: "名单", en: "Roster" }, needs: [access] });
+const access = contract({ id: "activity", name: { zh: "权限", en: "Access" }, when: { workspace: "team" } });
+const roster = contract({ id: "flow", name: { zh: "名单", en: "Roster" }, needs: [access] });
 export const teamModules: readonly Module[] = [
   { of: access, load: async () => ({ default: implement(access, () => ({})) }) },
   { of: roster, load: async () => ({ default: implement(roster, () => ({})) }) },
