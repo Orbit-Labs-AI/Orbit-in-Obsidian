@@ -20,8 +20,11 @@ const select = (words: string) => hand.run(words => {
 }, words);
 const pressed = (label: string, words: string) => hand.reach(label, (view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && [one.innerText.trim(), one.getAttribute("aria-label")].includes(words as string)), VIEW, words);
 const back = async () => { await pressed("the way back", "All threads"); await shows("the list", "Is 40 right?"); };
-/** What the comparison marks in the words of then and in those of now. */
-const marked = (side: "before" | "after") => hand.run((view, side) => [...document.querySelectorAll<HTMLElement>(view + " .orbit-diff-line[data-side='" + side + "'] .orbit-diff-mark")].map(one => one.innerText.trim()).filter(Boolean), VIEW, side);
+/** What the comparison marks in the words of then and in those of now, as far as a person sees it. */
+const marked = (side: "before" | "after") => hand.run((view, side) => [...document.querySelectorAll<HTMLElement>(view + " .orbit-diff-line[data-side='" + side + "'] .orbit-diff-mark")].filter(one => {
+  const { left, top, width, height } = one.getClientRects()[0]!;
+  return one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}).map(one => one.innerText.trim()).filter(Boolean), VIEW, side);
 const looked = async (says: string, before: readonly string[], after: readonly string[], picture: string) => {
   await shows("what became of it", says);
   await pressed("what it was", says);
@@ -37,7 +40,7 @@ const oneBelowTheOther = async () => {
     return [...at.querySelectorAll<HTMLElement>("button, .orbit-diff, .orbit-diff-text, .orbit-thread-passage")].filter(one => one.getClientRects().length && one.getBoundingClientRect().right > edge).map(one => one.className);
   }, VIEW), []);
   same("one below the other", await hand.run(view => {
-    const [then, now] = ["before", "after"].map(side => document.querySelector(view + " .orbit-diff-row[data-changed] .orbit-diff-line[data-side='" + side + "']")!.getBoundingClientRect());
+    const [then, now] = ["before", "after"].map(side => document.querySelector(view + " .orbit-diff-line[data-side='" + side + "']")!.getBoundingClientRect());
     return now!.top >= then!.bottom - 1;
   }, VIEW), true);
 };
@@ -71,7 +74,7 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
   }],
   ["a table, a formula, words from right to left and code are compared as they are written", async () => {
     for (const [thread, old, now, says, before, after, picture] of [
-      ["Too much for Berta", "| Berta | 55 |", "| Berta not Anna | 55 |", "Same words, but the paragraph around them changed", [], ["not Anna"], "3-table"],
+      ["Too much for Berta", "| Berta | 55 |", "| Berta | not 55 |", "Same words, but the paragraph around them changed", [], ["not"], "3-table"],
       ["Which b?", "$a^2 + b^2$", "$a^2 - b^2$", "Same words, but the paragraph around them changed", ["+"], ["-"], "4-formula"],
       ["Forty of them?", "ليست ", "", "Same words, but the paragraph around them changed", ["ليست"], [], "5-right-to-left"],
       ["Twelve what?", "!== 12", "=== 12", "Passage changed", ["!=="], ["==="], "6-code"],

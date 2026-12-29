@@ -581,7 +581,7 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", ui.at("head"),
+    hasHeader && createElement("header", ui.at("head", { wide: passages.some(({ unfold }) => unfold?.open) }),
       createElement("div", ui.at("about"), passages.length > 0 && shownPassages(), says),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),

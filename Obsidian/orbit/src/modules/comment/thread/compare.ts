@@ -117,7 +117,7 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
   });
   const compare = (key: string, read: Evidence, text: string, after: Words): Child => {
     const before = quoteOf(read), now = cutAs(read, text);
-    return before !== now && h(Diff, { key, before, after: now, names: { before: words.then, after } });
+    return before !== now && h(Diff, { key, brief: true, before, after: now, names: { before: words.then, after } });
   };
   const missing = { "no-source": words.noHistory, "not-here-yet": words.onItsWay, unreadable: words.unreadable } as const;
   const gone = (anchor: AnchorKey): Child => {
@@ -149,7 +149,7 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
       const draws: (() => Child)[] = [];
       if (shown && differs(shown)) draws.push(() => {
         const now = compared.value.get(anchor), middle = shown.now.is === "here" && shown.now.words === "changed" && evidence(anchor)?.end;
-        return !now ? sentence(words.looking, {}, "side") : now.before === now.after ? sentence(middle ? words.middle : words.same, {}, "side") : h(Diff, { key: "diff", ...now, names: { before: words.then, after: words.now } });
+        return !now ? sentence(words.looking, {}, "side") : now.before === now.after ? sentence(middle ? words.middle : words.same, {}, "side") : h(Diff, { key: "diff", brief: true, ...now, names: { before: words.then, after: words.now } });
       });
       else if (shown?.now.is === "unsure") draws.push(() => shown.choices.length > 1 ? rivals(anchor, shown, canChoose) : alike(anchor, shown, canChoose));
       else if (shown?.now.is === "gone") draws.push(() => gone(anchor));
