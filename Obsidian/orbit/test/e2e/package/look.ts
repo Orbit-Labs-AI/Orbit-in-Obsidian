@@ -122,6 +122,10 @@ try {
   await hand.type(W("把 **40 份** 送到售票亭", "Bring **40 copies** to the kiosk"));
   await wait(400);
   ok("description shows", (await dialog()).includes("40"));
+  if (phone) {
+    await press("all actions", W("全部操作", "All actions"));
+    await wait(300);
+  }
   await press("done", W("完成", "Done"));
   await shot("4-done");
   await leave();
