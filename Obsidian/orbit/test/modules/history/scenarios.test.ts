@@ -258,8 +258,8 @@ test("an earlier version comes back passage by passage and whole, refuses a note
   assert.equal(h.engine.files.get(path), v1);
 });
 
-test("the timeline marks the version a comment was written on and offers the task history of a task note, not of a task line", {
-  tags: ["history.comment-versions", "history.task-changes", "history.note-timeline"],
+test("the timeline shows the mark its provider gives for the selected version and offers the task history of a task note, not of a task line", {
+  tags: ["history.note-timeline"],
 }, async t => {
   const disk = await lab(t), path = "Projects/Plan.md";
   const v1 = "# Plan\n\nAlpha line.\n", v2 = "# Plan\n\nAlpha line.\nBeta line.\n";

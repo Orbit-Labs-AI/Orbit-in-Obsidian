@@ -21,6 +21,7 @@ const call = (id: string, input: object): Promise<any> => hand.run(async (id, in
   return JSON.parse(JSON.stringify((await orbit.me.call(orbit.named(id), input)).out ?? null));
 }, id, input);
 const pageSays = (words: string) => hand.until("the page says " + words, words => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes(words) ?? false, words);
+const settingSays = (words: string) => hand.until("the setting row says " + words, words => [...document.querySelectorAll<HTMLElement>(".orbit-settings-row")].some(row => row.innerText.includes(words)), words);
 const settled = () => hand.until("the backup settled", async () => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
   const { out } = await orbit.me.call(orbit.named("git.backup-status"), {});
@@ -43,12 +44,12 @@ try {
   await app.launch({ enableOrbit: true });
   await pastFirstPage(hand);
   await hand.run(async () => {
-    const { app, orbit } = window as any;
+    const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
     app.workspace.leftSplit.collapse();
     app.workspace.rightSplit.collapse();
     await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "git.backup" });
   });
-  await pageSays("Back up with Git");
+  await settingSays("Back up with Git");
   await hand.picture("settings-off");
   await call("config.update", { set: { "git.backup": true }, for: "device" });
   const review = await call("git.review", {});
