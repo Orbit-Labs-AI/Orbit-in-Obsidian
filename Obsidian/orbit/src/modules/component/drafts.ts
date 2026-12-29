@@ -13,29 +13,44 @@ export interface FormPlace { readonly note: string; readonly tree: MarkdownTree;
 const KEPT_DAYS = 30, DAY = 86_400_000, WRITES = "drafts";
 
 type Kind = "code" | "table";
-/** The form and the table of a draft in one text of its note; several where nobody can tell them apart, none where they are gone. */
-interface Standing { readonly tree: MarkdownTree; readonly code: readonly Block[]; readonly table: readonly Block[] }
+/** What a block of an earlier text is now: the one that it surely is, or those that it could be. `same`: its lines still say the same. */
+interface Meant { readonly all: readonly Block[]; readonly sure: boolean; readonly same: boolean }
+/** The form and the table of a draft in one text of its note. */
+interface Standing { readonly tree: MarkdownTree; readonly code: Meant; readonly table: Meant }
+const GONE: Meant = { all: [], sure: false, same: false }, exactly = (block: Block | undefined): Meant => block ? { all: [block], sure: true, same: true } : GONE;
 
-/** The blocks of this kind that were found. */
-function blocksOf(tree: MarkdownTree, found: Found, kind: Kind): readonly Block[] {
+const says = (tree: MarkdownTree, block: Block, kind: Kind) => tree.source(kind === "table" ? block.children[0]! : block);
+const alike = (tree: MarkdownTree, kind: Kind, text: string) => [...tree.blocks()].filter(block => block.kind === kind && says(tree, block, kind) === text);
+/**
+ * Notes made from a template hold several forms that say the same, below tables with the same heads. Among them a draft belongs to the one of its rank, as long as they are as many as before.
+ * Words that are only typed may follow so far; nothing that is written may.
+ */
+const ranked = (all: readonly Block[], rank: number, of: number): Meant => all.length === of ? exactly(all[rank]) : { all, sure: false, same: false };
+
+function meant(tree: MarkdownTree, found: Found, kind: Kind): Meant {
   const spans = ("at" in found ? [found.at] : found.state === "unsure" ? found.candidates : []).map(spot => spanOf(tree, spot));
-  return spans.length ? [...tree.blocks()].filter(block => {
+  const all = !spans.length ? [] : [...tree.blocks()].filter(block => {
     const own = block.kind === kind ? tree.locate(block) : null;
     return own && spans.some(at => at.from >= own.from && at.to <= own.to);
-  }) : [];
+  });
+  return { all, sure: "at" in found && all.length === 1, same: found.state === "same" };
 }
-/** What a block has become in the next text. Among several that say the same it is the one of the same rank, as long as they are as many as before: words that are only typed may follow so far, nothing that is written may. */
-function followed(before: MarkdownTree, after: MarkdownTree, block: Block, kind: Kind): readonly Block[] {
-  const found = blocksOf(after, follow(before, after, spotOf([block]), null), kind);
-  if (found.length === 1) return found;
-  const says = (tree: MarkdownTree, one: Block) => tree.source(kind === "table" ? one.children[0]! : one), all = (tree: MarkdownTree) => [...tree.blocks()].filter(one => one.kind === kind && says(tree, one) === says(before, block));
-  const was = all(before), now = all(after);
-  return was.length === now.length ? [now[was.indexOf(block)]!] : found;
+/** What a block has become in the next text, also where its own lines were changed. */
+function followed(before: MarkdownTree, after: MarkdownTree, block: Block, kind: Kind): Meant {
+  const now = meant(after, follow(before, after, spotOf([block]), null), kind), text = says(before, block, kind), was = now.sure ? [] : alike(before, kind, text);
+  return now.sure || was.length < 2 ? now : ranked(alike(after, kind, text), was.indexOf(block), was.length);
+}
+/** A place that is kept, with the rank behind it where several blocks say the same. */
+function keptPlace(tree: MarkdownTree, block: Block, kind: Kind, place: string): string {
+  const all = alike(tree, kind, says(tree, block, kind));
+  return all.length > 1 ? `${place} ${all.indexOf(block)}/${all.length}` : place;
 }
 /** What a kept place means now. A form that says something else by now is another form; for the table it is enough that it can be the one, since nothing is written here. */
-function placed(tree: MarkdownTree, place: string | null | undefined, kind: Kind): readonly Block[] {
-  const found = place ? find(tree, `file:here${place}` as Place) : null;
-  return !found || kind === "code" && found.state === "changed" ? [] : blocksOf(tree, found, kind);
+function placed(tree: MarkdownTree, kept: string | null | undefined, kind: Kind): Meant {
+  const [place, rank] = kept?.split(" ") ?? [], found = place ? find(tree, `file:here${place}` as Place) : null;
+  if (!found || kind === "code" && found.state === "changed") return GONE;
+  const now = meant(tree, found, kind), [at, of] = rank?.split("/").map(Number) ?? [];
+  return !now.sure && of ? ranked(now.all, at!, of) : now;
 }
 
 /**
@@ -65,21 +80,22 @@ export class Drafts {
 
   /** The draft of a form as it is drawn. `owner` is what lives as long as this drawing of the block. */
   at(owner: object, { note, tree, block, at, table, bound }: FormPlace): FormDraft {
-    const asks = digest(JSON.stringify([bound.act.does, bound.asked.map(({ name, as }) => [name, as])])), spot: Spot = { note, asks, block: at, table };
-    const target = placed(tree, table, "table")[0], { mine, lost } = this.#found(note, asks, tree, block, target), id = mine?.key ?? this.#fresh(owner);
-    if (mine && mine.asks === asks && (mine.block !== at || (mine.table ?? null) !== table)) this.#context.work.once(`place:${id}`, "soon", () => this.#replace(id, spot));
+    const asks = digest(JSON.stringify([bound.act.does, bound.asked.map(({ name, as }) => [name, as])])), target = placed(tree, table, "table").all[0];
+    const spot: Spot = { note, asks, block: keptPlace(tree, block, "code", at), table: table && target ? keptPlace(tree, target, "table", table) : table };
+    const { mine, lost } = this.#found(note, asks, tree, block, target), id = mine?.key ?? this.#fresh(owner);
+    if (mine && mine.asks === asks && (mine.block !== spot.block || (mine.table ?? null) !== spot.table)) this.#context.work.once(`place:${id}`, "soon", () => this.#replace(id, spot));
     const draft: BlockDraft = {
       id, values: this.#typed.get(id)?.values ?? mine?.values ?? {}, state: mine?.sent?.asked ? "uncertain" : mine?.sent || this.#held.has(id) ? "sending" : "typing",
       ...(lost && { lost: { id: lost.key, values: lost.values } }),
     };
-    this.#drawn.set(spot, { tree, code: [block], table: target ? [target] : [] });
+    this.#drawn.set(spot, { tree, code: exactly(block), table: exactly(target) });
     return { id, spot, draft, keep: values => this.#keep(id, spot, values), drop: one => { void this.drop(one as DraftKey); } };
   }
   /** Once it was seen in one text, a draft is followed into the next, also where its lines were changed; before that its place is looked up. */
   #standing(row: Row, tree: MarkdownTree): Standing {
     const was = this.#seen.get(row.key);
     if (was?.tree === tree) return was;
-    const go = (kind: Kind, place: string | null | undefined) => was?.[kind].length === 1 ? followed(was.tree, tree, was[kind][0]!, kind) : placed(tree, place, kind);
+    const go = (kind: Kind, place: string | null | undefined) => was?.[kind].sure ? followed(was.tree, tree, was[kind].all[0]!, kind) : placed(tree, place, kind);
     const now = { tree, code: go("code", row.block), table: go("table", row.table) };
     this.#seen.set(row.key, now);
     return now;
@@ -88,10 +104,9 @@ export class Drafts {
     const vault = this.#context.has(files) ? this.#context.use(files) : null, rows = this.all.filter(row => row.note === note || vault && !vault.get(row.note)).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
     const near: Row[] = [], own: Row[] = [];
     for (const row of rows) {
-      const { code: forms, table: tables } = this.#standing(row, tree), isHere = forms.includes(here);
-      const fills = !tables.length || !!target && tables.includes(target);
-      if (isHere && row.note === note && row.asks === asks && fills && (forms.length === 1 || tables.length === 1)) own.push(row);
-      else if ((isHere || forms.length !== 1) && (isHere || row.asks === asks || !!target && tables.includes(target))) near.push(row);
+      const { code, table } = this.#standing(row, tree), isHere = code.all.includes(here), couldFill = !!target && table.all.includes(target);
+      if (isHere && row.note === note && row.asks === asks && (couldFill || !table.all.length) && (code.sure || table.sure)) own.push(row);
+      else if (isHere || !(code.sure && code.same) && (row.asks === asks || couldFill)) near.push(row);
     }
     const mine = own.find(row => row.sent || this.#held.has(row.key)) ?? near.find(row => row.sent) ?? own[0], lost = mine ? undefined : near[0];
     return { ...(mine && { mine }), ...(lost && { lost }) };
@@ -215,7 +230,7 @@ export class Drafts {
     for (const row of this.all) {
       if (this.#context.now() - Date.parse(row.at ?? "") < KEPT_DAYS * DAY) continue;
       const text = row.block ? await read(row.note) : null;
-      if (text !== null && placed(parse(text), row.block, "code").length) continue;
+      if (text !== null && placed(parse(text), row.block, "code").all.length) continue;
       await this.#write(async own => {
         if (this.get(row.key)?.at !== row.at) return;
         if (row.block) await this.#put(own, row.key, { ...row, block: null }, row.values, row.sent ?? null);

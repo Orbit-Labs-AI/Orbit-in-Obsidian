@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addRow, dropDraft, keepDraft } from "../../../src/contracts/component.ts";
+import { addRow, blockDrafts, dropDraft, keepDraft } from "../../../src/contracts/component.ts";
 import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { ballots, bench, click, count, hands, jot, LINE, PAGE, publish, published, row, TEXT, vote, type Bench } from "./press-desk.ts";
 
@@ -78,5 +78,153 @@ test("nothing happens without a person's press, on a blocked act, or once the bl
   assert.equal(one.file, TEXT);
   await one.close();
 });
-void ({} as Bench);
-void [ballots, jot, publish, published, vote, dropDraft, keepDraft, getBlocks, patchNote, LINE];
+/** The app is ended at this moment of the write. */
+async function killed(one: Bench, moment: "decided" | "replaced", isOpen = false): Promise<void> {
+  const form = await one.form(), table = await one.table(), all = await one.ready();
+  if (isOpen) one.pages.open(PAGE);
+  one.dies(moment);
+  void one.send(all, form, table).catch(() => {});
+  await one.world.run(one.world.now + 200);
+}
+for (const [when, moment, inFile] of [["before the file is written", "decided", 0], ["after the file is written and before anybody was told", "replaced", 1]] as const) for (const isOpen of [false, true]) {
+  test(`the app dies ${when}, the note ${isOpen ? "open" : "closed"}: after the next start the row stands there once`, presses, async () => {
+    const one = await bench();
+    await killed(one, moment, isOpen);
+    assert.deepEqual([count(one.file), one.left], [inFile, [["Dunlin", "sent"]]]);
+    await one.reopen();
+    assert.deepEqual([count(one.file), one.left], [1, []]);
+    await one.close();
+  });
+}
+
+test("the app dies between the mark on the device and the attempt itself: nothing was sent, and the words are back", drafts, async () => {
+  const one = await bench(), form = await one.form(), { columns: _, ...table } = await one.table(), all = await one.ready();
+  assert.equal(await one.world.finish(all.drafts.send(form, row, { key: "k1", does: addRow.id, with: { table, row } })), true);
+  await one.reopen();
+  assert.deepEqual([count(one.file), one.left], [0, [["Dunlin", "typing"]]]);
+  await one.close();
+});
+
+/** Somebody else writes the file whenever ours is decided, so the row reaches only the open note. */
+function onlyInTheOpenNote(one: Bench, times = Infinity) {
+  let seen = 0;
+  one.pages.open(PAGE);
+  one.pages.meanwhile = moment => { if (moment === "decided" && seen < times) one.pages.files.set(PAGE, TEXT.replace("# Birds", `# Birds seen ${++seen}`)); };
+}
+test("somebody else writes the file in the same moment: both changes stand in it, and Undo takes only the row", presses, async () => {
+  const one = await bench(), form = await one.form(), table = await one.table();
+  onlyInTheOpenNote(one, 1);
+  const outcome = await one.submit(form, table);
+  assert.deepEqual([plainly(outcome), count(one.file), count(one.file, "# Birds seen 1"), one.left], ["done", 1, 1, []]);
+  if (outcome.done && outcome.undo) assert.equal(plainly(await one.world.finish(outcome.undo(click()))), "done");
+  assert.deepEqual([count(one.now(), "# Birds seen 1"), outcome.done && !!outcome.undo ? count(one.now()) : 0], [1, 0]);
+  await one.close();
+});
+
+test("a row that stands only in the open note is no success; once Obsidian has saved it, the form is free, and no second row comes", presses, async () => {
+  const one = await bench(), owner = {}, form = await one.form(0, owner), table = await one.table();
+  onlyInTheOpenNote(one);
+  assert.equal(plainly(await one.submit(form, table)), "pending");
+  assert.deepEqual([count(one.now()), count(one.file), one.left, (await one.form(0, owner)).draft.state], [1, 0, [["Dunlin", "sent"]], "sending"]);
+  one.pages.meanwhile = () => {};
+  one.pages.save(PAGE);
+  await one.fileChanged(PAGE);
+  assert.deepEqual([count(one.file), one.left, (await one.form(0, owner)).draft.state], [1, [], "typing"]);
+  await one.close();
+});
+
+test("the app dies while the row stands only in the open note: that is found out, the words are back, and the next press writes one row", drafts, async () => {
+  const one = await bench(), form = await one.form(), table = await one.table();
+  onlyInTheOpenNote(one);
+  assert.equal(plainly(await one.submit(form, table)), "pending");
+  await one.reopen();
+  assert.deepEqual([count(one.file), one.left], [0, [["Dunlin", "typing"]]]);
+  const again = await one.form();
+  assert.deepEqual([again.draft.values, plainly(await one.submit(again, await one.table())), count(one.file), one.left], [row, "done", 1, []]);
+  await one.close();
+});
+
+for (const [what, change, rows] of [
+  ["its columns have other names by now", (text: string) => text.replace("| Species | Count |\n| --- | --- |\n| Godwit", "| Kind | How many |\n| --- | --- |\n| Godwit"), 1],
+  ["somebody has written elsewhere in the note", (text: string) => text + "\nMore.\n", 1],
+  ["the note is gone", () => null, 0],
+] as const) test(`killed after the write, and ${what}: a person is asked, and nothing is tried again behind his back`, presses, async () => {
+  const one = await bench();
+  await killed(one, "replaced");
+  const next = change(one.file);
+  if (next === null) one.pages.files.delete(PAGE); else one.pages.files.set(PAGE, next);
+  await one.reopen();
+  assert.deepEqual([one.left, count(one.file ?? "")], [[["Dunlin", "asked"]], rows]);
+  if (next !== null) {
+    assert.equal((await one.form()).draft.state, "uncertain");
+    one.pages.files.set(PAGE, TEXT);
+    await one.fileChanged(PAGE);
+    await one.reopen();
+    assert.deepEqual([one.left, count(one.file)], [[["Dunlin", "asked"]], 0], "he may have added it by hand meanwhile");
+  }
+  await one.close();
+});
+
+test("“it is there already” clears the form; “not there, add it again” gives the words a new attempt", drafts, async () => {
+  for (const isThere of [true, false]) {
+    const one = await bench();
+    await killed(one, "replaced");
+    one.pages.files.set(PAGE, one.file + "\nMore.\n");
+    await one.reopen();
+    const { draft, keep, drop } = await one.form();
+    assert.equal(draft.state, "uncertain");
+    if (isThere) drop(draft.id!); else keep(draft.values);
+    await one.world.run();
+    assert.deepEqual(one.left, isThere ? [] : [["Dunlin", "typing"]]);
+    if (!isThere) assert.deepEqual([plainly(await one.submit(await one.form(), await one.table())), count(one.file), one.left], ["done", 2, []]);
+    await one.close();
+  }
+});
+
+test("nobody but the module touches a draft: no agent, no tool list, no view, not even the person's own voice", drafts, async () => {
+  const one = await bench(), form = await one.form();
+  await one.type(form);
+  const [draft] = one.drafts, seen = one.orbit.me.get(blockDrafts, draft!)!.$.revision;
+  for (const by of [one.agent, one.orbit.me, one.orbit.as({ person: "ada" }, "note")]) {
+    await assert.rejects(one.world.finish(by.call(dropDraft, { draft: draft! }, { expect: seen })));
+    await assert.rejects(one.world.finish(by.call(keepDraft, { draft: draft!, note: PAGE, asks: "a", block: null, table: null, values: {}, sent: null })));
+  }
+  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "alphaino" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("component.")), ["component.add-row", "component.check", "component.get", "component.list-kinds"]);
+  assert.deepEqual([one.left, (await one.form()).draft.values], [[["Dunlin", "typing"]], row]);
+  await one.close();
+});
+
+test("an agent adds a row with what docmodel.get gave it; a note itself may name neither docmodel.patch nor a read", presses, async () => {
+  const one = await bench(), { version, blocks } = await one.read({ file: PAGE }), table = blocks.find(block => block.kind === "table")!;
+  const done = await one.finish(one.agent.call(addRow, { table: { file: PAGE, since: version, at: table.at }, row: { Count: "2", Species: "Dunlin" } }));
+  assert.equal(count(one.file), 1);
+  await one.world.finish(one.orbit.me.call(patchNote, { file: PAGE, since: done.since, edits: done.back }));
+  assert.equal(one.file, TEXT, "one undo takes it back");
+  for (const [operation, input] of [[patchNote, { file: PAGE, edits: [{ do: "insert", text: "x" }] }], [getBlocks, { file: PAGE }]] as const) {
+    const { by, press } = one.press();
+    await assert.rejects(one.world.finish(by.call(operation as never, input as never, { press })), { code: "not-allowed" });
+  }
+  await one.close();
+});
+
+test("asked first is only what leaves the vault or wakes somebody else's agent; a no does nothing, and a block that changes meanwhile stops it", { tags: ["component.block"] }, async () => {
+  const one = await bench(), all = await one.ready(), asked: string[] = [], plan = { words: "Hello" };
+  const to = (does: { readonly id: string }, answer: boolean, more: object = {}, stands: () => boolean = () => true) => one.world.finish(all.press(one.act(does, plan, more), one.press(), null,
+    { stands: async () => stands(), look: async (says, { reaches }) => { asked.push(`${says}, ${reaches ? "out" : "here"}`); return answer; } })).then(plainly);
+  assert.deepEqual([await to(jot, false), asked.splice(0)], ["done", []]);
+  assert.deepEqual([await to(publish, false), asked.splice(0), published.splice(0)], ["left", ["Hello, out"], []]);
+  assert.deepEqual([await to(publish, true), asked.splice(0), published.splice(0)], ["done", ["Hello, out"], ["Hello"]]);
+  let looks = 0;
+  assert.deepEqual([await to(publish, true, {}, () => looks++ === 0), asked.splice(0), published.splice(0)], ["stale", ["Hello, out"], []]);
+  assert.deepEqual([await to(jot, true, { agent: true }), asked.splice(0)], ["done", ["Hello, here"]]);
+  await one.close();
+});
+
+test("what only a person does is taken back only by his press on Undo", { tags: ["component.block"] }, async () => {
+  const one = await bench(), all = await one.ready(), votes = () => [...one.orbit.me.all(ballots)].length;
+  const outcome = await one.world.finish(all.press(one.act(vote, { words: "Yes" }), one.press(), null, hands()));
+  assert.ok(outcome.done && outcome.undo && votes() === 1);
+  assert.deepEqual([plainly(await one.world.finish(outcome.undo(new Event("click")))), votes()], ["failed", 1]);
+  assert.deepEqual([plainly(await one.world.finish(outcome.undo(click()))), votes()], ["done", 0]);
+  await one.close();
+});

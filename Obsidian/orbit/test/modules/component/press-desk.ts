@@ -68,9 +68,9 @@ export class Bench extends Desk {
     const { version } = await this.read({ file: path }), tree = parse(this.now(path)), table = [...tree.blocks()].filter(block => block.kind === "table")[nth]!, head = table.children[0]!;
     return { file: path, since: version, at: at(tree, table), head: { at: at(tree, head), text: tree.source(head) }, columns: head.children.map(cell => tree.plainText(cell).trim()) };
   }
-  /** The form no. `nth` as the frame draws it. A new `owner` is another drawing of the block. */
-  async form(nth = 0, owner: object = {}, path = PAGE): Promise<FormDraft> {
-    const { drafts } = await this.ready(), tree = parse(this.now(path)), block = [...tree.blocks()].filter(one => one.kind === "code")[nth]!, table = await this.table(nth, path);
+  /** The form no. `nth` as the frame draws it, for the table no. `of`. A new `owner` is another drawing of the block. */
+  async form(nth = 0, owner: object = {}, path = PAGE, of = nth): Promise<FormDraft> {
+    const { drafts } = await this.ready(), tree = parse(this.now(path)), block = [...tree.blocks()].filter(one => one.kind === "code")[nth]!, table = await this.table(of, path);
     const asked = table.columns.map(name => ({ name, label: name, needed: false, as: "text" as const, most: 5_000 }));
     return drafts.at(owner, { note: path, tree, block, at: at(tree, block), table: table.at, bound: { act: { does: addRow.id, with: {} }, name: addRow.name, asked, open: [], says: "" } });
   }

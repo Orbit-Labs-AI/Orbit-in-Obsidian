@@ -22,7 +22,7 @@ function tableFrom(head: string, line = "") {
 /** The table as it stands now, for a caller who didn't say which row of heads he read. The write proves these heads again. */
 async function tableNow({ file, at, since }: TableAt, notes: ManagedNotes, turn: Caller): Promise<Proven> {
   const { version, blocks: [seen] } = (await turn.call(getBlocks, { file, at, since })).out, note = await notes.read({ file }, turn), tree = parse(note.text);
-  const found = seen && version === note.version ? find(tree, `${NOTE}${seen.at}` as Place, true) : null, table = found && "at" in found ? found.at.blocks[0] : null, head = table?.children[0];
+  const found = seen && version === note.version ? find(tree, `${NOTE}${seen.at}` as Place, true) : null, first = found && "at" in found ? found.at.blocks[0] : null, table = first?.kind === "row" ? tree.locate(first).parent : first, head = table?.children[0];
   if (table?.kind !== "table" || !head) throw no(seen?.kind === "table" ? "changed" : "gone");
   return { file, since: version, at: placeIn(tree, table), head: { at: placeIn(tree, head), text: tree.source(head) } };
 }

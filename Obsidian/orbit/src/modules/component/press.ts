@@ -1,4 +1,4 @@
-import { acts, addRow, blockDrafts, type componentModule, type DraftKey, type FormDraft, type PressAct, type PressHands, type PressOutcome, type ReadyAct, type RowWritten } from "../../contracts/component.ts";
+import { acts, addRow, blockDrafts, type componentModule, type DraftKey, type PressAct, type PressHands, type PressOutcome, type ReadyAct, type RowWritten } from "../../contracts/component.ts";
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { digest, filesChanged, Refusal, undo, type Caller, type Context, type Done, type Implementation, type Json, type NotePress, type Operation, type Stay, type Words } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -22,7 +22,7 @@ type Why = Exclude<PressOutcome, { readonly done: true }>["why"];
 const STALE = new Set(["changed", "stale", "plan-changed", "unsure", "gone", "missing", "deleted", "no-note", "no-column", "conflict"]);
 const DENIED = new Set(["not-allowed", "forbidden", "off", "private", "read-only", "ask-first"]);
 /** Something that reaches out may have been done although it was refused with one of these. */
-const OPEN = new Set(["uncertain", "conflict", "failed"]);
+const OPEN = new Set(["pending", "uncertain", "conflict", "failed"]);
 /** Nobody could look yet, so the attempt simply goes again at the next chance. */
 const LATER = new Set(["off", "busy", "over", "cancelled", "stopped"]);
 
@@ -117,22 +117,20 @@ export class Presses {
       return { done: true, says: act.says, ...this.#back(operation, done, form) };
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
-      return this.#refused(act, operation, error, form?.at);
+      return this.#refused(act, operation, error, form);
     }
   }
 
-  async #refused(act: ReadyAct, operation: Operation, error: Refusal, form: FormDraft | undefined): Promise<PressOutcome> {
-    const { code } = error, open = operation.does === "reach" && OPEN.has(code), sent = form && this.drafts.get(form.id)?.sent;
-    const says = (instead: Words) => this.#context.say(isUnsaid(error) ? instead : error.says);
-    if (code === "pending") { if (form) this.#inNote.add(form.id); return { done: false, why: "pending", says: says(SAYS.other) }; }
-    if (open && sent) {
-      const is = await this.#context.work.run({ lane: "now" }, turn => this.#clear(form.id, turn));
-      if (is === "done") return { done: true, says: act.says };
-      if (is === "free") return this.#no("stale", addRow.refuses.changed);
-      return { done: false, why: is === "waits" ? "pending" : "uncertain", says: says(SAYS.unsure) };
+  async #refused(act: ReadyAct, operation: Operation, error: Refusal, form: Form): Promise<PressOutcome> {
+    const { code } = error, id = form?.at.id, says = (instead: Words) => this.#context.say(isUnsaid(error) ? instead : error.says);
+    if (operation.does === "reach" && OPEN.has(code)) {
+      if (!id || !this.drafts.get(id)?.sent) return { done: false, why: code === "pending" ? "pending" : "uncertain", says: says(SAYS.unsure) };
+      if (code === "pending") this.#inNote.add(id);
+      const is = await this.#context.work.run({ lane: "now" }, turn => this.#clear(id, turn));
+      if (typeof is === "object") return { done: true, says: act.says, ...this.#back(operation, is, form) };
+      return is === "free" ? this.#no("stale", addRow.refuses.changed!) : { done: false, why: is === "waits" ? "pending" : "uncertain", says: says(SAYS.unsure) };
     }
-    if (open) return { done: false, why: "uncertain", says: says(SAYS.unsure) };
-    if (form) await this.drafts.settled(form.id, "free");
+    if (id) await this.drafts.settled(id, "free");
     return { done: false, why: code === "person-only" ? "person-only" : STALE.has(code) ? "stale" : DENIED.has(code) ? "not-allowed" : "failed", says: says(code === "person-only" ? SAYS.own : SAYS.failed) };
   }
 
@@ -142,25 +140,24 @@ export class Presses {
     });
   }
   /** What became of an attempt that had begun. It goes again under its own key, which never does a thing twice, until the person was asked: from then on only he can tell. */
-  async #clear(id: DraftKey, turn: Caller): Promise<"done" | "free" | "waits" | "asked"> {
+  async #clear(id: DraftKey, turn: Caller): Promise<Done<unknown> | "free" | "waits" | "asked"> {
     const sent = this.drafts.get(id)?.sent, operation = sent && this.#named(sent.does);
     if (!sent) return "free";
     if (sent.asked) return "asked";
     if (!operation) return "waits";
-    const done = async () => { await this.drafts.settled(id, "done"); return "done" as const; }, ask = async () => { await this.drafts.settled(id, "ask"); return "asked" as const; };
+    const done = async (done: Done<unknown>) => { await this.drafts.settled(id, "done"); return done; }, ask = async () => { await this.drafts.settled(id, "ask"); return "asked" as const; };
     try {
       const was = await turn.became(operation, sent.key);
-      if (was.is === "done") return await done();
+      if (was.is === "done") return await done({ out: was.out, ...(was.act && { act: was.act }) });
       if (was.is === "never") { await this.drafts.settled(id, "free"); return "free"; }
       if (operation.does !== "reach") return "waits";
       if (!operation.resumes) return await ask();
-      await turn.call(operation, sent.with, { key: sent.key });
-      return await done();
+      return await done(await turn.call(operation, sent.with, { key: sent.key }));
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       const { code } = error;
       if (code === "pending") { this.#inNote.add(id); return "waits"; }
-      if (code === "conflict" && this.#inNote.has(id)) return done();
+      if (code === "conflict" && this.#inNote.has(id)) return done({ out: { back: [] } });
       if (code === "changed") { await this.drafts.anew(id); return "free"; }
       return LATER.has(code) ? "waits" : ask();
     }
