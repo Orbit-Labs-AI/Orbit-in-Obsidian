@@ -85,7 +85,8 @@ async function pressed(t: TestContext, module: "card" | "export") {
   const name = { en: "Choose", zh: "选择" };
   const choose = operation({
     id: module + ".choose", name, what: name, does: "reach", agent: "may", feature: "host.safe-fetch",
-    uses: [web, saveAs], input: shape({}), output: shape({ first: flag(), second: flag() }),
+    says: (_, language) => name[language], uses: [web, saveAs],
+    input: shape({}), output: shape({ first: flag(), second: flag() }),
   });
   const of = contract({ id: module, name, operations: { choose } });
   const part: Module = { of, load: async () => ({ default: implement(of, context => ({
