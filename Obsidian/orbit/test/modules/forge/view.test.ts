@@ -21,6 +21,8 @@ test("filter by kind, state and every search term; closed includes merged", { ta
 test("foreign text never loads images or opens an active URL; issue and pull URLs use the project, not response HTML", { tags: ["forge.safe-text"] }, () => {
   const body = "![a](https://example.org/diagram.svg) <script>throw 1</script> " +
     "![trap](javascript:alert(1)) ![b](data:image/png,hi) <img src='https://example.org/raw.jpg'>";
+  const links = foreign(body);
+  assert.deepEqual(links.map(link => body.slice(link.from, link.to)), ["![a](https://example.org/diagram.svg)", "<img src='https://example.org/raw.jpg'>"]);
   assert.deepEqual(foreign(body).map(link => link.href), ["https://example.org/diagram.svg", "https://example.org/raw.jpg"]);
   assert.equal(urlOf("Owner/Repo", items[0]!), "https://github.com/Owner/Repo/issues/1");
   assert.equal(urlOf("Owner/Repo", items[1]!), "https://github.com/Owner/Repo/pull/2");

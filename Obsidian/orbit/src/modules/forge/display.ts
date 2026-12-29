@@ -32,18 +32,19 @@ export function select(items: readonly Item[], search: string, kind: string, sta
 }
 
 export function foreign(text: string) {
-  const links = new Map<string, string>();
-  function add(value: string, label: string) {
-    if (links.size >= 100 || !URL.canParse(value)) return;
+  const links: { href: string; label: string; from: number; to: number }[] = [];
+  function add(value: string, label: string, from: number, to: number) {
+    if (links.length >= 100 || !URL.canParse(value)) return;
     const url = new URL(value);
-    if (url.protocol === "https:" && !url.username && !url.password) links.set(url.href, label || url.host);
+    if (url.protocol === "https:" && !url.username && !url.password) links.push({ href: url.href, label: label || url.host, from, to });
   }
   if (text.includes("](")) {
     const tree = parse(text);
     for (const block of tree.blocks()) for (const part of tree.inline(block)) {
-      if (part.kind === "link") add(part.address, part.label);
+      if (part.kind === "link") add(part.address, part.label, part.from, part.to);
     }
   }
-  for (const img of text.matchAll(/<img\b[^>]{0,2048}?\ssrc\s*=\s*["']([^"']+)["']/gi)) add(img[1]!, "");
-  return [...links].map(([href, label]) => ({ href, label }));
+  for (const img of text.matchAll(/<img\b[^>]{0,2048}?\ssrc\s*=\s*["']([^"']+)["'][^>]*>/gi))
+    add(img[1]!, "", img.index, img.index + img[0].length);
+  return links.sort((a, b) => a.from - b.from);
 }

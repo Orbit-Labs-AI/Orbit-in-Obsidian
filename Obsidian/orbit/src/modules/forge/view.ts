@@ -19,7 +19,7 @@ const words = {
   token: ["GitHub 个人访问令牌", "GitHub personal access token"], connect: ["连接 GitHub", "Connect to GitHub"],
   keychain: ["只保存在本机的 Obsidian 钥匙串中。同一库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
-  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"],
+  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
   kind: ["类型", "Type"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
   author: ["作者", "Author"], updates: ["更新", "Updated"], checks: ["检查", "Checks"],
@@ -185,7 +185,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
         controls: [
           current && h(Picker, { label: words.project, place: "cell", value: selected, searchable: true, options: all.value.map(row => ({ id: row.key, label: asWritten(row.name) })) }),
           name && h(Picker, { label: words.repository, place: "cell", value: repo, options: current?.repositories.map(id => ({ id, label: asWritten(id) })) ?? [] }),
-          listed && h(PlainField, { label: words.search, placeholder: words.search, place: "cell", value: search, kind: "words", icon: "search", clearable: true }),
+          listed && h(PlainField, { label: words.search, placeholder: words.hint, place: "cell", value: search, kind: "words", icon: "search", clearable: true }),
           listed && filter(words.kind, kind, ["all", "issue", "pull"]),
           listed && filter(words.status, scope, ["all", "open", "closed", "merged"]),
         ],
@@ -226,15 +226,26 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
 };
 
 function showBody(element: HTMLElement, body: string) {
-  element.innerText = body;
-  for (const { href, label } of foreign(body)) {
+  const text = (part: string) => {
+    if (!part) return;
+    const span = element.ownerDocument.createElement("span");
+    span.innerText = part;
+    element.append(span);
+  };
+  let cursor = 0;
+  for (const { href, label, from, to } of foreign(body)) {
+    if (from < cursor) continue;
+    text(body.slice(cursor, from));
+    cursor = to;
     const link = element.ownerDocument.createElement("a");
     link.href = href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = label + " (" + new URL(href).host + ")";
-    element.append(element.ownerDocument.createElement("br"), link);
+    const host = new URL(href).host;
+    link.textContent = label === host ? host : label + " (" + host + ")";
+    element.append(link);
   }
+  text(body.slice(cursor));
 }
 
 function conversation(surface: SurfaceHere, repo: string, reader: Observer, reading: Reading, now: number): Child {
@@ -244,7 +255,7 @@ function conversation(surface: SurfaceHere, repo: string, reader: Observer, read
     h(Toolbar, { label: words.github, actions: toolbar }),
     status(reading, now, reader.refresh),
     item && h(AlertBar, { text: fill(["{author} 更新于 {when}", "Updated by {author} on {when}"], {
-      author: item.author || words.unknown, when: new Date(item.updated).toLocaleString(),
+      author: item.author || words.unknown, when: [new Date(item.updated).toLocaleString("zh-CN"), new Date(item.updated).toLocaleString("en-US")],
     }) }),
     item?.kind === "pull" && h(AlertBar, { text: words[item.checks] }),
     item && (item.body ? h(Native, { key: String(reading.checked), mount: (el: HTMLElement) => showBody(el, item.body!) }) : h(AlertBar, { text: words.noBody })),

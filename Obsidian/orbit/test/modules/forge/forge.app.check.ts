@@ -55,10 +55,13 @@ async function capture(place: string) {
       await hand.picture(name);
       const layout = await hand.run(() => {
         const row = document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]"), title = row?.querySelector<HTMLElement>(".orbit-list-words");
-        return { width: title?.clientWidth, row: row?.innerText.slice(0, 75), images: document.querySelectorAll("img[src*='example.org']").length };
+        return { width: title?.getBoundingClientRect().width, row: row?.innerText.slice(0, 75), images: document.querySelectorAll("img[src*='example.org']").length };
       });
       assert.equal(layout.images, 0);
-      if (place === "list") assert.ok(layout.row?.includes("Restore the reading position"));
+      if (place === "list") {
+        assert.ok(layout.row?.includes("Restore the reading position"));
+        assert.ok((layout.width ?? 0) > 100, "the title stays visible at " + name);
+      }
       console.log(name, layout.width);
     }
   }
@@ -90,6 +93,12 @@ try {
   await hand.until("conversation", () => document.body.innerText.includes("Could we cover the keyboard shortcut"));
   assert.ok(await hand.run(() => !!document.querySelector('a[href="https://example.org/sample.png"]')));
   await capture("item");
+  await hand.press("turn a GitHub item into a task", "新建任务");
+  await hand.until("the task points back to the numbered item", async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const { out } = await orbit.me.call(orbit.named("task.list"), { in: "all" });
+    return out.tasks.some((row: any) => row.title === "orbit/tools#1");
+  });
   assert.ok(fake.requests.every(req => req.user === "alice"));
   assert.equal(session.host.consoleErrors.length, 0);
 } catch (error) {
