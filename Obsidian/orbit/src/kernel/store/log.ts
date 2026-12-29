@@ -219,9 +219,13 @@ export class Log {
     return { acts, warning, text };
   }
 
-  #keep(name: string, content: Content | string): void {
+  #report(name: string, content: Content | string): void {
     const warning = typeof content === "string" ? content : content.warning;
     if (warning) this.unread.set(name, warning); else this.unread.delete(name);
+  }
+
+  #keep(name: string, content: Content | string): void {
+    this.#report(name, content);
     if (typeof content === "string") { if (this.files.delete(name)) this.changed.add(name); return; }
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
@@ -245,14 +249,14 @@ export class Log {
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
           const found = await this.#read(name);
           if (found !== "missing file") {
-            if (typeof found === "string") this.unread.set(name, found);
+            this.#report(name, found);
             continue;
           }
         }
         this.files.delete(name);
         this.changed.add(name);
       }
-      for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
+      for (const name of this.unread.keys()) if (!names.has(name) && !this.files.has(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
     for (const name of names) {
