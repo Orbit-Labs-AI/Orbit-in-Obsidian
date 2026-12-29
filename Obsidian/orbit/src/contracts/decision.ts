@@ -511,6 +511,7 @@ export const decisionBoardKind: KindData = {
   of: "decision",
   name: { zh: "决策", en: "Decisions" },
   icon: "scale",
+  page: true,
   fields: {
     state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 130 },
     votes: { name: { zh: "投票", en: "Votes" }, for: "team", can: ["column"], width: 96 },

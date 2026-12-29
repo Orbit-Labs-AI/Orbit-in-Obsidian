@@ -3,6 +3,7 @@ import test from "node:test";
 import { checkForget } from "../../../src/contracts/memory.ts";
 import { reviewForget } from "../../../src/modules/memory/page/actions.ts";
 import { batches, fromSelection, inItem, recentlyRemembered, sumUp, timeline } from "../../../src/modules/memory/page/presentation.ts";
+import { belowComment } from "../../../src/modules/memory/ways/beside.ts";
 import { desk } from "./fixture.ts";
 import type { Actions } from "../../../src/modules/memory/page/actions.ts";
 import { memoryView } from "../../../src/modules/memory/page/index.ts";
@@ -16,6 +17,15 @@ test("Remember this keeps the exact quote and a long selection without splitting
   assert.equal(selected.details, words);
   assert.equal(selected.sources?.[0]?.words, words.slice(0, 400));
   assert.equal(fromSelection("comment:one", "Question", "Short").details, undefined);
+});
+
+test("a comment can be remembered from its own quiet acts, and nothing is drawn below it for that", async () => {
+  const called: unknown[] = [], shown: ReadonlyMap<string, readonly { readonly id: string; readonly quiet?: true; run(press: undefined): Promise<void> }[]>[] = [];
+  belowComment.acts!({ call: async (_: unknown, input: unknown) => { called.push(input); } } as never, ["comment:one", "comment:two"] as never, acts => { shown.push(acts); })();
+  assert.equal(belowComment.draw, undefined);
+  assert.deepEqual([...shown[0]!].map(([on, acts]) => [on, acts.map(one => [one.id, one.quiet])]), [["comment:one", [["remember", true]]], ["comment:two", [["remember", true]]]]);
+  await shown[0]!.get("comment:two")![0]!.run(undefined);
+  assert.deepEqual(called, [{ item: "comment:two" }]);
 });
 
 test("Task sources and project subjects lead back to the same entry; a summary draft names its basis", async t => {

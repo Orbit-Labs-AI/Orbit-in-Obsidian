@@ -631,11 +631,11 @@
     },
     "--orbit-ai": {
       "means": "written or done by an agent",
-      "otherwise": "color-mix(in srgb, var(--color-cyan) 33%, var(--text-normal))"
+      "otherwise": "color-mix(in srgb, var(--color-purple) 33%, var(--text-normal))"
     },
     "--orbit-ai-soft": {
       "means": "its ground",
-      "otherwise": "color-mix(in srgb, var(--color-cyan) 10%, var(--background-primary))"
+      "otherwise": "color-mix(in srgb, var(--color-purple) 10%, var(--background-primary))"
     },
     "--orbit-edge": {
       "means": "edge of a place one can write in",
