@@ -1,11 +1,11 @@
-import { BlockType, ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { createElement } from "preact";
 import { Refusal } from "../../kernel/index.ts";
-import { MarkdownView, type App } from "obsidian";
+import type { App, MarkdownView } from "obsidian";
 import { state, type Ground, type Live } from "../component.ts";
 import type { Host, MarginOwner, NoteMargin } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount } from "../mount.ts";
+import { editorMargins } from "../note-layer/margin.ts";
 import { Places, type Room } from "../parts/margin/layout.ts";
 import { Margin, type MarginLines } from "../parts/margin/margin.ts";
 import { inNotes } from "./note.ts";
@@ -16,34 +16,6 @@ function textWidth(root: Element): number | null {
   if (!root.classList.contains("is-readable-line-width")) return null;
   const width = root.ownerDocument.defaultView!.getComputedStyle(root).getPropertyValue("--file-line-width").trim();
   return /^[\d.]+px$/.test(width) ? parseFloat(width) : null;
-}
-
-class EditorLines implements MarginLines {
-  readonly places: Places;
-  readonly #view: EditorView;
-  readonly #moved = new Set<() => void>();
-  constructor(view: EditorView, places: Places) { this.#view = view; this.places = places; }
-  get scroller() { return this.#view.scrollDOM; }
-  get text() { return this.#view.contentDOM; }
-  width() { return textWidth(this.#view.dom.closest(".markdown-source-view") ?? this.#view.dom); }
-  topOf(at: number) {
-    const view = this.#view, { doc } = view.state, pos = Math.min(at, doc.length), whole = view.lineBlockAt(pos);
-    const block = Array.isArray(whole.type) ? whole.type.find(({ from, to }) => from <= pos && pos <= to) ?? whole : whole;
-    if (block.type === BlockType.Text && doc.lineAt(pos).from > block.from) return null;
-    const { scrollTop } = view.scrollDOM, box = view.scrollDOM.getBoundingClientRect().top;
-    const row = pos >= view.viewport.from && pos <= view.viewport.to ? view.coordsAtPos(pos, 1) : null;
-    return (row ? row.top : view.documentTop + block.top) - box + scrollTop;
-  }
-  soon(read: () => () => void) { this.#view.requestMeasure({ key: this, read, write: write => write() }); }
-  onMoved(run: () => void): End { this.#moved.add(run); return () => { this.#moved.delete(run); }; }
-  hear({ changes, docChanged, heightChanged, viewportChanged, geometryChanged, state: { doc } }: ViewUpdate) {
-    let beside = false;
-    if (docChanged) {
-      this.places.move(at => changes.mapPos(at, 1));
-      changes.iterChangedRanges((_, __, from, to) => { beside ||= this.places.within(doc.lineAt(from).from, doc.lineAt(to).to); });
-    }
-    if (heightChanged || viewportChanged || beside || geometryChanged && !docChanged) for (const run of this.#moved) run();
-  }
 }
 
 interface Drawn { readonly el: HTMLElement; readonly height: number; readonly shown: boolean; readonly start: { readonly line: number }; readonly end: { readonly line: number } }
@@ -103,10 +75,10 @@ export class Margins {
   readonly #app: App;
   readonly #host: Host;
   readonly #sections: Sections;
-  readonly #editors = new Map<EditorView, EditorLines>();
+  readonly #editors = editorMargins(textWidth);
   #taken = false;
   /** For every editor; one without a strip pays a look into an empty map. */
-  readonly extension = ViewPlugin.define(view => ({ update: update => this.#editors.get(view)?.hear(update) }));
+  get extension() { return this.#editors.extension; }
   constructor(app: App, host: Host, sections: Sections) { this.#app = app; this.#host = host; this.#sections = sections; }
 
   keep(setup: (margin: NoteMargin) => MarginOwner): End {
@@ -123,13 +95,13 @@ export class Margins {
     box.className = "orbit orbit-margin-box";
     let life: Life | null = null;
     const look = () => {
-      const editor = (view.editor as unknown as { readonly cm?: EditorView }).cm, writes = view.getMode() === "source";
+      const editor = (view.editor as unknown as { readonly cm?: { readonly scrollDOM?: HTMLElement } }).cm, writes = view.getMode() === "source";
       const scroller = writes ? editor?.scrollDOM : view.contentEl.querySelector<HTMLElement>(".markdown-reading-view > .markdown-preview-view");
       if (!scroller || scroller === lines.peek()?.scroller && box.parentElement === scroller) return;
       life?.end();
       life = own.child();
-      const next = writes ? new EditorLines(editor!, places) : new ReadingLines(view, scroller, places, this.#sections, life);
-      if (next instanceof EditorLines) { this.#editors.set(editor!, next); life.own(() => { this.#editors.delete(editor!); }); }
+      const next = writes ? this.#editors.attach(editor, places, life) : new ReadingLines(view, scroller, places, this.#sections, life);
+      if (!next) return;
       scroller.append(box);
       lines.value = next;
     };

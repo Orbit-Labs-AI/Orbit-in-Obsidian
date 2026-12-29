@@ -142,16 +142,20 @@ export const Margin = component({
   const start = (now: MarginLines, own: Life) => {
     const { scroller } = now, win = ground.win.peek();
     finger.value = win.matchMedia("(pointer: coarse)").matches;
-    own.size(scroller, size => { pane.value = size; });
+    pane.value = { width: scroller.clientWidth, height: scroller.clientHeight };
+    own.size(scroller, size => { pane.value = size; pick(); });
     own.size(now.text, () => { text.value = now.width(); measure(); });
     own.effect(() => { room.value = roomFor(pane.value.width, text.value, width.value); });
     own.effect(() => { const cards = content.value?.cards ?? []; now.places.give(cards); void asMarks.value; measure(); });
     own.effect(() => { void content.value?.open; arrange(); });
     own.effect(() => {
       const need = asMarks.value || room.value !== "moves" ? "" : `${width.value + 2 * GUTTER}px`;
-      if (scroller.style.getPropertyValue("--orbit-margin-room") !== need) still(now, () => { scroller.style.setProperty("--orbit-margin-room", need); scroller.toggleAttribute("data-orbit-margin", need !== ""); });
+      if (scroller.style.getPropertyValue("padding-inline-end") !== need) still(now, () => {
+        if (need) scroller.style.setProperty("padding-inline-end", need, "important");
+        else scroller.style.removeProperty("padding-inline-end");
+      });
     });
-    own.own(() => { scroller.removeAttribute("data-orbit-margin"); scroller.style.removeProperty("--orbit-margin-room"); near.value = []; });
+    own.own(() => { scroller.style.removeProperty("padding-inline-end"); near.value = []; });
     own.own(now.onMoved(measure));
     own.on(scroller, "scroll", () => { if (Math.abs(scroller.scrollTop - drewAt) > pane.peek().height / 2) pick(); }, { passive: true });
     own.on(scroller, "pointerdown", event => { if (content.peek()?.open != null && !asMarks.peek() && !root.current?.contains(event.target as Node)) ui.props.peek().onOpen(null, pressed(scroller, event)); });
@@ -200,8 +204,11 @@ export const Margin = component({
     return side - width.value - Math.min(48, Math.max(GUTTER, (side - width.value) / 2));
   };
   const mark = ({ id, mark }: MarginCard, stop: boolean) => createElement("div", { ...ui.at("seat"), key: `mark:${id}`, "data-card": id },
-    createElement("button", { ...ui.at("mark", { tone: mark.tone }), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-label": ui.say(mark.name), onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) }, createElement("span", ui.at("pill"), mark.text)));
-  const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-label": ui.say(mark.name) } },
+    createElement("button", { ...ui.at("mark", { tone: mark.tone }), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-labelledby": ui.id(`mark-${id}`), onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },
+      createElement("span", { id: ui.id(`mark-${id}`), hidden: true, class: "orbit" }, ui.say(mark.name)),
+      createElement("span", ui.at("pill"), mark.text)));
+  const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-labelledby": ui.id(`card-${id}`) } },
+    isOpen && createElement("span", { id: ui.id(`card-${id}`), hidden: true, class: "orbit" }, ui.say(mark.name)),
     isOpen ? draw() : createElement("button", { ...ui.at("brief"), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-expanded": "false", onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },
       createElement("span", ui.at("by"), createElement("span", ui.at("name"), brief.by), brief.at && createElement(Time, { at: brief.at })),
       createElement("span", ui.at("text"), brief.text),
@@ -212,13 +219,15 @@ export const Margin = component({
     if (!now || !lines.value) return null;
     const marks = asMarks.value, shown = new Set(near.value), cards = now.cards.filter(({ id }) => shown.has(id)), first = cards.find(({ id }) => id !== now.open)?.id;
     return createElement("section", {
-      ...ui.at("", { as: marks ? "marks" : "cards" }), ref: root, "aria-label": ui.say(["正文旁边", "Beside the text"]), style: { insetInlineEnd: `${Math.round(edge())}px`, ...!marks && { inlineSize: `${width.value}px` } }, onKeyDown: step,
+      ...ui.at("", { as: marks ? "marks" : "cards" }), ref: root, "aria-labelledby": ui.id("label"), style: { insetInlineEnd: `${Math.round(edge())}px`, ...!marks && { inlineSize: `${width.value}px` } }, onKeyDown: step,
       onPointerEnter: (event: PointerEvent) => { if (event.pointerType === "mouse") inUse.value = true; },
       onPointerLeave: () => { inUse.value = root.current?.contains(root.current.ownerDocument.activeElement) ?? false; },
       onFocusIn: () => { inUse.value = true; },
       onFocusOut: (event: FocusEvent) => { if (!root.current?.contains(event.relatedTarget as Node | null)) inUse.value = root.current?.matches(":hover, :has([aria-haspopup][aria-expanded=true])") ?? false; },
     },
-      !marks && createElement("div", { ...ui.at("grip"), ref: grip, role: "separator", tabIndex: 0, "aria-orientation": "vertical", "aria-label": ui.say("width"), "aria-valuenow": width.value, "aria-valuemin": LEAST_WIDTH, "aria-valuemax": MOST_WIDTH, onKeyDown: pull }),
+      createElement("span", { id: ui.id("label"), hidden: true, class: "orbit" }, ui.say(["正文旁边", "Beside the text"])),
+      !marks && createElement("span", { id: ui.id("width"), hidden: true, class: "orbit" }, ui.say("width")),
+      !marks && createElement("div", { ...ui.at("grip"), ref: grip, role: "separator", tabIndex: 0, "aria-orientation": "vertical", "aria-labelledby": ui.id("width"), "aria-valuenow": width.value, "aria-valuemin": LEAST_WIDTH, "aria-valuemax": MOST_WIDTH, onKeyDown: pull }),
       !marks && now.head && createElement("header", { ...ui.at("head"), "data-card": "head:" }, now.head()),
       cards.map(one => marks ? mark(one, one.id === first) : card(one, one.id === now.open, one.id === first)),
       ends.value && now.foot && createElement("footer", { ...ui.at("foot"), "data-card": "foot:" }, now.foot()));
