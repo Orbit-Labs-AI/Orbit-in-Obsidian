@@ -1,6 +1,8 @@
-import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { listing, partial, parts, type Storage } from "../host/disk.ts";
+import { lstat, mkdir, open, readdir, readFile, stat } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { listing, parts, type Storage } from "../host/disk.ts";
+import type { Retry } from "./busy.ts";
+import { removeFile, replaceFile } from "./replace-file.ts";
 
 function absent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -25,7 +27,7 @@ async function syncFolder(dir: string) {
   finally { await handle.close(); }
 }
 
-export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {
+export function computer(root: string, skipped?: (path: string) => void, retry: Retry = {}): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {
   let keeps: Storage["keeps"] = process.platform === "win32" ? "app" : "power";
   async function flush(dir: string) {
     if (keeps === "app") return;
@@ -52,6 +54,13 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
     return file;
   }
 
+  function checks(confirm?: () => void) {
+    return {
+      ...retry, ...(confirm && { confirm }), flush,
+      async check(name: string, create = false) { await physical(relative(root, name).split(sep), create); },
+    };
+  }
+
   return {
     get keeps() { return keeps; },
     async number() {
@@ -69,10 +78,10 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
         catch (error) { if (absent(error)) return []; throw error; }
       },
       async stat(path) {
-        const stat = await inspect(join(root, path));
+        const stat = await inspect(await physical(path.split("/")));
         if (stat) return { type: stat.isDirectory() ? "folder" : stat.isFile() ? "file" : "other", size: stat.size, mtime: stat.mtimeMs };
       },
-      remove: path => unlink(join(root, path)),
+      remove: path => removeFile(join(root, path), checks()),
     }, skipped),
     async read(path) {
       try { return await readFile(await physical(parts(path)), "utf8"); }
@@ -89,43 +98,13 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       return info?.isFile() ? { bytes: info.size, changed: info.mtimeMs } : undefined;
     },
     async write(path, text, confirm) {
-      const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
-      const handle = await open(tmp, "wx");
-      try {
-        try {
-          confirm?.();
-          await handle.writeFile(text);
-          await handle.sync();
-        } finally { await handle.close(); }
-        confirm?.();
-        await rename(tmp, file);
-      } catch (error) {
-        await rm(tmp, { force: true });
-        throw error;
-      }
-      await flush(dir);
+      await replaceFile(join(root, ...parts(path)), new TextEncoder().encode(text), undefined, checks(confirm));
     },
     async writeBytes(path, bytes, confirm) {
-      const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
-      const handle = await open(tmp, "wx");
-      try {
-        try {
-          confirm?.();
-          await handle.writeFile(bytes);
-          await handle.sync();
-        } finally { await handle.close(); }
-        confirm?.();
-        await rename(tmp, file);
-      } catch (error) {
-        await rm(tmp, { force: true }).catch(() => {});
-        throw error;
-      }
-      await flush(dir);
+      await replaceFile(join(root, ...parts(path)), bytes, undefined, checks(confirm));
     },
-    async remove(path) {
-      const file = await physical(parts(path));
-      await unlink(file);
-      await flush(dirname(file));
+    async remove(path, confirm) {
+      await removeFile(join(root, ...parts(path)), checks(confirm));
     },
   };
 }

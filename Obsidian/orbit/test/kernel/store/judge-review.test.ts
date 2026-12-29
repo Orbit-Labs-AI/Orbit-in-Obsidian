@@ -86,6 +86,24 @@ test("an unlisted local log stays named while unreadable and clears on recovery"
   assert.ok(!b.store.log.unread.has(path));
 });
 
+test("opening more collections cannot postpone the first retry of a locked file", { tags: ["store.busy-retry"] }, async () => {
+  const source = await open(1);
+  await source.create("locked");
+  const target = await open(2, { disk: source.disk.fork() }, false);
+  const until = target.clock.now() + 500;
+  target.disk.hook = (kind, path) => {
+    if (kind === "read" && path.startsWith(logRoot) && target.clock.now() < until) throw new Error("EBUSY");
+  };
+  await target.store.load(note);
+  await target.load();
+  assert.deepEqual(titles(target), []);
+  target.clock.wakes.clear();
+  target.clock.advance(1000);
+  await turn();
+  await target.still();
+  assert.deepEqual(titles(target), ["locked"]);
+});
+
 test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");
