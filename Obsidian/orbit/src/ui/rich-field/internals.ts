@@ -4,7 +4,6 @@ import {
   FuzzySuggestModal,
   Keymap,
   MarkdownPreviewRenderer,
-  MarkdownRenderChild,
   MarkdownRenderer,
   MarkdownView,
   Notice,
@@ -20,8 +19,6 @@ import {
   type App,
   type Editor,
   type Hotkey,
-  type MarkdownPostProcessor,
-  type MarkdownPostProcessorContext,
 } from "obsidian";
 
 export {
@@ -30,7 +27,6 @@ export {
   FuzzySuggestModal,
   Keymap,
   MarkdownPreviewRenderer,
-  MarkdownRenderChild,
   MarkdownRenderer,
   MarkdownView,
   Notice,
@@ -43,8 +39,6 @@ export {
   parseLinktext,
   prepareFuzzySearch,
   setIcon,
-  type MarkdownPostProcessor,
-  type MarkdownPostProcessorContext,
 };
 import { Language } from "@codemirror/language";
 import type { ChangeSet, Extension } from "@codemirror/state";

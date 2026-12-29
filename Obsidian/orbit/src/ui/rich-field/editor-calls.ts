@@ -1,4 +1,4 @@
-import type { StateEffect } from "@codemirror/state";
+import type { ChangeDesc, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
 export type EditorReport = (where: string, error: unknown, owner: string) => void;
@@ -46,6 +46,14 @@ export class NoteEffects {
     this.#pending.push({ owner, effect });
     if (this.#pending.length === 1) void Promise.resolve().then(() => {
       if (this.#pending.length) this.#view.dispatch({ effects: this.#pending.splice(0).map(item => item.effect) });
+    });
+  }
+
+  map(changes: ChangeDesc): void {
+    if (!this.#pending.length) return;
+    this.#pending = this.#pending.flatMap(({ owner, effect }) => {
+      const mapped = effect.map(changes);
+      return mapped ? [{ owner, effect: mapped }] : [];
     });
   }
 

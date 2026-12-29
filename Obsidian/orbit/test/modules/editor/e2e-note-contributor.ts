@@ -213,7 +213,7 @@ const probeModule: Module = {
                 }
                 if (marks.length) {
                   seeded = true;
-                  host.set(marks);
+                  host.set(marks, host.version);
                 }
               };
               apply();
