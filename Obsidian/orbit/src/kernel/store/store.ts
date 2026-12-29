@@ -1,6 +1,6 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
+import type { AnyCollection, Archive, Difference, Health, KeyOf, Look } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { personal, refers, separate } from "./private.ts";
@@ -10,6 +10,10 @@ import { Table, type DeviceAnswer } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
+export interface LiveIndex<C extends AnyCollection> {
+  rebuild(rows: Iterable<Rec<C>>): void;
+  apply(rows: Iterable<Rec<C>>, removed: Iterable<KeyOf<C>>): void;
+}
 export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
@@ -197,6 +201,7 @@ export class Store {
   readonly #images = new Map<string, Image>();
   readonly #obsolete = new Set<string>();
   readonly #lives = new Map<string, Set<Live>>();
+  readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string> }>();
   #more: () => unknown = () => undefined;
 
   constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean) {
@@ -328,6 +333,17 @@ export class Store {
         if (!table && tail && tail.at(-1) !== act.act) tail.push(act.act);
       }
       if (!twin) this.#incoming.push([act, past]);
+    }
+    for (const [name, { table, index, dirty }] of this.#indexes) {
+      if (!dirty.size) continue;
+      const changed: Rec<any>[] = [], removed: string[] = [];
+      for (const id of dirty) {
+        const row = table.get(id);
+        if (row) changed.push(row);
+        else removed.push(id);
+      }
+      dirty.clear();
+      try { index.apply(changed, removed); } catch (error) { this.#work.report(name, error); }
     }
     if (this.ready) this.keep();
   }
@@ -537,6 +553,13 @@ export class Store {
     });
   }
 
+  liveIndex<C extends AnyCollection>(of: C, index: LiveIndex<C>, signal: AbortSignal): void {
+    if (this.#indexes.has(of.id)) throw new Refusal("failed", "the collection already has a live index");
+    const table = this.table(of);
+    index.rebuild(table.all() as Iterable<Rec<C>>);
+    this.#indexes.set(of.id, { table, index, dirty: new Set() });
+    signal.addEventListener("abort", () => this.#indexes.delete(of.id), { once: true });
+  }
   live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act: Act | undefined, change: Difference<string>) => void, signal: AbortSignal): void {
     if (signal.aborted) return;
     const live = new Live(query, show);
@@ -550,10 +573,17 @@ export class Store {
   get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
 
   #attach(name: string, table: Table | undefined, act?: Act): void {
+    const liveIndex = this.#indexes.get(name);
+    if (liveIndex && table && liveIndex.table !== table) {
+      liveIndex.table = table;
+      liveIndex.dirty.clear();
+      liveIndex.index.rebuild(table.all());
+    }
     for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
   refresh(only?: string): void { for (const name of only ? [only] : this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
   #touch(name: string, id: string, act: Act): void {
+    this.#indexes.get(name)?.dirty.add(id);
     for (const live of this.#lives.get(name) ?? []) { live.touch(id, act); this.#show(name, live); }
   }
   #show(name: string, live: Live): void {

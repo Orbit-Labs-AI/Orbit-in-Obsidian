@@ -25,7 +25,7 @@ import {
   type Speaker,
   type Tx,
 } from "../../kernel/index.ts";
-import { moreRecent, RegisterIndex, type FileRecord } from "./index-state.ts";
+import { RegisterIndex, type FileRecord } from "./index-state.ts";
 import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath, samePath } from "./paths.ts";
 import {
   canRestore,
@@ -73,20 +73,30 @@ export default implement(documentModule, context => {
   };
   const vault: Files | undefined = context.has(files) ? context.use(files) : undefined;
   const snapshot: SnapshotMap = parseSnapshot(context.get(fileSnapshot, SNAPSHOT_SLOT)?.entries);
-  const index = new RegisterIndex(
-    row => context.wrote(registeredFiles, row.file, "path")?.act === row.$.made.act,
-    snapshot.departures, row => snapshot.awaitingFile(row.file, row.path, vault),
-    path => privacy(path) === "private",
-  );
-  index.rebuild(context.all(registeredFiles));
   let broadcastRows: Map<FileKey, FileRecord> | undefined;
-  const ensureBroadcast = (): Map<FileKey, FileRecord> => (broadcastRows ??= index.cloneRows());
-
+  let revision = 0;
+  const { index } = context.index(registeredFiles, wrote => {
+    const index = new RegisterIndex(
+      row => wrote(row.file, "path")?.act === row.$.made.act,
+      snapshot.departures, row => snapshot.awaitingFile(row.file, row.path, vault),
+      path => privacy(path) === "private",
+    );
+    const changing = () => {
+      if (revision++) broadcastRows ??= index.cloneRows();
+    };
+    return {
+      index,
+      rebuild(rows: Iterable<FileRecord>) {
+        changing();
+        index.rebuild(rows);
+      },
+      apply(rows: Iterable<FileRecord>, removed: Iterable<FileKey>) {
+        changing();
+        index.apply(rows, removed);
+      },
+    };
+  });
   let snapshotDirty = false;
-  let lastIndexedAct = context.newest(registeredFiles);
-  let initialLiveSeen = false;
-  let pendingBaseClean = false;
-  const pendingKeys = new Set<FileKey>();
   const txCreated = new WeakMap<Tx, Map<string, FileKey>>();
   const watchers = new Set<() => void>();
 
@@ -102,56 +112,6 @@ export default implement(documentModule, context => {
     if (!context.signal.aborted) {
       try { context.emit(registerChanged, change, from); } catch {}
     }
-  };
-
-  const noteTxTouch = (key: FileKey): void => {
-    if (pendingKeys.size === 0) {
-      pendingBaseClean = context.newest(registeredFiles) === lastIndexedAct;
-    }
-    pendingKeys.add(key);
-  };
-
-  const syncIndexFromStore = (): void => {
-    const newest = context.newest(registeredFiles);
-    if (newest === lastIndexedAct) {
-      if (pendingKeys.size > 0) {
-        pendingKeys.clear();
-        pendingBaseClean = false;
-      }
-      return;
-    }
-    if (pendingBaseClean && pendingKeys.size > 0) {
-      let matchedNewest = false;
-      let allValid = true;
-      const rowsToUpsert: FileRecord[] = [];
-      const keysToRemove: FileKey[] = [];
-      for (const k of pendingKeys) {
-        const row = context.get(registeredFiles, k);
-        if (row) {
-          rowsToUpsert.push(row);
-          if (row.$.last.act === newest?.act) matchedNewest = true;
-        } else if (index.rowOf(k)) {
-          keysToRemove.push(k);
-        } else {
-          allValid = false;
-          break;
-        }
-      }
-      pendingKeys.clear();
-      pendingBaseClean = false;
-      if (allValid && matchedNewest && newest?.read === (lastIndexedAct?.read ?? 0) + rowsToUpsert.length + keysToRemove.length) {
-        ensureBroadcast();
-        index.apply(rowsToUpsert, keysToRemove);
-        lastIndexedAct = newest;
-        return;
-      }
-    } else {
-      pendingKeys.clear();
-      pendingBaseClean = false;
-    }
-    ensureBroadcast();
-    index.rebuild(context.all(registeredFiles));
-    lastIndexedAct = newest;
   };
 
   const refreshSnapshotFor = (key: FileKey): void => {
@@ -218,7 +178,6 @@ export default implement(documentModule, context => {
     if (!pendingRestores.size && !pendingTwins.size && !index.pendingAliasSyncFor(context.device).length) return;
     context.work.once("repair", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
-        syncIndexFromStore();
         const restored: string[] = [];
         for (const key of pendingRestores) {
           if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) restored.push(index.rowOf(key)!.path);
@@ -228,7 +187,6 @@ export default implement(documentModule, context => {
         pendingTwins.clear();
         if (twins.length) await applyBatch(emptyPlan, speaker, twins);
         if (restored.length) await applyPlan({ ...emptyPlan, restored }, speaker);
-        syncIndexFromStore();
         const merged = index.pendingAliasSyncFor(context.device);
         if (merged.length) await applyPlan({ ...emptyPlan, merged }, speaker);
       }));
@@ -306,22 +264,6 @@ export default implement(documentModule, context => {
     }
   };
 
-  const refreshKeyFromContext = (key: FileKey): void => {
-    const root = index.canonical(key);
-    const changed: FileRecord[] = [];
-    const removed: FileKey[] = [];
-    for (const member of root === key ? [key] : [key, root]) {
-      const row = context.get(registeredFiles, member);
-      if (row === index.rowOf(member)) continue;
-      if (row) changed.push(row);
-      else removed.push(member);
-    }
-    if (changed.length || removed.length) {
-      ensureBroadcast();
-      index.apply(changed, removed);
-    }
-  };
-
   const awaitingFile = (key: FileKey): boolean => {
     const root = index.canonical(key);
     const row = index.rowOf(root);
@@ -337,31 +279,25 @@ export default implement(documentModule, context => {
     privacy(path, eye) {
       const scope = privacy(path);
       if (!eye || scope === "unknown") return scope;
-      syncIndexFromStore();
       const key = originalAt(path) ?? index.keyOf(path, scope === "private");
       if (key) return eye.get(registeredFiles, key) ? scope : "unknown";
       return scope === "private" && eye.by.agent ? "unknown" : scope;
     },
     keyOf(path, eye = context) {
       if (privacy(path) === "unknown") return undefined;
-      syncIndexFromStore();
       const mine = privacy(path) === "private";
       const key = originalAt(path) ?? index.keyOf(path, mine);
       return key && eye.get(registeredFiles, key)?.$.private === mine ? key : undefined;
     },
     about(key, eye = context) {
-      syncIndexFromStore();
-      refreshKeyFromContext(key);
       const row = index.rowOf(key);
       if (row && privacy(row.path) === "unknown") return { is: "unknown", key };
       return index.about(key, eye, vault);
     },
     canonical(key, eye = context) {
-      syncIndexFromStore();
       return index.keysOf(key, eye)[0] ?? key;
     },
     keysOf(target, eye = context) {
-      syncIndexFromStore();
       const key = target.startsWith("file:") ? target as FileKey : originalAt(target) ?? index.keyOf(target);
       if (!key) return [];
       const row = index.rowOf(key);
@@ -382,7 +318,6 @@ export default implement(documentModule, context => {
     if (!vault || !index.size) return;
     context.work.once("private-paths", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
-        syncIndexFromStore();
         let visited = 0;
         let batch: PrivateMove[] = [];
         for (const row of context.all(registeredFiles, "shared")) {
@@ -400,29 +335,18 @@ export default implement(documentModule, context => {
   };
 
   context.live(registeredFiles, {}, (rows, diff) => {
-    const newest = context.newest(registeredFiles);
-    if (!initialLiveSeen) {
-      initialLiveSeen = true;
-      if ("all" in diff && newest === lastIndexedAct && rows.length === index.size) {
-        return;
-      }
-    }
+    if (!broadcastRows) return;
     const movedList: { readonly key: FileKey; readonly from: string; readonly to: string }[] = [];
     const touchedKeys = new Set<FileKey>();
-    const seenBroadcast = ensureBroadcast();
+    const seenBroadcast = broadcastRows;
     let changed: readonly FileRecord[], removed: readonly FileKey[];
     if ("all" in diff) {
-      index.rebuild(rows);
       changed = rows;
       removed = [...seenBroadcast.keys()].filter(key => !index.rowOf(key));
     } else {
-      changed = [...diff.came, ...diff.changed].map(id => context.get(registeredFiles, id)).filter((row): row is FileRecord => !!row);
+      changed = [...diff.came, ...diff.changed].map(id => index.rowOf(id)).filter((row): row is FileRecord => !!row);
       removed = diff.went;
-      index.apply(changed, removed);
     }
-    lastIndexedAct = newest;
-    pendingKeys.clear();
-    pendingBaseClean = false;
     for (const key of removed) {
       seenBroadcast.delete(key);
       touchedKeys.add(key);
@@ -453,7 +377,6 @@ export default implement(documentModule, context => {
     if (!snapshot.pending.size) return;
     context.work.once("pending-moves", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
-        syncIndexFromStore();
         const moved = [...snapshot.pending].flatMap(([key, to]) => {
           const from = index.rowOf(key)?.path;
           return from && !findFileInfo(vault, from) && findFileInfo(vault, to) ? [{ from, to }] : [];
@@ -471,7 +394,6 @@ export default implement(documentModule, context => {
 
   context.hear(filesChanged, (change, from) =>
     context.work.run({ keys: [RECONCILE], lane: "now", from }, async speaker => {
-      syncIndexFromStore();
       const plan = planLiveFileChange(change, index, snapshot, vault);
       await applyPlan(plan, speaker, !change.moved.length && change.files.every(entry => entry.is === "changed"));
     }));
@@ -480,7 +402,7 @@ export default implement(documentModule, context => {
     context.work.run({ keys: [RECONCILE, "snapshot"], lane: "now", from }, flushSnapshot));
 
   const startupPlan = planStartupReconciliation(index, snapshot, vault, context.device);
-  const startupActAtPlan = lastIndexedAct;
+  const startupRevision = revision;
   const startupHasWrites =
     startupPlan.moved.length > 0
     || startupPlan.deleted.length > 0
@@ -490,8 +412,7 @@ export default implement(documentModule, context => {
   if (startupPlan.snapshotDirty) snapshotDirty = true;
   if (startupHasWrites) {
     void context.work.once(RECONCILE, "now", async speaker => {
-      syncIndexFromStore();
-      const plan = context.newest(registeredFiles) === startupActAtPlan
+      const plan = revision === startupRevision
         ? startupPlan
         : planStartupReconciliation(index, snapshot, vault, context.device);
       await applyPlan(plan, speaker);
@@ -518,11 +439,6 @@ export default implement(documentModule, context => {
       const row = tx.get(registeredFiles, indexed);
       if (row && !row.gone && samePath(row.path, clean)) return indexed;
     }
-    if (context.newest(registeredFiles) !== lastIndexedAct) {
-      for (const row of tx.all(registeredFiles, privacy(clean) === "private" ? undefined : "shared")) {
-        if (row.$.private === mine && !row.gone && samePath(row.path, clean)) return index.canonical(row.file);
-      }
-    }
     return undefined;
   };
 
@@ -532,15 +448,6 @@ export default implement(documentModule, context => {
     if (indexed) {
       const row = tx.get(registeredFiles, indexed);
       if (row && row.gone && samePath(row.path, clean)) return indexed;
-    }
-    if (context.newest(registeredFiles) !== lastIndexedAct) {
-      let best: FileRecord | undefined;
-      for (const row of tx.all(registeredFiles, privacy(clean) === "private" ? undefined : "shared")) {
-        if (row.$.private === mine && row.gone && samePath(row.path, clean)) {
-          if (!best || moreRecent(row, best)) best = row;
-        }
-      }
-      if (best) return index.canonical(best.file);
     }
     return undefined;
   };
@@ -572,7 +479,6 @@ export default implement(documentModule, context => {
       }
       if (Object.keys(patch).length > 0) {
         tx.change(registeredFiles, member, patch);
-        noteTxTouch(member);
       }
     }
   };
@@ -584,7 +490,6 @@ export default implement(documentModule, context => {
     },
     operations: {
       ensureFile(tx, { path }) {
-        syncIndexFromStore();
         const clean = assertValidPath(path), mine = requireScope(clean);
         if (isFolderOnDisk(vault, clean)) {
           throw new Refusal("invalid", {
@@ -608,7 +513,6 @@ export default implement(documentModule, context => {
             const row: FileRecord | undefined = tx.get(registeredFiles, member);
             if (row && (row.sameAs !== existing || row.path !== storedPath || row.gone)) {
               tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false, missingAt: null });
-              noteTxTouch(member);
             }
           }
           rememberTx(tx, storedPath, existing);
@@ -631,16 +535,13 @@ export default implement(documentModule, context => {
           path: clean, gone: false, sameAs: null, replaces: replaces ?? null,
           ...(previous && tx.get(registeredFiles, previous) ? { sharedKeys: [previous] } : {}),
         }, { key: createdKey, private: mine });
-        noteTxTouch(createdKey);
         rememberTx(tx, clean, createdKey);
         return { file: createdKey, created: true };
       },
 
       getFile(input, eye) {
-        syncIndexFromStore();
         const owner = eye.by.person === context.me && !eye.by.agent;
         const answerForKey = (key: FileKey): FileAnswer => {
-          refreshKeyFromContext(key);
           const row = index.rowOf(key);
           if (row && privacy(row.path) === "unknown") return { is: "unknown", key, path: null };
           const state = index.about(key, eye, vault, owner ? "owner" : "shared");
@@ -665,7 +566,6 @@ export default implement(documentModule, context => {
 
       updateRegister(tx, input) {
         requireHost(tx);
-        syncIndexFromStore();
         let movedCount = 0;
         let deletedCount = 0;
         let restoredCount = 0;
@@ -749,7 +649,6 @@ export default implement(documentModule, context => {
           requireScope(targetRow.path, aliasRow.$.private);
           if (targetRow.sameAs !== null) {
             tx.change(registeredFiles, targetKey, { sameAs: null });
-            noteTxTouch(targetKey);
           }
           const patch: { path?: string; gone?: boolean; missingAt?: string | null; sameAs?: FileKey | null } = {};
           if (aliasRow.missingAt !== targetRow.missingAt) patch.missingAt = targetRow.missingAt;
@@ -758,7 +657,6 @@ export default implement(documentModule, context => {
           if (aliasRow.gone !== targetRow.gone) patch.gone = targetRow.gone;
           if (Object.keys(patch).length > 0) {
             tx.change(registeredFiles, alias, patch);
-            noteTxTouch(alias);
             mergedCount++;
           }
         }
@@ -773,7 +671,6 @@ export default implement(documentModule, context => {
           const personal = existing ?? tx.do(ensureFile, { path }).file;
           if (!source.$.private && !tx.get(registeredFiles, personal)?.sharedKeys?.includes(file)) {
             tx.change(registeredFiles, personal, { sharedKeys: { add: [file] } });
-            noteTxTouch(personal);
           }
         }
         return { moved: movedCount, deleted: deletedCount, restored: restoredCount, merged: mergedCount };

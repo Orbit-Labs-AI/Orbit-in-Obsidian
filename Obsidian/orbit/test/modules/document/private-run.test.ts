@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { ensureFile, getFile } from "../../../src/contracts/document.ts";
+import { agentEntry, contract, implement, type AgentEntry } from "../../../src/kernel/index.ts";
+import { World } from "../../kit/world/world.ts";
+import { VaultDevice } from "./harness.ts";
+
+async function desk(t: TestContext) {
+  const world = new World();
+  let entry!: AgentEntry;
+  const of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, uses: [agentEntry] });
+  const device = new VaultDevice(world, [{ of, load: async () => ({ default: implement(of, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) }]);
+  const path = "Private/Plan.md";
+  device.vault.seed(path, "my plan");
+  device.vault.seed("Plan.md", "public plan");
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("agent").start());
+  const run = (at: "own-chat" | `comment:${string}`) => entry.open({ from: orbit.me, agent: { id: "writer" }, signal: new AbortController().signal,
+    bounds: () => ({ yes: true }), answer: { at } });
+  return { world, device, orbit, entry, run, path, register: await device.register() };
+}
+
+test("a shared lookup by private key and a public write leave the owner's key and aliases intact", { tags: ["document.move-tracking"] }, async t => {
+  const { world, orbit, run, path, register } = await desk(t);
+  const { file } = (await world.finish(orbit.me.call(ensureFile, { path }))).out;
+  await world.finish(orbit.still());
+  const shared = run("comment:invite");
+  assert.equal((await world.finish(shared.call(getFile, { file }))).out.is, "unknown");
+  await world.finish(shared.call(ensureFile, { path: "Plan.md" }));
+  await world.finish(orbit.still());
+  assert.deepEqual(register.keysOf(path, orbit.me), [file]);
+  assert.equal(register.keyOf(path, orbit.me), file);
+  assert.deepEqual((await world.finish(orbit.me.call(ensureFile, { path }))).out, { file, created: false });
+});

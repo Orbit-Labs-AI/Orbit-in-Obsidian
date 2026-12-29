@@ -7,9 +7,9 @@ import { deviceSettings, doings, own, personSettings, settings } from "./own.ts"
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created } from "./store/seen.ts";
-import { memory, Store, Unopened, type Head, type Query } from "./store/store.ts";
+import { memory, Store, Unopened, type Head, type LiveIndex, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
-import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
+import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look } from "./store/record.ts";
 import { freeze } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
@@ -70,6 +70,7 @@ export interface Context extends Watch {
   has(service: Service): boolean;
   now(): number;
   use<T>(service: Service<T>, from?: Speaker): T;
+  index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I): I;
   newest(of: Collection<any>, scope?: "shared"): (Stamp & { readonly read?: number }) | undefined;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
@@ -745,6 +746,16 @@ export class Orbit {
         if (!provider || typeof provider !== "object" || !("for" in provider)) return provider as T;
         const turn = source(from), bind = () => given(turn, both(turn));
         return turn === caller ? slot(services, service, bind) as T : bind();
+      },
+      index: (of, make) => {
+        living();
+        if (!part.owns(of) || part.living) throw new Refusal("not-allowed", "only a module starting its own collection can index it");
+        const index = make((key, field) => {
+          living();
+          return this.store.lookUp.wrote(of, key, field);
+        });
+        this.store.liveIndex(of, index, signal);
+        return index;
       },
       newest: reads.newest,
       emit: (heard, value, from) => {
