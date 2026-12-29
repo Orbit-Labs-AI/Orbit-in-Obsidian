@@ -1,4 +1,5 @@
-import { registerChanged, registeredFiles } from "../../../../contracts/document.ts";
+import { canRegisterPath, fileRegister, registerChanged, registeredFiles, type FileRegister } from "../../../../contracts/document.ts";
+import { pathPrivacy } from "../../../../contracts/guard.ts";
 import {
   folderMoves, keepFolders, memberFolder, memberFolders, planFolder, updateFolders, weeklyFolder, type Member, takeFolder, type PersonId, type WhichFolder,
 } from "../../../../contracts/identity.ts";
@@ -40,20 +41,22 @@ export function taken(tx: Tx, { which, path }: Of<typeof takeFolder.input>, me: 
 }
 
 /** The folders that dev.23 had made carry a file that names their member; wherever such a folder stands now, it stays his. Where two say so, nobody knows which. */
-async function fromBefore(vault: Files, key: PersonId): Promise<Partial<Record<WhichFolder, string>>> {
+async function fromBefore(vault: Files, key: PersonId, allowed: (folder: string) => boolean): Promise<Partial<Record<WhichFolder, string>>> {
   const username = usernameOf(key), found: Record<WhichFolder, string[]> = { own: [], weekly: [] };
   if (!username) return {};
   for (const { path, folder } of vault.all()) {
     if (folder || !path.endsWith(`/${MARKER}`)) continue;
+    const at = path.slice(0, -MARKER.length - 1);
+    if (!allowed(at)) continue;
     let left: { schema?: unknown; login?: unknown; kind?: unknown };
     try { left = JSON.parse(await vault.read(path)); } catch { continue; }
     if (left?.schema !== 1 || left.login !== username) continue;
-    if (left.kind === "member" || left.kind === "weekly") found[left.kind === "member" ? "own" : "weekly"].push(path.slice(0, -MARKER.length - 1));
+    if (left.kind === "member" || left.kind === "weekly") found[left.kind === "member" ? "own" : "weekly"].push(at);
   }
   return Object.fromEntries(KINDS.flatMap(which => found[which].length === 1 ? [[which, found[which][0]]] : []));
 }
 
-export async function keep(turn: Turn, vault: Files, me: Member, places: { readonly root: string; readonly weekly: string }): Promise<Waiting | null> {
+export async function keep(turn: Turn, vault: Files, me: Member, places: { readonly root: string; readonly weekly: string }, register?: FileRegister): Promise<Waiting | null> {
   const row = () => turn.get(memberFolders, me.key);
   const note = (from: string, to: string) => {
     const now = row();
@@ -70,7 +73,13 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
   }
 
   if (KINDS.some(which => !row()?.[which])) {
-    const before = await fromBefore(vault, me.key);
+    const shared = (folder: string) => {
+      if (!canRegisterPath(folder)) return false;
+      const probe = `${folder}/index.md`;
+      if (pathPrivacy(probe, { folder: "", ignored: false }) !== "shared") return false;
+      return register ? register.privacy(probe, turn) === "shared" : true;
+    };
+    const before = await fromBefore(vault, me.key, shared);
     for (const which of KINDS) {
       if (row()?.[which]) continue;
       const wished = foldersFor(me.key, me.name, places.root, places.weekly, row()?.own)[which];
@@ -121,7 +130,8 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
 
 /** Only my own device moves my folders. Where somebody has moved a folder by hand, whoever sees it notes the new place, for everybody. */
 export function folders(context: Context, me: () => Member | undefined, changed: (caller: Speaker) => void) {
-  let waits: Waiting | null = null;
+  let waits: Waiting | null = null, register: FileRegister | undefined;
+  context.items(fileRegister, ([item]) => { register = item?.code; });
   const has = context.has(files);
   const again = () => { if (has && me()) context.work.once("folders", "soon", turn => turn.call(keepFolders, {}).then(() => undefined)); };
   const seen = new Map<PersonId, Partial<Record<WhichFolder, string>>>();
@@ -151,7 +161,7 @@ export function folders(context: Context, me: () => Member | undefined, changed:
     again,
     waits: () => waits,
     async run(turn: Turn) {
-      const mine = me(), next = mine?.name ? await keep(turn, context.use(files, turn), mine, { root: context.setting(memberFolder), weekly: context.setting(weeklyFolder) }) : null;
+      const mine = me(), next = mine?.name ? await keep(turn, context.use(files, turn), mine, { root: context.setting(memberFolder), weekly: context.setting(weeklyFolder) }, register) : null;
       if (JSON.stringify(next) === JSON.stringify(waits)) return;
       waits = next;
       changed(turn);

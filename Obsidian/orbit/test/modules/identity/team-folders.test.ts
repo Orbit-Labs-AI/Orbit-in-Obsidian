@@ -135,6 +135,13 @@ test("folders of dev.23 stay his by the file that names him, wherever he has mov
   await one.named("Alice Chen");
   assert.deepEqual(one.folders, ["Moved/Me", null]);
   assert.equal(one.vault.texts.size, 3);
+  const priv = await new Home().start({ [`private/Me/${MARKER}`]: mark("alice", "member"), [`Orbit/Me/${MARKER}`]: mark("alice", "member") });
+  let readPriv = 0;
+  const origRead = priv.vault.read.bind(priv.vault);
+  priv.vault.read = async p => { readPriv += 1; return origRead(p); };
+  await priv.named("Alice Chen");
+  assert.equal(readPriv, 0, "markers in private or Orbit folders are never read");
+  assert.deepEqual(priv.folders, both("Alice Chen (@alice)"));
   const two = await new Home().start({ [`A/${MARKER}`]: mark("alice", "member"), [`B/${MARKER}`]: mark("alice", "member") });
   await two.named("Alice Chen");
   assert.deepEqual(two.folders, both("Alice Chen (@alice)"), "where two folders say so, neither is chosen by chance");
