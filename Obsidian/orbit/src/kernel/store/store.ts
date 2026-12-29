@@ -186,6 +186,7 @@ export class Store {
   #order = new Order();
   get keys() { return this.#order.keys; }
   readonly deviceAnswers = new Map<string, DeviceAnswer>();
+  readonly #deviceAside = new Map<string, Health["aside"][number]>();
   #answersIndexed = false;
   async indexAnswers(): Promise<void> {
     if (this.#answersIndexed) return;
@@ -194,7 +195,10 @@ export class Store {
       const local = this.#host.local, prefix = "kernel/device.";
       for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !this.#tables.has(path.slice(prefix.length))) {
         const text = await local.read(path);
-        if (text?.includes('"answers":')) for (const [key, answer] of JSON.parse(text).answers ?? []) this.deviceAnswers.set(key, answer);
+        if (!text?.includes('"answers":')) continue;
+        try {
+          for (const [key, answer] of JSON.parse(text).answers ?? []) this.deviceAnswers.set(key, answer);
+        } catch {}
       }
       this.#answersIndexed = true;
     });
@@ -657,7 +661,28 @@ export class Store {
       const name = of.id, local = this.#host.local;
       if (of.place === "device") {
         const path = "kernel/device." + name, text = (await local.list("kernel")).includes(path) ? await local.read(path) : undefined;
-        const table = text === undefined ? new Table(of) : Table.from(of, text);
+        let table: Table;
+        if (text === undefined) {
+          table = new Table(of);
+        } else if (/^[\0\s]*$/.test(text)) {
+          await local.remove(path).catch(() => undefined);
+          table = new Table(of);
+        } else {
+          try {
+            table = Table.from(of, text);
+          } catch {
+            const asidePath = "kernel/aside/device." + name + "." + this.#host.clock.now();
+            try { await local.rename(path, asidePath); } catch {
+              await local.write(asidePath, text).catch(() => undefined);
+              await local.remove(path).catch(() => undefined);
+            }
+            this.#deviceAside.set(path, {
+              path: asidePath, why: "malformed",
+              says: { en: "Device storage for " + name + " could not be read and was set aside.", zh: "这台设备上的本地存储无法读取，已单独保留。" },
+            });
+            table = new Table(of);
+          }
+        }
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
         if (table.last) this.#n = Math.max(this.#n, table.last.n);
@@ -862,7 +887,7 @@ export class Store {
       return { act: mine ? "private" : act, device: mine ? null : child?.device ?? null, waiting: waiting?.size ?? 0, since: this.#since.get(act) ?? when(this.#host.clock.now()) };
     });
     const [damaged, heldFiles] = await Promise.all([this.log.privacy.damagedFiles(), this.log.privacy.heldFiles()]);
-    return { aside: [...aside, ...damaged], missing: absent, unwritten, held: [...this.log.held(), ...heldFiles] };
+    return { aside: [...aside, ...damaged, ...this.#deviceAside.values()], missing: absent, unwritten, held: [...this.log.held(), ...heldFiles] };
   }
 
   #dropsFiles(change: Act["do"][number]): boolean {

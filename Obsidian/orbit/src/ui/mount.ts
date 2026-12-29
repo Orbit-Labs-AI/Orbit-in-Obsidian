@@ -5,6 +5,7 @@ import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
+import { watchSight } from "./sight.ts";
 import { bindSurface, createSurface, isKernelScreen, type KernelScreen, type KernelStay, type Surface } from "./surface.ts";
 import { SurfacePlace, type SurfacePlaceInfo } from "./surface-place.ts";
 
@@ -83,9 +84,17 @@ export function mount(...args: unknown[]): Mounted {
     return { element, life, end: () => life.end() };
   }
   place.append(element);
+  life.effect(() => { element.lang = host.language.value === "zh" ? "zh-CN" : "en"; });
   watchInput(host, win.peek());
-  life.own(() => { render(null, element); element.remove(); });
-  life.on(element, MOVED as "change", () => { const next = windowOf(element); win.value = next; watchInput(host, next); });
+  let stopSight = watchSight(host, win.peek());
+  life.own(() => { stopSight(); render(null, element); element.remove(); });
+  life.on(element, MOVED as "change", () => {
+    const next = windowOf(element);
+    win.value = next;
+    watchInput(host, next);
+    stopSight();
+    stopSight = watchSight(host, next);
+  });
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);

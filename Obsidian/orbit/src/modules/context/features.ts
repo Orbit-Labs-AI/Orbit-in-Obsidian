@@ -23,6 +23,6 @@ export const features = [
     id: "context.privacy",
     zh: "标记私密来源并保护可见范围",
     en: "Mark private sources and enforce visibility",
-    what: "Checks record privacy in the caller’s view and keeps private sources for the owner’s own request, without naming them in shared sources.",
+    what: "Checks the caller’s record access and the file register’s current sharing scope. Only the owner’s own request can include private sources.",
   },
 ] as const satisfies readonly Feature<"context">[];

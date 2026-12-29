@@ -238,7 +238,14 @@ export class Orbit {
     let depth = 1;
     const around: Around = {
       get cleanup() { return PATIENCE / depth; },
-      missing: (id, op) => this.#when(op.when) ? op.uses?.find(service => !this.#has(id, service))?.missing : { en: "Unavailable here", zh: "此处不可用" },
+      missing: (id, op) => {
+        const unmet = this.unmet(op.when);
+        if (!unmet) return op.uses?.find(service => !this.#has(id, service))?.missing;
+        if (unmet === "device" && op.when?.device) return op.when.device === "computer"
+          ? { zh: `“${op.name.zh}”要在电脑上使用。`, en: `${op.name.en} works on a computer.` }
+          : { zh: `“${op.name.zh}”要在手机或平板上使用。`, en: `${op.name.en} works on a phone or a tablet.` };
+        return { en: "Unavailable here", zh: "此处不可用" };
+      },
       changed: () => { this.#notify(); this.#tellRunning(); },
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
       open: (of, end) => { this.#hold(of, end); return this.#gate.openForSight(of); },

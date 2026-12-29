@@ -281,6 +281,7 @@ export default class OrbitPlugin extends Plugin {
       this.pages = undefined;
       this.fields = undefined;
       this.shell?.detach();
+      this.shell?.setPictures(null);
       const opening = this.ready = loaded.then(async runtime => {
         if (!runtime || this.#closing || this.ready !== opening) return;
         if (previous) {
@@ -293,7 +294,12 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, version: this.manifest.version, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        shell.setRestart(() => restart());
+        this.#window = start(this.app, modules, setup, tell, {
+          language, version: this.manifest.version, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart,
+          onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
+          get carrier() { return services.surroundings.service.carrier; },
+        });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {
@@ -356,7 +362,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         boot.failed();
         console.error(error);
-        if (this.shell) this.shell.detach([failed.zh, failed.en]);
+        if (this.shell) { this.shell.detach([failed.zh, failed.en]); this.shell.setPictures(null); }
         tell(failed);
         await this.close();
       });

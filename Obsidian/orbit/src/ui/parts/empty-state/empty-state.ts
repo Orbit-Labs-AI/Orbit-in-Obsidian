@@ -19,6 +19,7 @@ const FALLBACK_ICON: Readonly<Record<string, string | undefined>> = {
   filtered: "list-filter",
   off: "circle",
   locked: "lock",
+  elsewhere: "monitor",
 };
 
 export const EmptyState = component({
@@ -29,7 +30,7 @@ export const EmptyState = component({
     reason: s.words(),
     detail: s.optional(s.words()),
     icon: s.optional(s.icon()),
-    kind: s.preset(s.choice("empty", "filtered", "off", "locked"), "empty"),
+    kind: s.preset(s.choice("empty", "filtered", "off", "locked", "elsewhere"), "empty"),
     density: s.preset(s.choice("page", "inline"), "page"),
     primary: s.optional(s.own<EmptyExit>()),
     exits: s.optional(s.own<readonly EmptyExit[]>()),
@@ -43,6 +44,7 @@ export const EmptyState = component({
     filtered: ["筛选后没有结果", "No matches for filters"],
     off: ["模块已停用", "Module switched off"],
     locked: ["维护者已锁定停用", "Locked off by maintainer"],
+    elsewhere: ["这台设备用不了", "Works on another device"],
     inline: ["窄栏或块内的紧凑态", "Compact inside a column or block"],
     busy: ["正在执行退路操作", "Exit action running"],
   },

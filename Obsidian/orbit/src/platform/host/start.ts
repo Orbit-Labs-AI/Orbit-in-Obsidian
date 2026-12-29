@@ -1,5 +1,6 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
+import type { LastPictures } from "../../contracts/ui.ts";
 import { receiptScope } from "../../contracts/git-backup.ts";
 import { recordHealth } from "../../contracts/system.ts";
 import { deviceCare } from "../services/system-care.ts";
@@ -17,6 +18,7 @@ import { deviceServices, kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
+import { createLastPictures } from "./pictures.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, recover } from "./storage.ts";
@@ -55,6 +57,7 @@ interface Options {
   readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
+  readonly onPictures?: (pictures: LastPictures) => void;
   restart(newAuthor?: boolean): void;
 }
 
@@ -146,6 +149,7 @@ async function askMove(offer: { question: { en: string; zh: string }; samePath: 
 export interface Running {
   readonly host: Host & { readonly person: Awaited<ReturnType<typeof person>> };
   readonly orbit: Orbit;
+  readonly pictures: LastPictures;
   close(): Promise<void>;
 }
 
@@ -197,6 +201,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     if (id !== who.id && (!anonymous(who.id) || anonymous(id))) throw new Refusal("forbidden", personChangeUnavailable);
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
+    const pictures = createLastPictures(local);
+    if (!signal.aborted) options.onPictures?.(pictures);
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const identity = await device(local, async (id, why) => {
@@ -296,7 +302,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         }
       });
     }
-    return { host, orbit, close };
+    return { host, orbit, pictures, close };
   } catch (error) {
     await close();
     throw error;
