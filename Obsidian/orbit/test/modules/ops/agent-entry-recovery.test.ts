@@ -327,7 +327,7 @@ test("an external operation cannot send a private task read through a nested cal
   await assert.rejects(world.finish(run.call(exfilOp, { taskId: privId! })), { code: "private" });
 });
 
-test("a private rival named by an undo cannot be shared in a comment", { tags: ["ops.check-access"] }, async () => {
+test("undo omits private rival values and its preview cannot be shared in a comment", { tags: ["ops.check-access"] }, async () => {
   const world = new World();
   const host = agentHost();
   const device = new TeamDevice(world, [...taskModules, commentMod(), host.module], "gh-ada");
@@ -346,8 +346,11 @@ test("a private rival named by an undo cannot be shared in a comment", { tags: [
 
   const run2 = entry.open({ answer: { at: "own-chat" }, from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
   const undone = await world.finish(run2.call(undo, { act: overwrite.act! }));
-  assert.match(undone.plan?.says.en ?? "", /SECRET RIVAL ONE/);
-  await assert.rejects(world.finish(run2.call(createComment, { on: { item: "file:public" }, text: undone.plan!.says.en })), { code: "private" });
+  assert.ok(undone.plan);
+  assert.ok(undone.plan.says.en.includes(`task.tasks/${privId}/title:`));
+  assert.doesNotMatch(undone.plan.says.en, /SECRET RIVAL/);
+  assert.doesNotMatch(undone.plan.says.zh, /SECRET RIVAL/);
+  await assert.rejects(world.finish(run2.call(createComment, { on: { item: "file:public" }, text: undone.plan.says.en })), { code: "private" });
 });
 
 test("an alarm which rang before the run ended names the agent in the log", { tags: ["ops.operator-attribution"] }, async () => {
@@ -370,7 +373,7 @@ test("an alarm which rang before the run ended names the agent in the log", { ta
   assert.deepEqual(acts.filter(a => a.op === "runtime.rang").map(a => a.by), [run.by]);
 });
 
-test("everyday task, comment and configuration operations keep agent restrictions", { tags: ["ops.check-access"] }, async () => {
+test("agents can undo module switches while task, comment and direct configuration restrictions hold", { tags: ["ops.check-access"] }, async () => {
   const world = new World();
   const host = agentHost();
   const device = new TeamDevice(world, [...taskModules, commentMod(), host.module], "gh-ada");
@@ -384,7 +387,11 @@ test("everyday task, comment and configuration operations keep agent restriction
   await assert.rejects(world.finish(run.call(setAcceptor, { tasks: [tid], acceptor: "gh-ada" }, { press: orbit.press() })), { code: "person-only" });
   await assert.rejects(world.finish(run.call(finishTask, { tasks: [tid] }, { expect: rev1, press: orbit.press() })), { code: "person-only" });
   await assert.rejects(world.finish(run.call(createTask, { title: "Sneaky", status: "done" })), { code: "person-only" });
-  await assert.rejects(world.finish(run.call(switchModule, { module: "task", on: false, for: "person" }, { press: orbit.press() })), { code: "person-only" });
+  const off = await world.finish(run.call(switchModule, { module: "task", on: false, for: "person" }));
+  assert.ok(off.act);
+  assert.equal(orbit.part("task").state, "off");
+  await world.finish(run.call(undo, { act: off.act }));
+  assert.notEqual(orbit.part("task").state, "off");
   await assert.rejects(world.finish(run.call(updateSettings, { set: { "orbit.on.task": false }, for: "person" })), { code: "invalid" });
   await world.finish(run.call(submitTask, { tasks: [tid], report: "Ready" }, { expect: rev1 }));
   await world.finish(orbit.me.call(finishTask, { tasks: [tid] }, { expect: orbit.me.get(tasks, tid)!.$.revision, press: orbit.press() }));
