@@ -112,35 +112,41 @@ function *documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
 }
 
 export function oldTasks(look: Look): OldKind<typeof tasks> {
-  return {
-    feature: oldTaskWriter.team.feature, writer: oldTaskWriter, personalNote,
-    accepts: (path, event) => event !== undefined ? event === "task" : /^Orbit\/data\/tasks\/.*\.jsonl$/.test(path) ||
-      (/^(?:collaboration|agent\/collaboration)\//i.test(path) ? pages.test(path) && (db.test(path) || path.endsWith(".md")) : /\.md$/i.test(path)),
-    async *read(source) {
-      const notes: OldPage[] = [], logs: OldFile[] = [], metadata: OldFile[] = [], journal: OldFile[] = [], remarks: Remark[] = [];
-      const roster = rosterOf(source.roster);
-      for await (const file of source.files()) {
-        if (file.event) journal.push(file);
-        else if (db.test(file.path)) metadata.push(file);
-        else if (file.path.endsWith(".jsonl")) logs.push(file);
-        else {
-          const page = await inTurns(noteSteps(file.path, file.text, source.edition, source.isHere, roster), source.pause);
-          if (page.copyOf) remarks.push({ is: "version", says: more, path: file.path, words: file.text });
-          if (page.tasks.length || page.boxes.length || page.remarks.length) notes.push(page);
-        }
+  async function prepare(source: OldSource, mention?: (text: string) => void) {
+    const notes: OldPage[] = [], logs: OldFile[] = [], metadata: OldFile[] = [], journal: OldFile[] = [], remarks: Remark[] = [];
+    const roster = rosterOf(source.roster);
+    for await (const file of source.files()) {
+      if (file.event) journal.push(file);
+      else if (db.test(file.path)) metadata.push(file);
+      else if (file.path.endsWith(".jsonl")) logs.push(file);
+      else {
+        const page = await inTurns(noteSteps(file.path, file.text, source.edition, source.isHere, roster), source.pause);
+        if (mention && page.project.trim() && !source.private(page.path)) mention(page.project);
+        if (page.copyOf) remarks.push({ is: "version", says: more, path: file.path, words: file.text });
+        if (page.tasks.length || page.boxes.length || page.remarks.length) notes.push(page);
       }
-      const join = await inTurns(documents(metadata, source, remarks), source.pause);
-      metadata.length = 0;
-      const events = await inTurns(logSteps(logs), source.pause);
-      logs.length = 0;
-      const history = await inTurns(journalTasks(journal, remarks), source.pause);
-      journal.length = 0;
-      const pending: Gone[] = [];
-      const all = await inTurns(settleSteps(notes.map(page => ({ ...page, tasks: page.tasks.map(join) })),
-        { ...events, tasks: [...events.tasks, ...history], remarks: [...remarks, ...events.remarks] },
-        { person: source.person, removed: deletion => pending.push(deletion), made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made }), source.pause);
-      notes.length = history.length = remarks.length = 0;
-      const counted = new Set(all.tasks.map(task => task.id));
+    }
+    const join = await inTurns(documents(metadata, source, remarks), source.pause);
+    metadata.length = 0;
+    const events = await inTurns(logSteps(logs), source.pause);
+    logs.length = 0;
+    const history = await inTurns(journalTasks(journal, remarks), source.pause);
+    journal.length = 0;
+    const pending: Gone[] = [];
+    const all = await inTurns(settleSteps(notes.map(page => ({ ...page, tasks: page.tasks.map(join) })),
+      { ...events, tasks: [...events.tasks, ...history], remarks: [...remarks, ...events.remarks] },
+      { person: source.person, removed: deletion => pending.push(deletion), made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made }), source.pause);
+    notes.length = history.length = remarks.length = 0;
+    const held = (old: OldTask) => [old.place.path, old.note, old.home?.path, ...old.links].some(path => path && source.private(path));
+    const counted = new Set<string>();
+    for (const task of all.tasks) {
+      if (counted.size % 128 === 127) await source.pause();
+      counted.add(task.id);
+      if (!mention || !task.project.trim()) continue;
+      for (const path of [task.note, task.home?.path, ...task.links]) if (path) source.file(path, task.updatedAt || task.createdAt);
+      if (!held(task)) mention(task.project);
+    }
+    return async function *read(source: OldSource) {
       function *report(rows: readonly Remark[]) {
         for (const remark of rows) {
           const id = remark.id ?? JSON.stringify([remark.path, remark.line, remark.endLine]);
@@ -159,9 +165,15 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         remarks.length = 0;
         const { later: { repeat, ...other }, ...task } = convert(old);
         yield* report(remarks);
-        const held = [old.note, old.home?.path, ...old.links].some(path => path && source.private(path));
-        yield { ...task, later: { ...other, repetition: repeat }, private: held };
+        yield { ...task, later: { ...other, repetition: repeat }, private: held(old) };
       }
-    },
+    };
+  }
+  return {
+    feature: oldTaskWriter.team.feature, writer: oldTaskWriter, personalNote,
+    accepts: (path, event) => event !== undefined ? event === "task" : /^Orbit\/data\/tasks\/.*\.jsonl$/.test(path) ||
+      (/^(?:collaboration|agent\/collaboration)\//i.test(path) ? pages.test(path) && (db.test(path) || path.endsWith(".md")) : /\.md$/i.test(path)),
+    prepare,
+    async *read(source) { yield* (await prepare(source))(source); },
   };
 }

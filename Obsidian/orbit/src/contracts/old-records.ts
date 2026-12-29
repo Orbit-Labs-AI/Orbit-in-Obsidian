@@ -7,7 +7,7 @@ export interface OldFile { readonly path: string; readonly text: string; readonl
 export interface OldSource {
   readonly edition: "team" | "personal";
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
-  files(): AsyncIterable<OldFile>;
+  files(accepts?: (path: string, event?: string) => boolean): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
@@ -46,7 +46,8 @@ export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly writer: OldWriter<C>;
   accepts(path: string, event?: string): boolean;
   personalNote?(text: string): boolean;
-  projects?(source: OldSource): Promise<OldSource["project"]>;
+  prepare?(source: OldSource, mention: (text: string) => void): Promise<OldKind<C>["read"]>;
+  projects?(source: OldSource, texts: ReadonlySet<string>): Promise<OldSource["project"]>;
   read(source: OldSource): AsyncIterable<Reading<C>> | Iterable<Reading<C>>;
 }
 export const oldKinds = point<{ feature: Feature }, OldKind>({

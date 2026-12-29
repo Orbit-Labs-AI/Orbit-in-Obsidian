@@ -80,7 +80,7 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
   let project: OldSource["project"] = () => null;
   const source = (kind?: OldKind): OldSource => ({
     edition, roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
-    project: text => project(text), person: login => host.person(login),
+    project, person: login => host.person(login),
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
@@ -96,10 +96,10 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
       }
       return resolved.get(key)!;
     },
-    async *files() {
+    async *files(accepts) {
       for (const entry of files) {
         await pause();
-        if (kind && !kind.accepts(entry.path, entry.event)) continue;
+        if (kind && !kind.accepts(entry.path, entry.event) || accepts && !accepts(entry.path, entry.event)) continue;
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
         if (text === undefined) continue;
@@ -111,6 +111,15 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
   });
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
-  if (projects.length) project = await projects[0]!.projects!(source());
-  return source;
+  const ready = new Map<OldKind, OldKind["read"]>();
+  if (projects.length) {
+    const texts = new Set<string>();
+    for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
+    project = await projects[0]!.projects!(source(), texts);
+  }
+  return (kind: OldKind) => {
+    const read = ready.get(kind) ?? kind.read;
+    ready.delete(kind);
+    return { input: source(kind), read };
+  };
 }

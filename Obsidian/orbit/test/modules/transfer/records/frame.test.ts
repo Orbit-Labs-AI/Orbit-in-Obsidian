@@ -271,6 +271,28 @@ test("a pack beside the same loose events chooses the same origin in either enum
   await device.close();
 });
 
+test("readers prepare project names once per store and consume the settled lookup without rereading their files", { tags: ["transfer.import-records"] }, async () => {
+  const { run, device, files, reads } = await setup("team-dev23", {
+    ...roots, accepts: path => path === "Page.md",
+    async prepare(source, mention) {
+      for await (const file of source.files()) mention(file.text);
+      return function *(input) { assert.equal(input.project("Spring"), "project:spring"); };
+    },
+    async projects(source, texts) {
+      assert.deepEqual([...texts], ["Spring"]);
+      for await (const file of source.files(path => path === "Tools/obsidian/projects.json")) assert.equal(file.text, "Bindings");
+      return text => texts.has(text) ? "project:spring" : null;
+    },
+    *read() { assert.fail("the prepared reader must run instead"); },
+  });
+  files.clear();
+  files.set("Page.md", Buffer.from("Spring"));
+  files.set("Tools/obsidian/projects.json", Buffer.from("Bindings"));
+  await run();
+  assert.deepEqual(reads.sort(), [...files.keys()].sort());
+  await device.close();
+});
+
 test("project preparation sees unclaimed files without claiming their records", { tags: ["transfer.import-records"] }, async () => {
   let prepared = 0;
   const { run, reports, device } = await setup("accident-pack-beside-events", {

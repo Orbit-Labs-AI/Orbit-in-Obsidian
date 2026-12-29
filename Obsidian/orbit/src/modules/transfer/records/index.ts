@@ -51,7 +51,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
         const source = await sources(host, store, kinds, note, pause, personalNotes);
         if (store === "personal") personalNotes?.clear();
         for (const kind of kinds) {
-          const input = source(kind), { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
+          const { input, read } = source(kind), { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
           counts.push(row);
           const found = new Set<string>();
           const take = async (item: Reading<AnyCollection>) => {
@@ -116,7 +116,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
             batch.clear();
             for (const result of results) if (result.status === "rejected") throw result.reason;
           };
-          for await (const item of kind.read(input)) {
+          for await (const item of read(input)) {
             await pause();
             if ("remark" in item) { await take(item); continue; }
             found.add(item.key);
