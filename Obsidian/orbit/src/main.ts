@@ -175,6 +175,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
+        pages: () => this.#pages?.service,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
@@ -183,7 +184,9 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       const pages = createObsidianPages({
+        mobile: services.surroundings.service.form !== "computer",
         app: this.app,
+        clock: services.clock,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
@@ -202,6 +205,7 @@ export default class OrbitPlugin extends Plugin {
       active.register(() => layout.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
+        registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
@@ -244,7 +248,7 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, pages, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {

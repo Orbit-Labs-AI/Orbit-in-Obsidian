@@ -1,5 +1,5 @@
 import { createElement, createRef } from "preact";
-import { component, h, state, type Child } from "../../component.ts";
+import { component, h, state, type Child, type State } from "../../component.ts";
 import { claimKeys, focusDialog, inFront, openLayer, type Layer } from "../../layers.ts";
 import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -30,7 +30,7 @@ export const Confirm = component({
   id: "confirm",
   name: ["确认", "Confirm"],
   purpose: ["做撤销不能完全收回的事之前问一次：说清会发生什么，按钮就是那个动作。能撤销的直接做，再用短提示给出“撤销”。", "Asks once before something that Undo cannot bring back in full: it says what happens, and its button is that act. What can be undone is done at once, with a Toast that has the Undo."],
-  props: { spec: s.own<() => ConfirmSpec>(), layer: s.own<Layer>(), from: s.own<From>() },
+  props: { spec: s.own<() => ConfirmSpec>(), layer: s.own<Layer>(), from: s.own<From>(), busy: s.own<State<boolean>>() },
   words: { cancel: ["取消", "Cancel"], doing: ["正在进行，不能取消", "Under way, too late to cancel"], more: ["还有 {count} 项", "{count} more"], failed: ["没有完成：{reason}。", "It did not work: {reason}."] },
   role: "alertdialog",
   keys: [{ press: "Escape", does: ["取消", "Cancels"] }, { press: "Tab", does: ["在按钮之间移动", "Moves between the buttons"] }],
@@ -41,7 +41,7 @@ export const Confirm = component({
     trouble: ["没有完成，问题还在", "It did not work, and the question stays"],
   },
 }, ui => {
-  const { layer, spec, from } = ui.props.peek(), slip = createRef<HTMLElement>(), all = state(false), busy = state(false), failure = state<Words | null>(null);
+  const { layer, spec, from, busy } = ui.props.peek(), slip = createRef<HTMLElement>(), all = state(false), failure = state<Words | null>(null);
   let begun = false;
   ui.drawn(() => {
     if (begun || !slip.current) return;
@@ -68,7 +68,7 @@ export const Confirm = component({
     const { title, says, items = [], also, tone = "danger", act: { label, blocked } } = spec(), shown = all.value ? items : items.slice(0, NAMED), rest = items.length - shown.length;
     return [
       createElement("div", { ...ui.at("cover"), onClick: () => { if (!busy.peek()) layer.close("outside"); } }),
-      createElement("section", { ...ui.at(), ref: slip },
+      createElement("section", { ...ui.at(undefined, { "pull-surface": true }), ref: slip },
         createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
         createElement("p", { ...ui.at("says"), id: ui.id("says") }, ui.say(says)),
         items.length > 0 && createElement("ul", ui.at("items"), shown.map((name, index) => createElement("li", { ...ui.at("item"), key: index }, name)),
@@ -84,6 +84,9 @@ export const Confirm = component({
 
 /** What an action or a line of a menu does that needs a yes first. A function is asked again when a signal that it read has changed, for a question whose matter may change while it stands. */
 export function confirm(spec: ConfirmSpec | (() => ConfirmSpec)): Opens {
-  const now = typeof spec === "function" ? spec : () => spec, open = (from: From) => openLayer(from.ground, from.ground.view, { kind: "dialog", draw: layer => createElement(Confirm, { spec: now, layer, from }) });
+  const now = typeof spec === "function" ? spec : () => spec, open = (from: From) => {
+    const busy = state(false);
+    return openLayer(from.ground, from.ground.view, { kind: "dialog", holds: () => busy.peek(), draw: layer => createElement(Confirm, { spec: now, layer, from, busy }) });
+  };
   return Object.assign(open, { opens: "dialog" } as const);
 }
