@@ -1,22 +1,25 @@
+.orbit-mention-name:is(button, [tabindex], #\#) { all: revert-layer; }
+
 @layer orbit.parts {
-  .orbit-note-mark.orbit-mention-name,
-  span.orbit-mention-name,
-  button.orbit-mention-name {
+  .orbit-mention-name:is(button, span, .orbit-note-mark) {
     display: inline;
-    height: auto;
+    max-inline-size: 100%;
     padding: 0;
-    margin: 0;
     border: 0;
+    border-radius: var(--radius-s);
+    outline-color: var(--orbit-focus, var(--interactive-accent));
     background: none;
-    box-shadow: none;
     color: inherit;
     font: inherit;
-    text-decoration: underline dotted;
+    text-align: start;
+    text-decoration: underline 1px dotted var(--orbit-soft, currentColor);
     text-underline-offset: 0.18em;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
 
   .orbit-mention-name:is(:hover, :focus-visible) {
-    text-decoration-style: solid;
+    color: var(--orbit-here, var(--text-accent));
+    text-decoration: underline;
   }
 }

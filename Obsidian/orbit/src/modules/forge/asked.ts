@@ -5,8 +5,9 @@ import { projects } from "../../contracts/project.ts";
 import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts";
 import type { Ask, Happened, HappenedSource } from "../../contracts/activity.ts";
 import { screens } from "../../ui/index.ts";
-import { digest, Refusal, type Context, type Eye, type Key, type Of, type Rec, type Revision, type Speaker, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Eye, type KeyOf, type Of, type Patch, type Values, type Rec, type Revision, type Speaker, type Tx } from "../../kernel/index.ts";
 import { itemKey } from "./display.ts";
+import { isObj, textOf, toProblem } from "./facts.ts";
 import { readHead } from "./head.ts";
 import type { Session } from "./session.ts";
 import { offerCards } from "./cards.ts";
@@ -43,7 +44,6 @@ type RememberInput = Of<typeof rememberCheck.input>;
 type FullRemember = { connection: number; requests: NonNullable<RememberInput["requests"]>; news: NonNullable<RememberInput["news"]>; pulls: NonNullable<RememberInput["pulls"]> };
 type PassState = { key: string; nextGroup: number; found: Map<string, RequestFields>; mine: Map<string, Candidate>; limitedUntil: number };
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const validRepo = (raw: string) => /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(raw) && !/\/(?:\.{1,2})$/.test(raw);
 const pairId = (repo: string, num: number) => `${repo.toLowerCase()}#${num}`;
 const clip = (raw: string, max: number) => {
@@ -52,10 +52,8 @@ const clip = (raw: string, max: number) => {
 };
 const isoMoment = (v: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v));
 
-const requestId = (conn: number, repo: string, num: number): Key<"request"> => `request:${conn}:${digest(pairId(repo, num))}`;
-const pullId = (conn: number, repo: string, num: number): Key<"pull"> => `pull:${conn}:${digest(pairId(repo, num))}`;
-const newsId = (conn: number, repo: string, num: number, kind: NewsKind, at: string): Key<"news"> =>
-  `news:${conn}:${digest(`${pairId(repo, num)}|${kind}|${at}`)}`;
+const rowId = (row: { repository: string; number: number }) => pairId(row.repository, row.number);
+const newsKey = (row: NewsFields) => `${rowId(row)}|${row.kind}|${row.at}`;
 
 export function wantedRepos(rows: Iterable<{ repositories: readonly string[]; archived: boolean }>): string[] {
   const set = new Set<string>();
@@ -80,7 +78,7 @@ function parseSearchItems(data: unknown, wanted: ReadonlySet<string>, now: numbe
     let repo: string;
     try { repo = `${decodeURIComponent(m[1]!)}/${decodeURIComponent(m[2]!)}`.toLowerCase(); } catch { continue; }
     if (!wanted.has(repo)) continue;
-    const number = Number(raw.number), author = isObj(raw.user) && typeof raw.user.login === "string" ? raw.user.login.slice(0, 100) : "";
+    const number = Number(raw.number), author = isObj(raw.user) ? textOf(raw.user.login).slice(0, 100) : "";
     const at = typeof raw.updated_at === "string" && raw.updated_at.length > 0 && raw.updated_at.length <= 40 ? raw.updated_at : new Date(now).toISOString();
     const fields = { repository: repo, number, title: raw.title.slice(0, 1_024), author, at };
     rows.set(pairId(repo, number), fields);
@@ -108,7 +106,7 @@ function parseMyPulls(data: unknown, wanted: ReadonlySet<string>, login: string)
     if (!isObj(raw) || !isObj(raw.repository) || typeof raw.repository.nameWithOwner !== "string") continue;
     const repo = raw.repository.nameWithOwner.toLowerCase();
     if (!wanted.has(repo) || !Number.isInteger(raw.number) || Number(raw.number) < 1 || typeof raw.title !== "string" || !raw.title.trim()) continue;
-    const author = isObj(raw.author) && typeof raw.author.login === "string" ? raw.author.login.toLowerCase() : "";
+    const author = isObj(raw.author) ? textOf(raw.author.login).toLowerCase() : "";
     if (!author || author !== login) continue;
     if (raw.state !== "OPEN" && raw.state !== "CLOSED" && raw.state !== "MERGED") continue;
     const state = raw.state === "MERGED" ? "merged" : raw.state === "CLOSED" ? "closed" : "open";
@@ -120,7 +118,7 @@ function parseMyPulls(data: unknown, wanted: ReadonlySet<string>, login: string)
     let checks: string | undefined;
     if (isObj(raw.commits) && Array.isArray(raw.commits.nodes) && isObj(raw.commits.nodes[0]) && isObj(raw.commits.nodes[0].commit))
       checks = rollupChecks(raw.commits.nodes[0].commit.statusCheckRollup);
-    const head = typeof raw.headRefOid === "string" ? raw.headRefOid.slice(0, 64) : "";
+    const head = textOf(raw.headRefOid).slice(0, 64);
     out.push({ repository: repo, number: Number(raw.number), title: raw.title.slice(0, 1_024), state, ...(decision !== undefined ? { decision } : {}), ...(checks !== undefined ? { checks } : {}), head });
   }
   return out;
@@ -163,10 +161,10 @@ function mergeCandidate(prev: Candidate | undefined, next: Candidate): Candidate
 function planPulls(existingPulls: readonly Rec<typeof pulls>[], existingNews: readonly Rec<typeof news>[], candidates: readonly Candidate[], now: number) {
   const nowIso = new Date(now).toISOString(), cutoff = now - NEWS_KEEP_MS;
   const prevById = new Map<string, Rec<typeof pulls>>();
-  for (const row of existingPulls) prevById.set(pairId(row.repository, row.number), row);
+  for (const row of existingPulls) prevById.set(rowId(row), row);
   const seen = new Set<string>(), pullOut: PullFields[] = [], newsOut: NewsFields[] = [];
   for (const c of candidates) {
-    const id = pairId(c.repository, c.number);
+    const id = rowId(c);
     if (seen.has(id)) continue;
     seen.add(id);
     const prevRow = prevById.get(id);
@@ -181,76 +179,72 @@ function planPulls(existingPulls: readonly Rec<typeof pulls>[], existingNews: re
       };
       const cur: PullStanding = { state: c.state, ...(c.decision !== undefined ? { decision: c.decision } : {}), ...(c.checks !== undefined ? { checks: c.checks } : {}), sha: c.head };
       for (const kind of pullTransitions(prev, cur)) newsOut.push({ repository: c.repository, number: c.number, title: c.title.slice(0, 1_024), kind, at: nowIso });
-      const same = prevRow.state === c.state && prevRow.decision === (decision ?? "") && prevRow.checks === (checks ?? "") && prevRow.head === head;
-      pullOut.push({ repository: c.repository, number: c.number, state: c.state, decision: decision ?? "", checks: checks ?? "", head, looked: same && prevRow.looked ? prevRow.looked : nowIso });
-    } else {
-      pullOut.push({ repository: c.repository, number: c.number, state: c.state, decision: decision ?? "", checks: checks ?? "", head, looked: nowIso });
     }
+    const same = prevRow && prevRow.state === c.state && prevRow.decision === (decision ?? "") && prevRow.checks === (checks ?? "") && prevRow.head === head;
+    pullOut.push({ repository: c.repository, number: c.number, state: c.state, decision: decision ?? "", checks: checks ?? "", head, looked: same && prevRow.looked ? prevRow.looked : nowIso });
   }
   for (const row of existingPulls) {
-    if (seen.has(pairId(row.repository, row.number))) continue;
+    if (seen.has(rowId(row))) continue;
     pullOut.push({ repository: row.repository, number: row.number, state: row.state, decision: row.decision, checks: row.checks, head: row.head, looked: row.looked ?? nowIso });
   }
-  pullOut.sort((a, b) => b.looked.localeCompare(a.looked) || pairId(a.repository, a.number).localeCompare(pairId(b.repository, b.number)));
+  pullOut.sort((a, b) => b.looked.localeCompare(a.looked) || rowId(a).localeCompare(rowId(b)));
   const keptPulls = pullOut.slice(0, MAX_NEWS_BASELINE);
 
   const keptNews = new Map<string, NewsFields>();
-  const putNews = (fields: NewsFields) => keptNews.set(`${pairId(fields.repository, fields.number)}|${fields.kind}|${fields.at}`, fields);
+  const putNews = (fields: NewsFields) => keptNews.set(newsKey(fields), fields);
   for (const row of existingNews) {
     if (!row.at || !isoMoment(row.at) || Date.parse(row.at) < cutoff) continue;
     putNews({ repository: row.repository, number: row.number, title: row.title, kind: row.kind as NewsKind, at: row.at });
   }
   for (const fields of newsOut) putNews(fields);
-  const sortedNews = [...keptNews.values()].sort((a, b) => b.at.localeCompare(a.at) || pairId(a.repository, a.number).localeCompare(pairId(b.repository, b.number)) || a.kind.localeCompare(b.kind)).slice(0, MAX_NEWS_ROWS);
+  const sortedNews = [...keptNews.values()].sort((a, b) => b.at.localeCompare(a.at) || rowId(a).localeCompare(rowId(b)) || a.kind.localeCompare(b.kind)).slice(0, MAX_NEWS_ROWS);
   return { pulls: keptPulls, news: sortedNews };
 }
 
-function rememberDo(tx: Tx, input: RememberInput) {
-  let changedAny = false;
-  const reqList = input.requests, newsList = input.news, pullList = input.pulls;
-  if (reqList) {
-    const want = new Map<Key<"request">, (typeof reqList)[number]>();
-    for (const row of reqList) want.set(requestId(input.connection, row.repository, row.number), row);
-    for (const row of [...tx.all(requests)]) if (row.connection !== input.connection || !want.has(row.request)) { tx.delete(requests, row.request); changedAny = true; }
-    for (const [id, row] of want) {
-      const cur = tx.get(requests, id);
-      if (!cur) { tx.create(requests, { ...row, connection: input.connection }, { key: id }); changedAny = true; }
-      else if (cur.title !== row.title || cur.author !== row.author || cur.at !== row.at) { tx.change(requests, id, { title: row.title, author: row.author, at: row.at }); changedAny = true; }
+function rememberDo(tx: Tx, input: RememberInput, active: number) {
+  let changed = false;
+  const { connection } = input;
+  function sync<C extends typeof requests | typeof news | typeof pulls, R>(
+    collection: C, rows: readonly R[] | undefined, key: (row: R) => KeyOf<C>, stored: (row: Rec<C>) => KeyOf<C>,
+    values: (row: R) => Values<C>, update?: (current: Rec<C>, row: R) => Patch<C> | undefined,
+  ) {
+    const obsolete = connection !== active;
+    if (!rows || (obsolete && rows.length)) return;
+    const wanted = new Map<KeyOf<C>, R>();
+    for (const row of rows) wanted.set(key(row), row);
+    for (const row of [...tx.all(collection)]) {
+      const id = stored(row);
+      if (obsolete ? row.connection === connection : row.connection !== connection || !wanted.has(id)) {
+        tx.delete(collection, id);
+        changed = true;
+      }
     }
-  }
-  if (newsList) {
-    const want = new Map<Key<"news">, (typeof newsList)[number]>();
-    for (const row of newsList) want.set(newsId(input.connection, row.repository, row.number, row.kind, row.at), row);
-    for (const row of [...tx.all(news)]) if (row.connection !== input.connection || !want.has(row.news)) { tx.delete(news, row.news); changedAny = true; }
-    for (const [id, row] of want) if (!tx.get(news, id)) { tx.create(news, { ...row, connection: input.connection }, { key: id }); changedAny = true; }
-  }
-  if (pullList) {
-    const want = new Map<Key<"pull">, (typeof pullList)[number]>();
-    for (const row of pullList) want.set(pullId(input.connection, row.repository, row.number), row);
-    for (const row of [...tx.all(pulls)]) if (row.connection !== input.connection || !want.has(row.pull)) { tx.delete(pulls, row.pull); changedAny = true; }
-    for (const [id, row] of want) {
-      const cur = tx.get(pulls, id);
-      if (!cur) { tx.create(pulls, { ...row, connection: input.connection }, { key: id }); changedAny = true; }
-      else if (cur.state !== row.state || cur.decision !== row.decision || cur.checks !== row.checks || cur.head !== row.head || cur.looked !== row.looked) {
-        tx.change(pulls, id, { state: row.state, decision: row.decision, checks: row.checks, head: row.head, looked: row.looked });
-        changedAny = true;
+    for (const [id, row] of wanted) {
+      const current = tx.get(collection, id);
+      if (!current) {
+        tx.create(collection, values(row), { key: id });
+        changed = true;
+      } else {
+        const patch = update?.(current, row);
+        if (patch) {
+          tx.change(collection, id, patch);
+          changed = true;
+        }
       }
     }
   }
-  return { changed: changedAny };
-}
 
-const problemOf = (why: string): Problem => {
-  switch (why) {
-    case "offline": return "offline";
-    case "limited": return "limited";
-    case "denied": return "denied";
-    case "missing": return "missing";
-    case "gone": return "gone";
-    case "account": return "signed-out";
-    default: return "failed";
-  }
-};
+  sync(requests, input.requests, row => `request:${connection}:${digest(rowId(row))}`, row => row.request,
+    row => ({ ...row, connection }), (cur, { title, author, at }) =>
+      cur.title !== title || cur.author !== author || cur.at !== at ? { title, author, at } : undefined);
+  sync(news, input.news, row => `news:${connection}:${digest(newsKey(row))}`, row => row.news,
+    row => ({ ...row, connection }));
+  sync(pulls, input.pulls, row => `pull:${connection}:${digest(rowId(row))}`, row => row.pull,
+    row => ({ ...row, connection }), (cur, { state, decision, checks, head, looked }) =>
+      cur.state !== state || cur.decision !== decision || cur.checks !== checks || cur.head !== head || cur.looked !== looked
+        ? { state, decision, checks, head, looked } : undefined);
+  return { changed };
+}
 
 export function others(context: Context, session: Session) {
   offerCards(context, session);
@@ -285,6 +279,26 @@ export function others(context: Context, session: Session) {
     await persist({ connection: conn, requests: [], news: [], pulls: [] }, signal);
   };
 
+  const reviewCopies = "review-copies";
+  let observed: number | undefined;
+  const connectionChanged = () => {
+    const active = context.own.get(connection, session.key)?.revision ?? 0;
+    if (observed !== active) {
+      observed = active;
+      lastDone = undefined;
+      partial = undefined;
+      context.work.once(reviewCopies, "idle", async ({ signal }) => {
+        const current = context.own.get(connection, session.key)?.revision ?? 0;
+        const obsolete = new Set<number>();
+        for (const collection of [requests, news, pulls]) {
+          for (const row of context.own.all(collection)) if (row.connection !== current) obsolete.add(row.connection);
+        }
+        for (const revision of obsolete) await emptyRemember(revision, signal);
+      }, context.own);
+    }
+    schedule();
+  };
+
   const execute = async (conn: number, loginLower: string, key: string, repos: readonly string[], seed: PassState, signal: AbortSignal): Promise<{ asked: boolean; problem?: Problem }> => {
     const identity = session.account;
     if (!identity || identity.connection !== conn || identity.login.toLowerCase() !== loginLower || !session.login) return { asked: false };
@@ -296,7 +310,8 @@ export function others(context: Context, session: Session) {
     let problem: Problem | undefined, askedAny = false, aborted = false;
 
     for (let i = p.nextGroup; i < groups.length && !aborted && !problem; i++) {
-      const group = groups[i]!, q = ["is:open", "is:pr", "review-requested:@me", "archived:false", ...group.map(repo => `repo:${repo}`)].join(" ");
+      const scope = groups[i]!.map(repo => `repo:${repo}`).join(" ");
+      const q = `is:open is:pr review-requested:@me archived:false ${scope}`;
       let groupOk = true;
       for (let page = 1; page <= SEARCH_PAGES; page++) {
         askedAny = true;
@@ -304,7 +319,7 @@ export function others(context: Context, session: Session) {
         const reply = await line.get(path, signal, true);
         if (session.account?.connection !== conn || signal.aborted) { aborted = true; break; }
         if (reply.is !== "done") {
-          problem = reply.is === "refused" ? problemOf(reply.why) : "failed";
+          problem = toProblem(reply).problem;
           if (problem === "signed-out") { aborted = true; break; }
           if (reply.is === "refused" && reply.until) p.limitedUntil = reply.until;
           else if (problem === "limited") p.limitedUntil = context.now() + 60_000;
@@ -313,15 +328,15 @@ export function others(context: Context, session: Session) {
         }
         const parsed = parseSearchItems(reply.data, wanted, context.now());
         if (!parsed.ok) { problem = "failed"; groupOk = false; break; }
-        for (const row of parsed.rows) p.found.set(pairId(row.repository, row.number), row);
+        for (const row of parsed.rows) p.found.set(rowId(row), row);
         if (parsed.rows.length < SEARCH_PAGE) break;
       }
       if (groupOk && !aborted && !problem) {
-        const myQ = `is:pr author:@me ${group.map(repo => `repo:${repo}`).join(" ")}`;
+        const myQ = `is:pr author:@me ${scope}`;
         const mineReply = await line.graph(MY_PULLS_QUERY, { q: myQ }, signal, true);
         if (session.account?.connection !== conn || signal.aborted) { aborted = true; break; }
         if (mineReply.is === "done") {
-          for (const c of parseMyPulls(mineReply.data, wanted, loginLower)) p.mine.set(pairId(c.repository, c.number), c);
+          for (const c of parseMyPulls(mineReply.data, wanted, loginLower)) p.mine.set(rowId(c), c);
         } else if (mineReply.is === "refused" && mineReply.why === "account") { aborted = true; break; }
         p.nextGroup = i + 1;
       }
@@ -342,13 +357,14 @@ export function others(context: Context, session: Session) {
     const finalRequests = [...desiredReq.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, INBOX_LIMIT);
 
     const mineById = new Map<string, Candidate>();
-    for (const c of copiesCandidates(session, wanted, loginLower)) mineById.set(pairId(c.repository, c.number), c);
+    for (const c of copiesCandidates(session, wanted, loginLower)) mineById.set(rowId(c), c);
     for (const [id, c] of p.mine) mineById.set(id, mergeCandidate(mineById.get(id), c));
     const existingPulls = [...context.all(pulls)].filter(row => row.connection === conn);
     const existingNews = [...context.all(news)].filter(row => row.connection === conn);
     const planned = planPulls(existingPulls, existingNews, [...mineById.values()], context.now());
 
-    await persist({ connection: conn, requests: finalRequests, news: planned.news, pulls: planned.pulls }, signal);
+    await context.work.run({ keys: [reviewCopies], lane: "now", from: context.own, signal }, turn =>
+      persist({ connection: conn, requests: finalRequests, news: planned.news, pulls: planned.pulls }, turn.signal));
     if (session.account?.connection !== conn) return { asked: false };
     if (p.nextGroup >= groups.length && !problem) { lastDone = { key, at: context.now() }; partial = undefined; }
     else partial = p;
@@ -356,7 +372,7 @@ export function others(context: Context, session: Session) {
   };
 
   const checkRun = async (signal: AbortSignal): Promise<{ asked: boolean; problem?: Problem }> => {
-    const connRow = context.get(connection, session.key), conn = connRow?.revision ?? 0;
+    const conn = context.get(connection, session.key)?.revision ?? 0;
     const identity = session.account;
     if (!identity || !session.login || identity.connection !== conn) {
       const hasRows = [...context.all(requests)].some(row => row.connection === conn) || [...context.all(news)].some(row => row.connection === conn);
@@ -395,7 +411,7 @@ export function others(context: Context, session: Session) {
       listening = true;
       context.defer(context.settings([watchByItself], () => schedule()));
       context.defer(context.live(projects, {}, () => schedule()));
-      context.defer(context.live(connection, {}, () => schedule()));
+      context.defer(context.live(connection, {}, connectionChanged));
       context.hear(changed, () => schedule());
       context.hear(copiesCleared, () => {
         lastDone = undefined;
@@ -425,17 +441,24 @@ export function others(context: Context, session: Session) {
     }
   };
 
+  const forAccount = (look: Eye) => {
+    const conn = look.get(connection, session.key)?.revision ?? 0;
+    const wanted = new Set(wantedRepos(look.all(projects)));
+    return (row: { connection: number; repository: string }) => row.connection === conn && wanted.has(row.repository.toLowerCase());
+  };
+  const titleOf = (row: { repository: string; number: number; title: string }, limit: number) =>
+    clip(`${row.repository}#${row.number}${row.title ? " " + row.title : ""}`, limit);
+
   const waitingSource: WaitingSource = {
     read(look: Eye) {
-      const conn = look.get(connection, session.key)?.revision ?? 0;
-      const wanted = new Set(wantedRepos(look.all(projects))), entries: Found[] = [];
+      const includes = forAccount(look), entries: Found[] = [];
       for (const row of look.all(requests)) {
-        if (row.connection !== conn || !wanted.has(row.repository.toLowerCase())) continue;
+        if (!includes(row)) continue;
         entries.push({
-          entry: `github-review:${row.repository.toLowerCase()}#${row.number}`,
+          entry: `github-review:${rowId(row)}`,
           round: row.at || String(row.number), kind: "review",
           item: itemKey(row.repository, row.number),
-          title: clip(`${row.repository}#${row.number}${row.title ? " " + row.title : ""}`, limits.title),
+          title: titleOf(row, limits.title),
           line: null, where: clip(row.repository, limits.title),
           since: isoMoment(row.at) ? row.at : null, due: null, from: null, revision: row.$.revision, private: true,
         });
@@ -447,17 +470,16 @@ export function others(context: Context, session: Session) {
 
   const happenedSource: HappenedSource = {
     read(look: Eye, ask: Ask) {
-      const conn = look.get(connection, session.key)?.revision ?? 0;
-      const wanted = new Set(wantedRepos(look.all(projects))), cutoff = context.now() - NEWS_KEEP_MS, lines: Happened[] = [];
+      const includes = forAccount(look), cutoff = context.now() - NEWS_KEEP_MS, lines: Happened[] = [];
       for (const row of look.all(news)) {
-        if (row.connection !== conn || !wanted.has(row.repository.toLowerCase()) || !row.at || !isoMoment(row.at) || Date.parse(row.at) < cutoff) continue;
+        if (!includes(row) || !row.at || !isoMoment(row.at) || Date.parse(row.at) < cutoff) continue;
         const at = row.at, item = itemKey(row.repository, row.number);
         if (ask.record && ask.record !== item) continue;
         if (ask.until && at < ask.until) continue;
         if (ask.before && (at > ask.before.at || (at === ask.before.at && row.news >= ask.before.line))) continue;
         lines.push({
           line: row.news, at, by: null, from: "outside", event: `forge.${row.kind}`, says: newsKinds[row.kind],
-          item, path: null, title: clip(`${row.repository}#${row.number}${row.title ? " " + row.title : ""}`, 300),
+          item, path: null, title: titleOf(row, 300),
           under: row.repository, times: 1, first: null, concerns: true,
           fresh: Boolean(ask.visit && at > ask.visit.at), private: true,
         });
@@ -472,7 +494,7 @@ export function others(context: Context, session: Session) {
     operations: {
       checkRequests: { run: (_input: Of<typeof checkRequests.input>, turn: Eye & Speaker & { readonly key: string }) => checkRun(turn.signal) },
       getHead: (input: { repository: string; branch: string }, eye: Eye) => readHead(context, session, input, eye),
-      rememberCheck: rememberDo,
+      rememberCheck: (tx: Tx, input: RememberInput) => rememberDo(tx, input, tx.get(connection, session.key)?.revision ?? 0),
     },
     alarms: () => schedule(),
     gives: { "forge.happened": happenedSource, "forge.waiting": waitingSource },

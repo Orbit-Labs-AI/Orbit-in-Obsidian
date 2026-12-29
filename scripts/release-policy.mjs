@@ -69,7 +69,17 @@ export function releaseNotes(text, version) {
   const lines = text.split('\n');
   const found = findDatedHeading(lines, version);
   if (!found) throw new Error(`Missing dated changelog heading for ${version}`);
-  const end = lines.findIndex((line, index) => index > found.index && line.startsWith('## '));
+  let fence = '';
+  let end = -1;
+  for (let index = found.index + 1; index < lines.length; index += 1) {
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(lines[index]);
+    if (fence) {
+      if (mark?.[1]?.startsWith(fence) && !mark[2]?.trim()) fence = '';
+      continue;
+    }
+    if (mark) { fence = mark[1]; continue; }
+    if (lines[index].startsWith('## ')) { end = index; break; }
+  }
   const notes = lines.slice(found.index + 1, end < 0 ? undefined : end).join('\n').trim();
   if (!notes) throw new Error(`Empty release notes for ${version}`);
   return notes;
@@ -116,11 +126,15 @@ function validateManifests(readRequired, headSha, tool, version) {
 }
 
 function requireChangelogs(readRequired, headSha, files, directory, release) {
+  const dates = [];
   for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
     const changelog = `${directory}/${file}`;
     if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
-    releaseNotes(readRequired(headSha, changelog), release);
+    const text = readRequired(headSha, changelog);
+    releaseNotes(text, release);
+    dates.push(findDatedHeading(text.split('\n'), release).date);
   }
+  if (dates[0] !== dates[1]) throw new Error(`CHANGELOG.zh-CN.md date ${dates[1]} must match CHANGELOG.md date ${dates[0]} for ${release}`);
 }
 
 function withoutVersion(text, label) {
