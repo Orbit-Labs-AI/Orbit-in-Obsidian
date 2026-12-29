@@ -7,11 +7,11 @@ import {
   createTask, editDescription, getDescription, getTask, limits, taskModule, tasks, updateTask,
   type TaskKey,
 } from "../../../src/contracts/task.ts";
-import { undo } from "../../../src/kernel/index.ts";
+import { contract, digest, implement, undo, type Speaker } from "../../../src/kernel/index.ts";
 import { Desk } from "../../../src/modules/detail/desk.ts";
 import { Page } from "../../../src/modules/detail/page.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { only, people, two } from "./fixture.ts";
+import { Device as Team, only, people, taskModules, two } from "./fixture.ts";
 
 test("work-36: 4,001-char Chinese and emoji-at-border descriptions give a safe named preview and require whole-text proof to replace", async () => {
   const cases = [
@@ -261,5 +261,124 @@ test("work-36: unauthorized caller gets not-allowed without leaking description 
   } finally {
     await bob.device.close();
     await alice.device.close();
+  }
+});
+
+async function openDialog(pair: Awaited<ReturnType<typeof two>>, hold?: { sent: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }) {
+  const { alice: { orbit }, world, key } = pair, end = new AbortController();
+  for (const id of ["project", "detail"]) await world.finish(orbit.part(id).start());
+  const stay = orbit.stay(orbit.me, end.signal);
+  let pending = hold;
+  const call = async (...args: Parameters<typeof stay.call>) => {
+    const result = await stay.call(...args);
+    if (pending && args[0] === updateTask) {
+      const current = pending;
+      pending = undefined;
+      current.sent.resolve();
+      await current.release.promise;
+    }
+    return result;
+  };
+  const desk = new Desk({
+    stay: Object.create(stay, { call: { value: call } }),
+    during: signal => orbit.stay(orbit.me, AbortSignal.any([signal, end.signal])),
+    pressed: () => orbit.press(),
+    tell() {},
+    report(error) { throw error; },
+    say() {},
+    wait: (ms, run) => world.later(ms, run),
+    random: () => String(world.below(1e9)),
+  }, { leaves: async () => true, show() {}, close() {}, back() {} });
+  await world.finish(desk.open({ item: key }));
+  await world.run();
+  return { page: desk.top as Page, end };
+}
+
+test("work-36 / work-57: sequential autosaves across a title save carry forward the confirmed description", async () => {
+  const longText = "文".repeat(3998) + "👨‍👩‍👧‍👦" + "末".repeat(5000);
+  const pair = await two({ description: longText });
+  const { world, key, alice } = pair, { page, end } = await openDialog(pair);
+  try {
+    const base = page.text("description")!;
+    const save = (suffix: string) => page.save("description", base.text + suffix, base);
+    assert.equal("done" in (await world.finish(save("A"))), true);
+    assert.equal("done" in (await world.finish(save("AB"))), true);
+    assert.equal("done" in (await world.finish(page.save("title", "Renamed", page.text("title")!))), true);
+    const afterTitle = await world.finish(save("ABC"));
+    assert.equal("done" in afterTitle && afterTitle.done, true);
+    assert.equal((await alice.me(getDescription, { task: key })).out.text.endsWith("ABC"), true);
+  } finally {
+    end.abort();
+    await pair.bob.device.close();
+    await pair.alice.device.close();
+  }
+});
+
+test("work-36: queued autosave never signs with a synced remote revision/digest while an earlier reply is pending", async () => {
+  const longText = "文".repeat(3998) + "👨‍👩‍👧‍👦" + "末".repeat(5000);
+  const pair = await two({ description: longText });
+  const { world, key, alice, bob, meet } = pair;
+  const hold = { sent: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  const { page, end } = await openDialog(pair, hold);
+  try {
+    const base = page.text("description")!;
+    const save = (suffix: string) => page.save("description", base.text + suffix, base);
+    const first = save("A"), second = save("AB");
+    await world.finish(hold.sent.promise);
+    await meet();
+    assert.equal((await bob.me(getDescription, { task: key })).out.text.endsWith("A"), true);
+    await bob.me(editDescription, { task: key, edits: [{ do: "add-step", text: "Bob" }] });
+    await meet();
+    assert.equal(page.text("description")!.text.endsWith("Bob"), true);
+    hold.release.resolve();
+    const [, secondResult] = await world.finish(Promise.all([first, second]));
+    assert.equal("changed" in secondResult, true);
+    const final = (await alice.me(getDescription, { task: key })).out;
+    assert.equal(final.text.includes("Bob") || final.clashes.some((c: { theirs: string }) => c.theirs.includes("Bob")), true);
+  } finally {
+    hold.release.resolve();
+    end.abort();
+    await pair.bob.device.close();
+    await pair.alice.device.close();
+  }
+});
+
+test("work-36: edit-restricted member cannot undo another member's editDescription and hidden descriptions never leak", async () => {
+  const longText = "文".repeat(3998) + "👨‍👩‍👧‍👦" + "末".repeat(5000);
+  const pair = await two({ description: longText, editing: "asker" });
+  const { alice, bob, key, meet } = pair;
+  try {
+    const body = { task: key, edits: [{ do: "add-step" as const, text: "only owner" }] };
+    const { act } = await alice.me(editDescription, body);
+    await meet();
+    assert.equal((await bob.me(getDescription, { task: key })).out.text.endsWith("only owner"), true);
+    await assert.rejects(bob.me(editDescription, body), only("not-allowed"));
+    await assert.rejects(bob.me(undo, { act }, { expect: bob.get(key).$.revision, press: bob.orbit.press() }), only("not-allowed|forbidden"));
+    await meet();
+    assert.equal((await alice.me(getDescription, { task: key })).out.text.endsWith("only owner"), true);
+  } finally {
+    await bob.device.close();
+    await alice.device.close();
+  }
+  const world = new World(), hidden = new Set<string>();
+  const of = contract({ id: "test-access", words: { en: "Access", zh: "权限" }, guards: true });
+  const guard = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, id) => by.person !== "bob" || !hidden.has(id), may: () => ({ yes: true }) } })) }) };
+  const dev = new Team(world, [...taskModules, guard], "ada"), orbit = await dev.open();
+  try {
+    const bob = orbit.as({ person: "bob" }, "window");
+    const call = (who: Speaker, op: any, input: any): Promise<any> => world.finish(who.call(op, input, { press: orbit.press() }));
+    const taskKey = (await call(orbit.me, createTask, { title: "secret", description: longText, editing: "asker" })).out.tasks[0]! as TaskKey;
+    const { act } = await call(orbit.me, editDescription, { task: taskKey, edits: [{ do: "add-step", text: "only owner" }] });
+    hidden.add(taskKey);
+    orbit.rightsChanged();
+    const noLeak = (error: any) => {
+      const payload = JSON.stringify(error);
+      for (const word of [String(longText.length), digest(longText), "文文", "descriptionPreview"]) assert.equal(payload.includes(word), false);
+      return /missing|not-allowed|forbidden|private/.test(String(error.code));
+    };
+    await assert.rejects(call(bob, undo, { act }), noLeak);
+    await assert.rejects(call(bob, editDescription, { task: taskKey, edits: [{ do: "add-step", text: "nope" }] }), noLeak);
+  } finally {
+    await dev.close();
   }
 });

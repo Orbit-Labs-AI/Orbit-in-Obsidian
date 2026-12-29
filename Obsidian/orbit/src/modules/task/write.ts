@@ -219,7 +219,13 @@ export function writes(work: Work): Writes {
       },
     },
     editDescription: {
-      async checkUndo(act, eye) { for (const { id } of act.do) need(eye, id as TaskKey); },
+      async checkUndo(act, eye) {
+        for (const { id } of act.do) {
+          const row = need(eye, id as TaskKey);
+          const { may, refusal } = rights(context, eye, eye.by, row);
+          if (!may("update")) throw refusal("update");
+        }
+      },
       async look({ task, edits }, eye) {
         if (!edits.length) throw new Refusal("invalid", { zh: "请至少写出一处说明修改", en: "Provide at least one description edit." });
         need(eye, task);
