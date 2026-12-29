@@ -3,7 +3,7 @@ import { tasks, type Beside, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Difference } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import type { PrivacyCheck } from "./index.ts";
+import type { PrivacyCheck } from "./privacy.ts";
 import { projectThread, readable, standingOf, unsettled } from "./rules.ts";
 
 const notReady = () => new Refusal("not-ready", { en: "Some discussions are not ready to share. The task page has not changed.", zh: "部分讨论还不能确认是否可以共享，任务页未更新。" });
@@ -52,7 +52,7 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
         const task = eye.get(tasks, key);
         if (task?.$.private) continue;
         if (!task || unsettled(row, ["on"])) throw notReady();
-        const permission = privacy ? await privacy(key, eye) : classifyTarget(context.workspace, undefined, key, () => !task.$.private);
+        const permission = privacy ? await privacy(key, eye) : classifyTarget(context.workspace, undefined, key, () => task);
         if (permission === "unknown") throw notReady();
         if (permission === "private") continue;
         const view = projectThread(eye, row, groups.get(row.thread) ?? [], []);

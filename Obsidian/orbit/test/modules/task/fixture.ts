@@ -4,6 +4,7 @@ import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
+import { modules } from "../../../src/modules/index.ts";
 import type { Setup } from "../../../src/kernel/index.ts";
 import { TaskIndex } from "../../../src/shared/tasks.ts";
 import { accepted } from "../../../src/shared/held.ts";
@@ -18,7 +19,7 @@ export const project = { of: projectModule, load: () => import("../../../src/mod
 export const detail = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
 export const editor = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
 export const docmodel = { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") };
-export const taskParts = [project, module, detail, editor] as const;
+export const taskParts = [project, detail, editor, ...modules.filter(m => m.of.id === "access" || m.of.id === taskModule.id)] as const;
 export const taskModules = [...taskParts, docmodel] as const;
 export const helper = (person: string): Assignee => ({ to: "agent", person, agent: "alphaino" });
 export async function people(...names: string[]) {

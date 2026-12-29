@@ -33,7 +33,10 @@ const more = async (title: string) => {
 }
 const words = (what: string, ...wanted: string[]) => hand.until(what, (wanted: string[]) => wanted.every(one => document.body.innerText.includes(one)), wanted)
 
-step("Delete stands by itself at the end of the menu, and the question names what goes along, what waits and where the words stay", async () => {
+const said = say(`“${GUIDE}”：已移到回收站，连同 1 个子任务；子任务“${PAPER}”留在上一级`, `${GUIDE}: Moved to the trash, with 1 subtask; the subtask “${PAPER}” stays, one level up`)
+const asksNothing = async () => { assert.equal(await hand.run(() => document.querySelectorAll("[role=alertdialog]").length), 0) }
+
+step("Delete stands by itself at the end of the menu and happens at once: one line says what went along and what stays, and Undo brings it back", async () => {
   if (zh) { await hand.run(() => { localStorage.setItem("language", "zh") }); await session.relaunch(); await ready() }
   await size(1440, 900)
   const { tasks: [guide, , paper] } = await call("task.create", { title: GUIDE, description: "A5", subtasks: [{ title: MAPS }, { title: PAPER, status: "done" }] })
@@ -49,29 +52,23 @@ step("Delete stands by itself at the end of the menu, and the question names wha
   await hand.until("the menu", (last: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].at(-1)?.innerText.trim() === last, say("删除", "Delete"))
   await hand.picture("menu-1440")
   await hand.press("delete", say("删除", "Delete"))
-  await words("the question", MAPS, say("写过的内容留在历史里", "Its words stay in the history"), say(`“${SEND}”在等它`, `“${SEND}” waits for it`))
-  await hand.picture("question-1440")
-})
-step("all of it goes, and Undo in the message brings it back", async () => {
-  await hand.press("all", say("全部删除（2 项）", "Delete all 2"))
   await here(GUIDE, false)
-  await words("the message", say("已移到回收站", "is in the trash"))
+  await here(MAPS, false)
+  await words("the line", said)
+  await asksNothing()
   await hand.picture("message-1440")
   await hand.press("undo", say("撤销", "Undo"))
   await here(GUIDE, true)
   await here(MAPS, true)
 })
-step("in the dialog Delete stands among all actions, asks, and the page then says so and offers Restore", async () => {
+step("in the dialog Delete stands among all actions and happens at once; the page then says so and offers Restore", async () => {
   const { tasks } = await call("task.list", { search: SEND })
   await call("detail.open", { item: tasks[0].key })
   await hand.until("the dialog", () => document.querySelector(".orbit-dialog"))
   await hand.press("all actions", say("全部操作", "All actions"))
   await hand.press("delete", say("删除", "Delete"))
-  await words("the question", say("写过的内容留在历史里", "Its words stay in the history"))
-  await both("dialog-question")
-  assert.ok((await titles()).includes(SEND))
-  await hand.press("yes", say("删除", "Delete"))
   await here(SEND, false)
+  await asksNothing()
   await words("the page says so", say("这里是它最后的内容", "This is what it said last"))
   await both("dialog-deleted")
   await hand.press("restore", say("恢复", "Restore"))
@@ -79,14 +76,13 @@ step("in the dialog Delete stands among all actions, asks, and the page then say
   await hand.key("Escape", "Escape", 27)
   await hand.until("the dialog has gone", () => !document.querySelector(".orbit-dialog"))
 })
-step("on 360 px the question fits, and after a restart the trash is one click from the foot, the latest first, and gives the task back with its subtask", async () => {
+step("on 360 px the line fits, and after a restart the trash is one click from the foot, the latest first, and gives the task back with its subtask", async () => {
   await size(360, 760)
   await more(GUIDE)
   await hand.press("delete", say("删除", "Delete"))
-  await words("the question", MAPS)
-  await hand.picture("question-360")
-  await hand.press("all", say("全部删除（2 项）", "Delete all 2"))
   await here(GUIDE, false)
+  await words("the line", said)
+  await hand.picture("message-360")
   await size(1440, 900)
   await session.relaunch()
   await ready()

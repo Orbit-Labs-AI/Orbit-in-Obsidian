@@ -1,5 +1,5 @@
 import { statuses, type Status } from "../../../contracts/task.ts";
-import { canonical, sha256, UUID, type Remark } from "../../../shared/old.ts";
+import { canonical, sha256, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
 import { isGiven, readFields, titled, type Edition, type Given, type OldTask } from "./fields.ts";
 import { fenceTracker, linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
 
@@ -72,11 +72,12 @@ function isLast(lines: readonly Line[], end: number): boolean {
 }
 const idIn = (json: string) => /"id":"([0-9a-f-]{36})"/.exec(json)?.[1] ?? "";
 
-function marksOf(lines: readonly Line[]): Mark[] {
+function *marksOf(lines: readonly Line[]): Generator<void, Mark[]> {
   const marks: Mark[] = [], ignored = new Set<number>(), fence = fenceTracker();
   const starts = lines.findIndex(one => one.text.trimEnd() === "<!-- orbit-tasks:begin -->"), ends = lines.findLastIndex(one => one.text.trimEnd() === "<!-- orbit-tasks:end -->"), isProse = (at: number) => starts >= 0 && ends > starts && (at < starts || at > ends);
   let inside = false, inRegion = false, isExample = false, isWhole = true, whole: Set<string> | null = null, id = "", opened = -1, kept = 0, state = { inside, inRegion, id };
   for (let at = 0; at <= lines.length; at++) {
+    if (at % 8 === 0) yield;
     const hidden = fence.open ? markOf(lines[at]?.text ?? "", at) : null;
     if (hidden?.is === "begin") isExample = true;
     const isLoose = hidden !== null && (state.inside ? isWhole ? hidden.is === "task-end" && hidden.id === id && isLast(lines, at) : isStructure(lines, hidden)
@@ -129,13 +130,18 @@ const says = {
   conflict: { zh: "这篇笔记留有未解决的 Git 冲突，两个版本都已读取。", en: "This note holds an unsettled Git conflict. Both versions were read." },
 } as const;
 
-export function readTaskPage(path: string, text: string, edition: Edition, all: readonly Line[] = linesOf(text)): TaskPage {
+export const readTaskPage = uninterrupted(pageSteps);
+export function *pageSteps(path: string, text: string, edition: Edition, all: readonly Line[] = linesOf(text)): Generator<void, TaskPage> {
   const versions = versionsOf(all), tasks: OldTask[] = [], remarks: Damaged[] = [], used = new Set<number>();
   let first = Infinity, last = -1;
   const seen = new Set<string>();
   for (const lines of versions) {
-    const read = readVersion(path, edition, lines, used);
-    for (const one of read.tasks) { const key = canonical(one); if (!seen.has(key)) { seen.add(key); tasks.push(one); } }
+    const read = yield* readVersion(path, edition, lines, used);
+    for (const one of read.tasks) {
+      if (versions.length === 1) { tasks.push(one); continue; }
+      const key = canonical(one);
+      if (!seen.has(key)) { seen.add(key); tasks.push(one); }
+    }
     for (const one of read.remarks) { const key = canonical(one); if (!seen.has(key)) { seen.add(key); remarks.push(one); } }
     if (read.first <= read.last) { first = Math.min(first, read.first); last = Math.max(last, read.last); }
   }
@@ -151,8 +157,8 @@ export function readTaskPage(path: string, text: string, edition: Edition, all: 
   return { tasks, remarks, region: { from: all[first]!.from, to: all[last]!.to }, rest };
 }
 
-function readVersion(path: string, edition: Edition, lines: readonly Line[], used: Set<number>) {
-  const marks = marksOf(lines), tasks: OldTask[] = [], remarks: Damaged[] = [];
+function *readVersion(path: string, edition: Edition, lines: readonly Line[], used: Set<number>) {
+  const marks = yield* marksOf(lines), tasks: OldTask[] = [], remarks: Damaged[] = [];
   if (!marks.some(one => one.is === "begin" || one.is === "end" || one.is === "section" || (one.is === "task" && PAGE.test(path)))) return { tasks, remarks, first: 0, last: -1 };
   let section = "", last = lines[marks.at(-1)!.at]!.line;
   for (let m = 0; m < marks.length; m++) {
@@ -167,6 +173,7 @@ function readVersion(path: string, edition: Edition, lines: readonly Line[], use
     while (stop > mark.at + 1 && !lines[stop - 1]!.text.trim()) stop--;
     const twin = marks[next];
     if (mark.is === "task" && own.length === 1 && twin?.is === "task" && twin.json === mark.json) { used.add(lines[mark.at]!.line); continue; }
+    yield;
     readBlock(path, edition, lines.slice(mark.at, stop), own.map(one => ({ ...one, at: one.at - mark.at })), section, closed, tasks, remarks);
     for (let at = mark.at; at < stop; at++) used.add(lines[at]!.line);
     last = Math.max(last, lines[stop - 1]!.line);

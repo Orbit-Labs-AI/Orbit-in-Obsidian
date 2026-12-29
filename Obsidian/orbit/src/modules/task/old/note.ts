@@ -3,15 +3,16 @@ import { DECISION, DUE, ID_END, NOTE_ID, signs, STATE, urgency, V4, visible } fr
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
-import { canonical, compare, oneLine, sha256, shorten, UUID, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, oneLine, sha256, shorten, uninterrupted, UUID, uuidOf, type Remark } from "../../../shared/old.ts";
 import { readField, readFields, says as fieldSays, type Edition, type Given, type OldTask } from "./fields.ts";
 import { linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
-import { boxStatus, readTaskPage, type Damaged, type Region } from "./page.ts";
+import { boxStatus, pageSteps, type Damaged, type Region } from "./page.ts";
 import { assigned, editorsIn, loginOf, mentioned, nobody, type People, type Roster } from "./people.ts";
 
 export interface OldBox {
   readonly id: string | null;
   readonly former: string;
+  readonly personalId?: string;
   readonly others: readonly string[];
   readonly block: string | null;
   readonly at: string;
@@ -117,7 +118,7 @@ function propertiesOf(lines: readonly Line[]) {
       value = rows.map(row => scalar(row.slice(lead.length).trim()));
     }
     if (value === undefined || Array.isArray(value) && value.includes(undefined) || folded === "orbit_permission" && !readField("permission", value)) return;
-    found[name] = value;
+    found[identity] = value;
   }
   return { found, body: end + 1 };
 }
@@ -228,7 +229,10 @@ function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => n
       task: { given: { ...(isTeam && front), title: isTeam && shown.split("\n")[0] === first ? oneLine(clean(mentioned(first, roster).rest)).replace(/^[:：,，;；、]\s*/, "") || title : title, ...(priority && { priority }), ...(due && { due }), assignees: all.logins }, unclear: all.unclear },
     });
   }
-  return boxes.map(({ name, nth, seed, ...box }) => { const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)]; return { ...box, former: first!, others }; });
+  return boxes.map(({ name, nth, seed, ...box }) => {
+    const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)];
+    return { ...box, former: first!, others, ...(isTeam && !box.id && { personalId: former(seed) }) };
+  });
 }
 const QUOTED = /^((?: {0,3}> ?)*)([ \t]*)/;
 interface Row { readonly from: number; readonly to: number; readonly indent: number; readonly depth: number }
@@ -265,9 +269,18 @@ const wordsIn = (text: string, rows: readonly Row[], isItem: boolean) => rows.ma
 
 const known = new Set(["orbit_kind", "orbit_title", "orbit_description", "orbit_status", "orbit_priority", "orbit_due", "orbit_labels", "orbit_project", "orbit_cycle", "orbit_archived", "orbit_rank", "orbit_parent_id", "orbit_blocked_by", "orbit_related", "orbit_decision", "orbit_related_note"]);
 const teamOnly = new Set(["orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
+export function personalNote(text: string): boolean {
+  if (!/orbit_id/i.test(text) || /<!--\s*orbit-(?:tasks?|status-section|comments|meta)\b/i.test(text)) return false;
+  const lines = linesOf(text), props = propertiesOf(lines);
+  if (!props) return false;
+  const { found, body } = props;
+  return found.orbit_kind === "document-task" && typeof found.orbit_id === "string" && UUID.test(found.orbit_id)
+    && !Object.keys(found).some(key => teamOnly.has(key) || ["owner", "author", "participants", "orbit_document_id"].includes(key))
+    && !/^\s*@/.test(lines.slice(body).find(one => one.text.trim())?.text ?? "");
+}
 function ownerOf(found: Given): People {
-  const key = ["Owner", "orbit_owner", "Author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
-  if (key === "Author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
+  const key = ["owner", "orbit_owner", "author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
+  if (key === "author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
   return login ? { logins: [login], unclear: [] } : { logins: [], unclear: [String(value)] };
 }
 function rightsOf(found: Given, roster: Roster, declared: People | null) {
@@ -278,13 +291,14 @@ function rightsOf(found: Given, roster: Roster, declared: People | null) {
     unclear: [...owner.unclear, ...editors.unclear, ...people.unclear, ...declared?.unclear ?? []],
   };
 }
-export function readNote(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): OldPage {
+export const readNote = uninterrupted(noteSteps);
+export function *noteSteps(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): Generator<void, OldPage> {
   const lines = linesOf(text), versions = versionsOf(lines), place = { path, line: 0, endLine: lines.length - 1 };
   const note = { path, edition, copyOf: copyOf(path, isHere) }, rest = text.trim() ? [{ from: 0, to: text.length }] : [];
   const withhold = (why: "property" | "rights"): OldPage => ({
     ...note, tasks: [], boxes: [], project: "", rest, remarks: [{ is: "damaged", says: says[why], words: text, field: why === "rights" ? "permission" : "properties", ...place }],
   });
-  const page = text.includes("orbit-task") || text.includes("orbit-status-section") ? readTaskPage(path, text, edition, lines) : null, region = page?.region;
+  const page = text.includes("orbit-task") || text.includes("orbit-status-section") ? yield* pageSteps(path, text, edition, lines) : null, region = page?.region;
   const remarks: Damaged[] = [...page?.remarks ?? []], tasks: OldTask[] = [...page?.tasks ?? []], boxes: OldBox[] = [], told = new Set<string>();
   const add = (one: Damaged) => { const sign = canonical(one); if (!told.has(sign)) { told.add(sign); remarks.push(one); } };
   const rights = new Map<string, string>();

@@ -91,7 +91,7 @@ function facts(row: Task, index: TaskIndex<Task>, today: string) {
   };
 }
 
-function belongs(row: Task, index: TaskIndex<Task>, eye: Eye) {
+export function belongs(row: Task, index: TaskIndex<Task>, eye: Pick<Eye, "get" | "nameOf">) {
   const key = index.project(row.key);
   const project = key ? eye.get(projects, key) : undefined;
   const note = project?.note;
@@ -101,7 +101,7 @@ function belongs(row: Task, index: TaskIndex<Task>, eye: Eye) {
 async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
   const { task: key, part } = input;
   const row = need(eye, key);
-  if (!work.here(row)) throw missingTask();
+  if (!work.here(row, eye)) throw missingTask();
   const { context } = work;
   const [words, threads] = await Promise.all([
     part ? null : eye.text(tasks, key, "description"),
@@ -126,7 +126,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
     fields: part ? null : {
-      title, status, priority, start, due, estimate, archived, created: writtenAt(row.$.made), private: row.$.private,
+      title, status, priority, start, due, estimate, repeat: row.repeat ? { rule: row.repeat.rule, from: row.repeat.from } : null, archived, created: writtenAt(row.$.made), private: row.$.private,
       description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
     },
     project: part ? null : belongs(row, index, eye),
@@ -169,7 +169,7 @@ export function reads(work: Work): Reads {
   return {
     getTask: (input, eye) => profile(work, input, eye),
     async getDescription({ task }, eye) {
-      if (!work.here(need(eye, task))) throw missingTask();
+      if (!work.here(need(eye, task), eye)) throw missingTask();
       const { text, revision, clashes } = await eye.text(tasks, task, "description");
       if (need(eye, task).$.revision !== revision) throw changed();
       return { text, revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
@@ -236,7 +236,7 @@ export function reads(work: Work): Reads {
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
-            file: row.home && work.fileName(eye, row.home.file) ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
+            file: row.home && work.fileName(eye, row.home.file) ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
             created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),

@@ -1,4 +1,3 @@
-import { pagePrivacy } from "../../contracts/document.ts";
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -50,34 +49,34 @@ export class Work {
   }
 
   noteTask(look: Look, file: FileKey) {
-    for (const key of this.register?.keysOf(file) ?? [file]) for (const task of this.homes.get(key) ?? []) {
+    for (const key of this.register?.keysOf(file, look) ?? [file]) for (const task of this.homes.get(key) ?? []) {
       const row = look.get(tasks, task);
       if (row?.home?.as === "note" && row.home.file === key) return row;
     }
     return undefined;
   }
 
-  requireShared(file: FileKey) {
-    const found = this.register?.about(file);
-    if (found?.is !== "here" || found.private || pagePrivacy(this.context.workspace, found.path) !== "shared")
+  requireShared(file: FileKey, look: Look) {
+    const found = this.register?.about(file, look);
+    if (found?.is !== "here" || found.private || this.register?.privacy(found.path, look) !== "shared")
       throw new Refusal("private", { en: "The note is private or its sharing is unknown. Nothing was written.", zh: "笔记为私密或共享范围不明，未写入任何内容。" });
   }
 
   fileName(look: Look, file: FileKey) {
     const name = look.nameOf(file);
     if (name === file) return null;
-    const found = this.register?.about(file);
+    const found = this.register?.about(file, look);
     return !found ? name : found.is === "here" && look.nameOf(found.key) !== found.key ? found.path : null;
   }
 
-  here(row: Task) {
-    return this.sources.present(row);
+  here(row: Task, look: Look) {
+    return this.sources.present(row, look);
   }
 
   *rows(look: Look, scope?: "shared") {
     for (const row of look.all(tasks, scope)) {
-      if (!this.here(row)) continue;
-      if (scope === "shared" && row.home) this.requireShared(row.home.file);
+      if (!this.here(row, look)) continue;
+      if (scope === "shared" && row.home) this.requireShared(row.home.file, look);
       yield row;
     }
   }

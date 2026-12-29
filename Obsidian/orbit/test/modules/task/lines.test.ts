@@ -4,15 +4,13 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { pageChanged } from "../../../src/contracts/services.ts";
 import { finishSeen, finishTask, tasks, updateTask, promoteCheckbox } from "../../../src/contracts/task.ts";
 import { checkboxes, takeLine, readSource, updateCheckbox, writeLine } from "../../../src/contracts/task-notes.ts";
-import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
 import { desk } from "../docmodel/desk.ts";
 import { taskParts } from "./fixture.ts";
 
 const path = "Write.md";
 const raw = "# Draft\r\n\r\n- [ ] Proofread\r\n\t- [ ] Shorten\r\n\r\nMine.\r\n";
 async function setup() {
-  const bridge = createSignalBridge();
-  const one = await desk({ [path]: raw }, true, [...taskParts, bridge.module]);
+  const one = await desk({ [path]: raw }, true, taskParts);
   const { orbit, pages, world } = one;
   await world.finish(orbit.part("host").start());
   const { file } = await one.finish(orbit.me.call(ensureFile, { path }));
@@ -23,7 +21,7 @@ async function setup() {
   const outside = async (after: string) => {
     const before = now();
     pages.outside(path, after.replaceAll("\r\n", "\n"));
-    assert.ok(bridge.emit(pageChanged, { path, origin: { is: "other" }, before, after, saved: true }));
+    assert.ok(one.bridge.emit(pageChanged, { path, origin: { is: "other" }, before, after, saved: true }));
     await world.run();
   };
   return { one, me: orbit.me, file, rows, promote, at, now, outside };

@@ -30,9 +30,9 @@ test("a used plan cannot recreate a device record after deletion", { tags: ["ops
   await world.finish(me.call(remove, { id }, { expect: me.get(rows, id)!.$.revision }));
   await rejects(confirm(), reason("plan-changed"));
   strictEqual(me.get(rows, id), undefined);
-  const fresh = (await world.finish(me.call(add, {}, { dry: true }))).plan!.seal;
-  const results = await world.finish(Promise.allSettled([1, 2].map(() => me.call(add, {}, { plan: fresh }))));
-  deepStrictEqual(results.map(r => r.status === "fulfilled" ? "created" : r.reason.code).sort(), ["created", "plan-changed"]);
+  const fresh = await world.finish(me.call(add, {}, { dry: true }));
+  const results = await world.finish(Promise.all([1, 2].map(() => me.call(add, {}, { plan: fresh.plan!.seal }))));
+  deepStrictEqual(results.map(r => r.out), [fresh.out, fresh.out]);
   strictEqual([...me.all(rows)].length, 1);
   await device.close();
 });

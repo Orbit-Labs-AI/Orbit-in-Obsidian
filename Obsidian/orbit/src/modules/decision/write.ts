@@ -30,20 +30,6 @@ export function mayChangeDecision(change: DecisionChange, by: By): May {
   return { yes: true };
 }
 
-function authorize(tx: Tx, row: Decision, edit?: { before: Decision; patch: object }) {
-  if (!tx.by.agent) return;
-  const other: Earlier = (of, key) => {
-    const before = tx.get(of, key);
-    return before ? { before } : null;
-  };
-  const check = (change: DecisionChange) => {
-    const may = mayChangeDecision(change, tx.by);
-    if (!may.yes) throw new Refusal(may.code, may.says);
-  };
-  if (!edit) return check({ is: "create", set: row, other });
-  for (const field of Object.keys(edit.patch) as (keyof typeof decisions.fields)[]) check({ is: "change", before: edit.before, field, new: row[field], other });
-}
-
 function clean(tx: Tx, row: Decision) {
   const remove = row.points.filter(point => !row.options.some(one => one.id === point.option));
   if (remove.length) tx.change(decisions, row.key, { points: { remove } });
@@ -97,7 +83,6 @@ export function writes(device: string): Writes {
       const added = alternatives(device, options ? { options: { add: options } } : {});
       const key = tx.create(decisions, { ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
       const row = tx.need(decisions, key);
-      authorize(tx, row);
       check(row, added);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
       return said(key);
@@ -108,7 +93,6 @@ export function writes(device: string): Writes {
       const patch = { ...set, ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
-      authorize(tx, next, { before: row, patch });
       check(next, change);
       if (set?.replaces?.add) {
         const seen = new Set(next.replaces);

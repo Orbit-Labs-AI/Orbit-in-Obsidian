@@ -1,6 +1,20 @@
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import type { Fields } from "../../../../src/kernel/index.ts";
 import { seeded } from "../../../kit/world/world.ts";
+
+export function assertOldValues(fields: Fields, values: Readonly<Record<string, unknown>>) {
+  for (const field of Object.keys(values)) assert.ok(Object.hasOwn(fields, field), field);
+  for (const [field, type] of Object.entries(fields)) {
+    if (!Object.hasOwn(values, field)) {
+      assert.ok(type.maybe || type.merges, field);
+      continue;
+    }
+    const value = values[field];
+    if (value !== null || !type.maybe) type.check(value, field);
+  }
+}
 
 const require = createRequire(import.meta.url);
 export const oldPages = require("../../../../../orbit-core/collab/personal-tasks.js");

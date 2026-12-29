@@ -28,6 +28,9 @@ export type TaskRead = {
   readonly issues: readonly Issue[];
 };
 
+/** Step 1 can be done now. A parent begins with its first open part and ends with its last. */
+export type Steps = { readonly from: number; readonly to: number };
+
 const none = -1, several = -2;
 
 function ignoresStart(task: GraphTask) {
@@ -73,6 +76,8 @@ export class Network {
   readonly ready: readonly string[];
   readonly waiting: readonly string[];
   private readonly sole: Int32Array;
+  private readonly looped = new Set<number>();
+  private spans?: { readonly from: Int32Array; readonly to: Int32Array };
   private readonly hasFollower: Uint8Array;
   readonly cyclic = new Set<number>();
   private readonly today: string;
@@ -248,7 +253,10 @@ export class Network {
       if (left[j] === 0) this.order.push(j);
     }
     if (this.order.length !== left.length) for (const circle of components(this.before).circles) {
-      for (const i of circle) if (this.action[i]) this.cyclic.add(i);
+      for (const i of circle) {
+        this.looped.add(i);
+        if (this.action[i]) this.cyclic.add(i);
+      }
     }
     const followers: number[] = [];
     for (let i = 0; i < tasks.length; i++) {
@@ -322,6 +330,41 @@ export class Network {
       for (const other of at(arcs, i)) visited.add(other);
     }
     return visited;
+  }
+
+  /** A step is one more than the longest open way before it. What waits for a loop is counted as if the loop weren't there. */
+  private measure() {
+    const n = this.relations.tasks.length, reached = new Int32Array(this.before.length);
+    const from = new Int32Array(n), to = new Int32Array(n), free = (i: number) => !this.looped.has(i);
+    let order: readonly number[] = this.order;
+    if (this.looped.size) {
+      const left = Int32Array.from(this.before, before => before.filter(free).length), again: number[] = [];
+      for (let i = 0; i < left.length; i++) if (!left[i] && free(i)) again.push(i);
+      for (const i of again) for (const j of at(this.after, i)) {
+        if (!free(j)) continue;
+        left[j] = at(left, j) - 1;
+        if (left[j] === 0) again.push(j);
+      }
+      order = again;
+    }
+    for (const i of order) {
+      let last = 0;
+      for (const j of at(this.before, i)) last = Math.max(last, at(reached, j));
+      if (!this.action[i]) { reached[i] = last; continue; }
+      const step = reached[i] = last + 1;
+      for (let up = i; up >= 0; up = at(this.relations.parents, up)) {
+        from[up] = from[up] ? Math.min(at(from, up), step) : step;
+        to[up] = Math.max(at(to, up), step);
+      }
+    }
+    return { from, to };
+  }
+
+  steps(id: string): Steps | undefined {
+    const i = this.relations.index.get(id);
+    if (i === undefined) return;
+    const { from, to } = this.spans ??= this.measure();
+    return from[i] ? { from: from[i], to: at(to, i) } : undefined;
   }
 
   private roots(i: number) {

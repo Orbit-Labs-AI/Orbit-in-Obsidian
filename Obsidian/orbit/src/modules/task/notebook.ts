@@ -36,8 +36,8 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     generation++;
     if (key && cache.has(key)) { weight -= size(cache.get(key)!); cache.delete(key); }
   }
-  context.hear(pageChanged, ({ path }) => forget(work.register?.keyOf(path)));
-  context.hear(filesChanged, ({ files }) => { for (const { path } of files) forget(work.register?.keyOf(path)); });
+  context.hear(pageChanged, ({ path }) => forget(work.register?.keyOf(path, context)));
+  context.hear(filesChanged, ({ files }) => { for (const { path } of files) forget(work.register?.keyOf(path, context)); });
   context.hear(registerChanged, ({ keys }) => { for (const file of keys) forget(file); });
   context.rights(() => { generation++; cache.clear(); weight = 0; });
 
@@ -66,7 +66,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     forget,
     makeNoteTask: { async run({ file }, turn) {
       const notes = await open(), page = await notes.read({ file }, turn);
-      work.requireShared(file);
+      work.requireShared(file, turn);
       const existing = work.noteTask(turn, file);
       if (existing) return { task: existing.key };
       const { properties } = parse(page.text), start = properties?.body.from ?? 0;
@@ -83,13 +83,13 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       if (insert) await notes.write({
         file, key: turn.key, undo: "own step",
         make({ text }) {
-          work.requireShared(file);
+          work.requireShared(file, turn);
           if (text !== page.text) throw different();
           return [{ from: start, to: start, insert }];
         },
       }, { operation: makeNoteTask, input: { file }, turn });
-      work.requireShared(file);
-      const { out } = await turn.call(createTask, input, { key: "document-task:" + (work.register?.canonical(file) ?? file) });
+      work.requireShared(file, turn);
+      const { out } = await turn.call(createTask, input, { key: "document-task:" + (work.register?.canonical(file, turn) ?? file) });
       return { task: out.tasks[0]! };
     } },
     checkboxes: { async run({ file, marked, after = 0 }, turn) {
@@ -115,7 +115,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       const last = Math.min(pos + 20, files.length);
       while (pos < last && page.length < 100) {
         const { file } = files[pos]!;
-        if (turn.get(registeredFiles, file) && work.register?.about(file).is === "here") {
+        if (turn.get(registeredFiles, file) && work.register?.about(file, turn).is === "here") {
           const found = await rows(file, turn, marked);
           const picked = found.slice(offset, offset + 100 - page.length);
           page.push(...picked);

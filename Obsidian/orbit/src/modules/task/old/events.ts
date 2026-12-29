@@ -1,9 +1,9 @@
-import { canonical, compare, isZoneDeciding, plain, timeOf, UUID, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, isZoneDeciding, plain, timeOf, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
 import { missing, oldFields, readField, readFields, titled, type Fields, type Given, type OldField, type OldPlace, type OldTask } from "./fields.ts";
 import { linesOf, sidesOf } from "./lines.ts";
 
 const operations = ["create", "update", "delete", "migrate"] as const;
-interface Event {
+interface TaskEvent {
   readonly id: string; readonly op: typeof operations[number]; readonly at: number; readonly when: string; readonly rev: number; readonly values: Given; readonly changed: ReadonlySet<string> | null;
   readonly place: OldPlace; readonly raw: string; readonly sort: string; readonly writer: string;
 }
@@ -20,13 +20,14 @@ const says = {
 export const zoneSays = { zh: "这里的时间没有写时区，已统一按 UTC 比较先后，请核对结果。", en: "A time here names no time zone. It was read as UTC, which decided what came first. Check the result." } as const;
 
 export interface TaskLog { readonly path: string; readonly text: string }
-export interface Gone { readonly id: string; readonly at: string; readonly place: OldPlace }
-export interface OldTasks { readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
+export interface Gone { readonly rev?: number; readonly id: string; readonly at: string; readonly place: OldPlace }
+export interface OldTasks { readonly revisions?: ReadonlyMap<string, { at: string; rev?: number; deletedRev?: number }>; readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
 
-function eventsOf({ path, text }: TaskLog, remarks: Remark[]): Event[] {
-  const events: Event[] = [], lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
+function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent[]) {
+  const lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
   if (sides.includes("mark")) remarks.push({ is: "version", says: says.conflict, path, ...(sides.includes("base") && { words: text }) });
   for (const [n, { text: raw, line }] of lines.entries()) {
+    yield;
     if (!raw.trim() || sides[n] === "mark" || sides[n] === "base") continue;
     let read: unknown;
     try { read = JSON.parse(raw); } catch { read = null; }
@@ -46,11 +47,10 @@ function eventsOf({ path, text }: TaskLog, remarks: Remark[]): Event[] {
       changed: Array.isArray(changed) ? new Set(changed.filter(isSound) as string[]) : null, place, raw, sort: canonical(read), writer: file + (sides[n] === "both" ? "" : "\0" + sides[n]),
     });
   }
-  return events;
 }
 
 const lists = ["labels", "related", "blockedBy", "links"];
-function givenOf(event: Event, remarks: Remark[]): Given {
+function givenOf(event: TaskEvent, remarks: Remark[]): Given {
   const given: Record<string, unknown> = { ...event.values };
   for (const field of lists) if (Array.isArray(given[field])) given[field] = (given[field] as unknown[]).map(one => typeof one === "string" ? one.trim() : one);
   for (const field of ["title", "note", "project", "cycle", "due", "parentId", "description"]) if (given[field] === null) given[field] = "";
@@ -65,15 +65,19 @@ class Story {
   fields: Fields | null = null;
   place: OldPlace | null = null;
   rev = 0;
-  gone: Event | null = null;
+  latest?: TaskEvent;
+  gone: TaskEvent | null = null;
   readonly wrote = new Map<OldField, Wrote>();
   readonly unseen = new Set<string>();
 }
 
-export function readTaskLogs(files: Iterable<TaskLog>): OldTasks {
-  const remarks: Remark[] = [], events = [...files].sort((a, b) => compare(a.path, b.path)).flatMap(file => eventsOf(file, remarks)), stories = new Map<string, Story>(), seen = new Set<string>();
+export const readTaskLogs = uninterrupted(logSteps);
+export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
+  const remarks: Remark[] = [], events: TaskEvent[] = [], stories = new Map<string, Story>(), seen = new Set<string>();
+  for (const file of [...files].sort((a, b) => compare(a.path, b.path))) yield* eventsOf(file, remarks, events);
   events.sort((a, b) => a.at - b.at || a.rev - b.rev);
   for (const event of events) {
+    yield;
     if (seen.has(event.sort)) continue;
     seen.add(event.sort);
     let story = stories.get(event.id);
@@ -92,19 +96,25 @@ export function readTaskLogs(files: Iterable<TaskLog>): OldTasks {
       story.wrote.clear();
       story.unseen.clear();
     }
+    story.latest = event;
     story.fields = follow(story, event, remarks);
     story.place ??= event.place;
   }
   const tasks: OldTask[] = [], gone: Gone[] = [];
-  for (const [id, { fields, place, gone: end }] of [...stories].sort(([a], [b]) => compare(a, b))) {
+  const revisions = new Map<string, { at: string; rev?: number; deletedRev?: number }>();
+  for (const [id, { fields, place, latest, gone: end }] of [...stories].sort(([a], [b]) => compare(a, b))) {
+    yield;
+    const rev = latest?.rev, deletedRev = end?.rev;
+    if (latest) revisions.set(id, { at: latest.when, ...(rev && Number.isSafeInteger(rev) && rev > 0 && { rev }),
+      ...(deletedRev && Number.isSafeInteger(deletedRev) && deletedRev > 0 && { deletedRev }) });
     if (fields) tasks.push({ ...titled(fields, { ...place!, id }, remarks), id, edition: "personal", kind: "events", place: place!, ...(end && { deletedAt: end.when }) });
-    else gone.push({ id, at: end!.when, place: place! });
+    else gone.push({ id, at: end!.when, place: place!, ...(deletedRev && Number.isSafeInteger(deletedRev) && deletedRev > 0 && { rev: deletedRev }) });
   }
   const told = new Map(remarks.map(one => [canonical([one.is, one.id, one.field, one.words, ...(one.id ? [] : [one.path])]), one]));
-  return { tasks, remarks: [...told.values()], gone };
+  return { tasks, remarks: [...told.values()], gone, revisions };
 }
 
-function follow(story: Story, event: Event, remarks: Remark[]): Fields {
+function follow(story: Story, event: TaskEvent, remarks: Remark[]): Fields {
   const { fields: former, wrote, unseen } = story, { writer, rev } = event, next = read(event, former, remarks), now = Math.max(rev || 1, former ? story.rev + 1 : 1);
   for (const field of oldFields) {
     const before = former?.[field], sign = `${writer}\0${field}`, last = wrote.get(field);
@@ -122,7 +132,7 @@ function follow(story: Story, event: Event, remarks: Remark[]): Fields {
   return next;
 }
 
-function read(event: Event, former: Fields | null, remarks: Remark[]): Fields {
+function read(event: TaskEvent, former: Fields | null, remarks: Remark[]): Fields {
   const given = givenOf(event, remarks), next: Record<string, unknown> = {};
   for (const field of oldFields) {
     const isPart = former && event.changed && field !== "updatedAt" && !event.changed.has(field), value = isPart ? undefined : given[field];

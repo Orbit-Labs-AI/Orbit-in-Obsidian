@@ -4,7 +4,6 @@ import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts"
 import { createTask, getTask, listTasks, promoteCheckbox, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { checkboxes, makeNoteTask, readSource, writePage } from "../../../src/contracts/task-notes.ts";
 import { filesChanged } from "../../../src/kernel/index.ts";
-import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
 import { peopleOfNote } from "../../../src/modules/task/notebook.ts";
 import { Desk } from "../docmodel/desk.ts";
@@ -17,8 +16,9 @@ class Team extends Desk {
 }
 
 const path = "Team/Guide.md", other = "New/Manual.md";
+
 async function setup(body: string) {
-  const bridge = createSignalBridge(), world = new World(), one = new Desk(world, undefined, true, [...taskParts, bridge.module]);
+  const world = new World(), one = new Desk(world, undefined, true, taskParts);
   one.pages.files.set(path, body);
   await one.open();
   await world.finish(one.orbit.part("host").start());
@@ -27,7 +27,7 @@ async function setup(body: string) {
   const file = await ensure(path);
   const taskOf = async () => (await one.finish(me.call(makeNoteTask, { file }))).task;
   const all = () => one.finish(me.call(listTasks, {}));
-  return { one, bridge, world, me, file, ensure, taskOf, all };
+  return { one, bridge: one.bridge, world, me, file, ensure, taskOf, all };
 }
 
 test("a private note is never marked or copied into a common task, and an unknown team scope is refused", { tags: ["task.document-task", "task.checkbox"] }, async () => {

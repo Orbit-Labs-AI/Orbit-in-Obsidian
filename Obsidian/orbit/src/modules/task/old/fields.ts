@@ -24,6 +24,7 @@ export interface OldTask {
   readonly links: readonly string[];
   readonly note: string;
   readonly rank: number;
+  readonly lineOrder?: true;
   readonly archived: boolean;
   readonly owner: string;
   readonly assignees: readonly string[];
@@ -40,7 +41,7 @@ export interface OldTask {
   readonly updatedBy: string;
   readonly deletedAt?: string;
 }
-export type OldField = Exclude<keyof OldTask, "id" | "edition" | "kind" | "place" | "home" | "deletedAt">;
+export type OldField = Exclude<keyof OldTask, "id" | "edition" | "kind" | "place" | "home" | "deletedAt" | "lineOrder">;
 type Rule<T> = readonly [none: T, read: (value: unknown) => T | undefined];
 type Rules = { readonly [F in OldField]: Rule<OldTask[F]> };
 
@@ -96,6 +97,7 @@ export function readFields(given: Given, about: About, remarks: Remark[], base: 
     const value = Object.hasOwn(given, field) ? given[field] : undefined;
     const read = value === undefined ? undefined : readField(field, value);
     found[field] = read ?? base[field] ?? missing(field);
+    if (field === "rank" && read === undefined && base.rank !== undefined) found.lineOrder = true;
     if (value === undefined || value === null || read !== undefined) continue;
     if (Array.isArray(value) && Array.isArray(missing(field))) {
       const sound = value.filter(one => readField(field, [one]) !== undefined), rest = value.filter(one => readField(field, [one]) === undefined && one !== "");
