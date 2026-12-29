@@ -1,8 +1,8 @@
-import { commentOf, comments, draftOf, sourceOf, threadOf, threads, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import { commentOf, comments, draftOf, namesFit, sourceOf, threadOf, threads, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { By, Fate, Key, Look, Open, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 
-export { commentOf, draftOf, sourceOf, threadOf };
+export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
 
@@ -53,35 +53,32 @@ export interface Sending {
   readonly after: string | null;
   readonly said: Said;
   readonly by: By;
-  readonly root?: { readonly on: Key; readonly read?: unknown };
+  readonly about?: string | null;
+  readonly root?: { readonly on: Key; readonly reads: readonly unknown[] };
 }
 
 export function sameSending(
   there: {
-    readonly comment: Pick<Comment, "thread" | "after" | "said"> & { readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] } };
-    readonly thread: (Pick<Thread, "on" | "anchor"> & { readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] } }) | undefined;
-    readonly read?: unknown;
+    readonly comment: Pick<Comment, "thread" | "after" | "about" | "said"> & {
+      readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] };
+    };
+    readonly thread: (Pick<Thread, "on"> & {
+      readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] };
+    }) | undefined;
+    readonly reads: readonly unknown[];
   },
   now: Sending,
   same: (a: Key, b: Key) => boolean = (a, b) => a === b,
 ): boolean {
   const { comment, thread } = there;
-  if (!thread || isOld(thread.$.made) || unsettled(thread, ["on", "anchor"])) return false;
-  if (!sameComment(comment, now)) return false;
+  if (!thread || isOld(thread.$.made) || unsettled(thread, ["on"])) return false;
+  if (!sameComment(comment, now) || unsettled(comment, ["about"]) || comment.about !== (now.about ?? null)) return false;
   if (now.root) {
-    const wantRead = now.root.read ?? null, haveRead = there.read ?? null;
     return comment.$.made.act === thread.$.made.act
       && same(thread.on, now.root.on)
-      && (thread.anchor === null) === (wantRead === null)
-      && canonical(haveRead) === canonical(wantRead);
+      && canonical(there.reads) === canonical(now.root.reads);
   }
   return comment.$.made.act !== thread.$.made.act;
-}
-
-export function namesFit({ text, names }: Said): boolean {
-  const splits = (at: number) => /[\uD800-\uDBFF]/.test(text[at - 1] ?? "") && /[\uDC00-\uDFFF]/.test(text[at] ?? "");
-  return names.every(({ from, to }) =>
-    Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= text.length && !splits(from) && !splits(to));
 }
 
 export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
@@ -175,7 +172,7 @@ export function readThread(look: CommentRead, threadId: ThreadKey) {
   return projectThread(look, row, [...look.all(comments)].filter(here), [...look.deletedOf(comments)].filter(here));
 }
 
-export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined, visible: Comment[], deleted: Comment[]) {
+export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined, visible: Comment[], deleted: Comment[] = []) {
   visible.sort(orderByMade);
   deleted.sort(orderByMade);
   const covered = new Set(Object.values(row?.covered ?? {}).flat());

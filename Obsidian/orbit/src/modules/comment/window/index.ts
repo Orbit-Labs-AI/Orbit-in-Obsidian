@@ -1,26 +1,49 @@
+import { moveAnchor, passages, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
-  commentRefusals, comments, deleteComment, deleteThread, openNew, reopenThread, resolveThread,
-  restoreComment, restoreThread, threads, type CommentKey, type ThreadKey,
+  addPassage, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
+  type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
 } from "../../../contracts/comment.ts";
-import type { FieldsService } from "../../../contracts/editor.ts";
+import type { FileKey } from "../../../contracts/document.ts";
+import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
-import type { TargetPrivacy } from "../index.ts";
+import type { TargetPrivacy } from "../../../shared/privacy.ts";
 import {
   authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, orderByMade, projectThread, standingOf,
   type CommentIdentity,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
-import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
+import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Writes } from "./sending.ts";
+import { drawnQuote, passageView, quoteOf } from "./standing.ts";
 import { reasonOf, words } from "./words.ts";
 
-export interface WindowInput { readonly on?: Key | null; readonly selected?: boolean | null; readonly thread?: ThreadKey | null; readonly comment?: CommentKey | null }
+export interface WindowInput {
+  readonly on?: Key | null;
+  readonly selected?: boolean | null;
+  readonly thread?: ThreadKey | null;
+  readonly comment?: CommentKey | null;
+  /** What has just been selected: a comment of its own, or with a thread what may be added to it. */
+  readonly selection?: SelectionKey | null;
+  /** The passage of the thread for which another one was selected. */
+  readonly anchor?: AnchorKey | null;
+}
 export interface TrashReads { comments(): readonly Rec<typeof comments>[] }
 
+/** For what the next words that are selected in the note are meant. */
+export type Meant = { readonly on: Key } & ({ readonly selection: SelectionKey } | { readonly thread: ThreadKey; readonly anchor?: AnchorKey });
+
 export interface Around {
+  readonly passages: CommentPassages;
+  /** Goes to the note, so that the person can select there. */
+  choose(meant: Meant): Promise<void>;
+  show(on: Key, span: Evidence["span"], version?: string | null): Promise<void>;
+  shared(on: Key): boolean;
+  release(selection: SelectionKey): void;
+  snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
+  versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;
   about(on: Key): { readonly name: string; readonly path: string } | null;
@@ -40,25 +63,58 @@ const NARROW_PX = 600;
 const both = ({ zh, en }: Name): Words => [zh, en];
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName }: Around,
+  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, shared, release, snapshot, versionOf }: Around,
   { stay, life, title, live, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
+  const writing = state<SelectionKey | null>(wanted ? null : input.selection ?? null), offered = state<SelectionKey | null>(wanted ? input.selection ?? null : null);
+  life.own(() => { if (offered.peek()) release(offered.peek()!); });
   const shown = state<ThreadKey | null>(wanted), selected = state(input.selected === true), problem = state<Words | null>(null);
   const trashTick = state(0);
   const all = live<ThreadRow>(threads, () => { const note = on.value; return { where: (row: ThreadRow) => row.thread === wanted || note !== null && same(row.on, note) }; });
   const ids = derived(() => all.value.map(row => row.thread).join(" "));
   const said = live<CommentRow>(comments, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: CommentRow) => row.thread !== null && mine.has(row.thread) }; });
+  const saved = live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" });
+  const picked = live<SelectionRow>(selections, { where: (row: SelectionRow) => row.$.made.by?.person === stay.me }), pointed = live<PassageRow>(passages, () => { const mine = new Set(all.value.flatMap(row => row.anchors)); return { where: (row: PassageRow) => mine.has(row.key) }; });
+  const places = state<ReadonlyMap<string, NotePassage>>(new Map());
+  const writingAt = state<ReadonlyMap<Evidence, { version: string; span: Evidence["span"]; changed: boolean }>>(new Map());
   life.effect(() => { on.value ??= all.value.find(row => row.thread === wanted)?.on ?? null; });
+  life.effect(() => {
+    const note = on.value;
+    if (!note?.startsWith("file:")) return;
+    let turn = 0;
+    const stop = marks.watch(note as FileKey, found => {
+      const mine = ++turn;
+      void versionOf(note as FileKey).then(version => {
+        if (turn === mine) places.value = new Map(found.filter(one => !one.shown.span || one.shown.version === version).map(one => [one.anchor, one]));
+      }, error => host.report(error));
+    });
+    return () => { turn++; stop(); };
+  });
+  life.effect(() => {
+    const selection = writing.value, row = selection && picked.value.find(one => one.selection === selection);
+    if (!row?.file) return;
+    let ended = false;
+    void snapshot(row.file).then(async seen => {
+      if (!seen || ended) return;
+      const locations = await Promise.all(row.reads.map(async read => {
+        const now = await seen.locate(read);
+        return now ? [[read, { version: seen.version, ...now }] as const] : [];
+      }));
+      if (!ended) writingAt.value = new Map(locations.flat());
+    }).catch(error => host.report(error));
+    return () => { ended = true; };
+  });
 
   const credit = derived(() => creditFor(stay.by, device, identity, extraIds));
-  const note = derived(() => on.value && about(on.value)), name = derived(() => note.value?.name ?? "");
-  title(derived(() => name.value ? fill(shown.value ? words.thread : words.about, { name: name.value }) : words.bare));
+  const note = derived(() => on.value && about(on.value));
+  const name = derived(() => note.value?.name ?? "");
+  title(derived(() => name.value ? fill(shown.value ? words.thread : writing.value ? words.passages : words.about, { name: name.value }) : words.bare));
 
   let pressed = false;
-  const show = (thread: ThreadKey | null) => { problem.value = null; pressed = false; shown.value = thread; };
+  const show = (thread: ThreadKey | null) => { problem.value = null; pressed = false; writing.value = null; shown.value = thread; };
   const fail = (error: unknown) => {
     pressed = false;
     if (error instanceof Refusal && error.code === "too-large") { problem.value = words.tooLarge; return; }
@@ -66,6 +122,12 @@ function windowOf(
     const { zh, en } = reasonOf(error);
     problem.value = fill(words.failed, { reason: [zh, en] });
   };
+  const attempt = async (work: () => Promise<unknown>) => {
+    problem.value = null;
+    try { await work(); } catch (error) { fail(error); }
+  };
+  const away = (work: () => Promise<void>) => attempt(async () => { await work(); screen.close(); });
+  const trouble = () => problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value });
   const press = (operation: typeof resolveThread | typeof reopenThread, row: ThreadRow) => async () => {
     problem.value = null; pressed = true;
     try { await stay.call(operation, { thread: row.thread }, { expect: row.$.revision }); } catch (error) { fail(error); }
@@ -157,11 +219,21 @@ function windowOf(
   const path = () => note.peek()?.path ?? "";
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
   const writer = (writes: Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    const { field } = fields(own).composer(element, { ...writes, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
+    const composer = fields(own).composer(element, { ...writes, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => composer.field.focus("end");
+    const [, , kind, id] = writes.draft;
+    if (kind === "new") own.own(() => { if (composer.state === "empty") release(id as SelectionKey); });
     if (!pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     pressed = false;
     return focus;
   };
+  const quotes = derived(() => new Map<string, string>(pointed.value.flatMap(row => {
+    const was = row.chosen ?? row.read ?? places.value.get(row.key)?.shown.was;
+    return was ? [[row.key, quoteOf(was)] as const] : [];
+  })));
+  const jump = (anchor: AnchorKey) => () => away(() => {
+    const now = places.peek().get(anchor)?.shown;
+    return goTo(on.peek()!, now?.span, now?.version);
+  });
 
   const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
     const actions: ThreadEntryAction[] = [{
@@ -169,7 +241,7 @@ function windowOf(
       onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
     }];
     const problemRight = checkDeleteRight(row, stay.by, credit.value);
-    if (problemRight === null || problemRight === "old-record" || problemRight === "unknown-author") {
+    if ((!threadRow.on.startsWith("file:") || shared(threadRow.on)) && problemRight !== "not-yours") {
       actions.push({
         id: "delete", icon: "trash-2", label: words.deleteComment, danger: true, section: "danger",
         ...(problemRight ? { blocked: both(commentRefusals[problemRight]), onPress: () => {} } : { onPress: () => doDelete("comment", threadRow, row) }),
@@ -180,6 +252,7 @@ function windowOf(
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       author: whoOf(row.$.made).author,
       actions,
+      ...row.about && quotes.value.has(row.about) ? { anchor: { passage: drawnQuote(quotes.value.get(row.about)!), onJump: jump(row.about) } } : {},
     };
   };
 
@@ -224,6 +297,41 @@ function windowOf(
     );
   };
 
+  const draftPage = (selection: SelectionKey): Child => {
+    const row = picked.value.find(one => one.selection === selection), about = on.value;
+    if (!about) return false;
+    const reads = row?.reads ?? [], allowed = shared(about);
+    return [
+      trouble(),
+      !allowed && h(AlertBar, { key: "private", tone: "warn", text: words.private }),
+      h(Thread, {
+        key: selection, label: fill(words.passages, { name: name.value }), entries: [],
+        empty: reads.length ? { reason: words.pointed } : {
+          reason: words.dropped,
+          starters: allowed ? [{ label: words.choose, onPick: () => away(() => choose({ on: about, selection })) }] : [],
+        },
+        passages: reads.map((read, index) => {
+          const now = writingAt.value.get(read);
+          return {
+            key: String(index), text: drawnQuote(quoteOf(read)), ...now?.changed ? { says: words.whileWriting } : {},
+            ...now?.span ? { onJump: () => away(() => goTo(about, now.span, now.version)) } : {},
+            ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
+          };
+        }),
+        composer: { key: `${selection} ${host.language.value}`, mount: writer(startOnPassages(stay, selection, show), words.placeholder, words.send, 0) },
+      }),
+      allowed && reads.length > 0 && reads.length < mostPassages && h(ActionRow, { key: "more", label: words.doable }, h(Button, { icon: "plus", label: words.another, onPress: () => away(() => choose({ on: about, selection })) })),
+    ];
+  };
+
+  const unsentList = (about: Key) => {
+    void saved.value;
+    void picked.value;
+    const unsent = unsentOn(stay, about, same);
+    return unsent.length > 0 && h(Disclosure, { key: "unsent", title: words.unsent, summary: asWritten(String(unsent.length)), place: "comment.unsent", open: opened },
+      ...unsent.map(({ selection, preview }) => h(ItemLink, { key: selection, title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => { writing.value = selection; } })));
+  };
+
   const notePage = (aboutKey: Key): Child => {
     const viewOf = views(), goneThreads: Child[] = [], visibleThreads: { readonly row: ThreadRow; readonly first: CommentRow }[] = [], goneComments: CommentRow[] = [];
     for (const row of all.value) {
@@ -240,16 +348,35 @@ function windowOf(
     }
     const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
     return [
-      problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
+      trouble(),
+      aboutKey.startsWith("file:") && !shared(aboutKey) && h(AlertBar, { key: "private", tone: "warn", text: words.private }),
       selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
         : h(Native, { key: aboutKey + " " + host.language.value, mount: (element, own) => writer(startOn(stay, draftedOn(stay, aboutKey, same), show), words.placeholder, words.send, 0)(element, own) }),
+      unsentList(aboutKey),
       list("open", words.open, visibleThreads.filter(one => !resolved.includes(one)), true),
       list("resolved", words.resolved, resolved, false),
       trashSection(goneThreads, goneComments),
     ];
   };
 
+  /** Words that were selected for this thread: nothing is written before the person says for what. */
+  const offer = (thread: ThreadKey) => {
+    const selection = offered.value, row = picked.value.find(one => one.selection === selection), first = row?.reads[0], anchor = input.anchor;
+    if (!selection || !row || !first) return false;
+    const { version: since, span } = first;
+    const take = () => attempt(async () => {
+      if (!row.file || !shared(row.file)) throw new Refusal("private", commentRefusals.private);
+      if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file, since, ...span ? { span } : {} } });
+      else await stay.call(addPassage, { thread, on: { selection } });
+      offered.value = null;
+      release(selection);
+    });
+    return h(AlertBar, {
+      key: "offered", icon: "file-text", text: fill(words.chosen, { words: drawnQuote(quoteOf(first)).slice(0, 80) }),
+      exits: [{ label: anchor ? words.thisOne : words.addHere, onPress: take }, { label: words.separate, onPress: () => { offered.value = null; shown.value = null; writing.value = selection; } }],
+    });
+  };
   const threadPage = (thread: ThreadKey): Child => {
     const view = views()(thread), row = view.thread;
     const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) });
@@ -257,7 +384,7 @@ function windowOf(
       const goneThread = view.deletedThread;
       return [
         back,
-        problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
+        trouble(),
         h(EmptyState, {
           key: "absent",
           reason: goneThread ? words.deleted : row ? words.wordless : words.absent,
@@ -266,10 +393,11 @@ function windowOf(
         }),
       ];
     }
+    const privateNote = row.on.startsWith("file:") && !shared(row.on);
     const standing = standingOf(row).is, resolved = standing === "resolved", visibleComments = view.visible;
     const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
-    const endActions: Child[] = [
+    const endActions: Child[] = privateNote ? [] : [
       ...(standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
       ...(checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null ? [h(UnfoldingAction, {
         key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
@@ -280,29 +408,34 @@ function windowOf(
       })] : []),
     ];
     return [
-      h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back),
+      h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back, !privateNote && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
       deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }) }),
       resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
-      standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
-      problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
+      !privateNote && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
+      trouble(),
+      privateNote ? h(AlertBar, { key: "private", tone: "warn", text: words.private }) : offer(thread),
       h(Thread, {
-        key: thread,
-        label: name.value ? fill(words.thread, { name: name.value }) : words.bare,
-        entries: entriesOf(row, view.visible, view.deleted),
-        place: thread,
-        ...at ? { at } : {},
-        composer: { key: thread + " " + resolved + " " + host.language.value, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) },
+        passages: row.anchors.map(anchor => {
+          const { shown: now } = places.value.get(anchor) ?? {}, file = on.value;
+          return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && !privateNote ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
+        }),
+        key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
+        ...privateNote ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
-  return () => shown.value ? threadPage(shown.value) : on.value && notePage(on.value);
+  return () => shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value);
 }
 
 export const drawWindow = (around: Around): Draw => (screen, stay) => {
   mount(around.host, screen, stay, surface => windowOf(around, surface, screen.input as WindowInput));
 };
 
-export interface Shell { here(): Promise<{ readonly on: Key; readonly selected: boolean } | null>; open(input: WindowInput): Promise<unknown> }
+export interface Shell {
+  /** The open note and what is selected in it, taken at the moment of asking. */
+  here(): Promise<WindowInput | null>;
+  open(input: WindowInput): Promise<unknown>;
+}
 
 export const commentWindow = ({ here, open }: Shell) => ({
   async openNew({ on }: { readonly on?: Key | null }) {

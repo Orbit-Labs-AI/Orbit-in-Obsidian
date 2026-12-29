@@ -8,7 +8,7 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
 import { linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
-import { agentEntry, agree, contract, implement, questions, resolveConflict, undo, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
@@ -118,7 +118,7 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
   assert.equal(created.out.thread, threadOf(created.out.comment));
   const initialThread = one.thread(created.out.thread)!;
   assert.equal(initialThread.on, NOTE_A);
-  assert.equal(initialThread.anchor, null);
+  assert.equal(initialThread.anchors.length, 0);
   assert.equal(initialThread.last, created.out.comment);
   assert.equal(initialThread.resolved, null);
   assert.equal(initialThread.$.made.by?.person, "me");
@@ -146,7 +146,7 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
 
   const reloadedThread = one.thread(created.out.thread)!;
   assert.equal(reloadedThread.on, NOTE_A);
-  assert.equal(reloadedThread.anchor, null);
+  assert.equal(reloadedThread.anchors.length, 0);
   assert.equal(reloadedThread.resolved, null);
   assert.equal(reloadedThread.last, secondReply.out.comment);
   assert.deepEqual(
@@ -222,11 +222,11 @@ test("selection and passage inputs refuse instead of widening to whole note, and
   const { one } = await start(["me"]);
   await assert.rejects(
     one.call(createComment, { on: { selection: "selection:a1" }, text: "Selected passage" }),
-    refused("no-passage"),
+    refused("off"),
   );
   await assert.rejects(
-    one.call(createComment, { on: { at: "p:0/0:5", since: "v1" }, text: "Anchored passage" }),
-    refused("no-passage"),
+    one.call(createComment, { on: { passages: [{ at: "p:0/0:5", since: "v1" }] }, text: "Anchored passage" }),
+    refused("off"),
   );
   await assert.rejects(
     one.call(createComment, { on: { item: "Notes/Harbour.md" as Key }, text: "Path key" }),
@@ -712,6 +712,59 @@ test("crashing at every disk write step across create, reply, resolve and reopen
       assert.equal(finished, true, how + ":" + kind);
     }
   }
+});
+
+test("undo of a guarded comment deletion reviews the deleted row", { tags: ["comment.delete"] }, async () => {
+  const name = comments.name!, id = commentOf("review deletion");
+  const base = { name, what: name, feature: "comment.delete", does: "write", agent: "may", says: () => "Change", input: shape({ comment: key("comment") }) } as const;
+  const add = operation({ ...base, id: "comment.add", writes: [writes(comments, { create: true })] });
+  const change = operation({ ...base, id: "comment.change", writes: [writes(comments, { delete: true })] });
+  const of = contract({ id: "comment", name, operations: { add, change }, collections: [comments] });
+  const world = new World(992);
+  const device = new BaseDevice(world, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    add(tx, { comment }) { tx.create(comments, { thread: null, after: null, said: { text: "Keep this", names: [] } }, { key: comment }); },
+    change: {
+      async look({ comment }, eye) { return eye.get(comments, comment) ?? eye.deleted(comments, comment); },
+      do(tx, { comment }) { tx.delete(comments, comment); },
+    },
+  } })) }) }], "ann");
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(add, { comment: id }));
+  const removed = await world.finish(orbit.me.call(change, { comment: id }, { expect: orbit.me.get(comments, id)!.$.revision }));
+  assert.equal(orbit.me.get(comments, id), undefined);
+  await world.finish(orbit.me.call(undo, { act: removed.act! }));
+  assert.equal(orbit.me.get(comments, id)?.said?.text, "Keep this");
+  await device.close();
+});
+
+test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.write", "comment.reply"] }, async () => {
+  let shared = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  const root = await one.call(createComment, { on: { item: NOTE_A }, text: "Question" });
+  const reply = await one.call(replyTo, { thread: root.out.thread, text: "Answer" });
+  const other = await one.call(createComment, { on: { item: NOTE_A }, text: "A different question" });
+  for (const act of [reply.act!, other.act!]) {
+    shared = false;
+    await assert.rejects(one.call(undo, { act }), refused("private"));
+    shared = true;
+    await one.call(undo, { act });
+  }
+  assert.equal(one.comment(reply.out.comment), undefined);
+  assert.equal(one.thread(other.out.thread), undefined);
+});
+
+test("undo of a comment-only deletion or restore checks the privacy of the note behind the thread", { tags: ["comment.delete"] }, async () => {
+  let shared = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Mine" });
+  const removed = await hide(one, thread, comment);
+  shared = false;
+  await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
+  shared = true;
+  const restored = await bringBack(one, comment);
+  shared = false;
+  await assert.rejects(one.call(undo, { act: restored.act! }), refused("private"));
+  assert.equal(one.comment(comment)?.said.text, "Mine");
 });
 
 test("undoing a resolve restores the open thread state", { tags: ["comment.resolve"] }, async () => {

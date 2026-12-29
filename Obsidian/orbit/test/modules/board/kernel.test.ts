@@ -4,15 +4,16 @@ import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../..
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, submitTask, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { actionsOf, stateWord, StepSlip } from "../../../src/modules/board/view/change.ts"
-import { lineOf } from "../../../src/modules/board/view/rows.ts"
 import { RestoreSlip } from "../../../src/modules/board/view/trash.ts"
+import { lineOf } from "../../../src/modules/board/view/words.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
 import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
+import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -79,12 +80,30 @@ test("what waits for a person is counted without a board, and in a team only wha
   strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 1)
 })
 
-test("the board remembers on this device how it looked, and forgets it on demand", async () => {
-  const { world, me } = await desk(), place = "ada/all", changed = { layout: "columns", filters: { overdue: [true] } }
-  await world.finish(me.call(updateLook, { place, changed }))
+test("the board remembers on this device how it looked, including table fields, grouping, order and levels, and forgets it on demand", async () => {
+  const { world, me } = await desk(), start = "all", place = "ada/all", changed = { layout: "table", group: "priority", order: [{ field: "title", direction: "desc" as const }], fields: ["status", "due", "estimate", "tags"], levels: false, done: "all" as const, showCanceled: true, showArchived: true, filters: { overdue: [true] } }
+  await world.finish(me.call(updateLook, { start, changed }))
   deepStrictEqual(me.get(looks, place)!.changed, changed)
-  await world.finish(me.call(updateLook, { place, changed: null }))
+  await world.finish(me.call(updateLook, { start, changed: null }))
   strictEqual(me.get(looks, place)!.changed, null)
+})
+
+test("in-place table field writes (project, start, estimate, tags, parent) go through task operations and undo cleanly", async () => {
+  const { world, orbit, me, make, row } = await desk(), guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project
+  const parent = await make({ title: "Book" }), key = await make({ title: "Chapter" })
+  const write = async <F extends keyof typeof taskItem.fields>(field: F, value: unknown) => {
+    const cur = row(key), built = (taskItem.fields[field]!.write as (seen: { key: TaskKey; title: string; revision: Task["$"]["revision"] }, value: unknown) => ReturnType<typeof asAct>)({ key, title: cur.title, revision: cur.$.revision }, value)
+    return world.finish(me.call(built.by, built.input, { expect: built.expect, press: orbit.press() }))
+  }
+  await write("project", guide)
+  strictEqual(row(key).project, guide)
+  await write("start", "2027-01-02")
+  await write("estimate", 3.5)
+  await write("tags", { add: ["print"] })
+  const { act } = await write("parent", parent)
+  deepStrictEqual([row(key).start, row(key).estimate, row(key).tags, row(key).parent], ["2027-01-02", 3.5, ["print"], parent])
+  await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }))
+  strictEqual(row(key).parent, null)
 })
 
 async function apart() {
@@ -196,20 +215,17 @@ test("#4379 #4396 #4356: board actions match task steps and fields, offer give-b
   try {
     await world.finish(orbit.part("board").start())
     const { out: { tasks: [key] } } = await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [{ to: "person", person: "bob" }, { to: "person", person: "chen" }] }))
-    const mkBoard = (who: Parameters<typeof orbit.stay>[0]) => {
-      const stay = orbit.stay(who, ctrl.signal)
-      return new Board({ stay, screen: { input: undefined, el: {}, pressed: () => orbit.press() }, life: { own: (f: () => void) => stops.push(f), effect() {}, seen() {}, after: () => () => {} }, ground: { host: { life: { ended: true }, keep: { read: () => null }, language: { value: "en" } }, clock: { now: () => Date.now() }, win: { value: { CSS: { escape: (s: string) => s } }, peek: () => ({ CSS: { escape: (s: string) => s } }) } } } as never, orbit.store.device)
-    }
+    const mkBoard = (who: Parameters<typeof orbit.stay>[0]) => boardOn(orbit, who, ctrl.signal, stops)
     const bobBoard = mkBoard(orbit.as({ person: "bob" }, "window")), adaBoard = mkBoard(orbit.me)
     await world.run()
     const menuOf = (b: Board, id: TaskKey) => actionsOf(b, { key: id, item: b.tasks.peek()!.byKey.get(id)! } as never)
     deepStrictEqual(menuOf(bobBoard, key!).map(a => a.id), ["open", "state", "give-back"])
     deepStrictEqual([bobBoard.mayField(bobBoard.tasks.peek()!.byKey.get(key!)!, "due"), bobBoard.mayField(bobBoard.tasks.peek()!.byKey.get(key!)!, "assignees")], [false, false])
-    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "who", "archive", "delete"])
+    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "assignees", "archive", "delete"])
     denyDelete = true
     orbit.rightsChanged()
     await world.run()
-    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "who", "archive"])
+    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "assignees", "archive"])
     denyDelete = false
     orbit.rightsChanged()
     await world.run()
@@ -240,6 +256,28 @@ test("#4379 #4396 #4356: board actions match task steps and fields, offer give-b
     ctrl.abort()
     await device.close()
   }
+})
+
+test("a value that somebody else has changed since it was shown is not written over: the draft comes back, and a second yes is about the new one", async () => {
+  const { world, orbit, me, make, row } = await desk(Member), key = await make({ title: "Print the book", estimate: 2, due: "2027-01-04" }), ctrl = new AbortController(), stops: (() => void)[] = [], bob = orbit.as({ person: "bob" }, "window")
+  try {
+    const board = boardOn(orbit, me, ctrl.signal, stops), event = {} as Event
+    await world.run()
+    const shown = board.tasks.peek()!.byKey.get(key)!
+    for (const [field, theirs, mine] of [["estimate", 4, 7], ["due", "2027-02-01", "2027-03-01"], ["priority", "high", "low"], ["start", "2027-01-02", "2027-01-03"]] as const) {
+      await world.finish(bob.call(updateTask, { tasks: [key], set: { [field]: theirs } } as never))
+      await world.run()
+      strictEqual(await world.finish(board.write(shown, field, mine, event, { asks: true })), "changed", field)
+      deepStrictEqual([row(key)[field], board.changedBy(key, field)?.person], [theirs, "bob"])
+      strictEqual(await world.finish(board.write(shown, field, mine, event, { asks: true, seen: theirs })), "done")
+      strictEqual(row(key)[field], mine)
+    }
+    await world.finish(bob.call(updateTask, { tasks: [key], set: { title: "Print the big book" } }))
+    const again = board.tasks.peek()!.byKey.get(key)!
+    await world.finish(bob.call(updateTask, { tasks: [key], set: { tags: { add: ["press"] } } } as never))
+    strictEqual(await world.finish(board.write(again, "estimate", 9, event)), "done")
+    deepStrictEqual([row(key).estimate, row(key).title, row(key).tags], [9, "Print the big book", ["press"]])
+  } finally { for (const stop of stops.reverse()) stop(); ctrl.abort() }
 })
 
 function boardSurface(orbit: Orbit) {
