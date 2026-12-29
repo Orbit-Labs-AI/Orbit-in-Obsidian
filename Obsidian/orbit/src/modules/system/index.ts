@@ -36,7 +36,7 @@ export default implement(systemModule, (context, caller) => {
       ...reader.gives,
       "system.status": (stay, show) => {
         const stop = log.watch(() => show({ words: log.aside ? stay.say(log.newer ? log.warning : { zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
-        stay.signal.addEventListener("abort", stop, { once: true });
+        stay.leaving(stop);
       },
       "system.state": (_, show) => log.watch(() => show(log.aside ? [{
         kind: "item", id: "system.unread", icon: "activity", name: log.warning, waits: true, acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
