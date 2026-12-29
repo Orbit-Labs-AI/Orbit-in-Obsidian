@@ -104,10 +104,10 @@ export function settingsFrom(data: Record<string, unknown> | null | undefined, d
   return out;
 }
 
-export function applyObsidianPdfExportConfig(settings: PdfSettings, rawConfig: unknown): PdfSettings {
-  if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) return settings;
-  const cfg = rawConfig as Record<string, unknown>;
+export function applyObsidianPdfExportConfig(settings: PdfSettings, rawConfig: unknown, personal = false): PdfSettings {
+  const cfg = rawConfig && typeof rawConfig === "object" && !Array.isArray(rawConfig) ? rawConfig as Record<string, unknown> : {};
   const next: PdfSettings = { ...settings };
+  if (personal && typeof cfg.pageSize === "string" && isPaperPreset(cfg.pageSize)) next.pageSize = cfg.pageSize;
   if (typeof cfg.landscape === "boolean") next.landscape = cfg.landscape;
   if (typeof cfg.includeName === "boolean") next.includeTitle = cfg.includeName;
   if (typeof cfg.downscalePercent === "number" && Number.isFinite(cfg.downscalePercent)) {

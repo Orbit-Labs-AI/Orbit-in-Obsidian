@@ -5,6 +5,7 @@ import { checkServer, choose, chooseAccount, createServer, deleteConsent, delete
 import { placeOf } from "../../../src/modules/model/address.ts";
 import { runsElsewhere, workOf } from "../../../src/shared/model/server.ts";
 import { StandInServer } from "../../kit/model-server.ts";
+import { listsModels, sampleAccounts, spend } from "../../kit/models.ts";
 import { code, openOwn, ownKey } from "./own.ts";
 
 const LLAMA = "llama3.3:8b";
@@ -438,6 +439,21 @@ test("the limit of the month doesn't close a server that has no price, and a mis
   await it.until(() => !!talk.ended(), "the end");
   ok(talk.ended()?.kind === "settled");
   strictEqual((await it.ask()).blocked, null);
+});
+
+test("a server of one's own still answers after this month's spending passes a limit lowered later", { tags: ["model.own-server", "model.cost-limit"] }, async t => {
+  const it = await openOwn(t, { more: [sampleAccounts] }), { server } = await it.add();
+  await it.press(spend, { used: 2_000_000 });
+  await it.monthly(1);
+  const terms = await it.use(`${server}/${LLAMA}`);
+  strictEqual((await it.ask()).blocked, null);
+  const talk = await it.question("How do whales sleep?", terms);
+  await it.until(() => it.server.chats.length === 1 || !!talk.ended(), "the request");
+  deepStrictEqual([it.server.chats.length, talk.ended()], [1, undefined]);
+  it.server.chats[0]!.say("In halves.");
+  it.server.chats[0]!.end();
+  await it.until(() => !!talk.ended(), "the end");
+  ok(talk.ended()?.kind === "settled");
 });
 
 test("a server that is gone, refuses or breaks off is told apart, and what it wrote stays", { tags: ["model.own-server", "model.why-not"] }, async t => {

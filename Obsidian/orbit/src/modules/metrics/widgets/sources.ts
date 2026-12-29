@@ -1,7 +1,8 @@
 import { writers, type Writer } from "../../../contracts/metrics.ts";
 import type { Day } from "../../../kernel/index.ts";
-import { BarChart, h, type BarPart, type ChartTone, type Words } from "../../../ui/index.ts";
+import { pair, BarChart, h, type BarPart, type ChartTone, type Words } from "../../../ui/index.ts";
 import { eachDay, type Seen, type Widget } from "../widget.ts";
+import { dateColumn } from "./days.ts";
 import { dayOf } from "../words.ts";
 import { categories } from "../writing.ts";
 
@@ -9,7 +10,7 @@ const tones: Record<Writer, ChartTone> = { own: "here", agent: "ai", outside: "i
 export function writerNames(own: boolean) {
   return categories.map(([id]): Words => {
     const name = own ? writers[id].alone : writers[id];
-    return [name.zh, name.en];
+    return pair(name);
   });
 }
 
@@ -38,6 +39,6 @@ export function sources(own: boolean): Widget {
       return h(BarChart, { title: ["每天写入的字数", "Words added each day"], unit: ["字", "words"], orientation: "vertical", bars,
         ...seen.day && { selected: seen.day }, onPick: bar => { if (bar.date) seen.choose(bar.date as Day); } });
     },
-    rows: seen => [[["日期", "Date"], ...names], ...daily(seen).map(({ date, numbers }) => [date, ...numbers])],
+    rows: seen => [[dateColumn, ...names], ...daily(seen).map(({ date, numbers }) => [date, ...numbers])],
   };
 }

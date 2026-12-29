@@ -47,7 +47,16 @@ export class DeviceFolder {
 
   #receive(files: Iterable<[string, Contents]>): Delivery {
     if (this.state !== "online") return this.state;
-    for (const [path, bytes] of files) this.#put(path, bytes);
+    const entries = [...files], next = new Map(this.#files);
+    for (const [path, bytes] of entries) if (bytes === null) next.delete(path);
+    for (const [path, bytes] of entries) {
+      if (bytes === null) continue;
+      const conflict = this.#conflict(path, next.keys());
+      if (conflict !== undefined) throw new Error(`Path ${JSON.stringify(path)} conflicts with ${JSON.stringify(conflict)}`);
+      next.set(path, bytes);
+    }
+    this.#files.clear();
+    for (const [path, bytes] of next) this.#files.set(path, bytes);
     return "delivered";
   }
 
@@ -57,7 +66,16 @@ export class DeviceFolder {
   }
 
   #put(path: string, bytes: Contents): void {
-    if (bytes === null) this.#files.delete(path);
-    else this.#files.set(path, bytes);
+    if (bytes === null) { this.#files.delete(path); return; }
+    const conflict = this.#conflict(path, this.#files.keys());
+    if (conflict !== undefined) throw new Error(`Path ${JSON.stringify(path)} conflicts with ${JSON.stringify(conflict)}`);
+    this.#files.set(path, bytes);
+  }
+
+  #conflict(path: string, against: Iterable<string>): string | undefined {
+    for (const other of against) {
+      if (other !== path && (other.startsWith(path + "/") || path.startsWith(other + "/"))) return other;
+    }
+    return undefined;
   }
 }

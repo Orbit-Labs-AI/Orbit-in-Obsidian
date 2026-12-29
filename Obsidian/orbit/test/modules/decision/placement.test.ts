@@ -17,6 +17,17 @@ test("one canonical decision block survives copying; old examples in comments an
   assert.deepEqual(locations(body).map(one => one.decision), [decision, "decision:other", decision]);
 });
 
+test("legacy links keep their spelling and inline code cannot hide a later paragraph's comment", { tags: ["decision.places"] }, () => {
+  const old = (id: string) => ["~~~orbit-choice", JSON.stringify({ id }), "~~~"].join("\n");
+  const uuid = "ABCDEF01-1234-5678-9ABC-123456789ABC";
+  const shown = [old(uuid), old("decision:other")].join("\n");
+  assert.deepEqual(locations(shown).map(one => one.decision), ["decision:" + uuid, "decision:other"]);
+  for (const eol of ["\n", "\r\n"]) {
+    const hidden = ["unclosed `", "", "%% `", old("hidden"), "%%", "<!-- ` -->", "`%%`", old("shown")].join(eol);
+    assert.deepEqual(locations(hidden).map(one => one.decision), ["decision:shown"]);
+  }
+});
+
 test("the whole card takes the quote, callout, or list text indentation without breaking the next line", { tags: ["decision.place"] }, () => {
   for (const [before, label, marks] of [
     ["> [!note] Paper\n> Ask here\n> More", "here", "> "],

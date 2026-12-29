@@ -56,7 +56,7 @@ VHF 12  07:00-19:00
 /** The dialog with everything around it played: notes, the print window and what the system asks. */
 export function start() {
   const asked = new URLSearchParams(location.search), get = (name: string, normal: string) => asked.get(name) ?? normal;
-  const lang = get("lang", "zh") as "zh" | "en", theme = get("look", "orbit-light"), phone = asked.has("phone"), count = Number(get("notes", "1")), pages = Number(get("pages", "5"));
+  const lang = (asked.getAll("lang").at(-1) ?? "zh") as "zh" | "en", theme = get("look", "orbit-light"), phone = asked.has("phone"), count = Number(get("notes", "1")), pages = Number(get("pages", "5"));
   document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
   document.body.style.cssText = Object.entries((themes as Record<string, Record<string, string>>)[theme] ?? {}).map(([key, value]) => `${key}:${value}`).join(";");
   document.body.style.setProperty("--font-text-size", `${get("size", "16")}px`);
@@ -85,13 +85,19 @@ export function start() {
     } }),
   } as unknown as ExportHostAdapter;
   const renderWord: NonNullable<WordHostAdapter["renderWord"]> = async () => ({ bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]), warnings: [], stats: { blocks: 0, headings: 0, tables: 0, formulas: 0, formulaFallbacks: 0, pictures: 0, footnotes: 0, durationMs: 0 } });
-  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, renderWord, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
+  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, renderWord, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } }, {
+    bundle: async (files, name, choices) => ({
+      name, texts: files.map(file => ({ to: file.basename + ".md", text: GUIDE })), files: [], addresses: [], missing: [],
+      notes: asked.has("links") && choices.includeEmbeds !== false ? ["Harbour"] : [],
+      stays: choices.properties.length ? [] : [{ kind: "property", what: ["author"] }],
+    }),
+  });
   const say = module.say.bind(module);
   module.say = (text, tone) => { said.push(module.inLanguage(text)); say(text, tone); };
   module.pdf.settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries([...asked].filter(([key]) => key in DEFAULT_SETTINGS)) };
   module.pdf.setDocumentFactory(() => {
     const document = {
-      ready: false, destroyed: false, vaultLinks: () => asked.has("links") ? 2 : 0, destroy() { document.destroyed = true; document.ready = false; }, async apply() {},
+      ready: false, destroyed: false, vaultLinks: () => asked.has("links") ? 2 : 0, vaultLinkPaths: () => asked.has("links") ? paths : [], destroy() { document.destroyed = true; document.ready = false; }, async apply() {},
       async build() { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Printing took too long."); document.ready = true; },
       async printToBytes(options: PdfPrintOptions) {
         if (bench.slow) await new Promise(done => setTimeout(done, bench.slow));
