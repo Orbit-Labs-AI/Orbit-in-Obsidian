@@ -467,14 +467,6 @@
     "page": "gallery/date-field#2",
     "size": "1100x800",
     "owner": "ui",
-    "metric": "actions",
-    "count": 9,
-    "limit": 8
-  },
-  {
-    "page": "gallery/date-field#2",
-    "size": "1100x800",
-    "owner": "ui",
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
@@ -492,7 +484,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "actions",
-    "count": 9,
+    "count": 8,
     "limit": 5
   },
   {
@@ -806,14 +798,6 @@
     "metric": "accent",
     "count": 4,
     "limit": 2
-  },
-  {
-    "page": "gallery/page#1",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
   },
   {
     "page": "gallery/page#2",
