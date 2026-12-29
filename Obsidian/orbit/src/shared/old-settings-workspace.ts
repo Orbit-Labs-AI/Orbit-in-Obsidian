@@ -330,6 +330,6 @@ export const DROPPED_WORKSPACE_SETTINGS: readonly DroppedSettingEntry[] = [
     "plugin": "orbit-sync",
     "key": "signersPin",
     "reason": "record-not-setting",
-    "fate": "Kept as guard's typed device-local trust record (root, commit, accepted maintainer fingerprints) and shown via guard's own settings part; never converted to text."
+    "fate": "Not carried over; signers-pin.json stays in .git/orbit-sync."
   }
 ] as const;

@@ -14,7 +14,7 @@ team,orbit-sync,sync.json:plugins.*.keys,merged-into:config.team-policy,Read onc
 team,orbit-sync,sync.json:plugins.*.local,merged-into:config.team-policy,Superseded by per-setting layer declarations (device/person/team) in module contracts.,Obsidian/orbit-sync/src/config-policy.js:68
 team,orbit-sync,sync.json:plugins.*.defaults,merged-into:config.team-policy,Read once by transfer to seed team-layer default values for mapped settings.,Obsidian/orbit-sync/src/config-policy.js:68
 team,orbit-sync,sync.json:startup,record-not-setting,Migrated by transfer into layout module team startup view records.,Obsidian/orbit-sync/src/config-policy.js:75
-team,orbit-sync,signersPin,record-not-setting,"Kept as guard's typed device-local trust record (root, commit, accepted maintainer fingerprints) and shown via guard's own settings part; never converted to text.",Obsidian/orbit-sync/src/config-sync.js:2069
+team,orbit-sync,signersPin,record-not-setting,"Not carried over; signers-pin.json stays in .git/orbit-sync.",Obsidian/orbit-sync/src/config-sync.js:2069
 team,orbit-notify,threadFoldMinutes,decided-by-program,Discarded; had no UI while copy hardcoded 5 minutes; thread grouping stays fixed at 5 minutes.,Obsidian/orbit-core/collab/notifications.js:146
 both,orbit-notify,schema,state-not-setting,"Read by transfer to parse legacy notify data format, then superseded by dev.24 store schema.",Obsidian/orbit-core/collab/notifications.js:146; wt/personal/Obsidian/orbit-personal/plugins/orbit-notify/src/todos.js:15
 team,orbit-notify,actors,state-not-setting,"Migrated by transfer into per-person inbox, receipt, and fold records in the store.",Obsidian/orbit-core/collab/notifications.js:146
