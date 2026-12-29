@@ -1,4 +1,4 @@
-import { accessModule, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
 import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
 import { effects } from "./effects.ts";
 
@@ -39,8 +39,7 @@ function guard(context: Context): Guard {
   stop();
 
   function check(by: By, changes: readonly Change[], restores: boolean): May {
-    const solo = context.workspace.kind === "solo" && by.person === context.me;
-    const actor: Actor = { ...by, device: context.device, maintains: solo, solo, now: context.now(), restores };
+    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
     let ask: ReturnType<typeof effects> | undefined;
     for (const change of changes) {
       const entry = rules.get(change.in);

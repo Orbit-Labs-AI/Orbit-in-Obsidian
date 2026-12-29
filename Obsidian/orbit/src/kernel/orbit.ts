@@ -41,6 +41,7 @@ export interface Watch extends Look, Archive {
   readonly me: string;
   readonly signal: AbortSignal;
   readonly workspace: { readonly kind: "solo" | "team"; readonly name: string };
+  role(): When["role"];
   say(words: Words, values?: Readonly<Record<string, string | number>>): string;
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
   answer<I, O>(operation: Operation<I, O, any>, input: I, show: (answer: O, caller: Speaker) => void, failed?: (why: unknown) => void): Stop;
@@ -604,6 +605,7 @@ export class Orbit {
     return {
       ...this.#gate.look(by, signal, part && this.#gate.moduleReads(() => this.#handling.has(signal) ? [this.#handling.get(signal)!] : this.#turns.get(signal) ?? []), of => !!part && (part.owns(of) || !!part.of.guards)),
       me: by.person, workspace: this.#workspace, signal,
+      role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);

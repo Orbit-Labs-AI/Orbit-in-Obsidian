@@ -38,6 +38,26 @@ for (const [source, target] of [["me", "me"], ["local:mac", "local:phone"], ["lo
   });
 }
 
+test("the verified device role covers its person, never another actor using the same kernel", async () => {
+  const world = new World(), device = new Device(world, taskModules, "gh-keeper");
+  device.setup = () => ({ person: device.person, workspace: { kind: "team", name: "Press" } });
+  const orbit = await device.open();
+  const author = orbit.as({ person: "gh-ann" }, "window"), other = orbit.as({ person: "gh-bo" }, "window");
+  const key = (await world.finish(author.call(createTask, { title: "First", editing: "asker" }))).out.tasks[0]!;
+  const input = { tasks: [key], set: { title: "Revised" } };
+  const { act } = await world.finish(author.call(updateTask, input));
+  await assert.rejects(world.finish(orbit.me.call(updateTask, input)), { code: "not-allowed" });
+  orbit.setRole("maintainer");
+  await assert.rejects(world.finish(other.call(undo, { act: act! }, { press: orbit.press() })), { code: "not-allowed" });
+  await world.finish(orbit.me.call(undo, { act: act! }, { press: orbit.press() }));
+  assert.equal(orbit.me.get(tasks, key)?.title, "First");
+  await world.finish(orbit.me.call(updateTask, input));
+  assert.equal(orbit.me.get(tasks, key)?.title, "Revised");
+  orbit.setRole(null);
+  await assert.rejects(world.finish(orbit.me.call(updateTask, { tasks: [key], set: { title: "Again" } })), { code: "not-allowed" });
+  await device.close();
+});
+
 for (const close of [finishTask, cancelTask, archiveTask] as const) test(`undoing a move restores the former parent after ${close.id}`, async () => {
   const world = new World(), device = new Device(world, taskModules), orbit = await device.open();
   const parent = (await world.finish(orbit.me.call(createTask, { title: "Print" }))).out.tasks[0]!;

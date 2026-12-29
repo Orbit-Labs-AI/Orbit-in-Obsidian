@@ -1,4 +1,4 @@
-import type { Actor as GuardActor, Known, RecordChange } from "../../contracts/access.ts";
+import { localRights, type Actor as GuardActor, type Known, type RecordChange } from "../../contracts/access.ts";
 import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type May } from "../../kernel/index.ts";
@@ -78,8 +78,8 @@ function authority(by: By, device: string, solo: boolean, maintains: boolean) {
 }
 
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false) {
-  const solo = context.workspace.kind === "solo" && by.person === context.me;
-  const { who, actor, heldBy } = authority(by, context.device, solo, solo);
+  const { solo, maintains } = localRights(context, by);
+  const { who, actor, heldBy } = authority(by, context.device, solo, maintains);
   const wrote: KnownTask["wrote"] = (field, member) => look.wrote(tasks, row.key, field, member);
   const held = { ...heldBy({ before: row, wrote }), deleted };
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);

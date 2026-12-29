@@ -1,3 +1,4 @@
+import { localRights } from "../../contracts/access.ts";
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
@@ -71,7 +72,7 @@ export function createCommentModule(options: CommentOptions = {}) {
   const same = options.same ?? ((one: Key, other: Key) => one === other);
 
   return implement(commentModule, context => {
-    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds, context.workspace.kind === "solo" && by.person === context.me);
+    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds, localRights(context, by).maintains);
     const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));

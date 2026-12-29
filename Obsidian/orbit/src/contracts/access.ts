@@ -1,5 +1,5 @@
 import { contract, give, point } from "../kernel/index.ts";
-import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Rec, Stamp } from "../kernel/index.ts";
+import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Rec, Stamp, Watch } from "../kernel/index.ts";
 
 export interface Actor extends By {
   readonly device: NonNullable<Stamp["device"]>;
@@ -7,6 +7,12 @@ export interface Actor extends By {
   readonly solo: boolean;
   readonly now: number;
   readonly restores: boolean;
+}
+
+export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
+  const local = by.person === here.me;
+  const solo = local && here.workspace.kind === "solo";
+  return { solo, maintains: solo || local && here.role() === "maintainer" };
 }
 
 type Written<T> = T extends LongText ? string : T;

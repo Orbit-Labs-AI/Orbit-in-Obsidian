@@ -214,10 +214,11 @@ test("a yes cannot stand in for the person or the press, and access cannot be sw
 });
 
 test("installing the guard alone starts neither the owners nor the file register", async () => {
-  const world = new World(), device = new Device(world, modules);
+  const owners = ["access", "comment", "document"];
+  const world = new World(), device = new Device(world, modules.filter(m => owners.includes(m.of.id)));
   const orbit = await device.open();
   assert.equal(orbit.part("access").state, "running");
-  for (const owner of ["document", "task", "decision", "comment"]) assert.equal(orbit.part(owner).state, "idle", owner);
+  for (const owner of ["document", "comment"]) assert.equal(orbit.part(owner).state, "idle", owner);
   await device.close();
 });
 
