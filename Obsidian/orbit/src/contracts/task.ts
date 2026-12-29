@@ -566,6 +566,7 @@ export class TieSources {
     let stops: Stop[] = [];
     const bind = () => {
       for (const stop of stops) stop();
+      if (stay.signal.aborted) { this.#changes.delete(bind); return; }
       stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
       refresh();
     };
@@ -637,8 +638,8 @@ export const taskItem = on.item({
     due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
     finished: on.field(maybe(day()), { name: { zh: "完成日期", en: "Finished" }, in: "sentence" }),
     canceled: on.field(maybe(day()), { name: { zh: "取消日期", en: "Canceled" }, in: "sentence" }),
-    repeat: on.field(repeat, { name: taskFields.repeat, in: "facts", write: ({ key, revision }, value) => act(repeatTask, { tasks: [key], repeat: value }, [revision]) }),
-    priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
+    repeat: on.field(repeat, { name: taskFields.repeat, in: "facts", says: { zh: "{value}重复", en: "repeats {value}" }, write: ({ key, revision }, value) => act(repeatTask, { tasks: [key], repeat: value }, [revision]) }),
+    priority: on.field(f.priority, { name: taskFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
     tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
     estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
@@ -668,9 +669,9 @@ export const taskItem = on.item({
     { words: { zh: "{state}，{due}。", en: "{state}, {due}." } },
   ],
   parts: {
-    description: on.part({ name: taskFields.description, place: "main", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
+    description: on.part({ name: taskFields.description, place: "centre", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
     subtasks: on.part({
-      name: other["subtasks"]!, place: "main", order: 200, as: "rows",
+      name: other["subtasks"]!, place: "folded", order: 100, as: "rows", waits: true, says: { one: { zh: "1 个子任务", en: "1 subtask" }, many: { zh: "{n} 个子任务", en: "{n} subtasks" } },
       add: {
         name: { zh: "添加子任务", en: "Add a subtask" }, typed: ({ key }, title, rank) => act(createTask, { title, parent: key, rank }, []),
         chosen: ({ key }, all, rank) => act(moveTask, { tasks: all.map(one => one.key), parent: key, rank }, all.map(one => one.revision)),
@@ -678,13 +679,13 @@ export const taskItem = on.item({
       move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
     }),
     prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
-      name: { zh: "它在等", en: "It waits for" }, place: "beside", order: 100, as: "rows",
+      name: { zh: "它在等", en: "It waits for" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "在等 1 项", en: "waits for 1" }, many: { zh: "在等 {n} 项", en: "waits for {n}" } },
       add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { prerequisites: { add: all.map(one => one.key) } } }, []) },
       move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
     }),
-    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "beside", order: 110, as: "rows" }),
+    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "folded", order: 210, as: "rows", says: { one: { zh: "1 项在等它", en: "1 waits for it" }, many: { zh: "{n} 项在等它", en: "{n} wait for it" } } }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: taskFields.related, place: "beside", order: 120, as: "rows",
+      name: taskFields.related, place: "folded", order: 220, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
       add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { related: { add: all.map(one => one.key) } } }, []) },
     }),
   },
