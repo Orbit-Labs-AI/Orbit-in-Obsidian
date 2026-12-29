@@ -2797,6 +2797,7 @@
           ],
           "owns": [
             "notify.kind-settings",
+            "notify.news",
             "notify.banner-preview"
           ],
           "says": "What it shows on a locked screen."

@@ -1,0 +1,21 @@
+{"old":"discuss/notify.banner-preview","to":"notify.banner-preview"}
+{"old":"discuss/notify.banner-test","to":"notify.banner-test"}
+{"old":"discuss/notify.blocked-storage","to":"notify.blocked-storage"}
+{"old":"discuss/notify.enable-native","to":"notify.enable-native"}
+{"old":"discuss/notify.folding","to":"notify.folding"}
+{"old":"discuss/notify.held-vote","to":"notify.held-vote"}
+{"old":"discuss/notify.initial-baseline","to":"notify.initial-baseline"}
+{"old":"discuss/notify.kind-settings","to":"notify.kind-settings","why":"Keeps alert and preview on this device while kind toggles remain personal preferences that a team can also lock via config, drops obsolete 0.0.6 hold alerts and hidden threadFoldMinutes mismatch, unifies openIn and moves foldMinutes to Advanced."}
+{"old":"discuss/notify.managed-settings","to":"notify.managed-settings"}
+{"old":"discuss/notify.native-open-focus","to":"notify.native-open-focus"}
+{"old":"discuss/notify.personal-device-migration","to":"notify.personal-device-migration"}
+{"old":"discuss/notify.receipts","to":"notify.receipts"}
+{"old":"discuss/notify.retry-native","to":"notify.retry-native"}
+{"old":"discuss/notify.review-delay","to":"notify.review-delay"}
+{"old":"discuss/notify.system-banners","to":"notify.system-banners"}
+{"old":"discuss/notify.test-confirmation","to":"notify.banner-test"}
+{"old":"discuss/notify.vote-end","to":"notify.vote-end"}
+{"old":"identity/mention.delivery","to":"notify.mention-delivery"}
+{"old":"identity/notify.device-receipts","to":"notify.receipts"}
+{"old":"settings/config.notify-settings","to":"notify.kind-settings","why":"Keeps alert and preview on this device while kind toggles remain personal preferences that a team can also lock via config, drops obsolete 0.0.6 hold alerts and hidden threadFoldMinutes mismatch, unifies openIn and moves foldMinutes to Advanced."}
+{"old":"settings/notify.commands-and-menus","to":"notify.commands","why":"Unifies mismatched Team/Personal command IDs and removes one-time setup commands from the command palette."}
