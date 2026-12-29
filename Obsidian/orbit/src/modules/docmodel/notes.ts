@@ -257,9 +257,10 @@ export class Notes {
   async patch({ path, since, edits, by, key, dryRun, life, check, ask }: PatchRequest): Promise<Patched> {
     return this.#write(path, { by, key, dryRun, life, check, ...(ask && { ask }), module: "docmodel", request: hash(JSON.stringify(["patch", since, edits]), 10) },
       (live, prepareRaw) => {
-        const previous = live.past.at(-1)
-        const original = since && since === live.told.get(live.tree) && previous?.repaired === live.tree ? previous.tree.text : undefined
-        return plan(live.tree, edits, place => this.#prove(live, place, since), this.#host.guards(), prepareRaw, original)
+        const previous = since && since === live.told.get(live.tree) ? live.past.at(-1) : undefined
+        const original = previous?.repaired === live.tree ? previous.tree.text : undefined
+        const undo = previous?.undo?.after === live.tree.text ? previous.undo.changes : undefined
+        return plan(live.tree, edits, place => this.#prove(live, place, since), this.#host.guards(), prepareRaw, original, undo)
       })
   }
   /** For modules that work their changes out from the text of the moment. The same checks, except those of their own regions. */

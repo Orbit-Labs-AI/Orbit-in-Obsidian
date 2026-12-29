@@ -74,4 +74,7 @@
 @import "../modules/mention/buttons.css";
 @import "../modules/system/reader/styles.css";
 @import "../modules/system/guide/styles.css";
+@import "../modules/lint/styles.css";
+@import "../modules/embed/link.css";
+@import "../modules/template/styles.css";
 @import "../modules/component/styles.css";

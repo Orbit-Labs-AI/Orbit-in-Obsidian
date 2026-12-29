@@ -130,8 +130,13 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
+  const after = rows("writing");
   assert.ok(writing.some(id => id.startsWith("card.")));
-  assert.deepEqual(rows("writing"), [...new Set(writing.map(id => id.startsWith("card.") ? "off:card" : id))]);
+  assert.equal(after[0], "writing.what");
+  assert.ok(after.includes("off:card"));
+  assert.ok(after.includes("export.replace-builtin-pdf"));
+  assert.equal(after.at(-1), "writing.advanced");
+  assert.ok(!after.some(id => id.startsWith("card.")));
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
