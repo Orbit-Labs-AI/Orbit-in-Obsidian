@@ -34,20 +34,20 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
   };
 
   if (ui) {
-    context.live(startupConfig, {}, (rows, change) => {
+    context.defer(context.live(startupConfig, {}, (rows, change) => {
       if (!change.all) for (const row of rows) if (change.came.includes(row.owner) || change.changed.includes(row.owner)) {
         shared("layout.start:" + row.owner, startupChanged, row.$.last);
       }
-    });
+    }));
     if (context.workspace.kind === "team") {
       let previous = device()?.ownStartup;
-      context.live(deviceState, { where: row => row.device === context.device }, ([row], change) => {
+      context.defer(context.live(deviceState, { where: row => row.device === context.device }, ([row], change) => {
         const before = previous;
         previous = row?.ownStartup;
         if (!change.all && !same(before, previous)) say("layout.start:mine", startupChanged, () =>
           mine().call(setStartupViews, { scope: "person", entries: before ?? [] }));
-      });
-      context.live(teamTemplate, {}, (rows, change) => {
+      }));
+      context.defer(context.live(teamTemplate, {}, (rows, change) => {
         if (!change.all) {
           for (const id of [...change.came, ...change.changed, ...change.went]) {
             const removed = change.went.includes(id), row = removed ? context.deleted(teamTemplate, id) : context.get(teamTemplate, id);
@@ -62,7 +62,7 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
             label: ["查看", "View"], onPress: () => mine().call(openOffers, {}),
           } });
         });
-      });
+      }));
     }
   }
 
