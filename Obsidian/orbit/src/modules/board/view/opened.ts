@@ -1,0 +1,167 @@
+import { createView, deleteOwnView, deleteView, looks, ownViews, updateLook, updateView, views, type BoardView } from "../../../contracts/board.ts"
+import { act, type Send } from "../../../contracts/detail.ts"
+import type { ActId, By, Revision, Stay } from "../../../kernel/index.ts"
+import { derived, state, type Life, type Live, type State } from "../../../ui/index.ts"
+import { lookOf } from "../looks.ts"
+import { changedBetween, mayChange, patchBetween, rebase, savedView, savedViews, startOf, taking, viewOf, type Saved, type ViewContext } from "../views.ts"
+
+const SAVE_MS = 250, ALL: BoardView = { layout: "list" }
+export interface Clash { readonly paths: ReadonlySet<string>; readonly by: By | undefined }
+/** How a change of a view is taken back: by its act, or on this device, where the kernel keeps none, by the opposite change. */
+export type Back = ({ readonly act: ActId } | { readonly run: (event: Event) => PromiseLike<unknown> }) & { readonly after?: () => void }
+
+/** Which view is open, what the person has changed in it, and what of that this device keeps. A visit through a link or an operation keeps nothing. */
+export class Opened {
+  readonly start: State<string>
+  readonly today: State<boolean>
+  readonly view: State<BoardView>
+  readonly gone = state<{ readonly draft: BoardView | null } | null>(null)
+  readonly clash = state<Clash | null>(null)
+  readonly all: Live<ReturnType<typeof savedViews>>
+  readonly saved: Live<Saved | undefined>
+  readonly changed: Live<boolean>
+  readonly mine: Live<boolean>
+  readonly #stay: Stay
+  readonly #life: Life
+  readonly #context: ViewContext
+  readonly #call: Send
+  #seen: { readonly view: BoardView; readonly revision: Revision } | null = null
+  #visit = false
+  #waits: (() => void) | null = null
+  #deleting: string | null = null
+
+  constructor(stay: Stay, life: Life, call: Send, device: string, input: { readonly start?: string; readonly view?: BoardView } | undefined) {
+    this.#stay = stay
+    this.#life = life
+    this.#call = call
+    const context = this.#context = { workspace: stay.workspace.kind, me: stay.me, device }
+    this.start = state("all")
+    this.today = state(false)
+    this.view = state(ALL)
+    const turn = state(0), next = () => { turn.value = turn.peek() + 1 }
+    life.own(stay.live(views, {}, next))
+    if (context.workspace === "team") life.own(stay.live(ownViews, {}, next))
+    this.all = derived(() => { turn.value; return savedViews(stay, context) })
+    this.saved = derived(() => { turn.value; return savedView(stay, context, this.start.value) })
+    this.changed = derived(() => { const row = this.saved.value; return row !== undefined && changedBetween(viewOf(row), this.view.value).size > 0 })
+    this.mine = derived(() => { const row = this.saved.value; return row !== undefined && mayChange(row, stay.by, context) })
+    this.#visit = input?.start !== undefined || input?.view !== undefined
+    if (this.#visit) this.#show(startOf(stay, context, input!)); else this.#return()
+    life.effect(() => { const row = this.saved.value; this.#follow(row) })
+    let first = true
+    life.effect(() => {
+      this.view.value
+      this.start.value
+      this.today.value
+      if (first || this.#visit) { first = false; return }
+      this.#waits ??= life.after(SAVE_MS, () => this.keep())
+    })
+    stay.leaving(() => { this.keep() })
+  }
+
+  #show(found: ReturnType<typeof startOf>, [draft, base]: readonly BoardView[] = []) {
+    const { start, view, saved } = found ?? { start: "all", view: ALL }, today = view.layout === "today"
+    if (!found) this.gone.value = { draft: null }
+    this.#seen = saved ? { view: viewOf(saved), revision: saved.$.revision } : null
+    this.clash.value = null
+    this.start.value = today ? "all" : start
+    this.today.value = today
+    this.view.value = today ? { ...view, ...draft, layout: "list" } : draft && saved ? this.#over(base ?? view, draft, saved) : { ...view, ...draft }
+  }
+  /** As it was left: the view that was open last, with what was changed in it. */
+  #return() {
+    const opened = this.#stay.get(looks, this.#stay.me)?.opened ?? null, before = lookOf(this.#stay.get(looks, `${this.#stay.me}/all`)?.changed), start = opened === null || opened === "today" ? "all" : opened
+    this.#show(startOf(this.#stay, this.#context, { start }), this.#draft(start))
+    this.today.value = opened === "today" || opened === null && (before.layout ?? "today") === "today"
+  }
+  #draft(start: string): readonly BoardView[] {
+    const look = this.#stay.get(looks, `${this.#stay.me}/${start}`), draft = lookOf(look?.changed)
+    if (!Object.keys(draft).length) return []
+    return [draft.layout === "today" || !draft.layout ? { ...draft, layout: "list" } : draft, ...look?.base ? [lookOf(look.base)] : []]
+  }
+  #over(base: BoardView, mine: BoardView, row: Saved): BoardView {
+    const now = viewOf(row), { view, clash } = rebase(base, mine, now), before = this.clash.peek(), paths = new Set([...before?.paths ?? [], ...clash].filter(path => changedBetween(view, now).has(path)))
+    this.clash.value = paths.size ? { paths, by: clash.size ? row.$.last.by : before?.by } : null
+    this.#seen = { view: now, revision: row.$.revision }
+    return view
+  }
+  /** What somebody else changes comes in beside my own changes; where both of us changed the same, the person decides. */
+  #follow(row: Saved | undefined) {
+    const start = this.start.peek(), seen = this.#seen
+    if (!seen || this.#deleting === start) return
+    if (!row) {
+      const view = this.view.peek(), draft = changedBetween(seen.view, view).size ? view : null
+      this.select("all")
+      this.gone.value = { draft }
+    } else if (row.$.revision !== seen.revision) this.view.value = this.#over(seen.view, this.view.peek(), row)
+  }
+  /** Writes down now what would be written in a moment. */
+  keep() {
+    if (!this.#waits) return
+    this.#waits()
+    this.#waits = null
+    const start = this.start.peek(), row = this.saved.peek(), kept = row && !this.changed.peek() ? { changed: null, base: null } : { changed: this.view.peek(), base: row ? this.#seen?.view ?? null : null }
+    void this.#stay.call(updateLook, { place: this.#stay.me, opened: this.today.peek() ? "today" : start })
+    void this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, ...kept })
+  }
+  #forget(start: string) { return this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, changed: null, base: null }) }
+
+  select(start: string) {
+    this.keep()
+    this.#visit = false
+    this.gone.value = null
+    if (start === "today") { this.today.value = true; return }
+    this.#show(startOf(this.#stay, this.#context, { start }), start.startsWith("view:") ? this.#draft(start) : [])
+  }
+  reset() {
+    const row = this.saved.peek()
+    this.clash.value = null
+    if (row) this.view.value = viewOf(row)
+  }
+  /** The saved view as this board has last seen it. */
+  seen(): BoardView { return this.#seen?.view ?? ALL }
+  /** Settles what both have changed: theirs is taken over, or mine stays and is written when the person keeps the view. */
+  settle(theirs: boolean) {
+    const clash = this.clash.peek(), seen = this.#seen
+    this.clash.value = null
+    if (theirs && clash && seen) this.view.value = taking(this.view.peek(), clash.paths, seen.view)
+  }
+
+  async create(name: string, view: BoardView, shared: boolean, event?: Event) {
+    const from = this.start.peek(), moves = !this.#visit && this.changed.peek() && view === this.view.peek()
+    const { out: { view: key } } = await this.#call({ by: createView, input: { name, view, ...this.#context.workspace === "team" && { shared } } }, event)
+    this.select(key)
+    if (moves) await this.#forget(from)
+  }
+  /** Writes only what I changed, over the revision that I have before me. */
+  async save(event?: Event): Promise<Back | null> {
+    const row = this.saved.peek(), seen = this.#seen
+    if (!row || !seen || this.clash.peek()) return null
+    const before = seen.view, after = this.view.peek(), { act: done } = await this.#call(act(updateView, { view: row.view, ...patchBetween(before, after) }, [seen.revision]), event)
+    return this.#back(row, done, event => this.#again(row, patchBetween(after, before), event))
+  }
+  async rename(row: Saved, name: string, event?: Event): Promise<Back> {
+    const { act: done } = await this.#call(act(updateView, { view: row.view, name }, [row.$.revision]), event)
+    return this.#back(row, done, event => this.#again(row, { name: row.name }, event))
+  }
+  async delete(row: Saved, event?: Event): Promise<Back> {
+    const draft = this.start.peek() === row.view && this.changed.peek() ? this.view.peek() : null
+    this.#deleting = row.view
+    try {
+      const { act: done } = await this.#call(act("owner" in row ? deleteOwnView : deleteView, { view: row.view }, [row.$.revision]), event)
+      if (this.start.peek() === row.view) {
+        this.#waits?.()
+        this.#waits = null
+        this.select("all")
+        if (draft) this.gone.value = { draft }
+      }
+      void this.#forget(row.view)
+      return { ...this.#back(row, done, event => this.create(row.name, viewOf(row), false, event)), ...!("owner" in row) && { after: () => this.select(row.view) } }
+    } finally {
+      this.#deleting = null
+      this.#follow(this.saved.peek())
+    }
+  }
+  #again({ view }: Saved, what: object, event: Event) { return this.#call(act(updateView, { view, ...what }, [savedView(this.#stay, this.#context, view)!.$.revision]), event) }
+  #back(row: Saved, act: ActId | null | undefined, run: (event: Event) => PromiseLike<unknown>): Back { return act && !("owner" in row) ? { act } : { run } }
+}

@@ -11,7 +11,7 @@ import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
 import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
-import { ChangedStrip, MissingViewBar, unsupportedLine, viewBesideNote, ViewHeading } from "./views.ts"
+import { besideOf, unsupportedLine, ViewHeading, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -67,7 +67,7 @@ const Foot = component({
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => {
   const shown = board.shown.value, today = board.layout.value === "today", { hidden } = shown ?? {}, view = board.view.value, later = board.tasks.value?.items.reduce((sum, item) => sum + Number(item.today === "later"), 0) ?? 0
-  const extra = unsupportedLine(board.unsupported.value)
+  const extra = !today && unsupportedLine(view)
   if (!shown || !hidden) return h(FootLine, {}, extra)
   const { all } = board.deleted.value, trash = all > 0 && h(Button, { key: "trash", icon: "trash-2", label: fill(trashWords.deleted, { n: all }), onPress: () => { board.trash.value = TRASH_STEP } })
   if (!board.tasks.value!.items.length) return h(FootLine, {}, [trash, extra])
@@ -134,7 +134,7 @@ const BoardPage = component({
     const at = event.target as HTMLElement, mod = event.metaKey || event.ctrlKey
     if (event.isComposing || event.defaultPrevented || at.closest("input, textarea, [contenteditable='true']")) return
     const from: From = { at, ground, life, event }, take = () => { event.preventDefault(); event.stopPropagation() }
-    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") { take(); void board.undo(null, event); return }
+    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") { take(); void board.undo(event); return }
     if (mod || event.altKey) return
     if (board.trash.peek()) { if (event.key === "Escape") { take(); board.trash.value = 0 } return }
     if (event.key === "/") { take(); el.querySelector("input")?.focus(); return }
@@ -151,12 +151,12 @@ const BoardPage = component({
   return () => {
     if (board.trash.value) return h(Page, { title: trashWords.title, tools: h(Button, { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }), foot: h(TrashFoot, { board }) }, h(Trash, { board }))
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0, found = some && !today ? [...chips(board), ...inEffect(board)] : [], who = some ? faces(board) : []
-    const beside = today ? date.value : viewBesideNote(board)
+    const beside = today ? date.value : besideOf(board)
     return h(Page, {
-      title: board.activeName.value,
+      title: board.name.value,
       heading: h(ViewHeading, { board }),
       ...beside && { beside },
-      says: h(ChangedStrip, { board }),
+      says: h(ViewNews, { board }),
       tools: [
         some && h(PlainField, { label: words.search, placeholder: words.search, value: typed, place: "cell", icon: "search", kind: "words" }),
         some && h(Button, { label: wordsOfFilter, icon: "list-filter", onPress: filters(board) }),
@@ -165,7 +165,7 @@ const BoardPage = component({
       ],
       controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found, !narrow.value && who.length > 0 && who] : [],
       foot: h(Foot, { board }),
-    }, h(MissingViewBar, { board }), h(Faults, { board }), h(Shown, { board, rows }))
+    }, h(Faults, { board }), h(Shown, { board, rows }))
   }
 })
 

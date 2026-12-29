@@ -1,16 +1,14 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import {
-  boardModule, boardView, boardViewPatch, copyViewLink, createView, deleteView, listBoard, listViews, looks, ownViews, updateLook, updateView, views,
-  type BoardAnswer, type BoardView,
-} from "../../../src/contracts/board.ts"
+import { boardModule, createView, deleteOwnView, deleteView, listBoard, listViews, looks, ownViews, updateLook, updateView, views, type BoardAnswer, type BoardView } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { archiveTask, cancelTask, createTask, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
-import { offer, type Module, type Orbit, type Refusal, type Setup } from "../../../src/kernel/index.ts"
-import { clipboard } from "../../../src/contracts/services.ts"
-import { importDev23Views, parseViewLink, patchBetween, sameView, unsupportedIn } from "../../../src/modules/board/views.ts"
+import type { Module, Orbit, Refusal } from "../../../src/kernel/index.ts"
+import { Board } from "../../../src/modules/board/view/board.ts"
+import { changedBetween, patchBetween, rebase, startOf, unsupportedIn, viewOf } from "../../../src/modules/board/views.ts"
+import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
@@ -23,44 +21,20 @@ const beside: readonly Module[] = [
 ]
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
 
-function clipService() {
-  const written: string[] = []
-  return {
-    written,
-    entry: offer(clipboard, { async write(item) { written.push(item.text) } }),
-  }
-}
-
 async function desk(Kind: typeof Alone = Alone, person = "ada") {
-  const world = new World(7), clip = clipService()
-  class DeskDevice extends Kind {
-    override setup(): Setup {
-      const base = super.setup()
-      return { ...base, services: [...(base.services ?? []), clip.entry] }
-    }
-  }
-  const device = new DeskDevice(world, [projectMod, taskMod, ...beside, board], person)
-  const orbit = await device.open()
+  const world = new World(7), device = new Kind(world, [projectMod, taskMod, ...beside, board], person), orbit = await device.open()
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey
-  return { world, device, orbit, me: orbit.me, make, clip }
+  return { world, device, orbit, me: orbit.me, make }
 }
 
 async function teamPair() {
   const world = new World(11), hub = new Hub(world)
-  const pair: { readonly name: string; readonly device: Member; readonly orbit: Orbit; readonly clip: ReturnType<typeof clipService> }[] = []
+  const pair: { readonly name: string; readonly device: Member; readonly orbit: Orbit }[] = []
   for (const name of ["ada", "bob"]) {
-    const clip = clipService()
-    class TeamDevice extends Member {
-      override setup(): Setup {
-        const base = super.setup()
-        return { ...base, services: [...(base.services ?? []), clip.entry] }
-      }
-    }
-    const device = new TeamDevice(world, [projectMod, taskMod, ...beside, board], name)
-    const orbit = await device.open()
+    const device = new Member(world, [projectMod, taskMod, ...beside, board], name), orbit = await device.open()
     await world.finish(orbit.part("board").start())
-    pair.push({ name, device, orbit, clip })
+    pair.push({ name, device, orbit })
   }
   const sync = async () => {
     for (let round = 0; round < 2; round++) {
@@ -73,189 +47,184 @@ async function teamPair() {
   return { world, hub, ada: pair[0]!, bob: pair[1]!, sync }
 }
 
-test("boardView accepts optional future fields and boardViewPatch clears any field with null", () => {
-  const rich: BoardView = {
-    layout: "canvas", search: "guide", filters: { status: ["todo"] }, group: "project", swimlane: "priority",
-    order: [{ field: "due", direction: "asc" }], fields: ["status", "due", "assignees"], levels: false,
-    done: 20, showCanceled: true, showArchived: true, checkboxes: "marked", density: "compact",
-  }
-  strictEqual(boardView.check(rich).ok, true)
-  const cleared = boardViewPatch.check({
-    layout: null, search: null, filters: { status: null }, group: null, swimlane: null,
-    order: null, fields: null, levels: null, done: null, showCanceled: null, showArchived: null,
-    checkboxes: null, density: null,
-  })
-  strictEqual(cleared.ok, true)
-  strictEqual(boardViewPatch.check({ filters: null }).ok, true)
+test("a saved view keeps every choice, also that only the title is shown and that there are no groups, and gives each back when it is cleared", async () => {
+  const { world, me } = await desk(), whole: BoardView = { layout: "table", search: "ink", filters: { priority: ["high"], due: { ref: "today" } }, group: null, order: [{ field: "title", direction: "desc" }], fields: [], levels: false, done: 5, showCanceled: true, showArchived: true, swimlane: "priority", checkboxes: "marked", density: "compact" }
+  const { out: { view: key } } = await world.finish(me.call(createView, { name: " Only titles ", view: whole }))
+  deepStrictEqual([me.get(views, key)!.name, changedBetween(viewOf(me.get(views, key)!), whole).size], ["Only titles", 0])
+  deepStrictEqual((await world.finish(me.call(listViews, {}))).out.views.map(one => one.start), ["today", "all", "agents", key])
+  await world.finish(me.call(updateView, { view: key, set: { fields: ["due"], search: "press" }, clear: ["group", "showArchived"], drop: ["priority"] }))
+  const now = viewOf(me.get(views, key)!)
+  deepStrictEqual([now.fields, now.search, "group" in now, "showArchived" in now, now.filters], [["due"], "press", false, false, { due: { ref: "today" } }])
+  await world.finish(me.call(updateView, { view: key, clear: ["filters", "fields"] }))
+  deepStrictEqual(["filters", "fields"].map(field => field in viewOf(me.get(views, key)!)), [false, false])
+  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes", "note checkboxes", "compact density"])
+  deepStrictEqual(unsupportedIn({ layout: "canvas" }).map(one => one.en), ["canvas layout"])
 })
 
-test("solo saved views: create, list without Mine, update including clearing fields and showArchived, delete with revision", async () => {
-  const { world, orbit, me, make } = await desk(Alone, "ada")
-  const t1 = await make({ title: "Print cover" })
-  const initial = (await world.finish(me.call(listViews, {}))).out.views
-  deepStrictEqual(initial.map(v => v.start), ["today", "all", "agents"])
-
-  await rejects(world.finish(me.call(createView, { name: "   ", view: { layout: "list" } })), code("unnamed"))
-  await rejects(world.finish(me.call(createView, { name: "Team only", view: { layout: "list" }, shared: true })), code("not-allowed"))
-
-  const savedView: BoardView = {
-    layout: "list", search: "cover", filters: { status: ["todo", "in-progress"], priority: ["high"] },
-    group: "project", order: [{ field: "due", direction: "asc" }], fields: ["status", "due"],
-    levels: false, done: 10, showCanceled: true, showArchived: true,
-  }
-  const { out: { view: key } } = await world.finish(me.call(createView, { name: "Cover sprint", view: savedView }))
-  await rejects(world.finish(me.call(createView, { name: "  cover sprint ", view: { layout: "list" } })), code("taken"))
-
-  const afterCreate = (await world.finish(me.call(listViews, {}))).out.views
-  const found = afterCreate.find(v => v.start === key)!
-  ok(found)
-  strictEqual(found.name, "Cover sprint")
-  strictEqual(found.shared, false)
-  strictEqual(found.first, false)
-  strictEqual(found.mine, true)
-  strictEqual(sameView(found.view, savedView), true)
-
-  await rejects(world.finish(me.call(updateView, { view: key, first: true })), code("not-shared"))
-
-  await world.finish(me.call(updateView, {
-    view: key, name: "Cover clean",
-    set: { search: null, showArchived: null, order: null, fields: null, filters: { priority: null } },
-    clear: ["group"],
-    drop: ["status"],
-  }))
-  const afterUpdate = (await world.finish(me.call(listViews, {}))).out.views.find(v => v.start === key)!
-  strictEqual(afterUpdate.name, "Cover clean")
-  strictEqual(afterUpdate.view.search, undefined)
-  strictEqual(afterUpdate.view.showArchived, undefined)
-  strictEqual(afterUpdate.view.order, undefined)
-  strictEqual(afterUpdate.view.fields, undefined)
-  strictEqual(afterUpdate.view.group, undefined)
-  strictEqual(afterUpdate.view.filters, undefined)
-  strictEqual(afterUpdate.view.showCanceled, true)
-  strictEqual(afterUpdate.view.done, 10)
-
-  await world.finish(me.call(updateView, { view: key, set: { group: null } }))
-  const ungrouped = (await world.finish(me.call(listViews, {}))).out.views.find(v => v.start === key)!
-  strictEqual(ungrouped.view.group, null)
-
-  const rev = me.get(views, key)!.$.revision
+test("a view has a name of its own, neither one that is there already nor that of a view which is always there", async () => {
+  const { world, me } = await desk(), make = (name: string) => world.finish(me.call(createView, { name, view: { layout: "list" } })), { out: { view: key } } = await make("Weekly")
+  for (const name of ["weekly ", "ＷＥＥＫＬＹ", "All tasks", "全部任务", "today"]) await rejects(make(name), code("taken"), name)
+  await rejects(make("  "), code("unnamed"))
+  await rejects(world.finish(me.call(updateView, { view: key, name: "Today" })), code("taken"))
+  await rejects(world.finish(me.call(createView, { name: "Ours", view: {}, shared: true })), code("not-shared"))
   await rejects(world.finish(me.call(deleteView, { view: key })), code("unseen"))
-  await world.finish(me.call(deleteView, { view: key }, { expect: [rev], press: orbit.press() }))
+  await world.finish(me.call(deleteView, { view: key }, { expect: [me.get(views, key)!.$.revision] }))
   strictEqual(me.get(views, key), undefined)
-  ok(me.get(tasks, t1), "deleting a view leaves tasks untouched")
 })
 
-test("team views keep private views off the common log, sync shared views, enforce rights, and keep one team first view", async () => {
-  const { world, ada, bob, sync } = await teamPair()
-
-  const adaBuiltins = (await world.finish(ada.orbit.me.call(listViews, {}))).out.views
-  deepStrictEqual(adaBuiltins.map(v => v.start), ["today", "all", "mine", "agents"])
-
-  const { out: { view: privKey } } = await world.finish(ada.orbit.me.call(createView, {
-    name: "Ada secret filter", view: { layout: "list", search: "confidential" }, shared: false,
-  }))
-  ok(ada.orbit.me.get(ownViews, privKey))
-  strictEqual(ada.orbit.me.get(views, privKey), undefined)
-
-  const { out: { view: sharedA } } = await world.finish(ada.orbit.me.call(createView, {
-    name: "Team sprint", view: { layout: "columns", filters: { priority: ["high"] }, showArchived: true }, shared: true,
-  }))
-  const { out: { view: sharedB } } = await world.finish(ada.orbit.me.call(createView, {
-    name: "Team triage", view: { layout: "list", group: "status" }, shared: true,
-  }))
-
-  await world.finish(ada.orbit.me.call(updateView, { view: sharedA, first: true }))
-  strictEqual(ada.orbit.me.get(views, sharedA)!.first, true)
-  await world.finish(ada.orbit.me.call(updateView, { view: sharedB, first: true }))
-  strictEqual(ada.orbit.me.get(views, sharedA)!.first, false)
-  strictEqual(ada.orbit.me.get(views, sharedB)!.first, true)
-
-  await rejects(world.finish(ada.orbit.me.call(updateView, { view: privKey, first: true })), code("not-shared"))
-  await rejects(world.finish(ada.orbit.me.call(updateView, { view: privKey, shared: true })), code("scope-fixed"))
-  await rejects(world.finish(ada.orbit.me.call(updateView, { view: sharedA, shared: false })), code("scope-fixed"))
-
+test("in a team a private view stays on the device, a shared one belongs to its maker, and nobody sets the first one before there are maintainers", async () => {
+  const { world, ada, bob, sync } = await teamPair(), create = async (name: string, view: BoardView, shared: boolean) => (await world.finish(ada.orbit.me.call(createView, { name, view, shared }))).out.view
+  const secret = await create("Ada secret filter", { layout: "list", search: "confidential" }, false), sprint = await create("Team sprint", { layout: "columns", filters: { priority: ["high"] } }, true)
+  ok(ada.orbit.me.get(ownViews, secret))
   await sync()
+  for (const file of ada.device.disk.names("log")) for (const word of ["Ada secret filter", "confidential"]) strictEqual((ada.device.disk.peek(file) ?? "").includes(word), false, file)
+  const seen = (await world.finish(bob.orbit.me.call(listViews, {}))).out.views
+  deepStrictEqual(seen.map(one => [one.start, one.shared, one.mine]), [["today", false, false], ["all", false, false], ["mine", false, false], ["agents", false, false], [sprint, true, false]])
+  await rejects(world.finish(bob.orbit.me.call(listBoard, { start: secret })), code("no-view"))
+  await rejects(world.finish(bob.orbit.me.call(updateView, { view: sprint, name: "Hijacked" })), code("not-yours"))
+  await rejects(world.finish(bob.orbit.me.call(deleteView, { view: sprint }, { expect: [bob.orbit.me.get(views, sprint)!.$.revision] })), code("not-yours"))
+  for (const one of [ada, bob]) await rejects(world.finish(one.orbit.me.call(updateView, { view: sprint, first: true })), code("maintainers-only"))
+  await rejects(world.finish(ada.orbit.me.call(deleteOwnView, { view: sprint }, { expect: [ada.orbit.me.get(ownViews, secret)!.$.revision] })), code("missing"))
+  await world.finish(ada.orbit.me.call(deleteOwnView, { view: secret }, { expect: [ada.orbit.me.get(ownViews, secret)!.$.revision] }))
+  strictEqual(ada.orbit.me.get(ownViews, secret), undefined)
+})
 
-  const commonFiles = ada.device.disk.names("log")
-  for (const file of commonFiles) {
-    const content = ada.device.disk.peek(file) ?? ""
-    strictEqual(content.includes("Ada secret filter"), false, `private view leaked to ${file}`)
-    strictEqual(content.includes("confidential"), false, `private search leaked to ${file}`)
+test("my changes are laid over what a view has become, choice by choice and filter by filter, and only what both have changed differently clashes", () => {
+  const base: BoardView = { layout: "list", search: "ink", filters: { priority: ["high"], status: ["todo"] } }, mine: BoardView = { layout: "columns", search: "ink", filters: { priority: ["low"] } }
+  deepStrictEqual(rebase(base, mine, { ...base, search: "press" }), { view: { layout: "columns", search: "press", filters: { priority: ["low"] } }, clash: new Set() })
+  deepStrictEqual(rebase(base, mine, { layout: "table", filters: { priority: ["low"], status: ["todo"], tags: ["x"] } }), { view: { layout: "columns", filters: { priority: ["low"], tags: ["x"] } }, clash: new Set(["layout"]) })
+  deepStrictEqual(patchBetween(base, mine), { set: { layout: "columns", filters: { priority: ["low"] } }, drop: ["status"] })
+  deepStrictEqual(patchBetween(base, { layout: "list", filters: { status: ["todo"], priority: ["high"] }, group: null, fields: [] }), { set: { group: null, fields: [] }, clear: ["search"] })
+  strictEqual(changedBetween({ filters: { status: ["todo", "done"] } }, { filters: { status: ["done", "todo"] }, search: "" }).size, 0)
+})
+
+async function open(from: Awaited<ReturnType<typeof desk>>, input?: object, who = from.me) {
+  const stops: (() => void)[] = [], end = new AbortController(), shown = boardOn(from.orbit, who, end.signal, stops, input), event = {} as Event
+  await from.world.run()
+  return { board: shown, opened: shown.opened, event, async close() { shown.opened.keep(); await from.world.run(); for (const stop of stops.reverse()) stop(); end.abort() } }
+}
+const saved = async ({ world, me }: Awaited<ReturnType<typeof desk>>, name: string, view: BoardView, shared = false) => (await world.finish(me.call(createView, { name, view, ...shared && { shared } }))).out.view
+
+test("Keep writes only what I have changed and leaves beside it what somebody else has written meanwhile", async () => {
+  const from = await desk(Member), { world, me, orbit } = from, key = await saved(from, "High", { layout: "list", filters: { priority: ["high"] } }, true), { board, opened, event, close } = await open(from, undefined)
+  opened.select(key)
+  board.show("columns")
+  await world.finish(orbit.me.call(updateView, { view: key, set: { search: "mudflat" } }))
+  await world.run()
+  deepStrictEqual([board.view.value.layout, board.view.value.search, opened.clash.value], ["columns", "mudflat", null])
+  const back = await world.finish(opened.save(event))
+  deepStrictEqual(viewOf(me.get(views, key)!), { layout: "columns", search: "mudflat", filters: { priority: ["high"] } })
+  strictEqual(opened.changed.value, false)
+  board.did("x", ["x", "x"], back!)
+  await world.finish(board.undo(event))
+  deepStrictEqual(viewOf(me.get(views, key)!), { layout: "list", search: "mudflat", filters: { priority: ["high"] } })
+  await close()
+})
+
+test("what both of us have changed is asked, with who did it, before anything is written; theirs or mine is one press, also after a restart", async () => {
+  const from = await desk(Member), { world, me } = from, key = await saved(from, "High", { layout: "list" }, true)
+  for (const theirs of [true, false]) {
+    const first = await open(from)
+    first.opened.select(key)
+    first.board.set({ search: "mine", levels: false })
+    await first.close()
+    await world.finish(me.call(updateView, { view: key, set: { search: `theirs ${theirs}` } }))
+    const { board, opened, event, close } = await open(from)
+    deepStrictEqual([opened.start.value, board.view.value.search, [...opened.clash.value!.paths], opened.clash.value!.by?.person], [key, "mine", ["search"], "ada"])
+    strictEqual(await world.finish(opened.save(event)), null)
+    strictEqual(viewOf(me.get(views, key)!).search, `theirs ${theirs}`)
+    opened.settle(theirs)
+    strictEqual(board.view.value.search, theirs ? `theirs ${theirs}` : "mine")
+    await world.finish(opened.save(event))
+    deepStrictEqual([viewOf(me.get(views, key)!).search, viewOf(me.get(views, key)!).levels], [theirs ? `theirs ${theirs}` : "mine", false])
+    await world.finish(me.call(updateView, { view: key, clear: ["search", "levels"] }))
+    await close()
   }
-
-  const bobViews = (await world.finish(bob.orbit.me.call(listViews, {}))).out.views
-  strictEqual(bobViews.some(v => v.start === privKey), false)
-  const bobSharedA = bobViews.find(v => v.start === sharedA)
-  const bobSharedB = bobViews.find(v => v.start === sharedB)
-  ok(bobSharedA && bobSharedA.shared && !bobSharedA.mine && !bobSharedA.first)
-  ok(bobSharedB && bobSharedB.shared && !bobSharedB.mine && bobSharedB.first)
-
-  await rejects(world.finish(bob.orbit.me.call(listBoard, { start: privKey })), code("no-view"))
-  await rejects(world.finish(bob.orbit.me.call(updateView, { view: sharedA, name: "Hijacked" })), code("not-allowed"))
-  const revA = bob.orbit.me.get(views, sharedA)!.$.revision
-  await rejects(world.finish(bob.orbit.me.call(deleteView, { view: sharedA }, { expect: [revA], press: bob.orbit.press() })), code("not-allowed"))
-
-  const privRev = ada.orbit.me.get(ownViews, privKey)!.$.revision
-  await rejects(world.finish(ada.orbit.me.call(deleteView, { view: privKey })), code("unseen"))
-  await world.finish(ada.orbit.me.call(deleteView, { view: privKey }, { expect: [privRev], press: ada.orbit.press() }))
-  strictEqual(ada.orbit.me.get(ownViews, privKey), undefined)
 })
 
-test("dev.23 views migrate one at a time, isolating bad records, and unsupported fields are reported", () => {
-  const records = [
-    { name: "Weekly board", layout: "board", groupBy: "assignee", sortBy: "due", filters: { status: "todo\nin-progress", query: "print" }, showDone: true },
-    null,
-    { name: "Broken filters", filters: "not-an-object" },
-    { name: "Future canvas", layout: "canvas", swimlane: "priority", checkboxes: "marked", density: "compact", groupBy: "project" },
-  ]
-  const { migrated, failed } = importDev23Views(records)
-  strictEqual(failed.length, 2)
-  deepStrictEqual(failed.map(f => f.index), [1, 2])
-  strictEqual(migrated.length, 2)
-
-  strictEqual(migrated[0]!.name, "Weekly board")
-  strictEqual(migrated[0]!.view.layout, "columns")
-  strictEqual(migrated[0]!.view.group, "assignees")
-  strictEqual(migrated[0]!.view.search, "print")
-  strictEqual(migrated[0]!.view.done, "all")
-  strictEqual(boardView.check(migrated[0]!.view).ok, true)
-
-  strictEqual(migrated[1]!.name, "Future canvas")
-  strictEqual(migrated[1]!.view.layout, "canvas")
-  strictEqual(migrated[1]!.view.swimlane, "priority")
-  strictEqual(migrated[1]!.view.checkboxes, "marked")
-  strictEqual(migrated[1]!.view.density, "compact")
-  strictEqual(boardView.check(migrated[1]!.view).ok, true)
-
-  const missing = unsupportedIn(migrated[1]!.view, new Set(["today", "list", "columns"]))
-  deepStrictEqual(missing.map(m => m.kind), ["layout", "swimlane", "checkboxes", "density"])
+test("Delete and Rename are about the revision that the question showed", async () => {
+  const from = await desk(), { world, me } = from, key = await saved(from, "Delete me", { layout: "list" }), { opened, event, close } = await open(from)
+  opened.select(key)
+  const shown = opened.saved.value!
+  await world.finish(me.call(updateView, { view: key, name: "Do not delete me" }))
+  await rejects(world.finish(opened.delete(shown, event)), code("changed"))
+  await rejects(world.finish(opened.rename(shown, "Mine", event)), code("changed"))
+  deepStrictEqual([me.get(views, key)!.name, opened.start.value], ["Do not delete me", key])
+  await close()
 })
 
-test("copyViewLink writes an obsidian://orbit link that round-trips cleanly back to openBoard input", async () => {
-  const { world, me, clip } = await desk(Alone, "ada")
-  const view: BoardView = { layout: "columns", search: "地图", filters: { priority: ["high"] }, showArchived: true }
-  const { out: { link } } = await world.finish(me.call(copyViewLink, { start: "all", view }))
-  ok(link.startsWith("obsidian://orbit?"))
-  deepStrictEqual(clip.written, [link])
-  const parsed = parseViewLink(link)
-  ok(parsed)
-  strictEqual(parsed.start, "all")
-  strictEqual(sameView(parsed.view ?? {}, view), true)
-  strictEqual(parseViewLink("https://example.com"), null)
-  strictEqual(parseViewLink("obsidian://orbit?board=1&view=not-json"), null)
+test("a view that somebody deletes while it is open leaves All tasks as it is, without its filters, and offers what I had changed", async () => {
+  const from = await desk(), { world, me } = from, gone = async (change: boolean) => {
+    const key = await saved(from, "High", { layout: "columns", filters: { priority: ["high"] } }), { board, opened, close } = await open(from)
+    opened.select(key)
+    if (change) board.set({ search: "ink" })
+    await world.finish(me.call(deleteView, { view: key }, { expect: [me.get(views, key)!.$.revision] }))
+    await world.run()
+    const found = [opened.start.value, board.view.value, board.layout.value, opened.gone.value]
+    await close()
+    return found
+  }
+  deepStrictEqual(await gone(false), ["all", { layout: "list" }, "list", { draft: null }])
+  deepStrictEqual(await gone(true), ["all", { layout: "list" }, "list", { draft: { layout: "columns", filters: { priority: ["high"] }, search: "ink" } }])
 })
 
-test("patchBetween produces minimal updates and clears removed fields", () => {
-  const before: BoardView = { layout: "list", search: "abc", filters: { status: ["todo"], priority: ["high"] }, group: "project", showArchived: true }
-  const after: BoardView = { layout: "columns", filters: { status: ["in-progress"] }, group: null, done: "all" }
-  const diff = patchBetween(before, after)
-  strictEqual(diff.set?.layout, "columns")
-  strictEqual(diff.set?.search, null)
-  strictEqual(diff.set?.showArchived, null)
-  strictEqual(diff.set?.group, null)
-  strictEqual(diff.set?.done, "all")
-  deepStrictEqual(diff.set?.filters, { status: ["in-progress"] })
-  deepStrictEqual(diff.drop, ["priority"])
+test("Undo after deleting a view brings back that view and not the change before it, for a view of the space and for one of this device", async () => {
+  for (const Kind of [Alone, Member]) {
+    const from = await desk(Kind), { world, me } = from, high = await saved(from, "High", { layout: "list" }), normal = await saved(from, "Normal", { layout: "table", search: "ink" }), { board, opened, event, close } = await open(from), names = () => opened.all.value.own.map(one => one.name).sort()
+    opened.select(high)
+    board.did("board.view", ["renamed", "renamed"], await world.finish(opened.rename(opened.saved.value!, "Renamed high", event)))
+    opened.select(normal)
+    board.did("board.view", ["deleted", "deleted"], await world.finish(opened.delete(opened.saved.value!, event)))
+    deepStrictEqual([names(), opened.start.value, opened.gone.value], [["Renamed high"], "all", null])
+    await world.finish(board.undo(event))
+    await world.run()
+    deepStrictEqual([names(), board.name.value[1], board.view.value], [["Normal", "Renamed high"], "Normal", { layout: "table", search: "ink" }])
+    ok(me)
+    await close()
+  }
+})
+
+test("a visit by a link keeps nothing: neither reading, changing nor going back to the saved one touches what this device has", async () => {
+  const from = await desk(), key = await saved(from, "High", { layout: "list", filters: { priority: ["high"] } }), first = await open(from)
+  first.opened.select(key)
+  first.board.show("columns")
+  await first.close()
+  const visit = await open(from, { start: key })
+  strictEqual(visit.board.layout.value, "list")
+  visit.board.set({ search: "visitor" })
+  visit.opened.reset()
+  await visit.close()
+  const again = await open(from)
+  deepStrictEqual([again.opened.start.value, again.board.layout.value, again.board.view.value.search, again.opened.changed.value], [key, "columns", undefined, true])
+  await again.close()
+  const lost = await open(from, { start: "view:nowhere" })
+  deepStrictEqual([lost.opened.start.value, lost.board.view.value, lost.opened.gone.value], ["all", { layout: "list" }, { draft: null }])
+  await lost.close()
+})
+
+test("Today waits for no saved view: its search opens All tasks, and the saved view is as it was", async () => {
+  const from = await desk(), key = await saved(from, "High", { layout: "table", filters: { priority: ["high"] } }), { board, opened, close } = await open(from)
+  deepStrictEqual([board.layout.value, board.name.value[1]], ["today", "Today"])
+  opened.select(key)
+  board.show("today")
+  deepStrictEqual([board.layout.value, board.name.value[1]], ["today", "Today"])
+  board.search("ink")
+  deepStrictEqual([opened.start.value, board.layout.value, board.view.value], ["all", "list", { layout: "list", search: "ink" }])
+  board.search("")
+  strictEqual(board.layout.value, "today")
+  opened.select(key)
+  strictEqual(opened.changed.value, false)
+  await close()
+})
+
+test("a saved view that has only a filter opens alike on the board and in board.list", async () => {
+  const from = await desk(), { world, me, make } = from
+  for (const priority of ["high", "low"]) await make({ title: priority, priority })
+  const key = await saved(from, "High", { filters: { priority: ["high"] } }), { board, close } = await open(from, { start: key }), { out } = await world.finish(me.call(listBoard, { start: key }))
+  deepStrictEqual([board.layout.value, board.shown.value!.count, out.count], ["list", 1, 1])
+  strictEqual(startOf(me, { workspace: "solo", me: "ada", device: "x" }, { view: { layout: "today" } })!.start, "today")
+  await rejects(world.finish(me.call(listBoard, { start: key, after: "item:0:task:gone" })), code("no-place"))
+  await close()
 })
 
 async function seedDataset(orbit: Orbit, world: World, dataset: Data) {
@@ -309,7 +278,7 @@ for (const name of ["ugly", "solo", "broken"] as const) {
       const page: BoardAnswer = (await world.finish(me.call(listBoard, { start: "all", limit: 7, ...(cursor ? { after: cursor } : {}) }))).out
       strictEqual(page.count, openCount)
       strictEqual(page.hidden.done, doneCount)
-      for (const r of page.rows) if (r.kind === "item" && !r.context) pagedIds.push(r.id)
+      for (const r of page.rows) if (r.kind === "item") pagedIds.push(r.id)
       cursor = page.more
     } while (cursor !== null)
     strictEqual(pagedIds.length, openCount)
@@ -327,15 +296,12 @@ for (const name of ["ugly", "solo", "broken"] as const) {
   })
 }
 
-test("updateLook stores opened, changed, and at independently without wiping other fields", async () => {
-  const { world, me } = await desk(Alone, "ada")
+test("what this device remembers of the board is written field by field", async () => {
+  const { world, me } = await desk()
   await world.finish(me.call(updateLook, { place: "ada", opened: "all" }))
-  await world.finish(me.call(updateLook, { place: "ada", at: "item:0:task:1" }))
-  const row = me.get(looks, "ada")!
-  strictEqual(row.opened, "all")
-  strictEqual(row.at, "item:0:task:1")
-  await world.finish(me.call(updateLook, { place: "ada/all", changed: { layout: "columns", showArchived: true } }))
-  deepStrictEqual(me.get(looks, "ada/all")!.changed, { layout: "columns", showArchived: true })
+  await world.finish(me.call(updateLook, { place: "ada", changed: { layout: "columns", fields: [] } }))
+  const { opened, changed, base } = me.get(looks, "ada")!
+  deepStrictEqual([opened, changed, base], ["all", { layout: "columns", fields: [] }, null])
 })
 
 test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", async () => {
@@ -357,7 +323,7 @@ test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent
   }))
   await sync()
 
-  const idsOf = (ans: BoardAnswer) => ans.rows.flatMap(r => r.kind === "item" && !r.context ? [r.id] : [])
+  const idsOf = (ans: BoardAnswer) => ans.rows.flatMap(r => r.kind === "item" ? [r.id] : [])
 
   const adaMine = (await world.finish(ada.orbit.me.call(listBoard, { start: "mine" }))).out
   ok(idsOf(adaMine).includes(adaTask!))

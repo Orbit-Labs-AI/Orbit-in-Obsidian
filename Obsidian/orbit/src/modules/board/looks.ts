@@ -7,17 +7,7 @@ const TODAY: BoardView = {
 
 export function lookOf(kept: unknown): BoardView {
   if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return {}
-  const read: Record<string, unknown> = {}
-  for (const [name, value] of Object.entries(kept)) {
-    if (value === undefined) continue
-    if (name === "layout") {
-      if (typeof value === "string" && value in layouts) read[name] = value
-      else read[name] = "list"
-      continue
-    }
-    if (boardView.check({ [name]: value }).ok) read[name] = value
-  }
-  return read as BoardView
+  return Object.fromEntries(Object.entries(kept).filter(([name, value]) => value !== undefined && boardView.check({ [name]: value }).ok))
 }
 
 export const layoutOf = (view: BoardView): Layout => {
@@ -25,19 +15,12 @@ export const layoutOf = (view: BoardView): Layout => {
   return raw in layouts ? (raw as Layout) : "list"
 }
 
-export function definedView(view: BoardView): BoardView {
-  return Object.fromEntries(Object.entries(view).filter(([, value]) => value !== undefined)) as BoardView
-}
-
 export const askedOf = (view: BoardView): BoardView => {
   const layout = layoutOf(view)
   if (layout === "today") return TODAY
-  const { swimlane: _, ...rest } = definedView(view), merged = { ...taskKind.views[layout], ...rest, layout }
+  const { swimlane: _, ...rest } = view, merged = { ...taskKind.views[layout], ...rest, layout }
   return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
 }
-
-export const countedIn = (view: BoardView): BoardView =>
-  askedOf(layoutOf(view) === "today" ? { ...definedView(view), layout: "list" } : view)
 
 export const orderBy = (field: string, down: boolean): readonly Order[] => field === "rank" ? [{ field }] : [{ field, direction: down ? "desc" : "asc" }, { field: "rank" }]
 

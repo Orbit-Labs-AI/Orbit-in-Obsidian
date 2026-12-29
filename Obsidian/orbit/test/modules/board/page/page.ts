@@ -86,7 +86,7 @@ export async function start() {
     pressCount: () => pressCount,
     listViews: () => orbit.me.call(listViews, {}).then(res => res.out.views),
     seedView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(createView, input as never).then(res => res.out.view),
-    clearLook: () => orbit.me.call(updateLook, { place: me, opened: null, changed: null, at: null }),
+    clearLook: () => orbit.me.call(updateLook, { place: me, opened: null, changed: null, base: null }),
     get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),

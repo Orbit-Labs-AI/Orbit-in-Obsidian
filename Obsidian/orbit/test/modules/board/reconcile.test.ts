@@ -27,7 +27,7 @@ test("board updates today at midnight and on window focus so overdue recalculate
   const surface = {
     stay: {
       me: "ada", workspace: { kind: "solo", name: "" },
-      get: () => undefined,
+      get: () => undefined, all: () => [],
       live: () => () => {},
       answer: () => () => {},
       rights: () => () => {},

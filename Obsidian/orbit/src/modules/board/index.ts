@@ -1,5 +1,4 @@
-import { boardMain, boardModule, looks, openBoard, refusals } from "../../contracts/board.ts"
-import { clipboard } from "../../contracts/services.ts"
+import { boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
 import { tasks as taskRecords } from "../../contracts/task.ts"
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
@@ -8,9 +7,8 @@ import { localDay } from "../../shared/day.ts"
 import { listBoardRows } from "./list.ts"
 import { callsOf } from "./moves.ts"
 import { Tasks } from "./tasks.ts"
-import { createSavedView, deleteOwnSavedView, deleteSavedView, deleteSpaceSavedView, listAllViews, updateSavedView, viewLink } from "./views.ts"
+import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
 import { draw } from "./view/screen.ts"
-import { drawSaveDialog } from "./view/views.ts"
 
 const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"] } as const satisfies Record<string, Words>
 
@@ -19,7 +17,7 @@ export default implement(boardModule, context => {
   return {
     operations: {
       async openBoard(input, { by }) {
-        if (input.of && input.of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!)
+        ofTasks(input.of)
         const ui = context.use(screens), open = () => ui.open(boardMain, input as unknown as Json)
         if (!by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
@@ -39,17 +37,10 @@ export default implement(boardModule, context => {
         for (const { by, input } of calls) tx.do(by, input)
         return { task }
       },
-      updateLook(tx, { place, opened, changed, at }) {
-        const existing = tx.get(looks, place)
-        const patch: Record<string, unknown> = {}
-        if (opened !== undefined) patch.opened = opened
-        if (changed !== undefined) patch.changed = (changed ?? null) as Json
-        if (at !== undefined) patch.at = at
-        if (existing) {
-          if (Object.keys(patch).length > 0) tx.change(looks, place, patch)
-        } else {
-          tx.create(looks, { opened: opened ?? null, changed: (changed ?? null) as Json, at: at ?? null }, { key: place })
-        }
+      updateLook(tx, { place, ...look }) {
+        const patch = look as { opened?: string | null; changed?: Json; base?: Json }
+        if (tx.get(looks, place)) tx.change(looks, place, patch)
+        else tx.create(looks, { opened: null, changed: null, base: null, ...patch }, { key: place })
       },
       createView(tx, input) {
         return createSavedView(tx, info(), input)
@@ -57,32 +48,22 @@ export default implement(boardModule, context => {
       updateView(tx, input) {
         return updateSavedView(tx, info(), input)
       },
-      deleteOwnView(tx, input) {
-        return deleteOwnSavedView(tx, info(), input)
-      },
-      deleteSpaceView(tx, input) {
-        return deleteSpaceSavedView(tx, info(), input)
-      },
       deleteView(tx, input) {
-        return deleteSavedView(tx, info(), input)
+        return deleteSavedView(tx, info(), input, views)
+      },
+      deleteOwnView(tx, input) {
+        return deleteSavedView(tx, info(), input, ownViews)
       },
       listViews(input, eye) {
-        return { views: listAllViews(eye, info(), input.of ?? "task") }
+        ofTasks(input.of)
+        return { views: listViewsOf(eye, info(), info().say) }
       },
       listBoard(input, eye) {
         return listBoardRows(eye, { ...info(), now: context.now() }, input)
       },
-      copyViewLink: {
-        async run(input) {
-          const link = viewLink(input)
-          await context.use(clipboard).write({ text: link })
-          return { link }
-        },
-      },
     },
     gives: {
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device)) },
-      "board.save-view": (screen, stay) => { mount(screen, stay, surface => drawSaveDialog(surface)) },
     },
   }
 })

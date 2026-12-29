@@ -2,7 +2,7 @@ import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put } from "../../../src/contracts/board.ts"
 import { finishTask, limits, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
-import { askedOf, countedIn, fieldsOf, lookOf } from "../../../src/modules/board/looks.ts"
+import { askedOf, fieldsOf, lookOf } from "../../../src/modules/board/looks.ts"
 import { orderOf, sortOf } from "../../../src/modules/board/view/table.ts"
 import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
@@ -62,8 +62,10 @@ test("a card that is archived goes nowhere until it is out of the archive, and n
   ok(refusals.archived.en)
 })
 
-test("a look that this version can't read whole keeps what it can read, and an unknown layout is the list", () => {
-  deepEqual(lookOf({ layout: "canvas", search: "ink", unknownProp: 9, filters: { status: ["todo"] } }), { layout: "list", search: "ink", filters: { status: ["todo"] } })
+test("a look that this version can't read whole keeps what it can read, and a layout that isn't here is drawn as the list and kept as it was named", () => {
+  const canvas = lookOf({ layout: "canvas", search: "ink", unknownProp: 9, filters: { status: ["todo"] } })
+  deepEqual(canvas, { layout: "canvas", search: "ink", filters: { status: ["todo"] } })
+  equal(askedOf(canvas).layout, "list")
   deepEqual(lookOf({ layout: "table", fields: ["due", "status"], group: null, order: [{ field: "title", direction: "desc" }], levels: false }), { layout: "table", fields: ["due", "status"], group: null, order: [{ field: "title", direction: "desc" }], levels: false })
   deepEqual(lookOf({ layout: "columns", done: "some", levels: false }), { layout: "columns", levels: false })
   for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})
@@ -149,7 +151,7 @@ test("the overdue number of a heading and of a column counts the rows that stand
 })
 
 for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, { tags: ["board.filter"] }, () => {
-  const { items, source, known } = reading(data(name)), counts = tally(items, source, countedIn({ layout: "today" }), { fields: ["assignees"] }).values["assignees"]!
+  const { items, source, known } = reading(data(name)), counts = tally(items, source, askedOf({ layout: "list" }), { fields: ["assignees"] }).values["assignees"]!
   ok(known.length > 1)
   for (const { value, count } of counts) equal(count, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
 })

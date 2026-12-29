@@ -1,10 +1,11 @@
-import { taskKind, type Chip } from "../../../contracts/board.ts"
+import { taskKind, type BoardField, type Chip, type Filter } from "../../../contracts/board.ts"
 import { asWritten, component, derived, FilterChip, h, popover, PropertyList, s, state, type Live, type Opens, type Words } from "../../../ui/index.ts"
 import { valueOf } from "../tasks.ts"
 import { pair, type Board } from "./board.ts"
 import { fieldLabel } from "./words.ts"
 
-const words = { filter: ["筛选", "Filter"] } as const satisfies Record<string, Words>
+const words = { filter: ["筛选", "Filter"], missing: ["不在这台设备上", "not on this device"], any: ["不限", "any"], yes: ["是", "yes"], no: ["否", "no"] } as const satisfies Record<string, Words>
+const NAMED: Readonly<Record<string, Words>> = { me: ["我", "me"], "my-agents": ["我的 Agent", "my agents"], today: ["今天", "today"], note: ["这篇笔记", "this note"] }
 const ASKED = ["status", "project", "priority", "assignees"] as const
 export const Toggle = component({
   id: "board-toggle", name: ["筛选条件", "Condition"], purpose: ["按一下只看符合的任务，再按一下取消。", "A press shows only what fits, a second one takes that back."],
@@ -30,12 +31,22 @@ export function faces(board: Board) {
 }
 
 export function inEffect(board: Board) {
-  const known = board.chips().filter(([, chip]) => board.isOn(chip)).flatMap(([, chip]) => Object.keys(chip.filters)), { filters = {} } = board.view.value, { fields } = board.source.value
-  return Object.entries(filters).filter(([field]) => !known.includes(field) && field !== "assignees").map(([field, filter]) => {
-    const chosen = Array.isArray(filter) ? filter.map(value => value === null ? fields[field]?.none ?? "–" : fields[field]?.values?.find(one => one.value === value)?.label ?? String(typeof value === "object" ? value.ref : value)) : []
-    const name = pair(taskKind.fields[field as keyof typeof taskKind.fields]?.name ?? { zh: field, en: field })
-    return h(FilterChip, { key: field, label: chosen.length ? [`${name[0]}：${chosen.join("、")}`, `${name[1]}: ${chosen.join(", ")}`] : name, onRemove: () => board.filter(field, undefined) })
-  })
+  const known = board.chips().filter(([, chip]) => board.isOn(chip)).flatMap(([, chip]) => Object.keys(chip.filters)), { filters = {} } = board.view.value
+  return Object.entries(filters).filter(([field]) => !known.includes(field) && field !== "assignees").map(([field, filter]) =>
+    h(FilterChip, { key: field, label: filterWords(board, field, filter), onRemove: () => board.filter(field, undefined) }))
+}
+/** A filter in words, such as "Priority: High"; a value that this device doesn't know is said to be missing, never shown as its ID. */
+export function filterWords(board: Board, field: string, filter: Filter | undefined): Words {
+  const source = board.source.value.fields[field], meta = field in taskKind.fields ? pair(taskKind.fields[field as BoardField].name) : asWritten(field)
+  const said = (value: unknown): Words => {
+    if (value === null) return source?.none ? asWritten(source.none) : words.missing
+    if (typeof value === "object") return "ref" in value! ? NAMED[value.ref as keyof typeof NAMED] ?? words.missing : words.missing
+    if (typeof value === "boolean") return value ? words.yes : words.no
+    const label = source?.values?.find(one => one.value === value)?.label
+    return label !== undefined ? asWritten(label) : typeof value === "string" && value.includes(":") ? words.missing : asWritten(String(value))
+  }
+  const chosen = filter === undefined ? [words.any] : Array.isArray(filter) ? filter.map(said) : []
+  return chosen.length ? [`${meta[0]}：${chosen.map(one => one[0]).join("、")}`, `${meta[1]}: ${chosen.map(one => one[1]).join(", ")}`] : meta
 }
 
 const Filters = component({

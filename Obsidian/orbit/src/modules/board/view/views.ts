@@ -1,411 +1,137 @@
-import { createView, type BoardView } from "../../../contracts/board.ts"
-import { Refusal, type Screen, type Stay } from "../../../kernel/index.ts"
+import { layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
+import { Refusal } from "../../../kernel/index.ts"
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast,
-  type From, type Line, type Opens, type Surface, type Words,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
 } from "../../../ui/index.ts"
-import type { UnsupportedFeature } from "../views.ts"
+import { builtins, unsupportedIn, type Saved } from "../views.ts"
 import { pair, type Board } from "./board.ts"
+import { filterWords } from "./find.ts"
+import type { Back } from "./opened.ts"
 
+const NAME = 100, KEY = "board.view"
 const words = {
-  views: ["视图", "Views"],
-  onlyMe: ["仅自己可见", "Only for me"],
-  shared: ["团队共享", "Shared"],
-  teamFirst: ["团队首选", "Team’s first view"],
-  sharedFirst: ["团队共享 · 团队首选", "Shared · Team’s first view"],
-  changed: ["已修改", "Changed"],
-  saveChanges: ["存入这个视图", "Keep in this view"],
-  saveAs: ["另存为…", "Save as…"],
-  saveView: ["保存视图…", "Save view…"],
-  reset: ["恢复原样", "Go back to the saved one"],
-  copyLink: ["复制视图链接", "Copy link"],
-  rename: ["重命名…", "Rename…"],
-  setFirst: ["设为团队首选", "Set as team’s first view"],
-  unsetFirst: ["取消团队首选", "Remove as team’s first view"],
-  deleteView: ["删除视图…", "Delete view…"],
-  deleteTitle: ["删除视图“{name}”？", "Delete view “{name}”?"],
-  deleteSays: ["只删除这种看法，里面的任务不变。", "Deletes this way of looking; the tasks in it stay."],
-  deleteAct: ["删除视图", "Delete view"],
-  saveDialogTitle: ["保存视图", "Save the view"],
-  renameDialogTitle: ["重命名视图", "Rename the view"],
-  nameLabel: ["视图名称", "View name"],
-  namePlaceholder: ["例如：本周待办", "For example: This week"],
-  shareLabel: ["让团队都看到", "Show it to everybody in the team"],
-  shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
-  saveBtn: ["保存视图", "Save view"],
-  renameBtn: ["重命名", "Rename"],
-  cancel: ["取消", "Cancel"],
-  actions: ["视图操作", "View actions"],
-  missing: ["找不到这个视图，已显示全部任务。", "This view can’t be found; showing All tasks."],
-  dismiss: ["知道了", "Dismiss"],
-  unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"],
-  saved: ["已保存视图“{name}”", "Saved view “{name}”"],
-  unnamed: ["请写名称", "It needs a name"],
+  views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], shared: ["团队共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
+  keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], rename: ["重命名…", "Rename…"], delete: ["删除视图…", "Delete view…"],
+  deleteTitle: ["删除视图“{name}”？", "Delete view “{name}”?"], deleteSays: ["只删除这种看法，里面的任务不变。", "Deletes this way of looking; the tasks in it stay."], deleteAct: ["删除视图", "Delete view"],
+  saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
+  name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请写名称", "It needs a name"], long: ["最多 {n} 个字", "At most {n} characters"],
+  share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
+  saved: ["已保存视图“{name}”", "Saved view “{name}”"], updated: ["已更新视图“{name}”", "Updated view “{name}”"], renamed: ["已重命名为“{name}”", "Renamed to “{name}”"], deleted: ["已删除视图“{name}”", "Deleted view “{name}”"],
+  changedMeanwhile: ["“{name}”刚被改过，这次没有动它，请再看一眼", "“{name}” has just been changed, so nothing was done; look at it again"], renamedMeanwhile: ["刚被改名为“{name}”，再按一次就改成你写的", "It has just been renamed to “{name}”; press again to use yours"],
+  gone: ["这个视图已不在这里，现在显示全部任务。", "This view isn’t here any more; All tasks is shown."], draft: ["把我的修改存为新视图…", "Save my changes as a new view…"],
+  clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], somebody: ["别处", "Somebody"], theirs: ["用对方的", "Take theirs"], mine: ["保留我的", "Keep mine"],
+  unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
 } as const satisfies Record<string, Words>
+const CHOICES: Readonly<Record<Exclude<ViewField, "filters">, Words>> = {
+  layout: ["布局", "Layout"], search: ["搜索", "Search"], group: ["分组", "Group by"], swimlane: ["泳道", "Swimlanes"], order: ["排序", "Order by"], fields: ["字段", "Fields"], levels: ["子任务缩进", "Subtask levels"],
+  done: ["已完成的", "Finished ones"], showCanceled: ["已取消的", "Canceled ones"], showArchived: ["已归档的", "Archived ones"], checkboxes: ["笔记里的复选框", "Checkboxes of notes"], density: ["疏密", "Density"],
+}
+const joined = (all: readonly Words[]): Words => [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]
+const fieldName = (field: string): Words => field in taskKind.fields ? pair(taskKind.fields[field as keyof typeof taskKind.fields].name) : asWritten(field)
 
-const SaveForm = component({
-  id: "board-save-view-form",
-  name: ["保存视图表单", "Save view form"],
-  purpose: ["填写视图名称，在团队中决定是否共享。", "Enter a view name and, in a team, choose whether to share it."],
-  props: {
-    alone: s.flag(),
-    hostEl: s.own<HTMLElement>(),
-    initialName: s.text(),
-    initialShared: s.flag(),
-    submitLabel: s.words(),
-    onSubmit: s.own<(name: string, shared: boolean, event?: Event) => Promise<void>>(),
-    onCancel: s.own<() => void>(),
-  },
-  words,
-  role: "group",
-  keys: [{ press: "Enter", does: ["保存", "Save"] }],
-  states: { rest: ["输入名称", "Enter a name"] },
-}, ui => {
-  const { initialName, initialShared, hostEl } = ui.props.peek()
-  const name = state(initialName)
-  const shared = state(initialShared)
-  const problem = state<Words | null>(null)
-  const busy = state(false)
-  const submit = async (event?: Event) => {
-    if (busy.peek()) return
-    const trimmed = name.peek().trim()
-    if (!trimmed) { problem.value = words.unnamed; return }
-    busy.value = true
-    problem.value = null
-    try {
-      await ui.props.peek().onSubmit(trimmed, shared.peek(), event)
-    } catch (error) {
-      problem.value = error instanceof Refusal ? pair(error.says) : [String(error), String(error)]
-    } finally {
-      busy.value = false
-    }
+/** One choice of a view in words, such as "Layout: Columns". */
+function choiceWords(board: Board, path: string, view: BoardView): Words {
+  if (path.startsWith("filters/")) return filterWords(board, path.slice("filters/".length), view.filters?.[path.slice("filters/".length)])
+  const field = path as Exclude<ViewField, "filters">, value = view[field], name = CHOICES[field]
+  const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
+    : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
+  return [`${name[0]}：${said[0]}`, `${name[1]}: ${said[1]}`]
+}
+
+/** Runs a change of a view and says what came of it, with the way back. */
+async function change(board: Board, name: string, says: Words, run: () => Promise<Back | null>) {
+  const { ground } = board.surface
+  try {
+    const back = await run()
+    if (back) board.did(KEY, fill(says, { name }), back)
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    toast(ground, { key: KEY, text: error.code === "changed" ? fill(words.changedMeanwhile, { name }) : pair(error.says), tone: "warn" })
   }
-  ui.life.on(hostEl, "keydown", event => {
-    if (event.isComposing || event.key !== "Enter") return
-    const target = event.target as Element | null
-    if (!target?.closest("input[type='text']")) return
+}
+const keep = (board: Board, row: Saved) => (from: From) => change(board, row.name, words.updated, () => board.opened.save(from.event))
+
+const NameForm = component({
+  id: "board-view-form", name: ["视图名称", "Name of a view"], purpose: ["给视图起名或改名，在团队中保存时决定是否共享。", "Names or renames a view and, when it is saved in a team, says whether to share it."],
+  props: { board: s.own<Board>(), row: s.optional(s.own<Saved>()), view: s.own<BoardView>(), layer: s.own<HTMLElement>(), close: s.own<() => void>() }, words, role: "group", keys: [{ press: "Enter", does: ["保存", "Saves it"] }],
+  states: { rest: ["输入名称", "Enter a name"], refused: ["名称不能用，或刚被别处改过", "The name can't be used, or was changed elsewhere"] },
+}, ui => {
+  const { board, row, view, layer, close } = ui.props.peek(), name = state(row?.name ?? ""), shared = state(false), problem = state<Words | null>(null), check = (value: string) => value.trim().length > NAME ? fill(words.long, { n: NAME }) : undefined
+  let shown = row, busy = false
+  const submit = async (event?: Event) => {
+    const typed = name.peek().trim(), wrong = typed ? check(typed) : words.unnamed
+    if (busy || wrong) { problem.value = wrong ?? null; return }
+    busy = true
+    try {
+      if (shown) {
+        const now = [...board.opened.all.peek().own, ...board.opened.all.peek().shared].find(one => one.view === shown!.view) ?? shown
+        if (now.name !== shown.name) { shown = now; problem.value = fill(words.renamedMeanwhile, { name: now.name }); return }
+        board.did(KEY, fill(words.renamed, { name: typed }), await board.opened.rename(now, typed, event))
+      } else {
+        await board.opened.create(typed, view, shared.peek(), event)
+        toast(board.surface.ground, { key: KEY, text: fill(words.saved, { name: typed }) })
+      }
+      close()
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      problem.value = pair(error.says)
+    } finally { busy = false }
+  }
+  ui.life.on(layer, "keydown", event => {
+    if (event.isComposing || event.key !== "Enter" || !(event.target as Element | null)?.closest("input[type='text']")) return
     event.preventDefault()
     event.stopPropagation()
     void submit(event)
   })
-  return ({ alone, submitLabel, onCancel }) => [
-    h(PlainField, {
-      label: words.nameLabel,
-      placeholder: words.namePlaceholder,
-      value: name,
-      kind: "words",
-      first: true,
-    }),
-    !alone && h(Checkbox, { label: words.shareLabel, note: words.shareNote, checked: shared }),
+  return () => [
+    h(PlainField, { label: words.name, placeholder: words.example, value: name, kind: "words", first: true, validate: check }),
+    !row && !board.alone && h(Checkbox, { label: words.share, note: words.shareNote, checked: shared }),
     problem.value && h(AlertBar, { tone: "crit", text: problem.value }),
-    h(ActionRow, {
-      label: words.actions,
-      end: [
-        h(Button, { key: "cancel", label: words.cancel, onPress: () => onCancel() }),
-        h(Button, { key: "save", label: submitLabel, tone: "main", onPress: (from: From) => submit(from.event) }),
-      ],
-    }),
+    h(ActionRow, { label: words.actions, end: [h(Button, { key: "cancel", label: words.cancel, onPress: close }), h(Button, { key: "save", label: row ? words.renameAct : words.save, tone: "main", onPress: (from: From) => submit(from.event) })] }),
   ]
 })
+const naming = (board: Board, view: BoardView, row?: Saved) => ({ ground, life }: From) => openDialog(ground, life, {
+  key: row ? `${KEY}:${row.view}` : KEY, title: row ? words.renameTitle : words.saveTitle, width: "small", start: {}, draw: ({ layer }) => h(NameForm, { board, view, layer: layer.element, close: () => layer.close("done"), ...row && { row } }),
+})
 
-const RenameForm = component({
-  id: "board-rename-view-form",
-  name: ["重命名视图表单", "Rename view form"],
-  purpose: ["修改已保存视图的名称。", "Rename a saved view."],
-  props: {
-    hostEl: s.own<HTMLElement>(),
-    initialName: s.text(),
-    onSubmit: s.own<(name: string, event?: Event) => Promise<void>>(),
-    onCancel: s.own<() => void>(),
-  },
-  words,
-  role: "group",
-  keys: [{ press: "Enter", does: ["重命名", "Rename"] }],
-  states: { rest: ["输入新名称", "Enter a new name"] },
-}, ui => {
-  const { initialName, hostEl } = ui.props.peek()
-  const name = state(initialName)
-  const problem = state<Words | null>(null)
-  const busy = state(false)
-  const submit = async (event?: Event) => {
-    if (busy.peek()) return
-    const trimmed = name.peek().trim()
-    if (!trimmed) { problem.value = words.unnamed; return }
-    busy.value = true
-    problem.value = null
-    try {
-      await ui.props.peek().onSubmit(trimmed, event)
-    } catch (error) {
-      problem.value = error instanceof Refusal ? pair(error.says) : [String(error), String(error)]
-    } finally {
-      busy.value = false
-    }
+const viewsMenu = (board: Board): Opens => menu(() => {
+  const { opened } = board, today = opened.today.value, { own, shared } = opened.all.value, row = today ? undefined : opened.saved.value, changed = opened.changed.value, mine = opened.mine.value, lines: Line[] = []
+  const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length + 1, ...more }) }
+  const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
+  for (const { start, name } of builtins(board.stay.workspace.kind)) open(start, pair(name), "open")
+  for (const one of own) open(one.view, asWritten(one.name), "change", board.alone ? undefined : words.onlyMe)
+  for (const one of shared) open(one.view, asWritten(one.name), "talk", words.shared)
+  if (row && changed && mine && !opened.clash.value) add("keep", words.keep, "share", { icon: "save", onPress: keep(board, row) })
+  if (row && changed) add("reset", words.reset, "share", { icon: "rotate-ccw", onPress: () => opened.reset() })
+  if (!today) add("save-as", row ? words.saveAs : words.saveView, "share", { icon: "bookmark-plus", onPress: naming(board, board.view.peek()) })
+  if (row && mine) {
+    add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
+    add("delete", words.delete, "danger", { icon: "trash-2", onPress: confirm({ title: fill(words.deleteTitle, { name: row.name }), says: words.deleteSays, act: { label: words.deleteAct, onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) } }) })
   }
-  ui.life.on(hostEl, "keydown", event => {
-    if (event.isComposing || event.key !== "Enter") return
-    const target = event.target as Element | null
-    if (!target?.closest("input[type='text']")) return
-    event.preventDefault()
-    event.stopPropagation()
-    void submit(event)
-  })
-  return ({ onCancel }) => [
-    h(PlainField, {
-      label: words.nameLabel,
-      placeholder: words.namePlaceholder,
-      value: name,
-      kind: "words",
-      first: true,
-    }),
-    problem.value && h(AlertBar, { tone: "crit", text: problem.value }),
-    h(ActionRow, {
-      label: words.actions,
-      end: [
-        h(Button, { key: "cancel", label: words.cancel, onPress: () => onCancel() }),
-        h(Button, { key: "rename", label: words.renameBtn, tone: "main", onPress: (from: From) => submit(from.event) }),
-      ],
-    }),
-  ]
-})
-
-export function openSaveViewDialog(board: Board, from: From, initialShared = false) {
-  openDialog(from.ground, from.life, {
-    key: "board.save-view",
-    title: words.saveDialogTitle,
-    width: "small",
-    start: {},
-    draw: form => h(SaveForm, {
-      alone: board.alone,
-      hostEl: form.layer.element,
-      initialName: "",
-      initialShared: board.alone ? false : initialShared,
-      submitLabel: words.saveBtn,
-      onCancel: () => form.layer.close("closed"),
-      onSubmit: async (name, shared, event) => {
-        await board.createSavedView(name, shared, event)
-        form.layer.close("done")
-      },
-    }),
-  })
-}
-
-export function openRenameViewDialog(board: Board, from: From) {
-  const active = board.activeSaved.peek()
-  if (!active) return
-  openDialog(from.ground, from.life, {
-    key: `board.rename-view:${active.row.view}`,
-    title: words.renameDialogTitle,
-    width: "small",
-    start: {},
-    draw: form => h(RenameForm, {
-      hostEl: form.layer.element,
-      initialName: active.row.name,
-      onCancel: () => form.layer.close("closed"),
-      onSubmit: async (name, event) => {
-        await board.renameActiveView(name, event)
-        form.layer.close("done")
-      },
-    }),
-  })
-}
-
-export function drawSaveDialog(surface: Surface<Screen, Stay>) {
-  const { stay, screen, ground } = surface
-  const alone = stay.workspace.kind === "solo"
-  const input = (screen.input ?? {}) as { readonly name?: string; readonly of?: string; readonly view?: BoardView; readonly shared?: boolean }
-  return () => h(SaveForm, {
-    alone,
-    hostEl: screen.el,
-    initialName: input.name ?? "",
-    initialShared: !alone && Boolean(input.shared),
-    submitLabel: words.saveBtn,
-    onCancel: () => screen.close(),
-    onSubmit: async (name, shared, event) => {
-      const press = screen.pressed(event)
-      await stay.call(createView, { name, ...(input.of && { of: input.of }), view: input.view ?? { layout: "list" }, ...(!alone && { shared }) }, press ? { press } : {})
-      toast(ground, { key: "board.view", text: fill(words.saved, { name }) })
-      screen.close()
-    },
-  })
-}
-
-export function viewsMenu(board: Board): Opens {
-  return menu(() => {
-    const lines: Line[] = []
-    const current = board.start.value
-    const saved = board.savedViews.value
-    const active = board.activeSaved.value
-    const dirty = board.dirty.value
-    const editable = board.canEditView.value
-    let order = 0
-
-    for (const one of board.builtins()) {
-      lines.push({
-        id: `board.view.builtin.${one.start}`,
-        label: pair(one.name),
-        ...(current === one.start && { icon: "check" }),
-        section: "open",
-        order: ++order,
-        onPress: () => board.selectView(one.start),
-      })
-    }
-
-    for (const row of saved.own) {
-      lines.push({
-        id: `board.view.own.${row.view}`,
-        label: asWritten(row.name),
-        ...(current === row.view && { icon: "check" }),
-        ...(!board.alone && { note: words.onlyMe }),
-        section: "change",
-        order: ++order,
-        onPress: () => board.selectView(row.view),
-      })
-    }
-
-    if (!board.alone) {
-      for (const row of saved.shared) {
-        const isFirst = row.view === saved.first
-        lines.push({
-          id: `board.view.shared.${row.view}`,
-          label: asWritten(row.name),
-          ...(current === row.view && { icon: "check" }),
-          note: isFirst ? words.sharedFirst : words.shared,
-          section: "talk",
-          order: ++order,
-          onPress: () => board.selectView(row.view),
-        })
-      }
-    }
-
-    if (active && dirty && editable) {
-      lines.push({
-        id: "board.view.save-changes",
-        label: words.saveChanges,
-        icon: "save",
-        section: "share",
-        order: ++order,
-        onPress: (from: From) => board.saveViewChanges(from.event),
-      })
-    }
-    if (active && dirty) {
-      lines.push({
-        id: "board.view.reset",
-        label: words.reset,
-        icon: "rotate-ccw",
-        section: "share",
-        order: ++order,
-        onPress: () => board.resetView(),
-      })
-    }
-    lines.push({
-      id: "board.view.save-as",
-      label: active ? words.saveAs : words.saveView,
-      icon: "bookmark-plus",
-      section: "share",
-      order: ++order,
-      onPress: (from: From) => openSaveViewDialog(board, from),
-    })
-    lines.push({
-      id: "board.view.copy-link",
-      label: words.copyLink,
-      icon: "link",
-      section: "share",
-      order: ++order,
-      onPress: (from: From) => board.copyCurrentViewLink(from.event),
-    })
-
-    if (active && editable) {
-      lines.push({
-        id: "board.view.rename",
-        label: words.rename,
-        icon: "pencil",
-        section: "other",
-        order: ++order,
-        onPress: (from: From) => openRenameViewDialog(board, from),
-      })
-      if (!board.alone && active.kind === "space" && active.row.shared) {
-        const isFirst = active.row.view === saved.first
-        lines.push({
-          id: "board.view.first",
-          label: isFirst ? words.unsetFirst : words.setFirst,
-          icon: "star",
-          section: "other",
-          order: ++order,
-          onPress: (from: From) => board.toggleFirstView(from.event),
-        })
-      }
-      lines.push({
-        id: "board.view.delete",
-        label: words.deleteView,
-        icon: "trash-2",
-        section: "danger",
-        order: ++order,
-        onPress: confirm({
-          title: fill(words.deleteTitle, { name: active.row.name }),
-          says: words.deleteSays,
-          act: { label: words.deleteAct, onPress: (from: From) => board.deleteActiveView(from.event) },
-        }),
-      })
-    }
-
-    return lines
-  }, { label: words.views })
-}
+  return lines
+}, { label: words.views })
 
 export const ViewHeading = component({
-  id: "board-view-heading",
-  name: ["视图标题", "View heading"],
-  purpose: ["显示当前视图名称，按下打开视图列表和操作。", "Shows the current view name and opens the list of views and actions."],
-  props: { board: s.own<Board>() },
-  words,
-  role: "none",
-  keys: [{ press: "Enter", does: ["打开视图列表", "Opens the list of views"] }],
-  states: { rest: ["当前视图", "Current view"] },
-}, () => ({ board }) => h(Button, { label: board.activeName.value, icon: "chevron-down", onPress: viewsMenu(board) }))
+  id: "board-view-heading", name: ["视图标题", "View heading"], purpose: ["显示当前视图名称，按下打开视图列表和操作。", "Shows the current view name and opens the list of views and actions."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [{ press: "Enter", does: ["打开视图列表", "Opens the list of views"] }], states: { rest: ["当前视图", "Current view"] },
+}, () => ({ board }) => h(Button, { label: board.name.value, icon: "chevron-down", onPress: viewsMenu(board) }))
 
-export const ChangedStrip = component({
-  id: "board-view-changed",
-  name: ["视图已修改", "View changed"],
-  purpose: ["已保存视图被修改后，提供存入、另存为或恢复原样。", "When a saved view is changed, offers keeping, saving a copy, or resetting."],
-  props: { board: s.own<Board>() },
-  words,
-  role: "none",
-  keys: [],
-  states: { rest: ["已修改", "Changed"] },
+export const ViewNews = component({
+  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["已保存的视图被自己或别人修改、或者不在了，说明情况并给出出路。", "Says that a saved view was changed, by oneself or by somebody else, or is gone, with the ways out."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
 }, () => ({ board }) => {
-  if (!board.dirty.value) return null
-  return h(ActionRow, { label: words.actions },
-    sentence(words.changed, {}),
-    board.canEditView.value && h(Button, { key: "keep", label: words.saveChanges, onPress: (from: From) => board.saveViewChanges(from.event) }),
-    h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => openSaveViewDialog(board, from) }),
-    h(Button, { key: "reset", label: words.reset, onPress: () => board.resetView() }),
-  )
+  const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
+  if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
+  if (!row || opened.today.value || !opened.changed.value) return null
+  const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? words.somebody : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
+  return [
+    clash && h(AlertBar, { tone: "warn", text: fill(words.clash, { who, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: words.theirs, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
+    h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keep, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.reset, onPress: () => opened.reset() })),
+  ]
 })
 
-export const MissingViewBar = component({
-  id: "board-missing-view",
-  name: ["视图不存在提示", "Missing view notice"],
-  purpose: ["打开的视图已被删除或不存在时说明已显示全部任务。", "Explains that the requested view is gone and All tasks is shown."],
-  props: { board: s.own<Board>() },
-  words,
-  role: "none",
-  keys: [],
-  states: { rest: ["找不到视图", "View not found"] },
-}, () => ({ board }) => board.missingView.value ? h(AlertBar, {
-  tone: "warn",
-  text: words.missing,
-  exits: [{ label: words.dismiss, onPress: () => { board.missingView.value = false } }],
-}) : null)
-
-export function unsupportedLine(items: readonly UnsupportedFeature[]) {
-  if (!items.length) return null
-  const parts: Words = [items.map(one => one.label.zh).join("、"), items.map(one => one.label.en).join(", ")]
-  return sentence(fill(words.unsupported, { parts }), {})
+export function unsupportedLine(view: BoardView) {
+  const missing = unsupportedIn(view)
+  return missing.length > 0 && sentence(fill(words.unsupported, { parts: joined(missing.map(pair)) }), {})
 }
-
-export const viewBesideNote = (board: Board): Words | undefined => {
-  if (board.alone) return undefined
-  if (board.activeFirst.value) return words.teamFirst
-  if (board.activeShared.value) return words.shared
-  return undefined
-}
+export const besideOf = (board: Board): Words | undefined => { const row = board.opened.saved.value; return row && "shared" in row && row.shared ? words.shared : undefined }

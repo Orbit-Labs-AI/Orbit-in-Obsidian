@@ -1,7 +1,6 @@
-import { collection, command, contract, dialog, each, either, flag, json, key, list, maybe, named, number, one, operation, orNull, shape, text, view, way, whole, writes } from "../kernel/index.ts"
+import { collection, command, contract, either, flag, json, key, list, maybe, named, number, one, operation, orNull, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Key, Language, Of, Rec, Type } from "../kernel/index.ts"
 import { detailModule } from "./detail.ts"
-import { clipboard } from "./services.ts"
 import { projects } from "./project.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
 
@@ -42,8 +41,6 @@ export interface Order {
 
 export const densities = { comfortable: { zh: "宽松", en: "Comfortable" }, compact: { zh: "紧凑", en: "Compact" } } as const satisfies Record<string, Name>
 export const checkboxChoices = { none: { zh: "不显示", en: "None" }, marked: { zh: "带人、日期或优先级的", en: "Those with a name, a day or a priority" }, all: { zh: "全部", en: "All" } } as const satisfies Record<string, Name>
-export const viewFields = ["layout", "search", "filters", "group", "swimlane", "order", "fields", "levels", "done", "showCanceled", "showArchived", "checkboxes", "density"] as const
-export type ViewField = (typeof viewFields)[number]
 
 export type HiddenState = "done" | "canceled" | "archived"
 
@@ -129,53 +126,25 @@ export const layouts = {
 export type Layout = keyof typeof layouts
 
 const field = text(60)
-const layoutType = text(40, { zh: "布局：今天、列表、表格、分列或图谱", en: "The layout: today, list, table, columns or graph" })
-const searchType = text(200, { zh: "标题、标签或项目里的文字", en: "Words in title, tags or project" })
-const filtersType = named(filter, boardLimits.filters, field, { zh: "每个字段要满足什么；同一字段的值满足一个即可", en: "What each field has to be; one of its values is enough" })
-const groupType = orNull(field, { zh: "按哪个字段分组；分列时就是列", en: "The field of the groups; with columns, of the columns" })
-const swimlaneType = orNull(field, { zh: "分列时横向再按哪个字段分", en: "With columns, the field of the bands across them" })
-const orderType = list(shape({ field, direction: maybe(one(["asc", "desc"])) }), boardLimits.order, { zh: "排序；rank 是手动顺序", en: "The order; rank is the order by hand" })
-const fieldsType = list(field, boardLimits.columns, { zh: "显示哪些字段，按这个顺序", en: "Which fields are shown, in this order" })
-const levelsType = flag({ zh: "子任务缩进在父任务下", en: "Subtasks stand below their parent" })
-const doneType = either(one(["all"]), whole(0, 100_000))
-const showCanceledType = flag({ zh: "显示已取消的", en: "Show canceled ones" })
-const showArchivedType = flag({ zh: "显示已归档的", en: "Show archived ones" })
-const checkboxesType = one(checkboxChoices, { zh: "是否列出笔记里的复选框", en: "Whether checkboxes of notes are listed" })
-const densityType = one(densities)
-
 const parts = {
-  layout: maybe(layoutType),
-  search: maybe(searchType),
-  filters: maybe(filtersType),
-  group: maybe(groupType),
-  swimlane: maybe(swimlaneType),
-  order: maybe(orderType),
-  fields: maybe(fieldsType),
-  levels: maybe(levelsType),
-  done: maybe(doneType, { zh: "显示多少已完成的，最近完成的在先", en: "How many finished ones are shown, the latest first" }),
-  showCanceled: maybe(showCanceledType),
-  showArchived: maybe(showArchivedType),
-  checkboxes: maybe(checkboxesType),
-  density: maybe(densityType),
+  layout: maybe(text(40, { zh: "布局：今天、列表、表格、分列或图谱", en: "The layout: today, list, table, columns or graph" })),
+  search: maybe(text(200, { zh: "标题、标签或项目里的文字", en: "Words in title, tags or project" })),
+  filters: maybe(named(filter, boardLimits.filters, field, { zh: "每个字段要满足什么；同一字段的值满足一个即可", en: "What each field has to be; one of its values is enough" })),
+  group: maybe(orNull(field, { zh: "按哪个字段分组；分列时就是列", en: "The field of the groups; with columns, of the columns" })),
+  swimlane: maybe(orNull(field, { zh: "分列时横向再按哪个字段分", en: "With columns, the field of the bands across them" })),
+  order: maybe(list(shape({ field, direction: maybe(one(["asc", "desc"])) }), boardLimits.order, { zh: "排序；rank 是手动顺序", en: "The order; rank is the order by hand" })),
+  fields: maybe(list(field, boardLimits.columns, { zh: "显示哪些字段，按这个顺序；空的就只显示标题", en: "Which fields are shown, in this order; with none, only the title" })),
+  levels: maybe(flag({ zh: "子任务缩进在父任务下", en: "Subtasks stand below their parent" })),
+  done: maybe(either(one(["all"]), whole(0, 100_000)), { zh: "显示多少已完成的，最近完成的在先", en: "How many finished ones are shown, the latest first" }),
+  showCanceled: maybe(flag({ zh: "显示已取消的", en: "Show canceled ones" })),
+  showArchived: maybe(flag({ zh: "显示已归档的", en: "Show archived ones" })),
+  checkboxes: maybe(one(checkboxChoices, { zh: "是否列出笔记里的复选框", en: "Whether checkboxes of notes are listed" })),
+  density: maybe(one(densities)),
 }
+export type ViewField = keyof typeof parts
+export const viewFields = Object.keys(parts) as [ViewField, ...ViewField[]]
 export const boardView = shape(parts)
 export type BoardView = Of<typeof boardView>
-export const boardViewPatch = shape({
-  layout: maybe(orNull(layoutType)),
-  search: maybe(orNull(searchType)),
-  filters: maybe(orNull(named(orNull(filter), boardLimits.filters, field))),
-  group: maybe(groupType),
-  swimlane: maybe(swimlaneType),
-  order: maybe(orNull(orderType)),
-  fields: maybe(orNull(fieldsType)),
-  levels: maybe(orNull(levelsType)),
-  done: maybe(orNull(doneType)),
-  showCanceled: maybe(orNull(showCanceledType)),
-  showArchived: maybe(orNull(showArchivedType)),
-  checkboxes: maybe(orNull(checkboxesType)),
-  density: maybe(orNull(densityType)),
-})
-export type BoardViewPatch = Of<typeof boardViewPatch>
 
 export const todayParts = {
   "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
@@ -284,21 +253,8 @@ export const refusals = {
 
 export type ViewKey = Key<"view">
 const viewRecordFields = {
-  name: text(100, { zh: "视图的名称", en: "The name of the view" }),
-  of: text(40, { zh: "显示哪一类", en: "What it shows: task, decision or review" }),
-  layout: parts.layout,
-  search: parts.search,
-  filters: named(filter, boardLimits.filters, field),
-  group: parts.group,
-  swimlane: parts.swimlane,
-  order: parts.order,
-  fields: each(field, boardLimits.columns),
-  levels: parts.levels,
-  done: parts.done,
-  showCanceled: parts.showCanceled,
-  showArchived: parts.showArchived,
-  checkboxes: parts.checkboxes,
-  density: parts.density,
+  name: text(100, { zh: "视图的名称", en: "The name of the view" }), of: text(40, { zh: "显示哪一类", en: "What it shows: task, decision or review" }),
+  ...parts, filters: named(filter, boardLimits.filters, field),
 }
 export const views = collection({
   id: "board.views", feature: "board.shared-views", name: { zh: "视图", en: "Views" },
@@ -306,7 +262,6 @@ export const views = collection({
   fields: {
     ...viewRecordFields,
     shared: flag({ zh: "团队都能看到；否则只在自己的列表里", en: "Everybody sees it; otherwise it stands only in the list of whoever made it" }),
-    first: flag({ zh: "还没有选过的人先看到它", en: "Whoever hasn't chosen yet begins with it" }),
   },
 })
 export const ownViews = collection({
@@ -320,19 +275,14 @@ export const ownViews = collection({
 export type SavedView = Rec<typeof views>
 export type OwnSavedView = Rec<typeof ownViews>
 
-export const viewRights = { create: ["member"], share: ["member"], update: ["made", "maintains"], first: ["maintains"], delete: ["made", "maintains"] } as const
-
 const written = shape({ view: key("view") })
 const called = text(100, { zh: "视图的名称", en: "The name of the view" })
 const whichView = key("view", { zh: "哪个视图", en: "Which view" })
 const share = maybe(flag({ zh: "让团队都看到", en: "Show it to everybody in the team" }))
 const toEverybody = { yes: { zh: "团队都能看到", en: "for everybody in the team" }, no: { zh: "只在自己的列表里", en: "only in one's own list" } } as const
-const firstForAll = { zh: "还没有选过的人先看到它", en: "whoever hasn't chosen yet begins with it" } as const
-const saysView = (verb: Name) => <I extends { readonly view: string; readonly name?: string | undefined; readonly shared?: boolean | undefined; readonly first?: boolean | undefined }>({ view, name, shared, first }: I, language: Language, nameOf: (key: string) => string): string => {
-  const more = [...name ? [name] : [], ...shared === undefined ? [] : [toEverybody[shared ? "yes" : "no"][language]], ...first ? [firstForAll[language]] : []].join(language === "zh" ? "，" : ", ")
-  return language === "zh" ? `${verb.zh}“${nameOf(view)}”${more && `：${more}`}` : `${verb.en} ${nameOf(view)}${more && `: ${more}`}`
-}
-const updatedViewFields = ["name", "layout", "search", "filters", "group", "swimlane", "order", "fields", "levels", "done", "showCanceled", "showArchived", "checkboxes", "density"] as const
+const saysView = (verb: Name) => <I extends { readonly view: string; readonly name?: string | undefined }>({ view, name }: I, language: Language, nameOf: (key: string) => string): string =>
+  language === "zh" ? `${verb.zh}“${nameOf(view)}”${name ? `：${name}` : ""}` : `${verb.en} ${nameOf(view)}${name ? `: ${name}` : ""}`
+const taken = said("已有这个名称的视图", "A view has this name already"), unnamed = said("请写名称", "It needs a name"), noView = said("找不到这个视图", "This view can't be found"), noKind = said("没有启用能显示它的模块", "No module that shows it is on")
 
 export const createView = operation({
   id: "board.create-view", feature: "board.shared-views", does: "write", agent: "may",
@@ -340,70 +290,51 @@ export const createView = operation({
   input: shape({ name: called, of: maybe(text(40)), view: boardView, shared: share }), output: written,
   writes: [writes(views, { create: true }), writes(ownViews, { create: true })],
   says: ({ name, shared }, language) => `${language === "zh" ? `保存视图“${name}”` : `Save the view ${name}`}${shared ? `${language === "zh" ? "，" : ", "}${toEverybody.yes[language]}` : ""}`,
-  refuses: { taken: { zh: "已有这个名称的视图", en: "A view has this name already" }, unnamed: { zh: "请写名称", en: "It needs a name" } },
+  refuses: { taken, unnamed, "no-kind": noKind, "not-shared": { zh: "个人空间没有团队共享视图", en: "A personal workspace has no shared team views" } },
   example: { input: { name: "To the printer", view: { layout: "list", filters: { project: ["project:guide"], status: ["todo", "in-progress"] }, group: "assignees" } } },
 })
 export const updateView = operation({
   id: "board.update-view", feature: "board.shared-views", does: "write", agent: "asks",
-  name: { zh: "修改视图", en: "Change a view" }, what: { zh: "改名、设为最先显示，或存入现在的样子；只写要改的，写空或用 clear 就去掉。", en: "Renames it, puts it first, or keeps how it looks now. Only what changes; null or clear takes it out." },
+  name: { zh: "修改视图", en: "Change a view" }, what: { zh: "改名，或存入现在的样子；只写要改的，用 clear 或 drop 去掉。", en: "Renames it, or keeps how it looks now. Only what changes; clear and drop take things out." },
   input: shape({
-    view: whichView, name: maybe(called), set: maybe(boardViewPatch),
+    view: whichView, name: maybe(called), set: maybe(boardView),
     clear: maybe(list(one(viewFields), 20, { zh: "清空这些视图项，恢复默认", en: "Fields to clear back to unset" })),
     drop: maybe(list(field, boardLimits.filters, { zh: "去掉这些字段的筛选", en: "Filters that are taken out" })),
-    shared: share, first: maybe(flag({ zh: "还没有选过的人先看到它", en: "Whoever hasn't chosen yet begins with it" })),
+    first: maybe(flag({ zh: "还没有选过的人先看到它", en: "Whoever hasn't chosen yet begins with it" })),
   }), output: written,
-  writes: [writes(views, { fields: [...updatedViewFields, "shared", "first"] }), writes(ownViews, { fields: [...updatedViewFields] })],
+  writes: [writes(views, { fields: ["name", ...viewFields] }), writes(ownViews, { fields: ["name", ...viewFields] })],
   says: saysView({ zh: "修改视图", en: "Change the view" }),
-  refuses: {
-    taken: { zh: "已有这个名称的视图", en: "A view has this name already" },
-    unnamed: { zh: "请写名称", en: "It needs a name" },
-    "scope-fixed": { zh: "仅自己可见的视图和团队共享视图分开存放，不能直接互换，请另存为新视图", en: "Private and shared views are kept apart and cannot be switched in place; save a copy instead" },
-    "not-shared": { zh: "只有团队共享视图可以设为团队首选", en: "Only a shared view can be the team's first view" },
-  },
+  refuses: { taken, unnamed, missing: noView, "not-yours": { zh: "不能修改这个视图，请另存为自己的副本", en: "You cannot change this view; save a copy of your own instead" }, "maintainers-only": { zh: "团队先看到哪个视图由维护者决定，现在还没有维护者", en: "A maintainer decides which view the team sees first, and there is none yet" } },
 })
-const deleteSpaceView = operation({
-  id: "board.delete-shared-view", feature: "board.shared-views", does: "write", agent: "asks",
-  name: { zh: "删除空间视图", en: "Delete a space view" }, what: { zh: "删除保存在空间里的视图。", en: "Deletes a view stored in the space." },
-  input: shape({ view: whichView }), output: written,
-  writes: [writes(views, { delete: true })],
-  says: saysView({ zh: "删除视图", en: "Delete the view" }),
-})
-const deleteOwnView = operation({
-  id: "board.delete-own-view", feature: "board.shared-views", does: "write", agent: "asks",
-  name: { zh: "删除个人视图", en: "Delete a personal view" }, what: { zh: "删除仅保存在这台设备上的个人视图。", en: "Deletes a personal view stored on this device." },
-  input: shape({ view: whichView }), output: written,
-  writes: [writes(ownViews, { delete: true })],
-  says: saysView({ zh: "删除视图", en: "Delete the view" }),
-})
+const deletes = { feature: "board.shared-views", does: "write", agent: "asks", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
 export const deleteView = operation({
-  id: "board.delete-view", feature: "board.shared-views", does: "write", agent: "asks",
-  with: [deleteOwnView, deleteSpaceView],
+  ...deletes, id: "board.delete-view", writes: [writes(views, { delete: true })],
   name: { zh: "删除视图", en: "Delete a view" }, what: { zh: "只删除这种看法，里面的任务不变。", en: "Deletes this way of looking; the tasks in it stay." },
-  input: shape({ view: whichView }), output: written,
-  writes: [],
-  says: saysView({ zh: "删除视图", en: "Delete the view" }),
 })
-export { deleteOwnView, deleteSpaceView }
+export const deleteOwnView = operation({
+  ...deletes, id: "board.delete-own-view", writes: [writes(ownViews, { delete: true })],
+  name: { zh: "删除个人视图", en: "Delete a personal view" }, what: { zh: "在团队里，删除仅保存在这台设备上的个人视图。", en: "In a team, deletes a personal view that is kept on this device only." },
+})
 
 export const looks = collection({
   id: "board.looks", feature: "board.device-view", name: { zh: "这台设备上的看板", en: "The board on this device" }, place: "device", most: 200,
   key: { place: text(300) },
   fields: {
     opened: maybe(text(200, { zh: "上次打开的视图", en: "The view that was open last" })),
-    changed: maybe(json(20_000, { zh: "还没有保存的修改", en: "What was changed and not saved" })),
-    at: maybe(text(400, { zh: "看到哪一行", en: "The row that was in sight" })),
+    changed: maybe(json(20_000, { zh: "现在的样子，含还没有保存的修改", en: "How it looks now, with what isn't saved yet" })),
+    base: maybe(json(20_000, { zh: "修改从视图的哪个样子开始", en: "How the view looked when the changes began" })),
   },
 })
 export const updateLook = operation({
   id: "board.update-look", feature: "board.device-view", does: "write", silent: true, agent: "may",
-  name: { zh: "记住看板的样子", en: "Remember how the board looks" }, what: { zh: "在这台设备上记住上次的视图、看到哪里和还没保存的修改。", en: "Remembers on this device which view was open, how far one had read and what isn't saved yet." },
+  name: { zh: "记住看板的样子", en: "Remember how the board looks" }, what: { zh: "在这台设备上记住上次的视图和还没保存的修改。", en: "Remembers on this device which view was open and what isn't saved yet." },
   input: shape({
     place: text(300, { zh: "谁的看板", en: "Whose board" }),
     opened: maybe(orNull(text(200))),
     changed: maybe(orNull(boardView, { zh: "现在的样子", en: "How it looks now" })),
-    at: maybe(orNull(text(400))),
+    base: maybe(orNull(boardView)),
   }),
-  writes: [writes(looks, { create: true, fields: ["opened", "changed", "at"] })],
+  writes: [writes(looks, { create: true, fields: ["opened", "changed", "base"] })],
 })
 
 const kindOf = maybe(text(40, { zh: "显示哪一类：task、decision 或 review；不写就是任务", en: "What is shown: task, decision or review; tasks without it" }))
@@ -413,20 +344,17 @@ export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
   name: { zh: "打开看板", en: "Open the board" },
   what: { zh: "打开看板，可以指定视图或筛选；只影响这一次打开。", en: "Opens the board, with a view or filters if you like, for this visit only." },
-  input: shape({
-    of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }),
-    item: maybe(text<Key>(400, { zh: "停在哪一条", en: "The item that is in sight" })),
-  }),
+  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }) }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
-  refuses: { "no-view": { zh: "找不到这个视图", en: "This view can't be found" }, "no-kind": { zh: "没有启用能显示它的模块", en: "No module that shows it is on" } },
+  refuses: { "no-view": noView, "no-kind": noKind },
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
 })
 
 const totals = { count: whole(0, 1e6), all: whole(0, 1e6), done: whole(0, 1e6), sums: named(number(-1e12, 1e12), boardLimits.columns) }
 const row = either(
-  shape({ kind: one(["group", "swimlane"]), key: text(1_000), field, value: plain, label: text(300), empty: flag(), collapsed: flag(), ...totals }),
+  shape({ kind: one(["group"]), key: text(1_000), field, value: plain, label: text(300), empty: flag(), collapsed: flag(), ...totals }),
   shape({
-    kind: one(["item"]), key: text(1_000), id: text(400), group: plain, swimlane: plain, context: flag(), level: whole(0, 100), path: list(text(400), 100),
+    kind: one(["item"]), key: text(1_000), id: text(400), group: plain, level: whole(0, 100), path: list(text(400), 100),
     item: json(8_000, { zh: "条目的字段：编号、标题、状态、版本，以及视图里的字段", en: "Its fields: key, title, state, revision, and those of the view" }),
   }),
 )
@@ -441,7 +369,7 @@ export const listBoard = operation({
     issues: list(shape({ kind: text(40), id: maybe(text(400)), parent: maybe(text(400)), field: maybe(text(60)), ref: maybe(text(40)) }), 100),
     more: orNull(text(2_600)),
   }),
-  refuses: { "no-view": { zh: "找不到这个视图", en: "This view can't be found" }, "no-kind": { zh: "没有启用能显示它的模块", en: "No module that shows it is on" } },
+  refuses: { "no-view": noView, "no-kind": noKind, "no-place": { zh: "上一页最后的条目已不在这里，请从头再读", en: "The last item of the page before is gone; read from the beginning" } },
   example: { input: { of: "task", view: { filters: { ready: [true] }, group: "project" }, limit: 20 } },
 })
 export type BoardAnswer = Of<typeof listBoard.output>
@@ -451,7 +379,7 @@ export const listViews = operation({
   id: "board.list-views", feature: "board.shared-views", does: "read", agent: "may",
   name: { zh: "列出视图", en: "List the views" }, what: { zh: "自带的、自己的和团队共享的视图。", en: "Those that are always there, one's own and those of the team." },
   input: shape({ of: kindOf }),
-  output: shape({ views: list(shape({ start: text(200), name: text(100), of: text(40), shared: flag(), first: flag(), mine: flag(), view: boardView }), boardLimits.views) }),
+  output: shape({ views: list(shape({ start: text(200), name: text(100), of: text(40), shared: flag(), mine: flag(), view: boardView }), boardLimits.views) }),
   example: { input: {} },
 })
 
@@ -461,27 +389,18 @@ export const countWaiting = operation({
   input: shape({}), output: shape({ count: whole(0, 100_000) }), example: { input: {} },
 })
 
-export const copyViewLink = operation({
-  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may", uses: [clipboard],
-  name: { zh: "复制视图链接", en: "Copy a link to a view" }, what: { zh: "复制一个链接，点开后看到同样的筛选、分组和布局。", en: "Copies a link that opens the same filters, groups and layout." },
-  input: shape({ of: kindOf, start, view: maybe(boardView) }), output: shape({ link: text(8_000) }),
-  says: (_, language) => language === "zh" ? "复制这个视图的链接" : "Copy a link to this view", example: { input: { start: "mine" } },
-})
-
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
-export const boardSaveView = dialog({ id: "board.save-view", feature: "board.shared-views", name: { zh: "保存视图", en: "Save the view" }, icon: "bookmark-plus", size: "small", input: createView.input, main: createView })
 
 export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
-  operations: { copyViewLink, countWaiting, createView, deleteOwnView, deleteSpaceView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { countWaiting, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
-    boardSaveView,
   ],
   labels: refusals,
   skill: {
