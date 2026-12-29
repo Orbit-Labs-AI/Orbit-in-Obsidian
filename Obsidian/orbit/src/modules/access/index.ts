@@ -1,4 +1,5 @@
 import { accessModule, crossings, localRights, noteCrossings, oldPlaceWriter, places, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
+import { taskChangeWriter } from "../../contracts/activity.ts";
 import { oldDecisionWriter } from "../../contracts/decision.ts";
 import { oldReviewWriter } from "../../contracts/review.ts";
 import { oldCountWriter } from "../../contracts/metrics.ts";
@@ -82,7 +83,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       const { owner, rule } = entry;
       if (change.old && rule.of === places && actor.maintains && !by.agent && !restores) continue;
       if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
-      if (change.old && actor.maintains && !by.agent && [oldMessageWriter, oldCountWriter, oldReviewWriter, oldDecisionWriter].some(writer =>
+      if (change.old && actor.maintains && !by.agent && [oldMessageWriter, oldCountWriter, oldReviewWriter, oldDecisionWriter, taskChangeWriter].some(writer =>
         rule.of === writer.of && operation === (actor.solo ? writer.solo : writer.team))) continue;
       ask ??= effects(context, changes, actor, visible);
       const answer = ask(rule, change);
