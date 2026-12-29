@@ -844,11 +844,11 @@ export const taskModule = contract({
   gives: [
     taskBlockKind,
     taskTagNames,
-    createTaskAct,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    createTaskAct,
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),

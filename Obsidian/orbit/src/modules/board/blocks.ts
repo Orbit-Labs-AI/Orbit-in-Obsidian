@@ -279,7 +279,10 @@ const isStranger = (field: ItemField, value: unknown, here: Here): boolean =>
 function filterOf(field: ItemField, value: unknown, here: Here): Filter {
   if (field.is === "day") {
     if (value === null) return [null];
-    if (typeof value === "object" && "until" in value) return span(value as Exclude<Period, null>, here.today);
+    if (typeof value === "object" && "until" in value) {
+      const d = span(value as Exclude<Period, null>, here.today);
+      return d.from !== undefined && d.to !== undefined ? { from: d.from, to: d.to } : d.from !== undefined ? { from: d.from } : d.to !== undefined ? { to: d.to } : [];
+    }
     return value as Filter;
   }
   if (field.is === "yes") return [Boolean(value)];

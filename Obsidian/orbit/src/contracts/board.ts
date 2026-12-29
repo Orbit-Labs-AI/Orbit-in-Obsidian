@@ -537,7 +537,7 @@ export const boardLink = way("link", openBoard, {
 export const tasksBlockKind = give(componentKinds, {
   id: "board.tasks-block", feature: "component.kinds", order: 45,
   data: {
-    name: "tasks", icon: "list-checks", words: { zh: "任务", en: "Tasks" },
+    name: "tasks", icon: "list", words: { zh: "任务", en: "Tasks" },
     when: { zh: "一列会自己更新的任务，可以直接勾完成。", en: "A list of tasks that keeps itself up to date, with check boxes that work." },
     examples: [
       { zh: "tasks: 我没做完的\nassignee: me", en: "tasks: My open tasks\nassignee: me" },
@@ -554,13 +554,13 @@ export const boardModule = contract({
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     boardLink,
-    tasksBlockKind,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} }),
     command(refreshBoard, { icon: "refresh-cw", replaces: ["personal/orbit-board/command/refresh-board", "team/orbit-board/command/refresh-board"] }),
     way("menu", refreshBoard, { id: "board.refresh-menu", at: "board", icon: "refresh-cw" }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
+    tasksBlockKind,
   ],
   labels: refusals,
   skill: {
