@@ -305,7 +305,56 @@ test("a person can review both directions, confirm only one batch and restore th
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "unexpected");
 });
 
-test("one local list explains all holds, says each once and remembers when it began", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {
+test("three people move 150 notes, and only actual losses beside the move require a decision", { tags: ["guard.mass-deletion"] }, async t => {
+  const world = new World(), moves = Array.from({ length: 150 }, (_, i) => [
+    gone("A/" + i, String(i)), file("B/" + i, { version: String(i), created: true }),
+  ]).flat(), lost = Array.from({ length: 150 }, (_, i) => gone("C/" + i, String(i)));
+  for (const name of ["ada", "ben", "cai"]) {
+    const { guard, status, set } = await open(t, "team", world, undefined, name);
+    await set({ [privateFolder.id]: "" });
+    for (const check of [guard.going, guard.coming]) {
+      strictEqual((await check(moves, signal)).size, 0);
+      deepStrictEqual([...(await check([...moves, ...lost], signal)).keys()], lost.map(f => f.path));
+      await check([], signal);
+    }
+    strictEqual((await status()).waiting.length, 0);
+  }
+});
+
+test("a blocked destination keeps the source, and copies at existing paths do not disguise deletions", { tags: ["guard.mass-deletion", "guard.private-folder"] }, async t => {
+  const { guard, set } = await open(t);
+  await set({ [privateFolder.id]: "Diary", [deletionLimit.id]: 0 }, "person");
+  for (const folder of ["Private ", "DIARY. ", "Diary ", "私有 "]) strictEqual(guard.privacy(folder + "/x.md"), "private");
+  for (const folder of ["CON", "lPt2.md", "notes.", "NUL", "a?"]) strictEqual(guard.privacy(folder + "/x.md"), "unknown");
+  for (const check of [guard.going, guard.coming]) {
+    for (const path of ["private/a", "bad?/x", "CON/x", "a. /x"]) {
+      const held = await check([file(path, { version: "a", created: true }), gone("original")], signal);
+      strictEqual(held.size, 2);
+      ok(held.get("original") !== "many");
+    }
+    const held = await check([gone("a"), gone("b"), file("c", { version: "a", created: true }), file("d", { version: "a" })], signal);
+    deepStrictEqual([...held], [["b", "many"]]);
+  }
+});
+
+test("earlier versions have their own threshold and restoring server deletions needs one decision only", { tags: ["guard.mass-deletion"] }, async t => {
+  const { guard, set, status, decide } = await open(t);
+  await set({ [deletionLimit.id]: 2 }, "person");
+  strictEqual(guard.limit, 2);
+  const earlier = ["a", "b", "c", "d"].map(path => file(path, { earlier: true, version: path, ...(path !== "d" && { created: true }) }));
+  strictEqual((await guard.going([...earlier.slice(0, 2), gone("lost")], signal)).size, 0);
+  const held = await guard.going([...earlier, gone("lost", "lost")], signal);
+  deepStrictEqual([...held.keys()], ["a", "b", "c", "d"]);
+  await decide((await status()).waiting[0]!.batch, "restore");
+  strictEqual((await guard.going(earlier, signal)).get("a"), "restore");
+  const reverse = ["a", "b", "c"].map(path => gone(path, path));
+  strictEqual((await guard.coming(reverse, signal)).size, 0);
+  strictEqual((await guard.coming([gone("a", "other"), gone("d", "d"), gone("e")], signal)).size, 3);
+  guard.delivered("going");
+  strictEqual((await guard.coming(reverse, signal)).size, 3);
+});
+
+test("one local list explains all holds, announces only actions and remembers when it began", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {
   const { guard, orbit, world, set, status } = await open(t);
   const announced: string[] = [];
   orbit.me.on(filesHeld, items => { for (const item of items) announced.push(item.path); });
@@ -329,11 +378,11 @@ test("one local list explains all holds, says each once and remembers when it be
     if (item.direction === "going") strictEqual(item.why, reasons.get(item.path));
   }
   strictEqual(reasons.get("private/d"), "private");
-  strictEqual(announced.length, 7);
+  deepStrictEqual(announced, ["Vault/a.md", "B", "E", "Vault/in.md", "bad"]);
   await guard.going([], signal);
   strictEqual((await status()).held.length, 2);
   await guard.going(files.slice(0, 1), signal);
-  strictEqual(announced.length, 8);
+  strictEqual(announced.length, 6);
   ok((await status()).held.some(row => row.path === "Vault/a.md" && row.since !== since));
 });
 
