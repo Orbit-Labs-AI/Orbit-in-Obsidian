@@ -482,6 +482,36 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
+    name: "a chat whose words are drawn a moment after their place comes to rest while fifteen questions arrive in a row",
+    async run({ screen }) {
+      await screen.run(() => {
+        const stats = { draws: 0 };
+        const make = (i: number) => ({
+          id: `l${i}`, author: { name: "我", kind: "me" as const },
+          body: { key: String(i), draw(el: HTMLElement, life: { own(end: () => void): void }) {
+            stats.draws += 1;
+            if (stats.draws > 1500) throw new Error("the rows are drawn without end");
+            const id = requestAnimationFrame(() => { el.textContent = `第 ${i} 条。` + "核对鸻鹬类物种页的翅长与体重标注。".repeat(4 + i % 5); });
+            life.own(() => { cancelAnimationFrame(id); el.replaceChildren(); });
+          } },
+        });
+        const list = orbit.state(Array.from({ length: 5 }, (_, i) => make(i)));
+        Object.assign(window, { thrLate: { list, make, stats } });
+        const composer = { mount(el: HTMLElement) { el.append(el.ownerDocument.createElement("textarea")); } };
+        orbit.stand("thr-late", () => orbit.h(orbit.Thread, { label: ["迟一步的对话", "Late chat"], look: "exchange", entries: list.value, composer }), "width:320px;height:420px;overflow:auto");
+      });
+      await screen.rest(120);
+      const { draws, last } = await screen.run(async () => {
+        const { list, make, stats } = (window as unknown as { thrLate: { list: { value: unknown[] }; make(i: number): unknown; stats: { draws: number } } }).thrLate, before = stats.draws;
+        for (let i = 5; i < 20; i += 1) { list.value = [...list.value, make(i)]; await Promise.resolve(); }
+        await new Promise(done => setTimeout(done, 400));
+        return { draws: stats.draws - before, last: document.querySelector("#thr-late [data-entry='l19']")?.textContent?.includes("第 19 条") ?? false };
+      });
+      assert.ok(draws <= 60, `fifteen new entries were drawn ${draws} times`);
+      assert.equal(last, true, "the newest one is in sight");
+    },
+  },
+  {
     name: "thread opens at firstUnread without jumping on new replies, keeps wheel scrolling steady over 200 entries, and announces every finished answer",
     async run({ screen }) {
       await screen.run(() => {

@@ -6,13 +6,11 @@ import { config } from "../../../src/contracts/config.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule, fields } from "../../../src/contracts/editor.ts";
-import { aboutOf, addressKey, asking, choiceOf, namesOf, recipients, requestKey, type Asker, type AskingBox, type Handle, type Recipient, type RequestKey, type Runs } from "../../../src/contracts/mention.ts";
+import { aboutOf, asking, namesOf, recipients, requestKey, type Asker, type AskingBox, type Handle, type Recipient, type RequestKey } from "../../../src/contracts/mention.ts";
 import { contract, flag, give, implement, key, list, one, operation, Refusal, shape, text, undo, writes, type ActId, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { drawRequests } from "../../../src/modules/agent/view.ts";
-import { stripOf, type Model } from "../../../src/modules/mention/strip.ts";
-import type { Offers } from "../../../src/modules/mention/offers.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { asWritten, Disclosure, h, mount, screens, sentence, state } from "../../../src/ui/index.ts";
+import { asWritten, Disclosure, h, mount, screens, sentence, state, UnfoldingAction } from "../../../src/ui/index.ts";
 
 /** What the walk does in place of the program that answers and of the one way to ask. */
 export interface Desk {
@@ -79,7 +77,7 @@ page.desk = {
   async finish(whole = true) { const work = [...open.keys()].at(-1); if (work) await end(work, "answered", whole); },
   async fail() { const work = [...open.keys()].at(-1); if (work) await end(work, "failed", false); },
 };
-const models: readonly Model[] = [["opus", "Claude Opus 5.6"], ["haiku", "Claude Haiku 5"]].map(([id, name]) => ({ model: `anthropic/${id}`, name: name!, provider: "anthropic", providerName: "Anthropic", levels: ["low", "medium", "high"], blocked: null }));
+const models: Readonly<Record<string, string>> = { opus: "Claude Opus 5.6", haiku: "Claude Haiku 5" };
 
 export const modules: readonly Module[] = [
   { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
@@ -109,10 +107,7 @@ export const modules: readonly Module[] = [
     mount(context.use(screens).host, screen, stay, () => () => h(Disclosure, { title: ["读了 4 篇笔记，其中 1 篇后来改过", "Read 4 notes, 1 has changed since"], place: "sources" }, sentence(asWritten("Harbour.md, Tide.md, Fees 2025.md, Council.md"), {}, "side")));
   } } } })) }) },
   { of: mention, load: async () => ({ default: implement(mention, context => {
-    const ui = context.use(screens), stay: Stay = ui.stay(context.signal), whole = { person: context.me, agent: BUILT_IN };
-    const runs = ({ wish }: Recipient): Runs => ({ model: wish?.model ?? "anthropic/opus", thinking: wish?.thinking ?? "medium", account: "account:home", destination: "api.anthropic.example" });
-    const offers = { of: (_: unknown, wish: Recipient["wish"]) => state(runs({ agent: whole, wish })), renew() {} } as unknown as Offers;
-    const { lines } = stripOf({ host: ui.host, agents: state([{ is: "agent", agent: { to: "agent", ...whole }, name: "AlphainO", can: true }]), models: state(models), payers: state([{ account: "account:home", provider: "anthropic", label: "Home" }]), offers, names: () => { throw new Error("no names here"); } });
+    const ui = context.use(screens), stay: Stay = ui.stay(context.signal);
     const ask = async (source: Key, sending: string, to: Recipient, about: readonly Handle[]): Promise<void> => {
       const request = requestKey(sending, to.agent);
       open.set(request, { request, on: [source], text: "", heard: new Set() });
@@ -135,9 +130,9 @@ export const modules: readonly Module[] = [
         return null;
       },
       under(source, place) { return mount(ui.host, place, () => { void tick.value; return stay.get(turns, source as never) && ![...stay.all(requests)].some(row => row.on[0] === source) ? sentence(["还没有请求 AlphainO。", "AlphainO hasn’t been asked yet."], {}, "side") : null; }).end; },
-      line({ agent: to, wish }, place, change) {
-        const target = { to: "agent", ...to } as const, value = { target, wish: wish ?? { model: null, thinking: null }, ask: true };
-        return mount(ui.host, place, () => lines([{ agent: target, how: "asked", choice: value, picks: [{ id: addressKey(target) } as never] }], change ? (_, next) => { const chosen = choiceOf(next); if (chosen) change(chosen.wish); } : null, ["由谁回答", "Who answers"])).end;
+      line({ wish }, place, change) {
+        const model = wish?.model ?? "opus", says = `${models[model]} · ${wish?.thinking ?? "medium"}`;
+        return mount(ui.host, place, () => h(UnfoldingAction, { icon: "chevron-down", words: "shown", label: asWritten(says), onPress: () => change?.({ model: model === "opus" ? "haiku" : "opus", thinking: null }) })).end;
       },
     };
     return { gives: { "mention.asker": { box } as unknown as Asker } };

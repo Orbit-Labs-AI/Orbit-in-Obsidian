@@ -179,7 +179,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
       async send(text, sending) {
         const done = await ask?.(text, sending) ?? { failed: say(words.off) };
-        if ("done" in done) void stay.call(setNext, { chat: now, about: [], files: [] }).then(undefined, error => { host.report(error); });
+        if ("done" in done) void stay.call(setNext, { chat: now, about: [], files: [], model: null, thinking: null }).then(undefined, error => { host.report(error); });
         return done;
       },
     });

@@ -180,7 +180,10 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
     if (!learn(entries.flatMap(([element, size]) => { const key = names.get(element); return key === undefined ? [] : [[key, size.height] as const]; }))) return;
     refresh();
   });
-  /** Which rows are in the page now. A new one is measured at once: with a guess, the end of the list would move with every drawing and ask for the next one. */
+  /**
+   * Which rows are in the page now. A new one is measured at once: with a guess, the end of the list would move with every drawing and ask for the next one.
+   * One that was there before keeps its height until its size is told: what it holds may be drawn a moment later, and as an empty row it would ask for others without end.
+   */
   const count = () => {
     const now = new Map<string, HTMLElement>(), fresh: (readonly [string, number])[] = [];
     for (const row of body.current!.children as Iterable<HTMLElement> & HTMLCollection) {
@@ -190,7 +193,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       if (elements.get(id) === row) continue;
       names.set(row, id);
       sizes.add(row);
-      fresh.push([id, row.getBoundingClientRect().height]);
+      if (!heights.knows(id)) fresh.push([id, row.getBoundingClientRect().height]);
     }
     for (const [key, row] of elements) if (now.get(key) !== row) sizes.delete(row);
     elements = now;

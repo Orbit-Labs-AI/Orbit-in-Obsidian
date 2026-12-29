@@ -33,6 +33,8 @@ export class Heights<K> {
     this.#lay();
   }
 
+  knows(key: K) { return this.#known.has(key); }
+
   /** Takes measured heights and tells how far everything from this row on has moved. */
   measure(sizes: Iterable<readonly [K, number]>, anchor: number) {
     const before = this.top(anchor);

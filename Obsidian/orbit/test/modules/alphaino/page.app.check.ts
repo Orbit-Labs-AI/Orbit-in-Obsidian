@@ -98,13 +98,12 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       await button("Send");
     }],
     ["another model and level are chosen at the field and hold for this chat only", async () => {
-      await hand.press("the model", "Claude Opus 5.6");
-      await hand.press("another one", "Claude Haiku 5");
-      await said("Claude Haiku 5");
+      await hand.press("the line at the field", "Claude Opus 5.6 · medium");
+      await said("Claude Haiku 5 · medium");
       await letters("Is that dear?");
       await enter();
       await button("Stop");
-      assert.equal((await asked()).at(-1)!.wish.model, "anthropic/haiku");
+      assert.equal((await asked()).at(-1)!.wish.model, "haiku");
       await desk("say", "It is usual.");
       await desk("finish");
       await button("Send");
@@ -118,7 +117,7 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       await chatOpen();
       await until("the draft", async () => (await field())[0]?.text === "One more thing");
       await said("It is usual.");
-      await said("Claude Haiku 5");
+      await said("Claude Haiku 5 · medium");
       await enter();
       await until("asked on", async () => (await entries()).at(-1)?.includes("One more thing") ?? false);
       await desk("finish");
