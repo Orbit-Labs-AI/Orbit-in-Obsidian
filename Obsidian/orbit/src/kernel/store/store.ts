@@ -103,7 +103,13 @@ export class Store {
     },
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
   };
-  readonly archive: Archive = {
+  async said(of: AnyCollection, id: string, field: string): Promise<Act | undefined> {
+    const stamp = this.lookUp.wrote(of, id, field);
+    if (!stamp || stamp.old || of.place === "device") return;
+    const act = await this.log.find(stamp.act);
+    if (act?.words && act.do.some(c => c.in === of.id && c.id === id && !c.old && Object.hasOwn(c.set, field))) return act;
+  }
+  readonly archive: Pick<Archive, "asOf" | "travel" | "text" | "texts"> = {
     asOf: async (of, id, at) => {
       const log = await this.history(of, id), wanted = new Set([this.#order.name(at)]), table = new Table(of, this.#order);
       for (const act of [...this.#order.replay(log)].reverse()) if (wanted.has(this.#order.name(act.act))) {

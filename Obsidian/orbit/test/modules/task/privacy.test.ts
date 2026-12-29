@@ -7,6 +7,28 @@ import { contract, implement } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { Device, taskModules } from "./fixture.ts";
 
+test("only the words of the act that still sets this field are visible, and only with access to the whole act", async () => {
+  const { orbit, world, device, hidden, agent } = await guarded();
+  const bob = orbit.stay(agent, new AbortController().signal);
+  const ids = await world.finish(Promise.all(Array.from({ length: 20 }, (_, n) => orbit.me.call(createTask, { title: "Proof " + n }).then(done => done.out.tasks[0]!))));
+  const key = ids[0]!, last = ids.at(-1)!;
+  const read = () => world.finish(bob.said(tasks, key, "status"));
+  assert.equal(await read(), null);
+  const { act } = await world.finish(orbit.me.call(submitTask, { tasks: ids, report: "All pages are numbered." }));
+  await world.finish(orbit.me.call(updateTask, { tasks: [key], set: { title: "First page" }, reason: "Renamed" }));
+  const report = await read();
+  assert.deepEqual([report?.act, report?.did, report?.by.person, report?.words], [act, "task.submit", "ada", "All pages are numbered."]);
+  const pending = bob.said(tasks, key, "status");
+  hidden.add(last);
+  assert.equal(await world.finish(pending), null);
+  assert.equal(await read(), null);
+  assert.equal((await world.finish(orbit.me.said(tasks, key, "status")))?.words, report?.words);
+  hidden.clear();
+  await world.finish(orbit.me.call(updateTask, { tasks: [key], status: "in-progress" }));
+  assert.equal(await read(), null);
+  await device.close();
+});
+
 async function guarded() {
   const world = new World(), hidden = new Set<string>();
   let denyRestore = false;

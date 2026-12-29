@@ -81,6 +81,9 @@ export interface Look {
 }
 export type Difference<K> = { readonly all: true } | { readonly all?: never; readonly came: readonly K[]; readonly went: readonly K[]; readonly changed: readonly K[] };
 export interface Archive {
+  said<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{
+    readonly act: ActId; readonly did: string; readonly by: By; readonly at: string; readonly device: string; readonly words: string;
+  } | null>;
   asOf<C extends AnyCollection>(of: C, key: KeyOf<C>, act: ActId): Promise<Rec<C> | undefined>;
   travel(act: ActId): Promise<{ readonly is: "only-here" | "on-its-way" | "elsewhere" | "held"; readonly says: Words }>;
   text<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{ readonly text: string; readonly revision: Revision; readonly clashes: readonly { readonly mine: string; readonly theirs: string; readonly wrote: Stamp }[] }>;

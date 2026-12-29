@@ -302,8 +302,20 @@ export class Gate {
       observe?.(of.id, id);
       return !signal.aborted && (source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id));
     };
+    const readable = (act: Act) => act.do.length > 0 && act.do.every(change => {
+      const of = this.#find(change.in);
+      return !!of && allowed(of, change.id) && (source !== "internal" || this.sees(by, of, change.id));
+    });
     return {
       by,
+      said: async (of, id, field) => {
+        if (!allowed(of, id)) return null;
+        const found = await this.#store.said(of, id, field);
+        if (!found?.words) return null;
+        await this.#openRules(found.do);
+        if (!readable(found) || lookUp.wrote(of, id, field)?.act !== found.act) return null;
+        return { act: found.act, did: found.op, by: found.by, at: found.at, device: found.device, words: found.words };
+      },
       travel: act => {
         if (this.#store.privateAct(act)) {
           if (shared || by.person !== this.#store.person) return archive.travel("");
