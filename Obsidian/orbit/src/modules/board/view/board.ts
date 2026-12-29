@@ -11,9 +11,9 @@ import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
-import { BoardCache, sameDeleted } from "../cache.ts"
+import { BoardCache, sameDeleted, sameRefs } from "../cache.ts"
 import { ACCOUNT_CHANGED, assertAuthorStays } from "../many.ts"
-import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
+import { boardRows, lazyTally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { builtins } from "../views.ts"
 import { Opened, type Back } from "./opened.ts"
@@ -209,22 +209,29 @@ export class Board {
 
     const ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
     life.own(shared ? shared.onTies(() => show(changed, changed.peek() + 1)) : ties.watch(stay, () => show(changed, changed.peek() + 1)))
-    let before: Tasks | undefined
+    let before: Tasks | undefined, beforeKey = "", beforeProjects: readonly Project[] | null = null, beforeDeleted: ReadonlyMap<string, DeletedPlace> | undefined
     this.tasks = derived(() => {
-      this.#rights.value
-      changed.value
+      const rights = this.#rights.value
+      const tiesTick = changed.value
       const rawProjects = this.#projects.value
       const rows = this.rows.value
       if (!rows) return null
-      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }
+      const deleted = this.deleted.value.places
+      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted }
       if (shared && rawProjects) return before = shared.tasks(rows, rawProjects, asking, before)
-      return before = new Tasks(rows, asking, before)
+      const key = `${asking.workspace}|${asking.me}|${asking.device}|${asking.today}|${rights}|${tiesTick}`
+      const reuse = before && beforeKey === key && sameRefs(beforeProjects, rawProjects) && sameDeleted(beforeDeleted, deleted)
+      beforeKey = key
+      beforeProjects = rawProjects
+      beforeDeleted = deleted
+      return before = reuse ? before!.next(rows, asking) : new Tasks(rows, asking, before)
     })
     let named: readonly Project[] = []
     this.projects = derived(() => {
       const currentTasks = this.tasks.value, raw = this.#projects.value
       if (shared && currentTasks && raw) return named = shared.projects(currentTasks, raw, host.language.value)
-      const used = new Set(currentTasks?.items.map(item => item.project)), now = (raw ?? []).filter(one => !one.archived || used.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
+      const used = (raw ?? []).some(one => one.archived) ? new Set(currentTasks?.items.map(item => item.project)) : undefined
+      const now = (raw ?? []).filter(one => !one.archived || used?.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
       return now.length === named.length && now.every((one, at) => one === named[at]) ? named : named = now
     })
     this.known = derived(() => {
@@ -232,14 +239,31 @@ export class Board {
       if (!currentTasks) return []
       return shared ? shared.known(currentTasks, stay.me, stay.workspace.kind) : knownIn(currentTasks.items, stay.me, stay.workspace.kind)
     })
-    this.#sharedNames = derived(() => [...sharedNames(this.known.value)].sort().join("\n"))
+    this.#sharedNames = derived(() => {
+      const currentTasks = this.tasks.value
+      if (!currentTasks) return ""
+      const agents: Assignee[] = []
+      for (const item of currentTasks.items) {
+        if (!item.row.assignees.some(one => one.to === "agent")) continue
+        for (const one of item.assignees) if (one.to === "agent") agents.push(one)
+      }
+      return [...sharedNames(agents)].sort().join("\n")
+    })
     this.source = derived(() => {
-      const language = host.language.value, currentTasks = this.tasks.value, projects = this.projects.value, known = this.known.value, code = this.code.value
+      const language = host.language.value, currentTasks = this.tasks.value, projects = this.projects.value, code = this.code.value
       void this.#identity.value
       void this.#identityTick.value
-      const naming = { say: (name: Name) => name[language], person: (one: Assignee) => this.person(one), personOf: (id: string) => this.personOf(id), fileOf: (key: string) => this.fileName(key), items: currentTasks?.items ?? [], projects, known }
+      const naming = {
+        say: (name: Name) => name[language],
+        person: (one: Assignee) => this.person(one),
+        personOf: (id: string) => this.personOf(id),
+        fileOf: (key: string) => this.fileName(key),
+        items: currentTasks?.items ?? [],
+        projects,
+        known: () => this.known.value,
+      }
       const ask = { me: stay.me, today: this.today.value, workspace: stay.workspace.kind }
-      return shared && currentTasks ? shared.source(currentTasks, projects, known, language, ask, code, naming) : sourceOf(naming, ask)
+      return shared && currentTasks ? shared.source(currentTasks, projects, language, ask, code, naming) : sourceOf(naming, ask)
     })
     this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value))
     let fields: readonly BoardField[] = []
@@ -252,14 +276,11 @@ export class Board {
     })
     this.counts = derived(() => {
       const currentTasks = this.tasks.value, base = ["status", "when", "project", "priority", "assignees", "tags"], group = this.asked.value.group
-      const chipSpecs = Object.fromEntries([
-        ...this.chips().map(([id, chip]) => [id, chip.filters] as const),
-        ...this.alone ? [] : [["related", { concerns: [{ ref: "me" as const }] }] as const],
-      ])
+      const chipSpecs = Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters] as const))
       const view = askedOf(this.view.value, guests.value)
       const ask = { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base }
-      if (!currentTasks) return tally([], this.source.value, view, ask)
-      return shared ? shared.counts(currentTasks, this.source.value, view, ask) : tally(currentTasks.items, this.source.value, view, ask)
+      if (!currentTasks) return lazyTally([], this.source.value, view, ask)
+      return shared ? shared.counts(currentTasks, this.source.value, view, ask) : lazyTally(currentTasks.items, this.source.value, view, ask)
     })
 
     stay.on(showing, ({ item, open }) => {
@@ -293,7 +314,12 @@ export class Board {
     return this.stay.call(openInboxOp, {})
   }
   get alone() { return this.stay.workspace.kind === "solo" }
-  get people() { return !this.alone || this.known.value.length > 0 }
+  get people() {
+    if (!this.alone) return true
+    const current = this.tasks.value
+    if (!current) return false
+    return current.items.some(item => item.row.assignees.some(one => one.to === "agent") && item.assignees.some(one => one.to === "agent"))
+  }
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
   author(input: AuthorInput) {
     void this.#identityTick.value

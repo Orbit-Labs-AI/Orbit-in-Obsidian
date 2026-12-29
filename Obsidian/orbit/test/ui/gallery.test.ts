@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,10 +15,22 @@ import {
 } from "../kit/visual/centre.ts";
 import { stock } from "./stock.ts";
 import { codeOf } from "./gallery/code.ts";
+import icons from "./gallery/icons.json" with { type: "json" };
 import { openChrome } from "./kit/chrome.ts";
 import { oneFile } from "./kit/one-file.ts";
 
 type Book = { orbit: { errors: string[]; settings: Record<"page" | "language" | "theme" | "size" | "width", { value: string }> } };
+
+test("the gallery carries each icon named literally by a source", () => {
+  const src = new URL("../../src/", import.meta.url), missing = new Set<string>();
+  for (const file of globSync("**/*.ts", { cwd: src })) {
+    const text = readFileSync(new URL(file, src), "utf8");
+    for (const [, name] of text.matchAll(/(?:\bicon|^\s*"icon")\s*[:=]\s*"([a-z0-9-]+)"/gm)) {
+      if (!Object.hasOwn(icons, name!)) missing.add(name!);
+    }
+  }
+  assert.deepEqual([...missing].sort(), []);
+});
 
 test("the gallery is one file that opens from the disk, finds by purpose, and draws every page in both languages", async () => {
   const folder = mkdtempSync(join(tmpdir(), "orbit-gallery-")), file = join(folder, "index.html"), page = oneFile();
@@ -96,6 +108,10 @@ test("the gallery is one file that opens from the disk, finds by purpose, and dr
               const groundRoot = fig.querySelector<HTMLElement>(".gallery-ground > .orbit-root")
                 ?? fig.querySelector<HTMLElement>(".gallery-ground");
               if (!groundRoot) continue;
+              if (["list", "table", "thread", "action-row", "segmented"].includes(id)) {
+                const over = groundRoot.scrollWidth - groundRoot.clientWidth;
+                if (over > 1) throw new Error(`${id}#${idx} overflows by ${over}px at ${payload.sizeName}`);
+              }
               let target: HTMLElement = groundRoot;
               let kind: CentreKind = "page";
               let restoreInert = false;

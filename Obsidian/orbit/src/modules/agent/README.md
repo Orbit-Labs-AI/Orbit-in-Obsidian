@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. For a shared comment, [delivery](../delivery/README.md) verifies the request and supplies the permission to run here. Only the answer can be written.
+Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) defines the request terms, states and interfaces. For a shared comment, [delivery](../delivery/README.md) verifies the request and supplies the permission to run here. Only the answer can be written.
 
 ## What holds
 

@@ -1,4 +1,8 @@
 @layer orbit.parts {
+  .orbit-person-mark-name {
+    color: var(--orbit-ink);
+  }
+
   .orbit-person-mark-seal {
     display: inline-grid;
     place-items: center;

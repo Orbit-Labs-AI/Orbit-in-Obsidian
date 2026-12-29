@@ -25,7 +25,7 @@ export const source = (statistics = false): ValueType<TableSource> => ({
     if (link ?? id) return understood({ link: link ?? `#^${id}` });
     const short = plain.slice(0, 40);
     return {
-      wrong: words(`“${short}” names no source. Write \`table above\`, \`table below\` or a link to a table.`, `“${short}” 不是数据来源。可以写 \`table above\`（上面的表）、\`table below\`（下面的表）或指向表格的链接。`),
+      wrong: words(`“${short}” is not a valid data source. Write \`table above\`, \`table below\` or a link to a table.`, `“${short}” 不是有效的数据来源。可以写 \`table above\`（上面的表）、\`table below\`（下面的表）或指向表格的链接。`),
       ...(/table|表/iu.test(plain) && { propose: "table above" }),
     };
   },
@@ -86,7 +86,7 @@ export const figures = (): ValueType<readonly Figure[]> => ({
     for (const part of parts) {
       const got = figure(unquote(part)), name = plainName(part), short = part.slice(0, 40), example = `sum of ${name.slice(0, 20)}`;
       if (!got) return {
-        wrong: words(`“${short}” names no number. Write a metric such as task.done, or for example \`${example}\`.`, `“${short}” 不是一个数。可以写指标如 task.done，或例如 \`${example}\`（合计）。`),
+        wrong: words(`“${short}” is not a valid number. Write a metric such as task.done, or for example \`${example}\`.`, `“${short}” 不是有效的数值。可以写指标如 task.done，或例如 \`${example}\`（合计）。`),
         part, propose: `sum of ${name}`,
       };
       value.push(got);
