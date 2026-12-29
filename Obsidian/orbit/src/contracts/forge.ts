@@ -115,26 +115,19 @@ const details = on.item({
  * spreads it into the contract below, together with its code: nothing is offered before it works.
  */
 export const toBuild = {
-  changes: { operations: { getPull } },
-  list: { operations: { getRepository } },
-  words: { operations: { createComment, createIssue, reviewPull } },
-  state: { operations: { mergePull, react, resolveThread, updateItem } },
   connection: { operations: { clearCopies, getAccount }, settings: [hostAddress, signInWith], signals: [copiesCleared] },
-  publish: { needs: [documentModule], collections: [publications], operations: { checkNote, listPublished, publishNote, recordPublication } },
-  window: {
-    operations: { openPublish },
-    gives: [
-      command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
-      way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
-    ],
-  },
 } as const;
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
-  what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
+  what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。", en: "Read project issues and pull requests, link them to tasks, and publish notes to GitHub." },
   alarms: true, uses: [surroundings],
-  needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection, news, pulls, requests], signals: [changed], settings: [tellNews, watchByItself],
-  operations: { rotate, checkRequests, copyLink, getHead, keepAttempt, keepCopies, linkItem, openGitHub, readGitHub, rememberCheck, settleAttempt }, points: [gitHubEntry],
+  needs: [projectModule, taskModule, documentModule], reads: [projects, tasks],
+  collections: [attempts, connection, news, publications, pulls, requests], signals: [changed], settings: [tellNews, watchByItself],
+  operations: {
+    rotate, checkNote, checkRequests, copyLink, createComment, createIssue, getHead, getPull, getRepository,
+    keepAttempt, keepCopies, linkItem, listPublished, mergePull, openGitHub, openPublish, publishNote, react,
+    readGitHub, recordPublication, rememberCheck, resolveThread, reviewPull, settleAttempt, updateItem,
+  }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
     github,
@@ -143,6 +136,8 @@ export const forgeModule = contract({
     way("link", openGitHub, { id: "forge.link" }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
+    way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
+    command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
     give(waiting, { id: "forge.waiting", feature: "forge.alerts", data: {} }),
   ],

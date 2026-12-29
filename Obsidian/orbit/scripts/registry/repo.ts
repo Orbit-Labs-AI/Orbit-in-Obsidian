@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
-  ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, WordEntry,
+  ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, ToolEntry, WordEntry,
 } from "./types.ts";
-import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings } from "./check.ts";
+import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings, text } from "./check.ts";
 import { checkVocabulary } from "./words.ts";
 
 function readJsonLines<T>(file: string, label = file): T[] {
@@ -20,6 +20,114 @@ function readJsonLines<T>(file: string, label = file): T[] {
       out.push(JSON.parse(line) as T);
     } catch (error) {
       throw new Error(`${label}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return out;
+}
+
+const toolFields = new Set(["id", "feature", "at", "zh", "en", "replaces"]);
+
+function readTools(
+  rootDir: string,
+  registryDir: string,
+  validFeatures: ReadonlySet<FeatureId>,
+  errors: string[],
+): ToolEntry[] {
+  const file = join(registryDir, "tools.jsonl");
+  const label = "registry/tools.jsonl";
+  if (!existsSync(file)) return [];
+  const raw = readFileSync(file, "utf8");
+  const lines = raw.split(/\r?\n/);
+  const seenIds = new Set<string>();
+  const out: ToolEntry[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trim();
+    if (!line) continue;
+    const loc = `${label}:${i + 1}`;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      errors.push(`${loc}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      errors.push(`${loc}: expected a JSON object`);
+      continue;
+    }
+    const row = parsed as Record<string, unknown>;
+    let valid = true;
+    const extra = Object.keys(row).filter(k => !toolFields.has(k));
+    if (extra.length) {
+      errors.push(`${loc}: unknown field(s) ${extra.join(", ")}; keep only id, feature, at, zh, en, and optional replaces`);
+      valid = false;
+    }
+    const id = row["id"];
+    if (typeof id !== "string" || !text(id) || id !== id.trim() || /\s/.test(id)) {
+      errors.push(`${loc}: id must be a non-empty string without whitespace`);
+      valid = false;
+    } else if (seenIds.has(id)) {
+      errors.push(`${loc}: duplicate tool id "${id}"`);
+      valid = false;
+    } else {
+      seenIds.add(id);
+    }
+    const feature = row["feature"];
+    if (typeof feature !== "string" || !validFeatures.has(feature as FeatureId)) {
+      errors.push(`${loc}: unknown feature "${String(feature ?? "")}" (must exist in src/modules/<m>/features.ts)`);
+      valid = false;
+    }
+    const at = row["at"];
+    if (
+      typeof at !== "string"
+      || !text(at)
+      || at !== at.trim()
+      || at.startsWith("/")
+      || at.includes("\\")
+      || at.split("/").some(part => !part || part === "." || part === "..")
+    ) {
+      errors.push(`${loc}: at must be a repo-relative POSIX file path`);
+      valid = false;
+    } else {
+      const absAt = join(rootDir, ...at.split("/"));
+      if (!existsSync(absAt) || !statSync(absAt).isFile()) {
+        errors.push(`${loc}: at path "${at}" does not exist in the repository`);
+        valid = false;
+      }
+    }
+    const zh = row["zh"];
+    const en = row["en"];
+    if (!text(zh) || !text(en)) {
+      errors.push(`${loc}: give both a non-empty zh and en description`);
+      valid = false;
+    }
+    let replaces: OldKey[] | undefined;
+    if (row["replaces"] !== undefined) {
+      const rawReplaces = row["replaces"];
+      if (!Array.isArray(rawReplaces)) {
+        errors.push(`${loc}: replaces must be an array of old keys`);
+        valid = false;
+      } else {
+        replaces = [];
+        for (const item of rawReplaces) {
+          if (typeof item !== "string" || !parseOldKey(item)) {
+            errors.push(`${loc}: invalid replaces old key "${String(item ?? "")}"`);
+            valid = false;
+          } else {
+            replaces.push(item as OldKey);
+          }
+        }
+      }
+    }
+    if (valid) {
+      out.push({
+        id: id as string,
+        feature: feature as FeatureId,
+        at: at as string,
+        zh: zh as string,
+        en: en as string,
+        ...(replaces?.length ? { replaces } : {}),
+      });
     }
   }
   return out;
@@ -64,7 +172,7 @@ async function loadModule<T>(absPath: string, relPath: string): Promise<T> {
   }
 }
 
-function findExportedContracts(exported: Record<string, unknown>, moduleId?: string): ContractLike[] {
+export function findExportedContracts(exported: Record<string, unknown>, moduleId?: string): ContractLike[] {
   const seen = new Set<object>();
   const out: ContractLike[] = [];
   for (const value of Object.values(exported)) {
@@ -526,9 +634,13 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const { tests, errors: testErrors } = readTests(testFiles, options.prove);
   errors.push(...testErrors);
 
+  const validFeatures = new Set<FeatureId>([...featuresByModule.values()].flatMap(list => list.map(f => f.id)));
+  const tools = readTools(rootDir, registryDir, validFeatures, errors);
+
   const released = new Set<OldKey>([...releasedTeam, ...releasedOrbit]);
   const claimedKeys = new Set<OldKey>([
     ...modules.flatMap(m => m.things.flatMap(t => t.replaces ?? [])),
+    ...tools.flatMap(t => t.replaces ?? []),
     ...old.filter(o => !o.to && released.has(o.old as OldKey)).map(o => o.old as OldKey),
   ]);
   const liveScan = findLiveTeamKeys(rootDir, releasedTeam, claimedKeys);
@@ -543,6 +655,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     live,
     rows: origins,
     old,
+    tools,
     tests,
     partial,
   };
@@ -589,6 +702,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       releasedClaimed: result.claims.size,
       unclaimedByPlugin: liveScan.unclaimedByPlugin,
       awaitedPersonal: releasedPersonal.size,
+      tools: tools.length,
       words: words.length,
       errors: allErrors.length,
     },

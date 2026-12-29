@@ -1,3 +1,5 @@
+import { conflictSides } from "../../../shared/markdown/conflict.ts";
+
 export interface Line { readonly text: string; readonly from: number; readonly to: number; readonly line: number }
 
 export function linesOf(text: string): Line[] {
@@ -46,31 +48,7 @@ export function fenceTracker() {
   };
 }
 
-const OURS = /^<{7}(?:[ \t]|$)/, BASE = /^\|{7}(?:[ \t]|$)/, THEIRS = /^={7}[ \t]*$/, END = /^>{7}(?:[ \t]|$)/;
-type Side = "both" | "ours" | "base" | "theirs" | "mark";
-export function sidesOf(lines: readonly Line[]): Side[] {
-  let side: Side = "both";
-  return lines.map(({ text }, at) => {
-    if (side === "both" && OURS.test(text) && closes(lines, at)) side = "ours";
-    else if (side === "ours" && BASE.test(text)) side = "base";
-    else if ((side === "ours" || side === "base") && THEIRS.test(text)) side = "theirs";
-    else if (side === "theirs" && END.test(text)) side = "both";
-    else return side;
-    return "mark";
-  });
-}
-export function versionsOf(lines: readonly Line[]): readonly (readonly Line[])[] {
-  if (!lines.some(one => OURS.test(one.text)) || !lines.some(one => END.test(one.text))) return [lines];
-  const sides = sidesOf(lines), of = (own: Side) => lines.filter((_, at) => sides[at] === "both" || sides[at] === own);
+export function versionsOf(text: string, lines: readonly Line[]): readonly (readonly Line[])[] {
+  const sides = conflictSides(text, lines), of = (own: "ours" | "theirs") => lines.filter((_, at) => sides[at] === "both" || sides[at] === own);
   return sides.includes("mark") ? [of("ours"), of("theirs")] : [lines];
-}
-function closes(lines: readonly Line[], from: number) {
-  let middle = false;
-  for (let i = from + 1; i < lines.length; i++) {
-    const { text } = lines[i]!;
-    if (OURS.test(text)) return false;
-    if (THEIRS.test(text)) middle = true;
-    else if (middle && END.test(text)) return true;
-  }
-  return false;
 }

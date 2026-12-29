@@ -15,7 +15,7 @@ export class Looks {
   readonly #standing = new Set<string>();
   constructor(keep: Keep) { this.#keep = keep; }
 
-  open(known: string | undefined, renamed: () => void): Look {
+  open(known: string | undefined, renamed: () => void, onChange?: () => void): Look {
     const all = this, found = known === undefined ? null : this.#keep.read(at(known));
     let key = known;
     const begin = (value: unknown) => {
@@ -29,7 +29,7 @@ export class Looks {
     return {
       get key() { return key; },
       value: found ?? undefined,
-      keep(value) { if (key === undefined) begin(value); else all.#write(key, value); },
+      keep(value) { if (key === undefined) begin(value); else all.#write(key, value); onChange?.(); },
       end() { if (key !== undefined) all.#standing.delete(key); },
     };
   }

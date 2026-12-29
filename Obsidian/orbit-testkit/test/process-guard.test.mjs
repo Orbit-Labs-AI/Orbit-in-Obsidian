@@ -14,6 +14,8 @@ const PLANTED_LIMIT_MB = 260;
 const PLANTED_CEILING_MB = 900;
 const STARTS_WITHIN_MS = 30_000;
 const ENDS_WITHIN_MS = 15_000;
+const STILL_MS = 400;
+const STANDS_STILL = `guardProcess({ stillMs: ${STILL_MS} });`;
 
 function planted(t, body, setup = "guardProcess();") {
   const folder = mkdtempSync(path.join(os.tmpdir(), "orbit-process-guard-"));
@@ -29,7 +31,7 @@ const environment = extra => {
 };
 
 async function run(file, env = {}) {
-  const child = spawn(process.execPath, [file], { env: environment(env), stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [file], { env: environment(env), stdio: ["ignore", "pipe", "pipe"], timeout: ENDS_WITHIN_MS, killSignal: "SIGKILL" });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output += chunk; });
   const [code, signal] = await new Promise(resolve => child.on("close", (...ending) => resolve(ending)));
@@ -93,6 +95,26 @@ describe("the guard of a test process", () => {
     outer.kill("SIGKILL");
     for (let waited = 0; alive(inner) && waited < ENDS_WITHIN_MS; waited += 100) await delay(100);
     assert.ok(!alive(inner), "the inner process went on after its parent was gone");
+  });
+
+  it("ends a process that one step blocks, and names the test although nothing else could speak any more", async t => {
+    const file = planted(t, 'describe("the graph", () => { it("is quick", () => {}); it("turns in circles", () => { for (;;); }); });', STANDS_STILL);
+    const { signal, output } = await run(file);
+    assert.equal(signal, GUARD_EXIT_SIGNAL, output);
+    assert.match(output, /The process guard ended .*planted\.test\.mjs: nothing has moved for 0\.4 s while the test "the graph > turns in circles" ran\./);
+  });
+
+  it("ends a process that something keeps alive after its last test, and says what", async t => {
+    const file = planted(t, 'import { createServer } from "node:net"; createServer().listen(0, "127.0.0.1"); it("is quick", () => {});', STANDS_STILL);
+    const { signal, output } = await run(file);
+    assert.equal(signal, GUARD_EXIT_SIGNAL, output);
+    assert.match(output, /The process guard ended .*planted\.test\.mjs: nothing has moved for 0\.4 s, still open: .*TCPServerWrap.* outside every test\./);
+  });
+
+  it("leaves a file alone in which one short test follows another for longer than the limit", async t => {
+    const file = planted(t, `for (let n = 0; n < 8; n++) it("part " + n, () => new Promise(done => setTimeout(done, ${STILL_MS / 4})));`, STANDS_STILL);
+    const { code, signal, output } = await run(file);
+    assert.deepEqual([code, signal], [0, null], output);
   });
 
   it("allows 1.5 GB unless the environment says otherwise", () => {
