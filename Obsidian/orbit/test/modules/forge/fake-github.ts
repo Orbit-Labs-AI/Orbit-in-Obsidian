@@ -49,6 +49,7 @@ export class FakeGitHub {
   readonly checkRuns = new Map<string, Record<string, unknown>[]>();
   readonly statuses = new Map<string, Record<string, unknown>[]>();
   readonly branches = new Map<string, { sha: string }>([["main", { sha: "base" }]]);
+  readonly contents = new Map<string, { sha: string; content: string }>();
   readonly repoLabels = new Set<string>(["docs", "bug", "enhancement"]);
   readonly users = new Set<string>(["alice", "bob", "ben", "cleo", "sam"]);
   repoInfo: Record<string, unknown> = { default_branch: "main", private: false, permissions: { push: true } };
@@ -80,6 +81,11 @@ export class FakeGitHub {
       const wanted = decodeURIComponent(path.slice("/labels/".length)).toLowerCase();
       const matched = [...this.repoLabels].find(name => name.toLowerCase() === wanted);
       return matched ? { name: matched, color: "0e8a16" } : undefined;
+    }
+    if (path.startsWith("/contents/")) {
+      const target = decodeURIComponent(path.slice("/contents/".length));
+      const found = this.contents.get(target);
+      return found ? { path: target, sha: found.sha, encoding: "base64", content: found.content } : undefined;
     }
     if (path.startsWith("/branches/")) {
       const name = decodeURIComponent(path.slice("/branches/".length));
