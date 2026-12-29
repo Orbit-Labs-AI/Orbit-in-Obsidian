@@ -106,7 +106,7 @@ export const examples: readonly Example[] = [
     shows: ["exchange"],
     draw: ground => createElement(Thread, {
       label: ["第三章讨论", "Chapter 3 thread"],
-      passage: { text: "体重只取秋季环志的成鸟，幼鸟另列。", onJump: nothing },
+      passages: [{ key: "a1", text: "体重只取秋季环志的成鸟，幼鸟另列。", onJump: nothing }],
       entries: guideEntries,
       onResolve: nothing,
       composer: sampleComposer(["回复讨论…", "Reply to thread…"], ground.host.language.value),
@@ -144,11 +144,15 @@ export const examples: readonly Example[] = [
     }),
   },
   {
-    name: ["锚点脱离时的提示与重新锚定", "Detached passage anchor with Reattach"],
-    shows: ["detached"],
+    name: ["一段讨论指向三处原文：没变、改过、找不到", "One thread on three passages: the same, changed, lost"],
+    shows: ["passages"],
     draw: () => createElement(Thread, {
-      label: ["脱离锚点的讨论", "Detached thread"],
-      passage: { text: "旧段落已被删除", state: "detached", onReattach: nothing },
+      label: ["关于三处原文的讨论", "Thread on three passages"],
+      passages: [
+        { key: "a1", text: "体重只取秋季环志的成鸟，幼鸟另列。", onJump: nothing },
+        { key: "a2", text: "翅长量到最近的 0.5 毫米，由同一个人量两次，取平均值；两次相差超过 1 毫米时重新测量，并在备注里写明原因。同一只鸟当天再次捕获时不重复测量，只记录环号、时间和网号，翅长沿用第一次的数值。", says: ["原文已改", "Passage changed"], onJump: nothing, onChoose: nothing },
+        { key: "a3", text: "旧段落已被删除", lost: true, onChoose: nothing, onRemove: nothing },
+      ],
       entries: guideEntries.slice(0, 1),
     }),
   },

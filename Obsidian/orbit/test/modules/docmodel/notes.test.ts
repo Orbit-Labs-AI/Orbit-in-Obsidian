@@ -295,3 +295,53 @@ test("a change that came from the disk proves nothing, however alike the note lo
     assert.ok(again.ok, "the second try gets through")
   }
 })
+
+test("a dry run with a key tells what became of the write that had it, by the file on the disk, and touches nothing", { tags: ["docmodel.patch"] }, async () => {
+  const { pages, notes, open: [pane], at, version } = await desk(1, SHORT), patch = { path: PATH, since: version, edits: [words(at("Bob"), "waits", "goes")], by: AGENT, key: "k" }
+  const ask = async (on = notes, more = {}) => {
+    const before = [pages.intents.get("k"), file(pages), pane!.text, pane!.steps], now = await on.patch({ ...patch, dryRun: true, ...more })
+    assert.deepEqual([pages.intents.get("k"), file(pages), pane!.text, pane!.steps], before, "nothing is touched")
+    return now.ok ? { kept: now.kept, already: now.already, saved: now.saved } : now.refused[0]!.why
+  }
+  assert.deepEqual(await ask(), { kept: undefined, already: false, saved: false }, "not begun")
+  pages.meanwhile = moment => { if (moment === "decided") pages.files.set(PATH, SHORT.replace("Alice", "Ann")) }
+  const done = await notes.patch(patch)
+  assert.ok(done.ok && !done.saved && done.kept === undefined)
+  pages.meanwhile = () => {}
+  pages.files.set(PATH, SHORT)
+  for (const on of [notes, notesOn(pages)]) assert.deepEqual(await ask(on), { kept: "pending", already: true, saved: false }, "in the open note only")
+  pane!.type({ from: 0, to: 0, insert: "x" })
+  assert.deepEqual(await ask(), { kept: "pending", already: true, saved: false }, "typed on before it was saved")
+  pane!.type({ from: 0, to: 1, insert: "" })
+  pages.save(PATH)
+  for (const on of [notes, notesOn(pages)]) assert.deepEqual(await ask(on), { kept: "pending", already: true, saved: true }, "saved with the note, which is still open")
+  pane!.type({ from: 0, to: 0, insert: "Typed on. " })
+  assert.deepEqual(await ask(), { kept: "pending", already: true, saved: true }, "the file has it, whatever is typed since")
+  assert.equal(await ask(notes, { edits: [words(at("Bob"), "waits", "stays")] }), "reused")
+  const again = await notes.patch(patch)
+  assert.ok(again.ok && again.already && again.saved && again.back.length === 0)
+  assert.deepEqual(await ask(), { kept: "saved", already: true, saved: true })
+  pages.save(PATH)
+  assert.equal(file(pages), "Typed on. " + SHORT.replace("waits", "goes"))
+})
+
+for (const isOpen of [true, false]) test(`a write that ended in the middle of ${isOpen ? "an open" : "a closed"} note: a dry run tells whether the file has it`, { tags: ["docmodel.patch"] }, async () => {
+  for (const moment of ["decided", "replaced"]) {
+    const { pages, notes, at, version } = await desk(0, SHORT), patch = { path: PATH, since: version, edits: [words(at("Bob"), "waits", "goes")], by: AGENT, key: "k" }
+    pages.meanwhile = now => { if (now === moment) throw new Crash("quit") }
+    await assert.rejects(notes.patch(patch), Crash)
+    pages.meanwhile = () => {}
+    const pane = isOpen ? pages.open(PATH) : null, has = moment === "replaced", receipt = pages.intents.get("k"), later = notesOn(pages)
+    await reading(later)
+    const now = await later.patch({ ...patch, edits: patch.edits, dryRun: true })
+    if (has) assert.ok(now.ok && now.kept === "meant" && now.already && now.saved, JSON.stringify(now))
+    else assert.ok(now.ok ? now.kept === "meant" && !now.already && !now.saved : now.refused[0]!.why === "unsure", JSON.stringify(now))
+    pane?.type({ from: 0, to: 0, insert: "Typed on. " })
+    if (!pane) pages.files.set(PATH, "Other.\n")
+    const then = await later.patch({ ...patch, dryRun: true })
+    if (has && pane) assert.ok(then.ok && then.already && then.saved)
+    else if (!has && pane) assert.ok(!then.ok && then.refused[0]!.why === "conflict")
+    else assert.ok(!then.ok && then.refused[0]!.why === "conflict")
+    assert.equal(pages.intents.get("k"), receipt)
+  }
+})

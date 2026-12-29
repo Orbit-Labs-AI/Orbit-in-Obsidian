@@ -243,7 +243,7 @@ export function boardRows<T>(items: readonly T[], source: RowSource<T>, view: Ro
         continue
       }
       if (rankFinished) {
-        doneCandidates.push({ node, value: first(finished.read(node.item)) })
+        doneCandidates.push({ node, value: first(finished.order ? finished.order(node.item) : finished.read(node.item)) })
         continue
       }
       if (shownDone >= doneLimit) {
