@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askToEdit, checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
+import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { tasks, cancelTask } from "../../../src/contracts/task.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { contract, give, implement, switchModule, undo, updateSettings, type Module, type Stamp } from "../../../src/kernel/index.ts";
@@ -81,6 +82,34 @@ test("two maintainers adding people to the same sentence keep both changes after
   for (const one of Object.values(desks)) {
     assert.deepEqual(one.reads.about("Finance/Budget.md")!.owners.map(entry => entry.person).sort(), ["dan", "eve"]);
   }
+});
+
+test("lifecycle asks the same rule for every archive, deletion and restore destination", { tags: ["access.lifecycle-right"] }, async t => {
+  const { desks, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } });
+  t.after(close);
+  const alice = desks.alice!, bob = desks.bob!;
+  let check: PathRule | undefined;
+  const stop = bob.orbit.me.items(pathRules, list => { check = list.find(item => item.module === "access")?.code; });
+  t.after(stop);
+  await alice.press(updateRule, { path: "Finance", edits: "owners", owners: { add: ["dan"] } });
+  await meet();
+  const ask = (action: Parameters<PathRule>[1], path: string) => {
+    assert.ok(check, "access supplies lifecycle.path-rule");
+    const answer = check(bob.orbit.me.by, action, path, bob.orbit.me);
+    return answer.yes ? "allowed" : answer.code;
+  };
+  assert.equal(ask("delete", "Finance/Budget.md"), "allowed");
+  await enforce(alice);
+  await meet();
+  for (const action of ["archive", "delete", "restore"] as const) {
+    assert.equal(ask(action, "Finance/Budget.md"), "in-charge");
+    assert.equal(ask(action, "Notes/Plan.md"), "allowed");
+    assert.equal(ask(action, "Notes/../Plan.md"), "outside");
+  }
+  await alice.protect("Notes", { locked: true });
+  await meet();
+  assert.equal(ask("archive", "Notes/Plan.md"), "locked");
+  assert.equal(ask("restore", "Notes/Missing.md"), "locked");
 });
 
 test("a team reminder and an enforced refusal name the person in charge in both languages", { tags: ["access.check", "access.enforce"] }, async t => {

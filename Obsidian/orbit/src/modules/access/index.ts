@@ -95,7 +95,18 @@ export default implement(accessModule, context => {
   watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
-    gives: { "access.places": may, "access.reads": here.reads, "access.window": accessDialog(context, here, vault), "access.folders": folderSentences(here, vault) },
-    operations: { ...operations, ...readsOf(context, here, vault), askToEdit: askToEditHere(context, here, vault), confirmPeople: confirmHere(here), openAccess: openHere(context, here) },
+    gives: {
+      "access.places": may,
+      "access.reads": here.reads,
+      "access.path-rule": (by, action, path) => here.reads.may({ does: action === "restore" ? "create" : "delete", path }, by),
+      "access.window": accessDialog(context, here, vault),
+      "access.folders": folderSentences(here, vault),
+    },
+    operations: {
+      ...operations, ...readsOf(context, here, vault),
+      askToEdit: askToEditHere(context, here, vault),
+      confirmPeople: confirmHere(here),
+      openAccess: openHere(context, here),
+    },
   };
 });

@@ -4,6 +4,7 @@ import {
 import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Of, Operation, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { known } from "./identity.ts";
+import { pathRules } from "./reference.ts";
 import { createTask, tasks } from "./task.ts";
 
 export interface Actor extends By {
@@ -367,6 +368,7 @@ export const accessModule = contract({
       : { yes: false, code: "not-yours", says: { zh: "只有申请人才能更改申请。", en: "Only the requester can change this request." } }),
     { ...recordRule(places, "owner"), id: "access.places" as const },
     give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
+    give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
     touching(setPriority, ({ path }) => [{ does: "edit", path }]),
     command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
     protectWay("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
