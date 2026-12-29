@@ -16,9 +16,9 @@ export function conflictsIn(text: string, parsed?: MarkdownTree): MergeConflict[
   let open: (Span & { width: number }) | undefined, base: Span | undefined, split: Span | undefined
   for (const match of body.matchAll(markers)) {
     const sign = match[1]!, from = match.index + skip, to = from + match[0].length
-    const kind = tree.blockAt(parsed ? from : match.index)?.kind
-    if (kind === "code" || kind === "formula" || kind === "comment") continue
     if (sign[0] === "<") {
+      const kind = tree.blockAt(parsed ? from : match.index)?.kind
+      if (kind === "code" || kind === "formula" || kind === "comment") continue
       open = { from, to, width: sign.length }
       base = split = undefined
     } else if (open && sign.length === open.width) {

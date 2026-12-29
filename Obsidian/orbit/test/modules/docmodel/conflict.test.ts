@@ -41,6 +41,19 @@ test("a complete section edit may choose a version; ordinary writing resumes imm
   assert.ok(one.pages.files.get(DELTA)!.includes("Answer"))
 })
 
+test("choosing one of two conflicts is allowed without unlocking the other", { tags: ["docmodel.patch"] }, async t => {
+  const raw = note + "\n" + marks.replace("Ours", "Another")
+  const one = await desk({ [DELTA]: raw })
+  t.after(() => one.close())
+  const outline = await one.finish(one.agent.call(getOutline, { file: DELTA }))
+  const { section, version: since } = await one.read({ file: DELTA, at: outline.headings[0]!.at })
+  assert.ok(section)
+  const done = await one.patch({ file: DELTA, since, edits: [{ do: "replace", at: section, text: "# Harbour\n\n- [ ] Load coal\n\nOurs" }] })
+  assert.equal(one.pages.files.get(DELTA), raw.replace(marks, "Ours"))
+  const no = await one.refused({ file: DELTA, since: done.version, edits: [{ do: "insert", text: "Wait" }] })
+  assert.equal(no.code, "in-conflict")
+})
+
 test("a fenced example, quoted message, setext underline and incomplete markers never block edits", { tags: ["docmodel.patch"] }, async () => {
   for (const example of ["~~~txt\n" + marks + "\n~~~", "> " + marks.replaceAll("\n", "\n> "), "=======\n<<<<<<< ours\n>>>>>>> theirs", "Project\n=======\n\n>>>>>>> a seven-level quote", "<<<<<<< ours\n======="]) {
     const one = await desk({ [DELTA]: example + "\n\nLast\n" })

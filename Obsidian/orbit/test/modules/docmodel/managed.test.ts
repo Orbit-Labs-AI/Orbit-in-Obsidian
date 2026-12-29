@@ -174,8 +174,9 @@ test("tidying a property cannot overwrite a note in conflict, including a pull w
   const title = "---\ntitle: pending\n---\n\n", raw = title + "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> branch\n"
   const { one, doors } = await start({ [DELTA]: title + "Before\n" })
   t.after(() => one.close())
-  one.pages.outside(DELTA, raw)
-  const request = asTask({ make: swap("title: pending", "title: clear") })
+  let reads = 0
+  one.pages.meanwhile = moment => { if (moment === "read" && ++reads === 2) one.pages.outside(DELTA, raw) }
+  const request = asTask({ key: "tidy", make: swap("title: pending", "title: clear") })
   assert.equal(await refused(one, doors.property.write(request, forWork(one.orbit.me, "title", "property"))), "in-conflict")
   assert.equal(one.pages.files.get(DELTA), raw)
 })

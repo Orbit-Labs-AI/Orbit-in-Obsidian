@@ -29,6 +29,13 @@ test("setext underlines, quotations and examples are not conflicts, even next to
   }
 })
 
+test("a fence opened on one side cannot hide a real merge conflict", { tags: ["docmodel.patch"] }, () => {
+  const text = "<<<<<<< HEAD\n~~~js\nours\n=======\ntheirs\n>>>>>>> branch\n"
+  const [group] = conflictsIn(text)
+  assert.ok(group)
+  assert.equal(text.slice(group.theirs.from, group.theirs.to), "theirs\n")
+})
+
 test("empty versions still count and a fresh opening supersedes an incomplete one", { tags: ["docmodel.patch"] }, () => {
   const text = "<<<<<<< old\n<<<<<<< A\n=======\n>>>>>>> B\n"
   const [hit] = conflictsIn(text)
