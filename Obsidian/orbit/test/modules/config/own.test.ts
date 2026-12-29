@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { resolve } from "node:path";
+import { loadSettingDefaults } from "../../../scripts/docs/values.ts";
 import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
 import { declared, pendingSettings, rowOf } from "../../../scripts/settings/all.ts";
 import { declarations } from "../../../scripts/settings/code.ts";
@@ -22,6 +24,12 @@ test("a tested feature needs a declaration or the name of what is missing; the r
   assert.ok(check(pending).some(line => line.includes(pending.id) && line.includes(old.feature)));
   assert.ok(!check({ ...pending, waits: "Exporting a selection." }).some(line => line.includes("has tests")));
   assert.ok(check(old).some(line => line.includes(old.id) && line.includes("already declared")));
+});
+
+test("a guide's default stays up to date when the declaration leaves the register", async () => {
+  const defaults = await loadSettingDefaults(resolve(import.meta.dirname, "../../../../.."));
+  assert.equal(defaults.get(replaceBuiltinPdf.id), String(replaceBuiltinPdf.normal));
+  assert.ok(!pendingSettings().some(row => row.id === replaceBuiltinPdf.id));
 });
 
 test("a module can print just its pending settings, with their labels, places, search words and old keys", { tags: ["config.search"] }, () => {

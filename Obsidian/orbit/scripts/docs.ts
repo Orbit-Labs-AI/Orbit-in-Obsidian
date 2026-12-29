@@ -202,7 +202,7 @@ export async function runDocsCheck(
   });
 
   const entryFaults = checkEntries(root, ctx.book, ctx.written, ctx.words, { base });
-  const valueFaults = checkGuideValues(ctx.guideFiles, readRepoFile, loadSettingDefaults(root));
+  const valueFaults = checkGuideValues(ctx.guideFiles, readRepoFile, await loadSettingDefaults(root));
 
   const refChecker = options.checkReference !== undefined
     ? options.checkReference
@@ -361,7 +361,7 @@ async function main() {
   }
 
   const ctx = await loadRepoDocsContext(root);
-  const changed = [...syncEntries(root, ctx.book, ctx.written), ...syncGuideValues(root, ctx.guideFiles)];
+  const changed = [...syncEntries(root, ctx.book, ctx.written), ...syncGuideValues(root, ctx.guideFiles, await loadSettingDefaults(root))];
   if (changed.length) console.log(`docs: updated ${changed.join(", ")}`);
   else console.log("docs: generated pages already up to date");
 }
