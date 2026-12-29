@@ -6,6 +6,7 @@ const vaultMethods = new Set(["vault.read", "vault.cachedRead", "vault.readBinar
 // repo-08: privacy decisions stay in the note readers; host bridges only get their specific storage operations.
 const vaultReaders: Readonly<Record<string, readonly string[]>> = {
   "src/modules/anchor/notes.ts": ["vault.read"],
+  "src/modules/docmodel/index.ts": ["vault.read"],
   "src/modules/review/state.ts": ["vault.read"],
   "src/platform/services/files.ts": ["vault.read", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"],
   "src/platform/services/image-copy.ts": ["vault.readBinary"],
