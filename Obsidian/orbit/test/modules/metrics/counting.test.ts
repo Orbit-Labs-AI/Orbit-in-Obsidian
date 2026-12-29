@@ -18,8 +18,10 @@ const module = { of: metricsModule, load: () => import("../../../src/modules/met
 const bridge = contract({ id: "agent", uses: [agentEntry] });
 const guardEntry = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
 const stub = contract({ id: "bridge", gives: [give(transferGuard, { id: "bridge.guard", data: null, feature: "guard.private-folder" })] });
+const guard = { privacyReady: true, privacy: (path: string) => path.startsWith("Unknown/") ? "unknown" : path.startsWith("Personal/") ? "private" : "shared" } as Guard;
+const fakeGuard = { of: stub, load: async () => ({ default: implement(stub, () => ({ gives: { "bridge.guard": guard } })) }) };
 
-async function desk(history?: VaultHistory, withDocument = false) {
+async function desk(history?: VaultHistory, withDocument: boolean | "undecided" = false) {
   const world = new World(4), stop = new AbortController(), jobs = createFakeWorkers({ signal: stop.signal });
   const paths = new Map<string, string>([["Already.md", "already here"]]), reads: string[] = [];
   const info = (path: string) => ({ path, bytes: paths.get(path)!.length, changed: world.now, folder: false });
@@ -36,8 +38,7 @@ async function desk(history?: VaultHistory, withDocument = false) {
     });
   });
   let events!: Context;
-  const guard = { privacy: (path: string) => path.startsWith("Unknown/") ? "unknown" : path.startsWith("Personal/") ? "private" : "shared" } as Guard;
-  const fakeGuard = { of: stub, load: async () => ({ default: implement(stub, () => ({ gives: { "bridge.guard": guard } })) }) };
+
   const host = { of: bridge, load: async () => ({ default: implement(bridge, context => {
     events = context;
     return {};
@@ -52,7 +53,7 @@ async function desk(history?: VaultHistory, withDocument = false) {
   }
   const device = new Desk(world, [host, module, ...withDocument ? [documentEntry, guardEntry] : [fakeGuard]], "ann", { privacy: { tell() {} } }), orbit = await device.open();
   await world.finish(orbit.part(bridge.id).start());
-  if (withDocument) {
+  if (withDocument === true) {
     orbit.setRole("maintainer");
     await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }, { press: orbit.press() }));
     orbit.setRole(null);
@@ -210,7 +211,8 @@ test("resuming sharing before a delayed commit protects the private draft but al
 for (const person of [undefined, "bob"]) test(`team history respects Bob's opt-out and synced totals (${person ?? "Git name only"})`, async () => {
   const files = { "Paper.md": "word ".repeat(150), "Art.png": "binary" };
   const { world, orbit, device, close } = await desk(historyFor({ ...bob, ...person && { person } }, files, () => world.now));
-  const peer = new Device(world, [module], "bob", { privacy: { tell() {} } }), other = await peer.open(), hub = new Hub(world);
+  const peer = new Device(world, [module, fakeGuard], "bob", { privacy: { tell() {} } }), other = await peer.open(), hub = new Hub(world);
+  await world.finish(other.part(stub.id).start());
   const sync = async () => { for (const side of [peer, device]) await world.finish(hub.meet(side, "git")); };
   const totals = async () => (await world.finish(orbit.me.call(listMetrics, { who: "everyone", days: 1, metrics: ["metrics.words", "metrics.attachments"] }))).out.figures.map(item => item.value);
   await world.finish(other.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: other.press() }));
@@ -254,7 +256,8 @@ test("anonymous teammate commits and attachments add to the local writer's on th
 
 test("a cold scan after sync does not reclassify typed edits as bulk or agent writing", async () => {
   const { world, device, paths, close } = await desk(), hub = new Hub(world);
-  const peer = new Device(world, [module], "ann", { privacy: { tell() {} } }), other = await peer.open();
+  const peer = new Device(world, [module, fakeGuard], "ann", { privacy: { tell() {} } }), other = await peer.open();
+  await world.finish(other.part(stub.id).start());
   await device.close();
   const paper = "Paper.md", agent = "AgentNote.md";
   paths.set(paper, "word ".repeat(300));
@@ -268,6 +271,29 @@ test("a cold scan after sync does not reclassify typed edits as bulk or agent wr
   assert.deepEqual(out.figures.map(item => item.value), [350, 0, 0]);
   await peer.close();
   await close();
+});
+
+test("an undecided team does not publish a baseline on restart or share writing before a privacy decision", { tags: ["metrics.incremental"] }, async t => {
+  const { world, device, write, close } = await desk(undefined, "undecided");
+  t.after(close);
+  const log = () => device.disk.names("log").map(path => device.disk.peek(path)).join("");
+  const before = log();
+  await device.close();
+  const again = await device.open();
+  await world.finish(again.part(bridge.id).start());
+  await world.finish(again.part(metricsModule.id).start());
+  await world.run(world.now + 100);
+  assert.equal(log(), before);
+  const day = localDay(world.now) as Day;
+  await world.finish(again.me.call(updateDays, { days: [{ day, from: "counted", since: new Date(world.now).toISOString(), notes: {} }] }));
+  assert.equal([...again.me.all(days)].length, 0);
+  await world.finish(again.me.call(updateDays, { days: [{ day, from: "git", notes: { draft: { own: 5 } } }] }));
+  assert.ok([...again.me.all(days)].some(row => row.$.private && row.notes.draft?.own === 5));
+  await write({ "Paper.md": "only here" });
+  await world.finish(again.leaving());
+  assert.equal([...again.me.all(days, "shared")].length, 0);
+  assert.ok([...again.me.all(days)].some(row => row.$.private && row.notes[noteKey("Paper.md")]?.own === 2));
+  assert.equal(log(), before);
 });
 
 test("startup loads the document exclusions before reading the first note", async () => {

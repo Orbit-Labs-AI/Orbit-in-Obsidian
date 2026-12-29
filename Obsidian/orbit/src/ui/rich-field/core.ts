@@ -37,12 +37,15 @@ export const byOrbit = Annotation.define<"box" | "draft" | "empty">();
 
 /** The bar of shortcuts above a real keyboard is lower than this, every keyboard on a screen higher. */
 const KEYBOARD_PX = 120, PHONE_PX = 600;
-const tallest = new WeakMap<Window, { readonly width: number; readonly height: number }>();
+const TALLEST = Symbol("orbit.tallest");
+declare global {
+  interface Window { [TALLEST]?: { readonly width: number; readonly height: number } }
+}
 /** Whether one writes on the keyboard of the screen, where Enter always makes a line. A window remembers how tall it was at this width: the keyboard takes its part away. */
 export function onScreenKeyboard(win: Window): boolean {
   if (!win.matchMedia?.("(hover: none)").matches) return false;
-  const { innerWidth: width, innerHeight, screen } = win, had = tallest.get(win), height = had?.width === width ? Math.max(had.height, innerHeight) : innerHeight;
-  tallest.set(win, { width, height });
+  const { innerWidth: width, innerHeight, screen } = win, had = win[TALLEST], height = had?.width === width ? Math.max(had.height, innerHeight) : innerHeight;
+  win[TALLEST] = { width, height };
   return Math.min(screen.width, screen.height) < PHONE_PX || height - (win.visualViewport?.height ?? innerHeight) > KEYBOARD_PX;
 }
 

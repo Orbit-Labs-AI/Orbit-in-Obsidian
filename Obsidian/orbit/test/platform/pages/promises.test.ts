@@ -1270,3 +1270,33 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
     assert.deepEqual(previewState(), [expected, expected, expected]);
   });
 });
+for (const make of [createMemoryHarness, createObsidianHarness]) {
+  it("undo after another device deletes a typed line keeps every line break the person did not write: " + make.name, async t => {
+    for (const order of ["words-then-enter", "enter-then-words"] as const) {
+      const h = make();
+      t.after(() => h.dispose());
+      h.seed("notes/line.md", "a\nb");
+      const pane = h.openPane("notes/line.md");
+      if (order === "words-then-enter") {
+        pane.setCursor(2);
+        pane.type("x");
+        await h.advance(600);
+        pane.type("\n");
+      } else {
+        pane.setCursor(1);
+        pane.type("\n");
+        pane.type("x");
+      }
+      assert.equal(pane.text(), "a\nx\nb");
+      assert.equal(await h.save("notes/line.md"), true);
+      await h.advance(300);
+      await h.externalWrite("notes/line.md", "a\nb");
+      await h.advance(300);
+      assert.equal(pane.text(), "a\nb");
+      for (let step = 0; step < 3; step++) {
+        pane.undo();
+        assert.match(pane.text(), /^a\n[\s\S]*b$/, order + " " + step + " must not join a and b: " + JSON.stringify(pane.text()));
+      }
+    }
+  });
+}
