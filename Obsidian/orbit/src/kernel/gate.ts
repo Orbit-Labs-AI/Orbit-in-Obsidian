@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
 import { privateRead, Refusal, text, type Of, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
+import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, UNDO_CHUNK, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
 import { personal, separate } from "./store/private.ts";
 import { reviewed, Tx } from "./store/tx.ts";
@@ -933,10 +933,26 @@ export class Gate {
     }
     checked(operation);
     tx.require(operation);
+    const decide = <T>(run: () => T): T => {
+      this.#deciding = { ...caller, observe };
+      try { return step(run); }
+      finally { this.#deciding = undefined; }
+    };
+    const retry = () => this.#run<O>(home, operation, input, caller, options, call, key, sum, pressed, shared);
+    const slice = reversing && reversing.steps.length > UNDO_CHUNK ? {
+      size: UNDO_CHUNK, known: this.#store.known,
+      pause: async () => { await this.#work.breathe(); stopped(); },
+    } : undefined;
+    const decision = reaching ? undefined : decide(() => doing.do(tx, input, seen));
     let out: O;
-    this.#deciding = { ...caller, observe };
-    try { out = (reaching ? undefined : step(() => doing.do(tx, input, seen))) as O; }
-    finally { this.#deciding = undefined; }
+    if (undoing) {
+      const parts: Generator<void, O> = decision;
+      for (;;) {
+        const part = decide(() => parts.next());
+        if (part.done) { out = part.value; break; }
+        if (slice) await slice.pause();
+      }
+    } else out = decision;
     if (typeof (out as any)?.then === "function") {
       void Promise.resolve(out).catch(error => this.#report(operation.id, error));
       throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
@@ -946,7 +962,7 @@ export class Gate {
       if (caller.run) throw privateRun();
       return this.#run(home, operation, input, caller, options, call, key, sum, pressed, true);
     }
-    const changes = freeze(await tx.end(readPrivate).catch((error: unknown) => {
+    const changes = freeze(await tx.end(readPrivate, slice).catch((error: unknown) => {
       if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "in" in error.detail) {
         const { in: name, id, fields } = error.detail, of = this.#find(String(name));
         if (!of || !this.sees(by, of, String(id))) throw privateRead();
@@ -958,8 +974,12 @@ export class Gate {
       }
       throw error;
     }));
+    if (slice) {
+      await slice.pause();
+      if (slice.known !== this.#store.known) return retry();
+    }
     const busy = this.#store.busy(changes) ?? step(() => this.#openRules(changes));
-    if (busy) { await busy; return this.#run(home, operation, input, caller, options, call, key, sum, pressed, shared); }
+    if (busy) { await busy; return retry(); }
     stopped();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
     this.#protect(caller, operation, changes, key);

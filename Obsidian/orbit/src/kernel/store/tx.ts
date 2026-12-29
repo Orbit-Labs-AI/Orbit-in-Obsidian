@@ -346,13 +346,15 @@ export class Tx {
     return true;
   }
 
-  async end(readPrivate = false): Promise<Change[]> {
+  async end(readPrivate = false, slice?: { readonly size: number; pause(): Promise<void> }): Promise<Change[]> {
     this.#check();
     this.#open = false;
     if (readPrivate && this.#private === false) separate();
     this.#private ??= readPrivate;
     const changes: Change[] = [];
+    let count = 0;
     for (const edit of this.#edits.values()) {
+      if (slice && count++ % slice.size === 0) await slice.pause();
       const { table, id, made, set, original, old, force } = edit, seen = this.#verify(edit);
       if (old && this.#edits.size !== 1) throw new Refusal("invalid", "one old record belongs in one act");
       for (const [path, value] of Object.entries(set)) {
@@ -371,7 +373,7 @@ export class Tx {
         const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);
         this.old = "old:" + old.from + ":" + id + ":" + sum;
         changes.push({ ...change, old: { ...source, sum } });
-      } else changes.push(change);
+      } else changes.push(slice ? freeze(change) : change);
     }
     if (this.private) for (const change of changes) personal.add(change);
     return changes;
