@@ -237,6 +237,37 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       const unexplained = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>", false) + "</main>", rowsStyle, "#root", { kind: "page" });
       assert.ok(unexplained.metrics.lineKinds.count > 2, "a group that does not say which words explain it is counted line by line");
 
+      const figStyle = "#root{padding:16px}header,.views,.acts{display:flex;gap:12px;margin-bottom:10px}h1{font-size:22px;margin:0}button{font-size:14px;padding:4px 8px;background:none;border:none}.fig-head{display:flex;gap:6px;align-items:center}.fig-val{font-size:22px;font-weight:700;margin:4px 0}";
+      const figureGroup = await evalCentre(
+        screen,
+        `<main id="root">
+          <header><h1>Statistics</h1><button>More</button></header>
+          <div class="views" role="radiogroup"><button role="radio">7 days</button><button role="radio">30 days</button></div>
+          <div role="group" aria-labelledby="fig-n">
+            <div class="fig-head"><span id="fig-n">My words</span><button>How it is counted</button></div>
+            <p class="fig-val">0 words</p>
+          </div>
+        </main>`,
+        figStyle,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(figureGroup.metrics.bars.count, 2, "a named group holding the first paragraph begins content at the group top");
+
+      const controlGroup = await evalCentre(
+        screen,
+        `<main id="root">
+          <header><h1>Tasks</h1><button>More</button></header>
+          <div class="views" role="radiogroup"><button role="radio">List</button><button role="radio">Board</button></div>
+          <div class="acts" role="group" aria-label="Filters"><button>Open</button><button>Mine</button></div>
+          <p>Main paragraph below the filter bar.</p>
+        </main>`,
+        figStyle,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(controlGroup.metrics.bars.count, 3, "a named group of controls only stays counted as a bar");
+
       const exclusions = await evalCentre(
         screen,
         `<div id="root" role="dialog" aria-modal="true">

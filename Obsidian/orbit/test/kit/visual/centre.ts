@@ -817,7 +817,20 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
           const hasControlsOnly = [...el.children].length > 0 && !hasDirectVisibleText(el)
             && [...el.children].every(c => isNativePressable(c) && !isInlineEditableWord(c));
           if (!hasControlsOnly && txt.length >= 4 && box.height >= 16) {
-            consider(box.top);
+            let startTop = box.top;
+            if (tag === "P") {
+              for (let cur = el.parentElement; cur && cur !== root; cur = cur.parentElement) {
+                if (isBarRegion(cur)) break;
+                const named = cur.getAttribute("role") === "group"
+                  && Boolean((cur.getAttribute("aria-labelledby") ?? "").trim() || (cur.getAttribute("aria-label") ?? "").trim());
+                if (named && !cur.querySelector("header, nav, [role=banner], [role=navigation], [role=toolbar], [role=tablist]")) {
+                  const groupBox = visibleBox(cur);
+                  if (groupBox) startTop = groupBox.top;
+                  break;
+                }
+              }
+            }
+            consider(startTop);
             return;
           }
         }
