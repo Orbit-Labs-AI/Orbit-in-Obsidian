@@ -1,8 +1,8 @@
 import { limits, markOf, marks, type Listed } from "../../contracts/inbox.ts";
 import { oldDevice, oldVersion } from "../../contracts/transfer.ts";
-import { digest, sha256, type Context, type Eye, type Tx, type Words } from "../../kernel/index.ts";
-import type { Entries } from "./entries.ts";
-import { applyMarkUpdates, type MarkChange } from "./marks.ts";
+import { digest, sha256, type Context, type Eye, type Speaker, type Words } from "../../kernel/index.ts";
+import { markEntries, type Entries } from "./entries.ts";
+import type { MarkChange } from "./marks.ts";
 
 const ACCEPTANCE = "Waiting for your acceptance", DAY = 86_400_000, HASH = /^[a-f0-9]{64}$/;
 const unreadable: Words = { zh: "无法读取这个旧文件，原文件保持原样。", en: "This old file could not be read and stays as it is." };
@@ -13,14 +13,6 @@ interface Old {
   readonly kept: ReadonlyMap<string, readonly [unknown, number]>;
   readonly target: ReadonlyMap<string, readonly OldRow[]>;
   readonly comment: ReadonlyMap<string, readonly OldRow[]>;
-}
-interface Seen {
-  readonly shared: Old;
-  readonly personal: Old;
-  readonly left: readonly { readonly what: string; readonly why: Words }[];
-  readonly now: number;
-  readonly alone: boolean;
-  readonly list: readonly Listed[];
 }
 
 const isInt = (value: unknown): value is number => Number.isSafeInteger(value);
@@ -38,14 +30,17 @@ const sameKind = (row: OldRow, one: Listed) => one.kind === "accept" ? acceptanc
 export function oldSetFor(one: Listed, rows: readonly OldRow[], kept: ReadonlyMap<string, readonly [unknown, number]>, now: number): MarkChange | null {
   const since = one.since ? Date.parse(one.since) || 0 : 0;
   const value = (key: string) => kept.get(key)?.[0], at = (key: string) => kept.get(key)?.[1] ?? 0;
+  const archiveStamp = (key: string) => {
+    const archived = value(key);
+    return isInt(archived) && archived >= since ? at(key) : -Infinity;
+  };
   let best: { readonly set: MarkChange; readonly at: number } | null = null;
   for (const row of rows) {
-    const until = value(`z:${row.id}`), shared = `as:${subjectKey(row)}`, away = `a:${row.id}`, snap = `s:${row.id}`, read = `t:${row.id}`;
-    const awayAt = value(away), snapAt = value(snap), sharedAt = value(shared), readAt = value(read);
+    const until = value(`z:${row.id}`), read = `t:${row.id}`, subject = subjectKey(row);
+    const archived = Math.max(archiveStamp(`a:${row.id}`), subject ? archiveStamp(`as:${subject}`) : -Infinity);
     const mark = isInt(until) && until > now && until - now <= limits.laterDays * DAY ? { set: { until: new Date(until).toISOString() }, at: at(`z:${row.id}`) }
-      : isInt(awayAt) && awayAt >= since || plain(snapAt) || isInt(sharedAt) && sharedAt >= since
-        ? { set: { away: true }, at: Math.max(at(away), at(snap), at(shared)) }
-      : readAt === 1 && at(read) >= since ? { set: { read: true }, at: at(read) }
+      : archived !== -Infinity ? { set: { away: true }, at: archived }
+      : value(read) === 1 && at(read) >= since ? { set: { read: true }, at: at(read) }
       : null;
     if (mark && (!best || mark.at > best.at)) best = mark;
   }
@@ -110,30 +105,25 @@ async function readOld(context: Context, signal: AbortSignal) {
 /** The marks of dev.23 for this device, read once at its switch: the old files are only read, and an entry that has a mark of Orbit keeps it. */
 export function takeOverMarks(context: Context, entries: Entries) {
   return {
-    async look(_: unknown, eye: Eye): Promise<Seen> {
+    async run(_: unknown, eye: Eye & Speaker) {
       const { here, away } = await entries.read(eye), old = await readOld(context, eye.signal);
-      return { ...old, now: context.now(), alone: context.workspace.kind === "solo", list: [...here, ...away] };
-    },
-    do(tx: Tx, _: unknown, seen: Seen) {
-      const wanted = new Map<string, { readonly set: MarkChange; readonly personal: boolean; readonly which: { entry: string; round: string }[] }>();
-      for (const one of seen.list) {
-        if (tx.get(marks, markOf(tx.by.person, null, one.entry, seen.alone, one.private))) continue;
+      const now = context.now(), alone = context.workspace.kind === "solo";
+      const wanted = new Map<string, { set: MarkChange; which: Listed[] }>();
+      for (const one of [...here, ...away]) {
+        if (eye.get(marks, markOf(eye.by.person, null, one.entry, alone, one.private))) continue;
         const id = one.item.slice(one.item.indexOf(":") + 1);
-        const { target, comment, kept } = seen.alone || one.private ? seen.personal : seen.shared;
-        const set = oldSetFor(one, [...(target.get(id) ?? []).filter(row => sameKind(row, one)), ...(comment.get(one.round) ?? [])], kept, seen.now);
+        const { target, comment, kept } = alone || one.private ? old.personal : old.shared;
+        const set = oldSetFor(one, [...(target.get(id) ?? []).filter(row => sameKind(row, one)), ...(comment.get(one.round) ?? [])], kept, now);
         if (!set) continue;
-        const key = JSON.stringify([one.private, set]), batch = wanted.get(key) ?? { set, personal: one.private, which: [] };
-        batch.which.push({ entry: one.entry, round: one.round });
-        wanted.set(key, batch);
+        const key = JSON.stringify(set), batch = wanted.get(key);
+        if (batch) batch.which.push(one); else wanted.set(key, { set, which: [one] });
       }
       let taken = 0;
-      for (const { set, personal, which } of wanted.values()) {
-        for (let at = 0; at < which.length; at += limits.atOnce) {
-          applyMarkUpdates(tx, which.slice(at, at + limits.atOnce), set, { alone: seen.alone, personal, now: seen.now, maxLaterDays: limits.laterDays });
-        }
+      for (const { set, which } of wanted.values()) {
+        await markEntries(eye, which, set, { ifUnmarked: true });
         taken += which.length;
       }
-      return { taken, left: seen.left };
+      return { taken, left: old.left };
     },
   };
 }

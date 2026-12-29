@@ -10,7 +10,8 @@ import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
-import { screens, type Screens } from "../../ui/host.ts";
+import { screens, type Picked, type Screens } from "../../ui/host.ts";
+import { selectionAction } from "../../ui/selection.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
@@ -104,6 +105,17 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
+
+  let touched: Picked | null = null;
+  if (context.has(screens)) {
+    const ui = getScreens();
+    if (ui.notes.selectionBox) context.defer(selectionAction(ui, words.send, async picked => {
+      if (touched) return;
+      touched = picked;
+      try { await getStay(ui).call(openNew, {}); }
+      finally { if (touched === picked) touched = null; }
+    }));
+  }
 
   const barrierOf = (key: TaskKey, look: Pick<Look, "get">) => taskBarrier(context.workspace, key, look.get(tasks, key));
   const checkTask = (key: TaskKey, look: Pick<Look, "get">) => {
@@ -233,10 +245,16 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       getScreens();
       await waitRegister(eye);
     },
-    async here(eye, still) {
+    capture(eye) {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
-      const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
+      const picked = !eye.by.agent && touched || ui.notes.picked();
+      if (picked === touched) touched = null;
+      if (picked && picked.path !== current.path) throw new Refusal("nothing", nameOf(words.nothing));
+      return { path: current.path, picked };
+    },
+    async here({ path, picked }, eye, still) {
+      const ui = getScreens(), on = await keyFor(path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
       if (still && !still()) return null;
       if (!picked || eye.by.agent || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       const engine = await anchorsNow();

@@ -118,11 +118,28 @@ function parsePending(raw: unknown): PendingWrite | null {
 }
 
 export function deviceJournal(storage: () => Local | undefined): WriteJournal {
-  const local = () => {
-    const open = storage();
-    if (!open) throw new Error("The storage of this device is not open");
-    return open;
+  const journals = new WeakMap<Local, WriteJournal>();
+  const current = () => {
+    const device = storage();
+    if (!device) throw new Error("The storage of this device is not open");
+    let journal = journals.get(device);
+    if (!journal) {
+      journal = journalFor(device);
+      journals.set(device, journal);
+    }
+    return journal;
   };
+  return {
+    async begin(entry) { return current().begin(entry); },
+    async clear(id) { return current().clear(id); },
+    async complete(id, stamp, restored) { return current().complete(id, stamp, restored); },
+    async removePath(path) { return current().removePath(path); },
+    async move(from, to) { return current().move(from, to); },
+    async all() { return current().all(); },
+  };
+}
+
+function journalFor(device: Local): WriteJournal {
   const pending = "private/pages-recovery/";
   const confirmed = "private/pages-confirmed/";
   const active = new Map<string, PendingWrite>();
@@ -131,7 +148,6 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
   const at = (path: string) => [...active.values()].filter(entry => entry.path === path);
   const replace = async (drop: PendingWrite[], add: PendingWrite[] = []) => {
     if (!drop.length && !add.length) return;
-    const device = local();
     for (const entry of drop) active.delete(entry.id);
     for (const entry of add) active.set(entry.id, entry);
     try {
@@ -146,7 +162,7 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
     async begin(entry) {
       const id = crypto.randomUUID();
       const record: PendingWrite = { ...entry, id, path: normalizeVaultPath(entry.path) };
-      const device = local(), name = key(record);
+      const name = key(record);
       await replace([], [record]);
       try {
         if ((await device.read([name])).get(name) !== encode(record)) throw new Error("Could not verify the recovery record");
@@ -184,7 +200,6 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
       await replace(entries, entries.map(entry => ({ ...entry, path: cleanTo })));
     },
     async all() {
-      const device = local();
       const keys = [...await device.keys(pending), ...await device.keys(confirmed)];
       if (!keys.length) return [];
       const found = await device.read(keys);

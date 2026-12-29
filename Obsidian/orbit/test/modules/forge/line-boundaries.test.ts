@@ -1,7 +1,9 @@
 import { documentModule } from "../../../src/contracts/document.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { authModule } from "../../../src/contracts/auth.ts";
 import { connection, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import type { Account } from "../../../src/contracts/forge-act.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, secrets, type Net, type Secrets } from "../../../src/contracts/services.ts";
@@ -20,7 +22,13 @@ const reason = (reply: Reply) => reply.is === "refused" ? reply.why : reply.is;
 
 async function desk(t: TestContext, fake = new FakeGitHub(), person: keyof typeof keys = "alice", service: Net = fake.controller.service) {
   const world = new World();
-  const device = new Device(world, [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }], person);
+  const device = new Device(world, [
+    ...taskModules,
+    { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
+    { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
+  ], person);
   const values = new Map<string, string>();
   const vault: Secrets = {
     get: async name => values.get(name),

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signal as preactSignal } from "@preact/signals";
 import { createDom } from "../../../../orbit-testkit/dom.mjs";
-import { checkBlocks, getBlock, listKinds, orbitFence, type NotePlace } from "../../../src/contracts/component.ts";
+import { checkBlocks, getBlock, listKinds, orbitFence, toText, type NotePlace } from "../../../src/contracts/component.ts";
 import { archivedPath } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { createTask, finishTask, getTask, listTasks } from "../../../src/contracts/task.ts";
+import { createTask, finishTask, getTask, listTasks, oldTaskWriter, type TaskKey } from "../../../src/contracts/task.ts";
 import { offer, type Module, type Operation, type Options, type Screen } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { screens, type Host, type Screens } from "../../../src/ui/host.ts";
@@ -93,6 +93,7 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en") {
   ];
   class BenchDevice extends Desk {
     constructor() { super(world, pages, true, extraModules); }
+    override host() { return { ...super.host(), privacy: { tell() {} } }; }
     override setup() {
       const base = super.setup();
       return {
@@ -219,7 +220,7 @@ test("task.create note act resolves project names and tags, and refuses team ass
     const btnPath = "Notes/MakeTask.md";
     team.pages.files.set(btnPath, `\`\`\`orbit\n${btnBody}\n\`\`\`\n`);
     const btnBlock = await team.mountOrbit(btnBody, btnPath);
-    const btn = btnBlock.el.querySelector<HTMLButtonElement>("button");
+    const btn = btnBlock.el.querySelector<HTMLButtonElement>("[data-orbit-button] button.orbit-button");
     assert.ok(btn, "expected button for task.create block");
     btn.click();
     await settle(team.world, team.ui.flushFrames);
@@ -246,5 +247,58 @@ test("task.create note act resolves project names and tags, and refuses team ass
   } finally {
     solo.ui.dispose();
     await solo.world.finish(solo.orbit.close());
+  }
+});
+
+test("private tasks stay hidden in shared task blocks, to-text output, and cached tag names", { tags: ["component.kinds"] }, async () => {
+  const bench = await openBench("team", "en");
+  try {
+    bench.orbit.setRole("maintainer");
+    const secretId = "task:secret-owner-1" as TaskKey;
+    await bench.call(oldTaskWriter.team, {
+      key: secretId,
+      private: true,
+      record: {
+        from: "old-team",
+        place: "Private/Diary.md",
+        at: "2026-12-20T00:00:00Z",
+        by: { person: "ada" },
+        values: {
+          title: "Owner Secret Task", status: "todo", priority: "none", tags: ["SecretDiary"],
+          description: "", assignees: [], names: {}, files: [], related: [], prerequisites: [],
+          editors: [], archived: false, accepted: false, parent: null, project: null, due: null,
+          start: null, estimate: null, rank: "m", askedBy: null, acceptor: null, editing: null,
+          repeat: null, repeatedFrom: null,
+        },
+      },
+    }, { press: bench.orbit.press() });
+    await bench.call(createTask, { title: "Public Task", tags: ["PublicTag"] });
+    await settle(bench.world, bench.ui.flushFrames);
+
+    const sharedNote = "Notes/Shared.md";
+    bench.pages.files.set(sharedNote, `\`\`\`orbit\ntask: Check\nid: ${secretId}\n\`\`\`\n`);
+    const found = (await bench.call(checkBlocks, { file: sharedNote })).out;
+    const frozen = (await bench.call(getBlock, { file: sharedNote, at: found.blocks[0]!.at! })).out;
+    assert.doesNotMatch(frozen.markdown, /Owner Secret Task/);
+    assert.doesNotMatch(frozen.says, /Owner Secret Task/);
+
+    const converted = (await bench.call(toText, { file: sharedNote, at: found.blocks[0]!.at! })).out;
+    assert.doesNotMatch(converted.markdown, /Owner Secret Task/);
+    assert.doesNotMatch(bench.pages.files.get(sharedNote) ?? "", /Owner Secret Task/);
+
+    const privateNote = "Private/Diary.md";
+    bench.pages.files.set(privateNote, `\`\`\`orbit\ntask: Check\nid: ${secretId}\n\`\`\`\n`);
+    const privFound = (await bench.call(checkBlocks, { file: privateNote })).out;
+    const privFrozen = (await bench.call(getBlock, { file: privateNote, at: privFound.blocks[0]!.at! })).out;
+    assert.match(privFrozen.markdown, /Owner Secret Task/);
+
+    const agent = bench.orbit.as({ person: "bob", agent: { id: "helper", model: "test" } }, "agent");
+    const checked = (await bench.world.finish(agent.call(checkBlocks, { text: "tasks: Check\ntags: Missing" }))).out;
+    const allSays = checked.blocks[0]!.findings.map(f => f.says).join("\n");
+    assert.doesNotMatch(allSays, /SecretDiary/);
+    assert.match(allSays, /PublicTag/);
+  } finally {
+    bench.ui.dispose();
+    await bench.world.finish(bench.orbit.close());
   }
 });

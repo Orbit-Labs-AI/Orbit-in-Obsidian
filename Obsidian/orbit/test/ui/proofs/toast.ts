@@ -683,4 +683,49 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], []]);
   } },
+  { name: "a refusal on a phone stays readable in a non-blocking banner when every corner covers a control", async run({ screen }) {
+    await screen.size(390, 780, true);
+    await screen.run(stand);
+    await screen.run(front);
+    await cover(screen, ...CORNERS);
+    await screen.run(() => {
+      orbit.toast(orbit.grounds.get("view")!, {
+        tone: "warn", lasting: true,
+        text: ["这项操作需要本人确认。请亲自点击，或用键盘确认。", "This action needs your own confirmation. Do it yourself, or confirm with the keyboard."],
+      });
+    });
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => {
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      const card = stack.querySelector<HTMLElement>(".orbit-toast-card")!;
+      const rect = card.getBoundingClientRect();
+      return {
+        fallback: stack.hasAttribute("data-fallback"),
+        waits: card.hasAttribute("data-waits"),
+        visible: getComputedStyle(card).visibility,
+        inside: rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth,
+        text: card.querySelector(".orbit-toast-text")?.textContent,
+      };
+    }), { fallback: true, waits: false, visible: "visible", inside: true, text: "这项操作需要本人确认。请亲自点击，或用键盘确认。" });
+    const under = await screen.run(() => {
+      const rect = document.querySelector<HTMLElement>(".orbit-toast-card")!.getBoundingClientRect();
+      const button = [...document.querySelectorAll<HTMLElement>(".modal button")].find(one => {
+        const box = one.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+        return x > rect.left && x < rect.right && y > rect.top && y < rect.bottom;
+      });
+      if (!button) throw new Error("no covered control under the banner");
+      const box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, spot: button.textContent };
+    });
+    await screen.click({ x: under.x, y: under.y });
+    await screen.rest(60);
+    assert.ok(await screen.run((spot: string) => (window as unknown as Front).pressed.includes(spot), under.spot), `${under.spot} under the banner is still pressed`);
+    await back(screen);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => {
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      return [stack.hasAttribute("data-fallback"), getComputedStyle(stack.querySelector(".orbit-toast-card")!).visibility];
+    }), [false, "visible"]);
+    await wait(screen, 60);
+  } },
 ];

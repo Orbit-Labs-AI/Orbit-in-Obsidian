@@ -4,7 +4,7 @@ import { component, state } from "../../component.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, composing, openLayer, type Layer } from "../../layers.ts";
+import { claimKeys, composing, openLayer, tabbable, type Layer } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
@@ -84,7 +84,7 @@ export const DateSlip = component({
   const customN = state(parsedRep?.kind === "every" ? String(parsedRep.n) : "2");
   const customUnit = state<"days" | "weeks" | "months">(parsedRep?.kind === "every" ? parsedRep.unit : "weeks");
   const activeDay = state<Day>(initialDay);
-  const inputRef = createRef<HTMLInputElement>();
+  const slipRef = createRef<HTMLDivElement>(), inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
   const touch = ui.host.hands.peek().keyboard === "screen";
   let dayTouched = false, timeTouched = false, repeatTouched = false;
@@ -129,7 +129,14 @@ export const DateSlip = component({
   };
 
   claimKeys(ui.ground, ui.life, event => {
-    if (event.key !== "Escape" || composing(event)) return false;
+    if (composing(event)) return false;
+    if (event.key === "Tab" && slipRef.current) {
+      const stops = tabbable(slipRef.current);
+      if (event.target !== stops.at(event.shiftKey ? 0 : -1)) return false;
+      stops.at(event.shiftKey ? -1 : 0)!.focus();
+      return true;
+    }
+    if (event.key !== "Escape") return false;
     if (typed.peek()) {
       typed.value = "";
       return true;
@@ -254,7 +261,7 @@ export const DateSlip = component({
     const quicks = quickDateChoices(today);
     const monthCues = cues.filter(c => c.day.startsWith(prefix));
 
-    return createElement("div", ui.at(),
+    return createElement("div", { ...ui.at(), ref: slipRef },
       createElement("span", { class: "orbit", id: ui.id("slip-title"), "data-unseen": "" }, ui.say(spec.label)),
       createElement("div", ui.at("entry"),
         createElement("input", {

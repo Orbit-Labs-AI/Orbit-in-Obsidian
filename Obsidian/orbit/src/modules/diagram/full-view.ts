@@ -9,7 +9,7 @@ const FOLLOWS = 4;
 
 export const DIAGRAM_WORDS = {
   title: ["示意图", "Diagram"],
-  controls: ["示意图视图控制", "Diagram viewer controls"],
+  controls: ["示意图控件", "Diagram controls"],
   zoomOut: ["缩小", "Zoom out"],
   zoomIn: ["放大", "Zoom in"],
   copyImage: ["复制图片", "Copy image"],
