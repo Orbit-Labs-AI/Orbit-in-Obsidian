@@ -255,7 +255,7 @@ Shared glossary from `Obsidian/orbit/registry/words.jsonl`.
 | `subscription` | Subscription | 订阅 | A paid plan at a model provider that one signs in with in place of an API key. | — | All |
 | `subtask` | Subtask | 子任务 | A task that is a part of another one. | — | All |
 | `suggestion` | Suggestion | 建议 | A change to a note that a person or agent proposes; the text stays as it is until somebody takes it over. | — | All |
-| `swarm` | Swarm | Agent 小队 | Several agents that share one piece of work. | — | All |
+| `swarm` | Swarm | Swarm | Multi-agent collaboration shared across people and agents, not a solo chat. | Agent 小队 | All |
 | `swimlane` | Swimlane | 泳道 | A band across all columns that holds the cards of one group. | — | All |
 | `sync` | Sync | 同步 | Bringing the same files to all devices. | — | All |
 | `tab` | Tab | 标签页 | What Obsidian opens in its main area: a note, the board or the search. | — | All |
