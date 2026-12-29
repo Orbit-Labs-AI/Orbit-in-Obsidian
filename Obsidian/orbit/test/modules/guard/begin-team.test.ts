@@ -142,7 +142,7 @@ test("two offline founders see the conflict and neither silently retains authori
 });
 
 test("a damaged shared log prevents first appointment even when the missing roster cannot be read", { tags: ["guard.hand-over-maintainers"] }, async t => {
-  const world = await SigningWorld.withPeople(244, ["alice", "bob"]);
+  const world = await SigningWorld.withPeople(244, ["alice", "bob", "carol"]);
   const a = await seat(t, world, "alice");
   await a.start();
   const file = a.dev.disk.names("log/")[0]!;
@@ -150,4 +150,8 @@ test("a damaged shared log prevents first appointment even when the missing rost
   assert.ok(b.orbit.store.log.unread.size);
   assert.equal((await b.status()).canBegin, false);
   await assert.rejects(b.start(), { reason: "existing" });
+  const newer = JSON.stringify({ v: 2, act: "newerdev0001.1", n: 1, at: "2026-12-29T12:00:00.000Z", device: "newerdev", by: { person: "alice" }, via: "window", op: beginTeam.id, do: [] }) + "\n";
+  const c = await seat(t, world, "carol", undefined, dev => dev.disk.put("log/newerdev/newerdev0001-1-1.0123456789abcdef0123.jsonl", newer));
+  assert.equal((await c.status()).canBegin, false);
+  await assert.rejects(c.start(), { reason: "existing" });
 });

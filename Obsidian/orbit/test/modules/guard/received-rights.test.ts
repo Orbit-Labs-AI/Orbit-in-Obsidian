@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { accessModule, enforceRules } from "../../../src/contracts/access.ts";
 import { deletionLimit, guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
@@ -320,4 +321,27 @@ test("a member cannot write another member's personal settings row, only their o
   await send(bob!, alice!);
   assert.equal(alice!.orbit.me.get(settings, "guard@gh-alice"), undefined);
   assert.equal(alice!.orbit.me.get(settings, "guard@gh-bob")?.values[privateFolder.id], "Mine");
+});
+
+test("a hand-written log file counts for nothing over a verified Git roster and is listed as refused", { tags: ["guard.maintainer-chain"] }, async t => {
+  const world = await SigningWorld.withPeople(9107, ["mallory"]);
+  const sha20 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
+  const act = JSON.stringify({
+    v: 1, act: "forged000001.1", n: 1, at: "2026-12-29T12:00:00.000Z", device: "forgedev", by: { person: "mallory", agent: { id: "rogue-bot" } }, via: "agent", op: "forged.takeover",
+    do: [{ in: maintainerRoster.id, id: TEAM_ROSTER_KEY, made: true, seen: [], set: { administrator: "mallory", "members/mallory": true, written: ["mallory"], source: "store" } }],
+  }) + "\n";
+  const body = act + JSON.stringify({ seal: "", of: 1, sum: sha20(act) }) + "\n";
+  const device = new TeamDevice(world, [stubIdentityModule(world), { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }], "mallory",
+    { verified: true, genesis: "a".repeat(40), maintainers: ["alice"], diverged: false, terms: [] });
+  device.disk.put("log/forgedev/forged000001-1-1." + sha20(body) + ".jsonl", body);
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("identity").start());
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.still());
+  const status = (await world.finish(orbit.me.call(teamGuardStatus, {}))).out;
+  assert.equal(status.administrator, "alice");
+  assert.deepEqual(status.maintainers, ["alice"]);
+  assert.ok(status.refusedWrites?.some(entry => entry.author === "mallory"));
+  await assert.rejects(world.finish(orbit.me.call(handOverMaintainers, { add: ["mallory"] }, { press: orbit.press() })));
 });
