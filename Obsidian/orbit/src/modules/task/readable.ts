@@ -6,11 +6,12 @@ import { daysBetween, localDay } from "../../shared/day.ts";
 import { closing } from "../../shared/markdown/close.ts";
 import type { Change } from "../../shared/markdown/tree.ts";
 import { parse } from "../../shared/markdown/parser.ts";
+import { taskPage } from "../../shared/orbit-root.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 
-export const path = "Orbit/Tasks.md";
+export const path = taskPage;
 const begin = "<!-- orbit-readable:begin -->", end = "<!-- orbit-readable:end -->";
-const edited = { en: "Orbit/Tasks.md needs one pair of task markers on separate lines.", zh: "Orbit/Tasks.md 需要一对分别独占一行的任务标记。" };
+const edited = { en: `${path} needs one pair of task markers on separate lines.`, zh: `${path} 需要一对分别独占一行的任务标记。` };
 
 function region(raw: string) {
   const tree = parse(raw);
