@@ -704,7 +704,7 @@ export class Log {
       const result = await rewriteLog(raw.replaceAll("\r\n", "\n"), keep, text => this.#hash(text), reseal);
       if (result === "unchanged") continue;
       const newName = typeof result === "string" ? undefined : this.#replacementName(oldName, await this.#hash(result.text));
-      if (typeof result === "string" || !newName) throw new Refusal("failed", `${oldName} holds open tabs that cannot be removed safely`);
+      if (typeof result === "string" || !newName) continue;
       const mine = (await this.decode(oldName, raw)).acts.every(act => this.owns(act));
       if (await disk.read(newName) !== result.text) {
         if (mine) for (const sum of result.sums) if (!this.captured.has(sum)) await writeWhole(local, ORIGIN + sum, this.#device);

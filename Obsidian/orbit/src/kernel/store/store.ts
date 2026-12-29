@@ -200,9 +200,15 @@ export class Store {
     return retry;
   }
 
+  holdsNeverShared(raw: string): boolean {
+    for (const id of this.#neverShared) if (raw.includes(JSON.stringify(id))) return true;
+    return false;
+  }
+
   preservesLog(original: Act, candidate: Act): boolean {
     if ((candidate.erase || candidate.redacted) && !this.log.signed.has(candidate)) return false;
     if (JSON.stringify(original) === JSON.stringify(candidate)) return true;
+    if (canonical(withoutCollections(this.#neverShared)(original)) === canonical(candidate)) return true;
     if (!candidate.redacted) return false;
     const targets = new Set<string>(), eraseActs = new Set<ActId>();
     for (const c of candidate.do) if (c.redacted) {

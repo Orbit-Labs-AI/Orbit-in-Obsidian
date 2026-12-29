@@ -575,7 +575,7 @@ export class Exchange {
       };
     });
     let turned = false;
-    const logs = await this.#logs(files, signal);
+    const logs = await this.#logs(way, files, signal);
     this.#authorized();
     for (const [path, why] of await guard[way](files, signal, logs)) {
       if (why === "restore") { this.#apart.set(path, way === "going" ? folder.files.get(path)?.oid ?? null : null); turned = true; }
@@ -596,11 +596,10 @@ export class Exchange {
     }
   }
 
-  async #logs(files: Moving[], signal: AbortSignal) {
+  async #logs(way: "going" | "coming", files: Moving[], signal: AbortSignal) {
     const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
-      ? [[file.path, file.version] as const] : []));
-    if (!missing.size) return;
+    const piece = (path: string) => path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(path.slice(logFolder.length));
+    const missing = new Map(files.flatMap(file => file.gone && file.version && piece(file.path) ? [[file.path, file.version] as const] : []));
     const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
     const versions = new Map(missing);
     for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
@@ -608,16 +607,29 @@ export class Exchange {
     const removed = new Map<string, string>(), kept = new Map<string, string>();
     const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
     let total = 0, i = 0;
-    for await (const object of repo.objects(specs, { signal, check: true })) {
+    if (specs.length) for await (const object of repo.objects(specs, { signal, check: true })) {
       if (!object || (total += object.size) > 64 * 1024 * 1024) return;
     }
-    for await (const object of repo.objects(specs, { signal })) {
+    if (specs.length) for await (const object of repo.objects(specs, { signal })) {
       const path = names[i++]!;
       if (!object || !isUtf8(object.bytes)) return;
       if (missing.has(path)) removed.set(path, object.bytes.toString());
       else if (await folder.unchanged(path)) kept.set(path, object.bytes.toString());
     }
-    return { removed, kept };
+    for (const file of files) {
+      if (file.gone || !piece(file.path) || kept.has(file.path) || this.#way(file.path) !== (way === "going" ? "out" : "in")
+        || way === "coming" && !devices.has(file.path.split("/")[2])) continue;
+      let bytes: Uint8Array | null | undefined;
+      if (way === "going") {
+        try { bytes = await folder.frozen(file.path); } catch { continue; }
+      } else {
+        const oid = this.#there.get(file.path);
+        if (oid) for await (const object of repo.objects([{ oid }], { signal })) bytes = object?.bytes;
+      }
+      if (!bytes || !isUtf8(bytes) || (total += bytes.length) > 64 * 1024 * 1024) continue;
+      kept.set(file.path, bytes.toString());
+    }
+    return removed.size || kept.size ? { removed, kept } : undefined;
   }
 
   async #history(signal: AbortSignal): Promise<string[] | HeldWhy> {

@@ -144,6 +144,7 @@ export interface Context extends Watch {
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   preservesLog(original: Act, candidate: Act): boolean;
+  holdsNeverShared(raw: string): boolean;
   acceptedErases(): ReadonlyMap<ActId, string>;
   unbackedErases(): Promise<ReadonlyMap<ActId, string>>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -1005,6 +1006,7 @@ export class Orbit {
       },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
+      holdsNeverShared: raw => this.store.holdsNeverShared(raw),
       acceptedErases: () => this.store.acceptedErases(),
       unbackedErases: () => this.store.unbackedErases(),
       work: this.work.jobs(prefix, signal, named => {
