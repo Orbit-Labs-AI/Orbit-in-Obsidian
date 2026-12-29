@@ -1,4 +1,5 @@
 import { Answers } from "./answers.ts";
+import type { JudgeWrite, Review, TeamAct } from "./store/team-rights.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
@@ -10,7 +11,7 @@ import { Points } from "./points.ts";
 import { slot } from "./slot.ts";
 import { denied, Voices } from "./voices.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
-import { created } from "./store/seen.ts";
+import { created, type Seen } from "./store/seen.ts";
 import type { LiveIndex, Query } from "./store/live.ts";
 import { memory, Store, Unopened, type Head } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
@@ -144,6 +145,14 @@ export interface Context extends Watch {
   /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
   reread(): Promise<void>;
   receiveLog(paths: readonly string[]): Promise<void>;
+  /** `known` says whether an act stands for its author at all, `judge` whether it also may. */
+  reviewTeamWrites(judge: JudgeWrite, known?: JudgeWrite): Review;
+  /** The runs of shared acts that a device has truly signed with this key, as far as they are here. */
+  signedRuns(device: string, key: string): Promise<Seen>;
+  /** Every act on a record of the team that is here, also of tables that nobody has open. */
+  teamActs(): Promise<readonly TeamAct[]>;
+  isPrivateAct(act: ActId): boolean;
+  readyToFoundTeam(): Promise<boolean>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   preservesLog(original: Act, candidate: Act): boolean;
   acceptedErases(): ReadonlyMap<ActId, string>;
@@ -747,6 +756,9 @@ export class Orbit {
       return { value: locked.value, from: "team", locked: true, wrote: locked.wrote, ...(conflicts ? { conflicts } : {}), ...held };
     }
     const team = readLayer(settings, module, "values");
+    if (!solo && !team && of.unverified !== undefined && this.store.teamRights?.refusedSetting(settings.id, module, of.id)) {
+      return { value: of.unverified, from: "team", locked: true, wrote: null, ...held };
+    }
     const conflicts = !solo && team ? this.#teamConflicts(of, module, false, team.value) : undefined;
     const conflictField = conflicts ? { conflicts } : {};
     if (of.for === "team" || (!solo && of.when?.role === "maintainer")) {
@@ -1014,7 +1026,19 @@ export class Orbit {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
       },
-      inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      readyToFoundTeam: async () => {
+        if (!this.host.keys || !this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) return false;
+        const { unread, missing, unwritten } = await this.store.check();
+        return !unread.length && !missing.length && !unwritten;
+      },
+      signedRuns: (device, key) => this.store.log.signedBy(device, key),
+      teamActs: () => this.store.teamActs(),
+      isPrivateAct: act => this.store.privateAct(act),
+      reviewTeamWrites: (judge, known) => {
+        if (!this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) throw new Refusal("forbidden", "Only the roster owner can check team records");
+        return this.store.teamRights.review(judge, alive.signal, known);
+      },
+      inspectLog: (name, raw) => this.store.log.decode(name, raw, false, true),
       preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
       acceptedErases: () => this.store.acceptedErases(),
       unbackedErases: () => this.store.unbackedErases(),

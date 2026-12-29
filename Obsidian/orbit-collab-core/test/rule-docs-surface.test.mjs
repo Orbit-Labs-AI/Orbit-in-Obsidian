@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { collectInterfaceLabels } from "../../orbit/scripts/docs/labels.ts";
 import { createSandbox } from "./load.cjs";
 import { COLLAB_PLUGIN_FOLDERS, createBundleHost, drainBackground, installHostGlobals, runStartupToIdle, settle } from "./helpers/bundle-host.mjs";
-import { checkDocs, documents, inlineCode, isChinese, markdown, pairOf, read, repoFiles, repoPath, rowSites, tables } from "./helpers/docs.mjs";
+import { checkDocs, documents, inlineCode, isChinese, markdown, pairOf, PROVENANCE_LEDGER_DOCS, read, repoFiles, repoPath, rowSites, tables } from "./helpers/docs.mjs";
 
 const GUIDE_PLUGINS = {
   pages: ["orbit-identity"], files: ["split-explorer"], tasks: ["orbit-board"], decisions: ["orbit-decisions"],
@@ -167,7 +167,7 @@ const legacyGuideFiles = () => ["en-US", "zh-CN"].flatMap(language =>
 function surfaceSites(actual) {
   const sites = [], guides = new Map();
   for (const file of [...documents, ...legacyGuideFiles()]) {
-    if (file.startsWith("docs/guide/") || file.startsWith("docs/reference/")) continue;
+    if (file.startsWith("docs/guide/") || file.startsWith("docs/reference/") || PROVENANCE_LEDGER_DOCS.has(file)) continue;
     const lines = markdown(read(file)), language = languageOf(file);
     sites.push(...labelSites(file, lines, actual[language].labels));
     if (file.startsWith(`${LEGACY_HUMAN}/`) && file.includes("/orbit-collab/")) guides.set(file, lines);

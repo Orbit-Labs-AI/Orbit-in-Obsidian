@@ -10,7 +10,7 @@ import { blobId, GitError, type GitRepository, type Page, type Settings } from "
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
-import { commitTitle, Conversions, revisions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
+import { commitTitle, Conversions, revisions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged, logPieces } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import { verifyRetirement } from "./retirement.ts";
 import type { DesktopGuard } from "../guard-git.ts";
@@ -642,7 +642,7 @@ export class Exchange {
       };
     });
     let turned = false;
-    const logs = await this.#logs(files, signal);
+    const logs = await this.#logs(way, files, signal);
     this.#authorized();
     for (const [path, why] of await guard[way](files, signal, logs)) {
       if (why === "restore") { this.#apart.set(path, way === "going" ? folder.files.get(path)?.oid ?? null : null); turned = true; }
@@ -663,28 +663,8 @@ export class Exchange {
     }
   }
 
-  async #logs(files: Moving[], signal: AbortSignal) {
-    const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
-      ? [[file.path, file.version] as const] : []));
-    if (!missing.size) return;
-    const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
-    const versions = new Map(missing);
-    for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
-      && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
-    const removed = new Map<string, string>(), kept = new Map<string, string>();
-    const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
-    let total = 0, i = 0;
-    for await (const object of repo.objects(specs, { signal, check: true })) {
-      if (!object || (total += object.size) > 64 * 1024 * 1024) return;
-    }
-    for await (const object of repo.objects(specs, { signal })) {
-      const path = names[i++]!;
-      if (!object || !isUtf8(object.bytes)) return;
-      if (missing.has(path)) removed.set(path, object.bytes.toString());
-      else if (await folder.unchanged(path)) kept.set(path, object.bytes.toString());
-    }
-    return { removed, kept };
+  async #logs(way: "going" | "coming", files: Moving[], signal: AbortSignal) {
+    return logPieces(this.#is, files, this.#there, this.#open, way === "going", path => this.#way(path) === (way === "going" ? "out" : "in"), signal);
   }
 
   async #history(signal: AbortSignal): Promise<string[] | HeldWhy> {
