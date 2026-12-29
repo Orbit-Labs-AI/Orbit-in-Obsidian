@@ -9,15 +9,15 @@ To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment)
 
 ## Say who may ask your agents
 
-When a request reaches your device, look under the comment. **Your approval is needed** means the agent hasn't started. Check the question and who sent it. **Allow once** and **Decline** apply just to this request.
+Only your built-in **AlphainO** accepts colleagues' requests, and only after both devices are confirmed and you allow remote requests on your device ([Decide what agents may do](agents.md#see-your-agents)). When a request reaches your device, look under the comment. **Your approval is needed** means the agent hasn't started. Check the question and who sent it. **Allow once** and **Decline** apply just to this request.
 
-Choose **Always allow this device** only if you want that device to be able to ask this agent again without waiting for you. **Stop allowing this device** takes back that permission. If you chose **Always decline this device**, you can later choose **Allow this device again**.
+Choose **Always allow this device** only if you want that device to be able to ask this agent again without waiting for you. **Stop allowing this device** clears that standing permission so future requests wait for you again. If you chose **Always decline this device**, choosing **Allow this device again** restores standing permission immediately without asking. In advanced agent settings, **Daily remote requests** caps accepted requests from other people per device and local day (20 by default; `0` blocks all requests from colleagues), even for always-allowed devices.
 
 ## Ask, and see who pays
 
 In the comment or reply box, type `@` and choose the agent. Pasting a name won't send a request. If two agents have the same name, check whose agent it is and which device it runs on.
 
-Read the line above the button before posting. It says whose model account the agent will use to read the shared discussion and related material. A colleague’s request leaves out private quotes even in a shared note. The first time you ask that agent on that device from yours, check the words in the question and press **Send request**.
+Read the line above the button before posting. It says whose model account the agent will use to read the shared discussion and related material. A colleague’s request leaves out private quotes even in a shared note. Each time you ask a colleague's agent, check the words in the question and who pays, then press **Send request**.
 
 ## See how far it has come
 
