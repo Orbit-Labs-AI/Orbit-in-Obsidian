@@ -43,6 +43,7 @@ export class Tx {
   readonly #seed: string | undefined;
   readonly #random: (length: number) => string;
   readonly #within: Within;
+  readonly #authorize: ((operation: Operation, input?: unknown) => void) | undefined;
   readonly #visible: (() => Look) | undefined;
   readonly #read: Omit<Look, "by">;
   readonly #edits = new Map<string, Edit>();
@@ -53,7 +54,7 @@ export class Tx {
   get private(): boolean { return this.#private ?? false; }
   readonly #shared: boolean;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, authorize?: (operation: Operation, input?: unknown) => void) {
     this.#shared = shared;
     this.#store = store;
     this.by = by;
@@ -62,6 +63,7 @@ export class Tx {
     this.#random = random;
     this.#owned = owned;
     this.#within = within;
+    this.#authorize = authorize;
     this.#visible = visible;
     this.#read = read;
   }
@@ -81,6 +83,11 @@ export class Tx {
     const parts = viewed(revision);
     this.#expect.set(parts[0] + "/" + parts[1], parts);
     return [parts[0], parts[1]];
+  }
+  authorize<I>(operation: Operation<I, any, any>, input?: I): void {
+    this.#check();
+    if (!this.#authorize) throw new Refusal("failed", "a caller is required");
+    this.#authorize(operation, input);
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;
