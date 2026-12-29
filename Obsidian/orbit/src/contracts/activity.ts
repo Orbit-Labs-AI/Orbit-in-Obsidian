@@ -1,7 +1,8 @@
 import {
-  collection, command, contract, day, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, day, files, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
+import { vaultHistory } from "./services.ts";
 import type { Act as Press } from "./detail.ts";
 
 export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, arrived: 1_000_000, sources: 50 } as const;
@@ -78,7 +79,7 @@ export const noteChanges = {
   created: { zh: "新建了笔记", en: "Created" }, changed: { zh: "修改了笔记", en: "Edited" }, moved: { zh: "移动或改名", en: "Moved or renamed" }, deleted: { zh: "删除了笔记", en: "Deleted" },
   attached: { zh: "添加了附件", en: "Added a file" },
 } as const satisfies Record<string, Name>;
-/** Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and origin: `here Projects/Delta.md`. */
+/** Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and hand: `here Projects/Delta.md`, `here/alphaino Projects/Delta.md`. */
 export const noteDays = collection({
   id: "activity.notes", feature: "activity.personal-log", name: { zh: "笔记修改日志", en: "Changes of notes" }, place: "device", most: limits.days,
   key: { day: key("day") },
@@ -87,7 +88,7 @@ export const noteDays = collection({
     notes: named(shape({
       is: one(noteChanges), first: moment(), last: moment(), times: whole(1, 1_000_000), arrived: moment(),
       was: maybe(text(limits.path, { zh: "原来的路径", en: "Its path before" })), by: maybe(shape({ person, agent })),
-    }), limits.notes, text(limits.path + 10)),
+    }), limits.notes, text(limits.path + 100)),
   },
 });
 
@@ -163,23 +164,20 @@ export const activityMain = view({
   replaces: ["team/orbit-notify/view/orbit-notify-bulletin", "personal/orbit-notify/view/orbit-notify-activity"],
 });
 
-// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into activityModule; the last one removes this.
-
-export const toBuild = {
-  /** Notes change while nobody has opened Activity, so its alarms start the module. */
-  notes: { alarms: true, collections: [noteDays], operations: { noteChanged } },
-} as const;
-
 export const activityModule = contract({
   id: "activity", name: { zh: "动态", en: "Activity" }, what: { zh: "按时间列出仓库里发生过的事，标出你上次查看之后的新变化。", en: "Shows what has happened in the vault, one thing after the other, and marks what is new since your last visit." },
-  collections: [here],
-  operations: { listActivity, markSeen, openActivity },
+  /** Notes change while nobody has opened Activity. */
+  alarms: true, uses: [files, vaultHistory],
+  collections: [here, noteDays],
+  operations: { listActivity, markSeen, noteChanged, openActivity },
   points: [happened],
   gives: [
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),
+    give(happened, { id: "activity.commits", feature: "activity.history-catchup", data: { name: { zh: "Git 历史", en: "The history of Git" } } }),
     way("link", openActivity, { id: "activity.link" }),
     activityMain,
     command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
+    give(happened, { id: "activity.notes", feature: "activity.personal-log", data: { name: { zh: "笔记的修改", en: "Changes of notes" } } }),
     give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
   ],
   skill: {

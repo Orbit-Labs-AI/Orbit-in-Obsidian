@@ -4,7 +4,9 @@ import { addDays, localDay } from "../../shared/day.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { actsSource } from "./acts.ts";
+import { commitsSource } from "./commits.ts";
 import { gathered, read, spotOf, weigh, whoOf, type Source } from "./merge.ts";
+import { noteDown, NoteLog, notesSource } from "./notes.ts";
 import { page } from "./page.ts";
 import { recordsSource } from "./records.ts";
 import { Things } from "./things.ts";
@@ -15,6 +17,8 @@ const words = {
 } as const;
 /** A person sees at once what is there; an agent rather waits for all of it. */
 const PATIENCE = { soon: 300, whole: 10_000 }, READING = { soon: 150, whole: 2_000 };
+/** That a note was moved says little beside its new name, so it is told only to somebody who asks for it. */
+const MOVED = "document.moved";
 const DAYS: Partial<Record<Period, number>> = { today: 0, week: 6, month: 29 };
 const morning = (now: number, days: number): string => new Date(`${addDays(localDay(now), -days)}T00:00:00`).toISOString();
 
@@ -29,12 +33,17 @@ export default implement(activityModule, context => {
       : id === "others" ? one.from === "others" : id === "outside" ? one.from === "outside" : id === whoOf(one);
     const holds = (one: Happened) => [one.title, one.under, one.path, one.says.zh, one.says.en, one.by?.agent, one.by && eye.nameOf(one.by.person)].some(part => part && foldText(part).includes(asked));
     return (one: Listed): boolean => (period !== "fresh" || one.fresh) && (!concerns || one.concerns) && (!people?.length || people.some(by(one)))
-      && (!kinds?.length || kinds.some(id => id === one.event || one.event.startsWith(`${id}.`)))
+      && (kinds?.length ? kinds.some(id => id === one.event || one.event !== MOVED && one.event.startsWith(`${id}.`)) : one.event !== MOVED)
       && (!place || one.place === place || one.item === place || one.path === place || Boolean(one.place?.startsWith(`${place}/`))) && (!asked || holds(one));
   };
 
   return {
+    alarms: () => {
+      const log = new NoteLog(context);
+      context.work.once("activity.closed", "idle", () => log.catchUp());
+    },
     operations: {
+      noteChanged(tx, input) { noteDown(tx, input, tx.now); },
       async listActivity({ record, since, before, limit = limits.page, each, soon, ...filters }, eye) {
         await things.ready();
         const arrived = eye.by.agent ? "" : (await eye.past({ most: 1, acts: [] })).arrived;
@@ -67,6 +76,6 @@ export default implement(activityModule, context => {
         return { shown: "offered" };
       },
     },
-    gives: { "activity.acts": actsSource(things, context.device), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
+    gives: { "activity.acts": actsSource(things, context.device), "activity.commits": commitsSource(context), "activity.notes": notesSource(context), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
   };
 });

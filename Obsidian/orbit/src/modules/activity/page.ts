@@ -1,10 +1,10 @@
 import { groupings, happened, here, listActivity, markSeen, periods, thisDevice, type Grouping, type HappenedSource, type Listed, type openActivity, type Period } from "../../contracts/activity.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { Refusal, type Context, type Draw, type Item, type Name, type Of } from "../../kernel/index.ts";
+import { files, Refusal, type Context, type Draw, type Item, type Name, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor, OTHER_DEVICE_WORDS } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Page, pair, sentence, state,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
@@ -31,6 +31,7 @@ const words = {
   before: ["{day}之前的记录不完整", "Before {day}, not everything is recorded"],
 } as const satisfies Record<string, Words>;
 
+const gone = { zh: "这篇笔记已经不在仓库里了。", en: "This note is no longer in the vault." };
 const why = (template: Words, error: unknown): Words => fill(template, { why: error instanceof Refusal ? pair(error.says) : String(error) });
 const listed = (all: readonly Words[]): Words => [all.map(one => one[0]).join("，"), all.map(one => one[1]).join(", ")];
 const isPeriod = (id: unknown): id is Period => typeof id === "string" && Object.hasOwn(periods, id);
@@ -170,6 +171,8 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const open = ({ line }: Row) => {
       const press = sources.peek().find(one => one.id === line.source)?.code?.opens?.(line, stay);
       if (press) return guarded(() => stay.call(press.by, press.input));
+      const { path } = line;
+      if (path && !line.item) return guarded(async () => { if (!context.use(files).get(path)) throw new Refusal("gone", gone); await context.use(screens).notes.show(path); });
     };
     life.effect(() => { screen.keep?.({ filters: asked.value, group: group.value } as never); });
     life.on(el, "scroll", event => { const at = event.target as HTMLElement; if (at.scrollHeight - at.scrollTop - at.clientHeight < NEAR) reel.older(); }, { capture: true, passive: true });
