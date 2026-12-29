@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { Seat } from "../identity/seats.ts";
+import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
@@ -96,7 +95,7 @@ step("menus: switching layout on adds no native menu entries; one folder action 
   assert.equal(entries.filter(text => text === "Export…").length, 1, entries.join(", "));
   assert.ok(entries.indexOf("Export…") < entries.indexOf("Delete"), entries.join(", "));
   await hand.picture("folder-menu");
-  await hand.press("export the folder", "Export…");
+  await hand.reach("export the folder", (words: string) => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(one => one.innerText.trim() === words), "Export…");
   await hand.until("one export dialog", () => document.querySelectorAll(".orbit-dialog").length === 1);
   await closeDialogs();
 });
@@ -129,6 +128,14 @@ step("unload: changes to an open note reach no stale metadata listener while Orb
   await hand.until("only the current listener applies the new width", () => {
     const badge = document.querySelector<HTMLElement>('[data-status-id="layout.text-width-status"]');
     return badge?.innerText === "1250 px, this note";
+  });
+  await hand.run(async body => {
+    const { app } = window as any;
+    await app.vault.modify(app.vault.getAbstractFileByPath("Notes/plain.md"), body);
+  }, seedFiles["Notes/plain.md"]!);
+  await hand.until("the plain note is plain again", () => {
+    const badge = document.querySelector<HTMLElement>('[data-status-id="layout.text-width-status"]');
+    return badge?.innerText.trim() === "" && /700/.test(badge.getAttribute("aria-label") ?? "");
   });
   assert.equal(session.host.consoleErrors.length, 0, session.host.consoleErrors[0]?.slice(0, 240));
 });
@@ -249,17 +256,16 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
   });
   await hand.until("clearing the hidden list brings it back", sign);
 
-  const desk = await Seat.at("iPad", { form: "tablet", language: "en" });
-  try {
-    for (const [file, body] of desk.disk.data) {
-      const path = join(session.vault, "Orbit-Ob", file);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, body, { flag: "wx" });
-    }
-  } finally { await desk.orbit.close(); }
-  await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.store.look(); });
-  const item = '[data-status-id="identity.status"]';
-  await hand.until("the other module appears once", item => document.querySelectorAll(item).length === 1, item);
+  const { day } = await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    return (await orbit.me.call(orbit.named("calendar.list-reminders"), {})).out as { day: string };
+  });
+  await hand.run(async day => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("task.create"), { title: "Check the text width", due: day });
+  }, day);
+  const item = '[data-status-id="calendar.reminders"]';
+  await hand.until("the other module appears once", item => document.querySelectorAll(item).length === 1 && document.querySelector<HTMLElement>(item)!.innerText.trim() === "1", item);
   await turn(false);
   await hand.until("only the width sign disappears", item => !document.querySelector('[data-status-id="layout.text-width-status"]') && document.querySelectorAll(item).length === 1, item);
   assert.ok(await hand.run(item => {
@@ -269,7 +275,7 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
   }, item));
   await hand.picture("bar-without-layout");
   await hand.key("Enter", "Enter", 13);
-  await hand.until("Enter opens the page", () => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("iPad"));
+  await hand.until("Enter opens the Inbox with that reminder", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-inbox.main']")].some(one => one.getClientRects().length && one.innerText.includes("Check the text width")));
   await turn(true);
   await hand.until("one width sign and one entry after switching back", item => document.querySelectorAll('[data-status-id="layout.text-width-status"]').length === 1 && document.querySelectorAll(item).length === 1, item);
 });
