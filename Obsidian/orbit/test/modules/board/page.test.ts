@@ -601,6 +601,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await row()
     const rest = await look()
     ok(rest.wide > 0 && rest.wide < 60 && !rest.finding && !rest.here, JSON.stringify(rest))
+    ok(await screen.run(() => getComputedStyle(document.querySelector(".orbit-page-field input")!, "::placeholder").opacity === "0"), "no placeholder at rest")
     ok(await screen.run(() => matchMedia("(hover: hover) and (pointer: fine)").matches))
     await screen.move(await screen.at(".orbit-page-find .orbit-plain-field-lead"))
     deepStrictEqual(await look(), { ...rest, wide: 208 }, "pointing opens the field without taking focus")
