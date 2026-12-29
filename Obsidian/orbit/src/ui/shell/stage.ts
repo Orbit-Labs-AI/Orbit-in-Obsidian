@@ -49,6 +49,7 @@ export interface Seat {
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
 
+/** What a tab shows of something that is not for this workspace, or of which that is not known yet. */
 export const NEUTRAL = { title: "Orbit", icon: "orbit-mark" } as const;
 
 const words = {
@@ -205,10 +206,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     pictureCover = { host: overlay, mounted };
   };
 
-  const say = (draw: () => Child) => {
-    clear();
-    cover = mount(host, place, seat.inView ? () => h(Page, { title: ours.value ? name : [NEUTRAL.title, NEUTRAL.title] }, draw()) : draw, seat.places);
-  };
+  const say = (draw: () => Child) => { clear(); cover = mount(host, place, seat.inView ? () => h(Page, { title: ours.value ? name : [NEUTRAL.title, NEUTRAL.title] }, draw()) : draw, seat.places); };
   const loading = () => {
     if (pictureCover) return;
     say(() => h(LoadingState, {

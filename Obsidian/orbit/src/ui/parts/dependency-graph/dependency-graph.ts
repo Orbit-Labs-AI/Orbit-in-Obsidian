@@ -11,6 +11,7 @@ import { long } from "../../long.ts";
 import type { Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
+import { attachTies } from "../../ties.ts";
 import { walk } from "../../walk.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { menu } from "../menu/menu.ts";
@@ -54,7 +55,7 @@ export const DependencyGraph = component({
     loop: ["互相等待的任务说在标题下面", "Tasks that wait for each other are told below the title"], narrow: ["窄处改成一行行的步骤", "Rows in a narrow place"], empty: ["还没有终点", "No goal yet"],
   },
 }, ui => {
-  const { life, ground, props, at } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), wide = state(0);
+  const { life, ground, props, at } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), bodyWidth = state(0), wide = state(0);
   const map = derived(() => props.value.map ?? NONE), chosen = derived(() => props.value.chosen.value), byId = derived(() => { const { rows, id } = props.value; return new Map(rows.map(row => [id(row), row])); });
   /** What was asked for besides a task. */
   const asks = state<Telling | null>(null);
@@ -185,7 +186,16 @@ export const DependencyGraph = component({
       let went = 0;
       return { move(dx, dy) { went = Math.abs(dx) > 2 * Math.abs(dy) ? dx : 0; }, drop() { if (Math.abs(went) > SWIPE_PX) turn(went < 0 ? 1 : -1); }, cancel() {} };
     });
+    life.own(attachTies({ ground, life, root: element, scroller: element, getTies: () => props.peek().ties }));
   };
+  life.effect(() => {
+    const width = bodyWidth.value, size = em.value;
+    if (!width || !size) return;
+    const next = Math.floor(width / size * 20 - 0.5) / 20;
+    if (next === wide.peek()) return;
+    wide.value = next;
+    untracked(() => look(stopOf(chosen.peek())));
+  });
   let begun = false, handled: HTMLElement | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null, body: HTMLElement | null = null, sizes: ReturnType<typeof life.child> | null = null;
   ui.drawn(() => {
     if (root.current && !begun) { begun = true; watch(); }
@@ -194,7 +204,7 @@ export const DependencyGraph = component({
       body = rows.body.current;
       sizes?.end();
       sizes = body && life.child();
-      sizes?.size(body!, ({ width }) => { const next = Math.floor(width / em.peek() * 20 - 0.5) / 20; if (next === wide.peek()) return; wide.value = next; look(stopOf(chosen.peek())); });
+      sizes?.size(body!, ({ width }) => { bodyWidth.value = width; });
     }
     if (scroller.current && scroller.current !== handled) { handled = scroller.current; handle(handled); }
     if (!body) return;

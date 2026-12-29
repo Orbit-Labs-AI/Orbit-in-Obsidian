@@ -144,6 +144,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly shape?: FieldShape;
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
+  readonly asksAgents?: boolean;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
@@ -234,6 +235,7 @@ export interface TriggerAsking<T = unknown> {
   readonly note: string;
   readonly where: TriggerWhere;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly inside: readonly T[];
   readonly signal: AbortSignal;
 }
@@ -284,6 +286,7 @@ export interface PicksUpdate {
 }
 
 export interface NotePickAction {
+  /** Empty: its button stands elsewhere, and here only Mod+Enter does it. */
   readonly label: string;
   readonly ariaLabel?: string;
   readonly icon?: string;
@@ -425,6 +428,8 @@ export interface NotePanelSpec {
   readonly pickId?: string;
   readonly key?: string;
   readonly label?: string;
+  /** A sign at the end of the line instead of lines below the paragraph: nothing comes between it and the next one. */
+  readonly beside?: true;
   render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
 }
 
@@ -464,7 +469,7 @@ export interface ContributedNotePanels {
 
 export interface EditorDraftPort {
   get(key: DraftKey): Promise<DraftRecord | undefined>;
-  put(draft: DraftRecord): Promise<void>;
+  put(draft: DraftRecord, options?: { readonly replace: false }): Promise<void>;
   delete(key: DraftKey): Promise<void>;
   list(): Promise<readonly DraftRecord[]>;
 }

@@ -1,7 +1,7 @@
 import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
-import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
 import type { Live } from "../component.ts";
 import type { Line } from "../parts/menu/lines.ts";
+import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
 import type { Json, ViewData } from "../../kernel/index.ts";
 import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
@@ -9,6 +9,7 @@ import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
 import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
+/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface AroundPictures {
   under(): LastPicture["under"];
   readonly storage: LastPictures;

@@ -28,6 +28,43 @@ const stand = () => {
 const openIt = async (screen: Screen) => { await screen.run(stand); await screen.click(await screen.at("#view button")); await screen.rest(60); };
 const follow = async (screen: Screen) => { await screen.click(await screen.at(".orbit-dialog-body:not([inert]) .orbit-item-link")); await screen.rest(60); };
 
+export const scrolling: readonly Proof[] = [
+  { name: "at every height a dialog settles in one layout, also with a scroll bar that takes room, and the place in the text stays", async run({ screen }) {
+    await screen.size(1100, 900);
+    const found = await screen.run(async () => {
+      const bar = document.createElement("style"), title = "核对潮间带样线记录 ".repeat(9), frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+      bar.textContent = "* { scrollbar-color: auto !important } ::-webkit-scrollbar { width: 17px }";
+      document.head.append(bar);
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "tall:1", title: [title, title], start: {}, draw: () => Array.from({ length: 60 }, (_, index) => orbit.createElement("div", { key: index }, orbit.sentence(["一行正文。", "A line of text."], {}))) }); } }));
+      document.querySelector<HTMLElement>("#view button")!.click();
+      await frame();
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, move = dialog.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action")!;
+      const scroller = () => dialog.querySelector<HTMLElement>("short" in dialog.dataset ? ".orbit-dialog-inside" : ".orbit-dialog-body")!;
+      let turns = 0, most = 0, jumps = 0;
+      const layouts = new Set<boolean>(), watch = new MutationObserver(all => { turns += all.length; });
+      watch.observe(dialog, { attributes: true, attributeFilter: ["data-short"] });
+      scroller().scrollTop = 150;
+      const scrolls = scroller().scrollHeight > scroller().clientHeight && scroller().scrollTop === 150;
+      const gutter = scroller().offsetWidth - scroller().clientWidth;
+      for (let step = 0; step < 80; step += 1) {
+        turns = 0;
+        const before = scroller().scrollTop;
+        move.dispatchEvent(new KeyboardEvent("keydown", { key: step < 40 ? "ArrowUp" : "ArrowDown", shiftKey: true, bubbles: true }));
+        await frame();
+        await frame();
+        most = Math.max(most, turns);
+        if (Math.abs(scroller().scrollTop - before) > 1) jumps += 1;
+        layouts.add("short" in dialog.dataset);
+      }
+      watch.disconnect();
+      bar.remove();
+      return { most: most <= 2, jumps, layouts: layouts.size, scrolls, gutter };
+    });
+    assert.deepEqual(found, { most: true, jumps: 0, layouts: 2, scrolls: true, gutter: 17 });
+    await screen.key("Escape");
+  } },
+];
+
 export const windows: readonly Proof[] = [
   { name: "one window goes from a matter to the next: size and place stay, the title has the focus, and back is the link, the place in the text and what was typed", async run({ screen }) {
     await openIt(screen);
@@ -113,6 +150,14 @@ export const windows: readonly Proof[] = [
     await screen.key("Tab");
     await screen.type("sk-123");
     await screen.key("Escape");
+    await screen.rest(60);
+    assert.equal(await count(screen, ".orbit-confirm"), 1, "the secret cannot be recovered");
+    await screen.key("Escape");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")[1]?.value), "sk-123");
+    await screen.key("Escape");
+    await screen.rest(60);
+    await screen.click(await screen.at(".orbit-confirm-foot button", 1));
     await screen.rest(60);
     assert.deepEqual([await screen.run(() => orbit.host.keep.read("draft:account:1")), await toasts(screen)], [{ values: { name: "Lin" }, since: { name: "" }, sent: {} }, ["没有保存。输入的内容还留着，只有密钥没有留下。"]]);
   } },
@@ -213,7 +258,11 @@ export const windows: readonly Proof[] = [
       await screen.key("Meta+Enter");
       await screen.run(() => { (window as unknown as Own).stored.value = { key: "sk-theirs" }; });
       await screen.rest(30);
-      if (closed) await screen.key("Escape");
+      if (closed) {
+        await screen.key("Escape");
+        await screen.rest();
+        await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+      }
       await screen.run((what: string) => { (window as unknown as Own).fail(what); }, what);
       await screen.rest(60);
       const told = await screen.run(() => orbit.errors.splice(0)), page = await screen.run(() => document.documentElement.outerHTML + JSON.stringify(orbit.host.keep.read("draft:account:4") ?? null));
@@ -275,38 +324,6 @@ export const windows: readonly Proof[] = [
       await all("with three conflicts");
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
-  } },
-  { name: "at every height a dialog settles in one layout, also with a scroll bar that takes room, and the place in the text stays", async run({ screen }) {
-    await screen.size(1100, 900);
-    const found = await screen.run(async () => {
-      const bar = document.createElement("style"), title = "核对潮间带样线记录 ".repeat(9), frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-      bar.textContent = "::-webkit-scrollbar { width: 17px }";
-      document.head.append(bar);
-      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "tall:1", title: [title, title], start: {}, draw: () => Array.from({ length: 60 }, (_, index) => orbit.createElement("div", { key: index }, orbit.sentence(["一行正文。", "A line of text."], {}))) }); } }));
-      document.querySelector<HTMLElement>("#view button")!.click();
-      await frame();
-      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, move = dialog.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action")!;
-      const scroller = () => dialog.querySelector<HTMLElement>("short" in dialog.dataset ? ".orbit-dialog-inside" : ".orbit-dialog-body")!;
-      let turns = 0, most = 0, jumps = 0;
-      const layouts = new Set<boolean>(), watch = new MutationObserver(all => { turns += all.length; });
-      watch.observe(dialog, { attributes: true, attributeFilter: ["data-short"] });
-      scroller().scrollTop = 150;
-      for (let step = 0; step < 80; step += 1) {
-        turns = 0;
-        const before = scroller().scrollTop;
-        move.dispatchEvent(new KeyboardEvent("keydown", { key: step < 40 ? "ArrowUp" : "ArrowDown", shiftKey: true, bubbles: true }));
-        await frame();
-        await frame();
-        most = Math.max(most, turns);
-        if (Math.abs(scroller().scrollTop - before) > 1) jumps += 1;
-        layouts.add("short" in dialog.dataset);
-      }
-      watch.disconnect();
-      bar.remove();
-      return { most: most <= 2, jumps, layouts: layouts.size };
-    });
-    assert.deepEqual(found, { most: true, jumps: 0, layouts: 2 });
-    await screen.key("Escape");
   } },
   { name: "a window that was a page for a while, or at first, is stretched by its edges again and stands in the middle", async run({ screen }) {
     const stretch = async () => { const corner = await screen.at('[data-edge="se"]'), before = await frame(screen); await screen.drag(corner, { x: corner.x + 55, y: corner.y + 40 }); const after = await frame(screen); return [after[2] - before[2], after[3] - before[3]]; };
@@ -439,6 +456,8 @@ export const windows: readonly Proof[] = [
       return seen;
     };
     assert.deepEqual([await open(610), await open(390)], [{ dialogs: 2, back: 0, whole: true }, { dialogs: 1, back: 1, whole: true }]);
+    await screen.run(() => { Object.assign(orbit.host, { hands: orbit.state({ form: "phone", keyboard: "screen" }) }); });
+    assert.deepEqual(await open(860), { dialogs: 1, back: 1, whole: true });
   } },
   { name: "a dialog stays when the button or the menu line that opened it is drawn no longer, and ends with its view", async run({ screen }) {
     await screen.run(() => {

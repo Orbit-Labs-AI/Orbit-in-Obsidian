@@ -89,7 +89,7 @@ export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], langua
     item.setSection("orbit").onClick(event => press(line, event));
     menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
     if (line.icon) item.setIcon(line.icon);
-    if (line.section === "danger") item.setWarning(true);
+    if (line.section === "danger") item.setSection("danger").setWarning(true);
   });
 }
 

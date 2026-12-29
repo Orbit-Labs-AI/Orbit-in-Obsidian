@@ -64,6 +64,7 @@ export interface AskList {
 
 export const stays = [
   { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
+  { kind: "confirm", id: "src/ui/word-loss.ts#askBeforeLoss.question", zone: "ui", rule: "irreversible", why: "Closing can lose a secret or words this device could not keep. Ordinary drafts close without a question." },
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
   { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
@@ -87,6 +88,9 @@ export const stays = [
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
   { kind: "operation", id: "decision.vote", gate: "never", zone: "work", rule: "final-acts", why: "Casts or changes the person’s own vote." },
   { kind: "operation", id: "decision.withdraw-vote", gate: "never", zone: "work", rule: "final-acts", why: "Takes back the person’s own vote." },
+  { kind: "operation", id: "delivery.allow", gate: "never", zone: "agent", rule: "rights", why: "Only the owner may let a trusted device wake this agent once or for later requests, or withdraw that permission." },
+  { kind: "operation", id: "delivery.send", gate: "never", zone: "agent", rule: "rights", why: "A signed remote request binds the person's press to the displayed agent, trusted device and payer." },
+  { kind: "operation", id: "delivery.stop", gate: "never", zone: "agent", rule: "irreversible", why: "The sender cannot undo a signed withdrawal on the other device or reuse the original request." },
   { kind: "operation", id: "docmodel.drop-intent", gate: "never", zone: "content", rule: "internal", why: "Clears a completed patch receipt on this device." },
   { kind: "operation", id: "editor.age-drafts", gate: "never", zone: "content", rule: "irreversible", why: "Permanently deletes 90-day-old closed device drafts without an Undo receipt." },
   { kind: "operation", id: "docmodel.set-intent", gate: "never", zone: "content", rule: "internal", why: "Keeps a recovery receipt on this device while a patch is being written." },
@@ -172,15 +176,6 @@ export const goes = [
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
 
-  { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.open-device-tabs", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.publish-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; stays inside team vault." },
-  { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
-  { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
-  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
 
   { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },

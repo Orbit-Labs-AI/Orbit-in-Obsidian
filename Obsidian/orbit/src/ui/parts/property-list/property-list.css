@@ -37,7 +37,14 @@
   .orbit-property-list-part {
     display: inline-block;
     max-inline-size: 100%;
-    margin-inline-end: 0.75em;
+    padding-inline-end: 0.75em;
+  }
+
+  @media (hover: none) {
+    .orbit-property-list-part > .orbit-item-link {
+      display: inline-block;
+      min-block-size: var(--orbit-target);
+    }
   }
 
   .orbit-property-list-why {

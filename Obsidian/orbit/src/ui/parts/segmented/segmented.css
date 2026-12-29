@@ -40,7 +40,6 @@
 
   .orbit-segmented[data-along="column"] {
     display: grid;
-    margin-inline: -8px;
   }
 
   .orbit-segmented-option {
@@ -57,10 +56,6 @@
 
   .orbit-segmented-option:is(:hover, [aria-checked="true"]) {
     color: var(--orbit-ink);
-  }
-
-  .orbit-segmented-option[aria-checked="true"] {
-    font-weight: 600;
   }
 
   .orbit-segmented-option[data-blocked],
@@ -117,6 +112,7 @@
     visibility: hidden;
   }
 
+  .orbit-segmented-option[aria-checked="true"],
   .orbit-segmented[data-along="row"] .orbit-segmented-name::after {
     font-weight: 600;
   }
@@ -208,12 +204,12 @@
   @media (hover: none) {
     .orbit-segmented[data-along="row"] {
       column-gap: 4px;
-      margin-inline-start: -8px;
+      margin-inline: 0;
     }
 
     .orbit-segmented[data-along="row"] > .orbit-segmented-option {
       justify-content: center;
-      min-inline-size: 44px;
+      min-inline-size: var(--orbit-target);
       padding-inline: 8px;
     }
 

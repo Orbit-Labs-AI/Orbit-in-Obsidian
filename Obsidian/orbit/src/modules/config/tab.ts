@@ -40,6 +40,7 @@ export interface BuildTabOptions {
   readonly language?: Language | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
+  readonly onEditing?: ((open: boolean) => void) | undefined;
   /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
   readonly before?: Drawn | undefined;
 }
@@ -90,7 +91,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged)),
+    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged, options.onEditing)),
   };
 }
 
@@ -330,8 +331,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     }
 
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
-    const tellsSetting = (page.tells ? settingsById.get(page.tells) : undefined)
-      ?? (page.id === "general" && !tellsPart ? settingsById.get("ui.language") : undefined);
+    const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
     pageEntries.push({
       id: page.id,
       name: sayName(page.name, language),
@@ -348,7 +348,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             : shortValueOf(tellsSetting, val, mod);
           return words[language === "zh" ? 0 : 1];
         }
-        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(), language);
+        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(options.stay.workspace), language);
         return "";
       },
       warns: () => partsHere.some(p => Boolean(p.data.warns?.())),
@@ -416,7 +416,23 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   let before: Drawn | undefined;
   let stopTells: Stop | undefined;
-  const onChanged = () => options.tab.refresh();
+  let fields = 0, pending: "refresh" | "rebuild" | undefined, stopResume: Stop | undefined;
+  const onChanged = () => {
+    if (fields) pending ??= "refresh";
+    else if (active) tab.refresh();
+  };
+  const onEditing = (open: boolean) => {
+    fields += open ? 1 : -1;
+    if (!active || fields || !pending || stopResume) return;
+    stopResume = host.clock.after(0, () => {
+      stopResume = undefined;
+      if (fields) return;
+      const work = pending;
+      pending = undefined;
+      if (work === "rebuild") rebuild();
+      else if (work === "refresh") onChanged();
+    });
+  };
 
   const watchListValues = () => {
     stopTells?.();
@@ -428,7 +444,6 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     const watched = new Map<string, Setting>();
     for (const page of PAGES) {
       if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
-      else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
       for (const group of page.groups) {
         if (group.level !== "advanced") continue;
         for (const s of byId.values()) {
@@ -441,6 +456,8 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   const rebuild = () => {
     if (!active) return;
+    if (fields) { pending = "rebuild"; return; }
+    pending = undefined;
     watchListValues();
     const { groups, drawn } = buildTab({
       host: options.host,
@@ -450,6 +467,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       language: options.host.language.peek(),
       mod,
       onChanged,
+      onEditing,
       before,
     });
     before = drawn;
@@ -468,6 +486,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   return () => {
     active = false;
+    stopResume?.();
     stopTells?.();
     stopTells = undefined;
     stopEnvironment();

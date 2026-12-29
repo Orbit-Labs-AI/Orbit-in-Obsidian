@@ -1,15 +1,14 @@
-# Orbit in Obsidian
+# Orbit in Obsidian（开发包说明）
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 本开发指南由智能体编写，尚待人工审核。
+本页面向开发者和维护者，说明统一插件包 `orbit`（版本见 [`manifest.json`](manifest.json)）。产品概览、安装方式和使用指南见[仓库 README](../../README.zh-CN.md)。
+
+`orbit` 插件可在 Obsidian `1.15.0` 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。npm 仓库没有 `1.15` 版的类型声明，因此类型检查使用此前发布的 `1.14.4` 版，防止误用新版接口。
 
 启用旧版 Orbit 插件时，统一插件只显示状态栏提示和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。旧版开关在“设置 → 第三方插件”中。如果已手动关闭 Orbit，请在那里重新启用 Orbit，再选择“切回旧版插件”。
 
-`orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
-
-[Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示本机状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
+[Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示这台设备的状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
@@ -123,7 +122,7 @@ npm run test:apps
 
 最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
 
-检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
+检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。安装包检查包含 `--set all` 的六个双机场景。另行运行 `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full`，还可执行模拟一天工作的压力测试。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
 
@@ -184,7 +183,7 @@ npm run test:apps
 - 界面： 在模块的契约中声明视图、弹窗、命令、功能区图标、菜单项和代码块。[界面外壳](src/ui/shell/shell.ts)负责把它们放进 Obsidian，并随模块一起移除。操作通过 [`ui.host`](src/ui/host.ts) 的 `context.use(screens).open(view, input)` 打开已声明的视图或弹窗；该服务还提供当前打开的笔记，以及自行打开弹窗时所需的窗口。只有当操作此时此地能由这个人用这份输入执行时，才会提供对应的功能区图标、命令或菜单项；按下时会再问一次，如果答案变了，会说明原因。缺少输入时，会打开以该操作为 `main` 的弹窗，前提是弹窗接受已有的输入。视图必须有输入而保存的输入已不适用时，不会调用该视图：界面会说明找不到之前的内容，如果模块恰好有一个只读操作的功能区图标，就以它作为返回的入口。不属于当前工作区的内容从不提及名称：沿着 `when`、`when.module` 和 `needs`，由 [`belongs`](src/ui/belongs.ts) 给出唯一的答案。这类代码块保持纯文本，命令、图标和菜单项不注册，已保存的视图只显示 Orbit 的标志和一句中性的话，在内核得知工作区之前也是如此；视图的输入仍保留在布局中。菜单打开期间被撤下的菜单项会被拒绝，且不提及名称。带有 `needs: "note"` 的命令只在打开笔记时提供；它始终留在 Obsidian 的快捷键列表中，没有打开笔记时按下快捷键会说明缺少什么。`hotkey` 是命令最初的快捷键，除非其他命令已经在用，包括默认占用的快捷键。注册命令前，检查笔记权限的规则会收到当前笔记的路径。组件和 `screens` 只从 [`src/ui/index.ts`](src/ui/index.ts) 导入。标为 `at: "file"` 或 `at: "editor"` 的菜单项出现在 Obsidian 的菜单中，并收到 `{ path }`。需要就地说明的拒绝请用 `await` 接住，其余拒绝由界面外壳用短提示说明。[样例](test/ui/shell/sample.ts)包含以上每一种用法。
 - 链接： 为只读操作声明 `way("link", openBoard, { id: "board.link" })`。[界面外壳](src/ui/shell/links.ts) 通过 `linkAddress(boardLink, input, context.workspace.name)` 生成 `obsidian://orbit?open=board`，并附上输入和仓库名。`readLink(boardLink, address)` 检查后返回输入，不符合时返回 `null`。`view` 参数最多容纳 8,000 个字符的 JSON。在 `replaces` 中保留 `obsidian://orbit-board` 等旧地址，用 `readOld` 转换旧参数。
 - 位置： 声明里带 `rank` 的视图就是一个位置，数字小的在前；`place: "side"` 的排在主页面之后，在笔记旁边打开。[标题菜单](src/ui/parts/page/page.ts)、状态栏菜单、命令和恢复的标签页对“它在不在”只问同一个问题，所以条件只需声明一次：在模块或视图上写 `when: { alone: { id: "…" } }`，表示独自工作的人只有在那个模块开启时才有它。标为 `at: "places"` 的菜单项排在各个位置下面。有筛选或布局的页面在出现时和每次改动后调用 `screen.keep(look)`，并从 `screen.look` 开始。样子属于那个标签页：两个标签页从不共用，复制出来的有自己的一份，“返回”会恢复它。Obsidian 的布局里只有一个键，样子本身留在这台设备上，保留最近用过的 200 份。页面调用 `keep` 之前，这一行会在新标签页里打开下一个位置，不动原来的页面。弹窗、代码块和设置没有 `look` 和 `keep`。
-- 设置： 在模块的契约中声明设置，为每个值写一句话（`says`），并注明位置（`at`）。文字来自[设置登记表](scripts/settings/register.jsonl)，问题、以前的设置和命令登记在同一目录，都由 `npm run check:settings` 检查。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
+- 设置： 在 `Obsidian/orbit` 下运行 `node scripts/settings/code.ts comment`，打印评论模块待接入的设置。在模块契约中加入声明，并从[设置登记表](scripts/settings/register.jsonl)删除对应行。注明位置和顺序（`at`、`order`），为每个值写一句话（`says`），再写上搜索词（`words`）。设置页面和搜索都使用这份声明。分组写在 [pages.ts](src/modules/config/pages.ts)，用户遇到的问题写在 [finds.ts](src/modules/config/finds.ts)。在仓库根目录运行 `npm run check:settings`。如果已安装的功能有了测试，设置却尚未就绪，请在 `waits` 中说明还缺什么。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。构建时用 gzip 压缩线程代码，再以 base64 嵌入 `main.js`。首次请求每个线程时，`fflate` 负责解压，即使手机不支持 `DecompressionStream` 也能使用。后续请求复用 Blob，不复用运行中的线程。[构建脚本](scripts/build.ts)在工作线程打包时将 `@earendil-works/pi-ai` 的环境辅助模块及三家模型 SDK 传输层替换为精简浏览器垫片，确保工作线程绝不导入 `node:*`、不读取 `process.env`、不绕过宿主重试且不打包未使用的 SDK 接口，一旦锁定版本、导出项或导入方发生变化即中止构建。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，打入包的依赖有变化时运行 `npm run notices`，并一同提交根目录的包清单、锁文件与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 

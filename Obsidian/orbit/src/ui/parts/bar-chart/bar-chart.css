@@ -66,13 +66,6 @@
     background: var(--orbit-ink);
   }
 
-  .orbit-bar-chart-swatch[data-tone="here"] { background: var(--orbit-here); }
-  .orbit-bar-chart-swatch[data-tone="ai"] { background: var(--orbit-ai); }
-  .orbit-bar-chart-swatch[data-tone="warn"] { background: var(--orbit-warn); }
-  .orbit-bar-chart-swatch[data-tone="good"] { background: var(--orbit-good); }
-  .orbit-bar-chart-swatch[data-tone="crit"] { background: var(--orbit-crit); }
-  .orbit-bar-chart-swatch[data-tone="soft"] { background: var(--orbit-soft); }
-
   .orbit-bar-chart-list {
     list-style: none;
     display: flex;
@@ -98,7 +91,9 @@
   }
 
   .orbit-bar-chart-row-btn:hover,
-  .orbit-bar-chart-row-btn[data-selected] {
+  .orbit-bar-chart-row-btn[data-selected],
+  .orbit-bar-chart-table tr[data-selected] th,
+  .orbit-bar-chart-table tr[data-selected] td {
     background: var(--orbit-near);
   }
 
@@ -159,16 +154,22 @@
     inset-block: 0;
   }
 
+  .orbit-bar-chart-swatch[data-tone="here"],
   .orbit-bar-chart-fill[data-tone="here"],
   .orbit-bar-chart-seg[data-tone="here"] { background: var(--orbit-here); }
+  .orbit-bar-chart-swatch[data-tone="ai"],
   .orbit-bar-chart-fill[data-tone="ai"],
   .orbit-bar-chart-seg[data-tone="ai"] { background: var(--orbit-ai); }
+  .orbit-bar-chart-swatch[data-tone="warn"],
   .orbit-bar-chart-fill[data-tone="warn"],
   .orbit-bar-chart-seg[data-tone="warn"] { background: var(--orbit-warn); }
+  .orbit-bar-chart-swatch[data-tone="good"],
   .orbit-bar-chart-fill[data-tone="good"],
   .orbit-bar-chart-seg[data-tone="good"] { background: var(--orbit-good); }
+  .orbit-bar-chart-swatch[data-tone="crit"],
   .orbit-bar-chart-fill[data-tone="crit"],
   .orbit-bar-chart-seg[data-tone="crit"] { background: var(--orbit-crit); }
+  .orbit-bar-chart-swatch[data-tone="soft"],
   .orbit-bar-chart-fill[data-tone="soft"],
   .orbit-bar-chart-seg[data-tone="soft"] { background: var(--orbit-soft); }
 
@@ -236,11 +237,6 @@
     border-block-end: 1px solid var(--orbit-line);
     text-align: start;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-bar-chart-table tr[data-selected] th,
-  .orbit-bar-chart-table tr[data-selected] td {
-    background: var(--orbit-near);
   }
 
   .orbit-bar-chart-table th[data-num],

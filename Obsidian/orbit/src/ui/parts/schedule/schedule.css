@@ -109,12 +109,15 @@
     min-block-size: 220px;
   }
 
-  .orbit-schedule-cell[data-weekend] {
+  .orbit-schedule-cell[data-weekend],
+  .orbit-schedule-day-btn:hover,
+  .orbit-schedule-chip:hover,
+  .orbit-schedule-strip-day:hover,
+  .orbit-schedule-agenda-item:hover,
+  .orbit-schedule-axis-day[data-weekend],
+  .orbit-schedule-axis-col[data-weekend],
+  .orbit-schedule-axis-row[data-group] {
     background: var(--orbit-near);
-  }
-
-  .orbit-schedule-cell[data-outside] {
-    color: var(--orbit-soft);
   }
 
   .orbit-schedule-cell[data-today] {
@@ -161,16 +164,6 @@
     cursor: pointer;
   }
 
-  .orbit-schedule-day-btn:hover {
-    background: var(--orbit-near);
-  }
-
-  .orbit-schedule-day-btn[data-today] {
-    background: var(--orbit-here);
-    color: var(--orbit-ground);
-    font-weight: 600;
-  }
-
   .orbit-schedule-day-mark {
     flex: none;
     font-size: var(--orbit-small);
@@ -179,12 +172,15 @@
   }
 
   .orbit-schedule-day-mark[data-kind="holiday"],
-  .orbit-schedule-strip-mark[data-kind="holiday"] {
+  .orbit-schedule-strip-mark[data-kind="holiday"],
+  .orbit-schedule-axis-day[data-holiday] {
     color: var(--orbit-good);
   }
 
   .orbit-schedule-day-mark[data-kind="workday"],
-  .orbit-schedule-strip-mark[data-kind="workday"] {
+  .orbit-schedule-strip-mark[data-kind="workday"],
+  .orbit-schedule-conflict-text,
+  .orbit-schedule-axis-day[data-workday] {
     color: var(--orbit-warn);
   }
 
@@ -206,10 +202,6 @@
     font-size: var(--orbit-small);
     line-height: 1.35;
     cursor: pointer;
-  }
-
-  .orbit-schedule-chip:hover {
-    background: var(--orbit-near);
   }
 
   .orbit-schedule-span-bar,
@@ -271,7 +263,8 @@
   }
 
   .orbit-schedule-span-bar[data-locked],
-  .orbit-schedule-bar[data-locked] {
+  .orbit-schedule-bar[data-locked],
+  .orbit-schedule-chip[data-locked] {
     cursor: default;
   }
 
@@ -301,16 +294,16 @@
     white-space: nowrap;
   }
 
+  .orbit-schedule-cell[data-outside],
+  .orbit-schedule-agenda-item[data-done],
+  .orbit-schedule-lock-text,
+  .orbit-schedule-tree-row[data-done],
   .orbit-schedule-chip[data-done] {
     color: var(--orbit-soft);
   }
 
   .orbit-schedule-chip[data-dragged] {
     opacity: 0.45;
-  }
-
-  .orbit-schedule-chip[data-locked] {
-    cursor: default;
   }
 
   .orbit-schedule-chip-head {
@@ -342,8 +335,6 @@
     -webkit-line-clamp: 2;
     overflow-wrap: anywhere;
   }
-
-
 
   .orbit-schedule-chip[data-detailed] .orbit-schedule-chip-title {
     -webkit-line-clamp: 3;
@@ -441,15 +432,12 @@
     cursor: pointer;
   }
 
-  .orbit-schedule-strip-day:hover {
-    background: var(--orbit-near);
-  }
-
   .orbit-schedule-strip-day[data-today] {
     color: var(--orbit-here);
     font-weight: 700;
   }
 
+  .orbit-schedule-day-btn[data-today],
   .orbit-schedule-strip-day[data-selected] {
     background: var(--orbit-here);
     color: var(--orbit-ground);
@@ -523,14 +511,6 @@
     border-block-end: 0;
   }
 
-  .orbit-schedule-agenda-item:hover {
-    background: var(--orbit-near);
-  }
-
-  .orbit-schedule-agenda-item[data-done] {
-    color: var(--orbit-soft);
-  }
-
   .orbit-schedule-agenda-main {
     flex: 1 1 0;
     min-inline-size: 0;
@@ -554,14 +534,6 @@
     color: var(--orbit-soft);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-schedule-conflict-text {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-schedule-lock-text {
-    color: var(--orbit-soft);
   }
 
   .orbit-schedule-day-pop {
@@ -613,10 +585,6 @@
     padding-inline-start: 4px;
     background: var(--orbit-near);
     font-weight: 600;
-  }
-
-  .orbit-schedule-tree-row[data-done] {
-    color: var(--orbit-soft);
   }
 
   .orbit-schedule-fold-btn {
@@ -708,7 +676,8 @@
     overflow-y: hidden;
   }
 
-  .orbit-schedule-axis-inner {
+  .orbit-schedule-axis-inner,
+  .orbit-schedule-axis-body {
     position: relative;
   }
 
@@ -733,25 +702,9 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .orbit-schedule-axis-day[data-weekend] {
-    background: var(--orbit-near);
-  }
-
   .orbit-schedule-axis-day[data-today] {
     color: var(--orbit-here);
     font-weight: 700;
-  }
-
-  .orbit-schedule-axis-day[data-holiday] {
-    color: var(--orbit-good);
-  }
-
-  .orbit-schedule-axis-day[data-workday] {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-schedule-axis-body {
-    position: relative;
   }
 
   .orbit-schedule-axis-cols {
@@ -763,10 +716,6 @@
 
   .orbit-schedule-axis-col {
     border-inline-end: 1px solid var(--orbit-line);
-  }
-
-  .orbit-schedule-axis-col[data-weekend] {
-    background: var(--orbit-near);
   }
 
   .orbit-schedule-today-line {
@@ -800,10 +749,6 @@
     position: absolute;
     inset-inline: 0;
     border-block-end: 1px solid var(--orbit-line);
-  }
-
-  .orbit-schedule-axis-row[data-group] {
-    background: var(--orbit-near);
   }
 
   .orbit-schedule-bar {
@@ -876,8 +821,6 @@
     border-color: var(--orbit-crit);
     color: var(--orbit-crit);
   }
-
-
 
   @media (hover: none) {
     .orbit-schedule-day-btn,

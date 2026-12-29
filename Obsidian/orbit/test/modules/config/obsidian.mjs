@@ -10,14 +10,11 @@ import { Screen } from "../../ui/kit/screen.ts";
 import { serve, styles } from "../../ui/kit/serve.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REGISTER_PATH = resolve(HERE, "../../../scripts/settings/register.jsonl");
+import { allSettings } from "../../../scripts/settings/all.ts";
 const THEMES_PATH = resolve(HERE, "../../ui/host/themes.json");
 const SHOTS_DIR = process.env.ORBIT_CONFIG_SHOTS_DIR ?? "";
 
-const RAW_ROWS = (await readFile(REGISTER_PATH, "utf8"))
-  .trim()
-  .split(/\r?\n/)
-  .map(line => JSON.parse(line));
+const RAW_ROWS = allSettings();
 const THEMES = JSON.parse(await readFile(THEMES_PATH, "utf8"));
 
 const ID = "orbit-config-e2e";
@@ -173,6 +170,10 @@ const mountRealConfig = async (screen, options = {}) => {
       tabCtrl,
       word: id => tabCtrl.tab.renderedItems.flatMap(group => group.children ?? []).find(row => row.def.id === id)?.settingEl.querySelector(".orbit-editable-word") ?? null,
       again: () => standin.setModules(modules.map(one => ({ ...one }))),
+      addFolders() {
+        const { settings } = buildSettingsFromRows(rows, ["document.watched-folders"]);
+        standin.setModules(modules.map(one => one.id === "document" ? { ...one, settings: [...settings, ...one.settings] } : one));
+      },
       without: id => standin.setModules(modules.map(one => ({ ...one, settings: one.settings.filter(setting => setting.id !== id) }))),
       refuseActs: standin.refuseActs,
       openRoot() {
@@ -649,7 +650,7 @@ try {
     await screen.run(() => { window.orbitConfigE2E.without("git.program"); });
     await screen.rest(300);
     now = await seen("git.branch");
-    assert.equal(await rows(), before - 1);
+    assert.equal(await rows(), before);
     assert.deepEqual([now.slip, now.field, now.onField, now.calls], [true, "half a bran", true, []]);
     await screen.run(() => { window.orbitConfigE2E.without(null); });
     await screen.rest(300);
@@ -659,6 +660,25 @@ try {
     await screen.rest(260);
     now = await seen("git.branch");
     assert.deepEqual([now.calls, now.word, now.errors], [[["git.branch", "half a branch"]], "half a branch", []]);
+  });
+
+  await check("a setting appearing above Archive folder waits for the unfinished path to be settled", async () => {
+    const id = "lifecycle.archive-folder", added = "document.watched-folders";
+    await freshPage(["files", "files.advanced"], id);
+    await clearField();
+    await screen.type("half a path");
+    const present = () => screen.run(id => Boolean(window.orbitConfigE2E.word(id)), added);
+    assert.equal(await present(), false);
+    await screen.run(() => window.orbitConfigE2E.addFolders());
+    await screen.rest(300);
+    const editing = await seen(id);
+    assert.deepEqual([editing.field, editing.onField, editing.calls], ["half a path", true, []]);
+    assert.equal(await present(), false, "new rows must wait while the archive path is being typed");
+    await screen.key("Escape");
+    await screen.key("Escape");
+    await screen.rest(300);
+    const closed = await seen(id);
+    assert.deepEqual([closed.slip, closed.calls, await present()], [false, [], true]);
   });
 
   await check("the line below the heading has no card and no stop, and an act that fails says why", async () => {

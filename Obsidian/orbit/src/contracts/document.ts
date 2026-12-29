@@ -46,6 +46,9 @@ export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | unde
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
+/** A note in such a folder is kept to be read: nobody votes, answers or fills in a form there. */
+export const archivedPath = (path: string) => path.replaceAll("\\", "/").split("/").slice(0, -1).some(part => /^(?:archive|archives|archived|归档)$/i.test(part));
+
 export const fileKey = key("file", {
   en: "Lasting file key (file:…)",
   zh: "持久文件编号（file:…）",
@@ -257,11 +260,12 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
+  words: [{"zh":"排除 忽略 文件夹 扫描范围 模板 附件","en":"exclude ignore skip folder scan scope templates attachments"},{"zh":"模板里的待办出现在看板上","en":"template checkboxes show up on board"}],
   id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不会在这些文件夹中查找任务和提及，也不会自动改动笔记。你仍可自行编辑或请自己的智能体在私密对话中修改。", en: "Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat." },
+  what: { zh: "你仍可自行编辑或请自己的 Agent 在私密对话中修改，但 Orbit 不在这些文件夹里查找任务和提及，也不自动修改笔记。", en: "You can still edit notes yourself or ask your agent in a private chat, while Orbit skips task and mention scans and automatic edits in these folders." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
     one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },

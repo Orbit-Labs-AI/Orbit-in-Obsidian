@@ -56,12 +56,16 @@
   }
 
   .orbit-thread-passage-text {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
     text-align: start;
     white-space: pre-line;
+  }
+
+  .orbit-thread-passage-text[data-expanded] {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
   }
 
   .orbit-thread-passage-says {
@@ -80,7 +84,7 @@
     justify-self: start;
     gap: 6px;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -6px;
+    max-inline-size: 100%;
     padding: 4px 6px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
@@ -88,10 +92,8 @@
     cursor: pointer;
   }
 
-  .orbit-thread-passage-btn:not([data-still]):hover,
-  .orbit-thread-quote:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
+  .orbit-thread-head-tools > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
   }
 
   .orbit-thread-head-tools,
@@ -207,6 +209,7 @@
 
   .orbit-thread-entry-body {
     display: grid;
+    user-select: text;
     gap: 6px;
     font-size: var(--orbit-text);
     line-height: 1.6;
@@ -234,6 +237,7 @@
 
   .orbit-thread-steps-head,
   .orbit-thread-divider-btn,
+  .orbit-thread-fold-btn,
   .orbit-thread-resolved-toggle {
     display: inline-flex;
     align-items: center;
@@ -246,13 +250,6 @@
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     cursor: pointer;
-  }
-
-  .orbit-thread-steps-head:hover,
-  .orbit-thread-divider-btn:hover,
-  .orbit-thread-resolved-toggle:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
   }
 
   .orbit-thread-steps-chevron,
@@ -321,6 +318,11 @@
     margin-inline-start: -6px;
   }
 
+  .orbit-thread-passage-btn:not([data-still]):hover,
+  .orbit-thread-quote:hover,
+  .orbit-thread-steps-head:hover,
+  .orbit-thread-divider-btn:hover,
+  .orbit-thread-resolved-toggle:hover,
   .orbit-thread-reaction:hover {
     background: var(--orbit-near);
     color: var(--orbit-ink);
@@ -374,6 +376,7 @@
 
   .orbit-thread-resolved-toggle {
     flex: 1 1 200px;
+    flex-wrap: wrap;
     justify-content: flex-start;
     text-align: start;
   }

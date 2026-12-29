@@ -18,7 +18,8 @@
     min-block-size: 0;
   }
 
-  .orbit-columns[data-single] .orbit-columns-lanes {
+  .orbit-columns[data-single] .orbit-columns-lanes,
+  .orbit-columns-fill {
     display: block;
   }
 
@@ -48,14 +49,19 @@
     touch-action: none;
   }
 
-  .orbit-columns-edge:hover::after,
-  .orbit-columns[data-pulling] .orbit-columns-edge:active::after {
+  .orbit-columns-edge::after {
     content: "";
     position: absolute;
     inset-block: 0;
     inset-inline-start: 6px;
     inline-size: 2px;
     background: var(--orbit-here);
+  }
+
+  @media (hover: hover) {
+    .orbit-columns:not([data-pulling]) .orbit-columns-edge:not(:hover)::after {
+      content: none;
+    }
   }
 
   .orbit-columns[data-pulling],
@@ -91,7 +97,9 @@
   }
 
   .orbit-columns-head:hover .orbit-columns-title,
-  .orbit-columns-foot[data-more]:hover {
+  .orbit-columns-foot[data-more]:hover,
+  .orbit-columns-rest,
+  .orbit-columns-full-word {
     text-decoration: underline 1px;
     text-underline-offset: 0.25em;
   }
@@ -243,10 +251,6 @@
     position: relative;
   }
 
-  .orbit-columns-fill {
-    display: block;
-  }
-
   .orbit-columns-card {
     user-select: none;
     -webkit-user-select: none;
@@ -321,7 +325,9 @@
     font-weight: 700;
   }
 
-  .orbit-columns-entry[data-done] {
+  .orbit-columns-entry[data-done],
+  .orbit-columns-quiet,
+  .orbit-columns-rest {
     color: var(--orbit-soft);
   }
 
@@ -344,11 +350,6 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-columns-quiet,
-  .orbit-columns-rest {
-    color: var(--orbit-soft);
-  }
-
   .orbit-columns-main {
     justify-content: space-between;
   }
@@ -357,12 +358,6 @@
     padding-inline-start: calc(var(--orbit-text) * 1.5);
     font-size: 0.875em;
     line-height: 24px;
-  }
-
-  .orbit-columns-rest,
-  .orbit-columns-full-word {
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
   }
 
   .orbit-columns-full-word {
@@ -465,8 +460,9 @@
   }
 
   @media (hover: none) {
-    .orbit-columns-tab {
-      min-inline-size: 44px;
+    .orbit-columns-tab,
+    .orbit-columns-full-word {
+      min-inline-size: var(--orbit-target);
     }
 
     .orbit-columns-entry {
@@ -475,7 +471,7 @@
 
     .orbit-columns-rest,
     .orbit-columns-full-word {
-      line-height: 44px;
+      line-height: var(--orbit-target);
     }
   }
 }

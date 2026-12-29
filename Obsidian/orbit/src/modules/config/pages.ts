@@ -38,6 +38,11 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": ["task.default-due"],
+        "zh": "新任务的默认截止日期",
+        "en": "when new tasks are due"
       }
     ],
     "tells": "identity.workspace",
@@ -62,10 +67,23 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "窗口",
           "en": "Window"
-        }
+        },
+        "parts": [
+          {
+            "part": "layout.window",
+            "after": "layout.status-bar-entries"
+          }
+        ]
       }
     ],
     "advanced": [
+      {
+        "of": [
+          "layout.window"
+        ],
+        "zh": "窗口布局和标签页",
+        "en": "window layout and tabs"
+      },
       {
         "of": [
           "layout.status-bar-entries"
@@ -446,10 +464,11 @@ export const PAGES: readonly Page[] = [
     "advanced": [
       {
         "of": [
-          "notify.group-minutes"
+          "notify.group-minutes",
+          "notify.quiet-hours"
         ],
-        "zh": "多次修改怎样合成一条通知",
-        "en": "how several edits become one notification"
+        "zh": "多次修改怎样合成一条通知，以及免打扰时段",
+        "en": "how several edits become one notification, and quiet hours"
       },
       {
         "of": [

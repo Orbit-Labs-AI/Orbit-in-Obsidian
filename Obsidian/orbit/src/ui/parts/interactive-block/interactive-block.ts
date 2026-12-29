@@ -71,7 +71,7 @@ export const InteractiveBlock = component({
     children: s.optional(s.slot()),
   },
   words: {
-    waiting: ["等待批准", "Waiting approval"],
+    waiting: ["等待批准", "Waiting for approval"],
     streaming: ["正在生成…", "Streaming…"],
     applied: ["已应用", "Applied"],
     rejected: ["已拒绝", "Rejected"],
@@ -124,7 +124,7 @@ export const InteractiveBlock = component({
 
   const drawStateMark = () => {
     if (blockState === "streaming") return createElement(StateMark, { state: "running", label: stateLabel ?? ["正在生成…", "Streaming…"] });
-    if (blockState === "waiting") return createElement(StateMark, { state: "waiting", label: stateLabel ?? ["等待批准", "Waiting approval"] });
+    if (blockState === "waiting") return createElement(StateMark, { state: "waiting", label: stateLabel ?? ["等待批准", "Waiting for approval"] });
     if (blockState === "applied") return createElement(StateMark, { state: "done", label: stateLabel ?? ["已应用", "Applied"] });
     if (blockState === "rejected") return createElement(StateMark, { state: "canceled", label: stateLabel ?? ["已拒绝", "Rejected"] });
     if (blockState === "offline") return createElement(Chip, { label: stateLabel ?? ["离线副本", "Offline copy"] });

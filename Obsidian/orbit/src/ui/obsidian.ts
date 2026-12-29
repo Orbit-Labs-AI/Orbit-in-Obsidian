@@ -4,6 +4,7 @@ import { canRegisterPath } from "../contracts/document.ts";
 import { signs } from "./brand.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
+import { deviceWords } from "./unsent.ts";
 import type { Host } from "./host.ts";
 import { keyboardPx, watchInput } from "./layers.ts";
 import { deviceHands, joinBack } from "./program.ts";
@@ -74,6 +75,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     },
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
+    get unsent() { return deviceWords(app); },
     keep: {
       read(key) {
         try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }

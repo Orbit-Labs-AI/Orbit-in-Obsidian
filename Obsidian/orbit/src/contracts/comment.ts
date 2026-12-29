@@ -6,10 +6,12 @@ import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop }
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
+import { versionMarks } from "./history.ts";
 import { waiting } from "./inbox.ts";
 import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
+import { decisions } from "./decision.ts";
 import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -855,7 +857,8 @@ export const marginWidth = setting({
 });
 /** Marks, margin and sidebar follow it alike. */
 export const showResolved = setting({
-  id: "comment.show-resolved",
+  id: "comment.show-resolved", at: "writing/comments", order: 30,
+  words: [{ zh: "显示已解决的讨论 评论 隐藏", en: "show resolved threads comments hide" }],
   feature: "comment.margin",
   type: flag(),
   normal: false,
@@ -866,8 +869,8 @@ export const showResolved = setting({
   what: { zh: "正文里的标记和页边都包括已解决的讨论。", en: "Marks in the text and the margin include threads that are resolved." },
   replaces: wasFlag("team/orbit-comments/setting/showResolved"),
   says: {
-    on: { zh: "正文里和页边{也显示}已解决的讨论。", en: "Resolved threads {are shown} in the text and beside it." },
-    off: { zh: "正文里和页边{不显示}已解决的讨论。", en: "Resolved threads {are left out} of the text and the margin." },
+    on: { zh: "这台设备的正文里和页边{也显示}已解决的讨论。", en: "On this device, resolved threads {are shown} in the text and beside it." },
+    off: { zh: "这台设备的正文里和页边{不显示}已解决的讨论。", en: "On this device, resolved threads {are left out} of the text and the margin." },
   },
 });
 
@@ -881,7 +884,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, registeredFiles, seen, tasks],
+  reads: [passages, registeredFiles, seen, tasks, decisions],
   operations: {
     addPassage,
     createComment,
@@ -926,9 +929,10 @@ export const commentModule = contract({
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
+    give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

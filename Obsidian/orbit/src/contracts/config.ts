@@ -289,7 +289,8 @@ export interface PartData {
   readonly at: Place | PageId;
   readonly order: number;
   readonly first?: number;
-  readonly tells?: () => Name;
+  /** Its state in a few words, for the list of pages. */
+  readonly tells?: (here: Workspace) => Name;
   readonly warns?: () => boolean;
   readonly when?: When;
 }
@@ -461,6 +462,7 @@ export const keepOwnAppearance = declareSetting({
     || old === "true"
     || (typeof old === "object" && old !== null && !Array.isArray(old)
       && Object.values(old).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))) }],
+  words: [{"zh":"主题 外观 字体 配色 覆盖 恢复团队外观","en":"theme appearance fonts css snippets reset team theme"},{"zh":"我的主题总被团队覆盖掉","en":"team keeps resetting my obsidian theme"}],
   at: "general/window",
   order: 20,
   says: {
@@ -551,7 +553,7 @@ export const config = declare({
     switchOff,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，用 config.open 打开对应设置，或用 config.update 修改设置。",
-    en: "When somebody says that a setting is wrong or something doesn't work, open the setting with config.open or change it with config.update.",
+    zh: "用户说设置不对或某个功能不工作时，先用 config.open 查看设置，再用 config.update 修改。",
+    en: "When somebody says that a setting is wrong or something doesn't work, use config.open to inspect settings and config.update to change them.",
   },
 });

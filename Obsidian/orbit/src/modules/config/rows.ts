@@ -26,6 +26,7 @@ import {
   UnfoldingAction,
   component,
   h,
+  keepWords,
   menu,
   modOf,
   mount,
@@ -61,7 +62,7 @@ import {
   writeScopeOf,
   type SettingEnv,
 } from "./sentence.ts";
-import { entriesOf, problemOf } from "./value.ts";
+import { entriesOf } from "./value.ts";
 
 const DEFAULT_NOTE: Words = ["默认", "Default"];
 const restartNote = ({ zh, en }: Name): Words => [`${zh}${/\w$/.test(zh) ? " " : ""}重新启动后生效。`, `Counts once ${en} starts again.`];
@@ -167,6 +168,7 @@ export const SettingRowView = component({
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
+    onEditing: s.optional(s.own<(open: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -180,12 +182,14 @@ export const SettingRowView = component({
   const { stored, typed, entry } = waitingFor(initialProps.stay, initialProps.setting.id);
   stored.value = String(initialExp.value ?? "");
   const typing = state(false);
+  const local = keepWords(ui.host, ["config", initialProps.setting.id, initialProps.stay.me]);
+  typed.value = local.read("draft:plain") as Typed | null;
   const keep: Keep = {
+    receipt: local.receipt,
     read: () => typed.peek(),
-    write: (_, held) => {
-      const text = (held as Typed | null)?.values.value;
-      typed.value = text === undefined || !text.trim() && problemOf(ui.props.peek().setting, text) ? null : held as Typed;
-      return true;
+    write(key, held) {
+      typed.value = held as Typed | null;
+      return local.write(key, held);
     },
   };
   const checked = state(Boolean(initialExp.value));
@@ -276,14 +280,14 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged, onEditing }) => {
     const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
     const target = targetScopeOf(setting, stay.workspace);
     const isText = kind === "whole" || kind === "text";
-    const unsaved = isText && typed.value && String(typed.value.values.value ?? "") || undefined;
+    const unsaved = typed.value && String(typed.value.values.value ?? "") || undefined;
     const baseLocked = lockWords(exp) ?? target.readOnlyReason;
     const locked: Words | undefined = baseLocked && unsaved
       ? [`${baseLocked[0]}（未保存输入：${unsaved}）`, `${baseLocked[1]} (unsaved draft: ${unsaved})`]
@@ -359,7 +363,7 @@ export const SettingRowView = component({
           ...(changedBy ? { changedBy } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
-          onOpen: open => { typing.value = open; },
+          onOpen: open => { typing.value = open; onEditing?.(open); },
         });
       }
       const { max, length } = entriesOf(setting);
@@ -588,10 +592,11 @@ export function drawSettingRow(
   feature: Name,
   mod: string = modOf(host),
   onChanged?: () => void,
+  onEditing?: (open: boolean) => void,
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
-      h(SettingRowView, { setting, as, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
+      h(SettingRowView, { setting, as, stay, mod, feature, onChanged, onEditing }));
     return () => mounted.end();
   };
 }

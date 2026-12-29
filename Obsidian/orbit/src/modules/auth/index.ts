@@ -1,5 +1,5 @@
 import {
-  accounts, authModule, checkAccount, createAccount, deleteAccount, finishRemoval, keyUsers, updateAccount, type AccountKey, type Standing,
+  accounts, authModule, checkAccount, connected, createAccount, deleteAccount, finishRemoval, keyUsers, updateAccount, type AccountKey, type Standing,
 } from "../../contracts/auth.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
@@ -64,7 +64,7 @@ export default implement(authModule, context => {
     if (row) await caller.call(finishRemoval, { account }, { expect: row.$.revision });
     if (!context.get(accounts, account)) latest.delete(account);
   });
-  const entry = keyEntryFor(context, chain), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person);
+  const entry = keyEntryFor(context, chain), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person, account => { context.emit(connected, account, person()); });
   let begun = false;
   context.live(accounts, { where: ({ state }) => state === "leaving" }, rows => {
     for (const { key, trouble } of rows) if (!begun || !trouble) leave(key);

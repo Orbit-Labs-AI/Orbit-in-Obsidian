@@ -6,7 +6,7 @@ import { fields } from "../../contracts/editor.ts";
 import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
-  type Answer, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
@@ -17,8 +17,8 @@ import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
   other: ["写下别的答案", "Something else"], edit: ["编辑选项和优缺点", "Edit options and points"], ready: ["编辑完了", "Done editing"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
-  undo: ["撤销", "Undo"], partly: ["有些改动无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
-  decided: ["已决定。", "Decided."], done: ["已决定，后续改动也已完成。", "Decided, and what follows is done."], carried: ["后续改动已完成。", "What follows is done."],
+  undo: ["撤销", "Undo"], partly: ["部分修改无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
+  decided: ["已决定。", "Decided."], done: ["已决定，后续修改也已完成。", "Decided, and follow-up changes are done."], carried: ["后续修改已完成。", "Follow-up changes are done."],
   carry: ["落实结果", "Carry it out"], why: { zh: "为什么这样决定？可以不写", en: "Why? You can leave it out" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
 } satisfies Record<string, Words | Name>;
 /** An answer that somebody wrote himself stands in the list like the others. */
@@ -31,10 +31,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
     const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
-    const keep = (id: string): Keep => ({
-      read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
-      write: (key, value) => ground.host.keep.write(`${prefix}:${id}:${key}`, value),
-    });
+    const keep = (id: string): Keep => keepWords(ground.host, ["decision", "option", prefix, id], { legacy: `${prefix}:${id}:draft:plain` });
     const entries = new Map<string, State<string>>(), nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
     const current = () => nearby.value.find(one => one.key === item);
     const write = ballotWriter(stay, send), follows = effects(stay, life, people, current, keep("follow-up"));

@@ -4,6 +4,7 @@ import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
 import type { Keep } from "../draft.ts";
+import { Writer } from "../writer.ts";
 import { composing } from "../layers.ts";
 import type { From } from "../press.ts";
 import { s } from "../schema.ts";
@@ -15,12 +16,14 @@ export const SettingIntro = component({
   purpose: ["设置页顶部的单行说明文字。", "One-line introduction at the top of a settings page."],
   props: {
     text: s.words(),
+    /** The sentence for which the page or dialog is there: it stands out in weight. */
+    lead: s.preset(s.flag(), false),
   },
   words: {},
   role: "paragraph",
   keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => ({ text }) => createElement("p", ui.at(), ui.say(text)));
+  states: { rest: ["平时", "At rest"], lead: ["一页的主句，字重更强", "The sentence of a page, emphasized"] },
+}, ui => ({ text, lead }) => createElement("p", ui.at(undefined, { lead }), ui.say(text)));
 
 export const SettingRow = component({
   id: "setting-line",
@@ -155,7 +158,7 @@ export const SettingListEditor = component({
           icon: "plus",
           label: ui.words("add"),
           words: "shown",
-          onPress: () => { field()?.blur(); field()?.focus(); },
+          onPress: ({ event }) => { Writer.submit(entry, event); field()?.focus(); },
         })),
       items.length === 0
         ? createElement("p", ui.at("empty"), ui.say("empty"))

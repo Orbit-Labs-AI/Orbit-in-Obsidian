@@ -78,3 +78,25 @@ test("aborting before the first list resolves ready and ends the subscription on
   assert.deepEqual(list.now, []);
   assert.equal(stops, 1);
 });
+
+test("reloading a settled provider resets ready until the new load settles", feature, async () => {
+  const { watch, emit, shown } = providers();
+  emit([{ code: "first", load: async () => "first" }]);
+  await watch.ready;
+  assert.equal(watch.known, true);
+  assert.equal(watch.now, "first");
+
+  const next = Promise.withResolvers<string>();
+  emit([{ code: undefined, load: () => next.promise }]);
+  assert.equal(watch.known, false);
+  let settled = false;
+  void watch.ready.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+
+  next.resolve("second");
+  await watch.ready;
+  assert.equal(watch.known, true);
+  assert.equal(watch.now, "second");
+  assert.deepEqual(shown, ["first", undefined, "second"]);
+});

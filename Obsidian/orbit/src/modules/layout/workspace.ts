@@ -2,8 +2,6 @@ import { type SidebarSnapshot, type StartupEntry } from "../../contracts/layout.
 import { digest } from "../../kernel/index.ts";
 
 export const CLOSED_BY_DEFAULT: readonly string[] = ["backlink", "outgoing-link", "outline", "footnotes", "tag"];
-export const DEFAULT_RIGHT_TABS: readonly string[] = ["inbox.view", "comment.sidebar", "orbit-notify-inbox", "orbit-comments-sidebar"];
-export const DEVICE_TABS: readonly string[] = [...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS];
 export const RIBBON_ALIASES: Readonly<Record<string, string>> = {
   "orbit-notify:Orbit 通知": "orbit-notify:Orbit Notify",
   "orbit-notify:Orbit notifications": "orbit-notify:Orbit Notify",
@@ -102,7 +100,7 @@ function keepOwnSizes(sidebar: unknown, own: unknown): unknown {
   return sidebar;
 }
 
-export function mergeDeviceTabs(teamSide: unknown, ownSide: unknown, deviceTabs: readonly string[] = DEVICE_TABS): unknown {
+export function mergeDeviceTabs(teamSide: unknown, ownSide: unknown, deviceTabs: readonly string[] = CLOSED_BY_DEFAULT): unknown {
   if (!isObj(teamSide)) return teamSide;
   const drop = new Set(deviceTabs);
   const next = withoutTabs(teamSide, deviceTabs);
@@ -138,8 +136,8 @@ export function applyTeamToLayout(
   options: { readonly preserveOwnSizes?: boolean; readonly preserveKeptCoreTabs?: boolean; readonly keptCoreTabs?: readonly string[]; readonly ownTabs?: readonly string[] } = {},
 ): Record<string, unknown> {
   const preserveSizes = options.preserveOwnSizes !== false;
-  const own = [...DEFAULT_RIGHT_TABS, ...(options.ownTabs ?? [])];
-  const keepTypes = uniqueStrings(options.preserveKeptCoreTabs !== false ? [...own, ...DEVICE_TABS, ...(options.keptCoreTabs ?? [])] : own);
+  const own = options.ownTabs ?? [];
+  const keepTypes = uniqueStrings(options.preserveKeptCoreTabs !== false ? [...own, ...CLOSED_BY_DEFAULT, ...(options.keptCoreTabs ?? [])] : own);
   const next: Record<string, unknown> = { ...current };
   for (const side of ["left", "right"] as const) {
     const own = isObj(current[side]) ? current[side] : {};
@@ -185,11 +183,12 @@ export const keptAfterLayout = (keptCoreTabs: readonly string[], rightTypes: rea
 };
 
 export function planDefaultRightTab(
-  type: string, seededRightTabs: readonly string[], rightTypes: readonly string[], otherTypes: readonly string[] = [],
+  names: readonly string[], seededRightTabs: readonly string[], rightTypes: readonly string[], otherTypes: readonly string[] = [],
 ): { readonly closeIndices: readonly number[]; readonly seed: "done" | "mark" | "add" } {
-  const found = rightTypes.flatMap((item, index) => item === type ? [index] : []);
-  const present = rightTypes.includes(type) || otherTypes.includes(type);
-  return { closeIndices: found.slice(1), seed: seededRightTabs.includes(type) ? "done" : present ? "mark" : "add" };
+  const matches = (type: string) => names.includes(type);
+  const found = rightTypes.flatMap((type, index) => matches(type) ? [index] : []);
+  const present = found.length > 0 || otherTypes.some(matches);
+  return { closeIndices: found.slice(1), seed: seededRightTabs.some(matches) ? "done" : present ? "mark" : "add" };
 }
 
 export function validStartupEntry(entry: StartupEntry): boolean {

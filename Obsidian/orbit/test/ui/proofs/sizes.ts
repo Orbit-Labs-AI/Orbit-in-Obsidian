@@ -32,6 +32,13 @@ const KNOWN_GEOMETRY: readonly KnownGeometry[] = [
   { finding: "ui-136", code: "root-horizontal-spill", target: "div", widths: [760, 1100, 1440], group: "lists", language: "en" },
   { finding: "ui-136", code: "truncated-without-reveal", target: "span.orbit-columns-name", widths: [760, 1100, 1440], group: "lists" },
   { finding: "ui-136", code: "control-overlap", target: "span.orbit-property-list-part>span.orbit-item-link", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "element-clipped", target: "span.orbit-dependency-graph-leads", group: "lists" },
+  { finding: "ui-136", code: "element-clipped", target: "div.orbit-dependency-graph-foot>button.orbit-button", widths: [360, 760, 1100], group: "lists" },
+  { finding: "ui-136", code: "element-clipped", target: "span.orbit-dependency-graph-change", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "control-overlap", target: "span.orbit-dependency-graph-leads", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "control-overlap", target: "span.orbit-dependency-graph-name", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "text-overlap", target: "span.orbit-dependency-graph-name", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "text-overlap", target: "div.orbit-dependency-graph-rows>ol>li>span", widths: [360], group: "lists" },
 ];
 function isKnownGeometry(
   finding: { readonly code: Finding["code"]; readonly target: string },

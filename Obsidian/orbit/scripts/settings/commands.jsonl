@@ -26,6 +26,7 @@
 {"id":"inbox.mark-read","name":{"zh":"把收件箱全部标为已读","en":"Mark everything in the inbox as read"},"when":"something is unread","replaces":["team/orbit-notify/command/mark-all-read","personal/orbit-notify/command/mark-notices-read"]}
 {"id":"inbox.open","name":{"zh":"打开收件箱","en":"Open the inbox"},"replaces":["team/orbit-notify/command/open-inbox","personal/orbit-notify/command/open-inbox","team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
 {"id":"layout.narrow-text","name":{"zh":"收窄正文","en":"Make text narrower"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-narrower","personal/orbit-personal/command/text-width-narrower"]}
+{"id":"layout.open-offers","name":{"zh":"打开窗口布局和标签页","en":"Open window layout and tabs"}}
 {"id":"layout.reset-text-width","name":{"zh":"恢复默认正文宽度","en":"Reset text width"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-reset","personal/orbit-personal/command/text-width-reset"]}
 {"id":"layout.widen-text","name":{"zh":"加宽正文","en":"Make text wider"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-wider","personal/orbit-personal/command/text-width-wider"]}
 {"id":"lifecycle.archive","name":{"zh":"归档这篇笔记","en":"Archive this note"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}

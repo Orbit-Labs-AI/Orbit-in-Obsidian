@@ -32,8 +32,8 @@ export interface Plan {
 
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
-export const accountsFailed = blockedBy("accounts-off", "现在读不到模型账号，暂时不会发送。请稍后再试。", "Model accounts can't be read right now, so nothing is sent. Try again in a moment.");
-export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
+export const accountsFailed = blockedBy("accounts-off", "暂时无法读取模型账号，暂不发送。请稍后再试。", "Unable to load model accounts right now, so nothing was sent. Try again in a moment.");
+export const accountsUnreadable = blockedBy("accounts-unreadable", "暂时无法读取模型账号信息，暂不发送。请检查账号后再试。", "Unable to read model account details right now, so nothing was sent. Check your accounts and try again.");
 
 const MAX_ACCOUNTS = 100;
 const unsafeText = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
@@ -66,7 +66,7 @@ const addresses: Readonly<Record<string, (model: string) => string>> = {
 const states: Readonly<Record<Exclude<AccountFacts["state"], "ready">, (label: string) => Words>> = {
   missing: label => ({ zh: `钥匙串里没有“${label}”的密钥。`, en: `The keychain has no key for “${label}”.` }),
   unchecked: label => ({ zh: `还没有检查过“${label}”能不能用。`, en: `“${label}” hasn't been checked yet.` }),
-  refused: label => ({ zh: `服务商不接受“${label}”的密钥，它可能已被删除或过期。`, en: `The provider refuses the key of “${label}”. It may have been deleted or have expired.` }),
+  refused: label => ({ zh: `服务商拒绝了“${label}”的密钥，该密钥可能已被删除或过期。`, en: `The provider rejected the key for “${label}”. It may have been deleted or expired.` }),
 };
 
 const stateOf = ({ state, label }: AccountFacts): Blocked | null => {
@@ -136,9 +136,9 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
         const thinks = least > minEnforcedOutputTokens(model);
         return longest < least
           ? blockedBy(found.code,
-            `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
-            `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
-          : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
+            `${thinks ? "启用思考模式时，" : ""}这个模型的单次回答限额请选择 0（由模型决定），或至少 ${least} 个 Token。`,
+            `${thinks ? "With thinking enabled, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
+          : blockedBy(found.code, "这个模型不支持限制单次回答的长度。请选择 0 由模型决定，或更换其他模型。", "This model does not support an output length limit. Choose 0 to let the model decide, or select another model.");
       }
       return { why: found.code, says: found.text };
     }

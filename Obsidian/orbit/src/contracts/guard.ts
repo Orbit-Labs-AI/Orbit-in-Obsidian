@@ -50,6 +50,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
+  words: [{ zh: "私有文件夹 不共享 暂停发送", en: "private folder keep files private pause uploads" }],
   id: "guard.private-folder", feature: "guard.private-folder", for: "team", normal: null,
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
@@ -58,9 +59,9 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "main", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享。重置会暂停团队发送。如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Enter one folder name. Matching folders at any depth stay private. Reset pauses team uploads. Choose “No additional private folders” if there are none." },
+  what: { zh: "所有同名文件夹都不共享；重置会暂停团队发送，若无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Folders with this name stay private at any depth; resetting pauses team uploads, so choose “No additional private folders” if there are none." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },
@@ -81,8 +82,8 @@ export const guardReasons = {
   excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
   unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
-  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Review the files and confirm or restore." },
-  unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
+  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Check the files and confirm or restore." },
+  unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Check the deletions and confirm or restore the files." },
   restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
 } as const satisfies Record<string, Name>;
 
@@ -113,6 +114,7 @@ const version = shape({
   reason: one({
     carrier: { zh: "同步", en: "Sync" }, takeover: { zh: "接管", en: "Takeover" },
     module: { zh: "编辑", en: "Edit" }, merge: { zh: "合并", en: "Merge" }, restore: { zh: "恢复", en: "Restore" },
+    deletion: { zh: "删除", en: "Deletion" },
   }),
 });
 export type Version = Of<typeof version>;
@@ -125,13 +127,13 @@ export interface KeptVersions {
   restore(id: string, signal: AbortSignal): Promise<Version>;
 }
 export const keptVersions = service<KeptVersions>("host.versions", {
-  zh: "本机的版本存储不可用。请先检查本机存储。", en: "Kept versions are unavailable. Check storage on this device.",
+  zh: "这台设备的版本存储不可用，请先检查本地存储。", en: "Kept versions are unavailable. Check storage on this device.",
 }, ["guard"]);
 const kept = { feature: "guard.kept-versions", agent: "never", uses: [keptVersions] } as const;
 export const listKept = operation({
   ...kept, id: "guard.list-versions", does: "read",
   name: { zh: "列出保留版本", en: "List kept versions" },
-  what: { zh: "查看本机近 30 天保留的文件和已用空间，每次最多 100 个版本。", en: "List up to 100 versions kept on this device for 30 days and see how much space they use." },
+  what: { zh: "查看这台设备近 30 天保留的文件和已用空间，每次最多 100 个版本。", en: "List up to 100 versions kept on this device for 30 days and see how much space they use." },
   input: shape({ offset: maybe(count) }), output: keptList, example: { input: {} },
 });
 export const showKept = operation({
@@ -150,9 +152,10 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
-  at: "sync/method", order: 30, level: "advanced", agent: "asks",
+  at: "sync/method", order: 30, level: "main", agent: "asks",
+  words: [{ zh: "大量删除 确认 上限", en: "many deletions confirmation limit" }],
   name: { zh: "删除限额", en: "Deletion limit" },
-  what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
+  what: { zh: "十分钟内删除的文件数超过各项设置中最低的限额时，需要确认。", en: "Ask before deleting more files in ten minutes than the lowest applicable limit allows." },
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 
@@ -173,7 +176,7 @@ export const filesHeld = signal<readonly HeldFile[]>({
 export const guardStatus = operation({
   id: "guard.status", feature: "guard.private-folder", does: "read", agent: "may",
   name: { zh: "查看同步保护和待确认的删除", en: "Check sync protection and pending deletions" },
-  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。智能体只能按原因查看数量。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began. Agents see counts by reason instead of file details." },
+  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。Agent 只能按原因查看数量。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began. Agents see counts by reason instead of file details." },
   input: shape({ offset: maybe(whole(0, Number.MAX_SAFE_INTEGER, { zh: "每个方向跳过的文件数", en: "Number of files to skip in each direction" })) }),
   output: shape({
     limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
@@ -190,10 +193,10 @@ export const guardStatus = operation({
 export const decideDeletions = operation({
   id: "guard.deletions", feature: "guard.mass-deletion", does: "reach", agent: "never",
   name: { zh: "确认删除或恢复文件", en: "Confirm deletions or restore files" },
-  what: { zh: "只对刚核对过的文件版本生效。文件变化后要重新确认。", en: "Applies only to the versions you reviewed. If the files change, review them again." },
+  what: { zh: "只对刚核对过的文件版本生效。文件变化后要重新确认。", en: "Applies only to the versions you checked. If the files change, check them again." },
   input: shape({ batch, action }), output: shape({ requested: count }),
   says: ({ action: choice }, language) => action.options[choice][language],
-  refuses: { stale: { zh: "待确认的删除已变化，请重新核对。", en: "The waiting deletions changed. Review them again." } },
+  refuses: { stale: { zh: "待确认的删除已变化，请重新核对。", en: "The waiting deletions changed. Check them again." } },
   replaces: ["team/orbit-sync/operation/sync.deletions"],
   example: { input: { batch: "reviewed", action: "restore" } },
 });
