@@ -92,8 +92,10 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
         ? "folder"
         : "note";
 
-    const mode = state<string>(initialScope);
-    const targetPath = state<string | null>(initialInput?.path ?? null);
+    const kept = (screen.look ?? {}) as { readonly mode?: unknown; readonly path?: unknown };
+    const mode = state<string>(initialInput?.path === undefined && (kept.mode === "folder" || kept.mode === "vault") ? kept.mode : initialScope);
+    const targetPath = state<string | null>(initialInput?.path ?? (typeof kept.path === "string" ? kept.path : null));
+    life.effect(() => { screen.keep?.({ mode: mode.value, path: targetPath.value }); });
     const currentChecked = state<Checked | null>(null);
     const progress = state<Progress | null>(null);
     const scanning = state(false);
