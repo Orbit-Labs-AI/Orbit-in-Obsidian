@@ -192,6 +192,12 @@ export interface Asked {
   readonly at: string;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly Picked[];
+  readonly lapsed: readonly Picked[];
+}
+
 export type TriggerFound<T = unknown> =
   | readonly T[]
   | Promise<readonly T[]>
@@ -258,10 +264,11 @@ export interface Trigger<T = unknown> {
   value?(item: T): string | undefined;
   readonly now?: string;
   chosen?(item: T, choice: Choice<T>): void;
+  going?(now: StripNow): string;
   onPicks?(update: PicksUpdate): void;
   waiting?(query: NotePickQuery): NotePickAction | null | undefined;
   act?(run: NotePickRun): void | Promise<void>;
-  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: Asked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: Asked, made: string | undefined): void | Promise<void>;
 }

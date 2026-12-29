@@ -66,7 +66,8 @@ class Page {
 describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   test("Today says why each task stands there; typing goes to the list, and emptying the search comes back", { timeout: 40_000, tags: ["board.today", "board.search"] }, () => stand({ lang: "en" }, async page => {
     const words = await page.text()
-    for (const part of ["Today", "Waiting for you", "Overdue", "Go on with", "Waits for you to accept"]) ok(words.includes(part), part)
+    for (const part of ["Today", "Overdue", "Go on with"]) ok(words.includes(part), part)
+    ok(!words.includes("Waiting for you"), "Today has no duplicate Waiting for you section")
     await page.screen.click(await page.screen.at("input"))
     await page.screen.type("TideLog")
     await page.until("the list with its words", () => document.querySelector("h2")!.innerText === "All tasks" && document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 2)
@@ -300,8 +301,11 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       await page.until("the rows", () => document.querySelector(".orbit-page-body [data-kind=row]"))
       return page.screen.run(async () => {
         const body = document.querySelector(".orbit-table-view") ?? document.querySelector(".orbit-page-body")!
-        body.scrollTop = 1e7
-        await new Promise(done => setTimeout(done, 250))
+        for (let high = 0, turn = 0; high !== body.scrollHeight && turn < 8; turn++) {
+          high = body.scrollHeight
+          body.scrollTop = 1e7
+          await new Promise(done => setTimeout(done, 250))
+        }
         return [...document.querySelectorAll<HTMLElement>("[data-kind=rest]")].map(one => one.innerText.trim())
       })
     }
@@ -315,7 +319,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     }
   }))
 
-  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "priority", "due"] } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).priority === "high" && document.querySelector(`[data-id="${board.keys.get(id)}"]`))![0])
     await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=priority] .orbit-editable-word`))
     await page.press("Urgent", ".orbit-layer")
@@ -406,13 +410,13 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     deepStrictEqual(says, { seen: true, thrown: [] }, "another window in front hides no field, and a board that closes while one types leaves no error")
   }))
   for (const lang of ["zh", "en"] as const) test(`nothing in the head moves while one types, whoever the matches belong to, and a person chosen in Filter is always seen there (${lang})`, { timeout: 40_000, tags: ["board.search", "board.filter"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1300, 900] }, async page => {
-    const { screen } = page, faces = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-gathers button")].map(one => `${one.innerText.replace(/\s+/g, " ").trim()}${one.getAttribute("aria-pressed") === "true" ? " on" : ""}`))
+    const { screen } = page, faces = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-gathers button")].map(one => `${one.textContent!.trim().replace(/\s*(\d+)$/, " $1")}${one.getAttribute("aria-pressed") === "true" ? " on" : ""}`))
     const stands = () => screen.run((line: string) => [...document.querySelectorAll<HTMLElement>(`.orbit-page-top :is(button, input, h2), :is(${line})[data-kind=row]`)].filter(one => one.getClientRects().length > 0 && (one.closest(".orbit-page-top") || one === document.querySelector(`:is(${line})[data-kind=row]`))).map(one => {
       const { left, top, width, height } = one.getBoundingClientRect(), row = !one.closest(".orbit-page-top")
       return [row ? "first row" : one.innerText.replace(/[\d\s]+/g, ""), left, top, ...row ? [] : [width, height]].map(part => typeof part === "number" ? Math.round(part * 10) / 10 : part).join(" ")
     }), LINE)
     const shown = await screen.run(() => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]))
-    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `new-user-${n}` }] }) })
+    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `person:new-user-${n}` }] }) })
     await page.until("eight more", (all: number) => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]) === all, shown + 8)
     const before = await stands(), eight = (await faces()).map(one => one.split(" ").slice(0, -1).join(" "))
     strictEqual(eight.length, 8)
@@ -423,15 +427,15 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       deepStrictEqual(await stands(), before, `after "${part}"`)
     }
     await page.until("only the new ones", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 8)
-    const choose = async () => { await page.press(lang === "zh" ? "筛选" : "Filter", ".orbit-page-tools"); await screen.click(await screen.run(() => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes("new-user-3"))!, { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } })); await screen.rest(120); await screen.key("Escape") }
+    const name = lang === "zh" ? "尚未识别的人" : "Somebody not known yet", choose = async () => { await page.press(lang === "zh" ? "筛选" : "Filter", ".orbit-page-tools"); await screen.click(await screen.run((name: string) => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes(name))!, { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } }, name)); await screen.rest(120); await screen.key("Escape") }
     await choose()
     await page.until("one task", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 1)
-    deepStrictEqual((await faces()).slice(8), ["new-user-3 1 on"])
+    deepStrictEqual((await faces()).slice(8), [`${name} 1 on`])
     await screen.run(() => { document.querySelector<HTMLInputElement>(".orbit-page-find input")!.focus(); document.querySelector<HTMLInputElement>(".orbit-page-find input")!.select() })
     await screen.key("Backspace")
     await page.until("the search is empty", () => document.querySelector<HTMLInputElement>(".orbit-page-find input")!.value === "")
     await screen.rest(120)
-    deepStrictEqual((await faces()).filter(one => one.endsWith(" on")), ["new-user-3 1 on"], "without a search too, though he isn't one of the eight")
+    deepStrictEqual((await faces()).filter(one => one.endsWith(" on")), [`${name} 1 on`], "without a search too, though he isn't one of the eight")
   }))
   test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and the menu changes the state", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
