@@ -80,8 +80,9 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
             const stats = mine ? local : row, book = mine ? personal : shared;
             if ("remark" in item) {
               book.remarks.push(item.remark);
-              if (item.unread) { stats.seen++; stats.unread++; }
-              if (item.unread || item.remark.is !== "decided") book.warnings.add(item.remark.is);
+              if (item.waiting) { stats.seen++; stats.waiting++; }
+              else if (item.unread) { stats.seen++; stats.unread++; }
+              if (item.waiting || item.unread || item.remark.is !== "decided") book.warnings.add(item.remark.is);
               if (!mine) host.progress(row);
               return;
             }
@@ -105,6 +106,18 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
               if (outcome === "review" || outcome === "taken-review") {
                 book.warnings.add("review");
                 book.remarks.push({ is: "review", id: key, path: record.place, says: rights, words: canonical(record.values) });
+              }
+              if (item.also?.length && outcome !== "deleted-here" && outcome !== "no-predecessor" && outcome !== "earlier") {
+                for (const extra of item.also) {
+                  const next = await write(extra);
+                  changed ||= next === "taken" || next === "taken-review";
+                  if (next === "review" || next === "taken-review") {
+                    book.warnings.add("review");
+                    book.remarks.push({ is: "review", id: key, path: extra.place, says: rights, words: canonical(extra.values) });
+                  }
+                  if (next === "deleted-here" || next === "no-predecessor" || next === "earlier") { outcome = next; break; }
+                  if (next === "taken" || next === "taken-review") outcome = next;
+                }
               }
               if (deletedAt !== undefined && outcome !== "deleted-here" && outcome !== "already-deleted" && outcome !== "earlier") {
                 if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, ...(item.deletedRev && { rev: item.deletedRev }), values: null });
@@ -130,9 +143,15 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
               }
             } catch (error) {
               if (!(error instanceof Refusal) || caller.signal.aborted || ["cancelled", "over", "uncertain"].includes(error.code)) throw error;
-              stats.unread++;
-              book.warnings.add(error.code);
-              book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place, words: canonical(record) });
+              if (error.code === "private") {
+                stats.waiting++;
+                book.warnings.add(error.code);
+                book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place });
+              } else {
+                stats.unread++;
+                book.warnings.add(error.code);
+                book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place, words: canonical(record) });
+              }
             }
             stats.seen++;
             if (!mine) host.progress(row);

@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection,
   contract,
@@ -19,7 +20,7 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { Eye, Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
-import type { FileKey } from "./document.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
 
 export type { FileKey };
 export type AnchorKey = Key<"anchor">;
@@ -85,6 +86,7 @@ export type OldPassage = Of<typeof oldPassage>;
 export const passages = collection({
   id: "anchor.passages",
   feature: "anchor.find",
+  oldRights: {},
   name: { zh: "所指的原文", en: "Passages that are pointed at" },
   key: { key: key("anchor") },
   fields: {
@@ -309,7 +311,7 @@ export const moveAnchor = operation({
   id: "anchor.move",
   feature: "anchor.choose-again",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "重新选择原文", en: "Choose the passage again" },
   what: {
     zh: "让评论或任务指向同一篇笔记里的另一处；最初的原文和每次选择都留在记录中。",
@@ -428,6 +430,8 @@ export const versionHistory = point<Record<string, never>, VersionsNeed>({
   eager: true,
 });
 
+export const oldPassagesWriter = oldWriter(passages, "anchor.legacy-records");
+
 export const anchorModule = contract({
   id: "anchor",
   name: { zh: "锚点", en: "Anchors" },
@@ -436,7 +440,12 @@ export const anchorModule = contract({
     en: "Finds the passage of a comment again after the text has changed.",
   },
   collections: [passages, seen],
-  operations: { createAnchor, getPassage, moveAnchor, setSeen, setStep },
+  reads: [registeredFiles],
+  operations: {
+    createAnchor, getPassage,
+    importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
+    moveAnchor, setSeen, setStep,
+  },
   events: [moved],
   points: [anchors, versionHistory],
   gives: [
@@ -445,12 +454,14 @@ export const anchorModule = contract({
       feature: "anchor.find",
       data: {},
     }),
+    give(oldKinds, { id: "anchor.old-passages", feature: oldPassagesWriter.team.feature, data: { feature: oldPassagesWriter.team.feature } }),
   ],
   labels: {
     changed: { zh: "原文已改", en: "Passage changed" },
     "around-changed": { zh: "原文未变，所在段落改过", en: "Same words, but the paragraph around them changed" },
     rewritten: { zh: "这些文字已不在，所在段落还在", en: "These words are gone, their paragraph is still here" },
     alike: { zh: "有 {n} 处可能是原文", en: "The passage may be in {n} places" },
+    "alike-one": { zh: "有 1 处可能是原文", en: "The passage may be in 1 place" },
     "two-choices": { zh: "选了两处不同的原文", en: "Two different passages were chosen" },
     gone: { zh: "未找到原文", en: "Passage not found" },
     "not-found-so-far": { zh: "目前还未重新找到这段原文", en: "Not found again so far" },
@@ -474,3 +485,26 @@ export const anchorModule = contract({
     en: "Read the passage of a comment or task with anchor.get-passage. was is what the commenter read, now is what stands there; when around says changed, read the whole paragraph before you conclude anything. Change the passage with docmodel.patch only when target is given; without it read the note with docmodel.get first and write to what you have read. When it is unsure, rewritten or gone, say in your reply which place you think it is and don't change it.",
   },
 });
+
+/** The words of a passage as they were chosen; of a long one its beginning and its end. */
+export const quoteOf = ({ end, ...one }: Pick<Evidence, "words" | "end"> | Pick<PassageWas, "text" | "end">): string => {
+  const start = "words" in one ? one.words : one.text;
+  return end ? `${start} … ${end}` : start;
+};
+
+/** What is said of a passage today: nothing while it stands as it was read, and never more than is certain. */
+export function saysOf(now: PassageNow): Name | null {
+  const { labels } = anchorModule;
+  switch (now.is) {
+    case "here": return now.words === "changed" ? labels.changed : now.around === "changed" ? labels["around-changed"] : null;
+    case "rewritten": return labels.rewritten;
+    case "unsure": {
+      if (now.why !== "alike") return labels["two-choices"];
+      if (now.among.length === 1) return labels["alike-one"];
+      const count = (text: string): string => text.replace("{n}", String(now.among.length));
+      return { zh: count(labels.alike.zh), en: count(labels.alike.en) };
+    }
+    case "gone": return labels["not-found-so-far"];
+    case "deleted": case "on-its-way": case "unknown": return labels[now.is];
+  }
+}
