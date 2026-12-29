@@ -174,7 +174,7 @@ const { values, positionals } = parseArgs({
 
 const selected = resolveSelection(positionals, values.set, values.all);
 const adapter = values.adapter as AdapterName;
-if (adapter !== "dev23") throw new Error(`unknown adapter: ${adapter}`);
+if (adapter !== "dev23" && adapter !== "orbit") throw new Error(`unknown adapter: ${adapter}`);
 
 const folder = await mkdtemp(join(tmpdir(), "orbit-two-host-"));
 try {
@@ -206,6 +206,9 @@ try {
     }
     console.log(JSON.stringify(output, null, 2));
     console.error(`${verdict.word}: ${verdict.reason}`);
+    if (verdict.checks?.length) {
+      console.error(`  checks: ${verdict.checks.map(c => `${c.name}=${c.word}`).join(", ")}`);
+    }
     if (rehearsal) console.error(`rehearsal (same Mac ignored): ${rehearsal.word}: ${rehearsal.reason}`);
     process.exitCode = { passed: 0, failed: 1, unproven: 2 }[verdict.word];
   } else {
@@ -222,6 +225,9 @@ try {
     console.log(JSON.stringify(output, null, 2));
     for (const item of evaluated.results) {
       console.error(`[${item.journey}] ${item.verdict.word}: ${item.verdict.reason}`);
+      if (item.verdict.checks?.length) {
+        console.error(`  checks: ${item.verdict.checks.map(c => `${c.name}=${c.word}`).join(", ")}`);
+      }
     }
     if (rehearsal) {
       for (const item of rehearsal.results) {

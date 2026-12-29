@@ -1,6 +1,14 @@
 export type Side = "here" | "mini";
 export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent";
-export type AdapterName = "dev23";
+export type AdapterName = "dev23" | "orbit";
+export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments";
+export type CheckWord = "passed" | "failed" | "unproven";
+
+export interface UnprovenGap {
+  capability: Capability;
+  step?: string;
+  reason: string;
+}
 
 export interface SyncSnapshot {
   state: string;
@@ -22,6 +30,11 @@ export interface Comment {
   words: string;
 }
 
+export interface VisibleComment {
+  author: string;
+  words: string;
+}
+
 export interface BlameLine {
   line: string;
   author: string;
@@ -32,13 +45,16 @@ export interface WordingPlace {
   words: string;
   author: string;
   uiShown: boolean;
+  press?: string;
 }
 
 export interface Look {
   threads: number;
   comments: Comment[];
   shown: string[];
+  shownComments?: VisibleComment[];
   note: string;
+  noteShown?: string;
   blame: BlameLine[];
   places: WordingPlace[];
   conflictCards: string[];
@@ -73,13 +89,22 @@ export interface Report {
   person: string;
   machine: string;
   ownApp: boolean;
+  adapter?: AdapterName;
   looks: Record<string, Look>;
   checks?: ReportChecks;
+  unproven?: UnprovenGap[];
+}
+
+export interface NamedCheck {
+  name: string;
+  word: CheckWord;
+  reason: string;
 }
 
 export interface Verdict {
-  word: "passed" | "failed" | "unproven";
+  word: CheckWord;
   reason: string;
+  checks?: NamedCheck[];
   places?: Record<Side, Record<Side, string[]>>;
 }
 

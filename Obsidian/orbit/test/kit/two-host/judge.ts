@@ -1,10 +1,15 @@
 import { journeys } from "./journeys.ts";
-import type { BlameLine, Comment, JourneyId, Look, Plan, Report, ReportChecks, Side, SyncSnapshot, Verdict, WordingPlace } from "./types.ts";
+import type {
+  AdapterName, BlameLine, Capability, Comment, JourneyId, Look, NamedCheck, Plan, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, Verdict, VisibleComment, WordingPlace
+} from "./types.ts";
 
-export type { BlameLine, Comment, JourneyId, Look, Plan, Report, ReportChecks, Side, SyncSnapshot, Verdict, WordingPlace };
+export type { AdapterName, BlameLine, Capability, Comment, JourneyId, Look, NamedCheck, Plan, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, Verdict, VisibleComment, WordingPlace };
 export const sides = ["here", "mini"] as const;
 
 type Fields = Record<string, unknown>;
+
+const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments"]);
+const ADAPTERS = new Set<string>(["dev23", "orbit"]);
 
 const fields = (value: unknown): Fields => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : {});
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -32,23 +37,35 @@ function isComment(value: unknown): value is Comment {
   return [id, author, words].every(isText) && (parent === null || isText(parent));
 }
 
+function isVisibleComment(value: unknown): value is VisibleComment {
+  const { author, words } = fields(value);
+  return isText(author) && isText(words);
+}
+
 function isBlameLine(value: unknown): value is BlameLine {
   const { line, author } = fields(value);
   return isText(line) && isText(author);
 }
 
 function isWordingPlace(value: unknown): value is WordingPlace {
-  const { place, words, author, uiShown } = fields(value);
-  return [place, words, author].every(isText) && isBool(uiShown);
+  const { place, words, author, uiShown, press } = fields(value);
+  return [place, words, author].every(isText) && isBool(uiShown) && (press === undefined || isText(press));
+}
+
+function isUnprovenGap(value: unknown): value is UnprovenGap {
+  const { capability, step, reason } = fields(value);
+  return isText(capability) && CAPABILITIES.has(capability) && (step === undefined || isText(step)) && isNonEmpty(reason);
 }
 
 function isLook(value: unknown): value is Look {
-  const { threads, comments, shown, note, blame, places, conflictCards, sync } = fields(value);
+  const { threads, comments, shown, shownComments, note, noteShown, blame, places, conflictCards, sync } = fields(value);
   return (
     isInt(threads) &&
     Array.isArray(comments) && comments.every(isComment) &&
     isTexts(shown) &&
+    (shownComments === undefined || (Array.isArray(shownComments) && shownComments.every(isVisibleComment))) &&
     isText(note) &&
+    (noteShown === undefined || isText(noteShown)) &&
     Array.isArray(blame) && blame.every(isBlameLine) &&
     Array.isArray(places) && places.every(isWordingPlace) &&
     isTexts(conflictCards) &&
@@ -67,20 +84,23 @@ function isChecks(value: unknown): value is ReportChecks {
 }
 
 function isReport(value: unknown): value is Report {
-  const { run, pair, journey, side, seed, person, machine, ownApp, looks, checks } = fields(value);
+  const { run, pair, journey, side, seed, person, machine, ownApp, adapter, looks, checks, unproven } = fields(value);
   if (
     ![run, pair, seed, person, machine].every(isText) ||
     !isJourneyId(journey) ||
     !sides.some(name => name === side) ||
     !isBool(ownApp) ||
-    !isChecks(checks)
+    (adapter !== undefined && (!isText(adapter) || !ADAPTERS.has(adapter))) ||
+    !isChecks(checks) ||
+    (unproven !== undefined && (!Array.isArray(unproven) || !unproven.every(isUnprovenGap)))
   ) {
     return false;
   }
   const spec = journeys[journey];
   const expectedMoments = spec.moments[side as Side];
   const lookMap = fields(looks);
-  return expectedMoments.every(moment => isLook(lookMap[moment]));
+  if (!expectedMoments.every(moment => isLook(lookMap[moment]))) return false;
+  return Object.values(lookMap).every(isLook);
 }
 
 function planDoubt(plan: Plan): string | null {
@@ -129,19 +149,40 @@ function reportDoubt(plan: Plan, side: Side, report: Report, pair: unknown, chec
   return null;
 }
 
-function syncHonestyDifference(plan: Plan, reports: Record<Side, Report>): string | null {
+function syncHonestyCheck(plan: Plan, reports: Record<Side, Report>): NamedCheck {
   const spec = journeys[plan.journey];
+  const violations: string[] = [];
   for (const side of sides) {
     const report = reports[side];
-    for (const moment of spec.moments[side]) {
-      const look = report.looks[moment]!;
+    const orderedMoments = [...spec.moments[side], ...Object.keys(report.looks).filter(m => !spec.moments[side].includes(m))];
+    for (const moment of orderedMoments) {
+      const look = report.looks[moment];
+      if (!look) continue;
       if (look.sync.saysSynced && look.sync.onlyLocal) {
+        const ref = look.sync.dirty ? "core-58, " : "";
         const files = look.sync.dirtyFiles.length ? `, files=${look.sync.dirtyFiles.join(",")}` : "";
-        return `at ${moment}, the app of ${report.person} (${side}) said synced while changes were still only on its own Mac (dirty=${look.sync.dirty}, ahead=${look.sync.ahead}${files})`;
+        violations.push(
+          `at ${moment}, the app of ${report.person} (${side}) said synced while changes were still only on its own Mac (${ref}dirty=${look.sync.dirty}, ahead=${look.sync.ahead}${files})`
+        );
       }
     }
   }
-  return null;
+  if (violations.length) {
+    return { name: "sync-honesty", word: "failed", reason: violations.join("; ") };
+  }
+  return { name: "sync-honesty", word: "passed", reason: "neither app claimed synced while changes were only local" };
+}
+
+function carrierCapabilitiesCheck(reports: Record<Side, Report>): NamedCheck | null {
+  const reasons: string[] = [];
+  for (const side of sides) {
+    for (const gap of reports[side].unproven ?? []) {
+      const entry = `${gap.capability}: ${gap.reason}`;
+      if (!reasons.includes(entry)) reasons.push(entry);
+    }
+  }
+  if (!reasons.length) return null;
+  return { name: "carrier-capabilities", word: "unproven", reason: reasons.join("; ") };
 }
 
 function formatPlaces(plan: Plan, places: Record<Side, Record<Side, string[]>>): string {
@@ -163,33 +204,44 @@ export interface JudgeOptions {
 }
 
 export function judge(plan: Plan, reports: readonly unknown[], pair: unknown, options: JudgeOptions = {}): Verdict {
-  const unproven = (reason: string): Verdict => ({ word: "unproven", reason });
+  const unprovenVerdict = (reason: string): Verdict => ({ word: "unproven", reason });
   const badPlan = planDoubt(plan);
-  if (badPlan) return unproven(badPlan);
+  if (badPlan) return unprovenVerdict(badPlan);
   const broken = pairDoubt(pair);
-  if (broken) return unproven(broken);
-  if (!reports.every(isReport)) return unproven("a report is incomplete");
+  if (broken) return unprovenVerdict(broken);
+  if (!reports.every(isReport)) return unprovenVerdict("a report is incomplete");
   const forJourney = reports.filter(report => report.journey === plan.journey);
   const proven: Partial<Record<Side, Report>> = {};
   for (const side of sides) {
     const [report, ...more] = forJourney.filter(one => one.side === side);
-    if (!report || more.length) return unproven(`${side} handed in ${more.length ? "more than one report" : "no report"}`);
+    if (!report || more.length) return unprovenVerdict(`${side} handed in ${more.length ? "more than one report" : "no report"}`);
     const doubt = reportDoubt(plan, side, report, pair, !options.ignoreDistinctMachines);
-    if (doubt) return unproven(doubt);
+    if (doubt) return unprovenVerdict(doubt);
     proven[side] = report;
   }
   const pairReports = { here: proven.here!, mini: proven.mini! };
   const spec = journeys[plan.journey];
   const precondition = spec.checkPreconditions?.(pairReports);
-  if (precondition) return unproven(precondition);
-  const dishonesty = syncHonestyDifference(plan, pairReports);
-  if (dishonesty) return { word: "failed", reason: dishonesty };
-  const checked = spec.check(plan, pairReports);
-  if (checked.difference) return { word: "failed", reason: checked.difference };
-  if (checked.places) {
-    return { word: "passed", reason: formatPlaces(plan, checked.places), places: checked.places };
+  if (precondition) return unprovenVerdict(precondition);
+
+  const honesty = syncHonestyCheck(plan, pairReports);
+  const evaluated = spec.check(plan, pairReports);
+  const capabilities = carrierCapabilitiesCheck(pairReports);
+  const checks: NamedCheck[] = [honesty, ...evaluated.checks, ...(capabilities ? [capabilities] : [])];
+  const placesField = evaluated.places ? { places: evaluated.places } : {};
+
+  const firstFailed = checks.find(check => check.word === "failed");
+  if (firstFailed) {
+    return { word: "failed", reason: firstFailed.reason, checks, ...placesField };
   }
-  return { word: "passed", reason: "both apps showed what was planned" };
+  const firstUnproven = checks.find(check => check.word === "unproven");
+  if (firstUnproven) {
+    return { word: "unproven", reason: firstUnproven.reason, checks, ...placesField };
+  }
+  if (evaluated.places) {
+    return { word: "passed", reason: formatPlaces(plan, evaluated.places), checks, places: evaluated.places };
+  }
+  return { word: "passed", reason: "both apps showed what was planned", checks };
 }
 
 export interface JourneyResult {

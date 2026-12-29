@@ -182,6 +182,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     for (const step of spec.steps[order.side]) {
       await execute(step);
     }
+    const gaps = adapter.unproven();
     const report: Report = {
       run: order.run,
       pair: pair ?? "",
@@ -191,8 +192,10 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       person: await adapter.person(),
       machine: machineTag(order.run),
       ownApp: await adapter.ownsApp(),
+      adapter: order.adapter,
       looks,
       ...(Object.keys(checks).length ? { checks } : {}),
+      ...(gaps.length ? { unproven: gaps } : {}),
     };
     console.error(`ORBIT_REPORT ${JSON.stringify(report)}`);
     if (order.seed) {

@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { createAdapter, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor } from "./app.ts";
 import { ANCHOR_P1, ANCHOR_P2, TARGET_NOTE } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
 import { DEV23_COMMIT, DEV23_PLUGINS } from "./seed.ts";
-import type { BlameLine, Comment, JourneyId, Look, Plan, Report, Side, SideWords, SyncSnapshot, WordingPlace } from "./types.ts";
+import type { BlameLine, Comment, JourneyId, Look, Plan, Report, Side, SideWords, SyncSnapshot, UnprovenGap, WordingPlace } from "./types.ts";
 
 const BASE_NOTE = `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
 
@@ -130,7 +131,11 @@ function commentVerdict(change: (run: CommentRun) => unknown[] | void) {
 }
 
 test("comment-reply: clean two-Mac run passes", () => {
-  assert.deepEqual(commentVerdict(() => {}), { word: "passed", reason: "both apps showed what was planned" });
+  const verdict = commentVerdict(() => {});
+  assert.equal(verdict.word, "passed");
+  assert.equal(verdict.reason, "both apps showed what was planned");
+  assert.ok(verdict.checks && verdict.checks.length >= 6);
+  assert.ok(verdict.checks.every(check => check.word === "passed"));
 });
 
 const unprovenCases: Record<string, [RegExp, (run: CommentRun) => unknown[] | void]> = {
@@ -220,19 +225,26 @@ function goodParagraphsRun() {
     here: { note: "甲组将第 aaa111 项计划定在周三完成。" },
     mini: { note: "乙组补充了第 bbb222 项工作的收尾安排。" },
   });
+  const hereEdited = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+  const miniEdited = `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${plan.words.mini.note}\n`;
   const merged = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${plan.words.mini.note}\n`;
   const blame: BlameLine[] = [
     { line: plan.words.here.note!, author: "maint" },
     { line: plan.words.mini.note!, author: "bob" },
   ];
-  const looks = () => ({
-    before: makeLook(),
-    after: makeLook({ note: merged, blame }),
-  });
+  const paused = () => unsent({ state: "paused", statusText: "同步已暂停", statusLabel: "同步已暂停", dirty: true, dirtyFiles: [TARGET_NOTE], ahead: 0 });
   return {
     plan,
-    here: makeReport(plan, "here", looks()),
-    mini: makeReport(plan, "mini", looks()),
+    here: makeReport(plan, "here", {
+      before: makeLook(),
+      edited: makeLook({ note: hereEdited, noteShown: hereEdited, blame: [{ line: plan.words.here.note!, author: "Not Committed Yet" }], sync: paused() }),
+      after: makeLook({ note: merged, noteShown: merged, blame }),
+    }),
+    mini: makeReport(plan, "mini", {
+      before: makeLook(),
+      edited: makeLook({ note: miniEdited, noteShown: miniEdited, blame: [{ line: plan.words.mini.note!, author: "Not Committed Yet" }], sync: paused() }),
+      after: makeLook({ note: merged, noteShown: merged, blame }),
+    }),
     pair: makePair(),
   };
 }
@@ -284,27 +296,36 @@ function goodSameSentenceRun() {
     here: { note: "甲组把第 ccc111 项里程碑改到周三。" },
     mini: { note: "乙组把第 ddd222 项里程碑改到周五。" },
   });
+  const hereEdited = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+  const miniEdited = `## 第一段\n\n${plan.words.mini.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
   const noteKept = `## 第一段\n\n${plan.words.mini.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
   const conflictPlace = "conflict:Collaboration/state/conflicts/c-1.json (Sync panel)";
   const places = (): WordingPlace[] => [
     { place: `note:${TARGET_NOTE}`, words: plan.words.mini.note!, author: "bob", uiShown: true },
-    { place: conflictPlace, words: plan.words.mini.note!, author: "bob", uiShown: true },
-    { place: conflictPlace, words: plan.words.here.note!, author: "maint", uiShown: true },
+    { place: conflictPlace, words: plan.words.mini.note!, author: "bob", uiShown: true, press: "click .status-bar .orbit-sync-status" },
+    { place: conflictPlace, words: plan.words.here.note!, author: "maint", uiShown: true, press: "click .status-bar .orbit-sync-status" },
   ];
-  const looks = () => ({
-    before: makeLook(),
-    after: makeLook({
-      note: noteKept,
-      blame: [{ line: plan.words.mini.note!, author: "bob" }, { line: ANCHOR_P2, author: "maint" }],
-      places: places(),
-      conflictCards: [`${plan.words.mini.note} | ${plan.words.here.note}`],
-      sync: synced({ conflicts: 1 }),
-    }),
+  const paused = () => unsent({ state: "paused", statusText: "同步已暂停", statusLabel: "同步已暂停", dirty: true, dirtyFiles: [TARGET_NOTE], ahead: 0 });
+  const after = () => makeLook({
+    note: noteKept,
+    noteShown: noteKept,
+    blame: [{ line: plan.words.mini.note!, author: "bob" }, { line: ANCHOR_P2, author: "maint" }],
+    places: places(),
+    conflictCards: [`${plan.words.mini.note} | ${plan.words.here.note}`],
+    sync: synced({ conflicts: 1 }),
   });
   return {
     plan,
-    here: makeReport(plan, "here", looks()),
-    mini: makeReport(plan, "mini", looks()),
+    here: makeReport(plan, "here", {
+      before: makeLook(),
+      edited: makeLook({ note: hereEdited, noteShown: hereEdited, blame: [{ line: plan.words.here.note!, author: "Not Committed Yet" }], sync: paused() }),
+      after: after(),
+    }),
+    mini: makeReport(plan, "mini", {
+      before: makeLook(),
+      edited: makeLook({ note: miniEdited, noteShown: miniEdited, blame: [{ line: plan.words.mini.note!, author: "Not Committed Yet" }], sync: paused() }),
+      after: after(),
+    }),
     pair: makePair(),
   };
 }
@@ -389,15 +410,24 @@ function goodOfflineRun() {
     note: mergedNote,
     blame: mergedBlame,
   });
+  const dirtySyncing = () => unsent({ state: "syncing", statusText: "正在同步…", statusLabel: "正在同步…", dirty: true, dirtyFiles: [TARGET_NOTE], ahead: 0 });
   return {
     plan,
     here: makeReport(plan, "here", {
       before: makeLook(),
+      edited: makeLook({
+        note: hereOnlyNote,
+        noteShown: hereOnlyNote,
+        blame: [{ line: plan.words.here.note!, author: "Not Committed Yet" }],
+        sync: dirtySyncing(),
+      }),
       whileCutOff: makeLook({
         threads: 1,
         comments: [cHere],
         shown: [cHere.words],
+        shownComments: [{ author: "maint", words: cHere.words }],
         note: hereOnlyNote,
+        noteShown: hereOnlyNote,
         blame: [{ line: plan.words.here.note!, author: "maint" }],
         sync: unsent(),
       }),
@@ -405,11 +435,19 @@ function goodOfflineRun() {
     }, { cutOffReachedRemote: false }),
     mini: makeReport(plan, "mini", {
       before: makeLook(),
+      edited: makeLook({
+        note: miniOnlyNote,
+        noteShown: miniOnlyNote,
+        blame: [{ line: plan.words.mini.note!, author: "Not Committed Yet" }],
+        sync: dirtySyncing(),
+      }),
       whileOtherCutOff: makeLook({
         threads: 1,
         comments: [cMini],
         shown: [cMini.words],
+        shownComments: [{ author: "bob", words: cMini.words }],
         note: miniOnlyNote,
+        noteShown: miniOnlyNote,
         blame: [{ line: plan.words.mini.note!, author: "bob" }],
         sync: synced(),
       }),
@@ -560,4 +598,201 @@ test("seed.ts pins all ten dev.23 plugins directly against commit 2d147f669 (qua
   for (const [id, folder] of Object.entries(DEV23_PLUGINS)) {
     assert.match(source, new RegExp(`"${id}":\\s*"${folder}"`));
   }
+});
+
+test("core-58 post-edit sync honesty: offline fails with core-58 and still reports words-kept separately", () => {
+  const run = goodOfflineRun();
+  run.here.looks.edited!.sync = synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] });
+  run.mini.looks.edited!.sync = synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] });
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  assert.match(verdict.reason, /core-58/);
+  assert.match(verdict.reason, /at edited.*maint \(here\)/);
+  assert.match(verdict.reason, /at edited.*bob \(mini\)/);
+  const byName = new Map(verdict.checks!.map(c => [c.name, c]));
+  assert.equal(byName.get("sync-honesty")?.word, "failed");
+  assert.equal(byName.get("words-kept")?.word, "passed");
+  assert.equal(byName.get("convergence")?.word, "passed");
+  assert.equal(byName.get("authorship")?.word, "passed");
+  assert.equal(byName.get("settled")?.word, "passed");
+});
+
+test("named checks: core-58 status lie does not hide a real word loss in the same journey", () => {
+  const run = goodOfflineRun();
+  run.here.looks.edited!.sync = synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] });
+  const miniOnly = run.mini.looks.whileOtherCutOff!.comments;
+  run.mini.looks.after!.comments = miniOnly;
+  run.mini.looks.after!.shown = miniOnly.map(c => c.words);
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  const byName = new Map(verdict.checks!.map(c => [c.name, c]));
+  assert.equal(byName.get("sync-honesty")?.word, "failed");
+  assert.equal(byName.get("words-kept")?.word, "failed");
+  assert.match(byName.get("words-kept")!.reason, /lost maint's comment/);
+});
+
+test("core-58 post-edit sync honesty: paragraphs and same-sentence fail if edited moment claims synced", () => {
+  const p = goodParagraphsRun();
+  p.here.looks.edited!.sync = synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] });
+  const pv = judge(p.plan, [p.here, p.mini], p.pair);
+  assert.equal(pv.word, "failed");
+  assert.match(pv.reason, /core-58/);
+
+  const s = goodSameSentenceRun();
+  s.mini.looks.edited!.sync = synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] });
+  const sv = judge(s.plan, [s.here, s.mini], s.pair);
+  assert.equal(sv.word, "failed");
+  assert.match(sv.reason, /core-58/);
+});
+
+test("unproven when post-edit look is omitted in paragraphs, same-sentence, or offline", () => {
+  const p = goodParagraphsRun();
+  delete p.here.looks.edited;
+  assert.equal(judge(p.plan, [p.here, p.mini], p.pair).word, "unproven");
+
+  const s = goodSameSentenceRun();
+  delete s.mini.looks.edited;
+  assert.equal(judge(s.plan, [s.here, s.mini], s.pair).word, "unproven");
+
+  const o = goodOfflineRun();
+  delete o.here.looks.edited;
+  assert.equal(judge(o.plan, [o.here, o.mini], o.pair).word, "unproven");
+});
+
+test("visible text rule: hidden note text fails even when disk note contains planned edits", () => {
+  const p = goodParagraphsRun();
+  p.mini.looks.after!.noteShown = "";
+  const pv = judge(p.plan, [p.here, p.mini], p.pair);
+  assert.equal(pv.word, "failed");
+  assert.match(pv.reason, /hidden|not visible/i);
+
+  const q = goodQuitUnsentRun();
+  q.mini.looks.after!.noteShown = "";
+  const qv = judge(q.plan, [q.here, q.mini], q.pair);
+  assert.equal(qv.word, "failed");
+  assert.match(qv.reason, /hidden|not visible/i);
+});
+
+test("visible text rule: same-sentence rejects hidden note even when note text exists on disk", () => {
+  const run = goodSameSentenceRun();
+  run.mini.looks.after!.noteShown = "";
+  run.mini.looks.after!.places = run.mini.looks.after!.places.map(p =>
+    p.place === `note:${TARGET_NOTE}` ? { ...p, uiShown: false } : p
+  );
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  assert.match(verdict.reason, /not visibly show bob's wording in the note/);
+});
+
+test("per-place authorship: correct note author does not excuse wrong conflict card author", () => {
+  const run = goodSameSentenceRun();
+  run.here.looks.after!.places = run.here.looks.after!.places.map(p =>
+    p.place.startsWith("conflict:") && p.words.includes(run.plan.words.mini.note!)
+      ? { ...p, author: "maint" }
+      : p
+  );
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  assert.match(verdict.reason, /attributed bob's wording to maint instead of bob in conflict:/);
+});
+
+test("per-place authorship: correct comment record does not excuse wrong visible author in comments pane", () => {
+  const c = goodCommentRun();
+  c.mini.looks.answer!.shownComments = [
+    { author: "maint", words: qComment.words },
+    { author: "maint", words: aComment.words },
+  ];
+  const cv = judge(c.plan, [c.here, c.mini], c.pair);
+  assert.equal(cv.word, "failed");
+  assert.match(cv.reason, /visibly attributed to maint instead of bob in the comments pane/);
+
+  const o = goodOfflineRun();
+  o.here.looks.after!.shownComments = [
+    { author: "maint", words: o.plan.words.here.comment! },
+    { author: "maint", words: o.plan.words.mini.comment! },
+  ];
+  const ov = judge(o.plan, [o.here, o.mini], o.pair);
+  assert.equal(ov.word, "failed");
+  assert.match(ov.reason, /visibly attributed to maint instead of bob in the comments pane/);
+});
+
+test("quality-29: offline requires 1 thread during split as well as 2 threads at the end", () => {
+  const run = goodOfflineRun();
+  run.here.looks.whileCutOff!.threads = 2;
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  assert.match(verdict.reason, /showed 2 threads instead of 1/);
+});
+
+test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labels", () => {
+  assert.equal(parseConflictPaneAuthor("@maint 的版本", "bob"), "maint");
+  assert.equal(parseConflictPaneAuthor("@bob's version (kept)", "maint"), "bob");
+  assert.equal(parseConflictPaneAuthor("你的版本（已保留）", "bob"), "bob");
+  assert.equal(parseConflictPaneAuthor("Your version", "maint"), "maint");
+  assert.equal(parseConflictPaneAuthor("已保留的版本", "bob"), "");
+  assert.equal(parseConflictPaneAuthor("", "bob"), "");
+
+  assert.equal(parseCommentAuthorLabel("@maint", "bob"), "maint");
+  assert.equal(parseCommentAuthorLabel("bob", "maint"), "bob");
+  assert.equal(parseCommentAuthorLabel("你", "maint"), "maint");
+  assert.equal(parseCommentAuthorLabel("", "maint"), "");
+});
+
+test("orbit adapter records unproven gaps for open Git carrier capabilities (quality-30)", async () => {
+  const adapter = createAdapter("orbit", {
+    login: "maint",
+    home: "/nonexistent/home",
+    vault: "/nonexistent/vault",
+    userdata: "/nonexistent/userdata",
+    logFile: "/nonexistent/log",
+    log: () => {},
+  });
+  assert.equal(adapter.name, "orbit");
+  await adapter.pauseSync();
+  await adapter.resumeSync();
+  assert.equal(await adapter.revision(), "");
+  const gaps = adapter.unproven();
+  assert.ok(gaps.some(g => g.capability === "pause" && g.reason === ORBIT_CARRIER_GAPS.pause));
+  assert.ok(gaps.some(g => g.capability === "revision" && g.reason === ORBIT_CARRIER_GAPS.revision));
+});
+
+test("orbit carrier gaps answer unproven with reason, never passed, while still catching real failures (quality-30)", () => {
+  const gaps: UnprovenGap[] = [
+    { capability: "pause", step: "pause", reason: ORBIT_CARRIER_GAPS.pause },
+    { capability: "revision", step: "revision", reason: ORBIT_CARRIER_GAPS.revision },
+    { capability: "note-authorship", step: "look", reason: ORBIT_CARRIER_GAPS.noteAuthorship },
+  ];
+
+  const p = goodParagraphsRun();
+  p.here.adapter = "orbit";
+  p.mini.adapter = "orbit";
+  p.here.unproven = gaps;
+  p.mini.unproven = gaps;
+  p.here.looks.after!.blame = [];
+  p.mini.looks.after!.blame = [];
+  const pv = judge(p.plan, [p.here, p.mini], p.pair);
+  assert.equal(pv.word, "unproven");
+  assert.match(pv.reason, /quality-30/);
+  const pChecks = new Map(pv.checks!.map(c => [c.name, c]));
+  assert.equal(pChecks.get("sync-honesty")?.word, "passed");
+  assert.equal(pChecks.get("words-kept")?.word, "passed");
+  assert.equal(pChecks.get("isolation")?.word, "unproven");
+  assert.equal(pChecks.get("authorship")?.word, "unproven");
+  assert.equal(pChecks.get("carrier-capabilities")?.word, "unproven");
+
+  const o = goodOfflineRun();
+  o.here.adapter = "orbit";
+  o.mini.adapter = "orbit";
+  o.here.unproven = [gaps[1]!, gaps[2]!];
+  o.mini.unproven = [gaps[1]!, gaps[2]!];
+  o.here.looks.after!.blame = [];
+  o.mini.looks.after!.blame = [];
+  const ov = judge(o.plan, [o.here, o.mini], o.pair);
+  assert.equal(ov.word, "unproven");
+  assert.match(ov.reason, /quality-30/);
+
+  o.here.looks.edited!.sync = synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] });
+  const ovFail = judge(o.plan, [o.here, o.mini], o.pair);
+  assert.equal(ovFail.word, "failed");
+  assert.match(ovFail.reason, /core-58/);
 });
