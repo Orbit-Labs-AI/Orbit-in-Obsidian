@@ -11,7 +11,7 @@ This folder holds the repository-owned data for `npm run check:registry`:
 - `old/<module>.jsonl`: per-module origin mappings and retirement entries split from staging merge rows, sorted by `old` key so parallel module branches do not conflict.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
 - `asks.ts`: single list of gated operations (`agent: "never"`, `agent: "asks"`, `shown: true`), settings that an agent changes only after asking (`agent: "asks"`) and confirmation uses (`stays` with the rule that allows each, and `goes` by zone which may only shrink), verified by `test/registry/asks.test.ts`.
-- `open-records.ts`: shared records that every member may change because no access rule protects them, each with its reason, verified by `test/modules/access/kernel.test.ts`.
+- `open-records.ts`: shared records that every member may change because no access rule protects them, each with its reason, verified by `test/registry/open-records.test.ts`.
 
 Product feature lists live beside each module at `Obsidian/orbit/src/modules/<module>/features.ts`. Contracts at `src/contracts/<module>.ts`, `src/modules/<module>/contract.ts`, or `src/kernel/own.ts` may also export `retired: readonly { key: OldKey; why: string }[]` for retired released keys.
 
