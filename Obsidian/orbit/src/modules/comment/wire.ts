@@ -214,22 +214,28 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     stopMeaning();
     return input;
   };
+  /** The note at this path is the open one from now on. */
+  const bring = async (path?: string | null) => {
+    const ui = getScreens();
+    if (path && ui.note.value?.path !== path) await ui.notes.show(path);
+    return ui.note.value;
+  };
   /** Somebody is choosing a block now. */
   let choosing: Life | null = null;
   const open = (input: WindowInput) => { choosing?.end(); return places.show(input); };
 
   const pane = commentWindow({
     about,
-    async here(eye) {
-      const ui = getScreens(), current = ui.note.value;
+    async here(eye, path) {
+      const ui = getScreens(), current = eye.by.agent && path ? { path } : await bring(path);
       if (!current) return null;
       const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye);
       if (!picked || eye.by.agent || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       return await pointedAt(on, picked, eye) ?? { on, selected: true };
     },
     open,
-    async choose() {
-      const ui = getScreens(), current = ui.note.value;
+    async choose(path) {
+      const ui = getScreens(), current = await bring(path);
       if (!current) throw new Refusal("no-note", openOnBlock.refuses["no-note"]);
       const on = await keyFor(current.path, ui, context);
       if (currentPrivacy(on) !== "shared") return open({ on, selected: true });
@@ -241,7 +247,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     },
     async list({ all, path }) {
       const ui = getScreens();
-      if (path && ui.note.value?.path !== path) await ui.notes.show(path);
+      await bring(path);
       if (sides.size) for (const side of sides) side.list(all === true); else listing = all === true;
       await ui.open(commentSideView);
     },

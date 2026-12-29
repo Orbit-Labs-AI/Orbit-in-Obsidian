@@ -31,7 +31,7 @@ export interface CommentWindow {
   openNew(input: OpenNewInput, eye: Eye): OpenNewOutput | Promise<OpenNewOutput>;
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
   openList(input: Of<typeof openList.input>, eye: Eye): Of<typeof openList.output> | Promise<Of<typeof openList.output>>;
-  openOnBlock(eye: Eye): Of<typeof openOnBlock.output> | Promise<Of<typeof openOnBlock.output>>;
+  openOnBlock(input: Of<typeof openOnBlock.input>, eye: Eye): Of<typeof openOnBlock.output> | Promise<Of<typeof openOnBlock.output>>;
 }
 
 export type { PrivacyCheck };
@@ -247,10 +247,10 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (!ui) throw new Refusal("off", windowUnavailable);
         return ui.openList(input, eye);
       },
-      openOnBlock(_, eye) {
+      openOnBlock(input, eye) {
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
-        return ui.openOnBlock(eye);
+        return ui.openOnBlock(input, eye);
       },
       async openNew(input, eye) {
         if (input.on !== undefined && input.on !== null && !isDurableKey(input.on)) {

@@ -471,6 +471,7 @@ export const openNew = operation({
   what: { zh: "打开撰写框：选中了文字就评论它，否则评论整篇笔记；此时还没有写入任何内容。", en: "Opens the box: on what is selected, else on the whole note. Nothing is written yet." },
   input: shape({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
+    path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })),
   }),
   output: shape({ shown: one(["here", "offered"]) }),
   refuses: {
@@ -792,7 +793,7 @@ export const openOnBlock = operation({
   agent: "may",
   name: { zh: "选择一个块并评论", en: "Choose a block and comment on it" },
   what: { zh: "在当前笔记里用键盘或指针选定一个或几个相邻的块，然后打开撰写框；此时还没有写入任何内容。", en: "Lets the person choose one block or several in a row with keys or the pointer, then opens the box. Nothing is written yet." },
-  input: shape({}),
+  input: shape({ path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })) }),
   output: shown,
   refuses: { "no-note": openNew.refuses["no-note"] },
   example: { input: {}, output: { shown: "here" } },

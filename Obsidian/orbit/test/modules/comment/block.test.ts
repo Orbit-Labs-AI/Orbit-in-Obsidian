@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openOnBlock } from "../../../src/contracts/comment.ts";
+import { openNew, openOnBlock } from "../../../src/contracts/comment.ts";
 import { Blocks, type Chosen, type Step } from "../../../src/modules/comment/block/choose.ts";
 import { chooseBlock } from "../../../src/modules/comment/block/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
@@ -189,6 +189,12 @@ test("an agent only asks for it, and on a private note the box says that it is a
   await h.go(diary);
   await h.world.finish(h.me.call(openOnBlock, {}));
   assert.deepEqual(input(), { on: await h.keyOf(diary), selected: true });
+  for (const operation of [openNew, openOnBlock]) {
+    await h.go(A);
+    await h.world.finish(h.me.call(operation, { path: diary }));
+    assert.equal(h.activeNote.peek()?.path, diary, "the menu of a note is about that note, also while another one is open");
+    assert.equal((input() as { on?: string }).on, await h.keyOf(diary));
+  }
   await h.go(null);
   await assert.rejects(h.world.finish(h.me.call(openOnBlock, {})), { code: "no-note" });
 });

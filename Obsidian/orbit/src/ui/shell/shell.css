@@ -22,7 +22,10 @@
   }
 
   .orbit-note-strip {
+    position: relative;
+    z-index: 2;
     flex: none;
+    background: var(--orbit-ground);
     padding: 4px 16px;
     border-block-end: 1px solid var(--orbit-line);
     outline: none;

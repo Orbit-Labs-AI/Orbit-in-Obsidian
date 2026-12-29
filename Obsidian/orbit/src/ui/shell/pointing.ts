@@ -126,7 +126,15 @@ export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sec
     if (held !== null) scroller.style.position = held;
   });
 
-  let framed: Span | null = null;
+  /** On a phone the head of the view floats over it, and the text keeps room for that. The strip stands below the head and takes that room. */
+  const head = view.containerEl.querySelector<HTMLElement>(":scope > .view-header");
+  let lid = 0, framed: Span | null = null;
+  const settle = () => {
+    lid = Math.max(0, Math.round((head?.getBoundingClientRect().bottom ?? 0) - strip.getBoundingClientRect().top));
+    strip.style.paddingBlockStart = lid ? lid + "px" : "";
+    strip.style.marginBlockEnd = lid ? -lid + "px" : "";
+  };
+  settle();
   const lay = () => {
     const extent = framed && pane.extent(text.peek(), framed);
     frame.hidden = !extent;
@@ -141,6 +149,7 @@ export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sec
     waits = null;
     if (view.file?.path !== path || view.getMode() !== mode || !scroller.isConnected) { life.end(); return; }
     text.value = pane.text();
+    settle();
     lay();
   };
   const soon = () => { waits ??= life.frame(look); };
@@ -156,7 +165,7 @@ export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sec
       const extent = lay();
       if (!span || !reveal) return;
       const { scrollTop: top, clientHeight: high } = scroller, low = extent && Math.min(extent.bottom, extent.top + high / 2);
-      const by = low === null ? Infinity : extent!.top < top + BESIDE_PX ? extent!.top - top - COVERED_PX : Math.max(0, low - top - high + COVERED_PX);
+      const by = low === null ? Infinity : extent!.top < top + lid + BESIDE_PX ? extent!.top - top - lid - COVERED_PX : Math.max(0, low - top - high + COVERED_PX);
       if (Math.abs(by) < high) scroller.scrollTop += by; else pane.scrollTo(text.peek(), span);
       soon();
     },
