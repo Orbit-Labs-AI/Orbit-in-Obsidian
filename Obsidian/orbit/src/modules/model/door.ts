@@ -10,6 +10,7 @@ import { Flow, formats, outgoing } from "./transport.ts";
 
 const MOST_ANSWER_BYTES = 64_000_000;
 const utf8 = new TextEncoder();
+const wholeCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 export interface Standing { readonly terms: Terms | null; readonly plan: Plan | null; readonly blocked: Blocked | null }
 export interface Rules<Known> {
@@ -93,9 +94,9 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       let closed = false;
 
       const count = (exchange: string, used: Count) => {
-        const done = context.work.run({ lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used }); });
-        done.catch(() => undefined);
+        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used }); }).catch(() => undefined);
         counts.push(done);
+        return done;
       };
 
       const send = async ({ exchangeId, ...event }: WorkerModelSend, flow: Flow) => {
@@ -113,12 +114,18 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
             asksKey = false;
             try {
               const web = context.use(net);
+              live.throwIfAborted();
+              const { longest } = await context.work.run({ keys: ["reserve"], lane: "now" }, async caller => {
+                live.throwIfAborted();
+                return (await caller.call(reserveRequest, { ...wanted, request, exchange: exchangeId, bytes, asked: body.asked })).out;
+              });
               reserved = true;
-              const { longest } = await context.work.run({ keys: ["reserve"], lane: "now", signal: live }, async caller =>
-                (await caller.call(reserveRequest, { ...wanted, request, exchange: exchangeId, bytes, asked: body.asked })).out);
               cut = context.live(consents, { where: one => one.account === terms.account && one.model === terms.model }, rows => {
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               });
+              if (![...context.all(consents)].some(one => one.account === terms.account && one.model === terms.model && one.notice === terms.notice)) {
+                throw ended("consent");
+              }
               live.throwIfAborted();
               const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
               left = true;
@@ -143,7 +150,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
             }
           }, scope);
         } catch (error) {
-          if (reserved && !left) count(exchangeId, null);
+          if (reserved && !left) await count(exchangeId, null);
           const said = error instanceof Refusal ? error.code : "broken";
           const reason = until.aborted ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
           say({ kind: "no", exchangeId, reason });
@@ -173,7 +180,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
             case "used": {
               const { usage, evidence } = event;
               if (!flow?.whole || usage.status !== "known" || !evidence.streamComplete) return;
-              const { read, reread, cacheWrite, written, costMicrodollars: cost } = usage;
+              const { read, reread, cacheWrite, written, thinking, costMicrodollars: cost } = usage;
+              if (![read, reread, cacheWrite, written, thinking].every(wholeCount) || read + reread + cacheWrite < 1 || written < 1 || thinking > written || (cost !== null && !wholeCount(cost))) return;
               count(event.exchangeId, { read, reread, cacheWrite, written, cost });
             }
           }
@@ -182,6 +190,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
           closed = true;
           for (const flow of flows.values()) flow.stop.abort();
           await Promise.allSettled(open);
+          await Promise.allSettled(counts);
           await Promise.all([...open, ...counts]);
         },
       };
@@ -211,6 +220,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       notFor(tx, settleRequest.refuses);
       const key = keyOf(request, exchange), row = tx.get(exchanges, key);
       if (!row || row.counted) return;
+      if (used && (used.written < 1 || used.read + used.reread + used.cacheWrite < 1 || (row.cost > 0 && used.cost === null))) return;
       const { cost, ...tokens } = used ?? { read: 0, reread: 0, cacheWrite: 0, written: 0, cost: 0 };
       tx.change(exchanges, key, { ...tokens, cost: cost ?? row.cost, counted: true });
     },
