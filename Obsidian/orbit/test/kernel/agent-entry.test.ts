@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
 import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, id, notes, rename, send, settle, split, stamp, start, title, trash, words } from "./review/desk.ts";
+import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
 
 const { agentEntry, contract, operation, switchModule, undo } = kernel;
@@ -354,6 +355,68 @@ test("an authorized act’s follower finishes independently of the run, in the a
   assert.equal([...orbit.me.all(kernel.questions)].length, 0);
   assert.equal(title(orbit, out.id), "indirect");
   assert.deepEqual(orbit.me.get(notes, out.id)!.$.last.by, run.by);
+});
+
+test("the agent's follower on the owner's second device still asks and produces only one shared record", { tags: ["ops.operator-attribution"] }, async () => {
+  const world = new World(5), hub = new Hub(world), asked: string[] = [];
+  const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "everywhere", feature: "witness.added" } } });
+  const after = drive(witness, () => ({ follows: {
+    async added(event: kernel.Happened<typeof notes>, caller: kernel.Caller) {
+      if (event.set.title !== "go") return;
+      await caller.call(add, { title: "banner" });
+      if (!event.here) await caller.call(stamp, { id: event.record }).then(() => asked.push("done"), error => asked.push((error as kernel.Refusal).code));
+    },
+  } }));
+  const host = client(), first = await start([host.module, after], "ada", world), second = await start([after], "ada", world);
+  const entry = (await host.load(first.orbit, world)).use(agentEntry);
+  const run = entry.open({ from: first.me, agent, bounds: allow, signal: new AbortController().signal });
+  await world.finish(run.call(add, { title: "go" }));
+  for (let i = 0; i < 4; i++) for (const { device, orbit } of [first, second]) {
+    await world.finish(orbit.store.log.settle());
+    await world.finish(hub.meet(device, "git"));
+    await world.finish(orbit.store.look());
+    await world.run(world.now + 200);
+  }
+  assert.deepEqual(asked, ["ask-first"]);
+  for (const { me } of [first, second]) assert.deepEqual([...me.all(notes)].map(row => row.title).sort(), ["banner", "go"]);
+});
+
+for (const way of ["rights", "answer", "read", "items", "show"]) test("the automatic step limit survives " + way, { tags: ["ops.dispatch"] }, async () => {
+  const ping = kernel.signal<string>("chain.ping"), list = kernel.point<string>("chain.items");
+  const titles = operation({ ...base("titles"), id: "chain.titles", does: "read", agent: "may", input: kernel.shape({}), output: kernel.text(100) });
+  const guard = drive(contract({ id: "access", name: words("access"), guards: true, reads: [notes] }), () => ({ guard: { may: allow, sees: () => true } }));
+  const of = contract({ id: "chain", name: words("chain"), reads: [notes], operations: { titles },
+    gives: [{ id: "chain.second", to: kernel.views, item: { name: words("second"), icon: "x" } }] });
+  const end = new AbortController();
+  let steps = 0;
+  const more = async (caller: kernel.Caller) => { await caller.call(add, { title: "more" }); };
+  const chain = drive(of, ctx => {
+    const emit = () => { if (++steps < 100) ctx.emit(ping, "more"); };
+    if (way === "rights") ctx.rights(emit);
+    else if (way === "items") ctx.items(list, emit);
+    else if (way === "show") ctx.live(notes, {}, () => { if (++steps < 100) void orbit.show("chain.second", {}, end.signal).catch(error => errors.push(error.code)); });
+    else ctx.answer(titles, {}, () => { if (way === "answer") emit(); });
+    ctx.hear(ping, async (_, caller) => {
+      if (way === "items") ctx.give(list, String(steps));
+      await more(caller);
+    });
+    return { views: { "chain.second": (_: unknown, stay: kernel.Stay) => more(stay) }, operations: {
+      titles: async (_: unknown, eye: kernel.Eye) => {
+        const count = String([...eye.all(notes)].length);
+        if (way === "read") emit();
+        return count;
+      },
+    } };
+  });
+  const errors: string[] = [];
+  const { world, me, orbit } = await start([guard, chain]);
+  await world.finish(orbit.part("chain").start());
+  await world.finish(me.call(add, { title: "start" }));
+  await world.run(world.now + 100_000);
+  end.abort();
+  const count = [...me.all(notes)].length;
+  assert.ok(steps < 100 && count > 1 && count < 40, steps + " steps and " + count + " records");
+  assert.ok(errors.includes("loop") || orbit.problems.some(p => p.error instanceof kernel.Refusal && p.error.code === "loop"));
 });
 
 test("overlapping agent callbacks cannot borrow one another's implicit caller", { tags: ["ops.check-access"] }, async () => {
