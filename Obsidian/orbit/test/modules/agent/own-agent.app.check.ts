@@ -122,7 +122,7 @@ const comment: Steps = [
     await hand.picture("3-answer");
     await small("3-answer");
   }],
-  ["Stop ends the call at the provider and writes nothing", async () => {
+  ["Stop ends the call at the provider and places the partial reply once", async () => {
     await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
     await mention("and at night?");
     await hand.press("reply", "Reply");
@@ -133,10 +133,12 @@ const comment: Steps = [
     await hand.until("stopped", shows, "AlphainO · Stopped");
     for (const end = Date.now() + 3000; !asking.left && Date.now() < end; await new Promise(done => setTimeout(done, 50)));
     assert.ok(asking.left, "the call goes on at the provider");
-    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 3);
+    await hand.until("the partial answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && document.body.innerText.includes("Twice as"));
     await hand.picture("4-stopped");
   }],
   ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo the partial reply", "Undo the answer");
+    await hand.until("the partial answer is gone", () => !document.body.innerText.includes("Twice as"));
     await hand.press("undo", "Undo the answer");
     await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
     assert.ok(await hand.run(shows, "how many boats pay?"));
@@ -152,7 +154,7 @@ const questionIn = (body: string): string => {
 };
 const inOrder = (text: string, parts: readonly string[]): void => {
   let at = -1;
-  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text}`); at = next; }
+  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text.slice(Math.max(0, at), at + 650)}`); at = next; }
 };
 const MARKED = "nine of them pay", passage: Steps = [
   ["a question on marked words sends exactly these words as its subject, behind the question and before the note", async () => {

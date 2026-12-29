@@ -1,3 +1,4 @@
+import { logFolder } from "../../../shared/orbit-root.ts";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
@@ -109,6 +110,12 @@ export class GitCarrier implements Carrier, Transport {
     this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo, options.openPaths);
     this.#is = options;
     this.#state = this.#says(new Trouble("off"));
+  }
+
+  async privateFolderProof(signal: AbortSignal) {
+    const repo = await openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program) });
+    try { return await repo.privateFolderProof(signal); }
+    finally { await repo.dispose(); }
   }
 
   get kind(): "git" | "folder" { return this.#run ? "git" : "folder"; }
@@ -257,7 +264,7 @@ export class GitCarrier implements Carrier, Transport {
     signal.throwIfAborted();
   }
 
-  nudge(): void { this.#touch("Orbit/log/"); }
+  nudge(): void { this.#touch(logFolder); }
 
   #touch(path: string) {
     if (!this.#run && !this.#backup) return;
@@ -551,12 +558,12 @@ export class GitCarrier implements Carrier, Transport {
       });
     }
     if (exchange?.apart && exchange.pendingIncoming) return at("settled", {
-      zh: "有收到的修改尚待处理，本地分支还没跟上远端。丢弃修改前请先核对，以免撤销他人的工作",
-      en: "The local branch is behind because incoming changes are pending. Review before discarding changes to avoid undoing someone else’s work",
+      zh: "有收到的修改尚待处理，本地分支尚未跟上远端。丢弃修改前请先核对，以免撤销他人的工作。",
+      en: "The local branch is behind because incoming changes are pending. Check before discarding changes to avoid undoing someone else’s work.",
     });
     if (exchange?.apart && !ownCommits) return at("settled", {
-      zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
-      en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
+      zh: "本地分支有独立提交或暂存修改，尚未跟进远端。请先核对再丢弃修改。",
+      en: "The local branch has separate commits or staged edits and did not follow the server. Check before discarding changes.",
     });
     const held = [...this.held()], first = held[0];
     if (!first) return at("settled", null);

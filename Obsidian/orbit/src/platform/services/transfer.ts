@@ -4,7 +4,8 @@ import type { OldDevice } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN } from "../../contracts/identity.ts";
 import { offer, Refusal } from "../../kernel/index.ts";
 import { oldTeamConfig, plain, UUID } from "../../shared/old.ts";
-import { assertVaultPath, physicalVaultCheck } from "../host/names.ts";
+import { taskPage } from "../../shared/orbit-root.ts";
+import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "../host/names.ts";
 import { database, local, type Local } from "../host/local.ts";
 import { keepVersion } from "../host/versions.ts";
 import { workspace } from "../host/location.ts";
@@ -13,10 +14,12 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
   const { vault } = app, { adapter } = vault;
   const instance = app as App & { appId: string };
   const check = physicalVaultCheck(adapter, vault.configDir);
+  const ordinaryNote = (path: string) => /\.md$/i.test(path) && path !== taskPage &&
+    !path.split("/").some(part => part.startsWith(".")) && !isProtectedVaultPath(path, vault.configDir);
   const read = async (path: string) => {
-    if (!oldTeamConfig.test(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))|\.md$/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
+    if (!oldTeamConfig.test(path) && !ordinaryNote(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
     const personal = /^Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$)/.test(path);
-    assertVaultPath(path, { allowProtected: personal });
+    assertVaultPath(path, { configDir: vault.configDir, allowProtected: personal });
     const stat = await adapter.stat(path);
     if (!stat) return null;
     if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldVersion.missing);
@@ -121,7 +124,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
             if (team) yield p;
           } else if (p.startsWith("Orbit/")) {
             if (personal && /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/.test(p)) yield p;
-          } else if (/\.md$/i.test(p) && !p.split("/").some(part => part.startsWith("."))) yield p;
+          } else if (ordinaryNote(p)) yield p;
         }
       };
       const store = team ? personal ? "mixed" : "team" : "personal";

@@ -74,7 +74,7 @@ export function item(now: Status): { readonly words: Words | null; readonly tone
   if (now.damaged) return { words: ["检查同步设置", "Check sync settings"], tone: "attention" };
   if (now.teamGit) return { words: ["需设置 Git 同步", "Set up Git sync"], tone: "attention" };
   if (!now.by.includes("git")) return now.conflicts
-    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to review" : "{n} conflicts to review"], { n: now.conflicts }), tone: "attention" }
+    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to check" : "{n} conflicts to check"], { n: now.conflicts }), tone: "attention" }
     : { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
   return { words: short, tone: now.paused?.long || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };

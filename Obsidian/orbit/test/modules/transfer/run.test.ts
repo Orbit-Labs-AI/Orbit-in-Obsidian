@@ -51,6 +51,28 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
+test("the old reader never scans Orbit-Ob notes, even in a mixed vault with an old Personal store", { tags: ["transfer.import-records"] }, async () => {
+  const files = new Map([
+    ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    ["Orbit/任务.md", "previous"], ["Plan.md", "notes"],
+    ["Orbit-Ob/README.md", "current"], ["Orbit-Ob/Tasks.md", "current tasks"],
+    ["ORBIT-OB/private/Plan.md", "private"], ["Config/plugins/notes.md", "not a note"],
+  ]);
+  const app = { vault: { configDir: "Config", getFiles: () => [...files.keys()].map(path => ({ path })), adapter: {
+    stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
+    read: async (path: string) => files.get(path), exists: async (path: string) => files.has(path),
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const [[, provider]] = legacyVault(app, () => ({ me: "gh-ada", team: true }));
+  const source = await (provider as OldVersion).records(new AbortController().signal);
+  const paths: string[] = [];
+  for await (const path of source!.host.paths()) paths.push(path);
+  deepStrictEqual(paths, ["Collaboration/store.json", "Orbit/任务.md", "Plan.md"]);
+  equal(await source!.host.read("Orbit/任务.md"), "previous");
+  await rejects(source!.host.read("Orbit-Ob/Tasks.md"), { code: "forbidden" });
+  await rejects(source!.host.read("Config/plugins/notes.md"), { code: "forbidden" });
+});
+
 test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {
   const teamId = "99999999-9999-9999-9999-999999999999", soloId = "88888888-8888-8888-8888-888888888888";
   const here: Record<string, string> = { "orbit-identity-device": teamId, "orbit-personal-device": soloId };

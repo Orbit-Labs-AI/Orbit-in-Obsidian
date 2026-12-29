@@ -99,7 +99,7 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     assert.equal(fake.instance.conflictAction, "conflict");
     assert.equal(saves, 1);
     assert.equal(partLines.some(line => line.id === "obsidian-sync.conflict-copies"), false);
-    fake.instance.filter.ignoreFolders = ["Orbit/log"];
+    fake.instance.filter.ignoreFolders = ["Orbit-Ob/log"];
     fake.instance.filter.allowTypes.clear();
     fake.emit("status-change");
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });

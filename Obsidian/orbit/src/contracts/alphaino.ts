@@ -1,14 +1,14 @@
 import {
   collection, command, contract, digest, flag, give, key, list, long, maybe, one, operation, orNull, setting, shape, text, view, way, whole, writes,
-  type Contract, type Key, type Name, type Of, type Rec, type Stay,
+  type Key, type Name, type Of, type Rec, type Stay,
 } from "../kernel/index.ts";
 import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
 import { contextLimits } from "./context.ts";
-import { noteMarks } from "./editor.ts";
+import { drafts, noteMarks } from "./editor.ts";
 import { eraseCopies, eraseDependents } from "./erase.ts";
-import { asked, type RequestKey } from "./mention.ts";
-import { workers } from "./services.ts";
+import { asked, type RequestKey } from "./ask.ts";
+import { privateFiles, workers } from "./services.ts";
 
 export type ChatKey = Key<"chat">;
 export type TurnKey = Key<"turn">;
@@ -270,10 +270,10 @@ export const answerLength = setting({
   },
 });
 export const instructions = setting({
-  id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 20,
+  id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", private: true, level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "每次提问前它都会先读这段说明。", en: "It reads them before every question." },
+  what: { zh: "每次提问时发给所选模型。如果以前填过，请在这里重新输入。旧说明不会再使用，但可能仍在团队的共享历史中。", en: "Sent to the selected model with every question. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },
@@ -296,12 +296,13 @@ export interface AskedPassage { readonly path: string; readonly place: string; r
 /** Marks passages in every open pane of their notes, in every window, until the function that comes back is called. What can't be found for certain is not marked. */
 export interface AskedPassages { mark(passages: readonly AskedPassage[]): () => void }
 
+/** Without an input: Obsidian writes that into the layout of the vault, and which private chat stands there is nobody else's business. The device remembers it. */
 export const chatView = view({
   id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit", place: "side", rank: 20,
-  input: shape({ chat: maybe(key("chat")), turn: maybe(key("turn")), fresh: maybe(flag()) }),
 });
 
 export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });
+export const sourcesGift = give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } });
 
 export const alphainoModule = contract({
   id: "alphaino",
@@ -311,15 +312,18 @@ export const alphainoModule = contract({
     en: "The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model.",
   },
   collections: [chats, nexts, readings, turns],
-  reads: [requests, answers],
-  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, sendQuestion, setNext, updateChat },
+  reads: [answers, drafts, requests],
+  uses: [privateFiles],
+  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
   },
-  settings: [answerLength, instructions],
+  settings: [answerLength, enterSends, instructions],
   gives: [
-    driverGift,
+    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
+    give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
+    chatView, driverGift,
     give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),
     give(eraseCopies, {
       id: "alphaino.erase-copies",
@@ -327,21 +331,6 @@ export const alphainoModule = contract({
       data: { collections: [nexts.id], label: { en: "Next question attachments", zh: "下一个问题的附件" } },
     }),
     give(eraseDependents, { id: "alphaino.erase-turn-dependents", feature: "store.erase-private", data: { of: turns.id } }),
+    command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
   ],
 });
-
-/**
- * What is still to build, by piece (library/agent/design/chat.md). A declaration without its handler does not compile, so each piece moves its own from here into
- * alphainoModule and adds its handler to modules/alphaino/index.ts; the last one removes this.
- */
-export const toBuild = {
-  page: {
-    operations: { openChat, openNew }, settings: [enterSends],
-    gives: [
-      chatView, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }),
-      way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
-    ],
-  },
-  below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },
-  passage: { gives: [give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } })] },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;
