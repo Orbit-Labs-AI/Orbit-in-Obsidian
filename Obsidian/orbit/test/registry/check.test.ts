@@ -645,6 +645,7 @@ test("lives-on rows verify reader files, declared symbols, test probes, fixed-pa
 
   assert.equal(hasDeclaredSymbol(files.get("Obsidian/orbit/src/modules/shelf/old.ts")!, "DEFAULT_PINS.avoidBreaks"), true);
   assert.equal(hasDeclaredSymbol(files.get("Obsidian/orbit/src/modules/shelf/old.ts")!, "ghostInComment"), false);
+  assert.equal(hasDeclaredSymbol("export function *readGen() { yield 1; }\n", "readGen"), true);
   assert.equal(fixedPartOf("team/orbit-identity/record/Collaboration/log/admin/<event-id>.json"), "Collaboration/log/admin");
   assert.equal(fixedPartOf("personal/orbit-pdf/setting/avoidBreaks"), "avoidBreaks");
 

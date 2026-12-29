@@ -111,7 +111,7 @@ export function stripComments(source: string): string {
 
 function hasSymbolDecl(stripped: string, name: string): boolean {
   const esc = escapeRegex(name);
-  const decl = new RegExp(`\\b(?:function\\s*\\*?|const|let|var|class|interface|type|enum)\\s+${esc}\\b`);
+  const decl = new RegExp(`\\b(?:function(?:\\s*\\*\\s*|\\s+)|(?:const|let|var|class|interface|type|enum)\\s+)${esc}\\b`);
   if (decl.test(stripped)) return true;
   const reExport = new RegExp(`\\bexport\\s*\\{[^}]*\\b${esc}\\b`);
   if (reExport.test(stripped)) return true;
