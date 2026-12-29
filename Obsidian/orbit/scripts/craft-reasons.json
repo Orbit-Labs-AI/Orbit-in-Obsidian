@@ -1,0 +1,3 @@
+{
+  "src/contracts/editor.ts": "Declares the single editor module contract (rich fields, triggers, note marks, drafts, paste, and note panel contribution points) in one contract file."
+}
