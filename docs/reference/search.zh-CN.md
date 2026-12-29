@@ -7,7 +7,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `search` |
-| 依赖 | `index` |
+| 依赖 | [`docmodel`](docmodel.zh-CN.md)、`jobs`、[`model`](model.zh-CN.md)、[`store`](store.zh-CN.md) |
 | 适用范围 | 可开关 |
 | 平台 | 15 全平台，6 有差异（[详情](platforms.zh-CN.md)） |
 
@@ -92,6 +92,7 @@
 | `matchCase` | `boolean` | 否 | 区分大小写 |
 | `order` | `enum: fit \| changed \| created \| name` | 否 | 怎样排列，不写就是最相关的在前 |
 | `reverse` | `boolean` | 否 | 倒过来排 |
+| `hops` | `integer (0..2)` | 否 | 从找到的笔记再往外走几步：0 不走（不写也一样），1 走一步，2 走两步。走出来的笔记与问题没有相同的词，但与找到的笔记相连：两者之间有链接、有相同的标签、一方的标题出现在另一方的标题里，或者意思相近。走出来的笔记最多 30 篇，排在直接找到的之后，不计入 limit |
 | `after` | `string (<= 200)` | 否 | 上一次回答中的 next |
 
 #### 返回
@@ -159,6 +160,7 @@
 | `matchCase` | `boolean` | 否 | 区分大小写 |
 | `order` | `enum: fit \| changed \| created \| name` | 否 | 怎样排列，不写就是最相关的在前 |
 | `reverse` | `boolean` | 否 | 倒过来排 |
+| `hops` | `integer (0..2)` | 否 | 从找到的笔记再往外走几步：0 不走（不写也一样），1 走一步，2 走两步。走出来的笔记与问题没有相同的词，但与找到的笔记相连：两者之间有链接、有相同的标签、一方的标题出现在另一方的标题里，或者意思相近。走出来的笔记最多 30 篇，排在直接找到的之后，不计入 limit |
 | `limit` | `integer (1..200)` | 否 | 最多几篇和几条，不写就是 20 |
 | `places` | `integer (1..200)` | 否 | 每篇最多给出几处，不写就是 3 |
 | `after` | `string (<= 200)` | 否 | 上一次回答中的 next |
@@ -293,6 +295,7 @@
 | `matchCase` | `boolean` | 否 | 区分大小写 |
 | `order` | `enum: fit \| changed \| created \| name` | 否 | 怎样排列，不写就是最相关的在前 |
 | `reverse` | `boolean` | 否 | 倒过来排 |
+| `hops` | `integer (0..2)` | 否 | 从找到的笔记再往外走几步：0 不走（不写也一样），1 走一步，2 走两步。走出来的笔记与问题没有相同的词，但与找到的笔记相连：两者之间有链接、有相同的标签、一方的标题出现在另一方的标题里，或者意思相近。走出来的笔记最多 30 篇，排在直接找到的之后，不计入 limit |
 | `with` | `enum: orbit \| obsidian` | 否 | 用哪一个，不写就是 Orbit 的 |
 
 #### 返回
