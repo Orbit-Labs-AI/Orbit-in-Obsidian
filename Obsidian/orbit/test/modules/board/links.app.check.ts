@@ -12,9 +12,11 @@ const call = (name: string, input: unknown) => hand.run(async (name: string, inp
   const { orbit } = (window as any).app.plugins.plugins.orbit.running
   return (await orbit.me.call(orbit.named(name), input)).out
 }, name, input)
-const readClip = () => hand.run(() => {
+const readClip = () => hand.run(async () => {
   const electron = (window as any).require?.("electron")
-  return electron?.clipboard?.readText?.() ?? ""
+  const text = electron?.clipboard?.readText?.() ?? ""
+  if (text) return text
+  try { return await navigator.clipboard.readText() } catch { return "" }
 })
 const openUri = (uri: string) => hand.run((uri: string) => {
   (window as any).app.workspace.protocolHandler.execCapacitorUrl(uri)
@@ -60,7 +62,7 @@ const openViewsMenu = async () => {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   })
   await hand.click(pt.x, pt.y)
-  await hand.until("views menu open", () => Boolean(document.querySelector(".orbit-layer [role=menuitem]")))
+  await hand.until("views menu open", () => Boolean(document.querySelector(".orbit-menu")))
 }
 const activePage = () => hand.run(() => {
   const leaf = (window as any).app.workspace.activeLeaf
@@ -191,15 +193,11 @@ step("Copy link from view menu copies unsaved views without search and saved vie
   await typeSearch("must-never-copy")
   await openViewsMenu()
   await pressOne("copy unsaved view link", ["Copy link", "复制链接"])
-  const diag = await hand.run(async () => {
-    await new Promise(done => setTimeout(done, 400))
-    return {
-      clip: (window as any).require?.("electron")?.clipboard?.readText?.() ?? "",
-      toast: [...document.querySelectorAll(".orbit-toast")].map(el => el.textContent?.trim()),
-      problems: (window as any).app.plugins.plugins.orbit?.running?.orbit?.problems ?? [],
-    }
+  await hand.until("clipboard has unsaved view link", async () => {
+    const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
+    const text = e || await navigator.clipboard.readText().catch(() => "")
+    return text.startsWith("obsidian://orbit?open=board&") && text.includes("view=")
   })
-  assert.ok(diag.clip.startsWith("obsidian://orbit?open=board&") && diag.clip.includes("view="), "expected unsaved view link in clipboard, got " + JSON.stringify(diag))
   const unsavedLink = await readClip()
   assert.ok(!unsavedLink.includes("must-never-copy"), "unsaved view link strips search: " + unsavedLink)
   assert.ok(decodeURIComponent(unsavedLink).includes('"layout":"columns"') && decodeURIComponent(unsavedLink).includes('"high"'))
@@ -210,8 +208,9 @@ step("Copy link from view menu copies unsaved views without search and saved vie
   await typeSearch("saved-view-secret")
   await openViewsMenu()
   await pressOne("copy saved view link", ["Copy link", "复制链接"])
-  await hand.until("clipboard has saved view link", () => {
-    const text = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
+  await hand.until("clipboard has saved view link", async () => {
+    const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
+    const text = e || await navigator.clipboard.readText().catch(() => "")
     return text.startsWith("obsidian://orbit?open=board&") && text.includes("start=view")
   })
   const savedLink = await readClip()
@@ -224,11 +223,23 @@ step("Copy link on a comment opens that exact comment via obsidian://orbit, and 
   await openUri(`obsidian://orbit?open=item&item=${encodeURIComponent(taskKey)}&vault=${encodeURIComponent(vaultName)}`)
   await hand.until("task dialog open", () => Boolean(document.querySelector(".orbit-dialog")))
   await pressOne("unfold comments", ["Comments", "评论"])
-  await pressOne("open comment thread", ["Check paragraph 2"])
+  await hand.until("comment thread link visible", () => {
+    const els = [...document.querySelectorAll<HTMLElement>(".orbit-dialog a, .orbit-dialog [role=link], .orbit-dialog button")]
+    return els.some(el => el.getClientRects().length > 0 && (el.textContent ?? "").includes("Check paragraph 2"))
+  })
+  const threadPt = await hand.run(() => {
+    const els = [...document.querySelectorAll<HTMLElement>(".orbit-dialog a, .orbit-dialog [role=link], .orbit-dialog button")]
+    const hit = els.find(el => el.getClientRects().length > 0 && (el.textContent ?? "").includes("Check paragraph 2"))
+    if (!hit) throw new Error("missing comment thread link")
+    const r = hit.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await hand.click(threadPt.x, threadPt.y)
   await hand.until("comment shown", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Check paragraph 2"))
   await pressOne("copy comment link", ["Copy link", "复制链接"])
-  await hand.until("clipboard has comment link", () => {
-    const text = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
+  await hand.until("clipboard has comment link", async () => {
+    const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
+    const text = e || await navigator.clipboard.readText().catch(() => "")
     return text.startsWith("obsidian://orbit?open=item&") && text.includes("at=comments")
   })
   const commentLink = await readClip()
