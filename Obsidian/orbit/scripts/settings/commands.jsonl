@@ -24,6 +24,7 @@
 {"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
 {"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
 {"id":"forge.open","name":{"zh":"打开 GitHub","en":"Open GitHub"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
+{"id":"forge.open-connect","name":{"zh":"打开 GitHub 连接窗口","en":"Open GitHub connection"}}
 {"id":"forge.publish-note","name":{"zh":"把这篇笔记发布到 GitHub","en":"Publish this note to GitHub"},"when":"a note is open and its project has a repository","replaces":["team/orbit-projects/command/publish","personal/orbit-projects/command/publish-note"]}
 {"id":"git.backup-now","name":{"zh":"立即备份","en":"Back up now"}}
 {"id":"git.open-backups","name":{"zh":"查看 Git 备份","en":"Show Git backups"}}
