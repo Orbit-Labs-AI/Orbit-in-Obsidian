@@ -22,15 +22,15 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Of } from "../kernel/index.ts";
+import type { FileInfo, Key, Look, Of } from "../kernel/index.ts";
+import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
-export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string): "private" | "shared" | "unknown" {
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
   const parts = path.replaceAll("\\", "/").split("/");
   if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
-  if (parts.slice(0, -1).some(part => /^(?:private|私有|私人)$/i.test(part))) return "private";
-  return workspace?.kind === "solo" ? "shared" : "unknown";
+  return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
 export const fileKey = key("file", {
@@ -61,11 +61,12 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
-  keyOf(path: string): FileKey | undefined;
-  about(key: FileKey): FileState;
-  canonical(key: FileKey): FileKey;
-  keysOf(target: FileKey | string): readonly FileKey[];
-  same(a: FileKey, b: FileKey): boolean;
+  privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
+  keyOf(path: string, eye: Look): FileKey | undefined;
+  about(key: FileKey, eye: Look): FileState;
+  canonical(key: FileKey, eye: Look): FileKey;
+  keysOf(target: FileKey | string, eye: Look): readonly FileKey[];
+  same(a: FileKey, b: FileKey, eye: Look): boolean;
   watch(listener: () => void): () => void;
 }
 
@@ -255,6 +256,7 @@ export const excludedFolders = setting({
 export const documentModule = contract({
   id: "document",
   fixed: true,
+  guards: "shared",
   name: { en: "File register", zh: "文件登记" },
   what: {
     en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",

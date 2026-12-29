@@ -171,10 +171,11 @@ export const filesHeld = signal<readonly HeldFile[]>({
 export const guardStatus = operation({
   id: "guard.status", feature: "guard.private-folder", does: "read", agent: "may",
   name: { zh: "查看同步保护和待确认的删除", en: "Check sync protection and pending deletions" },
-  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began." },
+  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。智能体只能按原因查看数量。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began. Agents see counts by reason instead of file details." },
   input: shape({ offset: maybe(whole(0, Number.MAX_SAFE_INTEGER, { zh: "每个方向跳过的文件数", en: "Number of files to skip in each direction" })) }),
   output: shape({
     limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
+    counts: list(shape({ why: one(guardReasons), count }), Object.keys(guardReasons).length),
     setup: orNull(shape({ says: words, operation: text(80), input: shape({ for: one("team"), set: shape({ "guard.private-folder": text(200) }) }), role: one("maintainer") })),
     waiting: list(shape({
       batch, direction, since: moment(), count, earlier: maybe(count), says: words, decided: orNull(action),

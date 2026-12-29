@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asking, asks, digestOf, mentionModule, sendings, storeSending, type Asker, type Instruction, type Known, type NewRequest, type RequestKey, type Send, type Sending } from "../../../src/contracts/mention.ts";
+import { asking, asks, digestOf, mentionModule, sendings, settleSending, storeSending, type Asker, type Instruction, type Known, type NewRequest, type RequestKey, type Send, type Sending } from "../../../src/contracts/mention.ts";
 import type { Around, Shown } from "../../../src/modules/mention/ask.ts";
 import { createMentionModule } from "../../../src/modules/mention/module.ts";
 import { keptBy } from "../../../src/modules/mention/sendings.ts";
-import type { By, Key, Module } from "../../../src/kernel/index.ts";
+import { questions, type By, type Key, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const NOW = "2026-12-29T00:00:00.000Z", UNTIL = "2027-01-05T00:00:00.000Z", source: Key = "comment:c1";
@@ -23,11 +23,13 @@ class Evident implements Around {
   answer: () => boolean | Promise<boolean> = () => true;
   me() { return this.who; }
   shares() { return true; }
+  terms() { return new Map(); }
+  isShown() { return true; }
   outside() { return null; }
   stands() { return true; }
   watch() {}
   async question(shown: Shown) { this.shown.push(shown); return this.answer(); }
-  async offer({ ask }: NewRequest) { return { seal: ask.digest, offer: { device: null, pays: ask.to.person, stays: "workspace", starts: "at-once", change: "suggest" } as const }; }
+  async offer({ ask }: NewRequest) { return { seal: ask.digest, offer: { device: null, pays: ask.to.person, stays: "workspace", starts: "at-once", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example" } as const }; }
   async create(request: NewRequest, seal: string) { assert.equal(seal, request.ask.digest); this.given.push(JSON.stringify(request)); this.here.add(request.ask.request); return null; }
   async stop(request: RequestKey) { this.here.add(request); }
   known(request: RequestKey): Known { return this.loading ? "unsure" : this.here.has(request) ? "here" : "never"; }
@@ -50,10 +52,26 @@ async function start() {
     stop();
     return found[0]!;
   };
-  const box = (from: Instruction, over: Partial<Send> = {}): Send => ({ ...from, dropped: [], source, at: NOW, leave: async () => { evidence.here.add(source); }, ...over });
+  const box = (from: Instruction, over: Partial<Send> = {}): Send => ({ ...from, dropped: [], source, at: NOW, terms: evidence.terms(), leave: async () => { evidence.here.add(source); }, ...over });
   return { world, evidence, device, open, kept, asker, box };
 }
 const refused = (code: string) => (error: unknown) => { assert.equal((error as { code?: string }).code, code); return true; };
+
+test("an agent can store and clear a draft without asking, notifying or dispatching, even across restart", { tags: ["mention.unasked"] }, async () => {
+  const { world, device, evidence, kept, open, asker } = await start();
+  const agent = device.orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
+  await kept().store(sending());
+  assert.deepEqual(kept().sendings(), [sending()]);
+  const { key, $ } = device.orbit.me.get(sendings, "k1")!;
+  await world.finish(agent.call(settleSending, { key }, { expect: $.revision }));
+  assert.deepEqual(kept().sendings(), []);
+  await world.finish(agent.call(storeSending, sending()));
+  device.cut("power");
+  await open();
+  assert.deepEqual(kept().sendings(), [sending()]);
+  assert.deepEqual(await world.finish((await asker()).unfinished()), []);
+  assert.deepEqual([evidence.given, evidence.shown, [...device.orbit.me.all(questions)]], [[], [], []]);
+});
 
 test("the exact requests survive a power cut as soon as they are stored, and stay on this device", async () => {
   const { device, open, kept } = await start();
@@ -109,9 +127,10 @@ test("a draft that never left is replaced under the same key", async () => {
   assert.deepEqual(kept().sendings(), [sending("Better words")]);
 });
 
-test("an agent can't store a sending without the yes of its person", async () => {
-  const { world, device } = await start(), agent: By = { person: "me", agent: { id: "alphaino" } }, { asks: all, ...rest } = sending();
-  await assert.rejects(world.finish(device.orbit.as(agent, "agent").call(storeSending, { ...rest, asks: all as never })), refused("ask-first"));
+test("an agent cannot store a sending under another person's name", async () => {
+  const { world, device, evidence } = await start(), agent: By = { person: "me", agent: { id: "alphaino" } };
+  evidence.who = "next";
+  await assert.rejects(world.finish(device.orbit.as(agent, "agent").call(storeSending, sending())), refused("other-person"));
   assert.deepEqual([...device.orbit.me.all(sendings)], []);
 });
 
@@ -182,7 +201,7 @@ test("from Send over a power cut to Ask now: the agent gets the bytes that were 
   await world.run();
   assert.ok(written);
   await open();
-  const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key));
+  const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key, again.terms()));
   assert.ok("asked" in out && out.asked.length === 1);
   assert.deepEqual([evidence.given, kept().sendings()], [[JSON.stringify({ ask: written.asks[0], until: written.until })], []]);
 });

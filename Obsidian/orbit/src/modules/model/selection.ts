@@ -1,15 +1,20 @@
-import type { AccountFacts, Blocked } from "../../contracts/model.ts";
+import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
+import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
+import { minEnforcedOutputTokens } from "./capabilities.ts";
 import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
+import type { SupportedWorkerRoute } from "../../shared/model/exchange.ts";
 import type { AccountInput, ModelCapability, ResolvedModelHandle } from "./types.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
 export interface Payer { readonly provider: string; readonly account: AccountFacts["account"] | null; readonly label: string }
 export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
+  readonly form: Surroundings["form"];
   readonly catalogue: CatalogueSnapshot;
-  readonly accounts: readonly AccountFacts[] | null;
+  readonly routes: readonly SupportedWorkerRoute[];
+  readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
   readonly payers: readonly Payer[];
   readonly longest: number;
@@ -27,6 +32,31 @@ export interface Plan {
 
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
+export const accountsFailed = blockedBy("accounts-off", "现在读不到模型账号，暂时不会发送。请稍后再试。", "Model accounts can't be read right now, so nothing is sent. Try again in a moment.");
+export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
+
+const MAX_ACCOUNTS = 100;
+const unsafeText = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const concrete = (value: string) => value.length > 0 && value === value.trim() && !unsafeText.test(value);
+const checkedAccounts = new WeakSet<readonly AccountFacts[]>();
+
+export function readAccounts(raw: unknown): readonly AccountFacts[] | Blocked {
+  if (!Array.isArray(raw) || raw.length > MAX_ACCOUNTS) return accountsUnreadable;
+  if (checkedAccounts.has(raw as readonly AccountFacts[])) return raw as readonly AccountFacts[];
+  const out: AccountFacts[] = [];
+  const seen = new Set<string>();
+  for (const row of raw) {
+    const valid = accountFacts.check(row);
+    if (!valid.ok) return accountsUnreadable;
+    const { value } = valid;
+    if (!concrete(value.account) || !concrete(value.provider) || !concrete(value.label) || seen.has(value.account)) return accountsUnreadable;
+    seen.add(value.account);
+    out.push(value);
+  }
+  const frozen = Object.freeze(out);
+  checkedAccounts.add(frozen);
+  return frozen;
+}
 
 const addresses: Readonly<Record<string, (model: string) => string>> = {
   "anthropic/anthropic-messages": () => "https://api.anthropic.com/v1/messages",
@@ -39,7 +69,11 @@ const states: Readonly<Record<Exclude<AccountFacts["state"], "ready">, (label: s
   refused: label => ({ zh: `服务商不接受“${label}”的密钥，它可能已被删除或过期。`, en: `The provider refuses the key of “${label}”. It may have been deleted or have expired.` }),
 };
 
-const stateOf = ({ state, label }: AccountFacts): Blocked | null => state === "ready" ? null : { why: `account-${state}`, says: states[state](label) };
+const stateOf = ({ state, label }: AccountFacts): Blocked | null => {
+  if (state === "ready") return null;
+  const describe = Object.hasOwn(states, state) ? states[state] : undefined;
+  return describe ? { why: `account-${state}`, says: describe(label) } : accountsUnreadable;
+};
 const payerAt = (provider: string, payers: readonly Payer[]) => payers.find(one => one.provider === provider);
 
 export function accountsOf(accounts: readonly AccountFacts[], payers: readonly Payer[]) {
@@ -57,12 +91,14 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
   };
 }
 
-export function selection({ catalogue, accounts, choice, payers, longest }: Facts) {
-  const inputs = (accounts ?? []).map(({ account, provider, label, method, state, revision }): AccountInput => ({
+export function selection({ form, catalogue, routes, accounts, choice, payers, longest }: Facts) {
+  const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
+  const usable = "why" in verified ? [] : verified;
+  const inputs = usable.map(({ account, provider, label, method, state, revision }): AccountInput => ({
     accountId: account, providerId: provider, label, method, revision, status: state === "ready" ? "ready" : "unavailable",
   }));
   const adapter = createModelCapabilityAdapter({
-    form: "computer", secretStorage: "keychain", catalogue,
+    form: form === "tablet" ? "phone" : form, secretStorage: "keychain", catalogue,
     accounts: { listAccounts: provider => inputs.filter(one => provider === undefined || one.providerId === provider), getAccount: id => inputs.find(one => one.accountId === id) },
   });
   const offered = adapter.listModels({ type: "chat" }), names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
@@ -70,8 +106,8 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
   const payerOf = (provider: string): AccountFacts | Blocked => {
-    if (!accounts) return accountsOff;
-    const theirs = accounts.filter(one => one.provider === provider), used = payerAt(provider, payers), at = nameOf(provider);
+    if ("why" in verified) return verified;
+    const theirs = verified.filter(one => one.provider === provider), used = payerAt(provider, payers), at = nameOf(provider);
     const payer = theirs.find(one => one.account === used?.account);
     if (payer) return stateOf(payer) ?? payer;
     if (used) return theirs.length
@@ -83,16 +119,29 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
   };
 
   const planFor = (model: ModelCapability, wanted: Wanted, level: string | undefined): Plan | Blocked => {
+    const address = addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
+    if (!address || !model.maxTokens || !routes.some(one => one.provider === model.providerId && one.api === model.api && one.methods.includes("api-key"))) {
+      return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
+    }
     const payer = payerOf(model.providerId);
     if ("why" in payer) return payer;
-    const address = addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
-    if (!address) return blockedBy("no-address", `Orbit 不知道 ${model.name} 的地址，所以不会发送。`, `Orbit doesn't know the address of ${model.name}, so nothing is sent.`);
     const found = adapter.resolveSelection({
       providerId: model.providerId, modelId: model.id, accountId: payer.account, expectedModelType: "chat", expectedAccountRevision: payer.revision,
       thinkingLevel: level as PiThinkingLevel | undefined, attachments: Array.from({ length: pictures }, () => ({ kind: "image", messageIndex: 0 })), requestBytes: bytes,
       ...(longest > 0 && { answerLimit: { maxOutputTokens: Math.min(longest, model.maxTokens ?? longest) } }),
     });
-    if (!found.ok) return { why: found.code, says: found.text };
+    if (!found.ok) {
+      if (found.code === "hard-output-limit-unsupported") {
+        const least = minEnforcedOutputTokens(model, level as PiThinkingLevel | undefined);
+        const thinks = least > minEnforcedOutputTokens(model);
+        return longest < least
+          ? blockedBy(found.code,
+            `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
+            `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
+          : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
+      }
+      return { why: found.code, says: found.text };
+    }
     return { handle: found.handle, payer, model: idOf(model), name: model.name, providerName, destination: address(model.id), pictures, bytes };
   };
 
