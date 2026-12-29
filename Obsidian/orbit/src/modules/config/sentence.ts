@@ -1,4 +1,5 @@
 import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from "../../contracts/config.ts";
+import { settingLockAllowed } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { readingsOf } from "../../shared/match/index.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
@@ -214,6 +215,16 @@ export interface WriteTarget {
   readonly writable: boolean;
   readonly words: Words;
   readonly readOnlyReason?: Words;
+}
+
+export function teamPolicy(setting: Setting, workspace: Workspace, explain: SettingExplain) {
+  if (workspace.kind !== "team" || workspace.role !== "maintainer" || setting.private || setting.for === "device") return;
+  return {
+    locked: explain.locked,
+    canLock: settingLockAllowed(setting, explain.value),
+    canSuggest: !explain.locked && explain.value !== null && targetScopeOf(setting, workspace).scope === "person",
+    hasSuggestion: explain.team !== undefined || explain.from === "team",
+  };
 }
 
 export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarget {

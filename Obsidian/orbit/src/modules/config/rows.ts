@@ -56,6 +56,7 @@ import {
   splitPendingSentence,
   splitSentence,
   targetScopeOf,
+  teamPolicy,
   teamSuggestionWords,
   toWords,
   writeScopeOf,
@@ -217,14 +218,16 @@ export const SettingRowView = component({
   }));
 
   /** What was typed is said to be refused by its field, which still has it. */
-  const commit = async (next: Json, isReset = false, isTyped = false): Promise<boolean> => {
+  const commit = async (next: Json, isReset = false, isTyped = false, forTeam?: boolean): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
     const target = targetScopeOf(setting, stay.workspace);
-    if (prev.locked || !target.writable) return false;
-    if (!isReset && equalValue(next, prev.value)) return true;
+    const policy = teamPolicy(setting, stay.workspace, prev);
+    if (!target.writable || (prev.locked || forTeam !== undefined) && !policy) return false;
+    if (forTeam === undefined && !isReset && equalValue(next, prev.value)) return true;
     rememberRunningValue(stay, setting, prev.value);
-    const scope: "team" | "person" | "device" = isReset && prev.reset
+    const lock = forTeam ?? (policy?.locked ? true : undefined);
+    const scope: "team" | "person" | "device" = lock !== undefined ? "team" : isReset && prev.reset
       ? prev.reset.for
       : isReset && prev.from !== "normal"
         ? prev.from
@@ -239,7 +242,7 @@ export const SettingRowView = component({
       : { ...prev, value: next, from: scope });
     committing = true;
     try {
-      await stay.update(setting.id, isReset ? null : next, scope);
+      await stay.update(setting.id, isReset ? null : next, scope, lock);
       show(readExplain(stay, setting));
       foreign.value = null;
       onChanged?.();
@@ -289,7 +292,8 @@ export const SettingRowView = component({
     const target = targetScopeOf(setting, stay.workspace);
     const isText = kind === "whole" || kind === "text";
     const unsaved = isText && typed.value && String(typed.value.values.value ?? "") || undefined;
-    const baseLocked = lockWords(exp) ?? target.readOnlyReason;
+    const policy = teamPolicy(setting, stay.workspace, exp);
+    const baseLocked = policy ? undefined : lockWords(exp) ?? target.readOnlyReason;
     const locked: Words | undefined = baseLocked && unsaved
       ? [`${baseLocked[0]}（未保存输入：${unsaved}）`, `${baseLocked[1]} (unsaved draft: ${unsaved})`]
       : baseLocked;
@@ -300,17 +304,35 @@ export const SettingRowView = component({
     const foreignExplain = locked ? null : foreign.value;
     const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod, stay.me) : undefined;
 
+    const alongside = (control: Child): Child => {
+      if (!policy) return control;
+      const acts: Child[] = [control];
+      const add = (label: Words, icon: string, value: Json, lock: boolean) => acts.push(h(UnfoldingAction, {
+        label, icon, toward: "end", words: "unfold",
+        onPress: () => commit(value, value === null, false, lock),
+      }));
+      if (policy.locked) add(["为团队解锁", "Unlock for everyone"], "lock-open", exp.value, false);
+      else if (policy.canLock) add(["为团队锁定", "Lock for everyone"], "lock", exp.value, true);
+      if (policy.canSuggest) {
+        if (!policy.hasSuggestion || exp.from !== "team" && !equalValue(exp.team, exp.value)) {
+          add(["建议团队使用此值", "Suggest this value to everyone"], "users", exp.value, false);
+        }
+        if (policy.hasSuggestion) add(["撤回团队建议", "Remove team suggestion"], "undo-2", null, false);
+      }
+      return acts;
+    };
+
     if (as === "checks" && kind === "flag") {
-      return h(Checkbox, {
+      return alongside(h(Checkbox, {
         label: toWords(setting.name),
         checked,
         blocked: locked,
         onChange: next => { void commit(next); },
-      });
+      }));
     }
 
     const about = toWords(setting.what);
-    const counts = target.words;
+    const counts: Words = policy?.locked ? ["已为整个团队锁定", "Locked for everyone"] : target.words;
     const teamNote = teamSuggestionWords(setting, exp, mod);
     const note = pendingRestart ? restartNote(feature) : (isText ? undefined : foreignWords) ?? teamNote;
     const moduleId = setting.id.split(".")[0]!;
@@ -402,9 +424,9 @@ export const SettingRowView = component({
     });
 
     if (as === "lines") {
-      return h(SettingRow, { label: toWords(setting.short ?? setting.name) }, wordNode);
+      return h(SettingRow, { label: toWords(setting.short ?? setting.name) }, alongside(wordNode));
     }
-    return sentence(split.template, { word: wordNode });
+    return alongside(sentence(split.template, { word: wordNode }));
   };
 });
 
