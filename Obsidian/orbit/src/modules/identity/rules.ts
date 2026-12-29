@@ -300,7 +300,7 @@ export function renew(list: List, me: Me, before: "me" | "other"): readonly Row[
   return cleared;
 }
 
-export const writerOf = (list: List, device: DeviceId | null): Row | undefined => {
+const writerOf = (list: List, device: DeviceId | null): Row | undefined => {
   if (device === null) return undefined;
   let fallback: Row | undefined;
   for (const row of list.values()) {

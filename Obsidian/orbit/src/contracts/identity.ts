@@ -1,6 +1,7 @@
 import {
-  collection, command, contract, dialog, each, flag, give, json, key as recordKey, list, maybe, moment, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  collection, command, contract, flag, give, list, maybe, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
+import { dialog, each, json, key as recordKey, moment } from "../kernel/index.ts";
 import type { AnyOperation, By, Eye, Json, Of, Stamp, Words } from "../kernel/index.ts";
 
 export type { By, Stamp };

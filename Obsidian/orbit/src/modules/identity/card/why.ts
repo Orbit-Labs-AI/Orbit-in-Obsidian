@@ -1,6 +1,6 @@
 import type { Card, CardOf, DeviceId, Member, PersonId } from "../../../contracts/identity.ts";
 import { fill, type Words } from "../../../ui/index.ts";
-import { isOld, oldDisplayName, oldName, writerOf, type List, type Me, type Row } from "../rules.ts";
+import { isOld, oldDisplayName, oldName, type List, type Me, type Row } from "../rules.ts";
 import { W } from "./words.ts";
 
 export interface Around {
@@ -16,8 +16,11 @@ const ANSWERED: Readonly<Record<Exclude<Member["stands"], "confirmed">, Words>> 
   "says-so": W.saysSo, disputed: W.disputed, nobody: W.listed, "in-a-note": W.inNote,
 };
 
-const answeredHere = (list: List, device: DeviceId): Row | undefined =>
-  writerOf(list, device) ?? [...list.values()].find(row => !row.self && !isOld(row.source) && row.card?.device === device && row.answer !== null);
+/** What I have answered here about a device; a yes counts before anything else that was said about it. */
+function answeredHere(list: List, device: DeviceId): Row | undefined {
+  const all = [...list.values()].filter(row => !row.self && !isOld(row.source) && row.card?.device === device && row.answer !== null);
+  return all.find(row => row.answer === "yes") ?? all.find(row => row.whose !== null) ?? all[0];
+}
 
 function ofDevice(row: Row, name: string, { me, team, member }: Around): Words {
   const device = { device: name };

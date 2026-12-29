@@ -16,11 +16,3 @@ The page shows a person alone his agents and this device, each with its name. Th
 ## What a restored backup can hide
 
 Each device keeps its own list of trusted and removed devices outside the vault, and publishes a signed card in it. If only one of the two is restored from an older backup, the other still tells of later removals. If the list and the vault are both restored to an older state while the device is offline, no rule can notice what was removed or switched off since then. This lasts until newer records arrive from another device. After such a restore, check the list of devices before you let an agent answer other devices.
-
-## Who this is
-
-A name in a discussion opens a card that says who that is. The card of an agent shows the open tasks it was given; one press opens the board with exactly these. Every other name shows at once why it stands there, and the reason for an agent’s name is one press away.
-
-[card/why.ts](card/why.ts) finds the reason: which device wrote the record, and what you have answered about that device. It repeats what is known here and decides nothing. Without a team it never mentions other people. An agent can ask for the same card with `identity.get-card`.
-
-Another module adds a line through the point `identity.card-lines`: words, and the input with which one operation of its own shows the matter. If a line can’t be read, the card says so and shows the others.

@@ -263,7 +263,6 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     return {
       operations: {
-        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me: me(), team: context.workspace.kind === "team", claimOf })),
         confirmDevice(tx, { seen }) {
           keep(tx, [done(rules.confirmSelf(listOf(tx), me(), seen ?? []))]);
         },
@@ -366,6 +365,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             keep(tx, changed, undefined, published);
           },
         },
+        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me: me(), team: context.workspace.kind === "team", claimOf })),
       },
       gives: {
         "identity.card": drawCard,
