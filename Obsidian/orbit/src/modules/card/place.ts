@@ -48,6 +48,7 @@ export function putCards(context: Context, desk: CardDesk, skipped: (path: strin
           const load = (from: Parameters<CardDesk["load"]>[3]) => desk.load(stay, ref, at.path, from);
           const lines = () => actions(ui, stay, at, width(), minimum, ownWidth, load);
           const watch = (holder: HTMLElement, life: Life) => {
+            triggers(holder, life, ground, lines);
             mounted.set(holder, at);
             life.own(() => { mounted.delete(holder); });
             let stop: (() => void) | undefined;
@@ -58,7 +59,6 @@ export function putCards(context: Context, desk: CardDesk, skipped: (path: strin
             life.own(() => stop?.());
           };
           const controls = (box: HTMLElement, life: Life) => {
-            triggers(box, life, ground, lines);
             if (form === "phone") return;
             let handles: Life | undefined;
             const refresh = () => {

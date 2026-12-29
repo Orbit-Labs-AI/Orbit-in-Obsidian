@@ -50,10 +50,12 @@ export function actions(
 
 export function triggers(box: HTMLElement, life: Life, ground: Ground, lines: () => readonly Line[]) {
   const show = menu(lines, { label: ["链接卡片", "Link card"] });
+  let active: ReturnType<typeof show>;
   const open = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
-    show({ event, at: box, life, ground });
+    if (active?.open) return;
+    active = show({ event, at: box, life, ground });
   };
   life.on(box, "contextmenu", open);
   life.on(box, "keydown", event => {
@@ -62,8 +64,10 @@ export function triggers(box: HTMLElement, life: Life, ground: Ground, lines: ()
   life.on(box, "pointerdown", event => {
     if (event.pointerType !== "touch" || (event.target as Element).closest("button, .orbit-card-edge")) return;
     const hold = life.child();
+    const win = box.ownerDocument.defaultView!;
     hold.after(500, () => { hold.end(); open(event); });
-    hold.on(box, "pointermove", next => { if (Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) > 8) hold.end(); });
-    for (const key of ["pointerup", "pointercancel", "contextmenu", "pointerleave"] as const) hold.on(box, key, () => hold.end());
+    hold.on(win, "pointermove", next => { if (next.pointerId === event.pointerId && Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) > 8) hold.end(); });
+    hold.on(win, "blur", () => hold.end());
+    for (const key of ["pointerup", "pointercancel", "contextmenu"] as const) hold.on(win, key, () => hold.end(), { capture: true });
   });
 }
