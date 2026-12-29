@@ -530,6 +530,37 @@ test("Mine and person filters use the identity shown on each device, never a bar
   }
 });
 
+test("comment.list follows intermediate paths but a new file at the same path owns that name", { tags: ["comment.agent-read", "comment.find"] }, async t => {
+  const h = await startWired(51);
+  t.after(() => h.close());
+  const a = "Notes/A.md", b = "Notes/B.md", c = "Notes/C.md";
+  const { files } = h.services;
+  files.put(a, "A");
+  files.flush();
+  await h.open();
+  const { me } = h.device.orbit;
+  const agent = h.device.orbit.as({ person: "me", agent: { id: "alphaino" } }, "agent");
+  const post = async (path: string) => {
+    const { out: { file } } = await h.world.finish(me.call(ensureFile, { path }));
+    return (await h.world.finish(me.call(createComment, { on: { item: file }, text: path }))).out.thread;
+  };
+  const list = async (...on: string[]) => (await h.world.finish(agent.call(listThreads, { on }))).out.threads.map(row => row.thread);
+  const first = await post(a);
+  for (const [from, to] of [[a, b], [b, c]] as const) {
+    files.rename(from, to, { is: "other" });
+    files.flush();
+    await h.world.run();
+  }
+  for (const path of [a, b, c]) assert.deepEqual(await list(path), [first], path);
+  files.put(b, "B");
+  files.flush();
+  await h.world.run();
+  const second = await post(b);
+  assert.deepEqual(await list(b), [second]);
+  assert.deepEqual(await list(b, b), [second]);
+  assert.deepEqual(await list(c, b), [second, first]);
+});
+
 test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo/team authorship without IDs, and foreign caller bylines", { tags: ["comment.agent-read", "comment.authorship", "comment.unreadable"] }, async () => {
   const { all, meet, world } = await startSimple(["gh-ann", "gh-bo"], {
     workspace: { kind: "team", name: "Harbour" },
@@ -717,6 +748,14 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       on: { item: privOnlyFile },
       text: "Diary private thought",
     }))).out;
+    const formerPrivPath = "Private/Transit.md";
+    for (const [from, to] of [[privOnlyPath, formerPrivPath], [formerPrivPath, privOnlyPath]] as const) {
+      d1.services.files.rename(from, to, { is: "other" });
+      d1.services.files.flush();
+      await world.run();
+    }
+    const formerlyPrivate = (await world.finish(me1.call(listThreads, { on: [formerPrivPath] }))).out;
+    assert.deepEqual(formerlyPrivate.threads.map(row => row.thread), [tPrivDiary.thread]);
 
     const sharedTask = (await world.finish(me1.call(createTask, { title: "Public task" }))).out.tasks[0]!;
     const tSharedTask = { thread: "thread:pubtask00001" as ThreadKey, comment: "comment:pubtask00001" as CommentKey };
@@ -814,6 +853,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       assert.equal((await world.finish(restricted.call(listThreads, { on: [movedPrivPath] }))).out.all, 0);
       assert.equal((await world.finish(restricted.call(listThreads, { on: [movedPrivFile] }))).out.all, 0);
       assert.equal((await world.finish(restricted.call(listThreads, { on: [privOnlyPath] }))).out.all, 0);
+      assert.equal((await world.finish(restricted.call(listThreads, { on: [formerPrivPath] }))).out.all, 0);
       assert.equal((await world.finish(restricted.call(listThreads, { on: [privTask] }))).out.all, 0);
       assert.equal((await world.finish(restricted.call(listThreads, { words: "TOP SECRET" }))).out.all, 0);
       assert.equal((await world.finish(restricted.call(listThreads, { words: "Secret personal task" }))).out.all, 0);
@@ -872,6 +912,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       readPrivate: () => { probeCalls++; return false; },
     } as any;
     const env = {
+      former: new Map<string, FileKey>(),
       context: { me: "me", device: d1.device.orbit.store.device, workspace: { kind: "solo" as const, name: "Harbour" }, say: (w: { en: string; zh: string }) => w.en } as any,
       same: (a: Key, b: Key) => a === b,
       identity: async () => undefined,

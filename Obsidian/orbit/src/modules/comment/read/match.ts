@@ -7,7 +7,7 @@ import {
   type Comment, type CommentKey, type CommentRead, type ItemRule, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import {
-  pagePrivacy, registeredFiles,
+  pagePrivacy, registerChanged, registeredFiles,
   type FileKey, type FileRegister,
 } from "../../../contracts/document.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
@@ -34,6 +34,7 @@ export interface ResolvedTarget {
 
 export interface ReadEnv {
   readonly context: Context;
+  readonly former: ReadonlyMap<string, FileKey>;
   readonly privacy?: PrivacyCheck | undefined;
   readonly same: (a: Key, b: Key, eye: Look) => boolean;
   readonly identityOption?: CommentIdentity | undefined;
@@ -78,6 +79,14 @@ export function noteNameOf(path: string): string {
 
 export function normalizePath(path: string): string {
   return path.replaceAll("\\", "/").replace(/^\/+/, "");
+}
+
+export function formerPaths(context: Context): ReadonlyMap<string, FileKey> {
+  const former = new Map<string, FileKey>();
+  context.hear(registerChanged, ({ moved }) => {
+    for (const { key, from } of moved) former.set(normalizePath(from).normalize("NFC"), key);
+  });
+  return former;
 }
 
 export function samePath(a: string, b: string): boolean {
@@ -381,19 +390,24 @@ export async function resolveOnKeys(
       continue;
     }
     const clean = normalizePath(entry);
-    if (pathScope(register, env.context.workspace, clean, eye) === "private") {
+    const scope = pathScope(register, env.context.workspace, clean, eye);
+    if (scope === "unknown") continue;
+    if (scope === "private") {
       if (!gate.check()) continue;
       allShared = false;
     }
-    const found = register ? register.keysOf(clean, eye) : [];
-    const before = keys.size;
-    for (const k of found) addFileKeys(k);
-    if (keys.size === before) unresolvedPaths.push(clean);
+    let found = register?.keysOf(clean, eye) ?? [];
+    if (!found.length && register) {
+      const prior = env.former.get(clean.normalize("NFC"));
+      if (prior && eye.get(registeredFiles, prior)) found = register.keysOf(prior, eye);
+    }
+    for (const file of found) addFileKeys(file);
+    if (!found.length) unresolvedPaths.push(clean);
   }
 
   if (unresolvedPaths.length > 0) {
     const visibleFiles: Rec<typeof registeredFiles>[] = [];
-    for (const row of eye.all(registeredFiles, gate.listScope)) {
+    for (const row of eye.all(registeredFiles, allShared ? "shared" : gate.listScope)) {
       if (row.$.private && !gate.check()) continue;
       visibleFiles.push(row);
     }

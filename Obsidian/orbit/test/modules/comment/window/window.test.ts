@@ -115,7 +115,7 @@ function mountWindow(
   return { root, clickButton, dispose };
 }
 
-test("returned thread shows Keep it exit, toast Undo clears returned state, and non-delete changed refusals omit deletion wording", {
+test("returned thread shows quiet KeptAfterDelete line with Delete press, deleting thread asks no confirm, toast Undo clears returned state, and non-delete changed refusals omit deletion wording", {
   tags: ["comment.delete", "comment.resolve"],
 }, async () => {
   const dom = domHost();
@@ -139,20 +139,30 @@ test("returned thread shows Keep it exit, toast Undo clears returned state, and 
     const win1 = mountWindow(world, dom, device, { on: NOTE_KEY, thread });
     try {
       await settle(world, dom);
-      assert.match(win1.root.textContent!, /You deleted this thread\. A comment has come since, so it is shown again\./);
-      const keepBtn = [...win1.root.querySelectorAll("button")].find(b => b.textContent?.trim() === "Keep it");
-      assert.ok(keepBtn, "returned thread AlertBar must offer Keep it");
+      const keptEl = win1.root.querySelector(".orbit-kept-after-delete");
+      assert.ok(keptEl, "returned thread must render shared KeptAfterDelete line");
+      assert.match(keptEl.textContent!, /Deleted by Me at .*, kept because of a later change/);
+      assert.equal([...win1.root.querySelectorAll("button")].some(b => /Keep it|保留讨论/.test(b.textContent ?? "")), false);
+      const delBtn = [...keptEl.querySelectorAll("button")].find(b => b.textContent?.trim() === "Delete");
+      assert.ok(delBtn, "KeptAfterDelete offers Delete as its one press");
 
       const setLang = (lang: "en" | "zh") => { (dom.host.language as ReturnType<typeof state<string>>).value = lang; };
       setLang("zh");
       await settle(world, dom);
-      assert.ok([...win1.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "保留讨论"), "Chinese Keep it exit");
+      assert.match(keptEl.textContent!, /我于.*删除，因之后的修改而保留/);
+      assert.ok([...keptEl.querySelectorAll("button")].some(b => b.textContent?.trim() === "删除"), "Chinese Delete press");
 
       setLang("en");
       await settle(world, dom);
-      await win1.clickButton("Keep it", win1.root);
-      assert.equal(readThread(device.orbit.store.lookUp, thread).deletedBeforeReply, null);
-      assert.doesNotMatch(win1.root.textContent!, /You deleted this thread/);
+      await win1.clickButton("Delete", keptEl);
+      assert.equal(dom.win.document.querySelector('[role="alertdialog"]'), null, "Delete on KeptAfterDelete asks no confirmation");
+      assert.ok(readThread(device.orbit.store.lookUp, thread).deletedThread, "thread is deleted immediately");
+      assert.match(dom.win.document.body.textContent!, /Undo/);
+
+      await win1.clickButton("Undo");
+      assert.equal(readThread(device.orbit.store.lookUp, thread).deletedThread, undefined);
+      assert.ok(readThread(device.orbit.store.lookUp, thread).deletedBeforeReply, "undoing the second delete restores the prior returned state");
+      assert.equal(readThread(device.orbit.store.lookUp, thread).visible.length, 2);
     } finally {
       win1.dispose();
     }
@@ -196,7 +206,7 @@ test("returned thread shows Keep it exit, toast Undo clears returned state, and 
 
       await win2.clickButton("More actions", win2.root);
       await win2.clickButton("Delete thread");
-      await win2.clickButton("Delete thread", dom.win.document.querySelector('[role="alertdialog"]')!);
+      assert.equal(dom.win.document.querySelector('[role="alertdialog"]'), null, "deleting a whole thread asks no confirmation");
       assert.match(dom.win.document.body.textContent!, /Undo/);
 
       await arriveReply(world, fakeStayDevice, thread2, "arrive-2", "Arrived while toast stands");
