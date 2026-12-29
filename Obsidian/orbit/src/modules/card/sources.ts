@@ -675,7 +675,7 @@ export async function fetchGitHub(ref: CardRef, ctx: FetchContext): Promise<Card
 
 const attributesOf = (tag: string): Record<string, string> => {
   const out: Record<string, string> = {};
-  for (const m of tag.matchAll(/([^\s=/<>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
+  for (const m of tag.matchAll(/(?:^|\s)([^\s=/<>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
     const key = m[1]!.toLowerCase();
     if (!(key in out)) out[key] = m[2] ?? m[3] ?? m[4] ?? "";
   }
