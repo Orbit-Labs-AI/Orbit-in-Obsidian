@@ -8,6 +8,7 @@ export type ToastSpec = {
   readonly key?: string | undefined;
   /** One sentence that says what has happened. */
   readonly text: Words;
+  readonly detail?: Words | undefined;
   readonly tone?: "ink" | "warn" | "crit" | undefined;
   /** The one way to go on from here, such as Undo. While its work is under way the message waits, and if it fails it stays. */
   readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } | undefined;

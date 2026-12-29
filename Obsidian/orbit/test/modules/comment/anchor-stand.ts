@@ -1,4 +1,5 @@
-import { anchorModule, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
+import { oldPassages } from "../../../src/modules/anchor/old.ts";
+import { anchorModule, oldPassagesWriter, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
 import { implement, Refusal, type Key, type Module } from "../../../src/kernel/index.ts";
 
 export const NOTE: Key<"file"> = "file:k7m2q9xd4p";
@@ -15,7 +16,7 @@ export const engine: Anchors = {
   async read(at, since, span) {
     if (since !== SINCE) throw new Refusal("stale", { zh: "已变", en: "Changed" });
     const file = at.split("/")[0] as Key<"file">;
-    return { file, read: read(`words ${span?.from ?? 0}`, span?.from ?? 0) };
+    return { file, read: { ...read(`words ${span?.from ?? 0}`, span?.from ?? 0), place: `${file}/p/abc` } };
   },
   watch(file, show) {
     const all = watched.get(file) ?? new Set();
@@ -24,18 +25,20 @@ export const engine: Anchors = {
   },
   see: (_, text) => ({ version: SINCE, text }),
   versionOf: () => SINCE,
+  report: async () => [],
   locate: async (_, version, read) => ({ span: read.span ?? null, changed: version !== read.version }),
 };
 export const anchorStand: Module = {
   of: anchorModule,
-  load: async () => ({ default: implement(anchorModule, () => ({
+  load: async () => ({ default: implement(anchorModule, context => ({
     operations: {
+      importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
       createAnchor: (tx, { file, read: evidence }) => ({ anchor: tx.create(passages, { file, read: evidence }) }),
       getPassage: () => ({ passages: [] }),
       moveAnchor: (tx, { anchor }) => { tx.change(passages, anchor, { chosen: read("chosen anew", 90) }); },
       setSeen: () => {},
       setStep: () => {},
     },
-    gives: { "anchor.anchors": engine },
+    gives: { "anchor.anchors": engine, "anchor.old-passages": oldPassages(context) },
   })) }),
 };

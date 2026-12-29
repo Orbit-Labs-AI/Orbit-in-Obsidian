@@ -1,6 +1,6 @@
 import {
   collection, command, contract, dialog, event, flag, give, json, list, maybe, moment, named, one,
-  operation, orNull, property, service, setting, shape, signal, statusItems, text, whole, writes,
+  operation, orNull, property, service, setting, shape, signal, statusItems, text, way, whole, writes,
   type Given, type Json, type Of, type Rec, type Service,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
@@ -36,6 +36,10 @@ export const MENU_GROUP_ORDER: readonly MenuGroup[] = ["open", "change", "copy",
 const pathText = text(1_000, { zh: "仓库内的相对路径", en: "Vault-relative path" });
 const idText = text(120);
 const emptyInput = shape({});
+const leftOut = list(whole(1, 20), 20, {
+  zh: "没有放进去的启动条目，按给出的顺序从 1 数起：Orbit 还无法确认团队能看到它们",
+  en: "Startup entries that stayed out, counted from 1 in the order given: Orbit can't tell yet that the team may see them",
+});
 const layoutGuardsRefuses = {
   "drag-in-progress": { zh: "正在拖放中，请松手后再切换布局。", en: "A drag is in progress; change layout when it ends." },
   "unsaved-draft": { zh: "笔记之外存在未保存的草稿，请先保存或关闭后再继续。", en: "Unsaved text is open outside a note; save or close it first." },
@@ -64,6 +68,8 @@ export type TeamOffer = Of<typeof teamOfferShape>;
 
 export interface TextWidthSliderState {
   readonly resolved: ResolvedTextWidth;
+  /** The width that this step of the slider means, in words. */
+  words(value: number): string;
   onPreview(value: number): void;
   onCommit(value: number): void;
   onReset(): void;
@@ -116,8 +122,10 @@ export interface LayoutHost {
   guardSideLeaf?(shouldRefuse: (type: string, side: string, options: unknown) => boolean): () => void;
   applyRibbonPrefs?(order: readonly string[], hidden: Readonly<Record<string, boolean>>): void;
   bindContextMenus?(collector: (target: MenuTarget, about: Json) => readonly HostMenuEntry[], language: () => "zh" | "en"): () => void;
+  /** What the program calls a panel of its own, in its language. */
+  viewName?(type: string): string | null;
+  hasNote?(path: string): boolean;
   watchWorkspace?(handlers: { onLayoutChange(): void; onActiveLeafChange(type: string | null, inRight: boolean): void; onNoteWidthChange(): void; onIdleBlur(): void }): () => void;
-  isPrivatePath?(path: string): boolean;
 }
 
 export const layoutHost: Service<LayoutHost> = service<LayoutHost>(
@@ -135,7 +143,7 @@ export const deviceState = collection({
     hasStoredWorkspace: flag(), customizedByPerson: flag(), dismissedTeamTemplates: list(idText, 64),
     priorSidebars: maybe(sidebarSnapshotShape), openTabs: list(pathText, 40), activeTab: maybe(pathText),
     lastAppliedTabsAt: maybe(moment()), ribbonOrder: list(idText, 64), ribbonHidden: named(flag(), 64),
-    statusBarOrder: list(idText, 64), migratedLegacyWidth: flag(),
+    statusBarOrder: list(idText, 64), migratedLegacyWidth: flag(), ownStartup: maybe(list(startupEntryShape, 20)),
   },
 });
 export const startupConfig = collection({
@@ -234,10 +242,10 @@ export const openDeviceTabs = operation({
 });
 export const openOffers = operation({
   id: "layout.open-offers", feature: "layout.team-sidebars", does: "reach", agent: "may",
-  name: { zh: "打开窗口布局与接续标签页", en: "Open window layout and tab offers" },
+  name: { zh: "打开窗口布局和标签页", en: "Open window layout and tabs" },
   what: { zh: "打开待选团队布局方案、撤销条与其他设备接续标签页对话框。", en: "Opens the dialog showing team layout offers, Undo restore, and cross-device tab handoffs." },
   input: emptyInput, output: shape({ opened: flag() }),
-  says: (_input, lang) => lang === "zh" ? "打开窗口布局与接续标签页" : "Open window layout and tab offers",
+  says: (_input, lang) => lang === "zh" ? "打开窗口布局和标签页" : "Open window layout and tabs",
 });
 export const openStartupViews = operation({
   id: "layout.open-startup-views", feature: "layout.startup-views", does: "reach", agent: "may",
@@ -251,7 +259,7 @@ export const publishTeamLayout = operation({
   name: { zh: "发布当前侧边栏为团队推荐布局", en: "Publish current sidebars as team layout offer" },
   what: { zh: "由维护者显式发布一份独立的团队推荐侧边栏方案，与同时发布的其他方案并列提供，永不自动静默覆盖成员窗口。", en: "Explicitly publishes a team sidebar offer with its own ID so concurrent publishes stand side by side." },
   input: shape({ id: maybe(idText), sidebars: sidebarSnapshotShape, startupViews: maybe(list(startupEntryShape, 20)), note: maybe(text(240)) }),
-  output: shape({ published: flag(), id: idText, digest: idText }),
+  output: shape({ published: flag(), id: idText, digest: idText, leftOut }),
   writes: [writes(teamTemplate, { create: true, fields: ["sidebars", "startupViews", "note", "digest", "publishedBy", "publishedAt"] })],
   refuses: { "ghost-leaf": { zh: "侧边栏包含未加载完成的占位标签页，请稍后再发布。", en: "Sidebars contain an unresolved placeholder leaf; publish once views finish loading." } },
   says: ({ note }, lang) => lang === "zh" ? `发布团队推荐侧边栏方案${note ? `：${note}` : ""}` : `Publish team sidebar layout offer${note ? `: ${note}` : ""}`,
@@ -293,9 +301,9 @@ export const saveDeviceState = operation({
   writes: [writes(deviceState, { create: true, fields: ["seededRightTabs", "keptCoreTabs", "startupSeeded", "hasStoredWorkspace", "customizedByPerson", "dismissedTeamTemplates", "priorSidebars", "openTabs", "activeTab", "lastAppliedTabsAt", "ribbonOrder", "ribbonHidden", "statusBarOrder", "migratedLegacyWidth"] })],
 });
 export const saveTabHandoff = operation({
-  id: "layout.save-tab-handoff", feature: "layout.account-tabs", does: "write", agent: "may",
+  id: "layout.save-tab-handoff", feature: "layout.account-tabs", does: "write", agent: "may", when: { workspace: "solo" },
   name: { zh: "记录离开时的标签页", en: "Save tab handoff on leave" },
-  what: { zh: "离开设备时保存本机非私有标签页列表供其他设备接续。", en: "Saves this device's non-private open tab paths on leave for other devices." },
+  what: { zh: "离开设备时保存本机非私有标签页列表供其他设备接续；团队仓库里不保存，因为所有成员都会收到。", en: "Saves this device's non-private open tab paths on leave for other devices; never in a team vault, where every member would get them." },
   input: shape({ deviceName: text(120), form: one("computer", "phone"), paths: list(pathText, 40), active: maybe(orNull(pathText)) }),
   output: shape({ saved: flag() }),
   writes: [writes(tabHandoff, { create: true, fields: ["person", "device", "deviceName", "form", "paths", "active", "savedAt"] })],
@@ -311,10 +319,11 @@ export const setRibbonPrefs = operation({
 export const setStartupViews = operation({
   id: "layout.set-startup-views", feature: "layout.startup-views", does: "write", agent: "asks",
   name: { zh: "设置启动时打开的视图与笔记", en: "Set startup views and notes" },
-  what: { zh: "保存个人每次启动都会打开的列表，或由维护者保存团队推荐列表。", en: "Saves the person's own startup list (opened at every start) or the team recommendation (auto-opened only on a blank vault)." },
-  input: shape({ scope: one("person", "team"), entries: list(startupEntryShape, 20) }), output: shape({ count: whole(0, 20) }),
-  writes: [writes(startupConfig, { create: true, fields: ["entries"] })],
+  what: { zh: "保存个人每次启动都会打开的列表，在团队仓库里只留在这台设备上；或由维护者保存团队推荐列表。", en: "Saves the person's own startup list (opened at every start; in a team vault it stays on this device) or the team recommendation (auto-opened only on a blank vault)." },
+  input: shape({ scope: one("person", "team"), entries: list(startupEntryShape, 20) }), output: shape({ count: whole(0, 20), leftOut }),
+  writes: [writes(startupConfig, { create: true, fields: ["entries"] }), writes(deviceState, { create: true, fields: ["ownStartup"] })],
   refuses: {
+    "not-shared": { zh: "Orbit 还无法确认团队能看到这些笔记，所以没有保存团队的启动列表。", en: "Orbit can't tell yet that the team may see these notes, so the team's startup list was not saved." },
     "invalid-entry": { zh: "启动列表包含无效的视图名或路径。", en: "Startup list contains an invalid view type or file path." },
     "maintainer-only": { zh: "只有团队维护者可以修改团队推荐启动列表。", en: "Only team maintainers can update the team startup list." },
   },
@@ -377,7 +386,9 @@ export const settingTextWidthDefault = setting({
 });
 
 export const cmdNarrowText = command(setTextWidth, { id: "layout.narrow-text", name: { zh: "收窄正文", en: "Make text narrower" }, input: { delta: -TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-narrower", "personal/orbit-personal/command/text-width-narrower"] });
-export const dialogOffers = dialog({ id: "layout.offers", feature: "layout.team-sidebars", name: { zh: "窗口布局与接续标签页", en: "Window layout and tab offers" }, icon: "layout-panel-left", size: "medium" });
+export const dialogOffers = dialog({ id: "layout.offers", feature: "layout.team-sidebars", name: { zh: "窗口布局和标签页", en: "Window layout and tabs" }, icon: "layout-panel-left", size: "medium" });
+export const statusOffers = give(statusItems, { id: "layout.offers-status", feature: "layout.team-sidebars", order: 30, when: { device: "computer" }, data: { id: "layout.offers-status", feature: "layout.team-sidebars", name: dialogOffers.name, icon: "layout-panel-left", opens: dialogOffers } });
+export const placeOffers = way("menu", openOffers, { id: "layout.places", at: "places", order: 40, icon: "layout-panel-left", name: dialogOffers.name });
 export const cmdResetTextWidth = command(resetTextWidth, { needs: "note", replaces: ["team/orbit-identity/command/text-width-reset", "personal/orbit-personal/command/text-width-reset"] });
 export const statusTextWidth = give(statusItems, { id: "layout.text-width-status", feature: "layout.text-width", order: 20, when: { device: "computer" }, data: { id: "layout.text-width-status", feature: "layout.text-width", name: { zh: "正文宽度", en: "Text width" }, icon: "move-horizontal" } });
 export const cmdWidenText = command(setTextWidth, { id: "layout.widen-text", name: { zh: "加宽正文", en: "Make text wider" }, input: { delta: TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-wider", "personal/orbit-personal/command/text-width-wider"] });
@@ -391,7 +402,7 @@ export const layoutModule = contract({
   signals: [textWidthChangedSignal],
   settings: [settingStatusBarEntries, settingTextWidthDefault],
   properties: [editorWidthProperty],
-  gives: [give(startsWithOrbit, { id: "layout.boot", feature: "layout.status-bar", data: null }), cmdNarrowText, dialogOffers, cmdResetTextWidth, statusTextWidth, cmdWidenText],
+  gives: [give(startsWithOrbit, { id: "layout.boot", feature: "layout.status-bar", data: null }), cmdNarrowText, dialogOffers, statusOffers, placeOffers, cmdResetTextWidth, statusTextWidth, cmdWidenText],
 });
 
 export type StatusItemOpens = Given;

@@ -1,0 +1,84 @@
+import { compareDecisions, evaluateReview, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
+import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
+import { identities } from "../../shared/held.ts";
+import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle } from "./state.ts";
+import { Versions } from "./versions.ts";
+
+export interface ReviewNow extends ReviewEvaluation {
+  readonly review: ReviewKey; readonly file: FileKey; readonly path: string | null; readonly title: string; readonly fileState: ReviewFileState;
+  /** null: the note isn't here or hasn't been read. */
+  readonly version: string | null;
+  readonly askedBy: { readonly person: string; readonly agent: string | null } | null; readonly enough: Enough; readonly due: Day | null;
+  readonly can: readonly ReviewAction[]; readonly revision: Revision; readonly held: Held;
+  /** The version that the one who looks has answered last, in whatever round: what he compares with. */
+  readonly answered: string | null;
+}
+
+/** The one reading of reviews: the line in a note, the dialog, the lists, the inbox and agents say the same because all of them ask here. */
+export class Reviews {
+  readonly versions: Versions;
+  readonly #context: Context;
+  readonly register: () => Promise<FileRegister | undefined>;
+  constructor(context: Context, register: () => Promise<FileRegister | undefined>) {
+    this.#context = context;
+    this.register = register;
+    this.versions = new Versions(() => this.vault);
+  }
+  get vault(): Files { return this.#context.use(files); }
+  get solo(): boolean { return this.#context.workspace.kind === "solo"; }
+
+  /** What holds of these records, and how they stand for this version, whatever has become of the note. */
+  standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null) {
+    const { me, device } = this.#context, { solo } = this, held = heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), team = solo ? undefined : teamOf(held);
+    return { held, team, evaluation: evaluateReview(held, version, team && { team }) };
+  }
+  /** One review from its records and the version that the note has now. */
+  of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {
+    const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = register?.about(file, look);
+    const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about && about.is !== "unknown" ? about.path : null;
+    const can = mayDo({ person: look.by.person, solo, maintains: solo, writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
+    const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
+    const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
+    return {
+      ...evaluation, answered: answer?.version || null, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
+      askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: held.enough, due: held.due,
+      waiting: about?.is === "here" && evaluation.waiting, can: about?.is === "here" ? can : [], revision: first.$.revision,
+    };
+  }
+
+  #groups(look: Look, register: FileRegister | undefined): readonly (readonly Review[])[] {
+    for (const _ of look.all(registeredFiles)) break; // so that a reader who follows reviews also hears of a note that got another name
+    const groups = new Map<FileKey, Review[]>();
+    for (const row of look.all(reviews)) if (row.file) {
+      const file = canonicalFileKey(register, row.file, look), group = groups.get(file);
+      if (group) group.push(row); else groups.set(file, [row]);
+    }
+    return [...groups].map(([file, rows]) => inOrder(rows, file));
+  }
+  #pathOf(look: Look, register: FileRegister | undefined, rows: readonly Review[]): string | null {
+    const about = register?.about(canonicalFileKey(register, rows[0]!.file!, look), look);
+    return about?.is === "here" && notePrivacy(about.path, look, register) !== "unknown" ? about.path : null;
+  }
+
+  /** At once, with the versions that are known; `versions.read` or `all` gets the rest. */
+  known(look: Look, register: FileRegister | undefined): readonly ReviewNow[] {
+    return this.#groups(look, register).map(rows => { const path = this.#pathOf(look, register, rows); return this.of(look, register, rows, path && this.versions.peek(path, look, register) || null); });
+  }
+  async all(look: Eye): Promise<readonly ReviewNow[]> {
+    const register = await this.register();
+    await this.versions.read(this.#groups(look, register).flatMap(rows => this.#pathOf(look, register, rows) ?? []), look, register);
+    return this.known(look, register);
+  }
+}
+
+export const summaryOf = ({ id, round, kind, version, versionAt, reason, by, at }: ReviewEvaluation["others"][number]) => ({ id, round, kind, version, versionAt, reason, by, at });
+/** The part of an answer that a list, the page and publishing have in common. */
+export const standingOf = ({ askedBy, people, turn, enough, due, can }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "can">) => ({
+  askedBy, turn, enough, due, can, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at ?? null, reason: decision?.reason ?? "", version: decision?.version || null })),
+});
+export const rowOf = (now: ReviewNow): ReviewRow => ({
+  review: now.review, file: now.file, path: now.path, title: now.title, fileState: now.fileState, state: now.state, round: now.round, version: now.version, approvedVersion: now.approvedVersion,
+  reason: now.reason, note: now.note, waiting: now.waiting, since: now.since, others: now.others.map(summaryOf), ...standingOf(now), revision: now.revision,
+});
