@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { signal } from "@preact/signals";
 import { command, contract, implement, offer, operation, Orbit, Refusal, shape, view, way, ways as waysPoint, type Module } from "../../src/kernel/index.ts";
 import { screens, type Screens } from "../../src/ui/host.ts";
+import { createElement } from "preact";
 import { h, state } from "../../src/ui/component.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { EmptyState } from "../../src/ui/parts/empty-state/empty-state.ts";
@@ -40,7 +41,7 @@ describe("frame-elsewhere", () => {
       place: "main",
       when: { device: "computer" },
     });
-    const pdfCmd = command(runPdf, { id: "desk.cmd", name: { zh: "导出 PDF", en: "Export PDF" }, when: { device: "computer" } });
+    const pdfCmd = command(runPdf, { id: "desk.cmd", name: { zh: "导出 PDF", en: "Export PDF" }, input: {}, when: { device: "computer" } });
     const pdfLink = way("link", runPdf, { id: "desk.link", name: { zh: "导出 PDF", en: "Export PDF" }, when: { device: "computer" } });
     const desk = contract({ id: "desk", name: { zh: "导出", en: "Export" }, operations: { runPdf }, gives: [pdfView, pdfCmd, pdfLink] });
     const mod: Module = { of: desk, load: async () => ({ default: implement(desk, () => ({ operations: { runPdf: () => ({}) }, gives: { "desk.view": () => {} } })) }) };
@@ -108,7 +109,7 @@ describe("frame-elsewhere", () => {
       now: sState,
       mod: "Ctrl",
       env: () => ({ workspace: { kind: "solo" }, form: "phone" }),
-      modules: () => [{ id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "", en: "" }, state: "on", takes: [], needs: [], settings: [replaceBuiltinPdf] }],
+      modules: () => [{ id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "", en: "" }, state: "running", takes: [], needs: [], settings: [replaceBuiltinPdf] }],
       pages: () => new Map([["writing", "writing"]]),
       commands: () => [],
     })(searchHost);
@@ -164,11 +165,11 @@ describe("frame-sight", () => {
     scroller.appendChild(hostEl);
 
     let inputEl: HTMLInputElement | null = null;
-    const mounted = mount(env.host, hostEl, () => h("input", { type: "text", ref: (el: HTMLInputElement | null) => { inputEl = el; } }));
+    const mounted = mount(env.host, hostEl, () => createElement("input", { type: "text", ref: (el: HTMLInputElement | null) => { inputEl = el; } }));
     t.after(() => mounted.end());
 
     assert.equal(mounted.element.lang, "en");
-    env.host.language.value = "zh";
+    (env.host.language as { value: "zh" | "en" }).value = "zh";
     assert.equal(mounted.element.lang, "zh-CN");
 
     assert.ok(inputEl);

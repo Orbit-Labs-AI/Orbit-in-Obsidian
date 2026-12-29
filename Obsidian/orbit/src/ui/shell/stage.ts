@@ -1,4 +1,5 @@
 import { computed, untracked } from "@preact/signals";
+import { createElement } from "preact";
 import { pictureLimits, uiWords, type LastPicture, type LastPictures } from "../../contracts/ui.ts";
 import { Refusal, type Given, type Orbit, type Screen, type Stay, type Type, type ViewData } from "../../kernel/index.ts";
 import { h, state, type Child, type Live } from "../component.ts";
@@ -193,7 +194,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
         });
       }
       return [
-        h("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, host.language.value === "zh" ? uiWords.pictured.zh : uiWords.pictured.en),
+        createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, host.language.value === "zh" ? uiWords.pictured.zh : uiWords.pictured.en),
         h(LoadingState, { kind: "line", delay: 0, deadline: 0, label: pair(uiWords.pictured) }),
       ];
     });
