@@ -54,7 +54,7 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   const screen: Screen = { signal, el, input: scope, host: dom.host,
     title: words => { model.title = words; }, close: () => { model.closed++; end.abort(); }, pressed: () => undefined };
   const ui = { here: dom.ground, notes: { show: async (name: string) => { opened.push(name); } }, open: async () => { opened.push("dialog"); } };
-  const context = { signal, use: () => ui, defer: (stop: () => void) => signal.addEventListener("abort", stop) } as unknown as Context;
+  const context = { signal, has: () => true, use: () => ({ ...ui, beside: async () => { opened.push("beside"); } }), defer: (stop: () => void) => signal.addEventListener("abort", stop) } as unknown as Context;
   const part = card(context);
   const settle = async () => {
     for (let i = 0; i < 4; i++) { await new Promise<void>(done => setImmediate(done)); dom.flushFrames(); }
@@ -73,6 +73,31 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   return { el, draw, model, actions, press, settle, opened, part, refresh: () => change.get(syncChanged)?.() };
 }
 
+test("equal copy contents remain visible alongside both file names", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t), one = question();
+  s.model.rows = [{ ...one, issue: { ...one.issue,
+    first: { ...one.issue.first, copy: { path: "A {copy}.md", sum: "A" }, words: "Shared text" },
+    second: { ...one.issue.second, copy: { path: "B {copy}.md", sum: "B" }, words: "Shared text" },
+  } }];
+  await s.draw();
+  assert.equal(s.el.textContent?.match(/Shared text/g)?.length, 2);
+  assert.match(s.el.textContent!, /B \{copy\}\.md/);
+});
+
+test("a copy whose name has braces still shows the text differences and chooses the matching second device", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t), original = question();
+  s.model.rows = [{ ...original, issue: { ...original.issue,
+    first: { ...original.issue.first, copy: { path: "Plan {draft}.md", sum: "A" } },
+    second: { ...original.issue.second, by: { ...by, device: "Tablet" }, copy: { path: "Plan {final}.md", sum: "B" } },
+  } }];
+  await s.draw();
+  assert.match(s.el.textContent!, /Plan \{draft\}\.md/);
+  assert.equal(s.el.querySelectorAll(".orbit-diff").length, 2);
+  s.press("Use Tablet's version");
+  await s.settle();
+  assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "second" }]);
+});
+
 test("one comparison offers whole alternatives, never a choice per hunk; repeated clicks cannot save twice", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t);
   const first = question(), middle = "\n" + "Same\n".repeat(20);
@@ -81,18 +106,33 @@ test("one comparison offers whole alternatives, never a choice per hunk; repeate
     second: { ...first.issue.second, words: "Wednesday" + middle + "Evening" },
   } }];
   await s.draw();
-  assert.equal(s.el.querySelectorAll(".orbit-diff").length, 1);
+  assert.equal(s.el.querySelectorAll(".orbit-diff").length, 2);
   assert.equal(s.el.querySelectorAll(".orbit-diff button").length, 0);
   assert.ok(s.el.querySelector(".orbit-diff summary"));
   const hold = Promise.withResolvers<void>();
   s.model.save = hold.promise;
-  s.press("Keep second");
-  s.press("Keep first");
+  s.press("Use Bo's version");
+  s.press("Use my version");
   await s.settle();
   assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "second" }]);
   hold.resolve();
   await s.settle();
   assert.equal(s.model.closed, 1);
+});
+
+test("two versions are equals: each stands under whose it is, with its own words and its own button, and none is filled or crossed out", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t);
+  await s.draw();
+  assert.equal(s.model.title, "Two versions of “Plan”");
+  const read = [...s.el.querySelectorAll<HTMLElement>(".orbit-pair-half")].map(one => [
+    one.querySelector(".orbit-pair-head")!.textContent, one.querySelector(".orbit-diff-text")!.textContent, [...one.querySelectorAll("mark")].map(mark => mark.textContent), [...one.querySelectorAll("button")].map(button => [button.textContent, button.dataset["tone"]]),
+  ]);
+  assert.deepEqual(read.map(([who]) => who).map(who => /Phone|Tablet/.exec(String(who))?.[0]), ["Phone", "Tablet"]);
+  assert.deepEqual(read.map(one => one.slice(1)), [["Meet Tuesday", ["Tuesday"], [["Use my version", "quiet"]]], ["Meet Wednesday", ["Wednesday"], [["Use Bo's version", "quiet"]]]]);
+  s.model.rows = [{ ...question(), issue: { ...question().issue, second: { ...question().issue.second, by: { ...by, device: "Tablet" } } } }];
+  s.refresh(); await s.settle();
+  s.press("Use Phone's version"); await s.settle();
+  assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "first" }]);
 });
 
 test("a stale answer reloads the reviewed versions and never repeats a choice by itself", { tags: ["sync.conflict-card"] }, async t => {
@@ -125,7 +165,7 @@ test("a slow read cannot replace a newer denial, and the denied card cannot be a
   await s.settle();
   assert.equal(s.model.reads, 2);
   assert.match(s.el.textContent!, /No permission/);
-  assert.doesNotMatch(s.el.textContent!, /Keep first/);
+  assert.doesNotMatch(s.el.textContent!, /Use my version/);
   s.press("Try again");
   await s.settle();
   assert.equal(s.model.reads, 3);

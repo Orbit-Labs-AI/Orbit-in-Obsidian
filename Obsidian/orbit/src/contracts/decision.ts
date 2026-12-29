@@ -1,4 +1,5 @@
 import { happened } from "./activity.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { itemSources } from "./search.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
@@ -62,6 +63,7 @@ const voteFields = {
   objections: byPerson(objection, { zh: "成员对结果的异议", en: "Each person's objection to the outcome" }),
 };
 export const decisions = collection({
+  oldRights: { voters: [], tieBreaker: [] },
   id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" },
   key: { key: decision }, shownAs: "question",
   fields: {
@@ -85,6 +87,7 @@ export const decisions = collection({
   replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
 });
 export type Decision = Rec<typeof decisions>;
+export const oldDecisionWriter = oldWriter(decisions, "decision.record");
 
 export const decisionFields = {
   question: { zh: "问题", en: "Question" }, options: { zh: "选项", en: "Options" }, points: { zh: "优缺点", en: "For and against" }, background: { zh: "背景", en: "Background" },
@@ -630,7 +633,7 @@ export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
   collections: [decisions, decisionDrafts, placementIndex, proposals], reads: [registeredFiles, projects, tasks],
-  operations: { applyDecision, archiveDecision, conclude, copyDecision, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importLegacyDecisionDrafts, keepDecisionDraft, keepPlacements, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, placeDecision, decisionPlaces, propose, purgeDecisionDraft, quickDecision, reopenDecision, requestDecision, restoreDecision, restoreDecisionDraft, reword, startVote, undoPlacement, updateDecision, vote, withdraw },
+  operations: { applyDecision, archiveDecision, conclude, copyDecision, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importTeam: oldDecisionWriter.team, importSolo: oldDecisionWriter.solo, importLegacyDecisionDrafts, keepDecisionDraft, keepPlacements, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, placeDecision, decisionPlaces, propose, purgeDecisionDraft, quickDecision, reopenDecision, requestDecision, restoreDecision, restoreDecisionDraft, reword, startVote, undoPlacement, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,
@@ -647,6 +650,7 @@ export const decisionModule = contract({
     decisionsBlockKind,
     give(managedNotes, { id: "decision.notes", feature: "decision.place", data: {} }),
     give(parts, { id: "decision.of-project", feature: "project.page", data: { on: ["project"], name: { zh: "决策", en: "Decisions" }, place: "folded", order: 200, as: "rows" } }),
+    give(oldKinds, { id: "decision.old", feature: "decision.record", data: { feature: "decision.record" } }),
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
