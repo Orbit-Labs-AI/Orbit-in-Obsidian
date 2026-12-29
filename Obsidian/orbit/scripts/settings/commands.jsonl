@@ -31,6 +31,8 @@
 {"id":"graph.open","name":{"zh":"打开依赖图","en":"Open the dependency graph"}}
 {"id":"history.open","name":{"zh":"查看修改记录","en":"Show the history of this note"},"when":"a note is open","replaces":["personal/orbit-personal/command/show-history"]}
 {"id":"identity.open","name":{"zh":"打开身份与设备","en":"Open identity and devices"},"replaces":["team/orbit-identity/command/open-identity","team/orbit-identity/command/publish-member-card"]}
+{"id":"identity.open-groups","name":{"zh":"查看小组","en":"Show groups"},"when":"team"}
+{"id":"identity.open-members","name":{"zh":"查看团队成员","en":"Show team members"},"when":"team"}
 {"id":"inbox.mark-read","name":{"zh":"把收件箱全部标为已读","en":"Mark everything in the inbox as read"},"when":"something is unread","replaces":["team/orbit-notify/command/mark-all-read","personal/orbit-notify/command/mark-notices-read"]}
 {"id":"inbox.open","name":{"zh":"打开收件箱","en":"Open the inbox"},"replaces":["team/orbit-notify/command/open-inbox","personal/orbit-notify/command/open-inbox","team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
 {"id":"layout.narrow-text","name":{"zh":"收窄正文","en":"Make text narrower"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-narrower","personal/orbit-personal/command/text-width-narrower"]}
