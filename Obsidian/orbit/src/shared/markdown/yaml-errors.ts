@@ -1,4 +1,7 @@
 import { Lexer, type LineCounter, type YAMLError } from "yaml";
+import { DEFAULT_YAML_LIMITS } from "./yaml-core.ts";
+
+export { DEFAULT_YAML_LIMITS };
 
 export type PropertiesLineNumber = number;
 
@@ -11,16 +14,6 @@ export interface YamlLimits {
   readonly maxOperations: number;
   readonly maxValueNodes: number;
 }
-
-export const DEFAULT_YAML_LIMITS: Readonly<YamlLimits> = Object.freeze({
-  maxChars: 256 * 1024,
-  maxLines: 2000,
-  maxDepth: 32,
-  maxKeys: 2000,
-  maxAliases: 50,
-  maxOperations: 1000,
-  maxValueNodes: 10000,
-});
 
 export interface KnownObsidianDifference {
   readonly id: string;
