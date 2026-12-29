@@ -4,6 +4,7 @@ export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
 export { screens, type Host, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
+export { linkAddress, readLink } from "./shell/links.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export { Contribution } from "./contribution.ts";
