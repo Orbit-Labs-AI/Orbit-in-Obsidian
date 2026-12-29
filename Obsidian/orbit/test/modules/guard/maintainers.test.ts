@@ -440,7 +440,7 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
       last: { act: "d1.1", n: 1, device: "d1" },
     };
     const verified = resolveRoster({
-      roster: TEAM_ROSTER_KEY,
+      roster: TEAM_ROSTER_KEY, administrator: null,
       members: ["alice"],
       written: ["alice"],
       terms: {},
@@ -487,7 +487,7 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     const maintActor = { person: "alice", device: "d1", maintains: true, solo: false, now: 1, restores: false };
     const soloActor = { person: "me", device: "d1", maintains: false, solo: true, now: 1, restores: false };
     const existing = {
-      roster: TEAM_ROSTER_KEY, members: ["alice"], written: ["alice"], terms: {}, logins: {}, genesis: null, source: "store" as const,
+      roster: TEAM_ROSTER_KEY, administrator: null, members: ["alice"], written: ["alice"], terms: {}, logins: {}, genesis: null, source: "store" as const,
       $: {
         of: maintainerRoster.id,
         revision: "" as Revision,
@@ -675,11 +675,11 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
       deepStrictEqual(bob.getApi()!.people(), ["alice", "bob", "carol"]);
       await rejects(world.finish(b.me.call(handOverMaintainers, { remove: ["alice"] }, { press: b.press() })), reason("denied"));
       strictEqual(bob.getApi()!.administrator(), "alice");
-      const before = b.store.table(maintainerRoster).get(TEAM_ROSTER_KEY)!;
+      const before = b.me.get(maintainerRoster, TEAM_ROSTER_KEY)!;
       const change = { is: "change", key: TEAM_ROSTER_KEY, before, field: "administrator", old: "alice", new: "bob" } as const;
       strictEqual(checkMaintainerRecord(change, { person: "bob", maintains: true, solo: false }).yes, false);
       strictEqual(checkMaintainerRecord(change, { person: "alice", maintains: true, solo: false, agent: {} }).yes, false);
-      strictEqual(resolveRoster({ ...before, administrator: undefined }).administrator, null);
+      strictEqual(resolveRoster({ ...before, administrator: null }).administrator, null);
       await world.finish(a.me.call(handOverMaintainers, { successor: "carol" }, { press: a.press() }));
       await world.finish(a.still());
       strictEqual(alice.getApi()!.administrator(), "carol");
