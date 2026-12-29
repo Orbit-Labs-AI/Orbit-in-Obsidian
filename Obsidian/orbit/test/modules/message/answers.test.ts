@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RequestRow } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, type RequestRow } from "../../../src/contracts/agent.ts";
 import { commentModule, createComment, itemRules, type ItemRule } from "../../../src/contracts/comment.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
@@ -12,7 +12,8 @@ import { taskModule } from "../../../src/contracts/task.ts";
 import type { Module, Operation, Options, Speaker } from "../../../src/kernel/index.ts";
 import { activeRequestsFor } from "../../../src/modules/message/asking.ts";
 import { World } from "../../kit/world/world.ts";
-import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
+import { Bench } from "../agent/bench.ts";
+import { documentEntry, VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
 const extraModules: readonly Module[] = [
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
@@ -87,6 +88,30 @@ test("message.answers: concernOf governs item discussions; unauthorized agents a
   assert.deepEqual(rule.of(m1, meStay), { is: "deleted" });
   assert.deepEqual(rule.of(m1, piStay), { is: "deleted" });
   assert.deepEqual(rule.of(m1, scoutStay), { is: "missing" });
+});
+
+test("message.withdraw stops the working request and aborts its run", { tags: ["message.withdraw", "message.waiting", "agent.stop"] }, async t => {
+  const bench = new Bench({ more: [documentEntry, ...extraModules] });
+  bench.program.work = ({ signal }) => new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
+  await bench.open();
+  t.after(() => bench.device.close());
+
+  const { me } = bench.orbit;
+  const text = "Check the dock.";
+  const { out: { message } } = await bench.soon(me.call(createMessage, {
+    to: [{ to: "agent", person: "ada", agent: BUILT_IN }], text,
+  }));
+  const { revision } = me.get(messages, message)!.$;
+  const { ask } = await bench.send(bench.request({
+    about: [{ on: { to: "item", item: message }, seen: revision, words: text, why: "here" }],
+  }));
+  assert.equal(bench.row(ask.request)?.state, "working");
+  const { signal } = bench.program.runs[0]!;
+  assert.equal(signal.aborted, false);
+
+  await bench.soon(me.call(withdrawMessage, { message }, { expect: revision }));
+  assert.equal(bench.row(ask.request)?.state, "stopped");
+  assert.equal(signal.aborted, true);
 });
 
 test("message.asking: activeRequestsFor selects only working requests on the withdrawn message", { tags: ["message.waiting", "message.withdraw"] }, () => {
