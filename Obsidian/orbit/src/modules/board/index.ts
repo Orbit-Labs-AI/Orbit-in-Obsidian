@@ -92,7 +92,7 @@ export default implement(boardModule, context => {
       listBoard: (input, eye) => read(eye, input),
     },
     gives: {
-      "board.card": openTasks(async (eye, view) => (await read(eye, { view, limit: 1 })).count),
+      "board.card": openTasks(async (eye, view) => (await read(eye, { view, limit: 1 })).count, context.workspace.kind === "solo"),
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
     },
   }
