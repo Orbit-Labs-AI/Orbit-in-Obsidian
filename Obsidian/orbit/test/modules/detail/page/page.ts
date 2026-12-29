@@ -10,25 +10,25 @@ import { named } from "../../identity/named.ts";
 import { kept, room, standIn } from "./fields.ts";
 import { rights } from "./rights.ts";
 
-const modules: readonly Module[] = [
+export const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
 ];
-function memory(): Disk {
+export function memory(): Disk {
   const files = new Map<string, string>();
   return {
     async list(folder) { return [...files.keys()].filter(name => name.startsWith(folder)).sort(); }, async read(path) { return files.get(path); }, async write(path, text) { files.set(path, text); }, async flush() {},
     async rename(from, to) { files.set(to, files.get(from)!); files.delete(from); }, async remove(path) { files.delete(path); }, watch() {},
   };
 }
-const kernel = (): Kernel => ({
+export const kernel = (): Kernel => ({
   disk: memory(), local: memory(),
   clock: { now: () => Date.now(), wait: (ms, signal) => new Promise(done => { const id = setTimeout(done, ms); signal.addEventListener("abort", () => { clearTimeout(id); done(); }, { once: true }); }), woke() {}, frame: () => new Promise(done => requestAnimationFrame(() => done())), idle: () => new Promise(done => setTimeout(done, 1)) },
   random: length => Array.from(crypto.getRandomValues(new Uint8Array(length)), one => "abcdefghijklmnopqrstuvwxyz0123456789"[one % 36]).join(""),
   hash: async text => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), one => one.toString(16).padStart(2, "0")).join(""),
 });
 
-function wear(name: string, size: string) {
+export function wear(name: string, size: string) {
   document.body.className = `theme-${name.endsWith("-dark") ? "dark" : "light"} mod-macos`;
   document.body.style.cssText = Object.entries((themes as Record<string, Record<string, string>>)[name] ?? {}).map(([key, value]) => `${key}:${value}`).join(";");
   document.body.style.setProperty("--font-text-size", `${size}px`);

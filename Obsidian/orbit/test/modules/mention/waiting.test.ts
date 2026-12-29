@@ -40,7 +40,7 @@ class Open extends Desk {
     ] });
     this.notes = notes;
     const bench = this, { device } = this, setup = device.setup.bind(device), seat = {
-      host, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
+      host, here: host.home, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
       pressed: (event: Event): Gesture | undefined => { if (event.type !== "real" && event.type !== "click") return undefined; bench.pressed++; return bench.orbit.press(); },
     } as unknown as Screens;
     this.seat = seat;
@@ -383,7 +383,8 @@ test("that box is there again after the note was closed and after a restart, unt
 });
 
 test("an end without an answer is told too, also after a restart, until it is put away; an answer in its place needs no box", { tags: ["mention.ask-here", "agent.progress"] }, async () => {
-  const failed = await new Open().open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
+  const { host, win, dispose } = domHost();
+  const failed = await new Open(undefined, undefined, host).open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
   failed.program.work = () => end.promise;
   await failed.press(from);
   await cut(failed, `${ASK}\n\n`);
@@ -393,25 +394,54 @@ test("an end without an answer is told too, also after a restart, until it is pu
   await failed.device.close();
   await failed.open();
   assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
-  await failed.soon(failed.orbit.me.call(putAwayRequest, { request: failed.rows()[0]!.request, at: "2026-12-29T00:00:00.000Z" }));
+  const by = failed.orbit.as({ person: failed.orbit.me.me, agent: { id: "alphaino" } }, "agent");
+  const input = { request: failed.rows()[0]!.request, at: new Date(failed.world.now).toISOString() };
+  await failed.soon(by.call(putAwayRequest, input));
+  await failed.pass();
+  assert.deepEqual(failed.panels, []);
+  assert.match(win.document.body.textContent!, /Request hidden/);
+  const undo = [...win.document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Undo");
+  assert.ok(undo);
+  undo.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+  await failed.pass();
+  assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
+  await failed.soon(failed.orbit.me.call(putAwayRequest, input));
   await failed.pass();
   assert.deepEqual(failed.panels, []);
   await failed.device.close();
   await failed.open();
   assert.deepEqual(failed.panels, []);
+  dispose();
 
-  const answered = await new Open().open(), { go } = await working(answered);
-  answered.hear("closed");
-  answered.unwatch();
-  answered.picks = [];
-  await answered.device.close();
-  await answered.open();
-  assert.deepEqual([answered.rows().map(({ why }) => why), answered.panels.map(({ id }) => id)], [["interrupted"], ["left"]]);
-  await go();
   const calm = await new Open().open();
   await calm.press((await calm.pick()).from);
   await cut(calm, `${ASK}\n\n`);
   assert.deepEqual([calm.rows().map(({ state }) => state), calm.panels], [["answered"], []]);
+});
+
+test("after an interruption only a saved preview reattaches to the paragraph; neither case sends again", { tags: ["mention.ask-here", "agent.answer-in-note", "agent.progress"] }, async () => {
+  for (const preview of [false, true]) {
+    const note = await new Open().open(), end = Promise.withResolvers<null>();
+    note.program.work = async handoff => {
+      if (preview) note.begin(handoff).say(TEXT);
+      return end.promise;
+    };
+    await note.press((await note.pick()).from);
+    note.hear("closed");
+    note.unwatch();
+    note.picks = [];
+    await note.device.close();
+    await note.open();
+    await note.pass(60_000);
+    assert.deepEqual(note.rows().map(({ why }) => why), ["interrupted"]);
+    assert.deepEqual([...note.orbit.me.all(answers)].map(({ text }) => text), preview ? [TEXT] : []);
+    if (preview) assert.deepEqual(boxes(note).map(([, line]) => line), [ASK]);
+    else assert.deepEqual(note.panels.map(({ id }) => id), ["left"]);
+    assert.deepEqual([note.asked.length, note.stored(), note.text], [1, 0, around(ASK)]);
+    end.resolve(null);
+    await note.pass();
+    await note.device.close();
+  }
 });
 
 test("a second pane of the note shows no box while the question stands in the first", { tags: ["mention.ask-here"] }, async () => {
