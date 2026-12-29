@@ -1,6 +1,6 @@
 import {
   collection, command, event, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting, settingsPart, shape, signal,
-  text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values, type When,
+  text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import type { Guard } from "./guard.ts";
