@@ -40,7 +40,7 @@ Each request is one row in `model.exchanges`, on this device. It is written at t
 
 ## The page Agents
 
-The part `model.accounts` ([page.ts](page.ts)) writes the top of that page from five answers: `model.status`, `model.list`, `model.list-accounts`, `model.list-usage` and `auth.list-accounts`. It names one thing to do at a time, with its ways out, then says who answers, who pays, who receives the text and what this month has cost, and lists the accounts. After the account in use is removed, the others at that provider are offered by name and none is chosen.
+The part `model.accounts` ([page.ts](page.ts)) writes the top of that page from five answers: `model.status`, `model.list`, `model.list-accounts`, `model.list-usage` and `auth.list-accounts`. It begins with the state: whether the agents can answer, or the one thing that keeps them from it, with its ways out. Below it stands a row for the model, the thinking level, the account that pays, the recipient and the use of this month, each with its explanation, and then the accounts. After the account in use is removed, the others at that provider are offered by name and none is chosen.
 
 The dialogs are `model.pick`, `model.terms` and `model.month` ([dialogs.ts](dialogs.ts)). `model.terms` first asks for the plan of `model.create-consent` (a dry run) and passes on its `seal` with the press. A yes keeps what was read. When something of it changes, `model.status` says which part, and the dialog shows the earlier text below the new one.
 

@@ -133,7 +133,7 @@ const nowhere = async (label: string) => {
 const flow: [string, () => Promise<void>][] = [
   ["from nothing to a page that has nothing left to do", async () => {
     await open();
-    await says(t("还没有连接模型账号", "No model account is connected yet"));
+    await says(t("尚未连接模型账号", "No model account connected yet"));
     await pane.picture("empty");
     await connect(key);
     await pane.picture("connect");
@@ -141,7 +141,7 @@ const flow: [string, () => Promise<void>][] = [
     else await pane.key("Enter", "Enter", 13);
     await chooseModel("Gemini 4 Neon", scenario !== "phone");
     await agree();
-    await pane.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo"));
+    await pane.until("nothing is left to do", () => !!document.querySelector('.orbit-setting-state[data-tone="good"]'));
     await pane.picture("done");
     if (scenario === "phone") {
       const room = await pane.run(() => {
@@ -167,16 +167,15 @@ const flow: [string, () => Promise<void>][] = [
       await pane.key("Escape", "Escape", 27);
     }
   }],
-  ["another model and another level, by the words of the sentence", async () => {
-    await press("the level", t("中", "Medium"));
-    await press("another", t("高", "High"));
-    await says(t("思考档位为 高", "thinking level High").replace(" 高", "高"));
+  ["another level, by one press beside its explanation", async () => {
+    await press("another level", t("高", "High"));
+    await pane.until("it is chosen", words => [...document.querySelectorAll<HTMLElement>('.orbit-setting-row [role="radio"][aria-checked="true"]')].some(one => one.innerText.trim() === words), t("高", "High"));
   }],
   ["the one in use of two is removed: the other is offered by name and pays only after a press", async () => {
     await connect(second);
     await press("save", t("连接", "Connect"));
     await closed();
-    await act("Google 2", t("改名", "Rename"));
+    await act("Google 2", t("重命名", "Rename"));
     await into(text, "Home");
     await press("save", t("保存", "Save"));
     await closed();
@@ -300,7 +299,7 @@ const everywhere = async (name: string, frame: string) => {
 const looks: [string, () => Promise<void>][] = [
   ["the page with nothing, and the dialog for a key", async () => {
     await open();
-    await says(t("还没有连接模型账号", "No model account is connected yet"));
+    await says(t("尚未连接模型账号", "No model account connected yet"));
     await everywhere("empty", page);
     await connect(key);
     await everywhere("connect", dialog);
@@ -329,14 +328,14 @@ const looks: [string, () => Promise<void>][] = [
     }, name, used, refused);
     await ask("one", { read: 48_200, reread: 0, cacheWrite: 0, written: 2_310, cost: 179_250 });
     await ask("two", { read: 1_200, reread: 0, cacheWrite: 0, written: 900, cost: 17_100 });
-    await says(t("本月到现在约 0.20 美元", "has spent about $0.20 so far this month"));
+    await says(t("约 0.20 美元", "about $0.20"));
     await press("the month", t("约 0.20 美元", "about $0.20"));
     await says(t("2 次请求", "requests: 2"));
     await everywhere("month", dialog);
     await pane.key("Escape", "Escape", 27);
     await closed();
     await ask("three", null, "used-up");
-    await says(t("额度或余额用完了", "its allowance or credit is used up"));
+    await says(t("额度或余额可能已用完", "may be used up"));
     await everywhere("used-up", page);
   }],
 ];
@@ -361,7 +360,7 @@ const phone: [string, () => Promise<void>][] = [
   }],
   flow[0]!,
   ["the actions of an account stand behind one sign, and another name for the one that pays is read once more", async () => {
-    await act("Google", t("改名", "Rename"));
+    await act("Google", t("重命名", "Rename"));
     await into(text, "Work");
     await press("save", t("保存", "Save"));
     await closed();
@@ -378,11 +377,11 @@ const phone: [string, () => Promise<void>][] = [
       const { terms, blocked } = (await orbit.me.call(orbit.named("model.status"), {})).out;
       return [blocked, terms?.month.limit, terms?.answer, terms?.accountLabel];
     }), [null, 7, 8000, "Work"]);
-    await says("7 US dollars");
+    await pane.until("the budget", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes("Most per month") && one.querySelector("input")?.value === "7"));
     await nowhere("Work");
-    await press("the length", "as long as the question needs");
+    await press("the length", t("按需要", "As needed"));
     await press("briefly", "Short");
-    await says("AlphainO answers briefly");
+    await pane.until("the length", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes("Length of answers") && one.innerText.includes("Short")));
     await hand.picture("changed");
   }],
 ];

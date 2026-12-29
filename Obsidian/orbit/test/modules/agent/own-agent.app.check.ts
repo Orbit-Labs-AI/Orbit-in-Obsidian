@@ -85,7 +85,7 @@ const begin: Steps = [
     await hand.picture("0-terms");
     await pressBelow("agree", "Agree");
     await closed();
-    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Your Google account pays."));
+    await hand.until("nothing is left to do", () => !!document.querySelector('.orbit-setting-state[data-tone="good"]'));
     await hand.picture("0-ready");
     await hand.run(() => { (window as any).app.setting.close(); });
   }],

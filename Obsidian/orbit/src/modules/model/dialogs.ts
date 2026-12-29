@@ -90,7 +90,7 @@ const PickModel = component({
         h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
       ],
     }] }),
-    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label === one.providerName ? "" : `“${payer.label}”`)) }),
+    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label)) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });
