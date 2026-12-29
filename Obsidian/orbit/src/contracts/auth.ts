@@ -1,6 +1,8 @@
 import {
-  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, whole, writes, type Gesture, type Of, type Speaker,
+  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, whole, writes, type Gesture, type Look, type Of, type Speaker,
 } from "../kernel/index.ts";
+import { requests } from "./agent.ts";
+import { programs } from "./crew.ts";
 import { supplies } from "./door.ts";
 import { net, secrets, surroundings } from "./services.ts";
 
@@ -34,7 +36,11 @@ const standing = shape({ state, blocked });
 export type Standing = Of<typeof standing>;
 const line = shape({ account, provider, providerName: text(80), label, method: one(["api-key"]), checked: orNull(moment()), ...standing.fields });
 export type AccountLine = Of<typeof line>;
-const way = shape({ provider, providerName: text(80), method: one(["api-key", "plan"]), name: words, blocked });
+const way = shape({
+  provider, providerName: text(80), method: one(["api-key", "server", "program", "plan"]), name: words, says: words,
+  act: one(["connect", "check", "open", "choose", "none"]), blocked,
+  key: maybe(text(80)), notice: maybe(shape({ id: text(80), says: words })),
+});
 export type ConnectWay = Of<typeof way>;
 
 const gone = { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." };
@@ -136,14 +142,19 @@ export const keyUsers = point<Record<never, never>, (keys: Keys) => void>({
   id: "auth.key-users", feature: "auth.api-key", name: { zh: "用密钥发送请求", en: "Sending with a key" },
 });
 
+/** A way to a model that another module knows: a server of the person's own, or an installed program. With `keyAt` it takes a key, which goes to nothing outside that address. */
+export interface OtherWay extends ConnectWay { readonly keyAt?: string }
+export const otherWays = point<Record<never, never>, (look: Look) => readonly OtherWay[]>({
+  id: "auth.other-ways", feature: "auth.ways", name: { zh: "其他连接方式", en: "Other ways to a model" },
+});
 /** The person has connected an account, or given one another key, and its provider accepts it. */
 export const connected = signal<AccountKey>({ id: "auth.connected", feature: "auth.api-key", name: { zh: "账号已连接", en: "An account is connected" } });
 
 export const authModule = contract({
   id: "auth", name: { zh: "账号", en: "Accounts" }, what: { zh: "连接模型服务商，把密钥保存在钥匙串里。", en: "Connects model providers and keeps the keys in the keychain." },
-  collections: [accounts],
+  collections: [accounts], reads: [programs, requests],
   operations: { checkAccount, createAccount, deleteAccount, finishRemoval, listAccounts, listWays, updateAccount },
-  points: [keyEntry, keyUsers],
+  points: [keyEntry, keyUsers, otherWays],
   signals: [connected],
   gives: [
     connecting,

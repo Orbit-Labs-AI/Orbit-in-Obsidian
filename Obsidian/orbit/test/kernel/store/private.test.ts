@@ -323,7 +323,7 @@ test("a private plan keeps both the approval and the resulting change private", 
   const input = { id, title: "Changed" }, options = { key: "edit", expect: me.get(notes, id)!.$.revision };
   await assert.rejects(Promise.resolve(agent.call(rename, input, options)), { code: "ask-first" });
   const question = [...me.all(questions)][0]!;
-  await me.call(agree, { question: question.key }, { press: orbit.press() });
+  await me.call(agree, { questions: [question.key] }, { press: orbit.press() });
   assert.equal(contents(disk, "log/"), "");
   await agent.call(rename, input, { ...options, plan: question.plan.seal });
   assert.equal(me.get(notes, id)?.title, input.title);
@@ -472,6 +472,31 @@ test("a concurrent common edit does not wait for Git proof; cancelling the priva
   await assert.rejects(cancelled, { code: "cancelled" });
   assert.equal(contents(disk, "private/log/"), "");
   assert.equal(me.get(notes, other.out)?.title, common.title);
+  await orbit.close();
+});
+
+test("one approval batch keeps private and shared answers in their own logs", { tags: ["ops.dispatch"] }, async () => {
+  const { me, orbit, disk } = await start();
+  const agent = orbit.as({ person: "ann", agent: { id: "helper" } }, "agent");
+  for (const input of [secret, common]) {
+    const { out: id } = await me.call(write, input);
+    await assert.rejects(Promise.resolve(agent.call(rename, { id, title: "reviewed" }, {
+      key: id, expect: me.get(notes, id)!.$.revision,
+    })), { code: "ask-first" });
+  }
+  const pending = [...me.all(questions)], input = { questions: pending.map(row => row.key) };
+  assert.deepEqual(pending.map(row => !!row.plan.private).sort(), [false, true]);
+  const { out } = await me.call(agree, input, { press: orbit.press(), key: "both" });
+  assert.deepEqual(out.answers.map(answer => answer.status), ["approved", "approved"]);
+  for (const [i, row] of pending.entries()) {
+    const answer = out.answers[i]!, mine = !!row.plan.private;
+    assert.ok(answer.act);
+    assert.equal(orbit.store.privateAct(answer.act), mine);
+    assert.equal(contents(disk, "private/log/").includes(row.plan.seal), mine);
+    assert.equal(contents(disk, "log/").includes(row.plan.seal), !mine);
+    assert.ok(!contents(disk, "log/").includes(row.key));
+  }
+  assert.deepEqual((await me.call(agree, input, { press: orbit.press(), key: "both" })).out, out);
   await orbit.close();
 });
 

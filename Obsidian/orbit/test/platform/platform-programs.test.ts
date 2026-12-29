@@ -1,10 +1,62 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { entry, environment } from "../../src/platform/desktop/program.ts";
 import { test } from "node:test";
 import { createDesktopProcesses, finishGroup, stopPid } from "../../src/platform/desktop/processes.ts";
 
 const script = join(import.meta.dirname, "desktop/program.mjs");
 const program = process.execPath;
+
+const gh = { program: "gh", args: ["auth", "token", "--hostname", "github.com"], env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } };
+const git = { program: "git", args: ["credential", "fill"], input: "protocol=https\nhost=github.com\n\n",
+  env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" } };
+
+test("desktop Forge accepts only prompt-free GitHub probes, outside the vault and without interactive input", async t => {
+  const bin = await mkdtemp(join(process.env.ORBIT_GATE_OUT ?? tmpdir(), "orbit-program-"));
+  const original = process.env.PATH;
+  t.after(async () => {
+    if (original === undefined) delete process.env.PATH;
+    else process.env.PATH = original;
+    await rm(bin, { recursive: true, force: true });
+  });
+  const header = process.platform === "win32" ? [0x4d, 0x5a, 0, 0] : [0x7f, 0x45, 0x4c, 0x46];
+  for (const name of ["gh", "gh.exe", "git", "git.exe"]) await writeFile(join(bin, name), Buffer.from(header));
+  process.env.PATH = bin;
+  const vault = import.meta.dirname;
+  assert.deepEqual((await entry({ program: "git", args: ["--version"] }, vault)).args, ["--version"]);
+  for (const command of [
+    gh, { ...gh, program: "gh.exe", args: [...gh.args, "--user", "Ada-1"] },
+    git, { ...git, program: "git.exe", input: "protocol=https\nhost=github.com\nusername=Ada-1\n\n" },
+  ]) {
+    const approved = await entry(command, vault);
+    assert.deepEqual(approved.args, command.args);
+    assert.equal(dirname(approved.at), bin);
+    assert.equal(approved.env.PATH, bin);
+    for (const [key, value] of Object.entries(command.env)) assert.equal(approved.env[key], value);
+    await assert.rejects(entry(command, vault, "open"), { code: "forbidden" });
+    for (const change of [{ cwd: vault }, { files: { "extra.txt": "unrequested" } }, { env: {} }, { env: { ...command.env, PATH: bin } }, { env: { ...command.env, LD_PRELOAD: "other" } }])
+      await assert.rejects(entry({ ...command, ...change }, vault), { code: "forbidden" });
+  }
+  for (const command of [
+    { ...gh, args: ["auth", "login"] }, { ...gh, args: [...gh.args, "--show-token"] },
+    { ...gh, args: [...gh.args, "--user", "-option"] }, { ...gh, args: [...gh.args.slice(0, 3), "other.test"] },
+    { ...gh, input: "" }, { ...gh, env: { GH_PROMPT_DISABLED: "0" } },
+    { ...git, args: ["status"] }, { ...git, args: [...git.args, "extra"] }, { ...git, input: "protocol=https\nhost=other.test\n\n" },
+    { ...git, input: "protocol=https\nhost=github.com\nusername=ada\nextra=true\n\n" }, { ...git, input: git.input + "\n" },
+    { ...git, input: new TextEncoder().encode(git.input) }, { ...git, env: { ...git.env, GIT_ASKPASS: "other" } },
+  ]) await assert.rejects(entry(command, vault), { code: "forbidden" });
+});
+
+test("desktop prompt variables accept only their fixed values and never supply a search path", () => {
+  const fixed = { ...gh.env, ...git.env };
+  const safe = environment({ ...fixed, PATH: "/other", LD_PRELOAD: "other" });
+  for (const [key, value] of Object.entries(fixed)) assert.equal(safe[key], value);
+  assert.equal(safe.PATH, undefined);
+  assert.equal(safe.LD_PRELOAD, undefined);
+  for (const key of Object.keys(fixed)) assert.equal(environment({ [key]: "other" })[key], undefined);
+});
 
 test("aborting a live desktop command closes it instead of reporting success", async t => {
   const controller = createDesktopProcesses({ signal: t.signal });
@@ -39,7 +91,7 @@ test("a batch wrapper tells the person to choose an executable or interpreter en
 });
 
 test("neither interactive nor ordinary launches accept an inline command, a shell, or a script from the vault", { tags: ["agent.programs"] }, async t => {
-  const host = createDesktopProcesses({ signal: t.signal, maxConcurrent: 1, defaultCwd: import.meta.dirname });
+  const host = createDesktopProcesses({ signal: t.signal, maxConcurrent: 1, vault: import.meta.dirname });
   t.after(() => host.dispose());
   for (const command of [
     { program, args: ["-e", "process.exit(0)"] }, { program, args: ["--eval=0"] },

@@ -229,7 +229,7 @@ export const page: Draw = (screen, stay) => {
       review.value = null;
       notice.value = out.accepted
         ? ["已确认并应用设置。", "Confirmed and applied."]
-        : ["状态已变化，请重新核对。", "Setup changed before confirmation. Check again."];
+        : ["设置已修改，请重新核对。", "Setup changed before confirmation. Check again."];
     });
 
     const openSyncSettings = runAction(async () => {
