@@ -96,7 +96,7 @@ export function oldMessages(context: Pick<Context, "items">): OldKind<typeof mes
           yield { remark: { is: "garbled", path, says: reason.garbled, words: text }, unread: true, private: true };
         }
       }
-      if (source.edition === "personal" && source.device && source.device.edition !== "team") {
+      if (source.edition === "personal" && source.device) {
         let reports: Promise<PersonalReports> | undefined;
         const stop = context.items(reportSources, items => {
           reports = items.find(item => item.module === "notify" && item.id === "notify.personal-reports")?.load();

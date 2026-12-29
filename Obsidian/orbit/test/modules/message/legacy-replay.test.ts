@@ -31,7 +31,7 @@ async function move(t: TestContext, edition: OldDevice["edition"], login = "lee"
     now: () => world.now,
     workspace: edition === "personal" ? "solo" : "team", maintainer: true, roster: [], movedAt: "2026-12-28T08:00:00.000Z",
     device: {
-      edition, ids: [state], login: null, entries: () => ({ "orbit-notify-device-id": local }),
+      edition: edition === "mixed" ? "team" : edition, ids: [state], login: null, entries: () => ({ "orbit-notify-device-id": local }),
       async file(id, path) { assert.equal(id, "orbit-notify"); reads.push(path); return plugin.get(path) ?? null; },
       async list() { return [...plugin.keys()]; },
     },
