@@ -1,6 +1,7 @@
 // Projects, notes and checkboxes of the board in the real Obsidian: node test/modules/board/belongs.app.check.ts [wide|phone] [zh|en] [folder for pictures]
 import assert from "node:assert/strict"
 import { join } from "node:path"
+import { pastFirstPage } from "../../e2e/hand.ts"
 import { Stand } from "../../ui/centre/stand.ts"
 
 const [form = "wide", language = "zh", shots = process.env["ORBIT_GATE_OUT"]] = process.argv.slice(2) as ["wide" | "phone", "zh" | "en", string?]
@@ -33,6 +34,7 @@ const box = (words: string) => hand.run(words => { const one = [...document.quer
 try {
   await stand.start(language)
   await stand.size(form)
+  await pastFirstPage(hand)
   console.log(`stands after ${Date.now() - began} ms`)
   const made = await hand.run(async (texts: Record<string, string>) => {
     const { vault } = (window as any).app
