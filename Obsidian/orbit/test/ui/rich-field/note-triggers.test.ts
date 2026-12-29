@@ -126,6 +126,47 @@ test("fast Enter replaces through the live caret, but a stale menu cannot erase 
   assert.deepEqual(chosen, ["al"]);
 });
 
+for (const [how, suffix, expected] of [
+  ["Enter", "a", "@Alan Wu "],
+  ["Enter", "x", "@Alx"],
+  ["late", "a", "@Ala"],
+  ["Mod+Enter", "a", "@Alan Wu "],
+  ["click", "a", "@AlphainO "],
+] as const) {
+  test(`${how} on stale suggestions after typing @Al${suffix} selects only the intended row`, { tags: ["editor.insert-menu"] }, async () => {
+    const fake = makeFakeView("@Al", 3);
+    const list = new Triggers({ workspace: {} } as App);
+    const calls: string[] = [];
+    const chosen: string[] = [];
+    list.add<string>({
+      id: "mention.at", opens: "@", now: "Ask",
+      find({ query }) {
+        calls.push(query);
+        if (query === "Al") return ["AlphainO", "Alan Wu"];
+        if (how === "late") return Promise.resolve(["Alan Wu"]);
+        return { items: query === "Ala" ? ["Alan Wu"] : [], more: Promise.resolve([]) };
+      },
+      show() {}, text: name => "@" + name + " ", value: name => name,
+      chosen: name => { chosen.push(name); },
+    });
+    assert.ok(list.onTrigger({ line: 0, ch: 3 }, fake.editor));
+    const rows = await list.getSuggestions();
+    (list as unknown as SuggestList).suggestions!.setSuggestions!(rows);
+    fake.view.dispatch({ changes: { from: 3, insert: suffix }, selection: { anchor: 4 } });
+    if (how === "late") list.onTrigger({ line: 0, ch: 4 }, fake.editor);
+    if (how === "Mod+Enter") {
+      const keys = (list.scope as unknown as { keys: { key: string; modifiers: string[]; func(e: unknown): unknown }[] }).keys;
+      keys.find(k => k.key === "Enter" && k.modifiers.includes("Mod"))!.func({ key: "Enter" });
+    } else {
+      list.selectSuggestion(rows[0]!, how === "click" ? { type: "click", button: 0 } as MouseEvent : { key: "Enter" } as KeyboardEvent);
+    }
+    await Promise.resolve();
+    assert.equal(fake.getState().doc.toString(), expected);
+    assert.deepEqual(chosen, expected.endsWith(" ") ? [expected.slice(1, -1)] : []);
+    assert.equal(calls.at(-1), how === "click" ? "Al" : "Al" + suffix);
+  });
+}
+
 test("a failing find leaves the next trigger on the same character available", { tags: ["editor.insert-menu"] }, () => {
   const fake = makeFakeView("@", 1);
   const faults: string[] = [];
@@ -324,6 +365,7 @@ test(
       ["AlphainO", "Beta", "Note A", "Note B", "Heading 1"],
     );
     assert.equal(list.suggestions!.selectedItem, 1, "marked row must stay fixed across multiple batches");
+    assert.ok((list.suggestions!.values as { query: string }[]).every(row => row.query === ""));
 
     triggers.close();
   },
@@ -372,7 +414,8 @@ test(
     assert.equal(fake.getState().doc.toString(), "Ask @Al");
 
     triggers.onTrigger({ line: 0, ch: 7 }, fake.editor);
-    const rows2 = triggers.getSuggestions() as { trigger: Trigger; item: string }[];
+    const rows2 = triggers.getSuggestions();
+    assert.ok(Array.isArray(rows2));
     triggers.selectSuggestion(rows2[0]!);
     assert.equal(chosenCalls.length, 1);
     assert.equal(chosenCalls[0]?.now, false, "choosing in the list must never start anybody");
