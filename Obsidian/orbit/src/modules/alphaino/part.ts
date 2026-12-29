@@ -102,7 +102,7 @@ export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWo
  * It waits outside the reach, which may take a minute at most, and asks the guards again before it takes a worker.
  */
 async function workerFor(context: Context, gate: PartGate, part: PartWork, life: AbortSignal, over: AbortSignal): Promise<WorkerChannel> {
-  const key = `slot:${part.request}`, stopped = new Promise<void>(resolve => life.addEventListener("abort", () => resolve(), { once: true }));
+  const key = `slot:${part.request}`;
   for (;;) {
     life.throwIfAborted();
     if (!(await gate.may(part))) throw cannot("rule");
@@ -110,7 +110,7 @@ async function workerFor(context: Context, gate: PartGate, part: PartWork, life:
     catch (error) {
       if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
       await part.progress("Waiting for a free worker");
-      await Promise.race([new Promise<void>(resolve => { context.work.after(SLOT_WAIT, key, () => resolve()); }), stopped]);
+      await new Promise<void>(resolve => { context.work.after(SLOT_WAIT, key, () => resolve()); });
       context.work.forget(key);
     }
   }
@@ -163,7 +163,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
       });
       closed = now.closed.catch(error => { report(error); });
       if (signal.aborted) now.close();
-      else signal.addEventListener("abort", () => now?.close(), { once: true });
+      else signal.onabort = () => now?.close();
       return now.begun;
     });
     const ended = await now!.ended;
@@ -173,6 +173,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
     signal.throwIfAborted();
     return cost ? { text: unmarked(ended.text), cost } : { text: unmarked(ended.text) };
   } finally {
+    signal.onabort = null;
     now?.close();
     context.work.after(LEAVES, close, () => over.abort());
     await closed;
