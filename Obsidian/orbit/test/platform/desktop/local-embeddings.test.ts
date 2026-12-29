@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok, rejects } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -8,8 +8,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { desktopEmbeddings } from "../../../src/platform/desktop/local-embeddings.ts";
+import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
 import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
-import { embeddingCommand, embeddingProgram, entry } from "../../../src/platform/desktop/program.ts";
+import { EmbeddingPrograms, embeddingProgram, entry } from "../../../src/platform/desktop/program.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeProcesses } from "../../kit/services/processes.ts";
 
@@ -33,7 +34,8 @@ async function homeOf(t: TestContext) {
   process.env.HOME = home;
   equal(homedir(), home);
   await mkdir(vault);
-  const use = (where = vault) => desktopEmbeddings(where, processes.service, net).for({ module: "model", by: { person: "me" }, signal });
+  const programs = new EmbeddingPrograms(signal);
+  const use = (where = vault) => desktopEmbeddings(where, processes.service, net, programs.command).for({ module: "model", by: { person: "me" }, signal });
   return { home, vault, use, signal, net, processes, dir: join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault)) };
 }
 
@@ -71,10 +73,31 @@ test("embeddingProgram accepts only a native executable outside the vault; a cop
   equal(await embeddingProgram(vault, [vault, home]), undefined);
   await writeFile(file, Buffer.from([127, 69, 76, 70]));
   equal(await embeddingProgram(vault, [vault, home]), file);
-  const command = embeddingCommand("weights.gguf", ["one\ntwo", "three"], () => false);
+  const programs = new EmbeddingPrograms(t.signal);
+  const command = programs.command("weights.gguf", ["one\ntwo", "three"], () => false);
   deepEqual(command.files, { "input.txt": "one two\nthree" });
   deepEqual(command.args, []);
-  await rejects(entry({ ...command, files: { ...command.files } }, vault, "open"), { code: "forbidden" });
+  await rejects(entry({ ...command, files: { ...command.files } }, vault, "open", undefined, programs), { code: "forbidden" });
+  await rejects(entry(command, vault, "open", undefined, new EmbeddingPrograms(t.signal)), { code: "forbidden" });
+  const handle = programs.take(command.files!);
+  ok(handle);
+  throws(handle.check, { code: "changed" });
+  equal(programs.take(command.files!), undefined);
+});
+
+test("ending a process controller revokes outstanding handles and prevents further approvals", async t => {
+  const owner = new AbortController(), programs = new EmbeddingPrograms(owner.signal);
+  const first = programs.command("one.gguf", ["one"], () => true);
+  const pending = programs.command("two.gguf", ["two"], () => true);
+  const active = programs.take(first.files!)!;
+  active.check();
+  owner.abort();
+  throws(active.check, { code: "forbidden" });
+  equal(programs.take(pending.files!), undefined);
+  const controller = createDesktopProcesses({ signal: t.signal });
+  const issue = controller.embeddingCommand;
+  await controller.dispose();
+  throws(() => issue("weights.gguf", ["query"], () => true), { code: "forbidden" });
 });
 
 test("desktop model downloads follow only HTTPS Hugging Face redirects and forward just the byte range", { tags: ["model.search-models"] }, async t => {
