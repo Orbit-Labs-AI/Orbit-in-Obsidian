@@ -10,6 +10,7 @@ import { implement, Refusal, type Context, type Eye, type Look, type Moment } fr
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
+import { anchorMoves } from "./follow-move.ts";
 import { createNoteManager, type NoteState } from "./notes.ts";
 import {
   choicesOf, fileOfPlace, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
@@ -64,7 +65,9 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       keeper.providerChanged();
     });
 
+    const moving = anchorMoves();
     const anchorsApi: Anchors = {
+      follow: moving.follow,
       async read(at: Place, since: Version, span?: Selection["span"]): Promise<{ readonly file: FileKey; readonly read: Evidence }> {
         const file = fileOfPlace(at);
         if (!file || !file.startsWith("file:")) throw new Refusal("unproven", notSelected.unproven);
@@ -228,6 +231,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
 
     return {
       operations: {
+        followAnchor: moving.write,
         importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
         createAnchor(tx, { file, read, anchor }) {
           const scope = scopeOf(notes, file, tx.visible, createAnchor.refuses.private);

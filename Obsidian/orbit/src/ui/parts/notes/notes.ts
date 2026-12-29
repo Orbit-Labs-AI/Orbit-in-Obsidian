@@ -40,9 +40,12 @@ export class NoteList {
   readonly #known = new Map<string, NoteChoice>();
   readonly #spec: NotesSpec;
   readonly #linked: ReadonlySet<string>;
+  readonly #places = new Map<string, { path: string; from: number; name: string }>();
+  readonly #where: { last?: string; headings?: boolean };
   #done = false;
 
-  constructor(files: Iterable<NoteChoice>, spec: NotesSpec) {
+  constructor(files: Iterable<NoteChoice>, spec: NotesSpec, where: { last?: string; headings?: boolean } = {}) {
+    this.#where = where;
     this.#files = files[Symbol.iterator]();
     this.#spec = spec;
     this.#linked = new Set(spec.linked());
@@ -57,10 +60,17 @@ export class NoteList {
       if (this.#known.has(path) || !allowed(path, this.#spec, this.#linked)) continue;
       this.#known.set(path, file);
       page.rows.push(row(file));
+      if (this.#where.headings) for (const { name, from } of file.headings ?? []) {
+        const id = path + "\0" + from;
+        this.#places.set(id, { path, name, from });
+        page.rows.push({ file, option: { id, label: asWritten(name), note: asWritten(path), icon: "heading" } });
+      }
     }
     this.#pages.push(page);
     return page;
   }
+
+  place(id: string) { return this.#places.get(id) ?? { path: id }; }
 
   *find(query: string): Generator<Matches> {
     const found: Row[] = [];
@@ -70,7 +80,8 @@ export class NoteList {
       const hits = query.trim() ? (page.index ??= index(page.rows)).search(query, { limit: BATCH }).map(hit => hit.entry.data!) : page.rows;
       total += hits.length;
       found.push(...hits);
-      found.sort((a, b) => b.file.changed - a.file.changed);
+      const rank = (item: Row) => item.option.id === this.#where.last ? Number.MAX_SAFE_INTEGER : item.file.changed;
+      found.sort((a, b) => rank(b) - rank(a));
       if (found.length > MAX_ROWS) found.length = MAX_ROWS;
       yield { rows: found.map(hit => hit.option), total, capped: total > MAX_ROWS };
     }

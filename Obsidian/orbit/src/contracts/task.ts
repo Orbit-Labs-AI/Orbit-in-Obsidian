@@ -3,6 +3,7 @@ import { ensureFile, fileRegister, registeredFiles, type FileRegister } from "./
 import { managedNotes, noteRegions } from "./docmodel.ts";
 import { itemSources } from "./search.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
+import { followers, followWords } from "./compose-follow.ts";
 import { dated } from "./calendar.ts";
 import { noteMarks } from "./editor.ts";
 import { acts as componentActs, kinds as componentKinds, nameSources as componentNames, noteAct } from "./component.ts";
@@ -948,12 +949,18 @@ export const taskTagNames = give(componentNames, {
   id: "task.block-tags", feature: "component.kinds", data: { space: "label" },
 });
 export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
+export const followTask = operation({
+  ...followWords, id: "task.follow-move", feature: "task.follows-page",
+  name: { zh: "随原文移动任务", en: "Move tasks with their passage" },
+  writes: [writes(tasks, { fields: ["home"] })],
+});
+
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
   needs: [detailModule, anchorModule], uses: [clipboard], collections: [tasks], reads: [projects, anchorPassages, registeredFiles], settings: [defaultDue],
   operations: {
-    addTaskPassages, archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, openFromSelection,
+    addTaskPassages, archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, followTask, openFromSelection,
     getTask, getDescription, importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
     listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, restoreTask,
     setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, takeLine, updateTask, updateCheckbox, writeLine, writePage,
@@ -973,6 +980,7 @@ export const taskModule = contract({
     taskTagNames,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
+    give(followers, { id: "task.follow-move", feature: "task.follows-page", data: { kind: "tasks" } }),
     give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),
     way("menu", openFromSelection, { id: "task.from-selection-menu", at: "editor", group: "change", icon: "square-check-big", needs: "note" }),

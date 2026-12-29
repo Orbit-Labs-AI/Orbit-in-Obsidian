@@ -100,6 +100,54 @@ export interface Notes {
   show(path: string, place?: NotePlace | { readonly from: number; readonly to: number }, how?: ((text: string) => boolean) | { readonly fresh?: boolean; readonly current?: (text: string) => boolean }, target?: { readonly beside?: "here" | "tab" | "split" | "window"; readonly page?: number }): Promise<"shown" | "gone" | "none" | void>;
 }
 
+export interface TextLink {
+  readonly to: string;
+  readonly isNote: boolean;
+  readonly title: string;
+  readonly label: string | null;
+}
+export type StandWhere = "editor" | "reading" | "paper";
+export interface StandPlace {
+  readonly link: TextLink;
+  readonly in: StandWhere;
+  readonly path: string;
+  readonly isEdited: Live<boolean>;
+  readonly room: Live<number>;
+  line(): number | null;
+}
+export interface StandIn {
+  readonly key: string;
+  readonly height?: number | undefined;
+  measured?(height: number, width: number): void;
+  draw(at: StandPlace, ground: Ground, life: Life): () => Child;
+}
+export interface StandIns {
+  readonly where: "line" | "words";
+  of(link: TextLink, at: { readonly path: string; readonly in: StandWhere }): StandIn | null;
+}
+
+export interface Pasted {
+  readonly text: string;
+  readonly path: string | null;
+  readonly isAlone: boolean;
+}
+export interface PastedAt extends Pasted {
+  readonly from: number;
+  readonly to: number;
+  replace(text: string): void;
+}
+export interface PasteOffer {
+  readonly id: string;
+  readonly label: Words;
+  readonly icon: string;
+  readonly order?: number;
+  readonly current?: boolean;
+  onPress(at: PastedAt, from: From): unknown;
+}
+export interface Pasting {
+  instead?(pasted: Pasted): string | null;
+  offers(pasted: Pasted): readonly PasteOffer[];
+}
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
 export interface NoteMargin {
   readonly path: Live<string>;
@@ -144,7 +192,10 @@ export interface Screens {
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
+  dragSelection?(label: string, onPress: (path: string) => void, move: (picked: Picked, path: string, at: number) => Promise<void>): End;
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;
+  standIns?(given: StandIns): { again(): void; readonly end: End };
+  pasting?(given: Pasting): End;
   /** Keeps a strip beside the text of every open note, for as long as `content` isn't null. One module has it at a time. */
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }

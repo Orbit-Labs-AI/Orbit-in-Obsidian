@@ -13,6 +13,7 @@ import { reads } from "./read.ts";
 import { marked } from "./readable.ts";
 import { taskReferences } from "./reference.ts";
 import { progressTasks, waitingTasks } from "./waiting.ts";
+import { taskMoves } from "./follow-move.ts";
 import { Work, type WorkHooks } from "./work.ts";
 import { writes } from "./write.ts";
 
@@ -27,6 +28,7 @@ export interface TaskOptions extends WorkHooks {
 
 export function createTaskModule(options: TaskOptions = {}) {
   return implement(taskModule, context => {
+    const moving = taskMoves();
     const work = new Work(context, options), sources = sourcesOf(work), notebook = notes(work), item = page(work, sources);
     return {
       gives: {
@@ -34,6 +36,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.block-tags": taskTagNamesSource(context),
         "task.counted": countedTasks,
         "task.dated": datedTasks(work),
+        "task.follow-move": moving.follow,
         "task.found": foundTasks(context),
         "task.item": item,
         "task.marks": options.marks ?? { watch: () => () => {} },
@@ -51,7 +54,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         },
       },
       follows: notebook.follows,
-      operations: { ...reads(work), ...writes(work), ...notebook.operations, importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
+      operations: { ...reads(work), ...writes(work), ...notebook.operations, followTask: moving.write, importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
     };
   });
 }

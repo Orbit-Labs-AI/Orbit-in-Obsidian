@@ -562,11 +562,11 @@ export const commentWindow = ({ capture, here, open, about: locate, ready, signa
   let opening = 0;
   const still = (turn: number) => turn === opening && !signal?.aborted;
   return {
-    async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+    async openNew({ on, selection }: { readonly on?: Key | null; readonly selection?: SelectionKey | null }, eye: Look) {
       const turn = ++opening, note = on ? null : capture(eye);
       await ready?.(eye);
       if (!still(turn)) return { shown: "here" } as const;
-      const about = on ? { on: writeKey(locate, on, eye) } : note && await here(note, eye, () => still(turn));
+      const about = on ? { on: writeKey(locate, on, eye), ...selection ? { selection } : {} } : note && await here(note, eye, () => still(turn));
       if (!still(turn)) return { shown: "here" } as const;
       if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
       await open(about);

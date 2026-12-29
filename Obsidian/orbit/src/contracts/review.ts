@@ -3,7 +3,7 @@ import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
 import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
-import { editorModule } from "./editor.ts";
+import { draftPlaces, editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
 import { noteLinks } from "./lifecycle.ts";
 import { ties } from "./task.ts";
@@ -581,6 +581,7 @@ export const reviewModule = contract({
     askDialog,
     give(boardKinds, { id: "review.board", feature: "board.kinds", data: reviewBoardKind }),
     give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
+    give(draftPlaces, { id: "review.draft-place", feature: "editor.find-drafts", data: { module: "review" } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     give(startsWithOrbit, { id: "review.line", feature: "review.line", data: null }),
     reviewLink,

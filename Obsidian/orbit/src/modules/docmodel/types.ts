@@ -92,6 +92,7 @@ export interface PatchRequest {
   ask?(): void
 }
 export interface WriteRequest {
+  readonly dryRun?: boolean | undefined
   readonly rawBack?: readonly Change[] | undefined
   readonly check?: CheckNote | undefined
   readonly path: string
@@ -110,6 +111,7 @@ export interface WriteRequest {
   make(tree: MarkdownTree, version: Version): readonly Change[]
 }
 export interface CreateRequest extends Pick<WriteRequest, "path" | "by" | "key" | "module" | "work" | "check"> {
+  readonly raw?: string | undefined
   readonly text: string
   /** Makes the file, or false if one is there. */
   put(path: string, text: string): Promise<boolean>

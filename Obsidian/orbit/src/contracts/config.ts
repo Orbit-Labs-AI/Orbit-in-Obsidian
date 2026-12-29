@@ -137,7 +137,7 @@ export const places = {
   features: [],
   sync: ["method", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
-  writing: ["everyday", "comments", "reviews", "citations", "card-look", "card-load", "diagrams", "export"],
+  writing: ["everyday", "comments", "reviews", "citations", "card-look", "card-x", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
   github: ["connection"],
@@ -457,6 +457,16 @@ export interface SettingsTab {
 
 export const settingsTab = service<SettingsTab>("settingsTab", { zh: "Obsidian 的设置现在打不开。", en: "Obsidian's settings can't be opened now." });
 
+export interface SettingRows {
+  explain<T>(of: Setting<T>): SettingExplain<T>;
+  draw(of: Setting, options?: { readonly as?: As; readonly feature?: Name; readonly onChanged?: () => void }): (into: unknown) => () => void;
+}
+export const settingRows = point<Record<never, never>, SettingRows>({
+  id: "config.setting-rows",
+  feature: "config.unified-settings",
+  name: { zh: "绘制设置项", en: "Draw setting rows" },
+});
+
 /** What gives this is started with Orbit instead of at its first use. */
 export const startsWithOrbit = point<null>({ id: "config.starts-with-orbit", feature: "config.unified-settings", eager: true });
 
@@ -631,11 +641,13 @@ export const config = declare({
   settings: [keepOwnAppearance],
   collections: [appearanceState, sharedObsidian, start],
   operations: { beginStart, finishStart, open: openSettings, revertAppearance, saveAppearanceState, shareObsidian: shareObsidianFile },
+  points: [settingRows],
   gives: [
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
     revertAppearancePart,
+    give(settingRows, { id: "config.setting-rows", feature: "config.unified-settings", data: {} }),
     sharedPart,
   ],
   skill: {

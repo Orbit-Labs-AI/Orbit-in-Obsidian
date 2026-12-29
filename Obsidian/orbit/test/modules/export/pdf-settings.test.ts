@@ -17,6 +17,9 @@ describe("PDF export settings and legacy migration", () => {
     const parsed = settingsFrom({ pageSize: "A5", customCss: null, scale: "wide", outline: "yes", unknownKey: 42 });
     assert.deepEqual([parsed.pageSize, parsed.customCss, parsed.scale, parsed.outline], ["A5", "", DEFAULT_SETTINGS.scale, true]);
     assert.equal(Object.hasOwn(parsed, "unknownKey"), false);
+    assert.equal(settingsFrom({ internalLinks: "path" }).internalLinks, "path");
+    assert.equal(settingsFrom({ internalLinks: "embed" }).internalLinks, "embed");
+    assert.equal(settingsFrom({ internalLinks: "invalid" }).internalLinks, "obsidian");
   });
 
   it("reads what the dialog remembers from legacy orbit-pdf data until this device has its own", async () => {

@@ -15,7 +15,7 @@ import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
 import { ensureFile, fileKey, registeredFiles } from "./document.ts";
 import { managedNotes } from "./docmodel.ts";
-import { triggers } from "./editor.ts";
+import { draftPlaces, triggers } from "./editor.ts";
 import { projects } from "./project.ts";
 import { clipboard } from "./services.ts";
 import { counted, units, type Metric } from "./metrics.ts";
@@ -641,6 +641,7 @@ export const decisionModule = contract({
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
+    give(draftPlaces, { id: "decision.draft-place", feature: "editor.find-drafts", data: { module: "decision" } }),
     give(itemSources, { id: "decision.found", feature: "search.items", data: { kind: "decision", name: decisionItem.name, icon: decisionItem.icon } }),
     way("menu", quickDecision, { id: "decision.from-list", at: "editor", group: "change", icon: "scale", when: { workspace: "solo" }, name: { zh: "把列表变成决策", en: "Turn into a decision" } }),
     give(happened, { id: "decision.happened", feature: "decision.start-end", data: { name: { zh: "投票结果", en: "Vote results" }, tells: tellDecisions }, when: { workspace: "team" } }),

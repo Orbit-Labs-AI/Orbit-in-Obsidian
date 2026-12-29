@@ -83,6 +83,7 @@ function makeFakeLinks(): { service: NoteLinks; setComplete(v: boolean): void; s
       leads: () => null,
       follow: () => null,
       write: path => path,
+      markdown: () => null,
       watch(changed) {
         listeners.add(changed);
         return () => { listeners.delete(changed); };

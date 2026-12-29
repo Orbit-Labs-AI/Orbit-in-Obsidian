@@ -12,6 +12,7 @@ import type {
   NoteViewMode,
 } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
+import { standInMarks, type StandInMark } from "../note-layer/stand-ins.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setIcon } from "./internals.ts";
 import { noteInfoOf, paneIdOf, rectFromCoords } from "./paragraph.ts";
@@ -469,7 +470,16 @@ const noteMarksField = StateField.define<MarksState>({
     }
     return { byOwner: next, decorations: buildDecorations(next, tr.newDoc) };
   },
-  provide: field => EditorView.decorations.from(field, value => value.decorations),
+  provide: field => [
+    EditorView.decorations.from(field, value => value.decorations),
+    standInMarks.of(state => {
+      const byOwner = state.field(field, false)?.byOwner;
+      if (!byOwner?.size) return [];
+      const out: StandInMark[] = [];
+      for (const [ownerId, list] of byOwner) for (const mark of list) out.push({ ownerId, ...mark });
+      return out;
+    }),
+  ],
 });
 
 const markSelector = "[data-orbit-mark-owner][data-orbit-mark-id]";

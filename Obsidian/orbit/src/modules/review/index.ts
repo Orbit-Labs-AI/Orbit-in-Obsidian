@@ -6,6 +6,7 @@ import { screens } from "../../ui/index.ts";
 import { askDialogDraw, openAskOperation, type MemberRoster } from "./ask-dialog.ts";
 import { reviewBoardCode } from "./board-kind.ts";
 import { countedReviews } from "./counted.ts";
+import { createReviewDraftOpener, reviewDraftPlace } from "./draft-place.ts";
 import { attachReviewLine } from "./line.ts";
 import type { Roster } from "./team.ts";
 import { recordShown } from "./seen.ts";
@@ -28,11 +29,11 @@ const makeReview = (members: Roster, roster: MemberRoster) => implement(reviewMo
     await register.ready;
     return register.now;
   };
-  const reads = new Reviews(context, getRegister, members), names = new Names(context), panes = createPaneController();
+  const reads = new Reviews(context, getRegister, members), names = new Names(context), opener = createReviewDraftOpener(), panes = createPaneController();
 
   if (context.has(screens)) {
     const ui = context.use(screens);
-    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads, names);
+    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads, names, opener);
     context.defer(stopLine);
   }
 
@@ -51,6 +52,7 @@ const makeReview = (members: Roster, roster: MemberRoster) => implement(reviewMo
       "review.ask": askDialogDraw(context, reads, names, roster),
       "review.board": reviewBoardCode(context, reads, () => register.now),
       "review.counted": countedReviews(reads),
+      "review.draft-place": reviewDraftPlace(context, names, () => register.now, opener),
       "review.item": page(context, reads, names),
       "review.reference": reviewReferences(reads),
       "review.ties": reviewTies(context, reads),

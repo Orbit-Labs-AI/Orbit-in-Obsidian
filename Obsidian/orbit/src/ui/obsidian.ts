@@ -60,6 +60,9 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
           const also = parseFrontMatterAliases(app.metadataCache.getFileCache(file)?.frontmatter);
           yield {
             get path() { return app.vault.getFileByPath(file.path) === file ? file.path : ""; },
+            get headings() {
+              return app.metadataCache.getFileCache(file)?.headings?.map(h => ({ name: h.heading, from: h.position.start.offset })) ?? [];
+            },
             changed: file.stat.mtime, ...(also?.length && { also }),
           };
         }

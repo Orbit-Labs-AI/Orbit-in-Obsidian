@@ -1,5 +1,5 @@
 import { collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
-import { editorModule } from "./editor.ts";
+import { draftPlaces, editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { Face } from "./ui.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Json, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
@@ -390,7 +390,7 @@ export const detailModule = contract({
   operations: { copyLink, dropBlank, keepBlank, listChanges, openItem, openNew, openNote },
   settings: [openNotes],
   signals: [showing],
-  gives: [copyLinkMenu, history, sideView, itemLink],
+  gives: [copyLinkMenu, give(draftPlaces, { id: "detail.draft-place", feature: "editor.find-drafts", data: { module: "detail" } }), history, sideView, itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {

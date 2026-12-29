@@ -1,6 +1,10 @@
 import { splitsCharacter } from "../markdown/text.ts";
 import type { Block, MarkdownTree, Span } from "../markdown/tree.ts";
-import type { FileRef, NoteRef, Ways } from "../outgoing.ts";
+import type { Cut, FileRef, NoteRef, Taken, Ways } from "../outgoing.ts";
+
+export function removed(from: number, to: number, kind: Taken, what: string, ref?: Cut["ref"]): Cut {
+  return { from, to, insert: "", kind, does: "out", what, ...(ref && { ref }) };
+}
 
 export const MAX_EMBED_DEPTH = 16;
 export const REVIEW_OPENING_LINES = 20;
@@ -12,7 +16,7 @@ export const REVIEW_PLAIN_TITLE = /^Agent 撰写(?:\s|$|·)/;
 export const QUERY_LANGS = new Set(["base", "dataview", "dataviewjs", "tasks", "query"]);
 export const MEDIA_TAGS = new Set(["img", "image", "video", "audio", "source", "iframe", "embed", "object", "track"]);
 export const PAIRED_MEDIA_TAGS = new Set(["video", "audio", "iframe", "object"]);
-export const RESOURCE_TAGS = new Set([...MEDIA_TAGS, "link", "script", "area", "use", "feimage", "base"]);
+export const RESOURCE_TAGS = new Set([...MEDIA_TAGS, "link", "script", "area", "use", "feimage", "base", "frame", "frameset", "portal", "bgsound", "applet", "input"]);
 export const URL_ATTRS = ["src", "poster", "data", "href", "xlink:href"] as const;
 export const CARD_WIDTH_SUFFIX = /[ \t]*(?<!\\)\|\d{2,4}[ \t]*$/;
 export const STANDALONE_ID_LINE = /^[ \t]*\^([A-Za-z0-9-]+)[ \t]*$/;
@@ -44,6 +48,8 @@ export interface HtmlAttr {
   readonly name: string;
   readonly rawValue: string;
   readonly value: string;
+  readonly from: number;
+  readonly to: number;
 }
 
 export interface HtmlTag {
@@ -67,6 +73,12 @@ export const normalizeRefLabel = (label: string): string => label.trim().replace
 export function withoutKeep(ways: Ways | undefined): Ways | undefined {
   if (!ways || ways.keep === undefined) return ways;
   const { keep: _, ...rest } = ways;
+  return rest;
+}
+
+export function snippetWays(ways: Ways | undefined): Ways | undefined {
+  if (!ways || (ways.keep === undefined && ways.embed === undefined && ways.freeze === undefined)) return ways;
+  const { keep: _k, embed: _e, freeze: _f, ...rest } = ways;
   return rest;
 }
 
@@ -109,12 +121,8 @@ export function decodePct(raw: string): string {
 export function decodeEntities(raw: string): string {
   if (!raw.includes("&")) return raw;
   return raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos|colon|tab|newline));/gi, (full, hex?: string, dec?: string, named?: string) => {
-    if (hex) {
-      const n = Number.parseInt(hex, 16);
-      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : full;
-    }
-    if (dec) {
-      const n = Number.parseInt(dec, 10);
+    if (hex || dec) {
+      const n = Number.parseInt(hex ?? dec!, hex ? 16 : 10);
       return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : full;
     }
     switch (named?.toLowerCase()) {
@@ -314,17 +322,17 @@ export function htmlTagAt(text: string, i: number, limitEnd: number, limits: Htm
           return null;
         }
         const rawValue = text.slice(j + 1, close);
-        attrs.push({ name: attrName, rawValue, value: decodeEntities(rawValue) });
         j = close + 1;
+        attrs.push({ name: attrName, rawValue, value: decodeEntities(rawValue), from: wsStart, to: j });
       } else {
         const valStart = j;
         while (j < limitEnd && isUnquotedAttrChar(text[j])) j++;
         if (j === valStart) return null;
         const rawValue = text.slice(valStart, j);
-        attrs.push({ name: attrName, rawValue, value: decodeEntities(rawValue) });
+        attrs.push({ name: attrName, rawValue, value: decodeEntities(rawValue), from: wsStart, to: j });
       }
     } else {
-      attrs.push({ name: attrName, rawValue: "", value: "" });
+      attrs.push({ name: attrName, rawValue: "", value: "", from: wsStart, to: j });
     }
   }
   return null;
@@ -439,23 +447,37 @@ export function expandBlockCut(source: string, tree: MarkdownTree, block: Block,
   return { from: cutFrom, to: cutTo };
 }
 
-export function extractRawDest(source: string, openParen: number, closeParen: number): string {
-  const inner = source.slice(openParen + 1, closeParen).trim();
-  if (inner.startsWith("<")) {
-    const gt = inner.indexOf(">");
-    if (gt > 0) return inner.slice(0, gt + 1);
+export function findLinkDefColon(raw: string): number {
+  let i = 0;
+  while (i < raw.length && raw[i] !== "[") i++;
+  if (i >= raw.length) return -1;
+  i++;
+  while (i < raw.length) {
+    if (raw[i] === "\\") { i += 2; continue; }
+    if (raw[i] === "]" && raw[i + 1] === ":") return i;
+    i++;
   }
-  let end = 0;
+  return -1;
+}
+
+export function extractRawDestSpan(source: string, openParen: number, closeParen: number): { readonly raw: string; readonly end: number } {
+  let start = openParen + 1;
+  while (start < closeParen && isWs(source[start])) start++;
+  if (start < closeParen && source[start] === "<") {
+    const gt = source.indexOf(">", start + 1);
+    if (gt > start && gt < closeParen) return { raw: source.slice(start, gt + 1), end: gt + 1 };
+  }
+  let end = start;
   let depth = 0;
-  while (end < inner.length) {
-    const ch = inner[end]!;
+  while (end < closeParen) {
+    const ch = source[end]!;
     if (ch === "\\") { end += 2; continue; }
     if (ch === "(") depth++;
     else if (ch === ")") { if (depth > 0) depth--; else break; }
     else if (isWs(ch) && depth === 0) break;
     end++;
   }
-  return inner.slice(0, end);
+  return { raw: source.slice(start, end), end };
 }
 
 export function isProtectedBlock(block: Block): boolean {
@@ -475,6 +497,29 @@ export function collectFuturePctInfo(source: string, tree: MarkdownTree): { read
     if (loc.from < fmTo) continue;
     if (block.kind === "comment") {
       if (source.startsWith("%%", loc.from)) closedStarts.push(loc.from);
+      continue;
+    }
+    if (block.kind === "html") {
+      let pos = loc.from;
+      while (pos < loc.to) {
+        const nextHtml = source.indexOf("<!--", pos);
+        const nextPct = source.indexOf("%%", pos);
+        const isHtml = nextHtml >= 0 && nextHtml < loc.to && (nextPct < 0 || nextPct >= loc.to || nextHtml < nextPct);
+        if (isHtml) {
+          const close = source.indexOf("-->", nextHtml + 4);
+          pos = close < 0 || close + 3 > loc.to ? loc.to : close + 3;
+          continue;
+        }
+        if (nextPct < 0 || nextPct >= loc.to) break;
+        const closePct = source.indexOf("%%", nextPct + 2);
+        if (closePct >= 0 && closePct + 2 <= loc.to) {
+          closedStarts.push(nextPct);
+          pos = closePct + 2;
+        } else {
+          unpaired.push(nextPct);
+          pos = nextPct + 2;
+        }
+      }
       continue;
     }
     if (isProtectedBlock(block) || block.kind === "properties" || block.kind === "linkDefinition") continue;

@@ -1,0 +1,564 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import test from "node:test";
+import { inflateRawSync, crc32 } from "node:zlib";
+import { registeredFiles } from "../../../../src/contracts/document.ts";
+import { copyMarkdown, getMarkdown, markdownOperations } from "../../../../src/contracts/export.ts";
+import { noteLinks } from "../../../../src/contracts/lifecycle.ts";
+import { clipboard, type ClipboardData } from "../../../../src/contracts/services.ts";
+import { contract, implement, offer, operation, shape, text, maybe, type Module, type Setup } from "../../../../src/kernel/index.ts";
+import { drawMarkdownLook, markdownAlerts, markdownBar, markdownFacts } from "../../../../src/modules/export/markdown/look.ts";
+import { openSession } from "../../../../src/modules/export/dialog.ts";
+import { archive } from "../../../../src/modules/export/markdown/archive.ts";
+import { makeBundle, type MarkdownSource, type MarkdownTools } from "../../../../src/modules/export/markdown/bundle.ts";
+import { markdownFor } from "../../../../src/modules/export/markdown/copy.ts";
+import type { BundleWatch } from "../../../../src/modules/export/markdown/parts.ts";
+import { ExportModule } from "../../../../src/modules/export/module.ts";
+import { ExportSession } from "../../../../src/modules/export/session.ts";
+import { createMarkdownPlace } from "../../../../src/platform/markdown-place.ts";
+import { outgo } from "../../../../src/shared/outgoing.ts";
+import { join, slugs, travel } from "../../../../src/shared/travel.ts";
+import type { Picked } from "../../../../src/ui/host.ts";
+import { World } from "../../../kit/world/world.ts";
+import { Desk } from "../../docmodel/desk.ts";
+import { createMockPdfWorld } from "../helpers/pdf-host.ts";
+
+const realTools: MarkdownTools = { outgo, travel, slugs, join };
+const noteRef = (path: string) => ({ path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md", kind: "note" as const });
+const watch: BundleWatch = { signal: new AbortController().signal, onProgress() {} };
+const tinyPng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+const tinyPdf = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52, 10]);
+
+function readZipEntries(bytes: Uint8Array): Map<string, Uint8Array> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const u16 = (i: number) => view.getUint16(i, true), u32 = (i: number) => view.getUint32(i, true);
+  const end = bytes.length - 22;
+  assert.equal(u32(end), 0x06054b50);
+  const count = u16(end + 10);
+  let cursor = u32(end + 16);
+  const entries = new Map<string, Uint8Array>();
+  for (let i = 0; i < count; i++) {
+    assert.equal(u32(cursor), 0x02014b50);
+    assert.equal(u16(cursor + 8) & 0x800, 0x800);
+    const offset = u32(cursor + 42), nameLen = u16(cursor + 28);
+    assert.equal(u32(offset), 0x04034b50);
+    const name = new TextDecoder().decode(bytes.slice(cursor + 46, cursor + 46 + nameLen));
+    const start = offset + 30 + nameLen + u16(offset + 28);
+    const body = inflateRawSync(bytes.subarray(start, start + u32(cursor + 20)));
+    assert.equal(crc32(body), u32(cursor + 16));
+    assert.equal(body.length, u32(cursor + 24));
+    entries.set(name, new Uint8Array(body));
+    cursor += 46 + nameLen + u16(cursor + 30) + u16(cursor + 32);
+  }
+  assert.equal(cursor, end);
+  return entries;
+}
+
+test("export.markdown: real outgo + travel resolve nested referrers, labels, width images, PDFs, callouts, CJK bold, and scrub all private data", { tags: ["export.markdown", "export.markdown-look", "export.redact"] }, async () => {
+  const hidden = new Set(["Diary/Secret.md", "Diary/SecretPic.png"]);
+  const opened: string[] = [];
+  const guideText = [
+    "---",
+    "author: Lin",
+    "secret_token: CANARY_PROP_99",
+    "---",
+    "",
+    "# 港口指南",
+    "",
+    "**结论：**黑腹滨鹬在==十一月==到达^[观测记录]。",
+    "",
+    "- [/] 核对潮汐",
+    "",
+    "> [!warning]- 冬季开放",
+    "> 仅开放东侧泊位。",
+    "",
+    "![[Details]]",
+    "",
+    "参考 [[OtherShared|Public Link]] 与 [[Diary/Secret|CANARY_LINK_LABEL]]。",
+    "",
+    "官网 https://orbit.example.org/guide 与 [本地](file:///Users/me/Vault/doc.pdf) 与 [应用](obsidian://open?vault=SecretVault&file=x)。",
+    "",
+    "%%CANARY_COMMENT%%",
+    "",
+    "```mermaid",
+    "graph TD; A-->B;",
+    "```",
+  ].join("\n");
+  const detailsText = [
+    "---",
+    "nested_secret: CANARY_NESTED_PROP",
+    "---",
+    "码头实景 ![[photo.png|pier view|320]] 与 ![[handbook.pdf]]。",
+    "私密链接 [[Diary/Secret|CANARY_NESTED_LABEL]] 与 ![[Diary/SecretPic.png|CANARY_ALT]]。",
+    "%%CANARY_NESTED_COMMENT%%",
+  ].join("\n");
+  const notes = new Map([
+    ["Port/Guide.md", guideText],
+    ["Coast/Details.md", detailsText],
+    ["Port/OtherShared.md", "# Shared"],
+    ["Diary/Secret.md", "# CANARY_PRIVATE_BODY"],
+  ]);
+  const binaries = new Map<string, Uint8Array>([
+    ["Coast/photo.png", tinyPng],
+    ["Coast/handbook.pdf", tinyPdf],
+    ["Port/photo.png", new Uint8Array([9, 9, 9])],
+    ["Diary/SecretPic.png", new Uint8Array([7, 7, 7])],
+  ]);
+  const source: MarkdownSource = {
+    language: "zh",
+    vault: "SecretVault",
+    breaks: false,
+    shared: path => !hidden.has(path),
+    async read(path) { opened.push(path); return { text: notes.get(path)!, version: "v1" }; },
+    follow(target, from) {
+      if (target === "Details") return "Coast/Details.md";
+      if (target === "OtherShared") return "Port/OtherShared.md";
+      if (target === "Diary/Secret") return "Diary/Secret.md";
+      if (target === "Diary/SecretPic.png") return "Diary/SecretPic.png";
+      if (target === "photo.png") return from.startsWith("Coast/") ? "Coast/photo.png" : "Port/photo.png";
+      if (target === "handbook.pdf") return from.startsWith("Coast/") ? "Coast/handbook.pdf" : null;
+      return null;
+    },
+    asset(path) {
+      opened.push(path);
+      const data = binaries.get(path);
+      return data ? { bytes: data.length, read: async () => data } : null;
+    },
+    async draw(diagram) {
+      return diagram.info === "mermaid" ? tinyPng : null;
+    },
+  };
+
+  const gh = await makeBundle(source, realTools)(
+    [noteRef("Port/Guide.md")],
+    "港口指南",
+    { reader: "github", as: "folder", several: "merge", properties: [] },
+    watch,
+  );
+  const ghText = gh.texts[0]!.text;
+  assert.match(ghText, /\*\*结论\*\*：黑腹滨鹬/);
+  assert.match(ghText, /<mark>十一月<\/mark>/);
+  assert.match(ghText, /- \[x\] 核对潮汐/);
+  assert.match(ghText, /> \[!WARNING\]/);
+  assert.match(ghText, /<img src="[^"]*photo\.png" width="320" alt="pier view">/);
+  assert.match(ghText, /handbook\.pdf/);
+  assert.match(ghText, /Public Link/);
+  assert.ok(ghText.includes("```mermaid"));
+  assert.deepEqual(gh.notes, ["Coast/Details.md"]);
+  assert.deepEqual(gh.addresses, ["https://orbit.example.org/guide"]);
+  assert.equal(opened.includes("Port/photo.png"), false);
+  assert.equal(opened.includes("Diary/Secret.md"), false);
+  assert.equal(opened.includes("Diary/SecretPic.png"), false);
+  assert.doesNotMatch(ghText, /CANARY_|SecretVault|Port\/|Coast\/|file:\/\/|obsidian:\/\/|author:|secret_token:/);
+  assert.ok(gh.stays.some(s => s.kind === "property" && s.what.includes("author") && s.what.includes("secret_token")));
+
+  const withProp = await makeBundle(source, realTools)(
+    [noteRef("Port/Guide.md")],
+    "港口指南",
+    { reader: "plain", as: "archive", several: "merge", properties: ["author"], includeEmbeds: false },
+    watch,
+  );
+  const plainText = withProp.texts[0]!.text;
+  assert.match(plainText, /^---\nauthor: Lin\n---/);
+  assert.doesNotMatch(plainText, /secret_token|CANARY_|码头实景/);
+  assert.match(plainText, /\*\*十一月\*\*/);
+  assert.match(plainText, /\*\*冬季开放\*\*/);
+  assert.equal(plainText.includes("```mermaid"), false);
+  assert.deepEqual(withProp.notes, []);
+  assert.ok(withProp.files.some(f => f.to.endsWith(".png")));
+});
+
+test("export.markdown: real outgo + travel + slugs + join resolve merged heading links, duplicate headings, footnotes, and separate relative links", { tags: ["export.markdown", "export.markdown-look"] }, async () => {
+  const notes = new Map([
+    ["A/Guide.md", "# Guide\n\n## Summary\n\nSee [[Charts]] and [[Charts#Summary]] and [[港口#停泊]] [^1] [ref][1].\n\n[^1]: First note.\n\n[1]: https://example.org/1"],
+    ["A/Charts.md", "# Charts\n\n## Summary\n\nSelf [[#Summary]] [^1] [ref][1].\n\n[^1]: Second note.\n\n[1]: https://example.org/2"],
+    ["B/港口.md", "## 停泊\n\nBack to [[Guide#Summary]]."],
+  ]);
+  const source: MarkdownSource = {
+    language: "zh",
+    vault: "HiddenVault",
+    breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow(target) {
+      if (target === "Guide" || target === "A/Guide") return "A/Guide.md";
+      if (target === "Charts" || target === "A/Charts") return "A/Charts.md";
+      if (target === "港口" || target === "B/港口") return "B/港口.md";
+      return null;
+    },
+    asset: () => null,
+  };
+  const refs = [noteRef("A/Guide.md"), noteRef("A/Charts.md"), noteRef("B/港口.md")];
+  const merged = await makeBundle(source, realTools)(refs, "合集", { reader: "github", as: "folder", several: "merge", properties: [] }, watch);
+  assert.equal(merged.texts.length, 1);
+  const outText = merged.texts[0]!.text;
+  assert.match(outText, /\[Charts\]\(#charts\)/);
+  assert.match(outText, /\[Charts > Summary\]\(#summary-1\)/);
+  assert.match(outText, /\[Summary\]\(#summary-1\)/);
+  assert.match(outText, /\[Guide > Summary\]\(#summary\)/);
+  assert.match(outText, /\[\^1-2\]: Second note\./);
+  assert.match(outText, /\[1-2\]: https:\/\/example\.org\/2/);
+
+  const separate = await makeBundle(source, realTools)(refs, "合集", { reader: "github", as: "folder", several: "separate", properties: [] }, watch);
+  assert.equal(separate.texts.length, 3);
+  const byTo = new Map(separate.texts.map(entry => [entry.to, entry.text]));
+  assert.match(byTo.get("A/Guide.md")!, /\[Charts > Summary\]\(Charts\.md#summary\)/);
+  assert.match(byTo.get("B/港口.md")!, /\[Guide > Summary\]\(\.\.\/A\/Guide\.md#summary\)/);
+});
+
+test("export.markdown: circular embeds terminate safely with real outgo", { tags: ["export.markdown"] }, async () => {
+  const notes = new Map([
+    ["A.md", "Alpha ![[B]] ![[A]]"],
+    ["B.md", "Beta ![[A]]"],
+  ]);
+  const source: MarkdownSource = {
+    language: "en",
+    vault: "HiddenVault",
+    breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: target => target === "A" ? "A.md" : target === "B" ? "B.md" : null,
+    asset: () => null,
+  };
+  const out = await makeBundle(source, realTools)([noteRef("A.md")], "A", { reader: "github", as: "folder", several: "merge", properties: [] }, watch);
+  assert.match(out.texts[0]!.text, /Alpha Beta/);
+});
+
+test("export.markdown: direct copies omit embedded notes and partial secrets; only a person can copy", { tags: ["export.markdown", "export.markdown-copy"] }, async t => {
+  const copied: ClipboardData[] = [];
+  let selection: Picked | null = null;
+  const notePath = "Harbour.md";
+  const privatePath = "Private/Diary.md";
+  const content = [
+    "---",
+    "secret_key: CANARY_YAML",
+    "---",
+    "",
+    "# Harbour",
+    "",
+    "Visible %%CANARY_INLINE%% words.",
+    "",
+    "![[Details]]",
+    "",
+    "```orbit-live",
+    "status: open",
+    "```",
+    "",
+  ].join("\n");
+
+  const getBlock = operation({
+    id: "component.get",
+    feature: "export.markdown",
+    does: "read",
+    agent: "may",
+    name: { zh: "读取块", en: "Get block" },
+    what: { zh: "读取块", en: "Get block" },
+    input: shape({ file: text(1_000), at: text(1_000), since: maybe(text(200)) }),
+    output: shape({ markdown: text(10_000) }),
+  });
+
+  const makeDesk = async (withBlock: boolean) => {
+    const comp = contract({ id: "component", name: getBlock.name, what: getBlock.what, operations: { getBlock } });
+    const exp = contract({
+      id: "export",
+      name: getMarkdown.name,
+      what: getMarkdown.what,
+      operations: markdownOperations,
+      reads: [registeredFiles],
+      uses: [clipboard, noteLinks],
+    });
+    const modules: Module[] = [
+      ...withBlock ? [{
+        of: comp,
+        load: async () => ({
+          default: implement(comp, () => ({
+            operations: {
+              async getBlock() {
+                return { markdown: "Live summary %%CANARY_BLOCK_COMMENT%%" };
+              },
+            },
+          })),
+        }),
+      }] : [],
+      {
+        of: exp,
+        load: async () => ({
+          default: implement(exp, context => {
+            const api = markdownFor(context, {
+              picked: () => selection,
+              getVaultName: () => "HiddenVault",
+              getVaultConfig: () => false,
+              language: () => "en",
+              ...withBlock ? { getBlock } : {},
+            }, realTools);
+            return { operations: api.operations };
+          }),
+        }),
+      },
+    ];
+    class RealDesk extends Desk {
+      override setup(): Setup {
+        const base = super.setup();
+        return {
+          ...base,
+          language: "en",
+          services: [
+            ...base.services!,
+            offer(clipboard, { async write(data) { copied.push(data); } }),
+            offer(noteLinks, {
+              complete: true, usedBy: () => [], uses: () => [], leads: () => null,
+              follow: (link, from, mayRead) => link === "Details" && from === notePath && mayRead("Details.md") ? { path: "Details.md", found: true } : null,
+              write: p => p, watch: () => () => {},
+            }),
+          ],
+        };
+      }
+    }
+    const desk = new RealDesk(new World(), undefined, true, modules);
+    desk.pages.files.set(notePath, content);
+    desk.pages.files.set("Details.md", "Body of the other note");
+    desk.pages.files.set(privatePath, "# CANARY_PRIVATE_NOTE");
+    await desk.open();
+    return desk;
+  };
+
+  const withLive = await makeDesk(true);
+  t.after(() => withLive.close());
+
+  const personRead = await withLive.finish(withLive.orbit.me.call(getMarkdown, { file: notePath }));
+  assert.match(personRead.text, /Live summary/);
+  assert.match(personRead.text, /Body of the other note/);
+  assert.match(personRead.text, /\d{4}-\d{2}-\d{2}/);
+  assert.doesNotMatch(personRead.text, /CANARY_/);
+  assert.ok(personRead.stays.some(s => s.kind === "comment" && s.what.length > 0));
+
+  const agentRead = await withLive.finish(withLive.agent.call(getMarkdown, { file: notePath }));
+  assert.doesNotMatch(JSON.stringify(agentRead), /CANARY_/);
+  assert.ok(agentRead.stays.every(s => s.what.length === 0));
+  assert.ok(agentRead.stays.some(s => s.kind === "live-block"));
+
+  await assert.rejects(withLive.finish(withLive.agent.call(copyMarkdown, { path: notePath })), { reason: "person-only" });
+
+  const select = (from: number, to: number) => {
+    selection = { path: notePath, text: content, spans: [{ from, to }] };
+  };
+  const copy = () => withLive.finish(withLive.orbit.me.call(copyMarkdown, { path: notePath }, { press: withLive.orbit.press() }));
+
+  const whole = await copy();
+  assert.match(copied.at(-1)!.text, /Visible/);
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /Body of the other note/);
+  assert.ok(whole.left.includes("embed"));
+  const embed = "![[Details]]", start = content.indexOf(embed);
+  select(start, start + embed.length);
+  const selected = await copy();
+  assert.ok(selected.left.includes("embed"));
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /Body of the other note|Visible/);
+
+  const commentIdx = content.indexOf("CANARY_INLINE");
+  select(commentIdx, commentIdx + "CANARY_INLINE".length);
+  await copy();
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /CANARY_|Harbour/);
+
+  select(content.indexOf("Visible"), commentIdx + 6);
+  await copy();
+  assert.equal(copied.at(-1)!.text.trim(), "Visible");
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /CANARY_/);
+
+  const yamlIdx = content.indexOf("CANARY_YAML");
+  select(yamlIdx, content.indexOf("# Harbour") + 9);
+  await copy();
+  assert.equal(copied.at(-1)!.text.trim(), "# Harbour");
+  assert.doesNotMatch(JSON.stringify(copied.at(-1)), /CANARY_|secret_key/);
+
+  const withoutLive = await makeDesk(false);
+  t.after(() => withoutLive.close());
+  const noLive = await withoutLive.finish(withoutLive.orbit.me.call(getMarkdown, { file: notePath }));
+  assert.doesNotMatch(noLive.text, /status: open/);
+  assert.ok(noLive.stays.some(s => s.kind === "live-block"));
+});
+
+test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/mobile save, and runExportOperation work end-to-end", { tags: ["export.markdown"] }, async t => {
+  const dir = await mkdtemp(joinPath(tmpdir(), "orbit-md-dialog-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const notes = new Map([
+    ["Guide/Harbour.md", "---\nauthor: Lin\ninternal: hide\n---\n\n# Harbour\n\n![[pier.png]]\n\n![[Extra]]\n\nhttps://orbit.example.org\n\n%%private note%%"],
+    ["Guide/Extra.md", "Embedded words from Extra."],
+    ["Guide/Tides.md", "# Tides\n\nHigh tide at noon."],
+    ["Guide/Winds.md", "# Winds\n\nWest wind."],
+  ]);
+  const source: MarkdownSource = {
+    language: "en",
+    vault: "HiddenVault",
+    breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow(target) {
+      if (target === "Extra") return "Guide/Extra.md";
+      if (target === "pier.png") return "Images/pier.png";
+      return null;
+    },
+    asset(path) {
+      return path === "Images/pier.png" ? { bytes: tinyPng.length, read: async () => tinyPng } : null;
+    },
+  };
+  const bundle = makeBundle(source, realTools);
+  const shownTexts: string[] = [];
+  const vaultWritten = new Map<string, Uint8Array>();
+
+  const world = await createMockPdfWorld({
+    files: Object.fromEntries(notes),
+    language: "en",
+    folderDialog: async () => dir,
+    saveDialog: async () => joinPath(dir, "港口.zip"),
+  });
+  t.after(() => world.dispose());
+
+  const vaultTarget = {
+    adapter: {
+      list: async () => ({ files: [...vaultWritten.keys()], folders: [] }),
+      exists: async (path: string) => vaultWritten.has(path),
+    },
+    createBinary: async (path: string, data: ArrayBuffer) => { vaultWritten.set(path, new Uint8Array(data)); },
+  };
+  const place = createMarkdownPlace(
+    async () => ({
+      pickFolder: async () => dir,
+      pickSavePath: async () => joinPath(dir, "港口.zip"),
+    }),
+    vaultTarget,
+    archive,
+  );
+  const mod = new ExportModule(
+    world.adapter,
+    world.word.adapter,
+    world.exports.ui,
+    { read: () => world.storedOwnData, write: async opts => { world.storedOwnData = { ...opts }; } },
+    {
+      bundle,
+      place,
+      show: (parent, _life, text) => {
+        shownTexts.push(text);
+        parent.textContent = text;
+        return {
+          async update(next) { shownTexts.push(next); parent.textContent = next; },
+          unload() { parent.replaceChildren(); },
+        };
+      },
+    },
+  );
+  const said: string[] = [];
+  mod.say = text => { said.push(mod.inLanguage(text)); };
+  await mod.pdf.load();
+
+  const runFolder = await mod.run({
+    files: ["Guide/Harbour.md", "Guide/Tides.md", "Guide/Winds.md"],
+    format: "markdown",
+    multiMode: "separate",
+    destination: dir,
+    title: "Harbour",
+    markdown: { reader: "github", as: "folder", properties: ["author"] },
+  });
+  assert.ok(runFolder.written.length >= 4);
+  assert.ok(runFolder.omissions.some(o => o.kind === "comment"));
+  const writtenHarbour = await readFile(joinPath(dir, "Harbour", "Harbour.md"), "utf8");
+  assert.match(writtenHarbour, /^---\nauthor: Lin\n---/);
+  assert.doesNotMatch(writtenHarbour, /internal:|private note/);
+  assert.match(writtenHarbour, /assets\/pier\.png/);
+  const writtenImg = await readFile(joinPath(dir, "Harbour", "assets", "pier.png"));
+  assert.deepEqual(new Uint8Array(writtenImg), tinyPng);
+
+  const runSecondFolder = await mod.run({
+    files: ["Guide/Harbour.md"],
+    format: "markdown",
+    destination: dir,
+    title: "Harbour",
+    markdown: { reader: "github", as: "folder", properties: [], includeEmbeds: false },
+  });
+  assert.ok(runSecondFolder.written.some(p => p.includes("Harbour 2")));
+  const entriesInDir = await readdir(dir);
+  assert.ok(entriesInDir.includes("Harbour") && entriesInDir.includes("Harbour 2"));
+  const secondHarbour = await readFile(joinPath(dir, "Harbour 2", "Harbour.md"), "utf8");
+  assert.doesNotMatch(secondHarbour, /author:|Embedded words from Extra/);
+
+  const life = world.exports.ui.host.life.child();
+  t.after(() => life.end());
+  const session = new ExportSession(mod, life, [noteRef("Guide/Harbour.md")], "Harbour", "md");
+  const lookHost = world.dom.document.createElement("div");
+  world.dom.document.body.append(lookHost);
+  drawMarkdownLook(lookHost, life, session, mod);
+  for (let i = 0; i < 60 && !session.mdBundle.value; i++) await new Promise(r => setTimeout(r, 10));
+  assert.ok(session.mdBundle.value);
+  assert.deepEqual(session.mdAllProperties.value, ["author", "internal"]);
+  assert.deepEqual(session.mdBundle.value!.notes, ["Guide/Extra.md"]);
+  assert.deepEqual(session.mdBundle.value!.addresses, ["https://orbit.example.org"]);
+  assert.ok(shownTexts.length >= 1);
+  assert.match(lookHost.querySelector(".orbit-export-md-side")?.textContent ?? "", /Guide\/Extra\.md/);
+  assert.match(lookHost.querySelector(".orbit-export-md-side")?.textContent ?? "", /https:\/\/orbit\.example\.org/);
+  assert.match(lookHost.querySelector(".orbit-export-md-side")?.textContent ?? "", /pier\.png/);
+  assert.ok(markdownAlerts(session));
+  assert.ok(markdownBar(session));
+  assert.ok(markdownFacts(session, mod));
+  session.mdMode.value = "source";
+  assert.match(lookHost.querySelector(".orbit-export-source")?.textContent ?? "", /# Harbour/);
+  session.mdMode.value = "preview";
+
+  session.mdProperties.value = ["author"];
+  for (let i = 0; i < 60 && !session.mdBundle.value!.texts[0]!.text.includes("author: Lin"); i++) await new Promise(r => setTimeout(r, 10));
+  assert.match(session.mdBundle.value!.texts[0]!.text, /author: Lin/);
+  assert.doesNotMatch(session.mdBundle.value!.texts[0]!.text, /internal:/);
+
+  session.mdIncludeEmbeds.value = false;
+  for (let i = 0; i < 60 && session.mdBundle.value!.notes.length > 0; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(session.mdBundle.value!.notes, []);
+  assert.doesNotMatch(session.mdBundle.value!.texts[0]!.text, /Embedded words from Extra/);
+
+  session.mdReader.value = "plain";
+  session.mdAs.value = "archive";
+  for (let i = 0; i < 60 && session.drawing.value; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(await session.save(), true);
+  assert.equal(world.storedOwnData?.markdownReader, "plain");
+  assert.equal(world.storedOwnData?.markdownAs, "archive");
+  const zipBytes = await readFile(joinPath(dir, "港口.zip"));
+  const zipEntries = readZipEntries(new Uint8Array(zipBytes));
+  assert.ok(zipEntries.has("Harbour.md"));
+  assert.ok(zipEntries.has("Harbour.assets/pier.png"));
+  if (process.platform !== "win32") {
+    execFileSync("unzip", ["-tq", joinPath(dir, "港口.zip")], { timeout: 5000 });
+  }
+
+  const mobilePlace = createMarkdownPlace(async () => null, vaultTarget, archive);
+  const mobileMod = new ExportModule(
+    { ...world.adapter, availability: () => ({ available: false, reason: { zh: "手机", en: "phone" } }) },
+    { ...world.word.adapter, isMobile: true },
+    world.exports.ui,
+    { read: () => null, write: async () => {} },
+    { bundle, place: mobilePlace },
+  );
+  const mobileLife = world.exports.ui.host.life.child();
+  t.after(() => mobileLife.end());
+  const mobileSession = new ExportSession(mobileMod, mobileLife, [noteRef("Guide/Harbour.md")], "Harbour", "md");
+  assert.equal(mobileSession.mdAs.value, "archive");
+  assert.ok(markdownFacts(mobileSession, mobileMod));
+  assert.equal(typeof openSession, "function");
+  const native = new ExportModule(
+    { ...mobileMod.adapter, availability: () => ({ available: true, mode: "mobile" }) },
+    mobileMod.wordAdapter, mobileMod.ui,
+    { read: () => null, write: async () => {} },
+    { bundle, place: mobilePlace },
+  );
+  const batch = new ExportSession(native, mobileLife, [noteRef("Guide/Harbour.md"), noteRef("Guide/Tides.md")], "Guide", "md");
+  assert.equal(batch.refuse(), null);
+  batch.format.value = "pdf";
+  assert.match(batch.refuse()?.[1] ?? "", /one note at a time/);
+  batch.format.value = "docx";
+  assert.equal(batch.refuse(), null);
+
+  const mobileRes = await mobileMod.run({ files: ["Guide/Harbour.md"], format: "markdown", title: "Harbour" });
+  assert.deepEqual(mobileRes.written, ["Harbour.zip"]);
+  const mobileZip = readZipEntries(vaultWritten.get("Harbour.zip")!);
+  assert.ok(mobileZip.has("Harbour.md"));
+});

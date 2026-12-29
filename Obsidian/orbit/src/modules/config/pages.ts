@@ -107,6 +107,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "compose.leave"
+        ],
+        "zh": "移走内容后原处留下什么",
+        "en": "what stays after moving text"
+      },
+      {
+        "of": [
           "detail.open-notes"
         ],
         "zh": "从条目打开的笔记用哪个标签页",
@@ -416,6 +423,16 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "链接卡片的样子",
           "en": "How link cards look"
+        }
+      },
+      {
+        "id": "card-x",
+        "level": "advanced",
+        "as": "checks",
+        "module": "card",
+        "name": {
+          "zh": "X 帖子卡片显示的内容",
+          "en": "What cards of X posts show"
         }
       },
       {

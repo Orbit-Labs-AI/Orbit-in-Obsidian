@@ -8,6 +8,7 @@ import { toast } from "../../ui/index.ts";
 import { Desk } from "./desk.ts";
 import { changes } from "./changes.ts";
 import { drawHistory } from "./history.ts";
+import { detailDraftPlace } from "./draft-place.ts";
 import { copyItemLink } from "./link.ts";
 import { homesOf, Page, type Home } from "./page.ts";
 import { Pair } from "./pair.ts";
@@ -46,7 +47,11 @@ export default implement(detailModule, context => {
     return row !== undefined;
   };
   return {
-    gives: { "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); }, [history.id]: { draw: drawHistory } },
+    gives: {
+      "detail.draft-place": detailDraftPlace(context),
+      [history.id]: { draw: drawHistory },
+      "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); },
+    },
     operations: {
       copyLink: { async run(input, turn) { await homesReady; return await copyItemLink(context, input, turn, homes); } },
       listChanges: changes(context),

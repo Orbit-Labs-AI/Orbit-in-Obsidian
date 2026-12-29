@@ -7,6 +7,7 @@ import { decisionKindCode, decisionsKindCode } from "./blocks.ts";
 import { decisionBoardCode } from "./board-kind.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
+import { decisionDraftPlace } from "./draft-place.ts";
 import { decisionDraftOps, draftAlarms } from "./drafts.ts";
 import { finishedVotes } from "./happened.ts";
 import { readHistory } from "./history.ts";
@@ -46,7 +47,7 @@ export default implement(decisionModule, context => {
     gives: {
       "decision.block": decisionKindCode,
       "decision.board": decisionBoardCode(context),
-      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.found": foundDecisions(context), "decision.happened": finishedVotes(context),
+      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.draft-place": decisionDraftPlace(context), "decision.found": foundDecisions(context), "decision.happened": finishedVotes(context),
       "decision.item": page(context, receipts, notes), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
       "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context), "decision.old": oldDecisions,
       "decision.progress": progressDecisions(context, notes), "decision.reference": decisionReferences(context), "decision.slash": slash(context, notes), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),

@@ -1,3 +1,4 @@
+import { anchorMoves } from "../../../src/modules/anchor/follow-move.ts";
 import { oldPassages } from "../../../src/modules/anchor/old.ts";
 import { anchorModule, oldPassagesWriter, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
 import { implement, Refusal, type Key, type Module } from "../../../src/kernel/index.ts";
@@ -37,6 +38,7 @@ export const anchorStand: Module = {
       removeAnchor: (tx, { anchor }) => { tx.delete(passages, anchor); return { anchor }; },
       getPassage: () => ({ passages: [] }),
       moveAnchor: (tx, { anchor }) => { tx.change(passages, anchor, { chosen: read("chosen anew", 90) }); },
+      followAnchor: anchorMoves().write,
       setSeen: () => {},
       setStep: () => {},
     },
