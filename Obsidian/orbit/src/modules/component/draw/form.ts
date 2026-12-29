@@ -238,8 +238,8 @@ export function drawForm(
     key: `uncertain:${draft.id ?? "u"}`,
     tone: "warn",
     text: part.act.does === "component.add-row"
-      ? ["这一次可能已经写进表格了，请先看一下。", "This row may already be in the table. Check first."]
-      : ["这一次可能已经完成，请先看一下。", "This may have been done already. Check first."],
+      ? ["这条记录可能已写入表格，请先确认。", "This row may already be in the table. Check first."]
+      : ["这次提交可能已完成，请先确认。", "This action may have completed already. Check first."],
     exits: [
       {
         label: ["已经有了", "Already there"],
@@ -262,7 +262,7 @@ export function drawForm(
   const lostBar = lost && lostText ? h(AlertBar, {
     key: `lost:${lost.id}`,
     tone: "ink",
-    text: [`这里有上次没提交的内容（${lostText}），要填进来吗？`, `Unsent draft from earlier (${lostText}). Fill it in?`],
+    text: [`检测到上次未提交的内容（${lostText}），是否填入表单？`, `Found an unsent draft (${lostText}). Fill it in?`],
     exits: [
       {
         label: ["填入", "Fill in"],
