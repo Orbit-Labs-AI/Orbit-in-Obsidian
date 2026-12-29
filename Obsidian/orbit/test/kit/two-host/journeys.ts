@@ -1,7 +1,7 @@
 import { buildDayOfWorkSteps, DAY_OPEN_NOTE, DAY_OPEN_QUOTE, evaluateDayOfWork } from "./day-of-work.ts";
 import { describeAuthor, peerOf, peersOf, samePeerAuthor, type PeerIdentity } from "./identity.ts";
 import type {
-  BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
+  AdapterName, BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
 } from "./types.ts";
 
 export const TARGET_NOTE = "产品与研发/协作测试/并发编辑.md";
@@ -27,7 +27,7 @@ export interface JourneyDefinition {
   requiredWords: Record<Side, readonly (keyof SideWords)[]>;
   makeWords: (token: () => string) => Record<Side, SideWords>;
   steps: Record<Side, readonly Step[]>;
-  buildSteps?: (order: JourneyOrder) => Record<Side, readonly Step[]>;
+  buildSteps?: (order: JourneyOrder, adapter?: AdapterName) => Record<Side, readonly Step[]>;
   checkPreconditions?: (reports: Record<Side, Report>) => string | null;
   check: (plan: Plan, reports: Record<Side, Report>) => JourneyEvaluation;
 }
@@ -108,11 +108,17 @@ function checkRenderedEditor(look: Look, when: string, person: string, side: Sid
 function checkNoteConvergence(reports: Record<Side, Report>, when: string): { word: "passed" | "failed" | "unproven"; reason: string } {
   let unprovenReason: string | null = null;
   const incomingGap = findGap(reports, "incoming-notes");
-  if (reports.here.looks.after!.note !== reports.mini.looks.after!.note) {
+  const hereAfter = reports.here.looks.after!, miniAfter = reports.mini.looks.after!;
+  if (hereAfter.note !== miniAfter.note) {
     if (!incomingGap) {
       return { word: "failed", reason: `${when}, the two Macs showed different note text` };
     }
     unprovenReason = incomingGap.reason;
+  } else if (hereAfter.noteSha256 !== undefined && miniAfter.noteSha256 !== undefined) {
+    if (hereAfter.noteSha256 !== miniAfter.noteSha256 ||
+      (hereAfter.noteBytes !== undefined && miniAfter.noteBytes !== undefined && hereAfter.noteBytes !== miniAfter.noteBytes)) {
+      return { word: "failed", reason: `${when}, the two Macs held different note bytes (${hereAfter.noteBytes ?? "?"} vs ${miniAfter.noteBytes ?? "?"})` };
+    }
   }
   for (const side of sides) {
     const report = reports[side];
@@ -254,6 +260,92 @@ function findWordingPlaces(look: Look, words: string): WordingPlace[] {
 function findSingleComment(look: Look, words: string): Comment | undefined {
   return look.comments.find(comment => comment.words === words);
 }
+
+const SAME_SENTENCE_LEGACY_STEPS: Record<Side, readonly Step[]> = {
+  here: [
+    { do: "look", moment: "before" },
+    { do: "pause" },
+    { do: "say", cue: "paused" },
+    { do: "hear", cue: "paused" },
+    { do: "edit", anchor: ANCHOR_P1 },
+    { do: "look", moment: "edited" },
+    { do: "say", cue: "edited" },
+    { do: "hear", cue: "edited" },
+    { do: "resume" },
+    { do: "pull", goal: {} },
+    { do: "rememberRevision" },
+    { do: "say", cue: "pushed" },
+    { do: "hear", cue: "merged" },
+    { do: "pull", goal: { revisionChanged: true } },
+    { do: "look", moment: "after" },
+  ],
+  mini: [
+    { do: "look", moment: "before" },
+    { do: "pause" },
+    { do: "hear", cue: "paused" },
+    { do: "say", cue: "paused" },
+    { do: "edit", anchor: ANCHOR_P1 },
+    { do: "look", moment: "edited" },
+    { do: "hear", cue: "edited" },
+    { do: "say", cue: "edited" },
+    { do: "hear", cue: "pushed" },
+    { do: "resume" },
+    { do: "pull", goal: {} },
+    { do: "look", moment: "after" },
+    { do: "say", cue: "merged" },
+  ],
+};
+
+const SAME_SENTENCE_ORBIT_STEPS: Record<Side, readonly Step[]> = {
+  here: [
+    { do: "look", moment: "before" },
+    { do: "pause" },
+    { do: "say", cue: "paused" },
+    { do: "hear", cue: "paused" },
+    { do: "edit", anchor: ANCHOR_P1 },
+    { do: "look", moment: "edited" },
+    { do: "say", cue: "edited" },
+    { do: "hear", cue: "edited" },
+    { do: "resume" },
+    { do: "pull", goal: {} },
+    { do: "rememberRevision" },
+    { do: "say", cue: "pushed" },
+    { do: "hear", cue: "merged" },
+    { do: "pull", goal: { revisionChanged: true } },
+    { do: "reviewConflict", moment: "conflict" },
+    { do: "shot", name: "same-sentence-conflict" },
+    { do: "say", cue: "hereReady" },
+    { do: "hear", cue: "miniReady" },
+    { do: "hear", cue: "chosen" },
+    { do: "closeConflict" },
+    { do: "pull", goal: {} },
+    { do: "look", moment: "after" },
+    { do: "shot", name: "same-sentence-after" },
+  ],
+  mini: [
+    { do: "look", moment: "before" },
+    { do: "pause" },
+    { do: "hear", cue: "paused" },
+    { do: "say", cue: "paused" },
+    { do: "edit", anchor: ANCHOR_P1 },
+    { do: "look", moment: "edited" },
+    { do: "hear", cue: "edited" },
+    { do: "say", cue: "edited" },
+    { do: "hear", cue: "pushed" },
+    { do: "resume" },
+    { do: "pull", goal: {} },
+    { do: "say", cue: "merged" },
+    { do: "reviewConflict", moment: "conflict" },
+    { do: "shot", name: "same-sentence-conflict" },
+    { do: "say", cue: "miniReady" },
+    { do: "hear", cue: "hereReady" },
+    { do: "chooseConflict" },
+    { do: "pull", goal: {} },
+    { do: "say", cue: "chosen" },
+    { do: "look", moment: "after" },
+    { do: "shot", name: "same-sentence-after" },
+  ],
+};
 
 export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
   "comment-reply": {
@@ -424,6 +516,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "hear", cue: "merged" },
         { do: "pull", goal: { revisionChanged: true } },
         { do: "look", moment: "after" },
+        { do: "shot", name: "paragraphs-after" },
       ],
       mini: [
         { do: "look", moment: "before" },
@@ -438,6 +531,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "resume" },
         { do: "pull", goal: {} },
         { do: "look", moment: "after" },
+        { do: "shot", name: "paragraphs-after" },
         { do: "say", cue: "merged" },
       ],
     },
@@ -558,40 +652,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       here: { note: `甲组把第 ${token()} 项里程碑改到周三。` },
       mini: { note: `乙组把第 ${token()} 项里程碑改到周五。` },
     }),
-    steps: {
-      here: [
-        { do: "look", moment: "before" },
-        { do: "pause" },
-        { do: "say", cue: "paused" },
-        { do: "hear", cue: "paused" },
-        { do: "edit", anchor: ANCHOR_P1 },
-        { do: "look", moment: "edited" },
-        { do: "say", cue: "edited" },
-        { do: "hear", cue: "edited" },
-        { do: "resume" },
-        { do: "pull", goal: {} },
-        { do: "rememberRevision" },
-        { do: "say", cue: "pushed" },
-        { do: "hear", cue: "merged" },
-        { do: "pull", goal: { revisionChanged: true } },
-        { do: "look", moment: "after" },
-      ],
-      mini: [
-        { do: "look", moment: "before" },
-        { do: "pause" },
-        { do: "hear", cue: "paused" },
-        { do: "say", cue: "paused" },
-        { do: "edit", anchor: ANCHOR_P1 },
-        { do: "look", moment: "edited" },
-        { do: "hear", cue: "edited" },
-        { do: "say", cue: "edited" },
-        { do: "hear", cue: "pushed" },
-        { do: "resume" },
-        { do: "pull", goal: {} },
-        { do: "look", moment: "after" },
-        { do: "say", cue: "merged" },
-      ],
-    },
+    steps: SAME_SENTENCE_LEGACY_STEPS,
+    buildSteps: (_order: JourneyOrder, adapter?: AdapterName) => (adapter === "orbit" ? SAME_SENTENCE_ORBIT_STEPS : SAME_SENTENCE_LEGACY_STEPS),
     check(plan, reports) {
       const hereWords = plan.words.here.note!;
       const miniWords = plan.words.mini.note!;
@@ -624,6 +686,139 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           if (!edited.sync.onlyLocal) { isoDiff = `after editing while paused, the app of ${report.person} (${side}) had no local-only changes`; break; }
         }
         checks.push(isoDiff ? fail("isolation", isoDiff) : pass("isolation", "both paused editors kept only their own local-only wording"));
+      }
+
+      const resolution = reports.here.looks.conflict !== undefined || reports.mini.looks.conflict !== undefined;
+      if (resolution) {
+        const conflictGap = findGap(reports, "conflict-ui");
+        const squash = (value: string) => value.replace(/\s+/g, "");
+        let shownDiff: string | null = null;
+        let shownUnproven: string | null = null;
+        for (const side of sides) {
+          const report = reports[side];
+          const evidence = report.looks.conflict?.conflict;
+          if (!evidence || !evidence.dialog?.shown) {
+            if (conflictGap) shownUnproven ||= conflictGap.reason;
+            else if (!evidence) shownDiff ||= `the conflict dialog evidence was missing on ${side}`;
+            else if (evidence.error) shownUnproven ||= evidence.error;
+            else shownDiff ||= `the conflict dialog did not show both wordings on ${side} (total=${evidence.total})`;
+            continue;
+          }
+          const halves = evidence.dialog.halves;
+          if (halves.length < 2) {
+            shownDiff ||= `on ${side} the conflict dialog showed ${halves.length} .orbit-pair-half sides instead of two`;
+            continue;
+          }
+          const hereHalves = halves.filter(half => squash(half).includes(squash(hereWords)));
+          const miniHalves = halves.filter(half => squash(half).includes(squash(miniWords)));
+          if (!hereHalves.length || !miniHalves.length) {
+            shownDiff ||= `on ${side} .orbit-pair-half did not show both wordings`;
+          } else if (hereHalves.some(half => squash(half).includes(squash(miniWords)))) {
+            shownDiff ||= `on ${side} both wordings sat in the same .orbit-pair-half instead of two sides`;
+          }
+        }
+        checks.push(
+          shownDiff ? fail("conflict-shown", shownDiff)
+            : shownUnproven ? unproven("conflict-shown", shownUnproven)
+            : pass("conflict-shown", "both Macs showed the conflict dialog with each wording in its own .orbit-pair-half")
+        );
+
+        const afterHere = reports.here.looks.after!;
+        const afterMini = reports.mini.looks.after!;
+        const hereOnly = afterHere.note.includes(hereWords) && !afterHere.note.includes(miniWords);
+        const miniOnly = afterHere.note.includes(miniWords) && !afterHere.note.includes(hereWords);
+        const chosenSide: Side | null = hereOnly ? "here" : miniOnly ? "mini" : null;
+        const chosenWords = hereOnly ? hereWords : miniOnly ? miniWords : "";
+        const chosenAuthor = chosenSide ? plan.people[chosenSide] : "";
+        let keptDiff: string | null = null;
+        let keptUnproven: string | null = null;
+        if (!chosenSide) {
+          if (conflictGap) keptUnproven ||= conflictGap.reason;
+          else keptDiff = `after resolving, the note of ${reports.here.person} (here) did not keep exactly one wording (here=${afterHere.note.includes(hereWords)}, mini=${afterHere.note.includes(miniWords)})`;
+        }
+        for (const side of sides) {
+          const report = reports[side];
+          const after = report.looks.after!;
+          const markers = checkNoteMarkers(after, "at the end", report.person, side);
+          if (markers && !keptUnproven && !keptDiff) keptDiff = markers;
+          if (chosenSide && !after.note.includes(chosenWords)) {
+            const incomingGap = findSideGap(report, "incoming-notes");
+            if (incomingGap) keptUnproven ||= incomingGap.reason;
+            else keptDiff ||= `at the end, the app of ${report.person} (${side}) did not keep the chosen wording`;
+          } else if (chosenSide && !noteWordVisible(after, chosenWords)) {
+            keptDiff ||= `at the end, the app of ${report.person} (${side}) did not visibly show the chosen wording in the note`;
+          }
+          if (chosenSide) {
+            const other = chosenSide === "here" ? miniWords : hereWords;
+            if (after.note.includes(other)) keptDiff ||= `at the end, the app of ${report.person} (${side}) still contained the unchosen wording`;
+          }
+          const editor = checkRenderedEditor(after, "at the end", report.person, side);
+          if (editor.word === "failed") keptDiff ||= editor.reason;
+          else if (editor.word === "unproven") keptUnproven ||= editor.reason;
+          const afterConflict = after.conflict;
+          if (!afterConflict || afterConflict.error) {
+            if (conflictGap) keptUnproven ||= conflictGap.reason;
+            else if (afterConflict?.error) keptUnproven ||= afterConflict.error;
+            else keptDiff ||= `the app of ${report.person} (${side}) did not report sync.list-conflicts after resolving`;
+          } else if (afterConflict.total !== 0) {
+            keptDiff ||= `at the end, the app of ${report.person} (${side}) still listed ${afterConflict.total} conflict(s)`;
+          }
+        }
+        const chooser = [reports.here, reports.mini].find(report => report.looks.after?.conflict?.choice);
+        if (!keptDiff && !keptUnproven) {
+          if (!chooser) {
+            if (conflictGap) keptUnproven ||= conflictGap.reason;
+            else keptDiff = "no Mac recorded clicking a real choice button in the conflict dialog";
+          } else {
+            const choice = chooser.looks.after!.conflict!.choice!;
+            if (!choice.dialogClosed) keptDiff = `the conflict dialog did not close on ${chooser.side} after choosing`;
+            else if (choice.afterTotal !== 0) keptDiff = `sync.list-conflicts did not reach total 0 on ${chooser.side} after choosing`;
+            else if (chosenWords && squash(choice.wording) !== squash(chosenWords)) {
+              keptDiff = `the clicked choice ${choice.wording} did not match the chosen wording in the note`;
+            }
+          }
+        }
+        checks.push(
+          keptDiff ? fail("words-kept", keptDiff)
+            : keptUnproven ? unproven("words-kept", keptUnproven)
+            : pass("words-kept", "the chosen wording stayed visibly present with no conflict markers and the conflict list was empty")
+        );
+
+        let convDiff: string | null = null;
+        let convUnproven: string | null = null;
+        const conv = checkNoteConvergence(reports, "at the end");
+        if (conv.word === "failed") convDiff = conv.reason;
+        else if (conv.word === "unproven") convUnproven ||= conv.reason;
+        if (!convDiff && !convUnproven) {
+          if (!afterHere.noteSha256 || !afterMini.noteSha256) {
+            convUnproven = "the adapter did not report raw note bytes on both Macs";
+          } else if (afterHere.noteSha256 !== afterMini.noteSha256 || afterHere.noteBytes !== afterMini.noteBytes) {
+            convDiff = `the note bytes differed between here (${afterHere.noteBytes ?? "?"} B, ${afterHere.noteSha256.slice(0, 12)}) and mini (${afterMini.noteBytes ?? "?"} B, ${afterMini.noteSha256.slice(0, 12)})`;
+          }
+        }
+        checks.push(
+          convDiff ? fail("convergence", convDiff)
+            : convUnproven ? unproven("convergence", convUnproven)
+            : pass("convergence", "both Macs held byte-identical notes (noteSha256 and noteBytes equal) matching their open editors")
+        );
+
+        const noteAuthorGap = findGap(reports, "note-authorship");
+        let authDiff: string | null = null;
+        if (noteAuthorGap) {
+          checks.push(unproven("authorship", noteAuthorGap.reason));
+        } else {
+          if (chosenSide) {
+            for (const side of sides) {
+              const report = reports[side];
+              const auth = checkNoteAuthor(report.looks.after!, chosenWords, chosenAuthor, `${chosenAuthor}'s chosen wording`);
+              if (auth) { authDiff = `at the end, the app of ${report.person} (${side}) had ${auth}`; break; }
+            }
+          }
+          checks.push(authDiff ? fail("authorship", authDiff) : pass("authorship", "the chosen wording kept the right author on both Macs"));
+        }
+
+        checks.push(checkSettledSides(reports, "after", "at the end", "both apps settled as synced"));
+        return { checks };
       }
 
       const held = sides.find(side => reports[side].looks.after!.sync.state.includes("held:clash"));
@@ -1217,6 +1412,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "reopen" },
         { do: "pull", goal: { comments: 1, revisionChanged: true } },
         { do: "look", moment: "after" },
+        { do: "shot", name: "while-asleep-after" },
         { do: "say", cue: "awake" },
       ],
       mini: [
@@ -1233,6 +1429,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "hear", cue: "awake" },
         { do: "pull", goal: { comments: 1 } },
         { do: "look", moment: "after" },
+        { do: "shot", name: "while-asleep-after" },
       ],
     },
     check(plan, reports) {
