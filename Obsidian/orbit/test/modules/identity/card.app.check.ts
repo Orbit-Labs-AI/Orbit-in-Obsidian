@@ -45,11 +45,15 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
     console.log(words);
     assert.match(words, /AlphainO.*Your agent, with the model Astra\..*2 open tasks.*Why this name/);
     assert.doesNotMatch(words, TEAM);
-    const room = await hand.run(() => {
-      const parts = [...document.querySelector(".orbit-identity-card > .orbit-root")!.children].filter(one => one.getClientRects().length).map(one => one.getBoundingClientRect());
-      return Math.min(...parts.slice(1).map(({ top }, at) => top - parts[at]!.bottom));
+    const { gap, room } = await hand.run(() => {
+      const root = document.querySelector<HTMLElement>(".orbit-identity-card > .orbit-root")!;
+      const parts = [...root.children].filter(one => one.getClientRects().length).map(one => one.getBoundingClientRect());
+      return {
+        gap: parseFloat(getComputedStyle(root).rowGap),
+        room: Math.min(...parts.slice(1).map(({ top }, at) => top - parts[at]!.bottom)),
+      };
     });
-    assert.ok(room >= 10, `the parts of the card stand ${room} px apart`);
+    assert.ok(gap >= 14 && room >= 8, `the parts of the card stand ${room} px apart (row-gap ${gap} px)`);
     await hand.picture("card");
     await hand.press("the reason", "Why this name");
     await says("It was written on this device.");

@@ -4,17 +4,19 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:https";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { BUILD_FILES, EDITIONS, RELEASE_DESCRIPTOR_FILE } from "../../installer/editions.mjs";
-import { installerText, packageRelease, zipArchive } from "../../installer/package-release.mjs";
-import { verifyFiles } from "../../../scripts/release-draft.mjs";
-import { INSTALL, PS1, createInstaller, installerDir, run, supported, tree } from "./helpers/one-step-installer.mjs";
+import { BUILD_FILES, EDITIONS, RELEASE_DESCRIPTOR_FILE } from "../../../installer/editions.mjs";
+import { installerText, packageRelease, zipArchive } from "../../../installer/package-release.mjs";
+import { verifyFiles, verifySource } from "../../../../scripts/release-draft.mjs";
+import { readZipEntries } from "../modules/export/word/ooxml-validator.ts";
+import { INSTALL, PS1, createInstaller, installerDir, run, supported, tree } from "../../../orbit-collab-core/test/helpers/one-step-installer.mjs";
 
 const ORBIT = EDITIONS.orbit;
 const LABEL = "0.1.0-dev.24";
 const STABLE = "0.0.9";
 const REPO_ROOT = path.resolve(installerDir, "../..");
-const ROOT_WRAPPER = path.resolve(installerDir, "../install.sh");
+const ROOT_WRAPPER = fileURLToPath(new URL("../../../install.sh", import.meta.url));
 const BUILD_SCRIPT = path.resolve(installerDir, "../orbit/scripts/build.ts");
 const PACKAGE_SCRIPT = path.resolve(installerDir, "package-release.mjs");
 const RELEASE_DRAFT_SCRIPT = path.resolve(REPO_ROOT, "scripts/release-draft.mjs");
@@ -65,7 +67,38 @@ function resum(folder, file, data) {
 }
 
 describe("unified Orbit in Obsidian packaging and release descriptor", () => {
-  it("packages deterministic single-plugin outputs, launchers, release.json and SHA256SUMS verified by release-draft.mjs", t => {
+  it("requires an increasing unified draft with matching manifest and dated bilingual evidence before packaging", { tags: ["system.release-packaging"] }, () => {
+    const previous = "orbit-collab-v0.1.0-dev.23";
+    const en = "## [0.1.0-dev.24] — 2026-12-29\r\n\r\n### Added\r\n\r\n- Update.";
+    const zh = "## [0.1.0-dev.24] — 2026-12-29\r\n\r\n### 新增\r\n\r\n- 更新。";
+    function verify({ tags = [previous], version = LABEL, id = "orbit", english = en, chinese = zh, legacy = "" } = {}) {
+      const files = {
+        "Obsidian/orbit/manifest.json": JSON.stringify({ id, name: "Orbit in Obsidian", version }),
+        "CHANGELOG.md": english,
+        "CHANGELOG.zh-CN.md": chinese,
+      };
+      verifySource(`orbit-v${LABEL}`, (command, ...args) => {
+        if (command === "tag") return [...tags, `orbit-v${LABEL}`].join("\n");
+        if (command === "show") return files[args.at(-1).slice("head:".length)];
+        if (command === "diff") return legacy;
+        if (command === "rev-list" || command === "rev-parse") return "head";
+        throw Error(command);
+      });
+    }
+    verify();
+    assert.throws(() => verify({ id: "orbit-personal" }), /manifest\.json/);
+    assert.throws(() => verify({ version: "0.1.0-dev.23" }), /manifest\.json/);
+    assert.throws(() => verify({ tags: ["orbit-v0.1.0-dev.100"] }), /increase/);
+    assert.throws(() => verify({ tags: ["orbit-v0.1.0"] }), /increase/);
+    assert.throws(() => verify({ legacy: "Obsidian/orbit-personal/suite.json" }), /legacy/);
+    assert.throws(() => verify({ english: en.replace("2026-12-29", "in preparation") }), /dated/);
+    assert.throws(() => verify({ chinese: zh.replace("2026-12-29", "准备中") }), /dated/);
+    assert.throws(() => verify({ chinese: "## [0.1.0-dev.24] — 2026-12-29\r\n\r\n## 早期版本线\r\n- 旧版。" }), /Empty/);
+    assert.throws(() => verify({ chinese: "## [Unreleased]\r\n\r\n- 未发布。" }), /dated/);
+    assert.throws(() => verify({ chinese: zh.replace("2026-12-29", "2026-12-30") }), /date/);
+  });
+
+  it("packages deterministic single-plugin outputs, launchers, release.json and SHA256SUMS verified by release-draft.mjs", { tags: ["system.bundle-build", "system.release-packaging"] }, t => {
     const { root } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "flat-build"), LABEL);
     const first = packageRelease({ out: path.join(root, "rel-1"), label: LABEL, from: buildDir });
@@ -111,6 +144,50 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
 
     const mismatched = writeOrbitBuild(path.join(root, "mismatch-build"), "0.9.9");
     assert.throws(() => packageRelease({ out: path.join(root, "rel-bad"), label: LABEL, from: mismatched, edition: "orbit" }), /expected 0.1.0-dev.24/);
+  });
+
+  it("the single offline installer keeps an exact flat inventory, platform line endings and no stray dotfiles or caches", t => {
+    const { root } = createInstaller(t);
+    const build = writeOrbitBuild(path.join(root, "build"));
+    for (const stray of [".DS_Store", "._main.js", "Thumbs.db", "main.js.map", ".git/config", "__MACOSX/._main.js"]) {
+      const file = path.join(build, stray);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "stray");
+    }
+    const release = packageRelease({ out: path.join(root, "release"), from: build, label: LABEL });
+    const archive = "orbit-" + LABEL + ".zip";
+    const unix = ["install.sh", "Install-Orbit.command"];
+    const windows = ["install.ps1", "Install-Orbit.cmd"];
+    const launchers = [...unix, ...windows];
+
+    assert.deepEqual(readdirSync(release.out).sort(), [
+      ...BUILD_FILES, ...launchers, "SHA256SUMS", "THIRD_PARTY_NOTICES.txt", archive, "orbit-installer.zip", RELEASE_DESCRIPTOR_FILE,
+    ].sort(), "the release folder carries the built plugin, launchers, notices, the single offline installer and metadata only");
+
+    const zip = readZipEntries(readFileSync(path.join(release.out, "orbit-installer.zip")));
+    assert.deepEqual([...zip.keys()].sort(), [...launchers, "SHA256SUMS", "THIRD_PARTY_NOTICES.txt", archive, RELEASE_DESCRIPTOR_FILE].sort(),
+      "every entry of the offline installer sits at the ZIP root, with no folder or stray file");
+    for (const name of zip.keys()) assert.ok(!name.startsWith(".") && !/[/\\]/.test(name), name + " is a plain root entry");
+    const plugin = readZipEntries(readFileSync(path.join(release.out, archive)));
+    assert.deepEqual([...plugin.keys()].sort(), ["orbit/", ...BUILD_FILES.map(name => "orbit/" + name)].sort(),
+      "the plugin archive keeps its orbit/ root and only the built files despite stray files in the build folder");
+
+    for (const [origin, read] of [
+      ["release", name => readFileSync(path.join(release.out, name), "utf8")],
+      ["offline installer", name => Buffer.from(zip.get(name)).toString("utf8")],
+    ]) {
+      for (const name of unix) {
+        const text = read(name);
+        assert.equal((text.match(/\r/g) || []).length, 0, origin + " " + name + " uses LF line endings");
+        assert.ok(text.endsWith("\n"), origin + " " + name + " ends with a newline");
+      }
+      for (const name of windows) {
+        const text = read(name);
+        const wrong = (text.match(/(?<!\r)\n|\r(?!\n)/g) || []).length;
+        assert.equal(wrong, 0, origin + " " + name + " uses CRLF line endings");
+        assert.ok(text.endsWith("\r\n"), origin + " " + name + " ends with a CRLF newline");
+      }
+    }
   });
 
   it("one offline installer ZIP installs from any working directory, updates and removes only orbit", async t => {
@@ -164,6 +241,63 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     assert.notEqual(incomplete.code, 0);
     assert.match(incomplete.out, /release\.json/);
     assert.deepEqual(snapshot(), start);
+  });
+
+  it("the downloaded Install-Orbit.command launcher runs directly from another directory, uses its own bundled archive, and reports actionable errors", { skip: !supported && "POSIX .command launcher" }, async t => {
+    const { root, home, vault } = createInstaller(t);
+    const realBuild = writeOrbitBuild(path.join(root, "real-build"));
+    const realRelease = packageRelease({ out: path.join(root, "real-release"), from: realBuild, label: LABEL });
+    const decoyBuild = writeOrbitBuild(path.join(root, "decoy-build"), LABEL, { main: `// decoy orbit ${LABEL}\n` });
+    const decoyRelease = packageRelease({ out: path.join(root, "decoy-release"), from: decoyBuild, label: LABEL });
+    const downloaded = path.join(root, "Downloads", "Orbit 安装");
+    mkdirSync(downloaded, { recursive: true });
+    await run("unzip", ["-q", path.join(realRelease.out, "orbit-installer.zip"), "-d", downloaded]);
+    const launcher = path.join(downloaded, "Install-Orbit.command");
+    assert.ok(statSync(launcher).mode & 0o100);
+    const env = { PATH: path.join(root, "fake-bin") + path.delimiter + process.env.PATH, HOME: home("launcher-home"), TMPDIR: root, ...NOWHERE };
+    const launch = async (args, cwd) => {
+      try {
+        const { stdout, stderr } = await run(launcher, args, { cwd, env, encoding: "utf8", timeout: 40000 });
+        return { code: 0, out: stdout + stderr };
+      } catch (error) {
+        if (typeof error.code !== "number") throw error;
+        return { code: error.code, out: error.stdout + error.stderr };
+      }
+    };
+    const target = vault("Launcher Vault");
+    const installed = await launch(["--vault", target, "--yes"], decoyRelease.out);
+    assert.equal(installed.code, 0, installed.out);
+    assert.match(installed.out, /\(offline\)/);
+    const plugin = path.join(target, ".obsidian", "plugins", "orbit");
+    for (const file of BUILD_FILES) assert.ok(readFileSync(path.join(plugin, file)).equals(readFileSync(path.join(realBuild, file))), file);
+    assert.notEqual(readFileSync(path.join(plugin, "main.js"), "utf8"), `// decoy orbit ${LABEL}\n`);
+    const caller = path.join(root, "Caller");
+    const relativeTarget = vault("Caller/relative-vault");
+    mkdirSync(path.join(downloaded, "relative-vault", ".obsidian"), { recursive: true });
+    writeFileSync(path.join(downloaded, "relative-vault", ".obsidian", "community-plugins.json"), '["decoy"]\n');
+    const decoyVault = tree(path.join(downloaded, "relative-vault"));
+    const relative = await launch(["--vault", "relative-vault", "--yes"], caller);
+    assert.equal(relative.code, 0, relative.out);
+    assert.ok(readFileSync(path.join(relativeTarget, ".obsidian", "plugins", "orbit", "main.js")).equals(readFileSync(path.join(realBuild, "main.js"))));
+    assert.deepEqual(tree(path.join(downloaded, "relative-vault")), decoyVault);
+    const parent = path.dirname(downloaded);
+    const cdpathVault = vault("CDPATH Vault");
+    const withCdpath = await run("bash", [path.relative(parent, launcher), "--vault", cdpathVault, "--yes"], {
+      cwd: parent, env: { ...env, CDPATH: "/tmp:" + parent }, encoding: "utf8", timeout: 40000,
+    }).then(({ stdout, stderr }) => ({ code: 0, out: stdout + stderr }), error => ({ code: error.code, out: (error.stdout || "") + (error.stderr || "") }));
+    assert.equal(withCdpath.code, 0, withCdpath.out);
+    assert.ok(readFileSync(path.join(cdpathVault, ".obsidian", "plugins", "orbit", "main.js")).equals(readFileSync(path.join(realBuild, "main.js"))));
+    const broken = vault("Launcher Broken", { files: { "plugins/orbit/data.json": '{"keep":1}\n' } });
+    const before = tree(broken);
+    rmSync(path.join(downloaded, "release.json"));
+    const incomplete = await launch(["--vault", broken, "--yes"], decoyRelease.out);
+    assert.notEqual(incomplete.code, 0);
+    assert.match(incomplete.out, /release\.json is missing or linked\. Extract the complete installer ZIP and retry\. Nothing was changed\./);
+    assert.deepEqual(tree(broken), before);
+    const noVault = await launch([], decoyRelease.out);
+    assert.notEqual(noVault.code, 0);
+    assert.match(noVault.out, /Obsidian has no vault on this computer yet\. Open or create a vault in Obsidian once, or pass --vault <folder>\./);
+    assert.doesNotMatch(noVault.out, /Press any key|\/dev\/tty/);
   });
 
   it("a packaged release with divergent metadata or payload never reaches the vault", async t => {
@@ -288,7 +422,21 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
 });
 
 describe("unified Orbit in Obsidian dev source installer", () => {
-  it("uses one read-only plan for dry-run and apply, preserves compact enabled lists, refuses enabled legacy plugins, leaves disabled legacy folders untouched, and enforces symmetric checkout guards", async t => {
+  it("activates the built plugin only in the selected configuration folder", { tags: ["system.install-dev"] }, async t => {
+    const { root, vault } = createInstaller(t);
+    const build = writeOrbitBuild(path.join(root, "custom-build"));
+    const target = vault("Custom Config");
+    const original = tree(path.join(target, ".obsidian"));
+    const config = path.join(target, ".dev");
+    mkdirSync(config);
+    const script = fileURLToPath(new URL("../../install.mjs", import.meta.url));
+    await run(process.execPath, [script, target, "--config", ".dev", "--from", build, "--enable"]);
+    assert.deepEqual(tree(path.join(target, ".obsidian")), original);
+    assert.deepEqual(tree(path.join(config, "plugins", "orbit")), tree(build));
+    assert.deepEqual(JSON.parse(readFileSync(path.join(config, "community-plugins.json"), "utf8")), ["orbit"]);
+  });
+
+  it("uses one read-only plan for dry-run and apply, preserves compact enabled lists, refuses enabled legacy plugins, leaves disabled legacy folders untouched, and enforces symmetric checkout guards", { tags: ["system.install-dev"] }, async t => {
     const { root, vault } = createInstaller(t);
     const buildV1 = writeOrbitBuild(path.join(root, "dev-v1"), LABEL);
     const buildV2 = writeOrbitBuild(path.join(root, "dev-v2"), "0.1.0-dev.25");
@@ -393,6 +541,52 @@ describe("unified Orbit in Obsidian dev source installer", () => {
       error => /Orbit in Obsidian \(orbit\) enabled/.test(error.stderr),
     );
     assert.deepEqual(tree(orbitEnabledVault), orbitEnabledBefore);
+  });
+
+  it("a failed active-legacy preflight refuses the upgrade and leaves every vault file byte-identical", async t => {
+    const { root, vault } = createInstaller(t);
+    const build = writeOrbitBuild(path.join(root, "build"), "0.1.0-dev.25");
+    const target = vault("Upgrade With Active Legacy", {
+      plugins: ["other-plugin", "orbit-identity", "orbit-sync"],
+      files: {
+        "plugins/other-plugin/main.js": "// unrelated\n",
+        "plugins/other-plugin/data.json": '{"custom":42}\n',
+        "plugins/orbit-identity/main.js": "// legacy identity\n",
+        "plugins/orbit-identity/data.json": '{"identity":"kept"}\n',
+        "plugins/orbit-sync/main.js": "// legacy sync\n",
+        "plugins/orbit/main.js": "// old orbit\n",
+        "plugins/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.23" }),
+        "plugins/orbit/styles.css": "/* old */\n",
+        "plugins/orbit/data.json": '{"networkOptIn":true,"keep":"yes"}\n',
+      },
+    });
+    mkdirSync(path.join(target, "Orbit", "private"), { recursive: true });
+    mkdirSync(path.join(target, "Orbit-Ob", "private"), { recursive: true });
+    mkdirSync(path.join(target, "Notes"), { recursive: true });
+    writeFileSync(path.join(target, "Orbit", "private", "records.bin"), Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x0a]));
+    writeFileSync(path.join(target, "Orbit-Ob", "private", "local.bin"), Buffer.from([0xde, 0xad, 0xbe, 0xef]));
+    writeFileSync(path.join(target, "Orbit", "Unrelated.md"), "My own note\n");
+    writeFileSync(path.join(target, "Notes", "note.bin"), Buffer.from([0x80, 0xff, 0x00, 0x01]));
+
+    const bytes = folder => {
+      const out = {};
+      for (const name of readdirSync(folder).sort()) {
+        const full = path.join(folder, name);
+        out[name] = statSync(full).isDirectory() ? bytes(full) : readFileSync(full).toString("base64");
+      }
+      return out;
+    };
+    const before = bytes(target);
+    const installer = path.resolve(installerDir, "../orbit/install.mjs");
+    for (const extra of [[], ["--dry-run"]]) {
+      await assert.rejects(
+        run(process.execPath, [installer, target, "--from", build, "--replace", "--enable", ...extra]),
+        error => /legacy Orbit plugin orbit-identity enabled/.test(error.stderr)
+          && /for a new vault/.test(error.stderr)
+          && /Nothing was installed/.test(error.stderr),
+      );
+      assert.deepEqual(bytes(target), before);
+    }
   });
 
   it("aborts and rolls back --suite personal --enable without discarding concurrent community-plugins.json edits", async t => {
@@ -501,7 +695,7 @@ describe("unified Orbit in Obsidian dev source installer", () => {
 });
 
 describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !supported && "bash installer" }, () => {
-  it("installs offline from a packaged release and from an orbit.zip folder with zero network access, keeping data.json and never fabricating opt-in settings", async t => {
+  it("installs offline from a packaged release and from an orbit.zip folder with zero network access, keeping data.json and never fabricating opt-in settings", { tags: ["system.install-offline", "system.install-network-opt-in"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -523,23 +717,56 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     writeFileSync(path.join(plainOffline, "orbit.zip"), zipBytes);
     writeFileSync(path.join(plainOffline, "SHA256SUMS"), `${sha256(zipBytes)}  orbit.zip\n`);
 
+    const settings = '{"telemetry":false,"networkModules":["projects"],"projects":"Work","exclude":["Private"]}\n';
     const upgradeVault = vault("Upgrade OrbitZip", {
       plugins: ["other-plugin", "orbit"],
       files: {
         "plugins/orbit/main.js": "// old\n",
         "plugins/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.23" }),
         "plugins/orbit/styles.css": "/* old */\n",
-        "plugins/orbit/data.json": '{"telemetry":false,"networkModules":[]}\n',
+        "plugins/orbit/data.json": settings,
       },
     });
     const up = await install(["--offline", plainOffline, "--vault", upgradeVault, "--yes"], { env: NOWHERE });
     assert.equal(up.code, 0, up.out);
     assert.match(up.out, /update {2}orbit 0.1.0-dev.23 -> 0.1.0-dev.24/);
     assert.equal(readFileSync(path.join(upgradeVault, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`);
-    assert.equal(readFileSync(path.join(upgradeVault, ".obsidian", "plugins", "orbit", "data.json"), "utf8"), '{"telemetry":false,"networkModules":[]}\n');
+    assert.equal(readFileSync(path.join(upgradeVault, ".obsidian", "plugins", "orbit", "data.json"), "utf8"), settings);
   });
 
-  it("previews every planned install and uninstall file and community-plugins.json change in --dry-run without modifying the vault, and uninstalls retaining data.json and notes", async t => {
+  it("reinstalling the same offline archive over the same version keeps local settings, enabled state and unrelated plugins byte-for-byte", async t => {
+    const { install, root, vault } = createInstaller(t);
+    const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
+    const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
+    const target = vault("Repeat Install", {
+      plugins: ["other-plugin"],
+      files: {
+        "plugins/other-plugin/manifest.json": JSON.stringify({ id: "other-plugin", version: "1.2.3" }),
+        "plugins/other-plugin/main.js": "// other-plugin\n",
+        "plugins/other-plugin/data.json": '{"keep":"unrelated settings"}\n',
+        "plugins/disabled-plugin/manifest.json": JSON.stringify({ id: "disabled-plugin", version: "1.0.0" }),
+        "plugins/disabled-plugin/data.json": '{"disabled":true}\n',
+      },
+    });
+    seedVaultData(target);
+    writeFileSync(path.join(target, "Notes.md"), "My notes\n");
+    const options = { script: path.join(release, "install.sh"), env: NOWHERE };
+    const first = await install(["--offline", release, "--vault", target, "--yes"], options);
+    assert.equal(first.code, 0, first.out);
+    const settingsFile = path.join(target, ".obsidian", "plugins", "orbit", "data.json");
+    writeFileSync(settingsFile, '{"networkOptIn":false,"theme":"quiet","nested":{"keep":[1,2,3]}}\n');
+
+    const before = tree(target);
+    const again = await install(["--offline", release, "--vault", target, "--yes"], options);
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, /update {2}orbit 0\.1\.0-dev\.24 -> 0\.1\.0-dev\.24/);
+    assert.match(again.out, /Installed Orbit in Obsidian\. Plugins: 1 total, 0 newly enabled\. Existing settings were kept\./);
+    assert.equal(readFileSync(settingsFile, "utf8"), '{"networkOptIn":false,"theme":"quiet","nested":{"keep":[1,2,3]}}\n');
+    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+    assert.deepEqual(tree(target), before, "reinstalling the same release leaves the whole vault byte-identical");
+  });
+
+  it("previews every planned install and uninstall file and community-plugins.json change in --dry-run without modifying the vault, and uninstalls retaining data.json and notes", { tags: ["system.install-dry-run", "system.uninstall-retain"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -579,7 +806,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.equal(readFileSync(path.join(target, "Notes.md"), "utf8"), "Keep my notes\n");
   });
 
-  it("refuses checksum tamper, path-traversal, symlink, manifest id mismatch, manifest version mismatch, and legacy single-archive releases without touching the vault", async t => {
+  it("refuses checksum tamper, path-traversal, symlink, manifest id mismatch, manifest version mismatch, and legacy single-archive releases without touching the vault", { tags: ["system.install-integrity", "system.install-legacy-single-archive"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -660,7 +887,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     );
   });
 
-  it("refuses downgrade unless --downgrade is passed, naming both versions", async t => {
+  it("refuses downgrade unless --downgrade is passed, naming both versions", { tags: ["system.install-downgrade"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -688,7 +915,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`);
   });
 
-  it("validates one snapshot of community-plugins.json and rolls back only installer-owned files on concurrent sync replacement", async t => {
+  it("validates one snapshot of community-plugins.json and rolls back only installer-owned files on concurrent sync replacement", { tags: ["system.install-recovery"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const orbitRelease = packageRelease({ out: path.join(root, "release-orbit"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -886,7 +1113,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.deepEqual(JSON.parse(readFileSync(path.join(postWithoutList, ".obsidian", "community-plugins.json"), "utf8")), ["enabled-by-sync"]);
   });
 
-  it("refuses enabled legacy plugins without takeover, allows disabled legacy folders untouched, enforces symmetric Team/Personal refusal when orbit is enabled, and allows clean Orbit-only uninstall from a mixed vault", async t => {
+  it("refuses enabled legacy plugins without takeover, allows disabled legacy folders untouched, enforces symmetric Team/Personal refusal when orbit is enabled, and allows clean Orbit-only uninstall from a mixed vault", { tags: ["system.install-mixed-guard"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const orbitRelease = packageRelease({ out: path.join(root, "release-orbit"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -1027,7 +1254,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.match(teamUninstallRefused.out, /removes nothing here/);
   });
 
-  it("selects latest stable orbit-v*, named version, --pre, and prerelease PINNED_RELEASE over HTTPS", async t => {
+  it("selects latest stable orbit-v*, named version, --pre, and prerelease PINNED_RELEASE over HTTPS", { tags: ["system.install-version"] }, async t => {
     const openssl = await run("openssl", ["version"]).then(() => true, () => false);
     if (!openssl) return t.skip("openssl is not available to make a test certificate");
     const { install, root, vault } = createInstaller(t);
@@ -1100,7 +1327,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.match(rOverride.out, /Orbit in Obsidian \(orbit-v0\.0\.9\)/);
   });
 
-  it("discovers vault via obsidian.json and refuses to modify a vault while Obsidian has it open", async t => {
+  it("discovers vault via obsidian.json and refuses to modify a vault while Obsidian has it open", { tags: ["system.install-launcher"] }, async t => {
     const { home, install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -1123,6 +1350,12 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.equal(blocked.code, 3, blocked.out);
     assert.match(blocked.out, /Obsidian is running with this vault open/);
     assert.deepEqual(tree(open), before);
+    const closed = await install(["--offline", release, "--yes"], {
+      script: path.join(release, "install.sh"),
+      homeDir: home("h-closed", { a: { path: open, open: false } }),
+    });
+    assert.equal(closed.code, 0, closed.out);
+    assert.deepEqual(tree(path.join(open, ".obsidian", "plugins", "orbit")), tree(buildDir));
   });
 
   it("handles unified orbit guards, disabled-legacy install and mixed-vault uninstall cleanly under macOS osascript fallback when python3 is unavailable", { skip: process.platform !== "darwin" }, async t => {

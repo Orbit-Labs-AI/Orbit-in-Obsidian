@@ -6,6 +6,8 @@ import { offer, type Clock, type Module, type Orbit, type Pages, type Service, t
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { keptVersionPurge } from "../../contracts/erase.ts";
+import { localDoor, skillTexts, type LocalDoor, type SkillTexts } from "../../contracts/tool.ts";
+import { bundledSkillTexts } from "../skills.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -21,6 +23,7 @@ import {
   localEmbeddings,
   net,
   web,
+  pdf,
   printing,
   privateFiles,
   processes,
@@ -33,6 +36,7 @@ import {
   type LocalEmbeddings,
   type Net,
   type Web,
+  type Pdf,
   type Printing,
   type PrivateFiles,
   type Processes,
@@ -52,6 +56,7 @@ import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
+import { createObsidianPdf } from "./pdf.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
@@ -362,12 +367,15 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
+    offer<SkillTexts>(skillTexts, bundledSkillTexts),
     offer<TemplateHost>(templateHost, templates),
     offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
+    const doorSvc = (await import("../desktop/local-door.ts")).createLocalDoor();
+    entries.push(offer<LocalDoor>(localDoor, doorSvc));
   }
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
@@ -379,6 +387,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
   if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));
   if (printingCtrl) entries.push(offer<Printing>(printing, printingCtrl.service));
+  entries.push(offer<Pdf>(pdf, createObsidianPdf()));
 
   let disposed = false;
   async function dispose(): Promise<void> {

@@ -92,7 +92,7 @@ const refRow = (id: string, over: Partial<Ref> = {}): Ref => ({
   ...over, $: { revision: 1, private: false, ...(over.$ ?? {}) },
 } as unknown as Ref);
 
-async function mountCite(t: import("node:test").TestContext, which: "cite.references" | "cite.reference", options: {
+async function mountCite(t: import("node:test").TestContext, which: "cite.references" | "cite.reference" | "cite.cite", options: {
   rows?: readonly Ref[];
   input?: unknown;
   lang?: "zh" | "en";
@@ -154,12 +154,13 @@ async function mountCite(t: import("node:test").TestContext, which: "cite.refere
     notes: { text: async () => null, show: async () => {} },
   };
   const context = { use: () => ui as unknown as Screens, signal: moduleEnd.signal, now: () => 0 };
-  const writing = { works: () => new Map() };
+  const writing = { works: () => new Map(rows.map(row => [row.key, row])) };
   const el = document.createElement("div");
   el.tabIndex = -1;
   document.body.appendChild(el);
+  const titles: string[] = [];
   const screen = {
-    el, host, signal: end.signal, input: options.input, title() {}, close() {}, pressed: () => undefined,
+    el, host, signal: end.signal, input: options.input, title(words: string) { titles.push(words); }, close() {}, pressed: () => undefined,
   };
   const draw = views(context as unknown as Context, writing as unknown as Writing)[which]!;
   void draw(screen as never, stay as never);
@@ -179,7 +180,7 @@ async function mountCite(t: import("node:test").TestContext, which: "cite.refere
   };
   t.after(() => { end.abort(); moduleEnd.abort(); dom.dispose(); });
   return {
-    el, dom, calls, keep, language, settle, click,
+    el, dom, calls, keep, language, settle, click, titles,
     push(next: readonly Ref[]) {
       rows = next;
       for (const show of [...pushers]) show(rows);
@@ -372,6 +373,42 @@ test("cite.reference dialog folds duplicates into one line, has one Save in Sett
   assert.ok(mergeCall, "merging calls mergeReferences");
   assert.equal((mergeCall.input as { keep: string; drop: string }).keep, target.key);
   assert.equal((mergeCall.input as { keep: string; drop: string }).drop, d1.key);
+});
+
+test("Cite dialog keeps one title, an open focused search field and a quiet Add reference; reference labels are short with their explanation in the field", { tags: ["cite.find", "cite.correct"] }, async t => {
+  const rows = [refRow("r1", { title: "Estuary currents", authors: [{ family: "Li" }], issued: "2024", confirmed: null })];
+  const dialog = await mountCite(t, "cite.cite", { rows, input: { path: "Crossing.md" }, lang: "en" });
+  await dialog.settle(1024);
+  assert.deepEqual(dialog.dom.errors, []);
+  assert.deepEqual(dialog.titles, ["Cite"], "the dialog carries its title once");
+  assert.equal(dialog.el.querySelector(".orbit-page-title"), null, "no page heading inside the dialog");
+  assert.equal(dialog.el.querySelector("h1, h2, h3"), null, "no heading inside the dialog body");
+  const search = dialog.el.querySelector<HTMLInputElement>(".orbit-plain-field-input");
+  assert.ok(search, "the search field stays open");
+  assert.ok(search.hasAttribute("data-first"), "the dialog puts the caret into the search field when it opens");
+  assert.equal(search.placeholder, "Title, author or identifier");
+  search.value = "Estuary";
+  search.dispatchEvent(new dialog.dom.win.Event("input", { bubbles: true }));
+  await dialog.settle(1024);
+  assert.ok(dialog.el.textContent?.includes("Estuary currents"), "typing filters the reference list");
+  assert.ok(dialog.el.querySelector('[data-icon="globe"]'), "lookup keeps the globe icon");
+  const add = buttonByText(dialog.el, "Add reference");
+  assert.ok(add, "Add reference stands in the dialog");
+  assert.equal(add.getAttribute("data-tone"), "quiet", "Add reference is a quiet action");
+  dialog.el.remove();
+
+  const form = await mountCite(t, "cite.reference", { rows, input: { reference: rows[0]!.key }, lang: "en" });
+  await form.settle(1024);
+  assert.deepEqual(form.dom.errors, []);
+  const names = [...form.el.querySelectorAll(".orbit-property-list dt")].map(node => node.textContent?.trim());
+  assert.deepEqual(names, ["Type", "Authors", "Published", "Published in", "DOI"], "facts carry short names");
+  const published = [...form.el.querySelectorAll(".orbit-property-list dt")].find(node => node.textContent?.trim() === "Published")!.nextElementSibling!.querySelector<HTMLElement>('[role="button"]');
+  assert.ok(published, "published date is editable");
+  await form.click(published);
+  const field = form.dom.win.document.querySelector<HTMLInputElement>(".orbit-popover .orbit-plain-field-input");
+  assert.ok(field, "the field's editor opened");
+  assert.equal(field.placeholder, c.referenceFacts.issued.says!.en, "the contract's explanation stands in the empty field");
+  assert.equal(field.value, "2024");
 });
 
 test("cite.reference dialog warns in an AlertBar only when notice is set and orders notice before title", { tags: ["cite.correct"] }, async t => {

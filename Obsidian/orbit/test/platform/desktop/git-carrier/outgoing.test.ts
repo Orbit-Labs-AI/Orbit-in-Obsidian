@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -87,6 +87,51 @@ test("a touched path is read again even when its cached stat stamp matches", { t
   const changed = await folder.look(["Note.md"], signal, undefined, undefined, new Set(["Note.md"]));
   assert.deepEqual(changed, ["Note.md"]);
   assert.notEqual(folder.files.get("Note.md")?.oid, seen.oid);
+});
+
+test("after restoring a linked folder, a same-length edit sharing the prior whole-second time still reaches the remote", { tags: ["git.linked-folder"] }, async t => {
+  const initial = "bob works on still\n", finalText = "the folder is back\n";
+  const s = await shared(t, {
+    "note.md": "note\n",
+    "pictures/one.txt": "1\n",
+    "pictures/deep/three.txt": "3\n",
+  });
+  const [ann, bob] = await Promise.all([s.add("Ann"), s.add("Bob")]);
+  await Promise.all([ann.now(), bob.now()]);
+  const pic = join(bob.root, "pictures"), away = join(s.home, "another disk");
+  await rename(pic, away);
+  await symlink(away, pic, process.platform === "win32" ? "junction" : "dir");
+  bob.carrier.touched("pictures", { folder: true });
+  await bob.write("note.md", "bob works on\n");
+  bob.carrier.touched("note.md");
+  await bob.now();
+  await ann.write("pictures/one.txt", "1 by the team\n");
+  await ann.now();
+  const oldSec = Math.floor(Date.now() / 1000) - 10;
+  const notePath = join(bob.root, "note.md");
+  await writeFile(notePath, initial);
+  await utimes(notePath, oldSec, oldSec + 0.028);
+  bob.carrier.touched("note.md");
+  await bob.now();
+  assert.equal(await s.there("note.md"), "bob works on still");
+  const before = await lstat(notePath, { bigint: true });
+  await rm(pic);
+  await rename(away, pic);
+  bob.carrier.touched("pictures/one.txt");
+  await writeFile(notePath, finalText);
+  await utimes(notePath, oldSec, oldSec + 0.071);
+  const after = await lstat(notePath, { bigint: true });
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeNs / 1_000_000_000n, before.mtimeNs / 1_000_000_000n);
+  if (process.platform !== "win32") assert.equal(after.ino, before.ino);
+  bob.carrier.touched("note.md");
+  const state = await bob.now();
+  assert.equal(state.phase, "settled");
+  assert.deepEqual([...bob.carrier.held()], []);
+  assert.equal(await bob.read("note.md"), finalText);
+  assert.equal(await s.there("note.md"), "the folder is back");
+  assert.equal(await bob.git("show", "HEAD:note.md"), "the folder is back");
+  assert.equal(await bob.read("pictures/one.txt"), "1 by the team\n");
 });
 
 test("a sync title gives a time with its zone and the number of files, never a note name", { tags: ["git.commit-message"] }, async t => {
