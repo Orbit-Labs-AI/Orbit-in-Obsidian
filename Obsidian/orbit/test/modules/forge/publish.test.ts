@@ -78,7 +78,7 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   stop();
   await world.finish(entry!.change("synthetic-first-entry", device.orbit.me, device.orbit.press()));
   const account = (): Account => {
-    const row = device.orbit.me.get(connection, "connection:github")!;
+    const row = [...device.orbit.me.all(connection)][0]!;
     return { host: row.host ?? "github.com", login: "alice", connection: row.revision };
   };
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
