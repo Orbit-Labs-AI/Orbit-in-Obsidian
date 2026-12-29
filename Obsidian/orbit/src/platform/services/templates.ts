@@ -54,6 +54,8 @@ interface CommunityPluginsLike {
   readonly plugins?: Readonly<Record<string, {
     readonly settings?: {
       readonly templates_folder?: string;
+      readonly trigger_on_file_creation?: boolean;
+      readonly enable_file_templates?: boolean;
       readonly enable_folder_templates?: boolean;
       readonly folder_templates?: readonly { readonly folder?: string; readonly template?: string }[];
     };
@@ -70,7 +72,7 @@ interface ObsidianAppWithPlugins extends App {
 export function createObsidianTemplateHost(
   app: ObsidianAppWithPlugins,
   momentFn?: (at: number) => { format(fmt: string): string },
-): TemplateHost {
+): TemplateHost & { reserved(path: string): boolean } {
   const internal = app.internalPlugins;
   const community = app.plugins;
 
@@ -78,6 +80,12 @@ export function createObsidianTemplateHost(
   const templaterSettings = () => community?.plugins?.["templater-obsidian"]?.settings;
 
   return {
+    reserved(path) {
+      const under = (folder: string) => !folder || path.normalize("NFC").toLowerCase().startsWith(folder.normalize("NFC").toLowerCase() + "/");
+      const tp = templaterSettings();
+      return this.folders.some(under) || !!(tp?.trigger_on_file_creation && (tp.enable_file_templates ||
+        tp.enable_folder_templates !== false && tp.folder_templates?.some(entry => entry.template && under(cleanFolder(entry.folder)))));
+    },
     get folders() {
       const list: string[] = [];
       const core = cleanFolder(coreOptions()?.folder);
