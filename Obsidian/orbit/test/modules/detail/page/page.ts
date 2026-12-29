@@ -2,7 +2,6 @@ import { detailModule, openItem, openNew } from "../../../../src/contracts/detai
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
 import { createTask, submitTask, taskModule, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
-import { docmodelModule } from "../../../../src/contracts/docmodel.ts";
 import { offer, Orbit, type Disk, type Host as Kernel, type Module } from "../../../../src/kernel/index.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
@@ -12,7 +11,7 @@ import { kept, room, standIn } from "./fields.ts";
 import { rights } from "./rights.ts";
 
 export const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: docmodelModule, load: () => import("../../../../src/modules/docmodel/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
 ];
 export function memory(): Disk {

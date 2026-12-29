@@ -1,5 +1,5 @@
 import { fileRegister, type FileRegister } from "./document.ts";
-import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
+import { managedNotes, noteRegions } from "./docmodel.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -816,7 +816,7 @@ export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  needs: [detailModule, docmodelModule], collections: [tasks], reads: [projects], settings: [defaultDue],
+  needs: [detailModule], collections: [tasks], reads: [projects], settings: [defaultDue],
   operations: {
     archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,

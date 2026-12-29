@@ -8,11 +8,11 @@ import type { TargetPrivacy } from "../../../src/shared/privacy.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { path } from "../../../src/modules/task/readable.ts";
 import { desk } from "../docmodel/desk.ts";
-import { taskParts } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 test("shared task discussions are copied in order, only while readable and never after deletion", { tags: ["comment.task-copy", "task.comments-copy"] }, async () => {
   let state: TargetPrivacy = "shared";
-  const one = await desk({}, true, [...taskParts, { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => state }) }) }]);
+  const one = await desk({}, true, [...taskModules, { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => state }) }) }]);
   const { orbit, pages } = one, me = orbit.me;
   const { tasks: [item] } = await one.finish(me.call(createTask, { title: "Edit" }));
   const { thread, comment } = await one.finish(me.call(createComment, { on: { item: item! }, text: "Look here" }));

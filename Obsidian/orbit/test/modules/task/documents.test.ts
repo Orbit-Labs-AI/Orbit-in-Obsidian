@@ -10,7 +10,7 @@ import { Desk, deskWithRuns } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { named } from "../identity/named.ts";
-import { taskParts } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 class Team extends Desk {
   override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Books" } }; }
@@ -34,7 +34,7 @@ test("a task moved to Private leaves the readable page without blocking later sh
 });
 
 test("the source and checkboxes of a private home never disclose words or paths to a colleague or shared answer", { tags: ["task.open-source", "task.checkbox"] }, async t => {
-  const { one, bounded, entry } = await deskWithRuns({ [path]: "- [ ] Hidden title\n" }, taskParts);
+  const { one, bounded, entry } = await deskWithRuns({ [path]: "- [ ] Hidden title\n" }, taskModules);
   t.after(() => one.close());
   const me = one.orbit.me, { file } = await one.finish(me.call(ensureFile, { path }));
   const at = (await one.finish(me.call(checkboxes, { file }))).rows[0]!.at;
@@ -54,7 +54,7 @@ test("the source and checkboxes of a private home never disclose words or paths 
 });
 
 async function setup(body: string) {
-  const world = new World(), one = new Desk(world, undefined, true, taskParts);
+  const world = new World(), one = new Desk(world, undefined, true, taskModules);
   one.pages.files.set(path, body);
   await one.open();
   await world.finish(one.orbit.part("host").start());
@@ -76,7 +76,7 @@ test("one YAML reader accepts a commented title and nested properties without mo
 });
 
 test("solo checkboxes and whole notes retain only agents this person owns", { tags: ["task.note-assignment", "task.checkbox-signs"] }, async t => {
-  const one = new Desk(new World(), undefined, true, [...taskParts, named(new Map(), "ada", undefined, [{ id: "alphaino", name: "AlphainO", answers: true }])]);
+  const one = new Desk(new World(), undefined, true, [...taskModules, named(new Map(), "ada", undefined, [{ id: "alphaino", name: "AlphainO", answers: true }])]);
   t.after(() => one.close());
   one.pages.files.set(path, "@alphaino @outside\n\n- [ ] Proofread @alphaino @outside\n");
   await one.open();
@@ -92,12 +92,12 @@ test("solo checkboxes and whole notes retain only agents this person owns", { ta
 });
 
 test("a private note is never marked or copied into a common task, and an unknown team scope is refused", { tags: ["task.document-task", "task.checkbox"] }, async () => {
-  const world = new World(), team = new Team(world, undefined, true, taskParts);
+  const world = new World(), team = new Team(world, undefined, true, taskModules);
   team.pages.files.set(path, "No scope");
   await team.open();
   await assert.rejects(team.finish(team.orbit.me.call(ensureFile, { path })), { code: "private" });
   await team.close();
-  const one = new Desk(world, undefined, true, taskParts);
+  const one = new Desk(world, undefined, true, taskModules);
   const privatePath = "Private/Proof.md", text = "- [ ] Secret";
   one.pages.files.set(privatePath, text);
   await one.open();
@@ -131,7 +131,7 @@ test("a whole note keeps its properties and body, assigns only a line of names a
 test("a second device gets the same whole-note task and key, including after a restart", { tags: ["task.document-task", "task.documents-follow"] }, async () => {
   const { one, world, file, taskOf } = await setup("Instructions.\n");
   const task = await taskOf(), hub = new Hub(world);
-  const other = new Desk(world, undefined, true, taskParts);
+  const other = new Desk(world, undefined, true, taskModules);
   other.pages.files.set(path, one.pages.files.get(path)!);
   await other.open();
   for (const device of [one, other]) await world.finish(hub.meet(device, "sync"));

@@ -4,7 +4,6 @@ import { editorModule, fields, type FieldsService } from "../../../../src/contra
 import { inboxModule } from "../../../../src/contracts/inbox.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
 import { createTask, moveTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
-import { docmodelModule } from "../../../../src/contracts/docmodel.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import { retry } from "../../../../src/ui/shell/absence.ts"
@@ -20,7 +19,7 @@ import { fill } from "./fill.ts"
 import { guests, lines, stays } from "./guests.ts"
 
 const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: docmodelModule, load: () => import("../../../../src/modules/docmodel/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") }, { of: boardModule, load: () => import("../../../../src/modules/board/index.ts") },
 ]
 function memory(): Disk {

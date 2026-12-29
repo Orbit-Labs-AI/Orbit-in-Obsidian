@@ -4,13 +4,13 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { checkboxes, updateCheckbox } from "../../../src/contracts/task-notes.ts";
 import { tasks } from "../../../src/contracts/task.ts";
 import { desk } from "../docmodel/desk.ts";
-import { taskParts } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 const path = "Books/Proof.md";
 const before = "\ufeff# Proof\r\n\r\n- [ ] Top\r\n\t+ [ ]\tRead @kai 📅 2026-12-30 ⏫ ^mine  \r\n\t  Keep this.\r\n- [ ] Tail\r\n";
 
 export async function opened(text: string) {
-  const one = await desk({ [path]: text }, true, taskParts);
+  const one = await desk({ [path]: text }, true, taskModules);
   const { file } = await one.finish(one.orbit.me.call(ensureFile, { path }));
   const boxes = () => one.finish(one.orbit.me.call(checkboxes, { file }));
   const update = (at: string, words?: string) => one.finish(one.orbit.me.call(updateCheckbox, { file, at, ...(words ? { words } : { ticked: true }) }));

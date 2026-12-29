@@ -4,13 +4,13 @@ import { createTask, tasks, type Task, type TaskKey } from "../../../src/contrac
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { firstPage, marked, pageChange, readable } from "../../../src/modules/task/readable.ts";
-import { taskParts, two } from "./fixture.ts";
+import { taskModules, two } from "./fixture.ts";
 import { desk } from "../docmodel/desk.ts";
 import { writePage } from "../../../src/contracts/task-notes.ts";
 import { path } from "../../../src/modules/task/readable.ts";
 
 test("the readable page waits for a quiet minute, follows the editor, and saves manual changes below the refreshed section", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async () => {
-  const one = await desk({}, true, taskParts);
+  const one = await desk({}, true, taskModules);
   const { orbit, world, pages } = one;
   const start = world.now;
   const first = orbit.me.call(createTask, { title: "First" });
@@ -48,14 +48,14 @@ test("only standalone marks count, never a code sample, comment, quote or senten
   }
   assert.equal(marked(raw).length, 1);
   assert.equal(marked(before).length, 0);
-  const one = await desk({ [path]: before }, true, taskParts);
+  const one = await desk({ [path]: before }, true, taskModules);
   t.after(() => one.close());
   await assert.rejects(one.finish(one.orbit.me.call(writePage, {})), { code: "edited" });
   assert.equal(one.pages.files.get(path), before);
 });
 
 test("runnable fences, block IDs and marks in task texts are inert and cannot stop the next write", { tags: ["task.close-fence", "task.comments-copy"] }, async t => {
-  const one = await desk({}, true, taskParts);
+  const one = await desk({}, true, taskModules);
   t.after(() => one.close());
   const description = ["```dataview", "TABLE status", "```", "~~~tasks", "not done", "~~~", "> ```unknown", "> run", "> ```", "<!-- orbit-readable:end -->", "Text ^same", "Text ^same"].join("\n");
   const me = one.orbit.me;

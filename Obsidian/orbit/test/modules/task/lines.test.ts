@@ -9,12 +9,12 @@ import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { authorOf } from "../../../src/shared/author.ts";
 import { boxes } from "../../../src/modules/task/checkbox.ts";
-import { taskParts } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 const path = "Write.md";
 const raw = "# Draft\r\n\r\n- [ ] Proofread\r\n\t- [ ] Shorten\r\n\r\nMine.\r\n";
 for (const allowed of [false, true]) test("a patch by an agent " + (allowed ? "submits under its name" : "cannot borrow the note owner's right to submit"), { tags: ["task.hand-edit"] }, async t => {
-  const { one, bounded } = await deskWithRuns({ [path]: "- [ ] Real box\n" }, taskParts);
+  const { one, bounded } = await deskWithRuns({ [path]: "- [ ] Real box\n" }, taskModules);
   t.after(() => one.close());
   await one.world.finish(one.orbit.part("host").start());
   const me = one.orbit.me;
@@ -39,7 +39,7 @@ for (const allowed of [false, true]) test("a patch by an agent " + (allowed ? "s
 });
 
 test("an agent limited to tasks cannot promote a checkbox or move its words by updating a task", { tags: ["task.checkbox", "task.minimal-rewrite"] }, async t => {
-  const { one, bounded } = await deskWithRuns({ [path]: raw }, taskParts);
+  const { one, bounded } = await deskWithRuns({ [path]: raw }, taskModules);
   t.after(() => one.close());
   const me = one.orbit.me;
   const { file } = await one.finish(me.call(ensureFile, { path }));
@@ -56,7 +56,7 @@ test("an agent limited to tasks cannot promote a checkbox or move its words by u
 });
 
 async function setup() {
-  const one = await desk({ [path]: raw }, true, taskParts);
+  const one = await desk({ [path]: raw }, true, taskModules);
   const { orbit, pages, world } = one;
   await world.finish(orbit.part("host").start());
   const { file } = await one.finish(orbit.me.call(ensureFile, { path }));

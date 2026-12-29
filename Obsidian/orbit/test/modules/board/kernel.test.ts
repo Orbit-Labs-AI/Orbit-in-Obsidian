@@ -18,10 +18,10 @@ import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
 import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, docmodel, module, project } from "../task/fixture.ts"
+import { Device as Member, module, project } from "../task/fixture.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
-const beside: readonly Module[] = [docmodel, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
+const beside: readonly Module[] = [{ of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
 
 async function desk(Kind: typeof Alone = Alone) {

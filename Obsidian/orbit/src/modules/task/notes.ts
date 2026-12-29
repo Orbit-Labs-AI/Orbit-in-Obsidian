@@ -1,9 +1,9 @@
-import type { ManagedNotes, ManagedWork } from "../../contracts/docmodel.ts";
+import { docmodelModule, noteMoments, type ManagedNotes, type ManagedWork, type NoteMoments } from "../../contracts/docmodel.ts";
 import { registerChanged } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
 import { beside, tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
 import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
-import { files, Refusal, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
+import { files, Refusal, type Eye, type Implementation, type Item, type Speaker, type Stop } from "../../kernel/index.ts";
 import { lines } from "./lines.ts";
 import { notebook } from "./notebook.ts";
 import { firstPage, pageChange, path, readable } from "./readable.ts";
@@ -15,15 +15,18 @@ type Turn = Speaker & Eye & { readonly key: string };
 export function notes(work: Work) {
   const { context } = work;
   const first = Promise.withResolvers<ManagedNotes>();
-  let provider: ManagedNotes | undefined;
+  let provider: ManagedNotes | undefined, source: Item<Record<never, never>, NoteMoments> | undefined;
+  context.items(noteMoments, items => { source = items[0]; });
   const open = async () => {
+    if (!context.isOn(docmodelModule)) throw new Refusal("off", { en: "The document model is unavailable.", zh: "文档模型不可用。" });
     await work.sources.ready();
+    if (!provider) await source?.load();
     return provider ?? first.promise;
   };
   let hasTasks = false, generation = 0;
   const changed = () => {
     generation++;
-    if (!provider || !context.has(files)) return;
+    if (!context.isOn(docmodelModule) || !context.has(files)) return;
     context.work.at(new Date(context.now() + 60_000).toISOString(), "readable", async caller => {
       await caller.call(writePage, {});
     });

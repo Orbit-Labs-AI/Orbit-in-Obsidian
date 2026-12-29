@@ -5,12 +5,12 @@ import { listTasks, promoteCheckbox } from "../../../src/contracts/task.ts";
 import { listCheckboxes, updateCheckbox } from "../../../src/contracts/task-notes.ts";
 import { digest } from "../../../src/kernel/index.ts";
 import { desk } from "../docmodel/desk.ts";
-import { taskParts } from "./fixture.ts";
+import { taskModules } from "./fixture.ts";
 
 test("2,000 notes, 10,000 boxes: opening a task list reads no notes; pages are bounded and a tick touches one", { tags: ["task.checkbox", "task.documents"] }, async () => {
   const first = "- [ ] One\n- [ ] Two\n- [ ] Three 📅 2027-01-01\n- [ ] Four\n- [ ] Five\n";
   const paths = Array.from({ length: 2_000 }, (_, i) => "Notes/" + i + ".md");
-  const one = await desk(Object.fromEntries(paths.map(path => [path, first])), true, taskParts);
+  const one = await desk(Object.fromEntries(paths.map(path => [path, first])), true, taskModules);
   const { orbit, world, pages } = one;
   await world.finish(orbit.part("document").start());
   await world.finish(orbit.store.commit({
