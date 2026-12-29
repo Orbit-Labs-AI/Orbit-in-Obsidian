@@ -251,12 +251,15 @@ export class Gate {
     });
   }
 
-  look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | (() => Caller)): Look & Archive {
+  moduleReads(turn: () => Caller): NonNullable<Caller["observe"]> {
+    return (name, id) => (this.#deciding ?? turn()).observe?.(name, id);
+  }
+
+  look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal"): Look & Archive {
     const { lookUp, archive } = this.#store;
     const allowed = (of: AnyCollection, id: string) => {
-      const current = typeof source === "function" ? this.#deciding ?? source() : undefined;
-      (current?.observe ?? observe)?.(of.id, id);
-      return !signal.aborted && (source === "internal" || this.sees(current?.by ?? by, of, id));
+      observe?.(of.id, id);
+      return !signal.aborted && (source === "internal" || this.sees(by, of, id));
     };
     return {
       by,
