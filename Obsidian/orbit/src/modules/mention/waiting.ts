@@ -29,7 +29,7 @@ export interface Ground {
   read(path: string, at: Place): Promise<{ readonly version: string; readonly text: string }>;
   left(note: string, show: (left: AllLeft) => void): () => void;
   putAway(request: RequestKey): Promise<void>;
-  draw(request: RequestKey, el: HTMLElement, life: Life, hide: () => void): void;
+  draw(request: RequestKey, el: HTMLElement, life: Life, hide: () => void, again?: { readonly ready: () => boolean; run(event: Event): void }): void;
   lines(going: readonly Going[], change: (id: string, value: string) => void, label: Words): Child;
   look(going: readonly Going[]): void;
 }
@@ -188,15 +188,33 @@ export class Waiting {
     for (const [, pane] of this.#on(one.note)) this.#look(pane);
   }
 
+  #retryablePick(one: Pane, pick: PickedItem): RequestKey | null {
+    if (!this.#taken.has(pick.id) || this.#stands.get(pick.id) !== true) return null;
+    const request = this.#requestOf(one, pick);
+    return request && one.left.get(request)?.failed ? request : null;
+  }
+  #ready(one: Pane, pick: PickedItem): boolean { return this.#waits(pick) || this.#retryablePick(one, pick) !== null; }
+  #retryableRequest(one: Pane, request: RequestKey): boolean {
+    return one.picks.some(pick => this.#retryablePick(one, pick) === request && [...one.lined].some(entry => entry.startsWith(`${pick.id} `)));
+  }
+  async #askAgain(one: Pane, request: RequestKey, event: Event): Promise<void> {
+    if ((event as UIEvent).detail > 1) return;
+    const pick = one.picks.find(p => this.#retryablePick(one, p) === request);
+    if (!pick || !one.text) return;
+    await this.#act({
+      pane: one.pane, note: one.note, at: pick.from, text: one.text, event,
+      paragraph: { from: 0, to: 0, text: "" }, picks: one.picks, how: "button", refresh: one.refresh,
+    });
+  }
+
   #draw(one: Pane): void {
-    this.#drawn.value += 1;
     const { panels, tree, left } = one;
-    if (!panels) return;
+    if (!panels) { this.#drawn.value += 1; return; }
     const lined = new Set<string>();
     const shown = one.picks.filter(pick => this.#said.has(pick.id) || this.#requestOf(one, pick) || this.#waits(pick));
     const below = [...Map.groupBy(shown, pick => tree?.blockAt(pick.from)).values()].map((picks): NotePanelSpec => {
       const [{ id, to }] = picks as [PickedItem, ...PickedItem[]], ids = new Set(picks.map(({ id }) => id));
-      const going = tree ? this.#going(picks, tree) : [];
+      const going = tree ? this.#going(one, picks, tree) : [];
       this.#ground.look(going);
       for (const { choice, picks } of going) for (const { id, value } of picks) {
         lined.add(lineOf(id, choice));
@@ -214,6 +232,7 @@ export class Waiting {
       })),
     });
     one.lined = lined;
+    this.#drawn.value += 1;
     panels.set(below);
   }
   #box(lines: () => Child): NotePanelSpec["render"] {
@@ -222,12 +241,13 @@ export class Waiting {
       return () => box.end();
     };
   }
-  #request(one: Pane, request: RequestKey): Child {
-    return h(Native, { key: request, mount: (el: HTMLElement, life: Life) => this.#ground.draw(request, el, life, () => this.#hide(one, request)) });
+  #request(one: Pane, request: RequestKey, retryable = false): Child {
+    const again = retryable ? { ready: () => { void this.#drawn.value; return this.#retryableRequest(one, request); }, run: (event: Event) => { void this.#askAgain(one, request, event); } } : undefined;
+    return h(Native, { key: request, mount: (el: HTMLElement, life: Life) => this.#ground.draw(request, el, life, () => this.#hide(one, request), again) });
   }
   /** Built like the line above Send: one agent has one wish, and all of its names carry it. */
-  #going(picks: readonly PickedItem[], tree: MarkdownTree): readonly Going[] {
-    const waits = picks.filter(pick => this.#waits(pick)).map(pick => this.#now(pick));
+  #going(one: Pane, picks: readonly PickedItem[], tree: MarkdownTree): readonly Going[] {
+    const waits = picks.filter(pick => this.#ready(one, pick)).map(pick => this.#now(pick));
     return recipients(waits, tree, null, []).to.map(({ agent, wish }) => {
       const target = { to: "agent" as const, ...agent }, key = addressKey(target);
       return { agent: target, how: "asked", choice: { target, wish: wish ?? noWish, ask: true }, picks: waits.filter(pick => agentKey(pick) === key) };
@@ -249,9 +269,9 @@ export class Waiting {
         }] as const
       : [] as const;
     return [
-      ...[...asked].map(request => this.#request(one, request)),
+      ...[...asked].map(request => this.#request(one, request, true)),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.says.zh, said.says.en], exits: retry }),
-      one.tree && this.#ground.lines(this.#going(picks, one.tree), (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, words.asked),
+      one.tree && this.#ground.lines(this.#going(one, picks, one.tree), (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, words.asked),
     ];
   }
 
@@ -261,13 +281,16 @@ export class Waiting {
     one.text = text;
     const block = [at, at - 1].map(at => at < 0 ? null : tree.blockAt(at)).find(block => block && one.picks.some(pick => tree.blockAt(pick.from) === block));
     if (!block) return;
-    const inside = one.picks.filter(pick => tree.blockAt(pick.from) === block), picks = inside.filter(pick => !this.#taken.has(pick.id) && this.#asks(pick, tree));
+    const inside = one.picks.filter(pick => tree.blockAt(pick.from) === block), picks = inside.filter(pick => (!this.#taken.has(pick.id) || this.#retryablePick(one, pick) !== null) && this.#asks(pick, tree));
     if (!picks.length) return this.#look(one);
     if (!press) {
       for (const { id } of picks) this.#said.set(id, { says: whyNot("unavailable") });
       return this.#look(one);
     }
-    const terms: TermsShown = one.panels && this.#going(picks, tree).every(({ choice, picks }) => picks.every(({ id }) => one.lined.has(lineOf(id, choice)))) && this.#asker?.terms() || new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(this.#going(picks, tree).map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
+    const previous = new Set(picks.flatMap(pick => { const had = this.#retryablePick(one, pick); return had ? [had] : []; }));
+    const going = this.#going(one, picks, tree);
+    const terms: TermsShown = one.panels && going.every(({ choice, picks }) => picks.every(({ id }) => one.lined.has(lineOf(id, choice)))) && this.#asker?.terms() || new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(going.map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
+    for (const old of previous) this.#leaving.add(old);
     for (const pick of picks) { this.#taken.add(pick.id); this.#said.delete(pick.id); this.#asked.set(pick.id, requests.get(agentKey(pick))!); }
     for (const request of requests.values()) this.#leaving.add(request);
     one.refresh();
@@ -279,6 +302,11 @@ export class Waiting {
       this.#asked.delete(pick.id);
       this.#said.set(pick.id, { says: no.says, ...(no.retry ? { retry: true } : {}) });
       if (no.isSure) this.#taken.delete(pick.id);
+    }
+    for (const old of previous) {
+      this.#leaving.delete(old);
+      this.#hidden.set(old, false);
+      this.#ground.putAway(old).catch(error => this.#ground.report(error));
     }
     for (const request of requests.values()) this.#leaving.delete(request);
     one.refresh();
