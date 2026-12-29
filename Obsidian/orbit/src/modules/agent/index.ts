@@ -12,7 +12,7 @@ import { drawRequests, undoBeside } from "./view.ts";
 export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
-  const answers = new Answers(context, runs.session);
+  const answers = new Answers(context, runs);
   const draw = drawRequests(answers, () => ({ host: context.use(screens).host, fields: context.use(fields) }));
   const asked: PartCode["rows"] = (item, stay, show) => requestsOn(stay, item, found => { show(found.map(({ request }) => ({ key: request, title: "" }))); });
   return {

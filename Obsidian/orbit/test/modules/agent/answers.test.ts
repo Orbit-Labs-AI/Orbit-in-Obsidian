@@ -6,7 +6,7 @@ import { requestsOn } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { TASK } from "./bench.ts";
-import { Desk, no, refused, TEXT } from "./desk.ts";
+import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
 
 test("the answer to a question in a comment stands once in its thread, under the name of the agent and this run", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
   const desk = await new Desk().open(), question = await desk.question(), sent = await desk.ask(question);
@@ -117,8 +117,57 @@ test("only the live run of a request may answer: not a second draft, a past run 
   assert.ok(refused("over")(second));
   assert.equal(await late, null);
   const [past] = desk.program.runs, signal = new AbortController().signal;
-  for (const handoff of [past!, { ...past!, signal }, { ...past!, signal, run: "run:other" as Handoff["run"] }]) assert.throws(() => desk.answering.begin(handoff), refused("over"));
+  for (const handoff of [past!, { ...past!, signal }]) assert.throws(() => desk.answering.begin(handoff), refused("over"));
   assert.equal(desk.by(TEXT).length, 1);
+});
+
+test("the run, the author and the place are those of the issued handoff: a copy that says otherwise is refused, and a changed one changes nothing", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const wrong: Record<string, (handoff: Handoff, desk: Desk, other: Key) => Partial<Handoff>> = {
+    same: () => ({}), session: () => ({ session: "other" }), run: () => ({ run: "run:other" as Handoff["run"] }),
+    author: ({ by }) => ({ by: { ...by, agent: { ...by.agent!, session: "run:other" } } }), agent: ({ by }) => ({ by: { ...by, agent: { ...by.agent!, id: "other" } } }),
+    place: (_, desk, item) => ({ ask: desk.request({ about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }] }).ask }),
+  };
+  for (const [what, change] of Object.entries(wrong)) {
+    const desk = await new Desk().open(), question = await desk.question(), other = await desk.question("Another?", "other"), codes: unknown[] = [];
+    desk.program.work = async handoff => {
+      try { desk.begin({ ...handoff, ...change(handoff, desk, other) }); } catch (error) { codes.push((error as { code?: string }).code); }
+      try { (handoff.by.agent as { id: string }).id = "other"; } catch { codes.push("frozen"); }
+      const draft = desk.begin(handoff);
+      draft.say(TEXT);
+      return desk.end(draft);
+    };
+    const sent = await desk.ask(question), [answer, more] = desk.by(TEXT);
+    assert.equal(codes[0], "over", what);
+    assert.ok(answer && !more, what);
+    assert.deepEqual([answer.after, answer.$.made.by?.agent?.id, answer.$.made.by?.agent?.session], [question, "alphaino", desk.row(sent.ask.request)?.run], what);
+  }
+});
+
+test("what the run read in private is not carried to others by itself: the answer waits, says why, and one press of the person puts it there", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret();
+  desk.program.work = async handoff => { const text = await read(handoff), draft = desk.begin(handoff); draft.say(text); return desk.end(draft); };
+  const sent = await desk.ask(question), view = await desk.look(sent);
+  assert.deepEqual([desk.by(SECRET).length, desk.state(sent), desk.kept(sent)?.why, view.text], [0, ["failed", "not-placed"], "private", SECRET]);
+  await desk.again();
+  assert.deepEqual([desk.by(SECRET).length, desk.kept(sent)?.why], [0, "private"]);
+  await desk.place(sent, (await desk.look(sent)).seen!);
+  assert.deepEqual([desk.by(SECRET).length, desk.kept(sent)], [1, undefined]);
+});
+
+test("whatever else kept it, the sentence beside the button says that an answer draws on something private, and only then", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const isPrivate of [true, false]) {
+    const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret(), gate = Promise.withResolvers<void>();
+    desk.program.work = async handoff => { const text = isPrivate ? await read(handoff) : TEXT, draft = desk.begin(handoff); draft.say(text); await gate.promise; return desk.end(draft); };
+    const sent = await desk.ask(question);
+    await desk.soon(desk.port().stop(sent.ask.request));
+    gate.resolve();
+    await desk.pass();
+    const says = (): readonly [string | undefined, boolean] => { const kept = desk.kept(sent); return [kept?.why ?? undefined, /private/.test(kept?.says?.en ?? "")]; };
+    assert.deepEqual(says(), ["broken", isPrivate]);
+    desk.gate.may = no;
+    await assert.rejects(desk.place(sent, (await desk.look(sent)).seen!), refused("unplaced"));
+    assert.deepEqual([says(), desk.kept(sent)?.says?.en.match(/private/g)?.length ?? 0], [["refused", isPrivate], isPrivate ? 1 : 0]);
+  }
 });
 
 test("a kept answer moves only by a click on what was seen; nobody else can record or place one", { tags: ["agent.answer-in-note"] }, async () => {
@@ -128,7 +177,7 @@ test("a kept answer moves only by a click on what was seen; nobody else can reco
   desk.gate.may = () => ({ yes: true });
   await assert.rejects(desk.soon(desk.orbit.me.call(placeAnswer, { request, seen: seen! })), refused("person-only"));
   await assert.rejects(desk.place(sent, "other"), refused("moved"));
-  await assert.rejects(desk.soon(desk.orbit.me.call(keepAnswer, { request, as: { text: "Other words", whole: true, state: "kept", agent: { id: "alphaino", model: null, session: null }, session: "", to: null, why: null, says: null } })), refused("not-allowed"));
+  await assert.rejects(desk.soon(desk.orbit.me.call(keepAnswer, { request, as: { text: "Other words", whole: true, state: "kept", agent: { id: "alphaino", model: null, session: null }, session: "", to: null, why: null, says: null, press: null, answer: null, drew: false } })), refused("not-allowed"));
   const twice = await Promise.allSettled([desk.place(sent, seen!), desk.place(sent, seen!)]);
   assert.deepEqual(twice.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
   assert.equal(desk.by(TEXT).length, 1);
