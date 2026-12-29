@@ -2,11 +2,11 @@ import { Refusal } from "../../kernel/index.ts";
 import type { LegacyEdition } from "../../contracts/transfer.ts";
 import {
   ActionRow, AlertBar, Button, Disclosure, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
-  type Host, type Property, type Words,
+  type Host, type Life, type Property, type Words,
 } from "../../ui/index.ts";
 import { translateHotkeys } from "./commands.ts";
 import { Switch } from "./engine.ts";
-import { edition, isLegacyPluginId } from "./plugins.ts";
+import { edition } from "./plugins.ts";
 
 export { Switch };
 
@@ -17,73 +17,234 @@ const EDITION_WORDS: Record<LegacyEdition, Words> = {
   none: ["无旧版插件", "None"],
 };
 
-export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: () => Promise<void>, details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>) {
-  const d = gate.device, installed = gate.installed(), live = d.live();
-  const problem = state<Words | null>(null), info = state<Property[]>([]), busy = state(false), offered = state(false);
-  const report = (error: unknown) => {
-    if (error instanceof Refusal) problem.value = [error.says.zh, error.says.en];
-    else {
-      console.error(error);
-      problem.value = ["无法读取或保存设置。请检查磁盘空间和文件权限后重试。", "Could not read or save settings. Check disk space and file permissions and try again."];
-    }
+const watching = new WeakSet<Life>();
+
+export function switchSummary(params: {
+  readonly sleeping: boolean;
+  readonly activeOldCount: number;
+  readonly installedCount: number;
+  readonly hasGit: boolean;
+  readonly oldSyncOn: boolean;
+  readonly obsidianSyncOn: boolean;
+  readonly carrierRunning: boolean;
+}): Words {
+  const { sleeping, activeOldCount, installedCount, hasGit, oldSyncOn, obsidianSyncOn, carrierRunning } = params;
+  if (!sleeping) {
+    const syncZh = carrierRunning ? "新版同步正在运行。" : "尚未确认新版同步在运行。";
+    const syncEn = carrierRunning ? "Orbit sync is running. " : "No Orbit sync is confirmed running yet. ";
+    const tailZh = installedCount > 0
+      ? "旧插件保持安装但已关闭，笔记和旧文件原样保留。如果以后需要使用旧插件，在“设置 → 第三方插件”中开启它们即可，新版会自动暂停。"
+      : "这台设备上没有安装旧版 Orbit 插件。";
+    const tailEn = installedCount > 0
+      ? "Old plugins stay installed and off; notes and old files were left untouched. To use them again, turn them on in Settings → Community plugins and Orbit will pause."
+      : "No old Orbit plugins are installed on this device.";
+    return ["正在使用新版 Orbit。" + syncZh + tailZh, "Orbit is running. " + syncEn + tailEn];
+  }
+  if (activeOldCount === 0) {
+    return [
+      "收到另一份插件列表，新版 Orbit 已暂停。在重新加载 Obsidian 前，新旧版本都不会运行。",
+      "Orbit stopped because another plugin list arrived. Neither the old version nor the new Orbit is running until Obsidian reloads.",
+    ];
+  }
+  const n = activeOldCount;
+  const pluginEn = n === 1 ? "1 plugin" : n + " plugins";
+  const theseEn = n === 1 ? "this plugin" : "these " + n + " plugins";
+  let syncZh: string, syncEn: string;
+  if (oldSyncOn && obsidianSyncOn) {
+    syncZh = "由 Orbit Sync 和 Obsidian Sync 同步。";
+    syncEn = "Orbit Sync and Obsidian Sync send your changes.";
+  } else if (oldSyncOn) {
+    syncZh = "由 Orbit Sync 同步。";
+    syncEn = "and Orbit Sync sends your changes.";
+  } else if (hasGit && obsidianSyncOn) {
+    syncZh = "由 Obsidian Sync 和 Obsidian Git 同步。";
+    syncEn = "with Obsidian Sync and Obsidian Git.";
+  } else if (hasGit) {
+    syncZh = "由 Obsidian Git 同步。";
+    syncEn = "and Obsidian Git backs up your changes.";
+  } else if (obsidianSyncOn) {
+    syncZh = "由 Obsidian Sync 同步。";
+    syncEn = "and Obsidian Sync sends your changes.";
+  } else {
+    syncZh = "这台设备上没有运行同步服务。";
+    syncEn = "with no sync running on this device.";
+  }
+  const offZh = hasGit ? "这 " + n + " 个插件和 Obsidian Git" : "这 " + n + " 个插件";
+  const offEn = hasGit ? theseEn + " and Obsidian Git are" : n === 1 ? "this plugin is" : "these " + n + " plugins are";
+  return [
+    "现在运行的是旧版：" + n + " 个插件，" + syncZh + "按下后，这台设备会关闭" + offZh + "，重新加载并启动新版；笔记、旧设置和快捷键都保持不变。旧插件会保留安装；以后如果还需要使用，在“设置 → 第三方插件”里开启它们即可，新版会自动暂停。",
+    "The old version is running: " + pluginEn + ", " + syncEn + " When you press, " + offEn + " switched off on this device, Obsidian reloads and the new Orbit starts; notes, old settings and hotkeys stay as they are. The old plugins stay installed; if you ever need them again, turn them on in Settings → Community plugins and Orbit will pause.",
+  ];
+}
+
+export function openSwitch(
+  host: Host,
+  gate: Switch,
+  sleeping: boolean,
+  details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>,
+  declaredCommands?: () => readonly string[],
+) {
+  const d = gate.device;
+  const initialLive = d.live();
+  const initialInstalled = gate.installed();
+  const initialActiveOld = initialLive.filter(id => gate.owns(id));
+  const initialOldSync = d.oldSyncActive ? d.oldSyncActive() : initialLive.includes("orbit-sync");
+  const intro = state<Words>(switchSummary({
+    sleeping,
+    activeOldCount: initialActiveOld.length,
+    installedCount: initialInstalled.length,
+    hasGit: initialLive.includes("obsidian-git"),
+    oldSyncOn: initialOldSync,
+    obsidianSyncOn: false,
+    carrierRunning: Boolean(d.support.carrierRunning?.()),
+  }));
+  const problem = state<Words | null>(null);
+  const actionError = state<Words | null>(null);
+  const info = state<Property[]>([]);
+  const installedCount = state(initialInstalled.length);
+  const busy = state(false);
+  const offered = state(false);
+  const needsReload = state(false);
+
+  const wordsOf = (error: unknown): Words => {
+    if (error instanceof Refusal) return [error.says.zh, error.says.en];
+    console.error(error);
+    return [
+      "无法读取或保存设置。请检查磁盘空间和文件权限后重试。",
+      "Could not read or save settings. Check disk space and file permissions and try again.",
+    ];
   };
-  const show = async () => {
+
+  const refresh = async () => {
+    if (busy.peek()) return;
+    await gate.prepare();
+    const installed = gate.installed(), live = d.live();
+    const activeOld = live.filter(id => gate.owns(id));
+    const hasGit = live.includes("obsidian-git");
+    const oldSyncOn = d.oldSyncActive ? d.oldSyncActive() : live.includes("orbit-sync");
     const channels = await details();
+    installedCount.value = installed.length;
+    intro.value = switchSummary({
+      sleeping,
+      activeOldCount: activeOld.length,
+      installedCount: installed.length,
+      hasGit,
+      oldSyncOn,
+      obsidianSyncOn: channels.sync,
+      carrierRunning: Boolean(d.support.carrierRunning?.()),
+    });
     const paths = [
-      ...(channels.policy ? ["Orbit Sync"] : []), ...(channels.git ? ["Git"] : []), ...(channels.sync ? ["Obsidian Sync"] : []),
+      ...(channels.policy ? ["Orbit Sync"] : []),
+      ...(channels.git ? ["Git"] : []),
+      ...(channels.sync ? ["Obsidian Sync"] : []),
     ];
     const list = paths.join(" / ");
     const rows: Property[] = [
       { id: "edition", name: ["旧版类型", "Legacy edition"], draw: EDITION_WORDS[edition(installed, channels.team)] },
-      { id: "settings", name: ["设置与草稿", "Settings and drafts"], draw: sleeping
-        ? ["新版首次运行时会读取旧设置和草稿。尚未接入的设置会留在原处。", "Orbit will read old settings and drafts on first start. Settings without a reader will stay in place."]
-        : ["旧文件仍在原处。PDF 导出可读取旧设置，其他尚未启用的设置和草稿仍由旧插件使用。", "PDF export can read its old settings. Other unused settings and drafts remain with the original plugins."] },
-      { id: "list", name: ["可能传递插件列表的方式", "Possible ways the list travels"], draw: [
-        (list || "尚未确认") + "。请勿将插件列表提交到团队仓库。在 Obsidian Sync 中关闭“已启用的社区插件列表”，并检查“已安装的社区插件”。",
-        (list || "Not confirmed") + ". Keep the list out of shared commits. In Obsidian Sync, turn off Active community plugin list and check Installed community plugins.",
-      ] },
+      {
+        id: "settings",
+        name: ["设置与草稿", "Settings and drafts"],
+        draw: sleeping
+          ? ["新版首次运行时会读取旧设置和草稿。尚未接入的设置会留在原处。", "Orbit will read old settings and drafts on first start. Settings without a reader will stay in place."]
+          : ["旧文件仍在原处。PDF 导出可读取旧设置，其他尚未启用的设置和草稿保留原处。", "PDF export can read its old settings. Other unused settings and drafts stay in place."],
+      },
+      {
+        id: "list",
+        name: ["可能传递插件列表的方式", "Possible ways the list travels"],
+        draw: [
+          (list || "尚未确认") + "。请勿将插件列表提交到团队仓库。在 Obsidian Sync 中关闭“已启用的社区插件列表”，并检查“已安装的社区插件”。",
+          (list || "Not confirmed") + ". Keep the list out of shared commits. In Obsidian Sync, turn off Active community plugin list and check Installed community plugins.",
+        ],
+      },
     ];
-    const { map } = await gate.shortcuts(), keys = translateHotkeys(map);
-    for (const one of keys.untranslatable) rows.push({ id: one.oldFullId, name: [one.oldFullId, one.oldFullId], draw: [one.says.zh, one.says.en] });
-    for (const one of keys.conflicts) rows.push({ id: "conflict-" + rows.length, name: [one.targetId, one.targetId], draw: [one.message.zh, one.message.en] });
+    const liveCmds = d.commands?.() ?? [];
+    const known = liveCmds.length ? liveCmds : (declaredCommands?.() ?? []);
+    const available = known.length ? new Set(known) : undefined;
+    const { map } = await gate.shortcuts();
+    const keys = translateHotkeys(map, available);
+    for (const one of keys.untranslatable) {
+      rows.push({ id: one.oldFullId, name: [one.oldFullId, one.oldFullId], draw: [one.says.zh, one.says.en] });
+    }
+    for (const one of keys.conflicts) {
+      rows.push({ id: "conflict-" + rows.length, name: [one.targetId, one.targetId], draw: [one.message.zh, one.message.en] });
+    }
     info.value = rows;
     if (sleeping) {
-      if (await gate.unsupported()) problem.value = ["不支持旧版 0.0.1。", "Version 0.0.1 is not supported."];
-      else if (!live.some(isLegacyPluginId)) problem.value = ["插件列表已更改，请重新加载 Obsidian。", "The plugin list changed. Reload Obsidian."];
-      else { gate.check(true); offered.value = true; }
+      offered.value = false;
+      needsReload.value = false;
+      problem.value = null;
+      if (await gate.unsupported()) {
+        problem.value = ["不支持旧版 0.0.1。", "Version 0.0.1 is not supported."];
+      } else if (activeOld.length === 0) {
+        needsReload.value = true;
+        problem.value = ["插件列表已更改，请重新加载 Obsidian。", "The plugin list changed. Reload Obsidian."];
+      } else {
+        try {
+          await gate.verify();
+          offered.value = true;
+        } catch (error) {
+          problem.value = wordsOf(error);
+        }
+      }
     }
   };
-  void show().catch(report);
+
   const run = async () => {
     if (busy.peek()) return;
     busy.value = true;
-    try { await (sleeping ? gate.take() : back()); }
-    catch (error) { report(error); }
+    actionError.value = null;
+    try { await gate.take(); }
+    catch (error) { actionError.value = wordsOf(error); }
     finally { busy.value = false; }
   };
-  const sync = sleeping ? (live.includes("orbit-sync") ? "Orbit Sync" : live.includes("obsidian-git") ? "Obsidian Git" : "") : d.support.carrierRunning?.() ? "Orbit" : "";
-  const words: Words = [
-    (sleeping ? "新版 Orbit 已暂停。" : "正在使用新版 Orbit。") + (sync ? sync + " 已启用。" : "尚未确认有同步服务在运行。") + "旧版开关在“设置 → 第三方插件”中；如已关闭 Orbit，请在那里重新启用 Orbit，再选“切回旧版插件”。",
-    (sleeping ? "Orbit is asleep. " : "Orbit is running. ") + (sync ? sync + " is enabled. " : "No sync service is confirmed running. ") + "The old switches are in Settings → Community plugins; if Orbit is off, turn it on there and choose Switch back.",
-  ];
-  openDialog(host.home, host.life, {
-    key: "transfer.dialog", title: ["切换 Orbit 插件", "Switch Orbit plugins"], width: "medium", start: {},
-    draw: form => h(SettingSheet, {
-      act: h(ActionRow, { label: ["切换插件", "Switch plugins"] },
-        (sleeping ? offered.value : installed.length > 0) && h(Button, {
-          label: sleeping ? ["切换并重新加载", "Switch and reload"] : ["切回旧版插件", "Switch back to legacy plugins"],
-          tone: "main", onPress: run,
-        }),
-        h(Button, { label: ["关闭", "Close"], tone: "quiet", onPress: () => form.layer.close("done") })),
+
+  const layer = openDialog(host.home, host.life, {
+    key: "transfer.dialog",
+    title: ["切换 Orbit 插件", "Switch Orbit plugins"],
+    width: "medium",
+    start: {},
+    draw: form => {
+      const shownProblem = actionError.value ?? problem.value;
+      return h(
+        SettingSheet,
+        {
+          act: h(
+            ActionRow,
+            { label: ["切换插件", "Switch plugins"] },
+            sleeping && offered.value && h(Button, {
+              label: ["切换并重新加载", "Switch and reload"],
+              tone: "main",
+              onPress: run,
+            }),
+            sleeping && needsReload.value && h(Button, {
+              label: ["重新加载 Obsidian", "Reload Obsidian"],
+              tone: "main",
+              onPress: () => d.reload(),
+            }),
+            h(Button, { label: ["关闭", "Close"], tone: "quiet", onPress: () => form.layer.close("done") }),
+          ),
+        },
+        h(SettingIntro, { text: intro.value }),
+        shownProblem && h(AlertBar, { tone: "warn", text: shownProblem }),
+        h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
+          id: "plugins", says: [installedCount.value + " 个旧插件", installedCount.value + " legacy plugins"],
+          draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
+        }] }),
+      );
     },
-    h(SettingIntro, { text: words }),
-    problem.value && h(AlertBar, { tone: "warn", text: problem.value }),
-    sleeping && h(SettingIntro, { text: [
-      "切换时将保存这台设备的插件列表并重新加载。旧插件和快捷键会保留。若收到 dev.23 的插件列表，下次启动将运行旧版。",
-      "Switching will save this device’s plugin list and reload Obsidian. Old plugins and shortcuts will stay. A list from dev.23 will start the old plugins on the next launch.",
-    ] }),
-    h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
-      id: "plugins", says: [installed.length + " 个旧插件", installed.length + " legacy plugins"], draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
-    }] })),
   });
+
+  if (layer && !watching.has(layer.life)) {
+    watching.add(layer.life);
+    let stop: (() => void) | undefined;
+    const schedule = () => {
+      if (layer.life.ended) return;
+      stop = host.clock.after(1000, () => {
+        if (layer.life.ended) return;
+        void refresh().catch(error => { problem.value = wordsOf(error); }).finally(schedule);
+      });
+    };
+    layer.life.own(() => { stop?.(); });
+    void refresh().catch(error => { problem.value = wordsOf(error); }).finally(schedule);
+  }
 }

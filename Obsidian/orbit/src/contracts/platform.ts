@@ -47,6 +47,7 @@ const desktopCommand = {
 } as const;
 
 export const platformSupport = {
+  privateFiles: { feature: "store.atomic-staging", name: { en: "Private attachments", zh: "私密附件" }, platforms: "all" },
   files: { feature: "host.safe-path", name: { en: "Vault files", zh: "仓库文件" }, platforms: "all" },
   pages: { feature: "docmodel.patch", name: { en: "Edit a note", zh: "编辑笔记" }, platforms: "all" },
   disk: {

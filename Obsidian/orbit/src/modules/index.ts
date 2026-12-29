@@ -85,5 +85,15 @@ export const modules: readonly Module[] = [
 ];
 
 export type { ExportModule } from "./export/module.ts";
+export function declaredCommands(): readonly string[] {
+  const ids = new Set<string>();
+  for (const { of } of modules) {
+    for (const gift of of.gives ?? []) {
+      if ("kind" in gift && gift.kind === "command") ids.add("orbit:" + gift.id);
+    }
+  }
+  return [...ids];
+}
 export const loadTransfer = () => import("./transfer/dialog.ts");
+export const loadTransferReady = () => import("./transfer/ready.ts");
 export { inspectOrbitStore } from "./store/status.ts";

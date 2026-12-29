@@ -1,4 +1,4 @@
-import { canonical, digest, LAST_N, namedAuthor, parents, splitId, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, namedAuthor, parents, splitId, written, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, KeyOf, Look } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
@@ -27,6 +27,7 @@ export interface Head {
 const HEAD = "kernel/head.json";
 export const IMAGES = "kernel:images";
 const DELTA = 200;
+const RETRY_LOAD = "kernel:retry-load";
 const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
 
 function collectFieldPath(fields: ReadonlyMap<string, Type<any>>, path: string, value: unknown, out: Set<string>): void {
@@ -159,7 +160,7 @@ export class Store {
       if (of.place === "device") return { text: String(heads[0]?.value ?? ""), revision, clashes: [] };
       const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
       const values = heads.map(head => {
-        const value = all.get(head.stamp.act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        const value = written(all.get(head.stamp.act), of.id, id, field);
         if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
         return String(value ?? "");
       });
@@ -171,7 +172,7 @@ export class Store {
       if (of.place === "device") return new Map(heads.map(([id]) => [id, String(table.heads(id, field)[0]?.value ?? "")]));
       const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
       return new Map(heads.map(([id, act]) => {
-        const value = acts.get(act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        const value = written(acts.get(act), of.id, id, field);
         if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
         return [id, String(value ?? "")];
       }));
@@ -337,7 +338,7 @@ export class Store {
     for (const [name] of head.files) this.log.changed.add(name);
     for (const [name, reason] of head.unread) this.log.unread.set(name, reason);
     for (const one of head.incoming) this.#incoming.push(one);
-    for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
+    for (const [key, receipt] of head.keys) order.remember(key, receipt);
     for (const [name, image] of head.images) this.#images.set(name, image);
     for (const [id, since] of head.since) this.#since.set(id, since);
     for (const [name, root] of head.names) order.names.set(name, root);
@@ -566,7 +567,8 @@ export class Store {
 
   #pause = 1000;
   #again(): void {
-    this.#work.after(this.#pause, "kernel:retry-load", () => this.#rebuild());
+    if (this.#work.hasTimer(RETRY_LOAD)) return;
+    this.#work.after(this.#pause, RETRY_LOAD, () => this.#rebuild());
     this.#pause = Math.min(300_000, this.#pause * 4);
   }
   async prepareIndexRebuild(signal: AbortSignal) {
@@ -640,7 +642,7 @@ export class Store {
       }
       for (const table of ready) this.#publish(table);
       if (request) return this.#save(request.approved);
-      this.#work.forget("kernel:retry-load");
+      this.#work.forget(RETRY_LOAD);
       this.#pause = 1000;
       this.#retry.clear();
       this.#late = false;
@@ -817,7 +819,7 @@ export class Store {
       if (replace) throw new Refusal("stale", "a write is pending");
       return;
     }
-    const local = this.#host.local, order = this.#order, fresh = new Map<string, string>();
+    const local = this.#host.local, order = this.#order, fresh = new Map<string, string | Table>();
     for (const [name, table] of this.#tables) {
       if (table.of.place === "device" || this.#retry.has(name)) continue;
       const image = this.#images.get(name);
@@ -825,7 +827,7 @@ export class Store {
         if (image) this.#obsolete.add(image.file);
         const file = table.rows.size ? this.#imageName(name) : "";
         this.#images.set(name, { print: table.print, file, since: [] });
-        if (file) fresh.set(file, table.toText());
+        if (file) fresh.set(file, table.rows.size > DELTA ? table : table.toText());
         table.dirty.clear();
       } else if (table.dirty.size || image.since.length) {
         this.#images.set(name, { ...image, delta: table.toText(table.dirty), since: [] });
@@ -858,8 +860,9 @@ export class Store {
       images: [...this.#images], more: this.#more(),
     };
     const text = JSON.stringify(head);
+    const images = [...fresh].map(([name, rows]) => [name, typeof rows === "string" ? rows : rows.capture()] as const);
     try {
-      for (const [name, rows] of fresh) await writeWhole(local, name, rows);
+      for (const [name, rows] of images) await writeWhole(local, name, typeof rows === "string" ? rows : await rows.text(() => this.#host.clock.frame()));
       if (text !== this.#previous) await writeWhole(local, HEAD, text);
       this.#previous = text;
     } catch (error) {
@@ -870,6 +873,8 @@ export class Store {
         for (const name of this.log.files.keys()) changes.add(name);
       }
       throw error;
+    } finally {
+      for (const [, rows] of images) if (typeof rows !== "string") rows.release();
     }
     if (!replace) await this.log.retire(captured);
     for (const name of this.#obsolete) if (!replace || replace.has(name)) {

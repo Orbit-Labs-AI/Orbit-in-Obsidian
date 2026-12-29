@@ -1,4 +1,4 @@
-import type { AboutPaths, Act, By, Change } from "./store/act.ts";
+import { written, type AboutPaths, type Act, type By, type Change } from "./store/act.ts";
 import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
@@ -273,7 +273,7 @@ export function doings(
     verifiedGoneHead?: string;
     verifiedTips?: readonly string[];
   };
-  const breathe = () => work ? work.breathe() : Promise.resolve();
+  const breathe = () => work.breathe();
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const row = tx.need(questions, input.question);
@@ -480,7 +480,7 @@ export function doings(
         }
         if (!chosen || !table.get(input.key)) throw new Refusal("changed", "that alternative is no longer present");
         const act = await store.log.find(chosen);
-        const value = act?.do.find(c => c.in === input.of && c.id === input.key)?.set[path];
+        const value = written(act, input.of, input.key, path);
         if (value === undefined) throw new Refusal("on-its-way", "the original is not here");
         return { of, path, value, source: act!.op };
       },

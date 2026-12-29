@@ -89,7 +89,7 @@ export interface Guard {
   sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
 export type Rule = (asked: Asked) => void;
-const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
+const no = (code: string, en: string, zh: string): Extract<May, { yes: false }> => ({ yes: false, code, says: { en, zh } });
 const isWords = (x: unknown): x is Words => typeof x === "object" && x !== null && typeof (x as Words).en === "string" && typeof (x as Words).zh === "string";
 function allow(answer: May): Words | undefined {
   if (!answer.yes) throw new Refusal(answer.code, answer.says, answer);
@@ -265,7 +265,8 @@ export class Gate {
     const { by, via, noteStep } = caller;
     if (!namedAuthor(by)) return no("invalid", "a named author is required", "需要有效的作者身份");
     const found = this.#homes.get(operation.id);
-    if (found?.operation !== operation || !found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), ...(found && { module: found.home.id }) };
+    if (found?.operation !== operation) return no("unknown", `there is no operation "${operation.id}"`, "找不到该操作");
+    if (!found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), module: found.home.id };
     const missing = found.home.missing(operation);
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
@@ -667,6 +668,7 @@ export class Gate {
     if (caller.own) throw new Refusal("not-allowed", "a module cannot look up past calls");
     if (!namedAuthor(caller.by)) throw new Refusal("invalid", "a named author is required");
     if (caller.run) allow(this.may(caller, operation, undefined, undefined, true));
+    if (!this.#store.ready) await this.#store.look();
     await this.#store.indexAnswers();
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
     if (caller.run?.signal.aborted) throw new Refusal("over", "the run is over");

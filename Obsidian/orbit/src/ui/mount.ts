@@ -78,6 +78,7 @@ export function mount(...args: unknown[]): Mounted {
   element.className = "orbit orbit-root";
   const around = { win, clock: host.clock, report: (error: unknown) => host.report(error) };
   const life = new Life(around), ground: Ground = { ...around, host, view: life };
+  life.own(host.life.own(() => life.end()));
   if (screen && stay && !bindSurface(screen, stay, life)) {
     return { element, life, end: () => life.end() };
   }

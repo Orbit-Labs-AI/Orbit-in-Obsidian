@@ -349,6 +349,10 @@ export class Orbit {
       ...(this.#soloPerson && { soloPerson: this.#soloPerson }),
     }));
     for (const file of await this.host.local.list("kernel")) {
+      if (/^kernel\/\.device\.[^/]+\.[1-9]\d*\.part$/.test(file)) {
+        await this.host.local.remove(file);
+        continue;
+      }
       const id = /^kernel\/starting\.(.+)$/.exec(file)?.[1], part = id === undefined ? undefined : this.#parts.get(id);
       if (id === undefined) continue;
       const times = Number(await this.host.local.read(file)) || 1;

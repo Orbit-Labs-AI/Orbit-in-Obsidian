@@ -1,0 +1,923 @@
+import { strict as assert } from "node:assert";
+import { registerHooks } from "node:module";
+import { after, before, test, type TestContext } from "node:test";
+import { getIdentity, identityModule, identityReads, listDevices, renewDevice, update, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { collection, contract, flag, implement, key, leaving, operation, shape, text, writes, type Module, type Orbit } from "../../../src/kernel/index.ts";
+import { pageSays } from "../../../src/modules/identity/page.ts";
+import { changePerson, discoverVaultPersons, type PersonChange } from "../../../src/platform/host/people.ts";
+import { createFakeClock } from "../obsidian-sync/fake-app.ts";
+import type { PendingIdentity, Running } from "../../../src/platform/host/start.ts";
+
+const noteName = { en: "Note", zh: "笔记" };
+const noteFeature = "note.write";
+const notes = collection({
+  id: "note.notes",
+  key: { id: key("note") },
+  fields: { title: text(200) },
+  shownAs: "title",
+  feature: noteFeature,
+});
+const writeNote = operation({
+  id: "note.write",
+  name: noteName,
+  what: noteName,
+  feature: noteFeature,
+  does: "write",
+  agent: "may",
+  says: input => input.title,
+  input: shape({ title: text(200), secret: flag() }),
+  output: key("note"),
+  writes: [writes(notes, { create: true })],
+});
+const listNotes = operation({
+  id: "note.list",
+  name: noteName,
+  what: noteName,
+  feature: noteFeature,
+  does: "read",
+  agent: "may",
+  input: shape({}),
+  output: text(4000),
+});
+const noteContract = contract({
+  id: "note",
+  name: noteName,
+  collections: [notes],
+  operations: { writeNote, listNotes },
+});
+const noteModule: Module = {
+  of: noteContract,
+  load: async () => ({
+    default: implement(noteContract, () => ({
+      operations: {
+        writeNote: (tx, { title, secret }) => tx.create(notes, { title }, { private: secret }),
+        listNotes: async (_, eye) =>
+          [...eye.all(notes)]
+            .map(row => row.title + (row.$.private ? " [private]" : ""))
+            .sort()
+            .join(" | "),
+      },
+    })),
+  }),
+};
+
+const coreModules: readonly Module[] = [
+  { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+  noteModule,
+];
+
+function memoryProfile(t: TestContext, seed = new Map<string, unknown>(), onCommit?: (keys: readonly string[]) => void) {
+  const rows = new Map<string, unknown>(seed);
+  const request = (result: unknown) => {
+    const one: { result: unknown; onsuccess?: () => void } = { result };
+    queueMicrotask(() => one.onsuccess?.());
+    return one;
+  };
+  let written: string[] = [];
+  const store = {
+    transaction: { commit() {} },
+    getAll: (k: string) => request(rows.has(k) ? [structuredClone(rows.get(k))] : []),
+    put: (value: unknown, k: string) => { rows.set(k, structuredClone(value)); written.push(k); },
+    delete: (k: string) => { rows.delete(k); written.push("-" + k); },
+    openKeyCursor(from: string) {
+      const keys = [...rows.keys()].filter(k => k >= from).sort();
+      const one: { result: unknown; onsuccess?: () => void } = { result: null };
+      const step = () => {
+        const k = keys.shift();
+        one.result = k === undefined ? null : { key: k, continue: () => queueMicrotask(step) };
+        one.onsuccess?.();
+      };
+      queueMicrotask(step);
+      return one;
+    },
+  };
+  const db = {
+    close() {},
+    transaction() {
+      const tx: { oncomplete?: () => void; objectStore: () => typeof store } = { objectStore: () => store };
+      setImmediate(() => {
+        const batch = written;
+        written = [];
+        if (batch.length) onCommit?.(batch);
+        tx.oncomplete?.();
+      });
+      return tx;
+    },
+  };
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (k: string) => k } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
+  return { rows, store };
+}
+
+function memoryVault(seedFiles = new Map<string, string>(), seedDirs = new Set<string>()) {
+  const files = new Map<string, string>(seedFiles);
+  const dirs = new Set<string>(seedDirs);
+  let now = 1;
+  const times = new Map<string, number>();
+  for (const k of files.keys()) times.set(k, now++);
+  const clean = (p: string) => p.replace(/^\/+|\/+$/g, "");
+  const ensureParents = (p: string) => {
+    const parts = clean(p).split("/");
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+  };
+  return {
+    snapshot: (): readonly [Map<string, string>, Set<string>] => [new Map(files), new Set(dirs)],
+    async stat(path: string) {
+      const p = clean(path);
+      if (files.has(p)) return { type: "file" as const, size: Buffer.byteLength(files.get(p)!), ctime: 1, mtime: times.get(p) ?? 1 };
+      if (!p || dirs.has(p)) return { type: "folder" as const, size: 0, ctime: 1, mtime: 1 };
+      return null;
+    },
+    async list(path: string) {
+      const p = clean(path);
+      const prefix = p ? p + "/" : "";
+      const outFiles: string[] = [];
+      const outFolders = new Set<string>();
+      for (const f of files.keys()) {
+        if (!f.startsWith(prefix)) continue;
+        const rest = f.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        if (slash < 0) outFiles.push(f);
+        else outFolders.add(prefix + rest.slice(0, slash));
+      }
+      for (const d of dirs) {
+        if (!d || !d.startsWith(prefix)) continue;
+        const rest = d.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        outFolders.add(prefix + (slash < 0 ? rest : rest.slice(0, slash)));
+      }
+      return { files: outFiles.sort(), folders: [...outFolders].sort() };
+    },
+    async read(path: string) {
+      const p = clean(path);
+      if (!files.has(p)) throw new Error("ENOENT: " + p);
+      return files.get(p)!;
+    },
+    async write(path: string, data: string) {
+      const p = clean(path);
+      ensureParents(p);
+      files.set(p, data);
+      times.set(p, ++now);
+    },
+    async mkdir(path: string) {
+      const p = clean(path);
+      if (!p) return;
+      ensureParents(p);
+      dirs.add(p);
+    },
+    async rename(from: string, to: string) {
+      const a = clean(from), b = clean(to);
+      if (!files.has(a)) throw new Error("ENOENT: " + a);
+      ensureParents(b);
+      files.set(b, files.get(a)!);
+      times.set(b, ++now);
+      files.delete(a);
+    },
+    async remove(path: string) {
+      const p = clean(path);
+      files.delete(p);
+      dirs.delete(p);
+    },
+  };
+}
+
+function stubEnv(_t?: TestContext) {}
+let cleanupEnv: (() => Promise<void>) | undefined;
+before(() => {
+  const win = new EventTarget() as Window & typeof globalThis;
+  const doc = new EventTarget() as Document & { visibilityState: string };
+  doc.visibilityState = "visible";
+  const storage = new Map<string, string>();
+  const locks = new Map<string, Promise<void>>();
+  const nav = {
+    locks: {
+      request(name: string, optionsOrRun: { signal?: AbortSignal; ifAvailable?: boolean } | ((lock: object | null) => Promise<unknown>), maybeRun?: (lock: object | null) => Promise<unknown>) {
+        const opts = typeof optionsOrRun === "function" ? {} : optionsOrRun;
+        const run = typeof optionsOrRun === "function" ? optionsOrRun : maybeRun!;
+        if (opts.ifAvailable && locks.has(name)) return Promise.resolve(run(null));
+        const prev = locks.get(name) ?? Promise.resolve();
+        let release!: () => void;
+        const next = new Promise<void>(resolve => { release = resolve; });
+        const tail = prev.then(() => next);
+        locks.set(name, tail);
+        return prev.then(() => {
+          if (opts.signal?.aborted) throw opts.signal.reason;
+          return run({});
+        }).finally(() => {
+          release();
+          if (locks.get(name) === tail) locks.delete(name);
+        });
+      },
+    },
+  };
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    sessionStorage: globalThis.sessionStorage,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+    navigator: globalThis.navigator,
+  };
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", { value: doc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: FrameRequestCallback) => setTimeout(() => fn(Date.now()), 0) as unknown as number, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "cancelAnimationFrame", { value: (id: number) => clearTimeout(id), configurable: true, writable: true });
+  Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+      removeItem: (k: string) => { storage.delete(k); },
+      clear: () => { storage.clear(); },
+    },
+    configurable: true,
+    writable: true,
+  });
+  const hooks = registerHooks({
+    resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian-ps", shortCircuit: true } : next(name, context),
+    load: (url, context, next) => url === "stub:obsidian-ps"
+      ? {
+          format: "module",
+          shortCircuit: true,
+          source: "export const Platform = { isMobile: true, isTablet: false, isIosApp: false, isMacOS: false, isWin: false }; export class Notice { hide() {} } export class ButtonComponent { setButtonText() { return this; } setCta() { return this; } onClick() { return this; } } export class Modal { setTitle() {} open() {} close() {} contentEl = { createEl() {}, createDiv() {} }; }",
+        }
+      : next(url, context),
+  });
+  cleanupEnv = async () => {
+    await new Promise(r => setTimeout(r, 30));
+    hooks.deregister();
+    Object.defineProperty(globalThis, "window", { value: saved.window, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "document", { value: saved.document, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "requestAnimationFrame", { value: saved.requestAnimationFrame, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", { value: saved.cancelAnimationFrame, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "navigator", { value: saved.navigator, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "sessionStorage", { value: saved.sessionStorage, configurable: true, writable: true });
+  };
+});
+after(async () => { await cleanupEnv?.(); });
+
+async function makeTeamed(adapter: ReturnType<typeof memoryVault>) {
+  await adapter.mkdir("Collaboration");
+  await adapter.write("Collaboration/store.json", "{}");
+}
+
+function makeFakeApp(adapter: ReturnType<typeof memoryVault>, extra: { appId?: string; config?: Record<string, unknown> } = {}) {
+  const vaultEvents = new Map<string, Set<(...args: unknown[]) => void>>();
+  const on = (name: string, fn: (...args: unknown[]) => void) => {
+    let set = vaultEvents.get(name);
+    if (!set) vaultEvents.set(name, set = new Set());
+    set.add(fn);
+    return { name, fn };
+  };
+  const offref = (ref: { name: string; fn: (...args: unknown[]) => void }) => {
+    vaultEvents.get(ref.name)?.delete(ref.fn);
+  };
+  const emit = (name: string, ...args: unknown[]) => {
+    for (const fn of [...(vaultEvents.get(name) ?? [])]) fn(...args);
+  };
+  const config = extra.config ?? {};
+  const app = {
+    appId: extra.appId ?? "vault-one",
+    isMobile: true,
+    vault: {
+      configDir: ".obsidian",
+      getName: () => "Vault",
+      getConfig: (k: string) => config[k],
+      adapter,
+      on,
+      offref,
+    },
+  };
+  return { app: app as never, emit };
+}
+
+interface SeatHarness {
+  running: Running;
+  said: string[];
+  pending: PendingIdentity | undefined;
+  readonly orbit: Orbit;
+  readonly identity: IdentityReads;
+  restartDone: Promise<void>;
+  writeNote(title: string, secret: boolean): Promise<void>;
+  listNotes(): Promise<string>;
+  setDraft(k: string, v: string): Promise<void>;
+  getDraft(k: string): Promise<string | undefined>;
+  change(target: PersonChange): Promise<void>;
+  renew(input: { before: "me" | "other"; person?: string }): Promise<void>;
+  close(): Promise<void>;
+  emitVault(name: string, ...args: unknown[]): void;
+}
+
+async function openSeat(
+  t: TestContext,
+  adapter: ReturnType<typeof memoryVault>,
+  opts: { appId?: string; config?: Record<string, unknown>; onAskIdentity?: (p: PendingIdentity) => void } = {},
+): Promise<SeatHarness> {
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { app, emit } = makeFakeApp(adapter, opts);
+  const said: string[] = [];
+  let currentWindow: ReturnType<typeof start> | undefined;
+  let running!: Running;
+  let pending: PendingIdentity | undefined;
+  let reader!: IdentityReads;
+  let restartDone = Promise.resolve();
+  let serial = 0;
+  let closed = false;
+
+  const startOnce = () => {
+    const previous = currentWindow;
+    const myTurn = ++serial;
+    restartDone = (async () => {
+      if (previous) await previous.close();
+      if (closed || serial !== myTurn) return;
+      currentWindow = start(app, coreModules, {}, words => { said.push(words.en); }, {
+        language: "en",
+        device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, clock: createFakeClock(),
+        restart: () => { startOnce(); },
+        leave: async () => {
+          await running?.orbit.leaving();
+        },
+        askIdentity: p => {
+          pending = p;
+          opts.onAskIdentity?.(p);
+        },
+      });
+      try {
+        running = await currentWindow.ready;
+        if (closed || serial !== myTurn) return;
+        pending = running.pendingIdentity;
+        await running.orbit.part("note").start();
+        await running.orbit.part("identity").start();
+        await running.orbit.caughtUp();
+        await running.orbit.still();
+        if (closed || serial !== myTurn || running.orbit.me.signal.aborted) return;
+        await new Promise<void>(resolve => {
+          if (running.orbit.me.signal.aborted) return resolve();
+          const stop = () => resolve();
+          running.orbit.me.signal.addEventListener("abort", stop, { once: true });
+          running.orbit.me.items(identityReads, ([item]) => {
+            if (item?.code) {
+              reader = item.code;
+              running.orbit.me.signal.removeEventListener("abort", stop);
+              resolve();
+            }
+          });
+        });
+      } catch (error) {
+        if (closed || serial !== myTurn || running?.orbit?.me?.signal.aborted) return;
+        if ((error as { code?: string })?.code === "off") return;
+        throw error;
+      }
+    })();
+  };
+
+  const settle = async () => {
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      const current = restartDone;
+      await current;
+      if (closed) break;
+      if (running?.orbit?.me?.signal.aborted) {
+        if (Date.now() > deadline) {
+          throw new Error("stuck aborted: problems=" + JSON.stringify(running.orbit.problems.map(p => String(p.error))) + " said=" + JSON.stringify(said) + " person=" + running.orbit.person);
+        }
+        await new Promise(r => setTimeout(r, 10));
+        continue;
+      }
+      await new Promise(r => setTimeout(r, 15));
+      if (restartDone === current && !running?.orbit?.me?.signal.aborted) break;
+    }
+  };
+
+  startOnce();
+  await settle();
+
+  const harness: SeatHarness = {
+    get running() { return running; },
+    get orbit() { return running.orbit; },
+    get identity() { return reader; },
+    said,
+    get pending() { return pending; },
+    get restartDone() { return restartDone; },
+    async writeNote(title, secret) {
+      await running.orbit.me.call(writeNote, { title, secret }, { press: running.orbit.press() });
+      await running.orbit.still();
+    },
+    async listNotes() {
+      await running.orbit.caughtUp();
+      await running.orbit.still();
+      return (await running.orbit.me.call(listNotes, {})).out;
+    },
+    async setDraft(k, v) {
+      await running.orbit.host.local.write("draft/" + k, v);
+    },
+    async getDraft(k) {
+      return running.orbit.host.local.read("draft/" + k);
+    },
+    async change(target) {
+      const before = restartDone;
+      await running.changePerson(target);
+      if (restartDone !== before) await settle();
+    },
+    async renew(input) {
+      const prev = running.orbit;
+      const before = restartDone;
+      const aborted = new Promise<void>(resolve => prev.me.signal.addEventListener("abort", () => resolve(), { once: true }));
+      await prev.me.call(renewDevice, input, { press: prev.press() });
+      await aborted;
+      while (restartDone === before) await new Promise(r => setTimeout(r, 5));
+      await settle();
+    },
+    async close() {
+      closed = true;
+      await currentWindow?.close();
+    },
+    emitVault: emit,
+  };
+  t.after(async () => { await harness.close(); });
+  return harness;
+}
+
+test("proof 1 + rule 4: private stays private on the same device (solo and team) while own second device stays visible", { tags: ["identity.devices", "identity.trust"] }, async t => {
+  stubEnv(t);
+  memoryProfile(t);
+  const adapter = memoryVault();
+
+  const dev1 = await openSeat(t, adapter, { appId: "vault-dev1" });
+  await dev1.writeNote("Ada shared", false);
+  await dev1.writeNote("Ada secret", true);
+  assert.equal(await dev1.listNotes(), "Ada secret [private] | Ada shared");
+  const adaId = dev1.orbit.person;
+
+  await dev1.renew({ before: "other" });
+  const benId = dev1.orbit.person;
+  assert.notEqual(benId, adaId);
+  assert.equal(await dev1.listNotes(), "Ada shared", "Ben must not read Ada's solo private note");
+  await dev1.writeNote("Ben secret", true);
+  assert.equal(await dev1.listNotes(), "Ada shared | Ben secret [private]");
+
+  const dev2Adapter = memoryVault();
+  const dev2 = await openSeat(t, dev2Adapter, { appId: "vault-dev2" });
+  await dev2.writeNote("Ada phone private", true);
+  await dev2.close();
+  for (const [path, content] of dev2Adapter.snapshot()[0]) {
+    if (path.startsWith("Orbit/")) await adapter.write(path, content);
+  }
+
+  await dev1.renew({ before: "other", person: adaId });
+  assert.equal(dev1.orbit.person, adaId);
+  const adaSoloSeen = await dev1.listNotes();
+  assert.ok(adaSoloSeen.includes("Ada secret [private]"), "Ada sees her own private note");
+  assert.ok(adaSoloSeen.includes("Ada phone private [private]"), "Ada's own second device's solo private record stays visible");
+  assert.ok(!adaSoloSeen.includes("Ben secret"), "Ada must not see Ben's private note");
+
+  await dev1.renew({ before: "other", person: benId });
+  await dev1.close();
+  await makeTeamed(adapter);
+
+  const benTeam = await openSeat(t, adapter, { appId: "vault-dev1" });
+  assert.equal(benTeam.orbit.person, benId);
+  const benTeamSeen = await benTeam.listNotes();
+  assert.ok(benTeamSeen.includes("Ben secret [private]"), "Ben keeps his own private note after team arrives");
+  assert.ok(!benTeamSeen.includes("Ada secret"), "Ben never sees Ada's private note after team arrives");
+
+  await benTeam.renew({ before: "other", person: adaId });
+  assert.equal(benTeam.orbit.person, adaId);
+  const adaTeamSeen = await benTeam.listNotes();
+  assert.ok(adaTeamSeen.includes("Ada secret [private]"), "Returning Ada sees her own private note in team");
+  assert.ok(!adaTeamSeen.includes("Ben secret"), "Returning Ada never sees Ben's private note in team");
+});
+
+test("proof 2 + rule 2: first sign-in claims present area (never root owner) and existing name returns while keeping nameless visitor in list", { tags: ["identity.devices", "identity.trust"] }, async t => {
+  stubEnv(t);
+  memoryProfile(t);
+  const adapter = memoryVault();
+  await makeTeamed(adapter);
+
+  const seat = await openSeat(t, adapter);
+  const adaAnonId = seat.orbit.person;
+  await seat.setDraft("comment/a", "Ada unsent");
+
+  await seat.renew({ before: "other" });
+  assert.equal(await seat.getDraft("comment/a"), undefined);
+  await seat.setDraft("comment/b", "Ben unsent");
+
+  await seat.change({ kind: "signIn", name: "ben" });
+  assert.equal(seat.orbit.person, "ben");
+  assert.equal(await seat.getDraft("comment/b"), "Ben unsent", "Ben's first sign-in must keep Ben's drafts");
+  assert.equal(await seat.getDraft("comment/a"), undefined, "Ben must not claim Ada's root area");
+
+  await seat.renew({ before: "other" });
+  const guestId = seat.orbit.person;
+  await seat.setDraft("comment/g", "Guest unsent");
+
+  await seat.change({ kind: "signIn", name: "ben" });
+  assert.equal(seat.orbit.person, "ben");
+  assert.equal(await seat.getDraft("comment/b"), "Ben unsent");
+  assert.equal(await seat.getDraft("comment/g"), undefined);
+  const benOthers = (await seat.orbit.me.call(getIdentity, {})).out.others;
+  assert.ok(benOthers.some(p => p.id === adaAnonId), "Ada stays in roster");
+  assert.ok(benOthers.some(p => p.id === guestId), "Nameless guest stays in roster");
+
+  await seat.renew({ before: "other", person: guestId });
+  assert.equal(seat.orbit.person, guestId);
+  assert.equal(await seat.getDraft("comment/g"), "Guest unsent");
+
+  await seat.renew({ before: "other", person: adaAnonId });
+  assert.equal(seat.orbit.person, adaAnonId);
+  assert.equal(await seat.getDraft("comment/a"), "Ada unsent");
+});
+
+test("proof 3 + proof 4 + rules 3, 5, 7: nameless return via list, outgoing called name saved, former device is was-mine with zero rights, old keys retired, userName ignored", { tags: ["identity.devices", "identity.trust", "identity.writer"] }, async t => {
+  stubEnv(t);
+  const { rows } = memoryProfile(t);
+  const adapter = memoryVault();
+  await makeTeamed(adapter);
+
+  const seat = await openSeat(t, adapter, { config: { userName: "StaleVaultUserName" } });
+  const adaInitial = (await seat.orbit.me.call(getIdentity, {})).out;
+  assert.equal(adaInitial.called, "", "Rule 7: vault userName config is ignored");
+  await seat.orbit.me.call(update, { called: "Ada L" }, { press: seat.orbit.press() });
+  await seat.orbit.still();
+  await seat.setDraft("comment/a", "Ada unsent");
+  await seat.writeNote("Ada written before", false);
+
+  const adaOldKey = adaInitial.key!;
+  const adaOldDevice = adaInitial.device;
+  const adaId = seat.orbit.person;
+  const adaSigned = await seat.running.host.device.sign("delivery", JSON.stringify({ by: { person: adaId }, device: adaOldDevice, text: "hi" }));
+
+  await seat.renew({ before: "other" });
+  const benInfo = (await seat.orbit.me.call(getIdentity, {})).out;
+  assert.notEqual(benInfo.person, adaId);
+  assert.equal(await seat.getDraft("comment/a"), undefined);
+  const adaListed = benInfo.others.find(p => p.id === adaId);
+  assert.ok(adaListed, "Ada appears in Ben's device list");
+  assert.equal(adaListed.name, "Ada L", "Outgoing called name was saved to roster");
+  assert.match(adaListed.lastDay, /^\d{4}-\d{2}-\d{2}$/);
+
+  const retiredAda = [...rows.values()].find(
+    (v): v is { id?: string; key?: string; privateKey?: unknown; retired?: boolean } =>
+      typeof v === "object" && v !== null && (v as { key?: string }).key === adaOldKey,
+  );
+  assert.equal(retiredAda?.retired, true, "Rule 5: old key retired in place");
+  assert.equal(retiredAda?.id, adaOldDevice);
+  assert.equal(retiredAda?.privateKey, undefined, "Rule 5: privateKey removed so old key can never sign");
+
+  await assert.rejects(
+    async () => { await seat.orbit.me.call(renewDevice, { before: "other", person: "not-in-list" }, { press: seat.orbit.press() }); },
+    { code: "unknown" },
+  );
+
+  await seat.renew({ before: "other", person: adaId });
+  assert.equal(seat.orbit.person, adaId);
+  assert.equal(await seat.getDraft("comment/a"), "Ada unsent");
+
+  const [backInfo, backRows] = await Promise.all([
+    seat.orbit.me.call(getIdentity, {}),
+    seat.orbit.me.call(listDevices, {}),
+  ]);
+  assert.notEqual(backInfo.out.key, adaOldKey);
+  const formerRow = backRows.out.find(r => r.source === adaOldKey);
+  assert.ok(formerRow, "Former device row exists");
+  assert.equal(formerRow.is, "was-mine", "Proof 4: shown as was-mine, not waiting/not-mine/other");
+  assert.equal(formerRow.former, true, "Proof 4: former flag is set");
+  const says = pageSays(backInfo.out, backRows.out, []);
+  assert.equal(says.asks, null, "No bar asks a question she cannot answer");
+  assert.deepEqual(says.bars, []);
+
+  const wrote = { by: { person: adaId }, device: adaOldDevice };
+  assert.equal(seat.identity.byline(wrote).you, true, "Words from former device link to Ada");
+  assert.equal(seat.identity.byline(wrote).sure, "named");
+  assert.equal(seat.identity.vouches(adaOldKey, adaOldDevice, adaId), false, "Former device has zero rights");
+  assert.equal(seat.identity.author(wrote), null, "Former device grants no author right");
+  assert.equal(seat.identity.who(adaId, { device: adaOldDevice }), null);
+  assert.equal((await seat.identity.verify("delivery", adaSigned)).ok, false);
+});
+
+test("rule 6 (C5 + C6 + R): leaving writes with old key, team arrival during leaving still lands on next person, double press is safe", { tags: ["identity.trust", "identity.devices"] }, async t => {
+  stubEnv(t);
+  memoryProfile(t);
+
+  const adapterC6 = memoryVault();
+  const seatC6 = await openSeat(t, adapterC6, { appId: "vault-c6" });
+  const oldKey = (await seatC6.orbit.me.call(getIdentity, {})).out.key!;
+  let leaveWriteError: unknown = null;
+  seatC6.orbit.me.on(leaving, async () => {
+    try {
+      await seatC6.orbit.me.call(writeNote, { title: "Saved during leaving", secret: false }, { press: seatC6.orbit.press() });
+    } catch (err) {
+      leaveWriteError = err;
+    }
+  });
+  await seatC6.renew({ before: "me" });
+  assert.equal(leaveWriteError, null, "C6: shared log write during leaving must succeed with old key");
+  assert.equal(await seatC6.listNotes(), "Saved during leaving");
+  assert.notEqual((await seatC6.orbit.me.call(getIdentity, {})).out.key, oldKey);
+  await seatC6.close();
+
+  const adapterC5 = memoryVault();
+  const seatC5 = await openSeat(t, adapterC5, { appId: "vault-c5" });
+  await seatC5.change({ kind: "signIn", name: "ada" });
+  await seatC5.setDraft("comment/a", "Ada draft");
+  seatC5.orbit.me.on(leaving, async () => {
+    await makeTeamed(adapterC5);
+    seatC5.emitVault("create", { path: "Collaboration/store.json" });
+  });
+  await seatC5.renew({ before: "other" });
+  assert.notEqual(seatC5.orbit.person, "ada", "C5: team arrival during leaving must still switch to next person");
+  assert.equal(seatC5.orbit.me.workspace.kind, "team");
+  assert.equal(await seatC5.getDraft("comment/a"), undefined);
+  await seatC5.close();
+
+  for (const [first, second] of [["me", "other"], ["other", "me"]] as const) {
+    const adapterR = memoryVault();
+    const seatR = await openSeat(t, adapterR, { appId: "vault-r-" + first + "-" + second });
+    const startPerson = seatR.orbit.person;
+    const prevOrbit = seatR.orbit;
+    const before = seatR.restartDone;
+    const press = async (choice: "me" | "other") => {
+      try {
+        await prevOrbit.me.call(renewDevice, { before: choice }, { press: prevOrbit.press() });
+        return "done";
+      } catch (err) {
+        return (err as { code?: string }).code ?? String(err);
+      }
+    };
+    const [r1, r2] = await Promise.all([press(first), press(second)]);
+    while (seatR.restartDone === before) await new Promise(r => setTimeout(r, 5));
+    await seatR.restartDone;
+    assert.deepEqual([r1, r2].sort(), ["done", "over"], "R: simultaneous double renew must allow one and refuse second");
+    assert.equal(seatR.orbit.person === startPerson, first === "me");
+    await seatR.close();
+  }
+});
+
+test("rule 8: lost local memory recovers solo 1-person automatically, asks for solo 2+ without writing or leaking private records, and claims team words only with zero rights", { tags: ["identity.devices", "identity.trust", "identity.writer"] }, async t => {
+  stubEnv(t);
+
+  const solo1Adapter = memoryVault();
+  const solo1Profile = memoryProfile(t);
+  const ada1 = await openSeat(t, solo1Adapter, { appId: "vault-r8-solo1" });
+  const ada1Id = ada1.orbit.person;
+  const ada1Key = (await ada1.orbit.me.call(getIdentity, {})).out.key!;
+  const ada1Device = (await ada1.orbit.me.call(getIdentity, {})).out.device;
+  await ada1.writeNote("Solo task 1", false);
+  await ada1.writeNote("Solo private 1", true);
+  await ada1.close();
+
+  solo1Profile.rows.clear();
+  const recovered1 = await openSeat(t, solo1Adapter, { appId: "vault-r8-solo1" });
+  assert.equal(recovered1.pending, undefined, "Solo 1 person auto-recovers without asking");
+  assert.equal(recovered1.orbit.person, ada1Id, "Recovered exact same person ID");
+  const recInfo = (await recovered1.orbit.me.call(getIdentity, {})).out;
+  assert.notEqual(recInfo.key, ada1Key, "Got a fresh key");
+  assert.notEqual(recInfo.device, ada1Device, "Got a fresh device");
+  assert.equal(await recovered1.listNotes(), "Solo private 1 [private] | Solo task 1", "Recovered shared and private records");
+  assert.equal(recovered1.identity.byline({ by: { person: ada1Id }, device: ada1Device }).you, true);
+  assert.ok(recovered1.said.some(line => /previous author|comparison code/i.test(line)));
+  await recovered1.close();
+
+  const solo2Adapter = memoryVault();
+  const solo2Profile = memoryProfile(t);
+  const s2 = await openSeat(t, solo2Adapter, { appId: "vault-r8-solo2" });
+  const s2AdaId = s2.orbit.person;
+  await s2.writeNote("Shared by Ada", false);
+  await s2.writeNote("Ada private", true);
+  await s2.renew({ before: "other" });
+  await s2.writeNote("Shared by Ben", false);
+  await s2.writeNote("Ben private", true);
+  await s2.close();
+
+  solo2Profile.rows.clear();
+  const filesBeforeChoice = new Set([...solo2Adapter.snapshot()[0].keys()]);
+  let askedSolo: PendingIdentity | undefined;
+  const unclaimedSolo = await openSeat(t, solo2Adapter, { appId: "vault-r8-solo2", onAskIdentity: p => { askedSolo = p; } });
+  assert.ok(askedSolo && askedSolo.kind === "solo" && askedSolo.candidates.length === 2);
+  assert.equal(unclaimedSolo.orbit.person, "unclaimed");
+  const visibleBefore = await unclaimedSolo.listNotes();
+  assert.equal(visibleBefore, "Shared by Ada | Shared by Ben", "Shows shared records immediately and hides private records until chosen");
+  await assert.rejects(
+    async () => { await unclaimedSolo.orbit.me.call(writeNote, { title: "Should not write", secret: false }, { press: unclaimedSolo.orbit.press() }); },
+    /read-only|Choose who you are/,
+  );
+  assert.deepEqual(new Set([...solo2Adapter.snapshot()[0].keys()]), filesBeforeChoice, "Nothing written under a new ID before answering");
+  assert.equal([...solo2Profile.rows.keys()].filter(k => !k.startsWith("folders/")).length, 0, "Nothing written to vault IDB before answering");
+
+  const beforeChoose = unclaimedSolo.restartDone;
+  await askedSolo.choose(s2AdaId);
+  while (unclaimedSolo.restartDone === beforeChoose) await new Promise(r => setTimeout(r, 5));
+  await unclaimedSolo.restartDone;
+  assert.equal(unclaimedSolo.orbit.person, s2AdaId);
+  assert.equal(await unclaimedSolo.listNotes(), "Ada private [private] | Shared by Ada | Shared by Ben", "Chosen Ada recovers her private note while Ben's stays blocked");
+  await unclaimedSolo.close();
+
+  const teamAdapter = memoryVault();
+  await makeTeamed(teamAdapter);
+  const teamProfile = memoryProfile(t);
+  const tAda = await openSeat(t, teamAdapter, { appId: "vault-r8-team" });
+  await tAda.change({ kind: "signIn", name: "ada" });
+  await tAda.orbit.me.call(update, { called: "Ada Team" }, { press: tAda.orbit.press() });
+  await tAda.orbit.still();
+  await tAda.writeNote("Team task by Ada", false);
+  const teamAdaKey = (await tAda.orbit.me.call(getIdentity, {})).out.key!;
+  const teamAdaDev = (await tAda.orbit.me.call(getIdentity, {})).out.device;
+  const teamAdaSigned = await tAda.running.host.device.sign("delivery", JSON.stringify({ by: { person: "ada" }, device: teamAdaDev }));
+  await tAda.close();
+
+  teamProfile.rows.clear();
+  const teamFilesBefore = new Set([...teamAdapter.snapshot()[0].keys()]);
+  let askedTeam: PendingIdentity | undefined;
+  const unclaimedTeam = await openSeat(t, teamAdapter, { appId: "vault-r8-team", onAskIdentity: p => { askedTeam = p; } });
+  assert.ok(askedTeam && askedTeam.kind === "team" && askedTeam.candidates.length >= 1);
+  assert.equal(askedTeam.candidates[0]!.id, "ada", "Named most-recent team author stands first as default choice");
+  assert.equal(askedTeam.candidates[0]!.name, "Ada Team");
+  assert.equal(await unclaimedTeam.listNotes(), "Team task by Ada");
+  await assert.rejects(
+    async () => { await unclaimedTeam.orbit.me.call(writeNote, { title: "Blocked before answer", secret: false }, { press: unclaimedTeam.orbit.press() }); },
+    /read-only|Choose who you are/,
+  );
+  assert.deepEqual(new Set([...teamAdapter.snapshot()[0].keys()]), teamFilesBefore);
+
+  const beforeTeamChoose = unclaimedTeam.restartDone;
+  await askedTeam.choose("ada");
+  while (unclaimedTeam.restartDone === beforeTeamChoose) await new Promise(r => setTimeout(r, 5));
+  await unclaimedTeam.restartDone;
+  assert.notEqual(unclaimedTeam.orbit.person, "ada", "Rule 8 team claim creates a NEW person ID, never hijacking ada's rights");
+  const teamWrote = { by: { person: "ada" }, device: teamAdaDev };
+  assert.equal(unclaimedTeam.identity.byline(teamWrote).you, true, "Team claim links words only");
+  assert.equal(unclaimedTeam.identity.byline(teamWrote).sure, "named");
+  assert.equal(unclaimedTeam.identity.vouches(teamAdaKey, teamAdaDev, "ada"), false, "Team claim grants ZERO rights");
+  assert.equal(unclaimedTeam.identity.author(teamWrote), null);
+  assert.equal(unclaimedTeam.identity.who("ada", { device: teamAdaDev }), null);
+  assert.equal((await unclaimedTeam.identity.verify("delivery", teamAdaSigned)).ok, false);
+
+  const discovered = await discoverVaultPersons(
+    {
+      list: async folder => {
+        const res = await teamAdapter.list("Orbit/" + folder).catch(() => ({ files: [], folders: [] }));
+        const out: { path: string; bytes: number; changed: number }[] = [];
+        for (const f of res.folders) {
+          const inner = await teamAdapter.list(f).catch(() => ({ files: [], folders: [] }));
+          for (const p of inner.files) out.push({ path: p.slice(6), bytes: 1, changed: 1 });
+        }
+        return out;
+      },
+      read: async path => teamAdapter.read("Orbit/" + path).catch(() => undefined),
+    },
+    false,
+  );
+  assert.ok(discovered.some(d => d.id === "ada" && d.name === "Ada Team"));
+});
+
+for (const mode of ["solo", "team"] as const) {
+  for (const named of [false, true] as const) {
+    test(`kill in the middle of every person change (${mode}, ${named ? "named" : "unnamed"} Ada -> Ben -> Ada) preserves drafts, isolation and single-person-per-device invariant`, { tags: ["identity.devices", "identity.trust"] }, async t => {
+      stubEnv(t);
+      type Shot = { step: string; rows: Map<string, unknown>; files: Map<string, string>; dirs: Set<string> };
+      const shots: Shot[] = [];
+      let recording = false;
+      const adapter = memoryVault();
+      if (mode === "team") await makeTeamed(adapter);
+      let baseRows!: Map<string, unknown>;
+      const capture = (step: string) => {
+        if (!recording) return;
+        const [files, dirs] = adapter.snapshot();
+        shots.push({ step, rows: structuredClone(baseRows), files, dirs });
+      };
+      const baseProfile = memoryProfile(t, new Map(), batch => {
+        const relevant = batch.some(k => /(?:persons|person|device|owner\.json|known|draft)/.test(k));
+        if (relevant) capture("idb:" + batch.map(k => k.split("/").pop()).join(","));
+      });
+      baseRows = baseProfile.rows;
+      const origWrite = adapter.write.bind(adapter);
+      adapter.write = async (p: string, d: string) => {
+        await origWrite(p, d);
+        if (p.startsWith("Orbit/log/")) capture("disk:" + p.slice(0, 24));
+      };
+      recording = true;
+
+      const seat = await openSeat(t, adapter, { appId: `vault-kill-${mode}-${named}` });
+      if (named) await seat.change({ kind: "signIn", name: "ada" });
+      const adaId = seat.orbit.person;
+      await seat.writeNote("Ada shared", false);
+      await seat.setDraft("comment/a", "Ada draft");
+      capture("before-ben");
+
+      await seat.renew({ before: "other" });
+      if (named) await seat.change({ kind: "signIn", name: "ben" });
+      const benId = seat.orbit.person;
+      await seat.writeNote("Ben shared", false);
+      await seat.setDraft("comment/b", "Ben draft");
+      capture("before-return");
+
+      await seat.renew({ before: "other", person: adaId });
+      await seat.writeNote("Ada back", false);
+      capture("after-return");
+      await seat.close();
+      recording = false;
+
+      assert.ok(shots.length >= 10, `expected at least 10 durable snapshots, got ${shots.length}`);
+      for (let i = 0; i < shots.length; i++) {
+        const shot = shots[i]!;
+        memoryProfile(t, structuredClone(shot.rows));
+        const restoredVault = memoryVault(new Map(shot.files), new Set(shot.dirs));
+        const reopened = await openSeat(t, restoredVault, { appId: `vault-kill-${mode}-${named}` });
+        try {
+          const nowPerson = reopened.orbit.person;
+          const draftA = await reopened.getDraft("comment/a");
+          const draftB = await reopened.getDraft("comment/b");
+          if (nowPerson === adaId) {
+            assert.equal(draftB, undefined, `${mode}/${named} shot ${i} (${shot.step}): Ada must not see Ben draft`);
+          } else if (nowPerson === benId) {
+            assert.equal(draftA, undefined, `${mode}/${named} shot ${i} (${shot.step}): Ben must not see Ada draft`);
+          } else {
+            assert.equal(draftA, undefined);
+            assert.equal(draftB, undefined);
+          }
+          if (!reopened.pending) {
+            const info = (await reopened.orbit.me.call(getIdentity, {})).out;
+            assert.ok(info.key, `${mode}/${named} shot ${i}: must have active signing key`);
+            await reopened.writeNote("Post-kill write", false);
+          }
+        } finally {
+          await reopened.close();
+        }
+
+        const peopleByDevice = new Map<string, Set<string>>();
+        const sealsByDevice = new Map<string, Set<string>>();
+        for (const [path, content] of restoredVault.snapshot()[0]) {
+          const match = /^Orbit\/(?:private\/)?log\/([^/]+)\//.exec(path);
+          if (!match) continue;
+          const dev = match[1]!;
+          for (const line of content.split("\n").filter(Boolean)) {
+            const parsed = JSON.parse(line) as { seal?: string; by?: { person: string } };
+            if (parsed.seal) {
+              if (!sealsByDevice.has(dev)) sealsByDevice.set(dev, new Set());
+              sealsByDevice.get(dev)!.add(parsed.seal);
+            } else if (parsed.by?.person) {
+              if (!peopleByDevice.has(dev)) peopleByDevice.set(dev, new Set());
+              peopleByDevice.get(dev)!.add(parsed.by.person);
+            }
+          }
+        }
+        for (const [dev, people] of peopleByDevice) {
+          assert.equal(people.size, 1, `${mode}/${named} shot ${i}: device ${dev} has multiple people`);
+        }
+        for (const [dev, seals] of sealsByDevice) {
+          assert.equal(seals.size, 1, `${mode}/${named} shot ${i}: device ${dev} has multiple seal keys`);
+        }
+        const allSeals = [...sealsByDevice.values()].flatMap(s => [...s]);
+        assert.equal(new Set(allSeals).size, allSeals.length, `${mode}/${named} shot ${i}: seal key reused across devices`);
+      }
+    });
+  }
+}
+
+test("changePerson roster unit invariants: first sign-in retires old key and keeps prefix, return preserves retired former keys", { tags: ["identity.devices", "identity.trust"] }, async () => {
+  const data = new Map<string, unknown>();
+  const root = {
+    async read(ks: readonly string[]) { return new Map(ks.filter(k => data.has(k)).map(k => [k, data.get(k)])); },
+    async keys(prefix: string) { return [...data.keys()].filter(k => k.startsWith(prefix)); },
+    async write(put: ReadonlyMap<string, unknown>, remove: readonly string[] = []) {
+      for (const k of remove) data.delete(k);
+      for (const [k, v] of put) data.set(k, v);
+    },
+  };
+  const first = await changePerson(root, { kind: "fresh" }, { now: Date.UTC(2026, 11, 28) });
+  const firstId = first.roster.present;
+  const firstKey = first.device.key!;
+  const second = await changePerson(root, { kind: "new" }, { now: Date.UTC(2026, 11, 29) });
+  const benAnon = second.roster.present;
+  const benPrefix = second.roster.list.find(p => p.id === benAnon)!.prefix;
+  assert.ok(benPrefix.startsWith("people/p-"));
+  const claimed = await changePerson(root, { kind: "signIn", name: "ben" }, { now: Date.UTC(2026, 11, 29) });
+  assert.equal(claimed.roster.present, "ben");
+  assert.equal(claimed.roster.list.find(p => p.id === "ben")!.prefix, benPrefix);
+  assert.equal(claimed.roster.list.find(p => p.id === "ben")!.author, benAnon);
+  const back = await changePerson(root, { kind: "existing", id: firstId }, { now: Date.UTC(2026, 11, 29) });
+  assert.equal(back.roster.present, firstId);
+  assert.ok(back.device.former?.some(f => f.key === firstKey && f.retired === true));
+  const benRetired = data.get(benPrefix + "device") as { retired?: boolean; privateKey?: unknown };
+  assert.equal(benRetired.retired, true);
+  assert.equal(benRetired.privateKey, undefined);
+});
+
+test("#8304/#8496 askMove auto-accept: moved vault continues with previous device and drafts in one quiet line without a path", { tags: ["identity.devices"] }, async t => {
+  stubEnv(t);
+  memoryProfile(t);
+  const adapter = memoryVault();
+  const first = await openSeat(t, adapter, { appId: "/Users/secret/path/VaultA" });
+  const firstPerson = first.orbit.person;
+  const firstDevice = (await first.orbit.me.call(getIdentity, {})).out.device;
+  await first.writeNote("Ada moved note", false);
+  await first.setDraft("comment/m", "Ada moved draft");
+  await first.close();
+
+  const moved = await openSeat(t, adapter, { appId: "/Users/secret/path/VaultB" });
+  assert.equal(moved.orbit.person, firstPerson, "Moved vault kept original person automatically");
+  assert.equal((await moved.orbit.me.call(getIdentity, {})).out.device, firstDevice, "Moved vault kept original device");
+  assert.equal(await moved.getDraft("comment/m"), "Ada moved draft", "Moved vault kept original drafts");
+  assert.ok(moved.said.some(line => /Continued with your previous device and drafts/.test(line)));
+  assert.ok(moved.said.every(line => !line.includes("/Users/secret")), "Notice never contains a raw filesystem path");
+});

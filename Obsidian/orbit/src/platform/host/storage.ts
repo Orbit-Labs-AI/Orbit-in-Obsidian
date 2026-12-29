@@ -1,6 +1,6 @@
-import { Refusal } from "../../kernel/index.ts";
+import { markUnpublished, Refusal, wasUnpublished } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
-import type { Disk, Storage } from "./disk.ts";
+import { byTarget, type Disk, type Storage } from "./disk.ts";
 import type { Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { lost, writeError, type Tell } from "./messages.ts";
@@ -9,11 +9,12 @@ class UnconfirmedSave extends Error {}
 
 export function guarded(files: Storage, writable: () => boolean, tell: Tell, paused?: () => boolean): Storage {
   function confirm() {
-    if (paused?.()) throw new Refusal("read-only", {
+    if (paused?.()) throw markUnpublished(new Refusal("read-only", {
       en: "Orbit paused writes to check for team data. Your draft stays on this device.",
       zh: "Orbit 已暂停写入，正在检查团队数据。草稿保留在本机。",
-    });
-    if (!writable()) { tell(lost); throw new UnconfirmedSave(lost.en); }
+    }));
+    if (!writable()) { tell(lost); throw markUnpublished(new UnconfirmedSave(lost.en)); }
+    files.confirm?.();
   }
   async function save(change: () => Promise<void>) {
     confirm();
@@ -28,17 +29,26 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, pau
   return {
     ...files,
     get keeps() { return files.keeps; },
-    async list(folder, cleanBefore, also) {
-      if (!cleanBefore || !writable() || paused?.()) return files.list(folder, undefined, also);
-      try { return await files.list(folder, cleanBefore, also); }
-      catch (error) {
+    confirm,
+    async list(folder, cleanBefore, also, scan) {
+      if (cleanBefore === undefined || !writable() || paused?.()) return files.list(folder, undefined, also, scan);
+      const retries: (string | undefined)[] = [];
+      try {
+        const seen = await files.list(folder, cleanBefore, also, {
+          ...scan,
+          retry: path => retries.push(path),
+          confirm,
+        });
+        for (const path of retries) scan?.retry?.(path);
+        return seen;
+      } catch (error) {
         tell(writeError(error));
-        return files.list(folder, undefined, also);
+        return files.list(folder, undefined, also, scan);
       }
     },
     write: (path, text) => save(() => files.write(path, text, confirm)),
     ...(files.writeBytes && { writeBytes: (path, bytes) => save(() => files.writeBytes!(path, bytes, confirm)) }),
-    remove: path => save(() => files.remove(path)),
+    remove: path => save(() => files.remove(path, confirm)),
   };
 }
 
@@ -57,27 +67,30 @@ export function projection(): Local {
   };
 }
 
+const record = (path: string) => path.startsWith("log/") || path.startsWith("private/log/");
+
 export async function recover(files: Storage, local: Local, changed: () => void, workspace: "team" | "solo" = "team", tell: Tell = changed): Promise<Storage> {
-  const pending = new Map<string, string>();
-  for (const key of await local.keys("recover/")) {
+  const pending = new Map<string, string>(), serial = byTarget();
+  const copies = new Set(await local.keys("recover/"));
+  async function forget(key: string) {
+    await local.write(new Map(), [key]);
+    copies.delete(key);
+  }
+  for (const key of copies) {
     const path = key.slice("recover/".length), mine = path.startsWith("private/log/");
     try {
       const text = (await local.read([key])).get(key);
-      if (typeof text !== "string" || !(mine || path.startsWith("log/"))) { changed(); continue; }
+      if (typeof text !== "string" || !record(path)) { changed(); continue; }
+      const sum = /\.([a-f0-9]{20})\.jsonl$/.exec(path)?.[1];
+      if (sum && (await hash(text)).slice(0, 20) !== sum) { changed(); continue; }
       const saved = await files.read(path);
       if (saved !== text) {
         if (mine && workspace === "team") { pending.set(path, text); continue; }
-        if (saved !== undefined) {
-          const sum = /\.([a-f0-9]{20})\.jsonl$/.exec(path)?.[1];
-          if (!sum || (await hash(text)).slice(0, 20) !== sum || (await hash(saved)).slice(0, 20) === sum) {
-            changed();
-            continue;
-          }
-        }
+        if (saved !== undefined && (!sum || !text.startsWith(saved))) { changed(); continue; }
         await files.write(path, text);
         if (await files.read(path) !== text) { changed(); continue; }
       }
-      await local.write(new Map(), [key]);
+      await forget(key);
     } catch (error) {
       if (!(error instanceof UnconfirmedSave || error instanceof Refusal && error.code === "read-only")) changed();
     }
@@ -90,20 +103,56 @@ export async function recover(files: Storage, local: Local, changed: () => void,
     ...files,
     get keeps() { return files.keeps; },
     async read(path) { return pending.get(path) ?? files.read(path); },
-    async list(folder, before, also) {
-      const saved = await files.list(folder, before, also);
+    async list(folder, before, also, scan) {
+      const saved = await files.list(folder, before, also, scan);
       if (!pending.size || (folder !== "private/log" && also !== "private/log")) return saved;
       return [...saved.filter(file => !pending.has(file.path)), ...Array.from(pending, ([path, text]) => ({
         path, bytes: new TextEncoder().encode(text).length, changed: 0,
       }))];
     },
     async write(path, text) {
-      await files.write(path, text);
-      if (files.keeps === "app" && (path.startsWith("log/") || path.startsWith("private/log/"))) await local.write(new Map([["recover/" + path, text]])).catch(changed);
+      if (!record(path)) return files.write(path, text);
+      return serial(path, async () => {
+        files.confirm?.();
+        const key = "recover/" + path;
+        const previous = copies.has(key) ? (await local.read([key])).get(key) : undefined;
+        if (previous !== undefined && previous !== text) throw new Refusal("stale", {
+          en: "An earlier copy of this record still needs verification. Check it before saving again.",
+          zh: "此记录的旧副本尚未核实。请先核对，再次保存。",
+        });
+        if (previous === undefined) {
+          try { await local.write(new Map([[key, text]])); }
+          catch (error) { tell(writeError(error)); throw error; }
+          copies.add(key);
+        }
+        try { await files.write(path, text); }
+        catch (error) {
+          if (wasUnpublished(error)) {
+            if (previous === undefined) try { await forget(key); } catch { tell(lost); }
+            throw error;
+          }
+          let saved;
+          try { saved = await files.read(path); }
+          catch (cause) {
+            if (!/\bENOENT\b/.test(String(cause))) throw error;
+          }
+          if (saved === text) return;
+          if (previous === undefined) try { await forget(key); } catch { tell(lost); }
+          throw error;
+        }
+        if (files.keeps === "power") {
+          try { await forget(key); }
+          catch { tell(lost); }
+        }
+      });
     },
     async remove(path) {
-      if (files.keeps === "app") await local.write(new Map(), ["recover/" + path]);
-      await files.remove(path);
+      return serial(path, async () => {
+        files.confirm?.();
+        const key = "recover/" + path;
+        if (copies.has(key)) await forget(key);
+        await files.remove(path);
+      });
     },
   };
 }
