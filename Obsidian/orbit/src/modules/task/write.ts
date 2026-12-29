@@ -52,7 +52,7 @@ function checkEdges(index: TaskIndex<Task>, kind: "parent" | "blocks", affected:
 }
 
 export function writes(work: Work): Writes {
-  const { context } = work, who = identities(context.workspace.kind, context.me, context.device);
+  const { context } = work, who = identities(context.workspace.kind, context.me, context.device, { old: true });
   const solo = context.workspace.kind === "solo", register = watchPoint(context, fileRegister);
 
   function check(tx: Tx, row: Task, action: TaskAction) {

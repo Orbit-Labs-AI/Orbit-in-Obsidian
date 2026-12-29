@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -409,4 +409,41 @@ test("pressing the offered button after two failed starts restores every archive
   await current.orbit.close();
   for (const controller of current.controllers) assert.equal(getEventListeners(controller.signal, "abort").length, 0);
   for (const item of stub.notices) assert.equal(item.hidden, true);
+});
+
+test("startup removes a stale staged file even when no restore journal exists", { tags: ["system.build-rollback"] }, async t => {
+  stub.notices.length = 0;
+  stub.buttons.length = 0;
+  const current = await fixture(t, 1);
+  const pluginDir = join(current.vault, ".obsidian", "plugins", "orbit");
+  const staged = join(pluginDir, ".orbit-main.js.part");
+  await writeFile(staged, "stale");
+  await start(current.orbit);
+  const deadline = Date.now() + 5_000;
+  let gone = false;
+  while (!gone && Date.now() < deadline) {
+    gone = await readFile(staged).then(() => false, () => true);
+    if (!gone) await new Promise(done => setTimeout(done, 10));
+  }
+  assert.equal(gone, true, "the orphaned staged file is removed on startup");
+  assert.equal(stub.notices.some(item => item.text.includes("Could not save or restore this build")), false);
+  current.orbit.unload();
+  await current.orbit.close();
+});
+
+test("a linked staged file is refused and left alone on desktop", { tags: ["system.build-rollback"] }, async t => {
+  stub.notices.length = 0;
+  stub.buttons.length = 0;
+  const current = await fixture(t, 1);
+  const pluginDir = join(current.vault, ".obsidian", "plugins", "orbit");
+  const external = join(current.vault, "outside.css");
+  await writeFile(external, "outside");
+  const staged = join(pluginDir, ".orbit-main.js.part");
+  await link(external, staged);
+  await start(current.orbit);
+  await settle(() => stub.notices.some(item => item.text.includes("Could not save or restore this build")), "the linked staged file is refused");
+  assert.equal(await readFile(staged, "utf8"), "outside");
+  assert.equal(await readFile(external, "utf8"), "outside");
+  current.orbit.unload();
+  await current.orbit.close();
 });

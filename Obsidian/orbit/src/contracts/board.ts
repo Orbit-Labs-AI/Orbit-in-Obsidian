@@ -491,11 +491,12 @@ export const copyViewLink = operation({
 })
 
 export const refreshBoard = operation({
-  id: "board.refresh", feature: "board.refresh", does: "read", agent: "may",
-  name: { zh: "刷新看板", en: "Refresh board" },
-  what: { zh: "重新读取本地记录和笔记并更新当前看板视图，离线或关闭同步时同样可用。", en: "Rereads local records and notes and updates the current board view, even offline or with sync off." },
+  id: "board.refresh", feature: "board.refresh", does: "reach", agent: "may",
+  name: { zh: "立即获取", en: "Fetch now" },
+  what: { zh: "先同步一次，再重新读取本机的记录和笔记并更新看板；没有开启同步或离线时，只重新读取本机内容。", en: "Syncs once, then rereads the records and notes on this device and updates the board. Without sync or offline, it only rereads this device." },
   input: shape({}),
   output: shape({ refreshed: flag(), at: number(0, 1e15) }),
+  says: (_, language) => language === "zh" ? "立即获取看板的最新内容" : "Fetch the latest for the board",
 })
 
 export const createMemberNote = operation({

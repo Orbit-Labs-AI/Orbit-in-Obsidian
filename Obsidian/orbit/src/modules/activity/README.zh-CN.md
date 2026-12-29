@@ -13,7 +13,7 @@
 | `commits.ts` | Git 所知道的笔记改动：在团队中是其他人提交的，对所有人则是早于这台设备记录的。只有在有人往前读到那里时才询问 Git |
 | `things.ts` | 一条动态说的是什么：标题、位置、是否私密、是否与本人有关、按下后打开什么 |
 | `merge.ts` | 把几个来源排成一个顺序，分页时不重复也不遗漏，把多次改动合成一行，并保存打开的页面已读取的内容 |
-| `index.ts` | 操作 `activity.list`、`activity.mark-seen`、`activity.open`（附带命令和 `activity.link`），以及启动同步后按需打开新动态的 `activity.open-on-start` |
+| `index.ts` | 操作 `activity.list`、`activity.mark-seen`、`activity.open`（附带命令和 `activity.link`）。关闭时开着的动态页，下次启动会带着筛选条件自己回来。 |
 | `page.ts` | 页面：筛选、分组，以及上次查看之后的标记 |
 
 模块要加入动态，就给出一个 `HappenedSource`。`read` 从给定位置往前回答，`at` 较晚的在前，相同时 `line` 从 z 到 a；没有人查看时不启动任何工作。其他来源不能用同一个 `line` 表示别的事。`since` 说明从什么时候起没有缺失。`reached` 说明一路没有找到内容时已经读到哪里。读取失败或较慢的来源会在列表上方写明，不影响其他来源；页面随后再问一次，并等待较慢的来源。
