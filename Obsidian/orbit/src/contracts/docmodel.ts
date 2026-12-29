@@ -325,7 +325,13 @@ export const noteRegions = point<{ readonly use: string }, (text: string) => Ite
 });
 
 /** What a note is at this moment, as something to compare with `===`: every edit, seen in an editor or in the file, gives another. Answers at once. */
-export const noteMoments = point<Record<never, never>, { of(path: string): unknown }>({
+export interface NoteMoments {
+  /** Another value as soon as the note is another one. */
+  of(path: string): unknown;
+  /** The whole text as this caller may read it, with what isn't saved yet. */
+  readonly read: ManagedNotes["read"];
+}
+export const noteMoments = point<Record<never, never>, NoteMoments>({
   id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
 });
 
