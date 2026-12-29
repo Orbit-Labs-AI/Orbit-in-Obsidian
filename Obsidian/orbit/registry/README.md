@@ -38,7 +38,7 @@ On 2026-12-30 the owner approved retiring 98 legacy Team and Personal keys (可�
 <a id="owner-2026-12-30-0337"></a>
 ## Owner decision 2026-12-30 03:37: retire 29 legacy display, marker, plugin-sync and command keys
 
-At 03:37 on 2026-12-30 the owner retired all 29 remaining legacy keys: the 15 old Board display settings, the last-opened project, the third-party plugin sync settings and snapshot record, the saved Obsidian Git values, the four page marker properties, and the three operations and command (都不带). Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"`. Files already on disk remain untouched, and this decision covers no key outside those 29.
+At 03:37 on 2026-12-30 the owner retired all 29 remaining legacy keys: the 15 old Board display settings, the last-opened project, the third-party plugin sync settings and snapshot record, the saved Obsidian Git values, the 4 page marker properties, and the 3 operations and command (都不带). Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"`. Files already on disk remain untouched, and this decision covers no key outside those 29.
 
 ## Import a module’s feature list
 
