@@ -352,7 +352,7 @@ export function mountBlock(options: BlockMountOptions): void {
         const target = (wantedPlace ? doc.blocks.find(b => b.at === wantedPlace && matchesBody(b)) : undefined) ?? doc.blocks.find(matchesBody);
         if (!target) {
           const lang = ground.host.language.peek();
-          sayToast(lang === "zh" ? "这一块刚刚改过，什么也没有做，请再看一眼。" : "This block changed meanwhile. Nothing was written.");
+          sayToast(lang === "zh" ? "这个块刚被修改，未写入任何内容，请重新查看。" : "This block changed since you opened it. Nothing was written; check it again.");
           return;
         }
         const fenceLine = target.text.split(/\r\n?|\n/, 1)[0] ?? "```orbit";
@@ -372,7 +372,7 @@ export function mountBlock(options: BlockMountOptions): void {
         } : undefined);
       } catch (error) {
         const lang = ground.host.language.peek();
-        const msg = error instanceof Refusal ? error.says[lang] : (lang === "zh" ? "未能修改这一块。" : "Could not update this block.");
+        const msg = error instanceof Refusal ? error.says[lang] : (lang === "zh" ? "无法修改这个块。" : "Could not update this block.");
         sayToast(msg);
       }
     };
@@ -415,7 +415,7 @@ export function mountBlock(options: BlockMountOptions): void {
           source: rawBody,
           findings: [{
             line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong",
-            says: { zh: "这个旧决策块里的编号格式不对，请检查 ID。", en: "This old decision block has an invalid ID. Check its id." },
+            says: { zh: "这个旧决策块的编号格式无效，请检查 ID。", en: "This old decision block has an invalid ID. Check its ID." },
           }],
           here,
         });
@@ -565,7 +565,7 @@ export function mountBlock(options: BlockMountOptions): void {
         keep: values => form?.keep(values),
         drop: id => {
           void form?.drop(id).then(back => {
-            if (back) sayToast(say(here, "The words were cleared.", "已清掉这些内容。"), async () => { await back(); });
+            if (back) sayToast(say(here, "Content cleared.", "已清空这些内容。"), async () => { await back(); });
           });
         },
         ready(act: Act): ReadyAct {
@@ -577,7 +577,7 @@ export function mountBlock(options: BlockMountOptions): void {
               : op?.name[lang] ?? act.does;
           let blocked: string | undefined;
           if (archivedNow) {
-            blocked = say(here, "This note is archived and cannot be changed.", "这篇笔记已归档，不能操作。");
+            blocked = say(here, "This note is archived and cannot be changed.", "这篇笔记已归档，无法修改。");
           } else if (!op) {
             blocked = say(here, "This action is not available here.", "这里现在不能执行这个操作。");
           } else {
@@ -594,8 +594,8 @@ export function mountBlock(options: BlockMountOptions): void {
               done: false,
               why: "stale",
               says: archivedAtPress
-                ? say(here, "This note was archived meanwhile. Nothing was done.", "这篇笔记刚刚被归档，什么也没有做。")
-                : say(here, "This note changed meanwhile. Try again.", "这篇笔记刚刚变过，请再试一次。"),
+                ? say(here, "This note was archived while you were viewing it. Nothing was changed.", "这篇笔记刚被归档，未执行操作。")
+                : say(here, "This note has just changed. Try again.", "这篇笔记刚有修改，请重试。"),
             };
           }
           if (readyAct.blocked) {
@@ -604,7 +604,7 @@ export function mountBlock(options: BlockMountOptions): void {
           const press = stands?.pressed(event), now = await placedNow();
           if (!now) {
             void refreshSnap(true);
-            return { done: false, why: "stale", says: say(here, "This block has just changed. Nothing was done; look at it again.", "这一块刚刚改过，什么也没有做，请再看一眼。") };
+            return { done: false, why: "stale", says: say(here, "This block has just changed. Nothing was done; please check it again.", "这个块刚被修改，未执行操作，请重新查看。") };
           }
           const noteAct = registry.act(readyAct.does), isBound = now.bound && readyAct.with === placed.bound?.act.with;
           let act: ReadyAct = isBound ? { ...readyAct, ...now.bound.act } : readyAct;
@@ -622,7 +622,7 @@ export function mountBlock(options: BlockMountOptions): void {
           const op = registry.operation(act.does);
           if (!op || op.does !== "read") return;
           void Promise.resolve(stay.call(op, act.with)).catch((error: unknown) => {
-            const msg = error instanceof Refusal ? error.says[lang] : say(here, "Could not open it.", "没能打开。");
+            const msg = error instanceof Refusal ? error.says[lang] : say(here, "Could not open it.", "无法打开。");
             sayToast(msg);
           });
         },

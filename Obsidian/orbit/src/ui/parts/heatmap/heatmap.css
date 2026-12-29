@@ -11,31 +11,11 @@
   .orbit-heatmap[data-tone="good"] { --orbit-heat: var(--orbit-good); }
   .orbit-heatmap[data-tone="crit"] { --orbit-heat: var(--orbit-crit); }
 
-  .orbit-heatmap-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 4px 8px;
-    margin-block-end: 6px;
-  }
-
-  .orbit-heatmap-titles {
-    flex: 1 1 200px;
-  }
-
   .orbit-heatmap-tools {
     flex: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-
-  .orbit-heatmap-title {
-    font-size: var(--orbit-text);
-    font-weight: 600;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
   }
 
   .orbit-heatmap-scale {
@@ -123,11 +103,6 @@
     cursor: pointer;
   }
 
-  .orbit-heatmap-nav-btn:disabled {
-    color: var(--orbit-soft);
-    cursor: default;
-  }
-
   .orbit-heatmap-readout {
     display: flex;
     flex-wrap: wrap;
@@ -137,13 +112,6 @@
     margin-block-end: 4px;
     font-size: var(--orbit-small);
     font-variant-numeric: tabular-nums;
-  }
-
-  .orbit-heatmap-readout-date,
-  .orbit-heatmap-empty,
-  .orbit-heatmap-loading {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
   }
 
   .orbit-heatmap-error {
@@ -195,24 +163,6 @@
   .orbit-heatmap-svg {
     display: block;
     block-size: auto;
-  }
-
-  .orbit-heatmap-tick {
-    font-family: var(--font-text);
-    font-size: var(--orbit-small);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .orbit-heatmap-table-wrap {
-    overflow: auto;
-    max-block-size: 340px;
-  }
-
-  .orbit-heatmap-table {
-    inline-size: 100%;
-    border-collapse: collapse;
-    font-size: var(--orbit-side);
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-heatmap-table th,
