@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread, itemRules, openList,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
