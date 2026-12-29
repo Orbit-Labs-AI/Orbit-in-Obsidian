@@ -175,6 +175,12 @@ export const patchNote = operation({
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });
 
+export const rawBackLimit = 1_000_000;
+const originalChanges = maybe(text(rawBackLimit, {
+  en: "Original line endings for undo, omitted if the inverse exceeds 1,000,000 JSON characters.",
+  zh: "撤销时使用的原始换行符；逆向修改的 JSON 超过 1,000,000 个字符时省略。",
+}));
+
 export const intents = collection({
   id: "docmodel.intents",
   feature: "docmodel.patch",
@@ -190,6 +196,7 @@ export const intents = collection({
     was: text(40, { en: "Version before", zh: "写入前的版本" }),
     version: text(40, { en: "Version after", zh: "写入后的版本" }),
     back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
+    rawBack: originalChanges,
     state: receipt,
   },
 });
@@ -210,9 +217,10 @@ export const keepIntent = operation({
     was: text(40, { en: "Version before", zh: "写入前的版本" }),
     version: text(40, { en: "Version after", zh: "写入后的版本" }),
     back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
+    rawBack: originalChanges,
     state: receipt,
   }),
-  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "state"] })],
+  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "rawBack", "state"] })],
 });
 
 export const dropIntent = operation({
@@ -295,7 +303,9 @@ export interface ManagedWork<Input = any> {
   readonly input: Input;
   readonly turn: Caller;
 }
+export type ManagedReceipt = NoteWritten & { readonly rawBack?: readonly NoteChange[] | undefined };
 export interface ManagedWrite {
+  readonly rawBack?: ManagedReceipt["rawBack"];
   /** Path of the note or its lasting key. */
   readonly file: string;
   /** As in docmodel.patch: written once under one key. The same key with another operation, input or note is refused as `reused`. A call that writes several times needs a key for each. */
@@ -320,7 +330,7 @@ export interface ManagedCreate {
  */
 export interface ManagedNotes {
   read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
-  write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<NoteWritten>;
+  write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<ManagedReceipt>;
   /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
   create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;
 }

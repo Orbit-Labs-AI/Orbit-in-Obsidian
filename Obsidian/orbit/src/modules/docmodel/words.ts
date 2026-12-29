@@ -17,7 +17,10 @@ function reason(one: NoteRefusal, version: string | null): Words {
   const since = 'since "' + version + '"'
   switch (one.why) {
     case "cut": return incompleteRead
-    case "changed": return {
+    case "changed": return !one.now ? {
+      en: "the note does not match the original undo. Read it again before restoring it.",
+      zh: "笔记和原来的撤销记录不符，请重新读取后再恢复。",
+    } : {
       en: "the block was changed after you read it. It is now:" + block(one) + "\nDecide again with this text, then call once more with " + since + " and this place.",
       zh: "读取之后这个块已有修改，现在是：" + block(one) + "\n请根据这段文字重新判断，再用 " + since + " 和这个位置调用一次。",
     }
