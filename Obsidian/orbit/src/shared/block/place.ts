@@ -111,9 +111,18 @@ class Placing {
     const { en, zh } = SPACES[space], shown = (several ?? known).slice(0, SHOWN).map(one => this.called(one)), near = nearest(name, known), more = known.length > SHOWN;
     const quote = (all: readonly string[], between: string): string => all.map(one => `“${one}”`).join(between);
     if (several) this.say(spot, "several", level, words(`“${name}” could be ${quote(shown, " or ")}. Write exactly the one that is meant.`, `“${name}”可能是${quote(shown, "或")}，请照原样写出是哪一个。`));
-    else if (space === "person" && this.here.workspace === "alone") this.say(spot, "unknown-here", level, words(`“${name}” isn't in this space. Here there are only you and your agents.`, `“${name}”不在这个空间里。这里只有你和你的 Agent。`));
-    else if (near) this.say(spot, "unknown-here", level, words(`There is no ${en} “${name}”. Is it “${this.called(near)}”?`, `没有叫“${name}”的${zh}，是“${this.called(near)}”吗？`), repair(this.called(near)));
-    else if (known.length) this.say(spot, "unknown-here", level, words(`There is no ${en} “${name}”. There are: ${shown.join(", ")}${more ? " …" : ""}.`, `没有叫“${name}”的${zh}。现有：${shown.join("、")}${more ? "……" : ""}。`));
+    else if (space === "person" && this.here.workspace === "alone") this.say(spot, "unknown-here", level, words(
+      `“${name}” isn't in this space. Here there are only you and your agents.`,
+      `“${name}”不在这个空间里。这里只有你和你的 Agent。`,
+    ));
+    else if (near) this.say(spot, "unknown-here", level, words(
+      `There is no ${en} “${name}”. Is it “${this.called(near)}”?`,
+      `没有叫“${name}”的${zh}，是“${this.called(near)}”吗？`,
+    ), repair(this.called(near)));
+    else if (known.length) this.say(spot, "unknown-here", level, words(
+      `There is no ${en} “${name}”. There are: ${shown.join(", ")}${more ? " …" : ""}.`,
+      `没有叫“${name}”的${zh}。现有：${shown.join("、")}${more ? "……" : ""}。`,
+    ));
     else this.say(spot, "unknown-here", level, words(`There is no ${en} “${name}”, and none at all yet.`, `没有叫“${name}”的${zh}，现在一个也没有。`));
   }
 
@@ -151,7 +160,10 @@ class Placing {
     if (act.rest) return this.look(act.rest.names, name, sight);
     const open = Object.entries(linesFor(lines, workspace)), near = nearest(name, open.map(([id, { words, also }]: [string, BlockLine]) => ({ id, words, ...(also && { also }) })))?.id, does = act.operation.id;
     if (near) this.say(sight.spot, "name", "wrong", words(`${does} has no input “${name}”. Is it ${near}?`, `${does} 没有“${name}”这一项，是 ${near} 吗？`), sight.repair(near));
-    else this.say(sight.spot, "name", "wrong", words(`${does} has no input “${name}”; there are ${open.map(([id]) => id).join(", ")}.`, `${does} 没有“${name}”这一项。可以写：${open.map(([id, { words }]) => `${id}（${words.zh}）`).join("、")}。`));
+    else this.say(sight.spot, "name", "wrong", words(
+      `${does} has no input “${name}”; there are ${open.map(([id]) => id).join(", ")}.`,
+      `${does} 没有“${name}”这一项。可以写：${open.map(([id, { words }]) => `${id}（${words.zh}）`).join("、")}。`,
+    ));
     return name;
   }
 
