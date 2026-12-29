@@ -827,7 +827,7 @@ export const marginWidth = setting({
   what: { zh: "设置这台设备上正文右侧页边评论区的默认宽度，范围为 220 至 400 像素。也可以直接拖动页边左缘实时调整。", en: "Sets the default width of the comment margin beside note text on this device, from 220 to 400 px. You can also drag the left edge of the margin directly." },
   replaces: ["team/orbit-comments/setting/marginWidth", "personal/orbit-personal/setting/comments.marginWidth"]
     .map(key => ({ key, read: (was: Json) => typeof was === "number" && Number.isInteger(was) && was >= 220 && was <= 400 ? was : undefined })),
-  says: { some: { zh: "页边的评论宽 {<n> 像素}。", en: "Comments beside the text are {<n> pixels} wide." } },
+  says: { some: { zh: "在这台设备上，页边的评论宽 {<n> 像素}。", en: "On this device, comments beside the text are {<n> pixels} wide." } },
 });
 /** Marks, margin and sidebar follow it alike. */
 export const showResolved = setting({

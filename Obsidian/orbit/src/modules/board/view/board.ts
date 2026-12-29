@@ -1,21 +1,26 @@
 import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, copyLinkMenu, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { ensureFile, type FileKey } from "../../../contracts/document.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
-import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
+import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { createTask, deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
-import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
+import { Refusal, rereading, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type Screens, type State, type Surface, type ToolbarAction, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
+import { noteTitle as noteNameOf } from "../../../shared/path.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { BoardCache, sameDeleted, sameRefs } from "../cache.ts"
 import { ACCOUNT_CHANGED, assertAuthorStays } from "../many.ts"
 import { boardRows, lazyTally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
-import { builtins } from "../views.ts"
+import { placeBeyond, placed, placeOf, type Place } from "../belongs.ts"
+import { awayNote, noteFiles, type NoteFiles } from "../notes.ts"
+import { builtins, viewOf } from "../views.ts"
+import { titled } from "./belongs.ts"
 import { Opened, type Back } from "./opened.ts"
 
 export type Row = ItemRow<Item>
@@ -32,6 +37,7 @@ const words = {
   undo: ["撤销", "Undo"], undone: ["已撤销", "Undone"], notBack: ["没有撤销：{why}", "Nothing taken back: {why}"], some: ["有些内容", "Some of it"],
   kept: ["已撤销；{fields}之后又被改过，没有动", "Undone; {fields}: changed since then and left as it is"], nothingBack: ["没有撤销：{fields}之后又被改过", "Nothing taken back: {fields} has been changed since"],
   changed: ["“{title}”刚被改过，这次没有动它，请再看一眼", "{title} has just been changed, so nothing was done; look at it again"], gone: ["“{title}”已不在这里", "{title} is no longer here"], hidden: ["找不到它了。它可能已经删除，或者你看不到它。", "This can’t be found any more. It may have been deleted, or you may not be able to see it."],
+  awayProject: ["已删除的项目", "A deleted project"],
   came: ["“{title}”：{says}", "{title}: {says}"], saved: ["“{title}”已修改", "{title} is changed"], restored: ["“{title}”已恢复", "{title} is back"], restoredWith: ["“{title}”已恢复，连同 {n} 个子任务", "{title} is back, with {n} of its subtasks"],
   restoredLeft: ["“{title}”已恢复；{left}留在回收站", "{title} is back; {left} stayed in the trash"], restoredWithLeft: ["“{title}”已恢复，连同 {n} 个子任务；{left}留在回收站", "{title} is back, with {n} of its subtasks; {left} stayed in the trash"],
 } as const satisfies Record<string, Words>
@@ -56,6 +62,8 @@ export class Board {
   readonly opened: Opened
   readonly view: State<BoardView>
   readonly name: Live<Words>
+  /** The project, note or folder that the title says. */
+  readonly at: Live<Place>
   readonly today: State<string>
   readonly rows = state<readonly Task[] | null>(null)
   readonly code = state<ItemCode | undefined>(undefined)
@@ -71,6 +79,8 @@ export class Board {
   readonly fields: Live<readonly BoardField[]>
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
+  /** What the register of files says; a new one when a note was moved, renamed or deleted. */
+  readonly notes: Live<NoteFiles>
   /** On a phone the acts of a row open with the row, and the rest waits under More. */
   readonly phone: Live<boolean>
   readonly slim: Live<boolean>
@@ -89,7 +99,8 @@ export class Board {
   readonly #identity = state<IdentityReads | undefined>(undefined)
   readonly #identityTick = state(0)
   readonly #device: string
-  readonly #call: Send
+  /** Sends what a person does, with the press by which he did it. */
+  readonly send: Send
 
   readonly #moving = new Map<string, Promise<unknown>>()
   #watchStops: (() => void)[] = []
@@ -104,11 +115,11 @@ export class Board {
     this.surface = surface
     this.#device = device
     this.ui = ui
-    this.#call = sends(surface.stay, event => surface.screen.pressed(event))
+    this.send = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
     const initialInput = input === null ? undefined : (input ?? (screen.input as BoardInput | undefined))
-    const opened = this.opened = new Opened(stay, life, this.#call, device, initialInput, screen)
+    const opened = this.opened = new Opened(stay, life, this.send, device, initialInput, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.phone = derived(() => host.hands.value.form === "phone")
@@ -123,10 +134,15 @@ export class Board {
     this.slim = derived(() => this.phone.value || narrow.value)
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
+    this.at = derived(() => opened.today.value ? {} : placeBeyond(this.view.value, opened.saved.value && viewOf(opened.saved.value)))
     this.name = derived(() => {
       const row = opened.saved.value
-      return opened.today.value ? pair(layouts.today) : row ? asWritten(row.name) : pair(builtins(stay.workspace.kind).find(one => one.start === opened.start.value)!.name)
+      if (opened.today.value) return pair(layouts.today)
+      const view = row ? asWritten(row.name) : pair(builtins(stay.workspace.kind).find(one => one.start === opened.start.value)!.name)
+      return titled(this, view, opened.start.value === "all")
     })
+    const shared = cache && cache.canUse(stay.by) ? cache : undefined, ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
+    this.notes = derived(() => { changed.value; this.#rights.value; return shared ? shared.notes : noteFiles(ties.register, stay) })
     life.effect(() => { screen.title(this.name.value[host.language.value === "zh" ? 0 : 1]) })
     let sizes = "", sized: Widths = {}
     this.widths = state(sized)
@@ -157,7 +173,6 @@ export class Board {
       for (const [box, value] of late) box.value = value as never
       late.clear()
     })
-    const shared = cache && cache.canUse(stay.by) ? cache : undefined
     const actorKey = `${stay.workspace.kind}|${stay.me}|${stay.by?.agent?.id ?? ""}`
     const cachedDeleted = shared?.deleted(actorKey)
     if (cachedDeleted) this.deleted.value = cachedDeleted
@@ -186,6 +201,7 @@ export class Board {
       if (this.#inboxOn) watchInbox()
     }
     this.#watch()
+    if (!shared) stay.on(rereading, () => this.refreshNow())
     if (typeof stay.modules === "function") {
       life.own(stay.modules(all => {
         const on = all.some(one => one.of.id === inboxModule.id && one.state === "running")
@@ -220,7 +236,6 @@ export class Board {
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
 
-    const ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
     life.own(shared ? shared.onTies(() => show(changed, changed.peek() + 1)) : ties.watch(stay, () => show(changed, changed.peek() + 1)))
     let before: Tasks | undefined, beforeKey = "", beforeProjects: readonly Project[] | null = null, beforeDeleted: ReadonlyMap<string, DeletedPlace> | undefined
     this.tasks = derived(() => {
@@ -270,7 +285,7 @@ export class Board {
         say: (name: Name) => name[language],
         person: (one: Assignee) => this.person(one),
         personOf: (id: string) => this.personOf(id),
-        fileOf: (key: string) => this.fileName(key),
+        notes: this.notes.value,
         items: currentTasks?.items ?? [],
         projects,
         known: () => this.known.value,
@@ -278,7 +293,7 @@ export class Board {
       const ask = { me: stay.me, today: this.today.value, workspace: stay.workspace.kind }
       return shared && currentTasks ? shared.source(currentTasks, projects, language, ask, code, naming) : sourceOf(naming, ask)
     })
-    this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value))
+    this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value, this.notes.value, this.at.value))
     let fields: readonly BoardField[] = []
     this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value); return same(now, fields) ? fields : fields = now })
     let drawn: BoardRows<Item> | undefined
@@ -290,7 +305,7 @@ export class Board {
     this.counts = derived(() => {
       const currentTasks = this.tasks.value, base = ["status", "when", "project", "priority", "assignees", "tags"], group = this.asked.value.group
       const chipSpecs = Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters] as const))
-      const view = askedOf(this.view.value, guests.value)
+      const view = askedOf(this.view.value, guests.value, this.notes.value, this.at.value)
       const ask = { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base }
       if (!currentTasks) return lazyTally([], this.source.value, view, ask)
       return shared ? shared.counts(currentTasks, this.source.value, view, ask) : lazyTally(currentTasks.items, this.source.value, view, ask)
@@ -362,7 +377,12 @@ export class Board {
     const lang = this.surface.ground.host.language.value === "zh" ? 0 : 1
     return this.author({ person: id }).name[lang]
   }
-  fileName(key: string) { const name = this.stay.nameOf(key as Key); return name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name }
+  /** What a note is called, by its key or by the path of one that has none. */
+  fileName(note: string) { const path = this.notes.value.pathOf(note); return path === null ? awayNote[this.surface.ground.host.language.value] : noteNameOf(path) }
+  projectName(key: string): Words {
+    const found = this.#projects.value?.find(one => one.key === key)
+    return found ? asWritten(found.name) : words.awayProject
+  }
 
   set(change: { readonly [K in keyof BoardView]?: BoardView[K] | undefined }) {
     this.view.value = Object.fromEntries(Object.entries({ ...this.view.peek(), ...change }).filter(([, value]) => value !== undefined)) as BoardView
@@ -405,9 +425,19 @@ export class Board {
     const on = this.isOn(chip)
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
-  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined }) }
+  /** Narrows the board to a project, a note or a folder, and to nothing else of that kind; without any it shows all of them. */
+  narrow(place: Place) {
+    this.#leaveToday()
+    this.view.value = placed(this.view.peek(), place)
+  }
+  /** Takes off what was typed and filtered; the place that the title says stays. */
+  clear() {
+    this.#cameFromToday = false
+    const { search: _, filters: __, ...view } = this.view.peek()
+    this.view.value = placed(view, this.at.peek())
+  }
   clearFilters() { this.set({ filters: undefined }) }
-  resetDisplay() { this.set({ density: undefined, group: undefined, swimlane: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ density: undefined, group: undefined, swimlane: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined, checkboxes: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   now(item: Item): ItemNow | null {
@@ -463,12 +493,17 @@ export class Board {
     return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key }).filter(line => !(item.row.$.private && line.id === copyLinkMenu.id))].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
   copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
-    return this.#call({ by: copyViewLink, input }, event)
+    return this.send({ by: copyViewLink, input }, event)
   }
   /** What is known already, such as from the heading where it is begun, stands on the empty page. */
-  create(known: Readonly<Record<string, unknown>> = {}) {
-    const filter = this.view.peek().filters?.["project"], only = Array.isArray(filter) && filter.length === 1 && typeof filter[0] === "string" ? { project: filter[0] } : {}
-    return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...only, ...known } as Json })
+  async create(known: Readonly<Record<string, unknown>> = {}) {
+    return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...await this.here(), ...known } as Json })
+  }
+  /** What a task has that is begun where the board stands: its project, or the note that it is about, which gets its key now if it had none. */
+  async here(): Promise<{ readonly project?: ProjectKey; readonly files?: readonly FileKey[] }> {
+    const { project, note } = placeOf(this.view.peek()), notes = this.notes.peek()
+    const file = note === undefined ? undefined : notes.is(note) === "unregistered" ? (await this.stay.call(ensureFile, { path: note })).out.file : notes.keyOf(note) as FileKey
+    return { ...project && { project }, ...file && { files: [file] } }
   }
 
   mayRestore(row: InTrash): boolean {
@@ -530,7 +565,7 @@ export class Board {
     const { ground } = this.surface, { key } = item
     try {
       if (startedAs !== undefined) assertAuthorStays(startedAs, this.actor(), this.stay.workspace.kind)
-      const { act } = await this.#call(what, event)
+      const { act } = await this.send(what, event)
       if (!act) return "done"
       this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)
       return "done"
@@ -553,7 +588,7 @@ export class Board {
     try {
       if ("run" in back) await back.run(event)
       else {
-        const { out: { undone, kept } } = await this.#call({ by: undo, input: { act: back.act } }, event)
+        const { out: { undone, kept } } = await this.send({ by: undo, input: { act: back.act } }, event)
         if (kept.length) return say(fill(undone ? words.kept : words.nothingBack, { fields: namesOf(kept.map(path => path.split("/")[2] ?? "")) }), "warn")
       }
       back.after?.()

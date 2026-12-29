@@ -81,7 +81,7 @@ export interface RegisterChange {
 
 export interface FileRegister {
   startupMoves?(eye: Look): RegisterChange["moved"];
-  privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
+  privacy(path: string, eye: Look, require?: "existing"): ReturnType<typeof pagePrivacy>;
   keyOf(path: string, eye: Look): FileKey | undefined;
   about(key: FileKey, eye: Look): FileState;
   canonical(key: FileKey, eye: Look): FileKey;
