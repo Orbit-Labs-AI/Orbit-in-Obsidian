@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 
 const [langArg = "en", shotsDir] = process.argv.slice(2);
@@ -462,10 +462,21 @@ const steps: [string, () => Promise<void>][] = [
       assert.ok(before.saved && before.private && before.code);
       await pageHas("Identity shows the current comparison code", before.code);
       const openRenewDialog = async () => {
-        if (!(await pageText()).includes(L.renew)) {
-          await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
+        const visiblePageText = await hand.run(() =>
+          [...document.querySelectorAll<HTMLElement>(".orbit-page")].find(el => el.getClientRects().length)?.innerText ?? "",
+        );
+        if (!visiblePageText.includes(L.renew)) {
+          await hand.reach(
+            "open Advanced again",
+            text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.getClientRects().length && el.innerText.includes(text)),
+            L.advanced,
+          );
         }
-        await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
+        await hand.reach(
+          "start this device anew",
+          label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.getClientRects().length && el.innerText === label),
+          L.start,
+        );
         await hand.until("the dialog offers still-me and somebody-new", (me: string, other: string) => {
           const text = document.querySelector<HTMLElement>('[role="alertdialog"]')?.innerText ?? "";
           return text.includes(me) && text.includes(other);
@@ -488,39 +499,125 @@ const steps: [string, () => Promise<void>][] = [
       await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
       await hand.picture("renew-device");
 
+      const clickRadio = async (match: string) => {
+        const spot = await hand.run(fragment => {
+          const radios = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] [role="radio"]')];
+          const radio = radios.find(el =>
+            el.querySelector<HTMLElement>("[data-words]")?.dataset["words"] === fragment
+            || el.innerText.includes(fragment));
+          if (!radio) return null;
+          radio.scrollIntoView({ block: "center" });
+          const r = radio.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }, match);
+        assert.ok(spot, `missing radio option matching "${match}"`);
+        await hand.click(spot.x, spot.y);
+      };
+
+      const focusMain = async () => {
+        await session.host.cdp!.send("Page.bringToFront");
+        await hand.run(() => {
+          const { workspace } = (window as any).app;
+          let main: unknown;
+          workspace.iterateRootLeaves((leaf: any) => {
+            if (leaf.view.containerEl.ownerDocument === document) main ??= leaf;
+          });
+          window.focus();
+          if (main) workspace.setActiveLeaf(main, { focus: true });
+        });
+        await new Promise(resolve => setTimeout(resolve, 120));
+      };
+
+      await hand.run(() => {
+        (window as any).app.commands.executeCommandById("orbit:task.new");
+      });
+      await hand.until("Ada task dialog opens in main window", () => Boolean(document.querySelector(".orbit-dialog")));
+      await hand.type("Ada unsent main draft");
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("Ada main task dialog closes", () => !document.querySelector(".orbit-dialog"));
+
+      const popout = await otherWindow(
+        session,
+        () => hand.run(async () => {
+          const { workspace, vault } = (window as any).app;
+          const leaf = workspace.openPopoutLeaf();
+          await leaf.openFile(vault.getAbstractFileByPath("Notes/Welcome.md"));
+          workspace.setActiveLeaf(leaf, { focus: true });
+        }),
+        shotsDir ? join(shotsDir, langArg + "-popout-") : undefined,
+      );
+      await popout.run(() => { window.focus(); });
+      await hand.run(() => {
+        (window as any).app.commands.executeCommandById("orbit:task.new");
+      });
+      await popout.until("Ada task dialog opens in popout window", () => Boolean(document.querySelector(".orbit-dialog")));
+      await popout.type("Ada popout secret draft");
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.equal(await popout.run(() => document.body.innerText.includes("Ada popout secret draft")), true);
+      await popout.picture("ada-open");
+
+      await focusMain();
       await hand.run(() => {
         (window as any).app.plugins.plugins.orbit.shell.say(["Ada的旧提示不应留给下一个人", "Ada secret notice must not stay"]);
       });
       await hand.until("Ada notice appears", () => document.body.innerText.includes("Ada"));
 
+      await hand.run((labels: readonly string[]) => {
+        const heads = [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded='true']")];
+        for (const h of heads) if (labels.some(label => h.innerText.includes(label))) h.click();
+      }, [L.myDevices, L.removed]);
       await openRenewDialog();
-      await hand.press("choose somebody new", L.other);
+      await clickRadio(L.other);
       await hand.press("confirm somebody new", L.confirm);
       await hand.until("Orbit restarted as Ben", oldPerson => {
         const running = (window as any).app.plugins.plugins.orbit.running;
         return running && running.orbit.person !== oldPerson;
       }, afterMe.person);
+      await new Promise(resolve => setTimeout(resolve, 600));
       const asBen = await snapshot();
       assert.notEqual(asBen.person, afterMe.person);
       assert.notEqual(asBen.key, afterMe.key);
       assert.equal(asBen.draft, undefined, "Ben must not see Ada's local draft");
       assert.equal(asBen.others.some((o: { id: string }) => o.id === afterMe.person), true, "Ada stands in Ben's list of earlier authors");
-      assert.equal(await hand.run(() => document.body.innerText.includes("Ada")), false, "Ada's notice is gone from Ben's screen");
+      const benMainText = await hand.run(() => document.body.innerText);
+      const benPopoutState = await popout.run(() => ({
+        dialogs: document.querySelectorAll(".orbit-dialog").length,
+        toasts: [...document.querySelectorAll<HTMLElement>(".orbit-toast [data-note]")].map(el => el.innerText),
+        text: document.body.innerText,
+      }));
+      assert.equal(benMainText.includes("Ada"), false, "No word of Ada remains in Ben's main window");
+      assert.equal(benPopoutState.dialogs, 0, "Ada's popout dialog is closed when Ben starts");
+      assert.equal(benPopoutState.text.includes("Ada"), false, "No word of Ada remains in Ben's popout window");
       await hand.picture("renew-other");
+      await popout.picture("ben-clean");
+      await popout.run(() => { window.close(); }).catch(() => {});
 
-      await pageHas("Identity renders for Ben", L.advanced);
+      await focusMain();
+      await pastFirstPage(hand);
+      await checkOverflow("ben-phone-390", 390, false);
+      await restoreWide();
+      await focusMain();
+      await hand.until("orbit:task.new is ready for Ben", () => Boolean((window as any).app.commands.commands["orbit:task.new"]));
+      const ranTaskNew = await hand.run(() => ({
+        ok: (window as any).app.commands.executeCommandById("orbit:task.new"),
+        sameWin: (window as any).activeWindow === window,
+      }));
+      assert.equal(ranTaskNew.ok, true, `orbit:task.new command failed: ${JSON.stringify(ranTaskNew)}`);
+      await hand.until("Ben new task dialog opens", () => Boolean(document.querySelector(".orbit-dialog")));
+      assert.equal(await hand.run(() => document.body.innerText.includes("Ada")), false, "Ben's new task dialog holds no words of Ada");
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("Ben new task dialog closes", () => !document.querySelector(".orbit-dialog"));
+
+      await hand.until(
+        "Identity renders for Ben",
+        text => ([...document.querySelectorAll<HTMLElement>(".orbit-page")].find(el => el.getClientRects().length)?.innerText ?? "").includes(text),
+        L.advanced,
+      );
       await openRenewDialog();
       await hand.until("returning option for Ada appears", fragment => (document.querySelector<HTMLElement>('[role="alertdialog"]')?.innerText ?? "").includes(fragment), L.earlierAuthor);
       await hand.picture("renew-return-dialog");
-      const pickAda = await hand.run(fragment => {
-        const radio = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] [role="radio"]')].find(el => el.innerText.includes(fragment));
-        if (!radio) return null;
-        radio.scrollIntoView({ block: "center" });
-        const r = radio.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      }, L.earlierAuthor);
-      assert.ok(pickAda, "returning radio button is visible");
-      await hand.click(pickAda.x, pickAda.y);
+      await clickRadio(L.earlierAuthor);
       await hand.press("confirm return to Ada", L.confirm);
       await hand.until("Orbit returned to Ada", want => {
         const running = (window as any).app.plugins.plugins.orbit.running;
@@ -530,13 +627,26 @@ const steps: [string, () => Promise<void>][] = [
       assert.equal(backAda.person, afterMe.person);
       assert.notEqual(backAda.key, afterMe.key);
       assert.equal(backAda.draft, "Ada unfinished", "Ada recovered her unsent draft without a name");
+      const adaBlanks = await hand.run(async () => {
+        const { host } = (window as any).app.plugins.plugins.orbit.running;
+        const keys = await host.local.keys("kernel/");
+        const values = await host.local.read(keys);
+        return [...values.values()].map(v => JSON.stringify(v)).join(" ");
+      });
+      assert.ok(adaBlanks.includes("Ada unsent main draft"), "Ada's saved task draft stays in her own area");
       const formerRow = await hand.run(async (formerKey: string) => {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-        const { out } = await orbit.me.call(orbit.named("identity.devices"), {});
+        const { out } = await orbit.me.call(orbit.named("identity.list-devices"), {});
         return out.find((r: { source: string }) => r.source === formerKey);
       }, afterMe.key);
       assert.equal(formerRow?.is, "was-mine");
       assert.equal(formerRow?.former, true);
+      const returnedUi = await hand.run(() => ({
+        status: document.querySelector<HTMLElement>("[data-status-id='identity.status']")?.textContent?.trim() ?? "",
+        bars: [...document.querySelectorAll<HTMLElement>(".orbit-page [role='alert'], .orbit-page .orbit-alert-bar")].map(el => el.innerText.trim()),
+      }));
+      assert.equal(/counts as new|算作新设备/.test(returnedUi.status), false, `returning owner must not get new-device status prompt: ${returnedUi.status}`);
+      assert.equal(returnedUi.bars.some(b => /counts this device as a new one|当作新设备/.test(b)), false, `returning owner must not get new-device bar: ${JSON.stringify(returnedUi.bars)}`);
       await hand.picture("renew-returned-ada");
     },
   ],

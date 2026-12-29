@@ -257,7 +257,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -287,7 +287,7 @@ export default class OrbitPlugin extends Plugin {
         }
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        const currentWindow = start(this.app, modules, setup, tell, {
+        const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
           language,
           desktop: services.desktop,
           sync: services.obsidianSync,

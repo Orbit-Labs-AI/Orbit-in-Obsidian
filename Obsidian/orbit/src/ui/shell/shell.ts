@@ -29,7 +29,7 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 /** Puts on the screen of Obsidian what the modules declare, and takes it away with them. It knows none of them by name. */
 export class Shell extends Component {
   readonly #pluginHost: Host;
-  #session: { readonly life: Life; readonly host: Host; person: string | null };
+  #session: { readonly life: Life; readonly host: Host; person: string | null; used: boolean };
   readonly #plugin: Plugin;
   readonly #language: Language;
   readonly #ending = new AbortController();
@@ -84,13 +84,14 @@ export class Shell extends Component {
     this.#around = { looks: new Looks(this.#pluginHost.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
-  #makeSession(): { readonly life: Life; readonly host: Host; person: string | null } {
+  #makeSession(): { readonly life: Life; readonly host: Host; person: string | null; used: boolean } {
     const base = this.#pluginHost;
     const life = base.life.child();
-    const session: { readonly life: Life; host: Host; person: string | null } = {
+    const session: { readonly life: Life; host: Host; person: string | null; used: boolean } = {
       life,
       host: base,
       person: null,
+      used: false,
     };
     const scope = (key: string) => {
       if (!session.person) return key;
@@ -126,24 +127,28 @@ export class Shell extends Component {
   get here(): Ground { return { ...this.#session.host.home, win: signal(activeWindow as Win) }; }
 
   /** For the setup of the kernel: what a module gets that opens something itself. */
-  get service() {
+  serviceFor() {
     const shell = this;
+    const session = this.#session;
+    session.used = true;
     return offer(screens, {
-      get host() { return shell.#session.host; },
-      get here() { return shell.here; },
+      host: session.host,
+      get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
       stay: until => {
-        if (!shell.#running) throw notReady();
+        if (session.life.ended || !shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
       },
       pressed: this.pressed,
-      again: module => { if (shell.#running) retry(shell.#running, module); },
-      open: (what, input) => this.open(what, input),
-      lines: (at, about) => this.#lines(at, about),
+      again: module => { if (!session.life.ended && shell.#running) retry(shell.#running, module); },
+      open: (what, input) => session.life.ended ? Promise.reject(notReady()) : this.open(what, input),
+      lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
     });
   }
+
+  get service() { return this.serviceFor(); }
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.#session.host.report(error, this.here); };
 
@@ -232,7 +237,7 @@ export class Shell extends Component {
     this.#statusEnds.clear();
     this.#attached?.abort();
     this.#attached = null;
-    const endSession = this.#running !== null || this.#session.person !== null || why !== null;
+    const endSession = this.#running !== null || this.#session.person !== null || this.#session.used || why !== null;
     if (endSession) this.#session.life.end();
     this.#orbit.value = why;
     this.#given.value = null;

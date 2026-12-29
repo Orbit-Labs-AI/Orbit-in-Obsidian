@@ -205,9 +205,15 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       context.emit(identityChanged, null, caller);
     });
 
+    const effective = (): List => {
+      const list = now();
+      if (list.has(me.key) || over()) return list;
+      return rules.begin(me, first, listOf(context, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, claims);
+    };
+
     const reads: IdentityReads = {
       here() {
-        const list = now(), own = list.get(me.key) ?? rules.begin(me, first).get(me.key)!;
+        const list = effective(), own = list.get(me.key) ?? rules.begin(me, first).get(me.key)!;
         const stoppedKeys = [...rules.stops(list, me, me.key)];
         return {
           device: me.device,
@@ -239,7 +245,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     const unanswered = () => {
-      const list = now();
+      const list = effective();
       return [...claims.values()].map(({ card }) => card).filter(({ key }) => {
         const row = list.get(key);
         return key !== me.key && !rules.isGone(list, me, key) && (!row || (!row.self && row.answer === null));
