@@ -6,9 +6,10 @@ import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
 
-/** The time after which a field stores by itself, in the proofs where it passes only when they say so: a busy machine changes no order then. */
+/** A time after which a field stores by itself. */
 const OWN_TIME = 4_321;
-async function ownTime(screen: Screen) {
+/** Lets this time pass only when the proof says so: a busy machine changes no order then. */
+async function ownTime(screen: Screen, ms = OWN_TIME) {
   type Held = { pass(): void; end(): void };
   await screen.run((ms: number) => {
     const { setTimeout: start, clearTimeout: stop } = window, held = new Map<number, () => void>();
@@ -16,7 +17,7 @@ async function ownTime(screen: Screen) {
     window.setTimeout = ((run: () => void, after?: number) => { if (after !== ms) return start(run, after); held.set(last -= 1, run); return last; }) as typeof window.setTimeout;
     window.clearTimeout = ((one?: number) => { if (!held.delete(one!)) stop(one); }) as typeof window.clearTimeout;
     Object.assign(window, { ownTime: { pass() { for (const [one, run] of [...held]) { held.delete(one); run(); } }, end() { window.setTimeout = start; window.clearTimeout = stop; } } });
-  }, OWN_TIME);
+  }, ms);
   return {
     pass: async () => { await screen.run(() => { (window as unknown as { ownTime: Held }).ownTime.pass(); }); await screen.rest(40); },
     end: () => screen.run(() => { const own = window as unknown as { ownTime?: Held }; own.ownTime!.end(); delete own.ownTime; }),
@@ -745,17 +746,13 @@ export const fields: readonly Proof[] = [
     await answer("no");
     assert.deepEqual((await seen()).tried, ["alpha-one"], "refused words are not sent again by themselves");
 
-    await screen.run(() => {
-      const real = window.setTimeout.bind(window);
-      Object.assign(window, { realTimeout: window.setTimeout });
-      window.setTimeout = ((run: () => void, ms?: number) => real(run, ms === 10_000 ? 100 : ms)) as typeof window.setTimeout;
-    });
+    const silence = await ownTime(screen, 10_000);
     try {
       await begin();
       await typeDuringSave();
       await screen.key("Tab");
       assert.equal((await seen()).problem, "");
-      await screen.rest(200);
+      await silence.pass();
       const silent = await seen();
       assert.deepEqual([silent.shown, silent.stored, silent.waiting], ["alpha-one-two", [], 1]);
       assert.match(silent.problem, /没有回应/);
@@ -765,7 +762,7 @@ export const fields: readonly Proof[] = [
 
       await begin();
       await typeDuringSave();
-      await screen.rest(200);
+      await silence.pass();
       assert.match((await seen()).problem, /没有回应/);
       await screen.key("Escape");
       await screen.rest(40);
@@ -773,7 +770,8 @@ export const fields: readonly Proof[] = [
       assert.deepEqual([reverted.shown, reverted.problem], ["alpha", ""], "nothing waits once he has given it up");
       await answer("no");
     } finally {
-      await screen.run(() => { const held = window as unknown as { realTimeout?: typeof window.setTimeout; busy?: unknown }; window.setTimeout = held.realTimeout!; delete held.realTimeout; delete held.busy; });
+      await silence.end();
+      await screen.run(() => { delete (window as unknown as { busy?: unknown }).busy; });
     }
   } },
   { name: "a plain field that is closed and opened while a save is on its way goes on with it, and says in the corner what could not be stored", async run({ screen }) {
