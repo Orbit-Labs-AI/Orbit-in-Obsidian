@@ -2,8 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parse, write } from "./color.ts";
 import { make, modes, readMap, readRecorded } from "./make.ts";
 
-/** The colors that a picture of a window is drawn with, beside the accent: src/ui/parts/window-choice. */
-const sampled = ["--background-primary", "--background-secondary", "--background-modifier-border", "--bases-cards-background", "--text-faint", "--text-muted", "--text-normal"];
+/** The colors that a picture of a window is drawn with, beside the accent: src/ui/parts/window-sample. */
+const sampled = ["--background-primary", "--background-secondary", "--background-modifier-border", "--menu-background", "--text-faint", "--text-muted", "--text-normal"];
 const target = new URL("../../src/modules/ui/theme.ts", import.meta.url);
 
 /** The text of theme.ts, and what is wrong with the map or the tokens. */

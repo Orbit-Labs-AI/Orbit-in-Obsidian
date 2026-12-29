@@ -1,7 +1,8 @@
 import type { Stay, Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
-import { PartRowView, SettingRowView } from "./rows.ts";
+import type { Offers } from "./pictures.ts";
+import { attempt, PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
 
 const words = {
@@ -49,16 +50,25 @@ const FirstPage = component({
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, () => ({ stay, lines, intro, ways, onDone }) => {
-  const open = ways();
-  return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
-    h(SettingIntro, { text: intro }),
-    ...lines.map((line): Child => "setting" in line
-      ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
-      : h(PartRowView, { key: line.id, part: line.part, stay })),
-    open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
-      h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
-    open.length > 0 && h(SettingIntro, { key: "palette", text: words.palette }));
+}, ui => {
+  const offers: Offers = new Map(), { home } = ui.host;
+  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
+  const go = () => {
+    const { stay, onDone } = ui.props.peek();
+    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
+    onDone();
+  };
+  return ({ stay, lines, intro, ways, onDone }) => {
+    const open = ways();
+    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
+      h(SettingIntro, { text: intro }),
+      ...lines.map((line): Child => "setting" in line
+        ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
+        : h(PartRowView, { key: line.id, part: line.part, stay, offers })),
+      open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
+        h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
+      open.length > 0 && h(SettingIntro, { key: "palette", text: words.palette }));
+  };
 });
 
 /** What a watch shows at first. */

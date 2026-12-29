@@ -3,8 +3,8 @@ export const version = "0.1.0";
 export const minAppVersion = "1.15.0";
 
 export const samples = {
-  light: { "--background-primary": "#f5f4f0", "--background-secondary": "#e6e4dd", "--background-modifier-border": "rgba(23, 24, 27, 0.085)", "--bases-cards-background": "#ffffff", "--text-faint": "#62666f", "--text-muted": "#45484f", "--text-normal": "#17181b", "--interactive-accent": "hsl(225, 8.0%, 9.8%)" },
-  dark: { "--background-primary": "#161619", "--background-secondary": "#242428", "--background-modifier-border": "rgba(255, 255, 255, 0.1)", "--bases-cards-background": "#2f2f34", "--text-faint": "#9a9aa0", "--text-muted": "#c9c9ce", "--text-normal": "#f2f2f4", "--interactive-accent": "hsl(240, 8.3%, 95.3%)" },
+  light: { "--background-primary": "#f5f4f0", "--background-secondary": "#e6e4dd", "--background-modifier-border": "rgba(23, 24, 27, 0.085)", "--menu-background": "#ffffff", "--text-faint": "#62666f", "--text-muted": "#45484f", "--text-normal": "#17181b", "--interactive-accent": "hsl(225, 8.0%, 9.8%)" },
+  dark: { "--background-primary": "#161619", "--background-secondary": "#242428", "--background-modifier-border": "rgba(255, 255, 255, 0.1)", "--menu-background": "#2f2f34", "--text-faint": "#9a9aa0", "--text-muted": "#c9c9ce", "--text-normal": "#f2f2f4", "--interactive-accent": "hsl(240, 8.3%, 95.3%)" },
 } as const;
 
 export const sheet = `/* Made from the tokens of Orbit Brand. Every value on the body stands where Obsidian 1.16.2 sets it itself; a snippet of yours wins against it. */

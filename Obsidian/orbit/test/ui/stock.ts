@@ -61,6 +61,8 @@ import { examples as propertyList } from "./parts/property-list/examples.ts";
 import { PropertyList } from "../../src/ui/parts/property-list/property-list.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "../../src/ui/parts/segmented/segmented.ts";
+import { examples as windowSample } from "./parts/window-sample/examples.ts";
+import { WindowSample } from "../../src/ui/parts/window-sample/window-sample.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
@@ -108,6 +110,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
+  { group: "actions", declaration: WindowSample.declaration, examples: windowSample },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
