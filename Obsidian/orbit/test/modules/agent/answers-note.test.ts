@@ -190,9 +190,9 @@ test("an answer counts as written when the file has it: one that only the open n
     assert.ok(never.state(asked)[0] !== "answered" && never.kept(asked)?.text === TEXT, String(wait));
     if (wait > 10_000) assert.deepEqual([never.state(asked), never.kept(asked)?.state, never.kept(asked)?.why], [["failed", "unclear"], "writing", "unclear"]);
     await restart(never);
-    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "kept", "interrupted", TEXT]);
-    await never.place(asked, (await never.look(asked)).seen!);
-    assert.deepEqual([never.count(), never.kept(asked)], [1, undefined]);
+    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "writing", "unclear", TEXT]);
+    assert.equal((await never.look(asked)).seen, null);
+    await assert.rejects(never.place(asked, "again"), refused("uncertain"));
   }
 });
 
@@ -246,11 +246,10 @@ test("after a crash in the write and an edit since, nobody claims to know: nothi
     desk.notes.outside(NOTE, desk.text.replace("Nobody", "Somebody"));
     await desk.open();
     await desk.pass();
-    if (written) {
-      assert.equal(desk.became(sent)?.why, "unclear");
-      assert.equal((await desk.look(sent)).seen, null);
-    } else await desk.place(sent, (await desk.look(sent)).seen!);
-    assert.equal(desk.count(), 1, moment);
+    assert.equal(desk.became(sent)?.why, "unclear");
+    assert.equal((await desk.look(sent)).seen, null);
+    await assert.rejects(desk.place(sent, "again"), refused("uncertain"));
+    assert.equal(desk.count(), written, moment);
   }
 });
 
@@ -270,6 +269,51 @@ test("one press takes the answer back out of the note and leaves what was typed 
   await desk.soon(undo!(desk.orbit.press()));
   assert.equal(pane.text, NOW.replace("Nobody", "Somebody"));
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});
+
+const FEES = "Twelve boats lie in the harbour, and nine of them pay.";
+const feesNote = "# Harbour fees\n\n" + FEES + "\n";
+
+test("Undo after a heading edit leaves the heading and the passage, and a second press does nothing", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.notes.files.set(NOTE, feesNote);
+  const sent = await desk.askNote("below", FEES), { request } = sent.ask;
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(request, desk.orbit.me));
+  assert.ok(undo);
+  desk.notes.outside(NOTE, desk.text.replace("fees", "fees of May"));
+  await desk.soon(undo(desk.orbit.press()));
+  assert.equal(desk.became(sent)?.state, "undone");
+  await assert.rejects(desk.soon(undo(desk.orbit.press())), refused("no-answer"));
+  assert.equal(desk.text, feesNote.replace("fees", "fees of May"));
+  assert.equal(await desk.soon(desk.answering.undoing(request, desk.orbit.me)), null);
+});
+
+const changesAtEnd: readonly (readonly [string, (text: string) => string, string?])[] = [
+  ["the passage was too short to keep the same place", text => text, LINE],
+  ["the answer was edited", text => text.replace(TEXT, "Nine boats.")],
+  ["the answer disappeared", text => text.replace(TEXT, "")],
+  ["the answer was copied", text => text + "\n" + TEXT + "\n"],
+  ["a matching passage and answer follow a person's edit", text => text.replace(TEXT, "Nine boats.") + "\n" + FEES + "\n\n" + TEXT + "\n"],
+  ["the original passage was removed", text => text.replace(FEES + "\n\n", "")],
+  ["a heading was removed", text => text.slice(text.indexOf(FEES))],
+  ["a paragraph was added before the passage", text => text.replace(FEES, "A new paragraph.\n\n" + FEES)],
+];
+for (const [what, change, passage = FEES] of changesAtEnd) test(`Undo leaves the note and the placed record alone when a heading changed and ${what}`, { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.notes.files.set(NOTE, feesNote.replace(FEES, passage));
+  const sent = await desk.askNote("below", passage), { request } = sent.ask;
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(request, desk.orbit.me)), revision = desk.became(sent)!.$.revision;
+  assert.ok(undo);
+  const now = change(desk.text.replace("fees", "fees of May"));
+  desk.notes.outside(NOTE, now);
+  desk.notes.meanwhile = moment => assert.notEqual(moment, "decided");
+  await assert.rejects(desk.soon(undo(desk.orbit.press())), /can no longer identify the exact answer/);
+  assert.equal(desk.text, now);
+  assert.equal(desk.became(sent)?.state, "placed");
+  assert.equal(desk.became(sent)!.$.revision, revision);
+  assert.equal(await desk.soon(desk.answering.undoing(request, desk.orbit.me)), null);
 });
 
 for (const tracked of [true, false]) test(`Undo at the end of a changed note requires continuity (tracked: ${tracked})`, { tags: ["agent.answer-in-note"] }, async () => {
@@ -307,7 +351,7 @@ test("in a note that nobody has open, another program's edit elsewhere doesn't k
   await desk.go();
   const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
   files.set(NOTE, DONE.replace("# Delta", "# Delta, second draft").replace("labels", "red labels"));
-  await assert.rejects(desk.soon(undo!(desk.orbit.press())), (error: Error & { says?: { en: string } }) => /changed after it was written/.test(error.says!.en));
+  await assert.rejects(desk.soon(undo!(desk.orbit.press())), (error: Error & { says?: { en: string } }) => /can no longer identify the exact answer/.test(error.says!.en));
   assert.ok(files.get(NOTE)!.includes("red labels"));
   files.set(NOTE, DONE.replace("# Delta", "# Delta, second draft"));
   await desk.soon(undo!(desk.orbit.press()));
@@ -333,7 +377,7 @@ test("in a note that nobody has open, Undo takes nothing that isn't whole and in
     const undo = await desk.soon(desk.answering.undoing(request, by)), written = files.get(NOTE)!, now = change("Intro.\n\n" + written);
     assert.ok(written.includes(TWO) && now !== written, what);
     files.set(NOTE, now);
-    await assert.rejects(desk.soon(undo!(desk.orbit.press())), (error: Error & { says?: { en: string } }) => /changed after it was written/.test(error.says?.en ?? String(error)), `${answer}: ${what}`);
+    await assert.rejects(desk.soon(undo!(desk.orbit.press())), (error: Error & { says?: { en: string } }) => /can no longer identify the exact answer/.test(error.says?.en ?? String(error)), `${answer}: ${what}`);
     assert.equal(files.get(NOTE), now, `${answer}: ${what}`);
     assert.equal(await desk.soon(desk.answering.undoing(request, by)), null, `${answer}: ${what}`);
   }

@@ -99,7 +99,7 @@ export class Part implements Home {
         } else doing.set(operation.id, found);
       }
       for (const name of Object.keys(this.of.follows ?? {})) if (!alive.handlers.follows?.[name]) throw new Error(`${name} is declared, but nothing follows`);
-      if (this.of.guards && !alive.handlers.guard && !alive.handlers.may) throw new Error("this part guards, but has no rule");
+      if (this.of.guards && !alive.handlers.guard && (this.of.guards === "shared" || !alive.handlers.may)) throw new Error("this part guards, but has no rule");
       alive.may = alive.handlers.may;
       alive.guard = alive.handlers.guard;
       await around.began(this.id);

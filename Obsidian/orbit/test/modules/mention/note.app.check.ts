@@ -31,6 +31,7 @@ const states = async (...wanted: string[]) => {
   assert.deepEqual(is, wanted);
 };
 const answer = (words: string) => hand.run((words: string) => { const { standIn } = window as any; standIn.say(words); standIn.finish(); }, words);
+const fail = (why: string) => hand.run((why: string) => { (window as any).standIn.fail(why); }, why);
 const open = (path = NOTE) => hand.run(async (path: string) => {
   const { workspace } = (window as any).app;
   await workspace.openLinkText(path, "", false);
@@ -91,6 +92,27 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await states("answered", "answered");
     assert.equal(await text(), body("@AlphainO how many boats pay?", "- @AlphainO and at night?", "Twice as much.", "Meanwhile."));
     await hand.picture("4-item");
+  }],
+  ["a failed answer says why, shows the terms line and Ask again beside Hide, and Ask again sends once", async () => {
+    await caret(10);
+    await enter(); await enter();
+    await pick("", "and on Sunday?");
+    await waits(1);
+    await lined();
+    await enter(COMMAND);
+    await states("answered", "answered", "working");
+    await fail("provider");
+    await states("answered", "answered", "failed");
+    await hand.until("failure reason", shows, "takes no more questions");
+    await hand.until("terms line", shows, "on the account ");
+    await hand.until("Ask again button", () => [...document.querySelectorAll<HTMLButtonElement>(".orbit-note-panel button")].some(b => b.innerText.trim() === "Ask again"));
+    await hand.picture("5-failed-ask-again");
+    await hand.press("Ask again", "Ask again");
+    await states("answered", "answered", "failed", "working");
+    await answer("Harbour is free on Sunday.");
+    await states("answered", "answered", "failed", "answered");
+    assert.equal(await text(), body("@AlphainO how many boats pay?", "- @AlphainO and at night?", "Twice as much.", "Meanwhile.", "@AlphainO and on Sunday?", "Harbour is free on Sunday."));
+    await hand.picture("6-asked-again");
   }],
 ];
 

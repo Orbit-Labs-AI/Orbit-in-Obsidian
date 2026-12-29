@@ -1,6 +1,8 @@
 import { createElement, createRef } from "preact";
 import { component, type Child, type State } from "../../component.ts";
 import { hint } from "../../hint.ts";
+import { roomOf, watchRoom } from "../../layers.ts";
+import type { End, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
@@ -15,6 +17,12 @@ export type Gathers = { readonly label: Words; readonly icon: string; readonly d
 
 /** The narrower the head, the more is folded: nothing, the words of the tools, the search, the words of the main button. */
 const FOLDS = [0, 1, 2, 3];
+
+const visibleBar = (win: Win, bar: Element) => {
+  let cs: CSSStyleDeclaration | null = null;
+  try { cs = win.getComputedStyle(bar); } catch { cs = null; }
+  return !cs || (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) !== 0);
+};
 
 /** Goes to the search of the page around this element, also when it is folded into its icon. */
 export function find(within: Element) {
@@ -47,27 +55,105 @@ export const Page = component({
     rest: ["标题、工具、控件和正文", "Heading, tools, controls and what is shown"], margin: ["旁边还有一栏", "With a margin beside it"], long: ["正文很长，只有它滚动", "Long, and only that scrolls"], narrow: ["窄处：工具只留图标，再窄就到标题下面；旁边一栏在正文之后", "In a narrow place the tools keep their icons only, then go below the heading; the margin follows below"], finding: ["窄处的搜索铺满一行", "The search over the whole line of a narrow place"],
   },
 }, ui => {
-  const top = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
+  const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
   const part = (name: string) => top.current!.querySelector<HTMLElement>(`:scope > .orbit-page-${name}`);
   let measured = "", watched = false, from: HTMLElement | null = null;
+  let queuedBottom: End | null = null;
+  let barSizes: ReturnType<typeof ui.life.sizes> | null = null;
+  let barChanges: ReturnType<typeof ui.life.changes> | null = null;
+  let seenBars = new Set<Element>();
+
+  const watchBars = (bars: readonly Element[]) => {
+    if (!barSizes || !barChanges) return;
+    const next = new Set(bars);
+    for (const bar of seenBars) if (!next.has(bar)) barSizes.delete(bar);
+    for (const bar of next) if (!seenBars.has(bar)) barSizes.add(bar);
+    seenBars = next;
+    barChanges.watch(bars);
+  };
+
+  const reserveBottom = () => {
+    const page = root.current;
+    if (!page || !page.isConnected) return;
+    const win = ui.ground.win.peek();
+    const bars = ui.host.front(win).bars;
+    watchBars(bars);
+    const box = page.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return;
+    const edge = Math.min(box.bottom, win.innerHeight);
+    if (edge <= box.top) return;
+    let ceiling = edge;
+    const room = roomOf(win), roomBottom = room.top + room.height;
+    if (roomBottom > box.top && roomBottom < ceiling) ceiling = roomBottom;
+    for (const bar of bars) {
+      if (!visibleBar(win, bar)) continue;
+      const r = bar.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (r.right <= box.left || r.left >= box.right) continue;
+      if (r.top <= box.top || r.top >= edge || r.bottom <= box.top) continue;
+      if (r.top < ceiling) ceiling = r.top;
+    }
+    const next = `${Math.max(0, Math.ceil(edge - ceiling))}px`;
+    if (page.style.getPropertyValue("--orbit-page-bottom") !== next) {
+      page.style.setProperty("--orbit-page-bottom", next);
+    }
+  };
+
+  const scheduleBottom = () => {
+    queuedBottom ??= ui.life.frame(() => { queuedBottom = null; reserveBottom(); });
+  };
+
+  ui.life.effect(() => {
+    const win = ui.ground.win.value;
+    const turn = ui.life.child();
+    barSizes = turn.sizes(scheduleBottom);
+    if (root.current) barSizes.add(root.current);
+    barChanges = turn.changes(scheduleBottom);
+    seenBars = new Set();
+    watchRoom(win, turn, scheduleBottom);
+    for (const type of ["transitionend", "animationend"] as const) {
+      turn.on(win as EventTarget, type, scheduleBottom, { capture: true, passive: true });
+    }
+    const container = win.document.querySelector(".app-container");
+    if (container) turn.observe(container, { childList: true }, scheduleBottom);
+    return () => {
+      queuedBottom?.();
+      queuedBottom = null;
+      barSizes = null;
+      barChanges = null;
+      seenBars = new Set();
+      turn.end();
+    };
+  });
 
   const cut = () => { const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!; return words.scrollWidth > words.clientWidth + 1; };
   const over = (at: HTMLElement) => {
     const edge = at.getBoundingClientRect().right - parseFloat(ui.ground.win.peek().getComputedStyle(at).paddingInlineEnd);
     return ["find", "tools"].some(name => { const one = part(name); return one !== null && (one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > edge + 1); });
   };
-  /** The attributes are written here and nowhere else: each step is tried on the page and the first one that fits stays, all before the next picture. */
+  const folded = () => Number(top.current!.dataset.fold) >= 2;
+  /**
+   * The attributes are written here and nowhere else: each step is tried on the page and the first one that fits stays, all before the next picture.
+   * While somebody is in the search, nothing moves at the same width; at another one the field he types in stays on the page at every step, in its place or over the whole line.
+   */
   const fold = () => {
     const at = top.current;
     if (!at || !at.clientWidth) return;
-    const finding = "finding" in at.dataset, words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
-    if (now === measured || finding || at.contains(at.ownerDocument.activeElement?.closest(".orbit-page-find") ?? null) && now.split(" ", 1)[0] === measured.split(" ", 1)[0]) return;
+    const search = part("find"), here = at.ownerDocument.activeElement, within = search !== null && here !== null && search.contains(here), typing = within && !here.closest(".orbit-page-seek");
+    const words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
+    if (now === measured || within && now.split(" ", 1)[0] === measured.split(" ", 1)[0]) return;
     measured = now;
+    at.toggleAttribute("data-typing", typing);
+    delete at.dataset.finding;
     place: for (const below of [false, true]) for (const step of FOLDS) {
       at.toggleAttribute("data-below", below);
       at.dataset.fold = String(step);
       if (!over(at) && (below || !cut())) break place;
     }
+    at.toggleAttribute("data-finding", typing && folded());
+    delete at.dataset.typing;
+    if (within && !here.getClientRects().length) search.querySelector("input")!.focus();
+    if (!ui.props.peek().heading && cut()) title.current!.tabIndex = 0; else title.current!.removeAttribute("tabindex");
     const gathers = part("gathers");
     if (!gathers) return;
     delete at.dataset.gathered;
@@ -77,13 +163,10 @@ export const Page = component({
   const seek = (open: boolean) => {
     const at = top.current!, field = part("find")!;
     at.toggleAttribute("data-finding", open);
-    if (open) field.querySelector("input")!.focus();
-    else {
-      fold();
-      const back = from?.isConnected ? from : Number(at.dataset.fold) >= 2 ? field.querySelector<HTMLElement>(".orbit-page-seek > button") : null;
-      from = null;
-      back?.focus();
-    }
+    if (open) return field.querySelector("input")!.focus();
+    const back = from?.isConnected ? from : folded() ? field.querySelector<HTMLElement>(".orbit-page-seek > button") : null;
+    from = null;
+    back?.focus();
   };
   const came = (event: FocusEvent) => { const before = event.relatedTarget as HTMLElement | null; if (before && !part("find")!.contains(before)) from = before; };
   const byKey = (event: KeyboardEvent) => {
@@ -93,10 +176,18 @@ export const Page = component({
     event.stopPropagation();
     if (find.value.peek()) find.value.value = ""; else seek(false);
   };
-  const left = (event: FocusEvent) => { const field = part("find"); if (!field?.contains(event.relatedTarget as Node | null)) { delete top.current!.dataset.finding; fold(); } };
+  /** Another window in front takes the focus away too, but the field stays the one to type in when somebody comes back. */
+  const left = (event: FocusEvent) => {
+    const at = top.current, search = at && part("find");
+    if (!search || [event.relatedTarget, at.ownerDocument.activeElement].some(one => search.contains(one as Node | null))) return;
+    delete at.dataset.finding;
+    fold();
+  };
 
   ui.drawn(() => {
     fold();
+    if (root.current && barSizes) barSizes.add(root.current);
+    reserveBottom();
     if (watched || !top.current || !title.current) return;
     watched = true;
     ui.life.size(top.current, fold);
@@ -106,7 +197,7 @@ export const Page = component({
   const gathered = (from: From) => popover({ title: ui.props.peek().gathers!.label, draw: () => ui.props.value.gathers?.draw() })(from);
   return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value;
-    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
+    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
     warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
     createElement("header", { ...ui.at("top"), ref: top },
       createElement("div", ui.at("head"),

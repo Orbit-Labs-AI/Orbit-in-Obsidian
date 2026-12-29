@@ -134,9 +134,9 @@ export class Changes implements Steps {
   }
 
   async #actor(proposal: Proposal, signal: AbortSignal): Promise<Speaker> {
-    const { run } = proposal;
+    const { run } = proposal, shared = this.#context.look(proposal.run).sharedAnswer;
     return this.#context.work.run({ lane: "now", signal }, async from => this.#context.use(agentEntry).open({
-      from, signal, agent: run.by.agent!,
+      from, signal, agent: run.by.agent!, ...!shared && { answer: { at: "own-chat" as const } },
       bounds: ({ operation, input }) => operation === allowSteps ? { yes: true } : run.may(operation, input),
     }));
   }

@@ -45,7 +45,7 @@ async function table(team = false, seed = 1) {
   let entry = await open();
   const stop = new AbortController(), me = () => device.orbit.me;
   const actor = (bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = () => ({ yes: true }), id = "alphaino") =>
-    context.use(agentEntry).open({ from: me(), agent: { id, session: "run:here" }, signal: new AbortController().signal, bounds });
+    context.use(agentEntry).open({ from: me(), answer: { at: "own-chat" }, agent: { id, session: "run:here" }, signal: new AbortController().signal, bounds });
   let run = actor();
   const propose = (changes: readonly Change[], more: Partial<Proposal> = {}, signal = stop.signal) => entry.run({ run, key: "call", on: "request:one", steps: changes, ...more }, signal);
   const pass = (ms = 500) => world.run(world.now + ms);

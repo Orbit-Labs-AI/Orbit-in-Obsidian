@@ -1,14 +1,17 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart | phone]
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
+import { Touch } from "../../e2e/touch.ts";
 
 const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
-const NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
+const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
+
+const phone = part === "phone" ? new Touch(session) : null;
 
 const call = (name: string, input: object, press = false, shown = false): Promise<any> => hand.run(async (name: string, input: object, press: boolean, shown: boolean) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, op = orbit.named(name);
@@ -47,38 +50,50 @@ const small = async (name: string) => {
   assert.equal(over, 0, name + " sticks out sideways by " + over);
 };
 
-let account = "", model = "", asking: Awaited<ReturnType<typeof providers.next>>;
+let asking: Awaited<ReturnType<typeof providers.next>>;
 type Steps = readonly (readonly [string, () => Promise<void>])[];
+const pressBelow = async (label: string, words: string) => {
+  await hand.until(label, words => {
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
+    found?.scrollIntoView({ block: "center" });
+    return !!found;
+  }, words);
+  await hand.press(label, words);
+};
+const into = async (field: string, words: string) => {
+  await hand.until("the field " + field, field => { const [found] = [...document.querySelectorAll<HTMLInputElement>(field)].slice(-1); found?.focus(); found?.select(); return found && document.activeElement === found; }, field);
+  await hand.type(words);
+};
+const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
 const begin: Steps = [
-  ["without an account the status names what is missing", async () => {
-    const { blocked } = done(await call("model.status", {}));
-    assert.ok(blocked, "nothing is chosen, and yet nothing is in the way");
-    console.log("    " + JSON.stringify(blocked));
-  }],
-  ["a key of the person makes an account that is ready", async () => {
-    const made = await hand.run(async (key: string) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const item = await new Promise<any>(found => { const stop = orbit.me.items(orbit.part("auth").of.points.find((one: any) => one.id === "auth.key-entry"), (items: any[]) => { if (items[0]) { found(items[0]); setTimeout(() => stop()); } }); });
-      return await (await item.load()).connect({ provider: "google", label: "My key", key }, { caller: orbit.me, press: orbit.press() });
-    }, sampleKeys.google);
-    assert.equal(made.state, "ready", JSON.stringify(made));
-    account = made.account;
-  }],
-  ["the worker lists the models, and one of this provider is chosen", async () => {
-    const { models, blocked } = done(await call("model.list", { find: "gemini" })), mine = models.filter((one: any) => one.provider === "google");
-    console.log(`    ${models.length} models, ${mine.length} of Google; blocked: ${JSON.stringify(blocked)}`);
-    assert.ok(mine.length, "no model of Google");
-    const chosen = mine.find((one: any) => /flash/i.test(one.model)) ?? mine[0], [level] = chosen.levels;
-    model = chosen.model;
-    done(await call("model.choose", { model, ...level && { level } }, true));
-  }],
-  ["the account that pays is chosen, the terms are shown, and with the yes of the person nothing stands in the way", async () => {
-    done(await call("model.choose-account", { account }, true));
-    const before = done(await call("model.status", {}));
-    console.log("    " + JSON.stringify(before).slice(0, 900));
-    assert.equal(before.blocked?.why, "consent");
-    done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true, true));
-    assert.equal(done(await call("model.status", {})).blocked, null);
+  ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
+    await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.vault.setConfig("settingsPopoutWindow", false);
+      await orbit.me.call(orbit.named("config.open"), { page: "agents" });
+    });
+    await pressBelow("connect", "Connect an account");
+    await pressBelow("the provider", "Google");
+    await into('.orbit-dialog input[type="text"]', "My key");
+    await into('.orbit-dialog input[type="password"]', sampleKeys.google);
+    await pressBelow("save", "Connect");
+    await closed();
+    await hand.until("the account", shows, "Google, ready");
+    await pressBelow("choose", "Choose a model");
+    await into('.orbit-dialog input[role="combobox"]', MODEL);
+    await hand.until("the model", model => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model), MODEL);
+    await hand.key("Enter", "Enter", 13);
+    await pressBelow("use it", "Use " + MODEL);
+    await closed();
+    await pressBelow("pay", "Pay with “My key”");
+    await pressBelow("read", "Read and decide");
+    await hand.until("where the words go", shows, "go to Google");
+    await hand.picture("0-terms");
+    await pressBelow("agree", "Agree");
+    await closed();
+    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Google, in use"));
+    await hand.picture("0-ready");
+    await hand.run(() => { (window as any).app.setting.close(); });
   }],
 ];
 const comment: Steps = [
@@ -270,24 +285,31 @@ const note: Steps = [
     await hand.until("undo is offered", shows, "Undo the answer");
     await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Four", { line: 2, ch: 0 }, { line: 2, ch: "Two".length }); });
     await hand.press("undo", "Undo the answer");
-    await hand.until("refusal", shows, "Everything stays as it is");
+    await hand.until("refusal", shows, "The note was not changed.");
+    await hand.until("the refused Undo is gone", () => !document.body.innerText.includes("Undo the answer"));
     await reads(before.replace("Two", "Four") + "\n\nNine pay.");
     await hand.picture("6-untracked");
   }],
-  ["an answer that is cut inside an open code block writes nothing: its text stays, Insert is refused in words, and Copy takes all of it", async () => {
+  ["a cut code answer previews the closing line, copies the original and inserts and undoes the preview once", async () => {
     const open = "The fees:\n\n```js\nconst boats = 12;\nconst pay = ";
     await hand.run(() => { navigator.clipboard.writeText = async text => { (window as any).copied = text; }; });
     const cut = await askBelow("please show it as code."), before = await written();
     cut.say(open);
     cut.end({}, "MAX_TOKENS");
-    await hand.press("insert", "Insert partial answer below the paragraph");
-    await hand.until("the reason", shows, "It was not written; the answer is still kept for you");
-    await hand.press("copy", "Copy the answer");
+    const closed = open + "\n```";
+    await hand.until("the exact preview", (expected: string) => [...document.querySelectorAll(".orbit-agent-text")].some(box => box.textContent === expected), closed);
+    await hand.until("the insertion press", shows, "Insert partial answer below the paragraph");
+    await pressBelow("copy", "Copy the answer");
     await hand.until("what was copied", () => (window as any).copied !== undefined);
     assert.equal(await hand.run(() => (window as any).copied), open);
     await reads(before);
     await hand.picture("7-open-code");
     await small("7-open-code");
+    await pressBelow("insert", "Insert partial answer below the paragraph");
+    await reads(before + "\n\n" + closed);
+    await pressBelow("undo code", "Undo the answer");
+    await reads(before);
+    await hand.picture("8-code-undone");
   }],
 ];
 const BOX = ".orbit-dialog .orbit-composer .cm-content";
@@ -328,15 +350,30 @@ const task: Steps = [
 ];
 const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
-  await hand.run(routeToStandIn, server.port, Object.values(hosts));
+  if (!phone) return hand.run(routeToStandIn, server.port, Object.values(hosts));
+  if (!await hand.run(() => (window as any).app.isMobile)) {
+    await session.host.cdp!.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${routeWebToStandIn})(${server.port}, ${JSON.stringify(Object.values(hosts))})` });
+    await phone.emulate("phone");
+  }
+  assert.deepEqual(await hand.run(() => {
+    const { services } = (window as any).app.plugins.plugins.orbit;
+    return [services.surroundings.service.form, !!services.processes, services.net.service.streams];
+  }), ["phone", false, true]);
 };
 const restart: Steps = [
+  ...phone ? [["the phone sets a budget and answer length before asking", async () => {
+    done(await call("config.update", { for: "device", set: { "model.month-limit": 7 } }, true));
+    done(await call("config.update", { for: "person", set: { "model.longest-answer": 8_000 } }, true));
+  }] as const] : [],
   comment[0]!,
   ["Obsidian ends in the middle of an answer; after the start the thread says so, and nothing goes out again", async () => {
     asking.say("Nine of ");
     await hand.until("the first words", shows, "Nine of");
     const sent = providers.answers.length;
-    await session.relaunch();
+    if (phone) assert.equal(await hand.run(shows, "What was written so far"), false);
+    const before = phone && done(await call("model.list-usage", {}));
+    if (phone) await phone.killAndReturn(performance.now(), 0);
+    else await session.relaunch();
     await ready();
     await hand.run(async () => {
       const { app } = window as any;
@@ -346,7 +383,14 @@ const restart: Steps = [
     });
     await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")));
     await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); });
-    await hand.until("the reason", shows, "no answer was written");
+    await hand.until("the reason", () => ["no answer was written", "the connection broke"].some(words => document.body.innerText.includes(words)) && !document.body.innerText.includes("Working"));
+    if (phone) {
+      await hand.press("read the interrupted answer", "What was written so far");
+      await hand.until("the part already seen", shows, "Nine of");
+      assert.deepEqual([before.limit, before.lines.length, before.lines[0]?.requests, before.lines[0]?.atMost], [7, 1, 1, 1]);
+      assert.ok(before.cost > 0);
+      assert.deepEqual(done(await call("model.list-usage", {})), before);
+    }
     await hand.picture("1-after-restart");
     assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 1);
     await new Promise(done => setTimeout(done, 1500));
@@ -360,7 +404,13 @@ const restart: Steps = [
     asking.say("Nine.");
     asking.end();
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 3 && !document.body.innerText.includes("Working"));
+    if (phone) {
+      const { lines } = done(await call("model.list-usage", {}));
+      assert.deepEqual([providers.answers.length, lines.length, lines[0]?.requests, lines[0]?.atMost], [2, 1, 2, 1]);
+    }
     await hand.picture("2-next-answer");
   }],
 ];
-await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, passage, note, task, restart }[part as "comment" | "passage" | "note" | "task" | "restart"]]);
+try {
+  await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, passage, note, task, restart, phone: restart }[part as "comment" | "passage" | "note" | "task" | "restart" | "phone"]]);
+} finally { await server.close(); }

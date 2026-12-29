@@ -2,7 +2,7 @@ import type { Act, By, Change } from "./store/act.ts";
 import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
-import { checked, flag, json, key as recordKey, list, maybe, named, one, orNull, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
+import { checked, either, flag, json, key as recordKey, list, maybe, named, one, orNull, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal, type Head } from "./store/table.ts";
 
@@ -26,14 +26,15 @@ export const resolveConflict = operation({
 });
 const settingName = { en: "Change settings", zh: "修改设置" };
 export const updateSettings = operation({
-  id: "config.update", feature: "config.unified-settings", does: "write", agent: "asks", writes: config,
+  id: "config.update", feature: "config.unified-settings", does: "write", agent: "may", writes: config,
   name: settingName, what: settingName, input: shape({ set: fields.values, for: layers }),
   says: (input, language) => `${settingName[language]}: ${JSON.stringify(input)}`,
 });
 const switchName = { en: "Switch a module on or off", zh: "开启或关闭模块" };
 export const switchModule = operation({
-  id: "runtime.switch-module", feature: "runtime.switch-modules", does: "write", agent: "never", writes: config,
+  id: "runtime.switch-module", feature: "runtime.switch-modules", does: "write", agent: "may", writes: config,
   name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
+  output: shape({ along: list(text(80), 200), says: shape({ en: text(1000), zh: text(1000) }) }),
   says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
 export const expired = (at: string | number, now: number) => {
@@ -50,7 +51,7 @@ const selection = checked({ ...selected.json, minItems: 1 }, (value, path) => {
 export const questions = collection({ id: "ops.questions", feature: "ops.dispatch", place: "device", key: { key: question },
   fields: { by: json() as Solid<By>, operation: text(200), says: shape({ en: text(20_000), zh: text(20_000) }), plan: json() as Solid<Plan>, at: text(40) } });
 export const agree = operation({ id: "ops.agree", feature: "ops.dispatch", does: "write", name: agreeName, what: agreeName, agent: "never", writes: [],
-  input: shape({ questions: selection }),
+  input: either(shape({ question }), shape({ questions: selection })),
   output: shape({ answers: list(shape({ question, status: one("waiting", "approved", "plan-changed", "duplicate"), act: orNull(text(100)) }), 50) }),
   says: (_, language) => agreeName[language] });
 const stopName = { en: "Stop waiting for missing changes", zh: "不再等待缺失的修改" };
@@ -98,7 +99,8 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const seen = new Set<string>();
-      return { answers: input.questions.map(question => {
+      const keys = "question" in input ? [input.question] : input.questions;
+      return { answers: keys.map(question => {
         const status = seen.has(question) ? "duplicate" : tx.visible.get(questions, question) ? "waiting" : "plan-changed";
         seen.add(question);
         return { question, status, act: null };
@@ -112,7 +114,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
-          if (change.made) return [{ change, path: GONE, before: [] as Head[] }];
+          if (change.made && change.in !== settings.id && change.in !== deviceSettings.id) return [{ change, path: GONE, before: [] as Head[] }];
           return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
         return { act, steps: steps.flat(), keep: new Set() };
@@ -126,11 +128,11 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           const leave = () => { keep.add(change.in); kept.push(target); };
           if (!of || !before) { leave(); continue; }
           const table = store.table(of), heads = table.heads(id, path), same = (a: string) => table.name(a) === table.name(act.act);
-          if (change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { leave(); continue; }
+          if (path === GONE && change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { leave(); continue; }
           const old = before[0];
           if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
             leave();
-            alternatives.push(target + ": " + before.map(h => h.stamp.act + " = " + JSON.stringify(h.value)).join(", "));
+            alternatives.push(target + ": " + before.map(h => h.stamp.act).join(", "));
             continue;
           }
           if (old && !table.accepts(path, old.value)) { leave(); continue; }

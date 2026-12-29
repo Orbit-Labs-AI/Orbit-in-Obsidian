@@ -1,4 +1,5 @@
 import { accounts, checkAccount, type AccountKey, type Keys } from "../../contracts/auth.ts";
+import { surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 import type { Keychain, Kept } from "./keychain.ts";
 import { providerAt, takes, type Provider } from "./providers.ts";
@@ -47,7 +48,7 @@ export function keyGuardFor(context: Context, chain: Keychain): KeyGuard {
     });
     try {
       until.throwIfAborted();
-      return await send(provider, provider.signIn(kept.key), until);
+      return await send(provider, provider.signIn(kept.key, context.use(surroundings).form !== "computer"), until);
     } finally { stop(); }
   }
 

@@ -63,8 +63,8 @@ async function desk(team = false) {
     return entry;
   };
   const entry = await load(), stop = new AbortController(), rows = () => [...device.orbit.me.all(plans)];
-  const actor = (bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = () => ({ yes: true }), id = "alphaino") =>
-    context.use(agentEntry).open({ from: device.orbit.me, agent: { id, session: "run:here" }, signal: stop.signal, bounds });
+  const actor = (bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = () => ({ yes: true }), id = "alphaino", destination: "own-chat" | "comment:shared" = "own-chat") =>
+    context.use(agentEntry).open({ from: device.orbit.me, answer: { at: destination }, agent: { id, session: "run:here" }, signal: stop.signal, bounds });
   const run = actor(), propose = (changes: readonly Change[], more: Partial<Proposal> = {}) =>
     entry.run({ run, key: "call", on: "request:one", steps: changes, ...more }, stop.signal);
   const pass = () => world.run(world.now + 500);
@@ -81,6 +81,7 @@ async function desk(team = false) {
     const entry = context.use(agentEntry);
     entry.get(run, notes, id);
     assert.equal(entry.drew(run), true);
+    return id;
   };
   return { device, world, orbit, me, make, load, run, actor, propose, pass, allow, rows, stop, readPrivate };
 }
@@ -378,6 +379,16 @@ test("the private question belongs to one team conversation and agent, and its w
   assert.equal(at.rows().find(row => row.state === "waits")?.steps[0]?.because[0], "private");
   at.stop.abort();
   assert.equal((await at.world.finish(later)).state, "over");
+});
+
+test("a step for a shared answer cannot read a private target by opening a fresh actor", { tags: ["agent.approval"] }, async () => {
+  const at = await desk(true), id = await at.readPrivate();
+  const run = at.actor(undefined, "alphaino", "comment:shared");
+  await assert.rejects(at.world.finish(at.propose([{ operation: rename.id, input: { id, title: "shared" }, expect: [at.me.get(notes, id)!.$.revision] }], { run })), {
+    code: "missing",
+  });
+  assert.equal(at.me.get(notes, id)?.title, "first");
+  assert.deepEqual(at.rows(), []);
 });
 
 test("alone a private read does not ask for permission to share with oneself", { tags: ["agent.approval"] }, async () => {

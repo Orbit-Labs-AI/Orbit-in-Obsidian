@@ -8,6 +8,7 @@ import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Orbit, Refusal, type AnyOperation, type Module, type Speaker } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { sampleKeys, StandInProviders, type Mood } from "../../kit/accounts.ts";
+import { modelHost } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -54,7 +55,7 @@ async function open({ device = "computer", keychain = true, seed = 7 }: Setting 
   providers.accepted.add(other).add(third);
   const begin = async () => {
     here.orbit = await world.finish(Orbit.open(here.host(), modules, {
-      ...here.setup(), environment: { device }, services: [offer(net, web.service), ...keychain ? [offer(secrets, vault.service)] : []],
+      ...here.setup(), environment: { device }, services: [offer(net, web.service), modelHost(end.signal, device), ...keychain ? [offer(secrets, vault.service)] : []],
     }));
     await world.finish(here.orbit.caughtUp());
   };
@@ -113,8 +114,8 @@ async function open({ device = "computer", keychain = true, seed = 7 }: Setting 
 const code = (wanted: string) => (error: unknown) => error instanceof Refusal && error.code === wanted;
 const holds = (text: string) => everyKey.some(key => text.includes(key));
 
-test("a key goes into the keychain and to its own provider, and nowhere else", { tags: ["auth.api-key"] }, async () => {
-  const it = await open(), told: unknown[] = [];
+for (const device of ["computer", "phone"] as const) test(`on a ${device} a key goes into the keychain and to its own provider, and nowhere else`, { tags: ["auth.api-key"] }, async () => {
+  const it = await open({ device }), told: unknown[] = [];
   told.push(await it.connect(), await it.connect(sampleKeys.openai, "Own", "openai"), await it.connect(sampleKeys.google, "Free", "google"));
   deepStrictEqual(it.providers.asked, [
     { provider: "anthropic", key: sampleKeys.anthropic }, { provider: "openai", key: sampleKeys.openai }, { provider: "google", key: sampleKeys.google },
@@ -185,7 +186,7 @@ test("only the press of the person connects, changes or removes, and nothing is 
       await rejects(it.world.finish(caller.call(operation as AnyOperation, input)), code("person-only"));
     }
   }
-  await rejects(it.world.finish(agent.call(finishRemoval, { account }, { expect: it.orbit.me.get(accounts, account)!.$.revision })), Refusal);
+  await rejects(it.world.finish(agent.call(finishRemoval, { account }, { expect: it.orbit.me.get(accounts, account)!.$.revision })), code("gone"));
   strictEqual((await it.world.finish(agent.call(checkAccount, { account }))).out.state, "ready");
   deepStrictEqual([(await it.list()).length, it.kept()], [1, before]);
 });
@@ -338,23 +339,30 @@ test("whenever Orbit dies, no key is left that no account knows, and no account 
     replace: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey, entry: KeyEntry) => { await entry.replace({ account, key: third }, it.by()); },
     remove: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey) => { await it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() }); },
   };
-  const seen = new Set<string>();
-  for (const [name, work] of Object.entries(works)) for (let left = 0; left < 14; left++) {
-    const it = await open({ seed: left + 1 }), { account } = await it.connect(), entry = await it.entry();
-    it.here.fuse.left = left;
-    void work(it, account, entry).catch(() => undefined);
-    await it.world.run();
-    await it.restart("killed");
-    const rows = await it.list();
-    strictEqual(it.vault.raw.size <= rows.length, true, `${name} ${left}: a key without an account`);
-    for (const { account } of await it.facts()) await it.call(checkAccount, { account });
-    for (const { state, account } of await it.facts()) if (state === "ready") ok(it.vault.raw.has(`auth/${account}`), `${name} ${left}: ready without a key`);
-    ok(rows.every(({ state }) => state !== "leaving"), `${name} ${left}: still leaving`);
-    seen.add(`${name}: ${rows.map(({ state }) => state).sort().join(" ")}`);
+  for (const [name, work] of Object.entries(works)) {
+    const seen = new Set<string>();
+    const covered = () => name === "connect" ? seen.has("missing ready") || seen.has("ready unchecked")
+      : name === "replace" ? seen.has("missing") || seen.has("unchecked")
+      : seen.has("") && seen.has("ready");
+    for (let left = 0; left < 64; left++) {
+      const it = await open({ seed: left + 1 }), { account } = await it.connect();
+      const entry = await it.entry();
+      it.here.fuse.left = left;
+      const attempt = work(it, account, entry);
+      await it.world.run();
+      const completed = !it.here.fuse.dead;
+      if (completed) await it.world.finish(attempt);
+      await it.restart("killed");
+      const rows = await it.list();
+      strictEqual(it.vault.raw.size <= rows.length, true, `${name} ${left}: a key without an account`);
+      for (const { account } of await it.facts()) await it.call(checkAccount, { account });
+      for (const { state, account } of await it.facts()) if (state === "ready") ok(it.vault.raw.has(`auth/${account}`), `${name} ${left}: ready without a key`);
+      ok(rows.every(({ state }) => state !== "leaving"), `${name} ${left}: still leaving`);
+      seen.add(rows.map(({ state }) => state).sort().join(" "));
+      if (completed && covered()) break;
+    }
+    ok(covered(), `${name} missed an intermediate state: ${JSON.stringify([...seen])}`);
   }
-  ok(seen.has("connect: missing ready") || seen.has("connect: ready unchecked"));
-  ok(seen.has("replace: missing") || seen.has("replace: unchecked"));
-  ok(seen.has("remove: ") && seen.has("remove: ready"));
 });
 
 test("the key serves one address at its own provider, for the account and key that were agreed to", { tags: ["auth.api-key"] }, async () => {
@@ -432,13 +440,13 @@ test("a keychain that can't be read now blocks the account and comes back with a
   strictEqual((await it.call(checkAccount, { account })).state, "ready");
 });
 
-test("a device without a keychain connects nothing and says so", { tags: ["auth.ways"] }, async () => {
-  const it = await open({ keychain: false });
+for (const device of ["computer", "phone"] as const) test(`a ${device} without a keychain connects nothing and says so`, { tags: ["auth.ways"] }, async () => {
+  const it = await open({ device, keychain: false });
   await rejects(it.connect(), code("off"));
   const { ways, blocked } = await it.call(listWays, {});
   strictEqual(blocked?.why, "no-keychain");
   ok(ways.every(one => one.blocked));
-  deepStrictEqual([await it.list(), it.providers.asked.length], [[], 0]);
+  deepStrictEqual([await it.list(), it.kept(), it.providers.asked.length], [[], "", 0]);
 });
 
 test("the ways say which are open, and a subscription is not one of them", { tags: ["auth.ways"] }, async () => {
@@ -448,14 +456,16 @@ test("the ways say which are open, and a subscription is not one of them", { tag
   ]]);
 });
 
-test("accounts survive a restart, and a phone is told that they work on a computer", { tags: ["auth.api-key"] }, async () => {
-  const it = await open(), { account } = await it.connect(), before = await it.list();
+for (const device of ["computer", "phone"] as const) test(`an account on a ${device} survives restart, can change keys and can be removed`, { tags: ["auth.api-key", "auth.remove-account"] }, async () => {
+  const it = await open({ device }), { account } = await it.connect(), before = await it.list();
   await it.restart();
   deepStrictEqual(await it.list(), before);
-  deepStrictEqual(await it.world.finish((await it.keys()).use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async headers => headers, new AbortController().signal)), { "x-api-key": sampleKeys.anthropic });
-  const phone = await open({ device: "phone" });
-  await rejects(phone.connect(), code("off"));
-  await rejects(phone.call(listAccounts, {}), code("off"));
+  deepStrictEqual(await it.world.finish((await it.keys()).use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async headers => headers, new AbortController().signal)), {
+    "x-api-key": sampleKeys.anthropic, ...device === "phone" && { "anthropic-dangerous-direct-browser-access": "true" },
+  });
+  strictEqual((await it.replace(account, other)).state, "ready");
+  await it.remove(account);
+  deepStrictEqual([await it.list(), it.kept()], [[], ""]);
 });
 
 test("a check never sends the old key after the account leaves or gets another key while the keychain is read", { tags: ["auth.key-check", "auth.remove-account"] }, async () => {
@@ -709,4 +719,13 @@ test("finish-removal refuses an account that is not being removed, even without 
   const row = it.orbit.me.get(accounts, account)!;
   await rejects(it.call(finishRemoval, { account }, { expect: row.$.revision }), code("gone"));
   strictEqual((await it.list()).length, 1);
+});
+
+test("the check of a new key runs for the person who entered it", { tags: ["auth.key-check"] }, async () => {
+  const it = await open(), entry = await it.entry(), asked: string[] = [], { caller, press } = it.by();
+  const person: Speaker = { ...caller, signal: caller.signal, by: caller.by, via: caller.via, became: caller.became.bind(caller), may: caller.may.bind(caller),
+    call: ((operation: AnyOperation, ...rest: [unknown]) => { asked.push(operation.id); return caller.call(operation, ...rest); }) as Speaker["call"] };
+  const { account } = await it.world.finish(entry.connect({ provider: "anthropic", label: "Work key", key: sampleKeys.anthropic }, { caller: person, press }));
+  await it.world.finish(entry.replace({ account, key: other }, { caller: person, press: it.by().press }));
+  deepStrictEqual(asked, [createAccount.id, checkAccount.id, updateAccount.id, checkAccount.id]);
 });

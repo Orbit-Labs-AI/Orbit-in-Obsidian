@@ -7,10 +7,10 @@ import { tasks, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Eye, type Key, type Look } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 
-function line(row: Comment, anchors: Discussion["anchors"]): Discussion["lines"][number] {
+function line(row: Comment, anchors: Discussion["anchors"], visible?: ReadonlySet<string>): Discussion["lines"][number] {
   const stamp = row.$.made, by = authorOf(stamp);
   const author = by?.agent ? `${by.person}/${by.agent.id}` : by?.person ?? "unknown author";
-  const reply = row.after ? ` reply to ${row.after}` : "", on = row.about ? anchors.indexOf(row.about) + 1 : 0;
+  const reply = row.after && visible?.has(row.after) ? ` reply to ${row.after}` : "", on = row.about ? anchors.indexOf(row.about) + 1 : 0;
   return {
     key: row.comment, private: row.$.private,
     text: `[${row.comment}] ${author} (${writtenAt(stamp) ?? "unknown time"}${reply}${on ? ", on passage " + on : ""}):\n${row.said.text}`,
@@ -50,6 +50,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
   return [...groups.values()].sort((a, b) => b.thread.$.last.n - a.thread.$.last.n).flatMap(group => {
     const { thread, visible: rows } = projectThread(eye, group.thread, group.rows);
     if (!thread || !rows.length) return [];
+    const visible = new Set(rows.map(row => row.comment));
     const current: string[] = [];
     if (!rows.some(row => row.$.last.n > thread.$.last.n)) {
       current.push(digest(thread.$.revision));
@@ -58,7 +59,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
     }
     return {
       current, key: thread.thread, on: thread.on, anchors: [...thread.anchors], resolved: !!thread.resolved,
-      private: thread.$.private, lines: rows.map(row => line(row, thread.anchors)),
+      private: thread.$.private, lines: rows.map(row => line(row, thread.anchors, visible)),
       revision: revised(thread, rows),
     };
   });
