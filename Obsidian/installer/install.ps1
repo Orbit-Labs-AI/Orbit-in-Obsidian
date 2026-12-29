@@ -48,7 +48,7 @@ $Editions = [ordered]@{
 }
 $PinnedRelease = ''
 $Bundled = $false
-$BuildFiles = @('main.js', 'manifest.json', 'styles.css')
+$BuildFiles = @('manifest.json', 'styles.css', 'main.js')
 $Checksums = 'SHA256SUMS'
 $ApiDefault = 'https://api.github.com'
 $WebDefault = 'https://github.com'
@@ -220,25 +220,94 @@ function Fetch([string]$url, [string]$out, [string]$accept = '') {
 
 function Team-Reason([string]$v) {
   foreach ($s in @('Tools', 'tools')) {
-    foreach ($n in @('sync.json', 'collaboration-plugins.json')) { if (Has (P $v $s 'obsidian' $n)) { return "$s/obsidian/$n" } }
+    foreach ($n in @('sync.json', 'collaboration-plugins.json', 'team-plugins.json', 'protection.json')) { if (Has (P $v $s 'obsidian' $n)) { return "$s/obsidian/$n" } }
   }
   if (Has (P $v '.git' 'orbit-sync') Container) { return '.git/orbit-sync' }
   return ''
 }
 
-function Assert-OrbitNoEnabledLegacy([string[]]$enabled) {
-  foreach ($id in $enabled) {
-    if ($Refuses -ccontains $id -or $id.StartsWith('orbit-collab-')) {
-      Stop-Install "This vault has legacy Orbit plugin $id enabled: use a new vault or disable all legacy Orbit plugins in your test vault, quit Obsidian and retry. Nothing was changed."
+function Assert-OrbitSupportedVault {
+  $marker = ''
+  if (Has (P $vaultPath 'Orbit' 'store-v1.json')) { $marker = 'Orbit/store-v1.json' }
+  elseif (Has (P $vaultPath '.orbit-personal-v1')) { $marker = '.orbit-personal-v1' }
+  else {
+    foreach ($id in @('orbit-service', 'orbit-core-service')) {
+      if (Has (P $pluginsDir $id)) { $marker = "plugins/$id"; break }
+    }
+    if (-not $marker -and (Has (P $pluginsDir 'orbit-personal' 'manifest.json') Leaf)) {
+      $ver = ''
+      try {
+        $doc = Read-Json (P $pluginsDir 'orbit-personal' 'manifest.json')
+        if ($null -ne $doc -and $doc.PSObject.Properties['version']) { $ver = [string]$doc.version }
+      }
+      catch { Stop-U 'This vault may hold an unsupported Personal 0.0.1, but plugins/orbit-personal/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again.' }
+      if ($ver -match '^0\.0\.1(?:$|[+-])') { $marker = 'plugins/orbit-personal 0.0.1' }
+    }
+    if (-not $marker -and (Has (P $pluginsDir 'orbit-identity' 'manifest.json') Leaf)) {
+      $name = ''
+      try {
+        $doc = Read-Json (P $pluginsDir 'orbit-identity' 'manifest.json')
+        if ($null -ne $doc -and $doc.PSObject.Properties['name']) { $name = [string]$doc.name }
+      }
+      catch { Stop-U 'This vault may hold an unsupported Personal 0.0.1, but plugins/orbit-identity/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again.' }
+      if ($name -ceq 'Orbit Personal' -or $name -ceq 'Orbit in Obsidian Personal') { $marker = 'plugins/orbit-identity' }
+    }
+    if (-not $marker) {
+      $collab = Get-ChildItem -LiteralPath $vaultPath -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'collaboration' } | Select-Object -First 1
+      if ($null -ne $collab -and (Has (P $collab.FullName 'store.json') Leaf)) {
+        $moved = ''
+        try {
+          $doc = Read-Json (P $collab.FullName 'store.json')
+          if ($null -ne $doc -and $doc.PSObject.Properties['movedBy']) { $moved = [string]$doc.movedBy }
+        }
+        catch { Stop-U "This vault may hold an unsupported Personal 0.0.1, but $($collab.Name)/store.json cannot be read as JSON. Repair or remove it, then run this installer again." }
+        if ($moved -ceq 'me') { $marker = "$($collab.Name)/store.json" }
+      }
     }
   }
+  if ($marker) {
+    Stop-U "This vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run this installer again."
+  }
+}
+
+function Test-OldSharedList {
+  if ($Edition -cne 'orbit' -or $Uninstall -or -not $teamReason) { return $false }
+  if (-not (Has (P $vaultPath '.git'))) { return $false }
+  $rel = '.obsidian/community-plugins.json'
+  if (Get-Command git -ErrorAction SilentlyContinue) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & git -C $vaultPath --no-optional-locks ls-files --error-unmatch -- $rel 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) { return $true }
+      & git -C $vaultPath --no-optional-locks check-ignore -q -- $rel 2>$null | Out-Null
+      $code = $LASTEXITCODE
+      if ($code -eq 1) { return $true }
+      if ($code -eq 0) { return $false }
+    } catch {} finally { $ErrorActionPreference = $prev }
+  }
+  $ignore = P $vaultPath '.gitignore'
+  if (-not (Has $ignore Leaf)) { return $true }
+  $ignored = $false
+  foreach ($line in [System.IO.File]::ReadAllLines($ignore, $Utf8)) {
+    $one = $line.Trim()
+    if (-not $one -or $one.StartsWith('#')) { continue }
+    $negated = $false
+    if ($one.StartsWith('!')) { $negated = $true; $one = $one.Substring(1) }
+    while ($one.StartsWith('/')) { $one = $one.Substring(1) }
+    while ($one.EndsWith('/')) { $one = $one.Substring(0, $one.Length - 1) }
+    if ($one -cin @('.obsidian', '.obsidian/*', '.obsidian/**', '.obsidian/community-plugins.json', 'community-plugins.json')) {
+      $ignored = -not $negated
+    }
+  }
+  return -not $ignored
 }
 
 function Assert-Vault([string]$ListFile = $enabledFile) {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
   $enabled = Read-Plugins $ListFile $enabledFile
   if ($Edition -eq 'orbit') {
-    if (-not $Uninstall) { Assert-OrbitNoEnabledLegacy $enabled }
+    if (-not $Uninstall) { Assert-OrbitSupportedVault }
     foreach ($id in $Plugins) {
       $dir = P $pluginsDir $id
       Assert-Path $dir $true
@@ -441,19 +510,22 @@ function Invoke-Changes {
   $oldList = if (Has $savedList Leaf) { $savedList } else { '' }
   Assert-Vault $savedList
   $items = Read-Plugins $savedList $enabledFile
+  $count = 0
   $listChanged = $false
-  if ($Uninstall) {
-    $next = @($items | Where-Object { $Plugins -cnotcontains $_ })
-    $count = $items.Count - $next.Count
-    $listChanged = ($count -gt 0)
-  } else {
-    $added = @($Plugins | Where-Object { $items -cnotcontains $_ })
-    $next = @($items) + @($added)
-    $count = $added.Count
-    $listChanged = ($count -gt 0 -or -not $oldList)
+  if (-not $script:SharedList) {
+    if ($Uninstall) {
+      $next = @($items | Where-Object { $Plugins -cnotcontains $_ })
+      $count = $items.Count - $next.Count
+      $listChanged = ($count -gt 0)
+    } else {
+      $added = @($Plugins | Where-Object { $items -cnotcontains $_ })
+      $next = @($items) + @($added)
+      $count = $added.Count
+      $listChanged = ($count -gt 0 -or -not $oldList)
+    }
+    $nextList = P $work 'next-list'
+    if ($listChanged) { Write-Plugins $nextList $next }
   }
-  $nextList = P $work 'next-list'
-  if ($listChanged) { Write-Plugins $nextList $next }
   foreach ($id in $Plugins) {
     $dir = P $pluginsDir $id
     if (Has $dir) {
@@ -463,17 +535,27 @@ function Invoke-Changes {
   }
   Assert-EnabledUnchanged $oldList
   $script:Installing = $true
-  if (-not $Uninstall) { Ensure-Folder $configDir; Ensure-Folder $pluginsDir }
-  foreach ($id in $Plugins) {
-    $dir = P $pluginsDir $id
-    if (-not $Uninstall) { Ensure-Folder $dir }
-    foreach ($n in $BuildFiles) {
-      $source = if ($Uninstall) { '' } else { P $stage $id $n }
-      Change-File (P $dir $n) (P $backup $id $n) $source
+  if (-not $Uninstall) {
+    Ensure-Folder $configDir; Ensure-Folder $pluginsDir
+    foreach ($id in $Plugins) {
+      Ensure-Folder (P $pluginsDir $id)
+      foreach ($n in @('styles.css', 'manifest.json', 'main.js')) { Change-File (P $pluginsDir $id $n) (P $backup $id $n) (P $stage $id $n) }
+    }
+    foreach ($id in $Plugins) { Assert-SameFile (P $pluginsDir $id 'main.js') (P $stage $id 'main.js') }
+    if ($listChanged) { Change-File $enabledFile $savedList $nextList }
+    else { Assert-EnabledUnchanged $oldList }
+  } else {
+    if ($listChanged) { Change-File $enabledFile $savedList $nextList }
+    else { Assert-EnabledUnchanged $oldList }
+    foreach ($id in $Plugins) {
+      $dir = P $pluginsDir $id
+      if (Has $dir) { Change-File (P $dir 'main.js') (P $backup $id 'main.js') '' }
+    }
+    foreach ($id in $Plugins) {
+      $dir = P $pluginsDir $id
+      if (Has $dir) { foreach ($n in @('styles.css', 'manifest.json')) { Change-File (P $dir $n) (P $backup $id $n) '' } }
     }
   }
-  if ($listChanged) { Change-File $enabledFile $savedList $nextList }
-  else { Assert-EnabledUnchanged $oldList }
   foreach ($change in $script:Touched) { Assert-SameFile $change.Dest $change.Next }
   if (-not $listChanged) { Assert-EnabledUnchanged $oldList }
   $script:Installing = $false
@@ -586,6 +668,7 @@ function Expand-Plugin([string]$arc, [string]$id, [string]$st) {
 $work = $null
 $installing = $false
 $script:PreservedList = $false
+$script:SharedList = $false
 $backup = $null
 $created = @()
 $script:Touched = @()
@@ -641,6 +724,7 @@ try {
     }
     Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault. Check the plugin versions on every device."
   }
+  $script:SharedList = Test-OldSharedList
   $work = P ([System.IO.Path]::GetTempPath()) ('orbit-install-' + [guid]::NewGuid().ToString('N')); Mkdir $work; $backup = P $work 'backup'
 
   if ($Uninstall) {
@@ -758,17 +842,25 @@ try {
     if ($DryRun) {
       foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { Say "  file    $id/$n" } }
       $cur = Read-Plugins $enabledFile
-      $toEnable = @($Plugins | Where-Object { $cur -cnotcontains $_ })
-      if ($toEnable.Count -gt 0) { Say ('  community-plugins.json: enable ' + ($toEnable -join ' ')) }
-      else { Say '  community-plugins.json: no change' }
+      if ($script:SharedList) { Say '  community-plugins.json: no change (this team shares its plugin list through Orbit Sync)' }
+      else {
+        $toEnable = @($Plugins | Where-Object { $cur -cnotcontains $_ })
+        if ($toEnable.Count -gt 0) { Say ('  community-plugins.json: enable ' + ($toEnable -join ' ')) }
+        else { Say '  community-plugins.json: no change' }
+      }
     }
     Say "Every archive matches $Checksums. The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them."
     if ($older.Count -gt 0 -and -not $Downgrade) { Stop-U ("The release is older than what the vault has (" + ($older -join ', ') + '). Pass -Downgrade to install it anyway.') }
     if ($DryRun) { Say 'Dry run: every archive was verified; nothing was changed.' }
     else {
       $addedCount = Invoke-Changes
-      Say "Installed $Product. Plugins: $($plan.Count) total, $addedCount newly enabled. Existing settings were kept."
-      Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins."
+      if ($script:SharedList) {
+        Say "Installed $Product. Plugins: $($plan.Count) total, community-plugins.json was left unchanged because this team shares its plugin list through Orbit Sync."
+        Say 'Next: stop sharing the active plugin list (or let a maintainer roll Orbit out), then enable Orbit in Settings > Community plugins.'
+      } else {
+        Say "Installed $Product. Plugins: $($plan.Count) total, $addedCount newly enabled. Existing settings were kept."
+        Say 'Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar.'
+      }
     }
   }
 } catch [InstallStop] {

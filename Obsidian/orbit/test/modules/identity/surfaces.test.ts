@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { settingsParts, statusItems } from "../../../src/kernel/index.ts";
 import type { Line } from "../../../src/kernel/index.ts";
 import { waiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
-import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
+import { page, trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { drawWorkspace } from "../../../src/modules/identity/overview.ts";
 import { meet, Seat } from "./seats.ts";
+import { pressedId, pressesOf } from "../../kit/lines.ts";
 
 const partOf = (seat: Seat, id: string, signal: AbortSignal) => new Promise<() => readonly Line[]>(resolve => {
   let last: readonly Line[] | null = null;
@@ -32,9 +33,10 @@ for (const unsigned of [true, false]) {
     });
     const lines = await partOf(mac, "identity.overview", stop.signal);
     const said = () => lines().map(line => line.kind === "item" ? [line.name.en, line.beside?.en, line.beside?.zh] : [line.kind]);
-    assert.deepEqual(said(), [["Mac", "This device", "这台设备"], ["AlphainO", undefined, undefined], ["act"]]);
+    assert.deepEqual(said(), [["row"], ["Mac", "This device", "这台设备"], ["AlphainO", undefined, undefined]]);
+    assert.deepEqual(lines().flatMap(pressesOf).map(pressedId), [page.id], "one way leads to the page, and nothing else is offered");
     await mac.press(updateAgent, { agent: "alphaino", name: "Harbour" });
-    assert.deepEqual(said()[1], ["Harbour", undefined, undefined]);
+    assert.deepEqual(said()[2], ["Harbour", undefined, undefined]);
   });
 }
 
@@ -46,12 +48,13 @@ test("Settings say whom the vault is for: alone without a word about others, in 
     await mac.orbit.close();
   });
   const [alone, ...more] = (await partOf(mac, "identity.workspace", stop.signal))();
-  assert.ok(alone?.kind === "item" && !more.length);
-  assert.deepEqual([alone.name.zh, alone.name.en, alone.beside?.zh.split("，Orbit")[0]], ["工作空间", "Workspace", "这个仓库是个人空间，供你和你的 Agent 使用"]);
+  assert.ok(alone?.kind === "state" && !more.length);
+  assert.deepEqual([alone.name.zh, alone.name.en, alone.says?.zh.split("，Orbit")[0]], ["个人空间", "Personal workspace", "这个仓库是个人空间，供你和你的 Agent 使用"]);
   assert.doesNotMatch(JSON.stringify(alone), /成员|团队|维护者|别人|其他人|\b(members?|teams?|maintainers?|others|people)\b/i);
   let team: readonly Line[] = [];
   drawWorkspace({ workspace: { kind: "team", name: "Coastal birds" } }, lines => { team = lines; });
-  assert.ok(team[0]?.kind === "item" && team[0].beside?.zh.startsWith("“Coastal birds”是团队空间") && team[0].beside.en.startsWith("“Coastal birds” is a team workspace"));
+  assert.ok(team[0]?.kind === "state" && team[0].says?.zh.startsWith("“Coastal birds”是团队空间") && team[0].says.en.startsWith("“Coastal birds” is a team workspace"));
+  assert.deepEqual(team[0].name, { zh: "团队空间：Coastal birds", en: "Team workspace: Coastal birds" });
 });
 
 const waitingOf = (seat: Seat, signal: AbortSignal) => new Promise<WaitingSource>(resolve => {

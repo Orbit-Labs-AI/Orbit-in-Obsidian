@@ -4,6 +4,7 @@ import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { createDom } from "../../../../orbit-testkit/dom.mjs";
 import { createFakeObsidianSyncApp } from "../obsidian-sync/fake-app.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
@@ -475,25 +476,22 @@ test("small files stay while another device shares the folder and nothing proves
 });
 
 async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, sync: unknown = { enabled: false }, manifests: Record<string, { name: string; version: string }> = {}, isMobile = false) {
-  const messages: { message: unknown; duration?: number }[] = [];
-  const style = () => ({ getPropertyValue: () => "", setProperty() {}, removeProperty() {} });
-  const document = Object.assign(new EventTarget(), {
-    body: { ownerDocument: null, style: style(), classList: { contains: () => false, add() {}, toggle() {}, remove() {} } },
-    documentElement: { style: style() },
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    createDocumentFragment: () => ({ createDiv: () => ({}) }),
-  });
-  Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
+  const listed: { message: unknown; duration?: number }[] = [];
+  const dom = createDom({ language: "en" }), document = dom.document;
+  Object.assign(dom.window, { requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
+  Object.assign(globalThis, { window: dom.window, document, activeWindow: dom.window, activeDocument: document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
   t.after(() => {
+    dom.dispose?.();
     Reflect.deleteProperty(globalThis, "window");
     Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "activeWindow");
+    Reflect.deleteProperty(globalThis, "activeDocument");
     Reflect.deleteProperty(globalThis, "requestAnimationFrame");
     Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
   });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class PopoverSuggest {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseFrontMatterAliases = frontmatter => frontmatter?.aliases ?? null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export const addIcon = () => {}; export const removeIcon = () => {}; export class Plugin { manifest = { id: 'orbit', version: '0.1.0-dev.24', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() { this.app.registrations.push('view'); } registerDomEvent() {} addSettingTab() { this.app.registrations.push('settings'); } addCommand(command) { this.app.registrations.push('command'); return command; } removeCommand() {} addStatusBarItem() { this.app.registrations.push('status'); return {dataset:{},setAttribute(){},setText(){}}; } addRibbonIcon() { this.app.registrations.push('ribbon'); return { detach() {} }; } registerMarkdownCodeBlockProcessor() { this.app.registrations.push('fence'); } async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { this.app.registrations.push('child'); child.onload?.(); return child; } removeChild(child) { child.onunload?.(); return child; } registerEditorExtension() { this.app.registrations.push('editor'); } registerMarkdownPostProcessor() {} registerObsidianProtocolHandler() {} } export class MarkdownView {} export const editorLivePreviewField = {}; export const editorInfoField = {}; export class ButtonComponent { static choices = new Map(); setButtonText(text) { this.text = text; return this; } onClick(click) { ButtonComponent.choices.set(this.text, click); return this; } } export class Notice { static active = 0; static total = 0; constructor(message, duration) { globalThis.__orbitTestNotices?.push({ message, duration }); Notice.active++; Notice.total++; } hide() { Notice.active--; ButtonComponent.choices.clear(); } } export const getLanguage = () => 'en'; export const apiVersion = '1.16.2'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope { register() { return () => {}; } } export class PopoverSuggest {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseFrontMatterAliases = frontmatter => frontmatter?.aliases ?? null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export const addIcon = () => {}; export const removeIcon = () => {}; export class Plugin { manifest = { id: 'orbit', version: '0.1.0-dev.24', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() { this.app.registrations.push('view'); } registerDomEvent() {} addSettingTab() { this.app.registrations.push('settings'); } addCommand(command) { this.app.registrations.push('command'); return command; } removeCommand() {} addStatusBarItem() { this.app.registrations.push('status'); return globalThis.document.createElement('span'); } addRibbonIcon() { this.app.registrations.push('ribbon'); return globalThis.document.createElement('span'); } registerMarkdownCodeBlockProcessor() { this.app.registrations.push('fence'); } async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { this.app.registrations.push('child'); child.onload?.(); return child; } removeChild(child) { child.onunload?.(); return child; } registerEditorExtension() { this.app.registrations.push('editor'); } registerMarkdownPostProcessor() {} registerObsidianProtocolHandler() {} } export class MarkdownView {} export const editorLivePreviewField = {}; export const editorInfoField = {}; export class ButtonComponent { static choices = new Map(); setButtonText(text) { this.text = text; return this; } onClick(click) { ButtonComponent.choices.set(this.text, click); return this; } } export class Notice { static active = 0; static total = 0; constructor(message, duration) { globalThis.__orbitTestNotices?.push({ message, duration }); Notice.active++; Notice.total++; } hide() { Notice.active--; ButtonComponent.choices.clear(); } } export const getLanguage = () => 'en'; export const apiVersion = '1.16.2'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
@@ -519,13 +517,26 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     containerEl: { ownerDocument: { defaultView: window, querySelector: () => null } },
   };
   const registrations: string[] = [];
-  Object.assign(globalThis, { __orbitTestNotices: messages });
+  Object.assign(globalThis, { __orbitTestNotices: listed });
   t.after(() => { Reflect.deleteProperty(globalThis, "__orbitTestNotices"); });
+  const seenCards = new WeakSet<Element>();
+  const messages = new Proxy(listed, {
+    get(target, key) {
+      for (const card of document.querySelectorAll(".orbit-toast-card")) {
+        if (seenCards.has(card)) continue;
+        const text = card.querySelector(".orbit-toast-text")?.textContent;
+        if (!text) continue;
+        seenCards.add(card);
+        listed.push({ message: text });
+      }
+      return Reflect.get(target, key);
+    },
+  });
   const rawListeners: ((path: string) => void)[] = [];
   const plugins = { manifests, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const metadataCache = { resolvedLinks: {}, unresolvedLinks: {}, getFirstLinkpathDest() { return null; }, on() {}, offref() {} };
   const storage = new Map<string, unknown>();
-  const app = { isMobile, registrations, plugins, appId: "vault", loadLocalStorage: (key: string) => storage.get(key) ?? null, saveLocalStorage: (key: string, value: unknown) => { if (value === null) storage.delete(key); else storage.set(key, value); }, internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); return fn; }, offref(ref: unknown) { const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const app = { isMobile, registrations, plugins, appId: "vault", keymap: { pushScope() { return this; }, popScope() { return this; } }, loadLocalStorage: (key: string) => storage.get(key) ?? null, saveLocalStorage: (key: string, value: unknown) => { if (value === null) storage.delete(key); else storage.set(key, value); }, internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); return fn; }, offref(ref: unknown) { const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: import("../../../src/platform/host/start.ts").Running; pages?: import("../../../src/platform/pages/obsidian.ts").PagesRuntime })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
@@ -1054,6 +1065,7 @@ test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["tra
 });
 
 test("on a phone beside installed old plugins, Orbit shows a notice; on desktop it stays quiet", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
   const adapter = obsidian();
   await adapter.write(".obsidian/community-plugins.json", '["orbit","orbit-board"]');
   const manifests = { "orbit-board": { name: "Orbit Board", version: "0.1.0" } };

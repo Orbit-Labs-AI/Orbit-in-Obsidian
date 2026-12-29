@@ -24,7 +24,7 @@ Orbit brings tasks and reviews into your Obsidian vault. You can [organize a pro
   <em>Each subtask covers one check: photos, captions, or dates.</em>
 </p>
 
-> This internal development build is for isolated tests only. Use a new, empty vault with made-up notes. Do not enable earlier Orbit plugins alongside it or rely on team access controls.
+> This internal development build is for isolated tests only. Use a new, empty vault with made-up notes and read [Update and migrate](docs/update.md) before moving a vault with earlier Orbit plugins. Do not rely on team access controls.
 
 [Full guide](docs/README.md) · [Platform compatibility](SUPPORT.md#platform-status) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
@@ -37,7 +37,7 @@ Use [Obsidian](https://obsidian.md/) 1.15.0 or later on a computer. Check the [r
 3. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows. On Linux, run `bash ./install.sh` in the extracted folder. Check the full path and confirm `Orbit Test` or enter its number. This adds and enables just one plugin, `orbit`.
 4. Reopen the vault. Under “Settings → Community plugins”, allow community plugins for this test vault if prompted and check that Orbit in Obsidian is on. Close Settings. If **Orbit is ready** appears, review the settings and select **Start**.
 
-If you have a plugin-only ZIP or a source build, use [manual installation](docs/install.md#manual-installation) instead. For an existing test vault, read [Update and migrate](docs/update.md) first.
+If you have a plugin-only ZIP or a source build, use [manual installation](docs/install.md#manual-installation) instead. For an existing test vault, read [Update and migrate](docs/update.md) first. If you used an earlier Orbit made of several plugins, leave the old plugins enabled, run the installer, and click **Orbit is asleep. Check the switch** in the status bar to switch over; the old records are copied, and the original files stay as they are.
 
 <details>
 <summary>Build from source with Git and Node.js 22.19.0 or later</summary>

@@ -978,7 +978,7 @@ if (scenario === "solo-private") {
     });
     await hand.until("settings shows split status card", () => {
       const text = document.body.innerText;
-      return text.includes("Current counts:") || text.includes("当前统计：");
+      return text.includes("Names, order and visibility of panes") || text.includes("分栏的名称、顺序与显示");
     });
     await settle();
     await hand.picture("settings");

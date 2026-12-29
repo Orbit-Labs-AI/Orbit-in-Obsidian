@@ -114,6 +114,6 @@ test("an agent has none of its maintainer's rights over folders, notes and what 
     owners: [{ person: "bob", by: { person: "bob", maintained: false } }], editors: [], edits: { is: "owners", by: { person: "bob", maintained: false }, old: false },
   }] as never, { enforced: true, people: () => ({ owner: "bob", unclear: false, authors: ["bob"] }), maintainers: () => ["admin"], nameOf: (person: string) => ({ zh: person, en: person }) } as never);
   const asked = { ...by, ...rights } as never;
-  deepStrictEqual([rights.maintains, judge.may({ does: "edit", path: "Notes/bob.md" }, asked).yes, judge.sets("Projects", true, asked).yes, judge.may({ does: "look-after", path: "Projects" }, asked).yes], [false, false, false, false]);
+  deepStrictEqual([rights.maintains, judge.may({ does: "edit", path: "Notes/bob.md" }, asked).yes, judge.sets("Projects", true, asked).yes, judge.may({ does: "look-after" }, asked).yes], [false, false, false, false]);
   equal(localRights({ ...here, workspace: { kind: "solo", name: "Mine" } }, by).maintains, true, "alone there is no maintainer to ask");
 });

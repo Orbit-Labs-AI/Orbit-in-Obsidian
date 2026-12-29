@@ -543,13 +543,17 @@ test("what two devices wrote without knowing of each other stands there in both 
   }
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
   deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
-  const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
-  for (const word of ["Title has two versions", "Title A", "Title B", "Me", "Somebody not known yet"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
-  for (const word of ["我", "尚未识别的人"]) ok(bars.some(bar => bar.text[0]!.includes(word)), word);
-  ok(bars.every(bar => !bar.text[0]!.includes("bob") && !bar.text[1]!.includes("bob")));
+  const bars = (view.rivals() as readonly unknown[]).map(bar => given(bar) as { text: readonly string[]; body: unknown });
+  const halves = bars.map(bar => { const pair = given(bar.body) as { first: { head: unknown; body: unknown; act: unknown }; second: { head: unknown; body: unknown; act: unknown } }; return [pair.first, pair.second]; });
+  const said = (node: unknown): readonly string[] => Array.isArray(node) ? node.flatMap(said) : node && typeof node === "object" && "props" in node ? ((node as { props: { text?: readonly string[] } }).props.text ?? []) : [];
+  const told = [...bars.flatMap(bar => [bar.text]), ...halves.flat().flatMap(half => [said(half.head), said(half.body)])];
+  for (const word of ["Two versions of the title", "Title A", "Title B", "Me", "Somebody not known yet"]) ok(told.some(one => one.some(text => text.includes(word))), word);
+  for (const word of ["标题有两个版本", "我", "尚未识别的人"]) ok(told.some(one => one.some(text => text.includes(word))), word);
+  ok(told.every(one => one.every(text => !text.includes("bob"))));
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
   deepStrictEqual(page.troubles.peek().get("finish")?.says.en, "It has two versions. Choose one of them first.");
-  const chosen = bars.find(bar => bar.text[1]!.startsWith("Title"))!.exits;
+  const chosen = halves[bars.findIndex(bar => bar.text[1]!.includes("the title"))]!.map(half => given(half.act) as { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> });
+  deepStrictEqual(chosen.map(one => one.label[1]), ["Keep this one", "Keep this one"]);
   strictEqual(await world.finish(chosen[1]!.onPress({ event: click })), true);
   strictEqual(await world.finish(page.settle(page.rivals.peek()[0]!, "this", click)), true);
   await world.run();
@@ -565,8 +569,8 @@ test("a choice between two versions counts only for the two that were shown; a t
   await world.finish(a.me.call(updateTask, { tasks: [key!], status: "in-progress" }, { expect: a.me.get(tasks, key!)!.$.revision }));
   await world.finish(b.me.call(updateTask, { tasks: [key!], status: "backlog" }, { expect: b.me.get(tasks, key!)!.$.revision }));
   await meet();
-  const page = await a.open(key!), view = viewOf(a, page), [old] = page.rivals.peek();
-  deepStrictEqual([page.rivals.peek().map(one => one.field), (["In progress", "Backlog"]).every(one => given(((view.rivals() as unknown[][])[0])![0]).text[1].includes(one))], [["status"], true]);
+  const page = await a.open(key!), view = viewOf(a, page), [old] = page.rivals.peek(), bar = given((view.rivals() as unknown[])[0]) as { body: unknown }, halves = (() => { const pair = given(bar.body) as { first: { body: unknown }; second: { body: unknown } }; return [pair.first, pair.second]; })(), shown = halves.map(half => given(half.body).text[1] as string);
+  deepStrictEqual([page.rivals.peek().map(one => one.field), ["In progress", "Backlog"].every(one => shown.some(text => text.includes(one)))], [["status"], true]);
   await world.finish(b.me.call(resolveConflict, { of: tasks.id, key: key!, field: "status", take: "shown" }, { expect: b.me.get(tasks, key!)!.$.revision }));
   await meet();
   strictEqual(await world.finish(page.settle(old!, "other", click)), false);

@@ -114,7 +114,7 @@
 | --- | --- |
 | 类型 | 外部操作 |
 | 权限 | 仅限本人 |
-| 所属功能 | `store.erase-private` |
+| 所属功能 | `store.erase-shared` |
 
 #### 输入
 
