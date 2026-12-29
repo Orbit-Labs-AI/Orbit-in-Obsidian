@@ -277,6 +277,7 @@ export const chatView = view({
 });
 
 export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });
+export const sourcesGift = give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } });
 
 export const alphainoModule = contract({
   id: "alphaino",
@@ -287,13 +288,13 @@ export const alphainoModule = contract({
   },
   collections: [chats, nexts, readings, turns],
   reads: [requests, answers],
-  operations: { addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, sendQuestion, setNext, updateChat },
+  operations: { addAnswer, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, restoreChat, sendQuestion, setNext, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
   },
   settings: [answerLength, instructions],
-  gives: [driverGift],
+  gives: [driverGift, sourcesGift],
 });
 
 /**
@@ -308,6 +309,5 @@ export const toBuild = {
       way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
     ],
   },
-  below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },
   passage: { gives: [give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } })] },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;
