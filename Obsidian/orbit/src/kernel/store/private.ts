@@ -1,4 +1,4 @@
-import { isPrivateVaultPath, mentionsPrivateFolder, privateFolder } from "../../shared/orbit-root.ts";
+import { isPrivateVaultPath, legacyPrivateFolder, mentionsPrivateFolder, privateFolder } from "../../shared/orbit-root.ts";
 import type { Change } from "./act.ts";
 import { decoded, writeWhole, type Disk, type Host } from "./host.ts";
 import type { Health } from "./record.ts";
@@ -55,8 +55,8 @@ export function separate(): never {
 }
 
 export const beforeSharing = {
-  en: `Anyone you share this vault or its history with can see what it contains, including any copies of ${privateFolder}. Check both before connecting a team.`,
-  zh: `共享仓库或其历史后，对方能看到其中的内容，包括 ${privateFolder} 的任何副本。连接团队前请检查仓库及其历史。`,
+  en: `Anyone you share this vault or its history with can see what it contains, including any copies of ${privateFolder} or ${legacyPrivateFolder}. Check both before connecting a team.`,
+  zh: `共享仓库或其历史后，对方能看到其中的内容，包括 ${privateFolder} 和 ${legacyPrivateFolder} 的任何副本。连接团队前请检查仓库及其历史。`,
 };
 const here = { en: "This vault is shared. Private work stays on this device only.", zh: "此仓库由团队共享。私密内容仅保存在这台设备上。" };
 const excluded = { en: "Private files are not shared.", zh: "私密文件不会共享。" };
@@ -91,14 +91,14 @@ export class PrivateFolder {
     const sync = () => privacy?.sharedSync || this.#host.carrier?.kind === "obsidian-sync";
     if (!sync() && (this.#host.carrier?.kind === "git" || privacy?.git)) {
       if (!privacy?.git) throw new Refusal("private", {
-        en: `Private work is not available in this Git team yet. Orbit cannot verify that ${privateFolder} is excluded.`,
-        zh: `此 Git 团队暂不支持私密内容。Orbit 无法确认已排除 ${privateFolder}。`,
+        en: `Private work is not available in this Git team yet. Orbit cannot verify that ${privateFolder} and ${legacyPrivateFolder} are excluded.`,
+        zh: `此 Git 团队暂不支持私密内容。Orbit 无法确认已排除 ${privateFolder} 和 ${legacyPrivateFolder}。`,
       });
       const proof = await Promise.resolve().then(privacy.git).catch(() => "unknown");
       if (!sync()) {
         if (proof === "excluded") return disk;
         throw new Refusal("private", {
-          en: `Orbit could not verify that ${privateFolder} is excluded from team Git and its history. Nothing private was written.`,
+          en: `Orbit could not verify that ${privateFolder} and ${legacyPrivateFolder} are excluded from team Git and its history. Nothing private was written.`,
           zh: `无法确认团队 Git 及其历史已排除 ${privateFolder}。未写入私密内容。`,
         });
       }

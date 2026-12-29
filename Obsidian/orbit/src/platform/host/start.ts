@@ -1,4 +1,4 @@
-import { orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
+import { legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
@@ -179,8 +179,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const time = options.clock;
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
-      tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder} and its history before sharing this vault.`,
-        zh: `检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 ${privateFolder} 及其历史。` });
+      tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder}, ${legacyPrivateFolder} and the vault history before sharing.`,
+        zh: `检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 ${privateFolder}、${legacyPrivateFolder} 和仓库历史。` });
       options.restart();
     });
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");

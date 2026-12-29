@@ -1,8 +1,8 @@
 export const orbitRoot = "Orbit-Ob", legacyOrbitRoot = "Orbit";
 export const orbitFolder = orbitRoot + "/", legacyOrbitFolder = legacyOrbitRoot + "/";
 export const logRoot = orbitFolder + "log", logFolder = logRoot + "/";
-export const privateFolder = orbitFolder + "private/";
-export const privateFolders = [privateFolder, legacyOrbitFolder + "private/"] as const;
+export const privateFolder = orbitFolder + "private/", legacyPrivateFolder = legacyOrbitFolder + "private/";
+export const privateFolders = [privateFolder, legacyPrivateFolder] as const;
 export const readmePath = orbitFolder + "README.md", taskPage = orbitFolder + "Tasks.md";
 
 const roots = [orbitRoot, legacyOrbitRoot].map(name => name.toLowerCase());

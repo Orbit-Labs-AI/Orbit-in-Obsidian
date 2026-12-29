@@ -1,7 +1,7 @@
 import { generatedTasks, renderStoreReadme } from "../../contracts/store-pages.ts";
 import { decodeLog, logChecksum } from "../../kernel/store/log.ts";
 import { privateFileHash, sha256Hex } from "../../kernel/store/private.ts";
-import { legacyOrbitFolder, legacyOrbitRoot, orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
+import { legacyOrbitFolder, legacyOrbitRoot, legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
 import { hash } from "./device.ts";
 import type { Local } from "./local.ts";
 import type { Tell } from "./messages.ts";
@@ -110,14 +110,14 @@ export function rootMigration(access: Access) {
     if (collisions.length) {
       const first = collisions[0]!;
       tell({
-        en: `Orbit kept both versions of ${collisions.length} conflicting file(s). Compare ${legacyOrbitFolder}${first} with ${orbitFolder}${first}. Nothing was overwritten.`,
+        en: `Orbit kept both versions. Files in conflict: ${collisions.length}. Compare ${legacyOrbitFolder}${first} with ${orbitFolder}${first}. Nothing was overwritten.`,
         zh: `有 ${collisions.length} 个文件冲突，Orbit 已保留两个版本。请对比 ${legacyOrbitFolder}${first} 和 ${orbitFolder}${first}。未覆盖任何文件。`,
       });
     }
     if (deferred) {
       tell({
-        en: `Private files remain in ${legacyOrbitFolder}private/. Exclude both private folders from shared sync and reload Orbit to finish copying them.`,
-        zh: `私密文件仍在 ${legacyOrbitFolder}private/。请在共享同步中排除新旧两个私密文件夹，再重新加载 Orbit 完成复制。`,
+        en: `Private files remain in ${legacyPrivateFolder}. Exclude both private folders from shared sync and reload Orbit to finish copying them.`,
+        zh: `私密文件仍在 ${legacyPrivateFolder}。请在共享同步中排除新旧两个私密文件夹，再重新加载 Orbit 完成复制。`,
       });
       return;
     }
