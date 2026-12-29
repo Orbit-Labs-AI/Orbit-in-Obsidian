@@ -28,7 +28,7 @@ export default implement(gitModule, context => {
         }
         toast(ui.here, {
           key: "git.open",
-          text: ["助手想打开 Git 备份页", "Your agent wants to show you Git backups"],
+          text: ["Agent 想打开 Git 备份页", "Your agent wants to show you Git backups"],
           action: { label: ["打开", "Open"], onPress: open },
           lasting: true,
         });

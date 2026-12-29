@@ -73,6 +73,14 @@ export const PAGES: readonly Page[] = [
           "zh": "窗口",
           "en": "Window"
         }
+      },
+      {
+        "id": "work",
+        "level": "advanced",
+        "name": {
+          "zh": "任务和决策",
+          "en": "Tasks and decisions"
+        }
       }
     ],
     "advanced": [
@@ -103,6 +111,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "移走内容后原处留下什么",
         "en": "what stays after moving text"
+      },
+      {
+        "of": [
+          "detail.open-notes"
+        ],
+        "zh": "从条目打开的笔记用哪个标签页",
+        "en": "which tab a note opens in"
       }
     ]
   },
@@ -310,6 +325,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
+      },
+      {
+        "of": [
           "diagram."
         ],
         "zh": "示意图",
@@ -335,6 +357,15 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "评论",
           "en": "Comments"
+        }
+      },
+      {
+        "id": "citations",
+        "level": "advanced",
+        "module": "cite",
+        "name": {
+          "zh": "文献引用",
+          "en": "Citations"
         }
       },
       {
@@ -399,6 +430,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "链接卡片的样子",
         "en": "how link cards look"
+      },
+      {
+        "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
       },
       {
         "of": [
@@ -778,7 +816,8 @@ export const PAGES: readonly Page[] = [
     ],
     "parts": [
       "system.state",
-      "store.state"
+      "store.state",
+      "forge.maintenance"
     ],
     "tells": "system.state",
     "groups": [

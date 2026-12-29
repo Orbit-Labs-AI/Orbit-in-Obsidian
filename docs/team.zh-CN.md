@@ -21,6 +21,7 @@
 | [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
+| [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
 | [请别人的 Agent 做事](guide/others-agents.zh-CN.md) | 怎样请另一个人电脑上的 Agent 做事？ |
 
 ## 通用指南页面
@@ -42,6 +43,7 @@
 | [在笔记里放交互块](guide/live-parts.zh-CN.md) | 怎样用笔记里的表单给表格加一行？ |
 | [把链接显示成卡片](guide/cards.zh-CN.md) | 怎样把链接显示成卡片，Orbit 会为它读取什么？ |
 | [绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md) | 怎样画示意图、热力图或文件夹图？ |
+| [引用文献](guide/cite.zh-CN.md) | 怎样正确引用一篇文献，并确认它确实存在？ |
 | [从模板开始写笔记](guide/templates.zh-CN.md) | 怎样不用每次都从头写同一类笔记？ |
 | [检查笔记](guide/check-note.zh-CN.md) | 这篇笔记有没有问题，怎样修好？ |
 | [导出 PDF、Word 或 Markdown](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |

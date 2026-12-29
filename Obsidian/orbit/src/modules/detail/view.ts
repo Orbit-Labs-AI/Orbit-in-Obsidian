@@ -1,624 +1,23 @@
 import { watchPoint } from "../../shared/points.ts";
-import { noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
-import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
+import { noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values } from "../../contracts/detail.ts";
+import type { ComposerHandle } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
-import { repeatWords } from "../../shared/days/repeat.ts";
-import type { Day, Key, Name, Open, Revision, Stamp, Stay, Type } from "../../kernel/index.ts";
+import type { Day, Key, Name, Open, Revision, Stamp } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, Contribution, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
-  type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type PickerOption, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
+  ActionRow, AlertBar, asWritten, Button, Contribution, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, popover, PropertyList, sentence, state, StateMark, UnfoldingAction,
+  type Child, type Fold, type From, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
-import { RepeatEditor } from "./repeat.ts";
-import { Blank } from "./blank.ts";
-import { FieldDrafts, type DraftSeen, type DraftTarget, type SavedDraft } from "./drafts.ts";
-import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
-import { arrange, controlOf, hasValue, nameOfField, takesNull, ticked } from "./rules.ts";
+import type { DraftTarget, SavedDraft } from "./drafts.ts";
+import { Page, shownOf, type Part, type Rival, type Version } from "./page.ts";
+import { arrange, controlOf, hasValue, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
+import { both, idOf, inside, Opened, pair, sentOf, text, View, words, type CloseSlip, type DetailForm, type Held } from "./base-view.ts";
+import { BlankView } from "./blank-view.ts";
 
-type Empty = Record<string, never>;
-export type DetailForm = Form<Empty>;
-
-export const pair = ({ zh, en }: Name): Words => [zh, en];
-/** One of several choices, or a day such as Today, as it stands in the middle of a sentence. */
-const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^(?:[A-Z][a-z]+$|(?:Today|Tomorrow|Yesterday)\b)/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
-const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
-const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
-const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
-
-const words = {
-  state: ["状态", "State"], add: ["添加", "Add"], all: ["全部操作", "All actions"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"],
-  refused: ["{field}未修改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["操作未完成：{reason}", "Action could not be completed: {reason}"], close: ["知道了", "Understood"],
-  loading: ["正在打开…", "Opening…"], away: ["这项内容尚未同步到这台设备。连接同步后会自动出现。", "This item hasn’t synced to this device yet. It will appear automatically once synced."], unknown: ["找不到这一条。它可能已删除，或你没有查看权限。", "This item can’t be found. It may have been deleted, or you may not have permission to view it."],
-  deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分暂时无法显示。", "This section could not be displayed."],
-  anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
-  withWords: ["{name}，并写几句…", "{name} with a few words…"], gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
-  done: ["{says}，完成 {done} 个", "{says}, {done} done"], allDone: ["{says}，都完成了", "{says}, all done"], counted: ["{name} {n}", "{name} {n}"], more: ["另 {n} 项信息", "{n} more facts"], oneMore: ["另 1 项信息", "1 more fact"], rest: ["其余内容", "Everything else"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
-  advanced: ["更多信息", "More details"], edited: ["编辑完了", "Done editing"], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
-  goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
-  unreadable: ["无法显示这个值。", "This value cannot be shown."],
-  versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
-  versionsLabel: ["两个版本", "Two versions"], keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
-  clearDue: ["清除截止日期", "Clear due date"],
-  notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
-  save: ["保存", "Save"], keepMine: ["保留我的", "Keep mine"], elsewhereWord: ["别处", "Elsewhere"],
-  draftNotSavedActs: ["上次未保存。{save} {discard}", "Not saved yet. {save} {discard}"],
-  draftWithSavedActs: ["上次未保存（已保存：{saved}）。{save} {discard}", "Not saved yet (saved: {saved}). {save} {discard}"],
-  draftOvertaken: ["上次未保存。", "Not saved yet."],
-  draftFieldSave: ["{field}尚未保存：“{text}” {save} {discard}", "{field} not saved yet: “{text}” {save} {discard}"],
-  draftFieldOnly: ["{field}尚未保存：“{text}” {discard}", "{field} not saved yet: “{text}” {discard}"],
-  draftFieldChanged: ["{field}尚未保存：“{text}”（当前已保存：{saved}）{keep} {discard}", "{field} not saved yet: “{text}” (currently saved: {saved}) {keep} {discard}"],
-  draftHereSave: ["尚未保存：“{text}” {save} {discard}", "Not saved yet: “{text}” {save} {discard}"],
-  draftHereOnly: ["尚未保存：“{text}” {discard}", "Not saved yet: “{text}” {discard}"],
-  draftHereChanged: ["尚未保存：“{text}”（当前已保存：{saved}）{keep} {discard}", "Not saved yet: “{text}” (currently saved: {saved}) {keep} {discard}"],
-  draftFold: ["{name}，尚未保存", "{name}, not saved yet"],
-  draftAddActs: ["{field}尚未保存：“{text}” {add} {discard}", "{field} not saved yet: “{text}” {add} {discard}"],
-  draftStepActs: ["上次未提交的内容，尚未保存。{discard}", "Not sent yet from earlier. {discard}"],
-  notJoined: ["尚未加入", "not joined"],
-  alsoKnown: ["也叫 {name}", "also known as {name}"],
-  moveBefore: ["放到“{title}”前面", "Place before {title}"],
-  moveAfter: ["放到“{title}”后面", "Place after {title}"],
-  samePlace: ["已经在当前位置", "Already in this place"],
-  cannotMove: ["无法放到这里", "Can’t move here"],
-  accountSwitched: ["当前账号已切换，原账号未保存的内容已暂时隐藏，切回原账号后将继续显示。", "Account switched. Unsaved drafts from the previous account are hidden until that account returns."],
-  unconfirmedMake: ["尚未确认新{field}“{text}”：请先选择、创建或清空后再新建。", "Unconfirmed new {field} “{text}”: choose, create or clear it before creating."],
-  invalidDay: ["{field}的日期无法识别：“{text}”。", "Unrecognized date for {field}: “{text}”."],
-} satisfies Record<string, Words>;
-
-interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null; readonly problem: State<Words | null>; draft: DraftTarget | null }
-const Opened = component({
-  id: "detail-opened", name: ["打开时的样子", "What stood there when it opened"], purpose: ["记住小窗打开时显示的值和版本，选择据此提交。", "Remembers the value and the version that a slip showed when it opened, for the choice that is made on it."],
-  props: { hold: s.own<(life: Life) => Held>(), draw: s.own<(held: Held) => Child>(), onLeave: s.optional(s.own<(held: Held) => void>()) }, words: {}, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
-}, ui => {
-  const held = ui.props.peek().hold(ui.life);
-  ui.life.own(() => ui.props.peek().onLeave?.(held));
-  return ({ draw }) => draw(held);
-});
-interface Source {
-  readonly data: Page["data"];
-  readonly key: string;
-  readonly stay: Stay;
-  values(): Values;
-  seen(): Seen | null;
-  change(name: string, value: unknown, event?: Event, seen?: Seen | null): unknown;
-  may(name: string): boolean;
-  whyNot?(name: string): Name | undefined;
-  mayMake(name: string): boolean;
-  make(name: string, words: string, event?: Event, seen?: Seen | null, key?: string): unknown;
-  choices(name: string): readonly Choice[];
-  nameOf(name: string, value: unknown): string;
-  problem(name: string): { readonly says: Name; readonly changed: boolean } | null;
-  forget(name: string): void;
-}
-
-function afterFieldUpdate(el: HTMLElement, life: Life, run: () => void): void {
-  el.ownerDocument.defaultView?.queueMicrotask(() => { if (!life.ended) run(); });
-}
-
-abstract class View {
-  readonly screen: Screen;
-  readonly source: Source;
-  readonly workspace: Workspace;
-  readonly asked: Readonly<Record<string, State<string>>>;
-  readonly openSlips = state<ReadonlySet<string>>(new Set());
-  readonly #committing = state<ReadonlySet<string>>(new Set());
-  readonly drafts: FieldDrafts;
-  readonly life: Life;
-  readonly #restoredTyped = new Map<string, string>();
-  readonly #restoredSeen = new Map<string, DraftTarget>();
-  readonly focusedRestored = state<ReadonlySet<string>>(new Set());
-  readonly #owner: string;
-  readonly #me: State<string>;
-
-  constructor(screen: Screen, source: Source, workspace: Workspace, life: Life, parts: readonly string[]) {
-    this.screen = screen;
-    this.source = source;
-    this.workspace = workspace;
-    this.life = life;
-    const { stay, report, random } = screen.desk.ports;
-    this.#owner = source.stay.me;
-    this.#me = state(source.stay.me);
-    if (typeof source.stay.on === "function") {
-      source.stay.on(identityChanged, () => { this.#me.value = source.stay.me; });
-    }
-    this.drafts = new FieldDrafts(stay, source.key, life, report, { random, done: draft => this.draftDone(draft) });
-    const names = Object.keys(source.data.fields);
-    this.asked = Object.fromEntries([...names, ...parts].map(name => [name, state("")]));
-  }
-
-  get otherAccount(): boolean { return this.#me.value !== this.#owner; }
-  hasDraft(slot: string): boolean { return !this.otherAccount && this.drafts.entries.value.has(slot); }
-  restoredDraft(slot: string): SavedDraft | undefined { return this.otherAccount || this.openSlips.value.has(slot) || this.#committing.value.has(slot) ? undefined : this.drafts.entries.value.get(slot); }
-  #markCommitting(slot: string, active: boolean): void {
-    const cur = this.#committing.peek();
-    if (cur.has(slot) === active) return;
-    const next = new Set(cur);
-    if (active) next.add(slot);
-    else next.delete(slot);
-    this.#committing.value = next;
-  }
-  recordDraft(slot: string, raw: string, base: DraftBase | null, seen?: DraftTarget | null): DraftSeen | null {
-    return this.drafts.save(slot, raw, base, seen);
-  }
-  protected async draftDone(draft: SavedDraft): Promise<boolean> {
-    if (!draft.sending || !draft.slot.startsWith("add:")) return false;
-    const name = draft.slot.slice(4), field = this.source.data.fields[name];
-    if (!field?.make) return false;
-    const outcome = await this.screen.desk.ports.stay.became(field.make.act(draft.text || "x").by, draft.sending);
-    if (outcome.is !== "done") return false;
-    const value = (field.make.made as (out: unknown) => unknown)(outcome.out), current = this.source.values()[name];
-    return field.type.merges === "each" ? Array.isArray(current) && current.some(one => idOf(one) === idOf(value)) : idOf(current) === idOf(value);
-  }
-  plainSchema(type: Type<any>) {
-    const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
-    const min = typeof schema.minimum === "number" ? schema.minimum : 0, max = typeof schema.maximum === "number" ? schema.maximum : undefined, whole = schema.type === "integer";
-    const validate = (raw: string): Words | undefined => {
-      if (!raw.trim()) return undefined;
-      const num = Number(raw);
-      if (!Number.isFinite(num) || (whole && !Number.isSafeInteger(num))) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : words.notNumber;
-      if (num < min || (max !== undefined && num > max)) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : num < min ? fill(words.tooSmall, { min }) : fill(words.tooLarge, { max: max! });
-      return undefined;
-    };
-    return { min, max, whole, validate };
-  }
-  nameOf(name: string): Words { return pair(nameOfField(this.source.data.fields[name]!, this.workspace)); }
-  said(name: string, value: unknown): Words | undefined {
-    if (!hasValue(value)) return undefined;
-    const field = this.source.data.fields[name]!, { type, unit } = field, control = controlOf(type);
-    if (control === "repeat") return both(language => repeatWords(value as StoredRepeat, language, this.source.values()["due"] as string | null));
-    if (control === "day") return both(language => formatDay(value as Day, language, { relative: !this.source.values()["closed"] && Boolean(field.write) }));
-    if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
-    if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
-    if (control === "words") return [(value as readonly string[]).join("、"), (value as readonly string[]).join(", ")];
-    if (typeof value === "number" && unit) { const each = unitOf(value, unit); return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
-    return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
-  }
-  options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
-  commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { return this.source.change(name, value, event, seen); }
-
-  async apply(name: string, work: () => unknown, held: Held, done: () => void, onRefused?: () => void): Promise<boolean> {
-    held.problem.value = null;
-    const ok = await work();
-    if (ok !== false) { done(); return true; }
-    const found = this.source.problem(name);
-    if (found?.changed) { done(); return false; }
-    held.problem.value = found ? pair(found.says) : words.notSaved;
-    onRefused?.();
-    return false;
-  }
-
-  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => unknown, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event, key?: string) => unknown; readonly held?: Held; readonly seen?: { draft: DraftTarget | null }; readonly onDone?: () => void } = {}): Child {
-    const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
-      const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
-      return [...had, ...all].map(one => {
-        byId.set(idOf(one.value), one.value);
-        const face = one.face;
-        const note = one.under ? asWritten(one.under)
-          : face?.stands === "not-joined" ? words.notJoined
-            : face?.also?.[0] ? fill(words.alsoKnown, { name: face.also[0] }) : undefined;
-        return {
-          id: idOf(one.value),
-          label: asWritten(one.title),
-          ...(note && { note }),
-          ...(one.mark && { state: one.mark }),
-          ...(one.refused && { refused: pair(one.refused) }),
-          ...(face && {
-            person: { name: one.title, kind: face.kind, behalf: face.of, left: face.stands === "left" },
-            ...(face.also && { keywords: face.also }),
-          }),
-        };
-      });
-    };
-    const kind = choices().some(one => one.face !== undefined) ? "people" : "generic";
-    const { make, held } = more, tracked = more.seen ?? held, slot = make ? `add:${name}` : null;
-    const snap = () => tracked ? tracked.draft && { ...tracked.draft } : undefined;
-    const shut = (target?: DraftTarget | null, submitted?: string) => {
-      if (!more.multiple || submitted === undefined || this.asked[name]!.peek().trim() === submitted) this.asked[name]!.value = "";
-      if (slot) this.drafts.clear(slot, target !== undefined ? target : snap());
-      if (tracked && (!submitted || tracked.draft?.text === submitted)) tracked.draft = null;
-      if (!more.multiple) close();
-    };
-    return h(PickerList, { spec: {
-      label, options, kind, workspace: this.workspace === "solo" ? "personal" : "team", wakeableOnly: false, multiple: more.multiple === true, showSearch: true, inline: false,
-      query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: reason => {
-        if (held && !more.multiple && reason === "done") return;
-        this.asked[name]!.value = "";
-        if (slot && reason === "escape") { this.drafts.clear(slot, snap()); if (tracked) tracked.draft = null; }
-        if (reason === "done" && more.onDone) { more.onDone(); return; }
-        close();
-      },
-      ...(make && { onCreate: (query: string, event: Event) => {
-        const target = snap();
-        const current = slot ? this.drafts.get(slot) : undefined;
-        const submit = async () => {
-          if (slot) await this.drafts.settle();
-          const settled = slot ? this.drafts.get(slot) : current;
-          const key = settled && settled.text === query ? settled.sending ?? undefined : current && current.text === query ? current.sending ?? undefined : undefined;
-          return make(query, event, key);
-        };
-        const restore = () => { if (!this.asked[name]!.peek()) this.asked[name]!.value = query; };
-        if (!held) {
-          void submit().then(ok => { if (ok !== false) shut(target, query); else restore(); });
-          return;
-        }
-        void this.apply(name, submit, held, () => shut(target, query), restore);
-      } }),
-      onSelect: (option: PickerOption, event: Event) => {
-        const one = byId.get(option.id), had = chosen().some(each => idOf(each) === option.id), target = snap();
-        if (!held) {
-          void Promise.resolve(pick(one, had, event)).then(ok => { if (ok !== false) shut(target); });
-          return;
-        }
-        void this.apply(name, () => pick(one, had, event), held, () => shut(target));
-      },
-    } });
-  }
-
-  hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen(), problem: state<Words | null>(null), draft: null }; }
-  captureSlip(slot: string, base: DraftBase | null, baseText: string, clearOnEmpty: boolean, child: Child, query?: State<string>, tracked?: { draft: DraftTarget | null }): Child {
-    const clearSeen = () => {
-      this.drafts.clear(slot, tracked ? tracked.draft && { ...tracked.draft } : undefined);
-      if (tracked) tracked.draft = null;
-    };
-    const capture = (raw: string) => {
-      if (clearOnEmpty && !raw.trim()) clearSeen();
-      else {
-        const saved = this.recordDraft(slot, raw, base, tracked ? tracked.draft : undefined);
-        if (tracked) tracked.draft = saved;
-      }
-    };
-    return [
-      child,
-      h(Native, {
-        key: `watch:${slot}`,
-        mount: (el: HTMLElement, life: Life) => {
-          el.hidden = true;
-          const host = el.parentElement;
-          if (!host) return;
-          life.on(host, "input", event => {
-            const target = event.target as HTMLInputElement | HTMLTextAreaElement | null;
-            if (target && "value" in target) capture(target.value);
-          });
-          life.on(host, "compositionend", event => {
-            const target = event.target as HTMLInputElement | HTMLTextAreaElement | null;
-            if (target && "value" in target) capture(target.value);
-          });
-          life.on(host, "keydown", event => {
-            const ke = event as KeyboardEvent;
-            if ((ke.key === "ArrowUp" || ke.key === "ArrowDown") && !ke.isComposing) {
-              const target = ke.target as HTMLInputElement | null;
-              if (target && "value" in target) afterFieldUpdate(el, life, () => { capture(target.value); });
-            }
-          });
-          life.on(host, "keyup", event => {
-            const ke = event as KeyboardEvent;
-            if (ke.key !== "Escape" || ke.isComposing) return;
-            const target = ke.target as HTMLInputElement | null;
-            if (query ? !query.peek() : clearOnEmpty ? target && !target.value.trim() : target && target.value === baseText) {
-              clearSeen();
-            }
-          });
-          life.on(host, "click", () => {
-            if (query && !query.peek()) clearSeen();
-          });
-        },
-      }),
-    ];
-  }
-  opened(name: string, close: () => void): Child {
-    const field = this.source.data.fields[name]!, control = controlOf(field.type);
-    const hasMake = control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name));
-    const slot = hasMake ? `add:${name}` : name;
-    return h(Opened, {
-      hold: () => {
-        const next = new Set(this.openSlips.peek());
-        next.add(name);
-        next.add(slot);
-        this.openSlips.value = next;
-        const held = this.hold(name);
-        const existing = this.drafts.get(slot);
-        if (existing) {
-          held.draft = { revision: existing.revision, text: existing.text };
-          if (control === "number") held.typed.value = existing.text;
-          else if (hasMake && !this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
-        }
-        return held;
-      },
-      onLeave: held => {
-        const next = new Set(this.openSlips.peek());
-        next.delete(name);
-        next.delete(slot);
-        this.openSlips.value = next;
-        if (held.problem.peek()) this.source.forget(name);
-      },
-      draw: held => {
-        const baseText = text(held.value);
-        const base: DraftBase | null = control === "words" ? null : { text: baseText, revision: held.seen?.revision ?? "" };
-        const inner = this.control(name, close, held);
-        const wrapped = control === "number" || control === "day" || hasMake
-          ? this.captureSlip(slot, base, baseText, control === "day" || hasMake, inner, hasMake ? this.asked[name] : undefined, held)
-          : inner;
-        return [wrapped, control !== "number" && held.problem.value && h(AlertBar, { key: "problem", tone: "crit", text: held.problem.value })];
-      },
-    });
-  }
-  control(name: string, close: () => void, held = this.hold(name)): Child {
-    const field = this.source.data.fields[name]!, { type, unit } = field, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
-    if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.apply(name, () => this.commit(name, id, event, held.seen), held, close); } });
-    if (control === "repeat") return h(RepeatEditor, {
-      saved: (held.value ?? null) as StoredRepeat | null, due: (this.source.values()["due"] ?? null) as string | null,
-      save: (repeat: Repeat | null, event: Event) => { void this.apply(name, () => this.commit(name, repeat, event, held.seen), held, close); },
-    });
-    if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { const target = held.draft && { ...held.draft }; void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, () => { this.drafts.clear(name, target); held.draft = null; close(); }); }, onClose: reason => { if (reason === "escape") { this.drafts.clear(name, held.draft && { ...held.draft }); held.draft = null; } if (reason !== "done") close(); } });
-    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
-      { held, ...(this.source.mayMake(name) && { make: (words, event, key) => this.source.make(name, words, event, held.seen, key) }) });
-    if (control === "many" || control === "words") {
-      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => this.commit(name, had ? { remove: [one] } : { add: [one] }, event), close,
-        { multiple: true, held, ...(control === "words" && { make: (words: string, event: Event) => this.commit(name, { add: [words] }, event) }) });
-    }
-    const { min, max, validate } = this.plainSchema(type);
-    return h(PlainField, {
-      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many), unitOne: pair(unit.one) }), validate, first: true,
-      keep: { read: () => null, write: (_, saved) => { if (saved === null) { this.drafts.clear(name, held.draft && { ...held.draft }); held.draft = null; } return true; } },
-      onCommit: async (entered: string, event?: Event) => {
-        const target = held.draft && { ...held.draft };
-        this.#markCommitting(name, true);
-        try {
-          const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, event, held.seen), held, close);
-          if (ok) { this.drafts.clear(name, target); held.draft = null; return; }
-          const err = held.problem.peek();
-          if (err) throw { says: { zh: err[0], en: err[1] } };
-        } finally {
-          this.#markCommitting(name, false);
-        }
-      },
-    });
-  }
-  restoredPlain(name: string, draft: SavedDraft | undefined, held: Held): Child {
-    const field = this.source.data.fields[name]!, { type, unit } = field, { min, max, validate } = this.plainSchema(type);
-    const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
-    const base = draft?.base ?? { text: storedText, revision: this.source.seen()?.revision ?? "" };
-    const overtaken = draft !== undefined && draft.base !== null && storedText !== draft.base.text;
-    const { typed: storedSignal, problem } = held;
-    const currentRaw = () => this.#restoredTyped.get(name) ?? draft?.text ?? storedText;
-    const blurRestored = () => {
-      if (!this.focusedRestored.peek().has(name)) return;
-      const next = new Set(this.focusedRestored.peek());
-      next.delete(name);
-      this.focusedRestored.value = next;
-    };
-    const currentTarget = (): DraftTarget | null => {
-      const tracked = this.#restoredSeen.get(name);
-      if (tracked) return { ...tracked };
-      return draft ? { revision: draft.revision, text: draft.text } : null;
-    };
-    const discard = (target: DraftTarget | null = currentTarget()) => {
-      problem.value = null;
-      this.#restoredTyped.delete(name);
-      this.#restoredSeen.delete(name);
-      blurRestored();
-      this.drafts.clear(name, target);
-      this.source.forget(name);
-    };
-    const save = async (event?: Event) => {
-      if (overtaken) return;
-      const raw = currentRaw(), invalid = validate(raw);
-      if (invalid) { problem.value = invalid; return; }
-      const target = currentTarget();
-      problem.value = null;
-      this.#markCommitting(name, true);
-      try {
-        const ok = await this.commit(name, raw.trim() ? Number(raw) : null, event, this.source.seen());
-        if (ok !== false) { discard(target); return; }
-        const found = this.source.problem(name);
-        problem.value = found ? pair(found.says) : words.notSaved;
-      } finally {
-        this.#markCommitting(name, false);
-      }
-    };
-    const onTyped = (raw: string) => {
-      problem.value = null;
-      this.#restoredTyped.set(name, raw);
-      const saved = this.recordDraft(name, raw, base, currentTarget());
-      if (saved) this.#restoredSeen.set(name, saved);
-      else this.#restoredSeen.delete(name);
-    };
-    return [
-      h(PlainField, {
-        key: `restored:${name}`,
-        label: this.nameOf(name), value: storedSignal, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many), unitOne: pair(unit.one) }), validate,
-        keep: { read: () => draft ? { values: { value: draft.text }, since: { value: draft.base?.text ?? storedText }, sent: {} } : null, write: () => true },
-        ...(problem.value && { problem: problem.value }),
-        ...(overtaken && { changed: {
-          ...(this.workspace === "solo" && { who: words.elsewhereWord }),
-          value: savedSaid ? this.screen.say(savedSaid) : this.screen.say(words.nothing),
-          keep: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); },
-          take: () => discard(),
-        } }),
-      }),
-      h(Native, {
-        key: `restored:${name}:watch`,
-        mount: (el: HTMLElement, life: Life) => {
-          el.hidden = true;
-          const host = el.closest(".orbit-property-list-value") ?? el.parentElement;
-          if (!host) return;
-          const syncDecides = () => {
-            const buttons = host.querySelectorAll<HTMLButtonElement>(".orbit-sentence-pattern button");
-            if (buttons.length >= 2) {
-              buttons[0]!.toggleAttribute("data-decides", !validate(currentRaw()));
-              buttons[1]!.setAttribute("data-decides", "");
-            } else if (buttons.length === 1) {
-              buttons[0]!.setAttribute("data-decides", "");
-            }
-          };
-          life.effect(() => { this.drafts.entries.value; afterFieldUpdate(el, life, syncDecides); });
-          life.on(host, "focusin", () => {
-            if (this.focusedRestored.peek().has(name)) return;
-            const next = new Set(this.focusedRestored.peek());
-            next.add(name);
-            this.focusedRestored.value = next;
-          });
-          life.on(host, "focusout", event => {
-            const to = (event as FocusEvent).relatedTarget as Node | null;
-            if (to && host.contains(to)) return;
-            blurRestored();
-          });
-          life.on(host, "input", event => {
-            const target = event.target as HTMLInputElement | null;
-            if (target && "value" in target) { onTyped(target.value); syncDecides(); }
-          });
-          life.on(host, "compositionend", event => {
-            const target = event.target as HTMLInputElement | null;
-            if (target && "value" in target) { onTyped(target.value); syncDecides(); }
-          });
-          life.on(host, "keydown", event => {
-            const ke = event as KeyboardEvent;
-            if (ke.isComposing) return;
-            if (ke.key === "Enter") { ke.preventDefault(); ke.stopPropagation(); void save(ke); }
-            else if (ke.key === "ArrowUp" || ke.key === "ArrowDown") {
-              const target = ke.target as HTMLInputElement | null;
-              if (target && "value" in target) afterFieldUpdate(el, life, () => { onTyped(target.value); });
-            }
-          }, { capture: true });
-          life.on(host, "keyup", event => {
-            const ke = event as KeyboardEvent;
-            if (ke.key !== "Escape" || ke.isComposing) return;
-            const target = ke.target as HTMLInputElement | null;
-            if (target && target.value === storedText) discard();
-          });
-        },
-      }),
-      overtaken
-        ? sentence(words.draftOvertaken, {}, "side")
-        : savedSaid
-          ? sentence(words.draftWithSavedActs, {
-            saved: savedSaid,
-            save: h(Button, { label: words.save, onPress: ({ event }: From) => save(event) }),
-            discard: h(Button, { label: words.discard, onPress: () => discard() }),
-          }, "side")
-          : sentence(words.draftNotSavedActs, {
-            save: h(Button, { label: words.save, onPress: ({ event }: From) => save(event) }),
-            discard: h(Button, { label: words.discard, onPress: () => discard() }),
-          }, "side"),
-    ];
-  }
-  restoredFieldLine(name: string, named: boolean): Child {
-    if (!this.drafts.entries.value.size) return null;
-    const field = this.source.data.fields[name];
-    if (!field?.write || ["title", "text", "rows"].includes(field.in) || (field.for && field.for !== this.workspace) || !this.source.may(name)) return null;
-    const dayDraft = this.restoredDraft(name), addDraft = this.restoredDraft(`add:${name}`);
-    if (!dayDraft && !addDraft) return null;
-    const control = controlOf(field.type);
-    const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
-    if (control === "day" && dayDraft) {
-      const overtaken = dayDraft.base !== null && storedText !== dayDraft.base.text;
-      const parsed = parseNaturalDate(dayDraft.text);
-      const parsedDay = parsed && "value" in parsed ? parsed.value : null;
-      const discard = h(Button, { label: words.discard, onPress: () => { this.drafts.clear(name, dayDraft); } });
-      if (overtaken) {
-        const keep = h(Button, { label: words.keepMine, onPress: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); } });
-        return named
-          ? sentence(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(dayDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side")
-          : sentence(words.draftHereChanged, { text: asWritten(dayDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side");
-      }
-      if (parsedDay) {
-        const save = h(Button, { label: words.save, onPress: async ({ event }: From) => { if (await this.commit(name, parsedDay, event, this.source.seen()) !== false) this.drafts.clear(name, dayDraft); } });
-        return named
-          ? sentence(words.draftFieldSave, { field: this.nameOf(name), text: asWritten(dayDraft.text), save, discard }, "side")
-          : sentence(words.draftHereSave, { text: asWritten(dayDraft.text), save, discard }, "side");
-      }
-      return named
-        ? sentence(words.draftFieldOnly, { field: this.nameOf(name), text: asWritten(dayDraft.text), discard }, "side")
-        : sentence(words.draftHereOnly, { text: asWritten(dayDraft.text), discard }, "side");
-    }
-    if ((control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name))) && addDraft) {
-      const slot = `add:${name}`;
-      const overtaken = control !== "words" && addDraft.base !== null && storedText !== addDraft.base.text;
-      const discard = h(Button, { label: words.discard, onPress: () => { this.drafts.clear(slot, addDraft); } });
-      if (overtaken) {
-        const keep = h(Button, { label: words.keepMine, onPress: () => { this.drafts.rebase(slot, storedText, this.source.seen()?.revision ?? ""); } });
-        return named
-          ? sentence(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(addDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side")
-          : sentence(words.draftHereChanged, { text: asWritten(addDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side");
-      }
-      const save = h(Button, { label: words.save, onPress: async ({ event }: From) => {
-        const ok = control === "words"
-          ? await this.commit(name, { add: [addDraft.text] }, event, this.source.seen())
-          : await this.source.make(name, addDraft.text, event, this.source.seen(), addDraft.sending ?? undefined);
-        if (ok !== false) this.drafts.clear(slot, addDraft);
-      } });
-      return named
-        ? sentence(words.draftFieldSave, { field: this.nameOf(name), text: asWritten(addDraft.text), save, discard }, "side")
-        : sentence(words.draftHereSave, { text: asWritten(addDraft.text), save, discard }, "side");
-    }
-    return null;
-  }
-
-  word(name: string): Child | Words {
-    const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = ["choice", "day"].includes(controlOf(field.type)) ? inside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
-    if (!field.write || !this.source.may(name)) {
-      const locked = field.write ? this.source.whyNot?.(name) : undefined;
-      if (locked) return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, locked: pair(locked), change: { slip: (close: () => void) => this.opened(name, close) } });
-      return said ?? missing;
-    }
-    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
-  }
-  sentence(said: Name, stateWord: Child | Words, where?: Child | Words): Child {
-    const places = placesOf(said.en);
-    const main = sentence(pair(said), Object.fromEntries(places.map(place => [place, place === "state" ? stateWord : place === "where" ? where : this.word(place)])) as never);
-    const notes = places.filter(place => place !== "state" && place !== "where").map(place => this.restoredFieldLine(place, true)).filter(Boolean);
-    return notes.length ? [main, ...notes] : main;
-  }
-  facts(names: readonly string[], label: Words = words.facts): Child {
-    const values = this.source.values(), properties = names.map((name): Property => {
-      const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
-      const writable = Boolean(field.write && this.source.may(name));
-      const draft = writable ? this.restoredDraft(name) : undefined;
-      const keep = writable && this.focusedRestored.value.has(name);
-      if ((draft || keep) && controlOf(field.type) === "number") {
-        return { id: name, name: this.nameOf(name), draw: h(Opened, {
-          key: `restored:${name}`,
-          hold: life => {
-            const held = this.hold(name);
-            life.effect(() => { held.typed.value = text(this.source.values()[name]); });
-            return held;
-          },
-          draw: held => this.restoredPlain(name, draft, held),
-        }) };
-      }
-      const note = writable ? this.restoredFieldLine(name, false) : null;
-      if (note) {
-        return {
-          id: name, name: this.nameOf(name),
-          draw: [h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }), note],
-        };
-      }
-      if (writable) return { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } };
-      const locked = field.write ? this.source.whyNot?.(name) : undefined;
-      return locked ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), locked: pair(locked), change: { slip: close => this.opened(name, close) } }
-        : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
-    });
-    return names.length > 0 && h(PropertyList, { label, properties });
-  }
-  adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: () => void) => Child, more: readonly MenuLine[] = []): Child {
-    return names.length + more.length > 0 && h(Button, { key: "add", icon: "plus", label: this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add, onPress: menu(() => [...names.filter(name => this.offers(name, parts)).map(name => {
-      const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
-      if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : label, onPress: () => this.begin(name) };
-      return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
-    }), ...more]) });
-  }
-  begin(_name: string): void {}
-  offers(name: string, parts: readonly Part[]): boolean {
-    const field = this.source.data.fields[name], add = parts.find(part => part.name === name)?.data.add;
-    if (parts.some(part => part.name === name && part.data.edit)) return true;
-    if (add?.typed || add?.notes || !add && field && !["one", "many", "line"].includes(controlOf(field.type)) || field && this.source.mayMake(name)) return true;
-    return this.source.choices(name).length > 0;
-  }
-  draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", this.#owner, stay.workspace.name, this.source.key, field]; }
-}
+export { BlankView, pair, sentOf, type DetailForm };
 
 function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>, begun?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
@@ -650,7 +49,6 @@ export class PageView extends View {
   #stepComposer: ComposerHandle | null = null;
   readonly #identity = state<IdentityReads | undefined>(undefined);
   readonly #identityTick = state(0);
-  form: DetailForm | null = null;
 
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
@@ -662,12 +60,14 @@ export class PageView extends View {
     this.page = page;
     const { drafts } = this;
     life.own(page.writes({ settle: () => drafts.settle(), get field() { return drafts.writing; } }));
+    const tabOf = (partName: string): string => page.parts.find(part => part.name === partName)?.data.tab?.id ?? partName;
     const reveal = derived(() => {
       const name = this.#targetPart();
-      if (name && page.parts.some(part => part.name === name)) return name;
+      if (name && page.parts.some(part => part.name === name)) return tabOf(name);
       const { folded, facts, advanced } = this.arranged.value;
       if (name && [...facts, ...advanced].includes(name)) return "facts";
-      return folded.find(part => this.restoredDraft(`add:${part}`)) ??
+      const draftPart = folded.find(part => this.restoredDraft(`add:${part}`));
+      return draftPart ? tabOf(draftPart) :
         ([...facts, ...advanced].some(field => this.restoredDraft(field) || this.restoredDraft(`add:${field}`)) ? "facts" : undefined);
     });
     life.effect(() => {
@@ -720,12 +120,19 @@ export class PageView extends View {
     return false;
   }
 
-  /** Where it belongs, as a word of its sentence: the nearest thing above it, one press away. */
-  where(): Child | Words | undefined {
+  whereProp(): Property | null {
     const step = shownOf(this.page.now.value)?.path.at(-1);
-    if (!step) return undefined;
+    if (!step) return null;
     const { title, item } = step;
-    return item ? h(ItemLink, { title, to: "task", bare: true, onOpen: () => { this.go(item); } }) : [`“${title}”`, title];
+    const label = item?.startsWith("project:") && this.page.data.fields["project"] ? this.nameOf("project")
+      : item && this.page.data.fields["parent"] ? this.nameOf("parent") : words.where;
+    return {
+      id: "where",
+      name: label,
+      icon: "folder",
+      quiet: false,
+      draw: item ? h(ItemLink, { title, to: "task", bare: true, onOpen: beside => { this.go(item, beside); } }) : asWritten(title),
+    };
   }
   /** The one line that puts it somewhere else, among what can be added while it is nowhere yet. */
   moves(placed: boolean): readonly MenuLine[] {
@@ -754,12 +161,13 @@ export class PageView extends View {
       { id: "next", icon: "chevron-down", label: words.next, onPress: go(1), ...(at === trail!.among.length - 1 && { blocked: words.nothing }) },
     ];
   }
-  go(item: Key) { return this.screen.desk.open({ item }); }
+  go(item: Key, beside = false) { return this.screen.pair.open({ item, beside }, false, this.screen.desk); }
 
   written(name: string, shape: "line" | "long"): Child {
     const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name);
     const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined;
     if (!base) return sentence(words.loading, {}, "side");
+    if (!base.text && field.in === "text" && (this.otherAccount || !field.write || !page.may(name))) return undefined;
     if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (this.otherAccount || !field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${this.otherAccount ? "other:" : ""}${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
@@ -847,7 +255,7 @@ export class PageView extends View {
     return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
-    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
+    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: beside => { this.go(one.item, beside); } })]] : []));
     return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink" });
   }
 
@@ -864,15 +272,20 @@ export class PageView extends View {
   steps(add: Child): Child {
     const now = this.page.now.value;
     if (now?.fate !== "here") return undefined;
-    return h(ActionRow, { label: words.doable },
-      ...this.offered(now.steps).map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) })),
-      add,
-      this.rare().length > 0 && h(UnfoldingAction, { key: "all", icon: "ellipsis", words: "icon", label: words.all, onPress: menu(() => this.rare()) }));
+    const offered = this.offered(now.steps);
+    const more = this.rare().length > 0 ? h(UnfoldingAction, { key: "all", icon: "ellipsis", words: "icon", label: words.all, onPress: menu(() => this.rare()) }) : null;
+    if (!offered.length) {
+      if (!add && !more) return undefined;
+      return h(ActionRow, { label: words.doable, ...(more && { end: more }) }, add);
+    }
+    const end = [add, more].filter(Boolean);
+    return h(ActionRow, { label: words.doable, ...(end.length > 0 && { end }) },
+      ...offered.map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) })));
   }
-  /** The next step and one beside it. All others stand in the list of what can be done. */
   offered(steps: readonly Step[]): readonly Step[] {
     const now = this.page.now.value, next = now?.fate === "here" ? now.next : undefined, plain = steps.filter(step => !step.rare);
-    return [...plain.filter(step => step.id === next), ...plain.filter(step => step.id !== next).slice(0, 1)];
+    const picked = [...plain.filter(step => step.id === next), ...plain.filter(step => step.id !== next).slice(0, 1)];
+    return this.isPhone() ? picked.slice(0, 1) : picked;
   }
   states(): readonly MenuLine[] {
     const now = this.page.now.value;
@@ -888,6 +301,7 @@ export class PageView extends View {
       ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "pencil", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
       ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }),
       ...this.tools().map(tool => ({ ...tool, id: `detail.${tool.id}`, section: "open" as const })),
+      ...this.screen.places(page).map(line => ({ ...line, section: "open" as const })),
       ...act(left.filter(step => step.destroys)),
     ];
   }
@@ -962,26 +376,24 @@ export class PageView extends View {
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
-      onOpen: row => row.item ? this.go(row.item.key) : row.to ? this.go(row.to) : row.path && this.screen.ui.notes?.show(row.path),
+      onOpen: (row, beside) => row.item ? this.go(row.item.key, beside) : row.to ? this.go(row.to, beside) : row.path && this.screen.ui.notes?.show(row.path),
     };
     this.#lists.set(name, found);
     return found;
   }
-  add(part: Part, close: () => void): Child {
+  add(part: Part, close: CloseSlip): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown; readonly notes?: unknown }, slot = `add:${name}`;
     if (can.notes) {
       const info = part.code?.notes?.(page.key, page.stay);
-      const closeSlip = close as unknown as Parameters<typeof notes>[1];
       return notes({
         label: data.add!.name,
         linked: info?.linked ?? (() => (page.rows[name]?.peek() ?? []).flatMap(row => row.path ? [row.path] : [])),
         ...(info?.archived && { archived: info.archived }),
         ...(info?.most !== undefined && { most: info.most }),
         onApply: (paths, event) => page.add(name, { paths }, event),
-      }, closeSlip);
+      }, close);
     }
     if (can.chosen && !can.typed) {
-      const closeSlip = close as unknown as { (): void; hold?: (check: (go: () => void, why: string, event?: Event) => boolean) => () => void };
       return h(Opened, {
         hold: life => {
           const picked = state<readonly Seen[]>([]), held = this.hold(name);
@@ -993,7 +405,7 @@ export class PageView extends View {
             try { await page.add(name, { all }, event ?? lastEvent); }
             finally { committing = false; picked.value = []; }
           };
-          if (closeSlip.hold) life.own(closeSlip.hold((_go, why, event) => {
+          if (close.hold) life.own(close.hold((_go, why, event) => {
             if (why !== "outside" || !picked.peek().length) return false;
             void commit(event).then(() => close());
             return true;
@@ -1064,14 +476,93 @@ export class PageView extends View {
     const said = !n ? pair(data.name) : data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
-  folds(): readonly Fold[] {
-    const { page } = this, { folded, facts, advanced } = this.arranged.value, lines = shownOf(page.now.value)?.lines.slice(1) ?? [], n = facts.length + lines.length;
-    return [
-      ...folded.map(name => page.parts.find(part => part.name === name)!).map(part => ({ id: part.name, says: this.says(part), waits: part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done), draw: () => this.part(part) })),
-      ...n + advanced.length > 0 ? [{ id: "facts", says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced, draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced)] }] : [],
-    ];
+  countOf(part: Part): string | number | undefined {
+    const { page } = this, { name, data } = part;
+    if (page.rows[name]) {
+      const all = page.rows[name]?.value ?? [];
+      if (data.waits) {
+        const active = all.filter(row => row.mark !== "canceled");
+        const n = active.length, done = active.filter(row => row.over).length;
+        return n > 0 ? `${done}/${n}` : undefined;
+      }
+      return all.length > 0 ? all.length : undefined;
+    }
+    const own = page.counts[name]?.value;
+    return own !== undefined && own !== null && own !== "" ? own : undefined;
   }
-  part(part: Part): Child {
+  #addableFor(group: { readonly id: string; readonly grouped: boolean; readonly parts: readonly Part[] }): readonly Part[] {
+    const { page } = this;
+    if (!group.grouped) {
+      const only = group.parts[0]!;
+      return only.data.as === "rows" && only.data.add && page.may(only.name) ? [only] : [];
+    }
+    return page.parts.filter(part => part.data.tab?.id === group.id && (!part.data.for || part.data.for === this.workspace) && part.data.as === "rows" && Boolean(part.data.add) && page.may(part.name) && this.offers(part.name, page.parts));
+  }
+  #tabAddButton(addable: readonly Part[], key: string): Child {
+    if (!addable.length) return null;
+    if (addable.length === 1) {
+      const only = addable[0]!;
+      return h(Button, { key, icon: "plus", label: pair(only.data.add!.name), onPress: popover({ title: pair(only.data.add!.name), head: "heard", draw: close => this.add(only, close) }) });
+    }
+    return h(Button, { key, icon: "plus", label: words.add, onPress: menu(() => addable.map(one => ({ id: `detail.tab-add.${one.name}`, label: pair(one.data.add!.name), onPress: (from: From) => popover({ title: pair(one.data.add!.name), head: "heard", draw: close => this.add(one, close) })(from) }))) });
+  }
+  folds(attached?: ReadonlySet<string>): readonly Fold[] {
+    const { page } = this, { folded, facts, advanced } = this.arranged.value;
+    const rawLines = shownOf(page.now.value)?.lines ?? [];
+    const visibleLines = attached ? rawLines.filter(line => !line.of || !attached.has(line.of)) : rawLines;
+    const lines = visibleLines.slice(1), n = facts.length + lines.length;
+    type Group = { readonly id: string; readonly name: Words; readonly order: number; readonly grouped: boolean; readonly parts: Part[] };
+    const groups: Group[] = [], byTab = new Map<string, Group>();
+    for (const name of folded) {
+      const part = page.parts.find(one => one.name === name)!;
+      if (part.data.tab) {
+        let group = byTab.get(part.data.tab.id);
+        if (!group) {
+          group = { id: part.data.tab.id, name: pair(part.data.tab.name), order: part.data.tab.order ?? part.data.order, grouped: true, parts: [] };
+          byTab.set(part.data.tab.id, group);
+          groups.push(group);
+        }
+        group.parts.push(part);
+      } else {
+        groups.push({ id: part.name, name: pair(part.data.name), order: part.data.order, grouped: false, parts: [part] });
+      }
+    }
+    groups.sort((a, b) => a.order - b.order);
+    const hasFacts = n + advanced.length > 0;
+    const inlineAdd = this.isPhone() || (groups.length + (hasFacts ? 1 : 0)) <= 1;
+    const tabs: Fold[] = groups.map(group => {
+      const addable = this.#addableFor(group);
+      const end = !inlineAdd && addable.length > 0 ? () => this.#tabAddButton(addable, `end:${group.id}`) : undefined;
+      if (!group.grouped) {
+        const only = group.parts[0]!;
+        const count = this.countOf(only);
+        return {
+          id: group.id, name: group.name, says: this.says(only), ...(count !== undefined && { count }), ...(end && { end }),
+          waits: only.data.waits && (page.rows[only.name]?.value ?? []).some(row => row.tick && !row.tick.done),
+          draw: () => this.part(only, inlineAdd),
+        };
+      }
+      const total = group.parts.reduce((sum, part) => sum + (page.rows[part.name]?.value?.length ?? 0), 0);
+      const says: Words = [group.parts.map(part => this.says(part)[0]).join("，"), group.parts.map(part => this.says(part)[1]).join(", ")];
+      return {
+        id: group.id, name: group.name, says, ...(total > 0 && { count: total }), ...(end && { end }),
+        waits: group.parts.some(part => part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done)),
+        draw: () => [
+          ...group.parts.flatMap(part => [sentence(pair(part.data.name), {}, "side"), this.part(part, false)]),
+          inlineAdd && addable.length > 0 && h(ActionRow, { key: "add", label: group.name }, this.#tabAddButton(addable, "add")),
+        ],
+      };
+    });
+    if (hasFacts) {
+      tabs.push({
+        id: "facts", name: words.facts, ...(n > 0 && { count: n }),
+        says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced,
+        draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced)],
+      });
+    }
+    return tabs;
+  }
+  part(part: Part, showAdd = true): Child {
     const { page, screen } = this, { name, data, code } = part;
     if (data.as === "text") return this.written(name, "long");
     if (data.as === "own") {
@@ -1104,7 +595,7 @@ export class PageView extends View {
         discard: h(Button, { label: words.discard, onPress: () => { this.drafts.clear(`add:${name}`, pendingAdd); } }),
       }, "side"),
       list({ ...this.rows(part), rows: page.rows[name]!.value ?? [] }),
-      data.add && page.may(name) && h(ActionRow, { key: "add", label: pair(data.name) }, h(Button, { icon: "plus", label: pair(data.add.name), onPress: popover({ title: pair(data.add.name), head: "heard", draw: close => this.add(part, close) }) })),
+      showAdd && data.add && page.may(name) && h(ActionRow, { key: "add", label: pair(data.name) }, h(Button, { icon: "plus", label: pair(data.add.name), onPress: popover({ title: pair(data.add.name), head: "heard", draw: close => this.add(part, close) }) })),
     ];
   }
 
@@ -1132,189 +623,25 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { words: said, centre, add } = this.arranged.value, editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
-    const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
+    const stateProp: Property = !shown.state.whole && this.states().length
+      ? { id: "state", name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }
+      : { id: "state", name: words.state, quiet: false, draw: h(StateMark, { state: shown.state.mark, label: pair(shown.state.words) }) };
+    const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line));
+    const unattached = shown.lines.filter(line => !line.of || !attached.has(line.of));
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
-      this.sentence(said, stateWord, this.where()),
-      now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 1).map((line, at) => this.line(line, at)),
+      factsRow,
+      now.fate === "deleted" ? this.gone(now) : unattached.slice(0, 1).map((line, at) => this.line(line, at)),
       this.keptAfterDelete(now),
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
-      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
+      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false), this.isPhone())),
+      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds: this.folds(attached), open: this.#unfolded }),
     ];
   }
   gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {
     return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && !this.page.question.value && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
   }
 }
-
-export class BlankView extends View {
-  readonly blank: Blank;
-  form: DetailForm | null = null;
-  #text: { focus(): void } | null = null;
-
-  constructor(screen: Screen, blank: Blank, life: Life) {
-    const { stay } = blank;
-    super(screen, {
-      data: blank.data, key: blank.key, stay, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
-      choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
-      problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
-    }, stay.workspace.kind, life, Object.keys(blank.data.parts));
-    this.blank = blank;
-    blank.fields = this.drafts;
-    let warning: Name | null = null;
-    life.effect(() => {
-      const failed = this.drafts.failed.value;
-      if (warning && blank.trouble.peek() === warning) blank.trouble.value = null;
-      warning = null;
-      if (!failed) return;
-      const field = this.nameOf(failed.replace(/^add:/, ""));
-      warning = { zh: `${field[0]}：这台设备存不下草稿。请先腾出空间或复制刚写的内容。`, en: `${field[1]}: the draft could not be saved on this device. Free space or copy what you typed.` };
-      blank.trouble.value = warning;
-    });
-    let had: HTMLElement | null = null;
-    life.effect(() => {
-      const held = blank.busy.value, element = this.form?.layer.element;
-      if (!element) return;
-      if (held) had = element.ownerDocument.activeElement as HTMLElement | null;
-      element.toggleAttribute("inert", held);
-      if (!held && had?.isConnected) had.focus({ preventScroll: true });
-    });
-  }
-
-  override recordDraft(slot: string, raw: string, base: DraftBase | null, seen?: DraftTarget | null): DraftSeen | null {
-    const saved = super.recordDraft(slot, raw, base, seen);
-    if (this.drafts.get(slot)) void this.blank.keep();
-    return saved;
-  }
-  typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
-    const { blank, screen } = this, label = this.nameOf(name);
-    return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
-      const field = screen.writing(life).field(element, {
-        get label() { return screen.say(label); }, get hint() { return screen.say(hint ? pair(hint) : label); },
-        text: String(blank.values.peek()[name] ?? ""), onInput: () => { blank.change(name, field.text); },
-        ...(shape === "line" ? { shape, onSubmit: () => { this.#text?.focus(); } } : { shape }),
-      });
-      if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
-      life.effect(() => { if (screen.desk.at.value === name) life.frame(() => { if (!life.ended) field.focus("end"); }); });
-    } });
-  }
-  override word(name: string): Child | Words {
-    const base = super.word(name), field = this.blank.data.fields[name]!;
-    if (!field.write || controlOf(field.type) !== "day" || !takesNull(this.blank.data, name) || !hasValue(this.source.values()[name]) || !this.source.may(name)) return base;
-    return [
-      base as Child,
-      h(UnfoldingAction, {
-        key: `${name}:clear`, icon: "x", label: words.clearDue, words: "icon",
-        onPress: ({ at, life }: From) => {
-          const place = at.closest(".orbit-sentence-pattern-place"), doc = at.ownerDocument;
-          this.blank.change(name, null);
-          life.frame(() => {
-            const word = place?.querySelector<HTMLElement>(".orbit-editable-word");
-            if (word && doc.activeElement === doc.body) word.focus({ preventScroll: true });
-          });
-        },
-      }),
-    ];
-  }
-  get #hasDraftContent(): boolean {
-    return this.blank.touched || this.drafts.entries.value.size > 0 || Object.values(this.asked).some(q => q.value.trim().length > 0) || Object.values(this.blank.values.value).some(hasValue);
-  }
-  heading(): Child {
-    if (this.otherAccount && this.#hasDraftContent) return sentence(pair(this.blank.data.creates!.name), {});
-    const [name] = Object.entries(this.blank.data.fields).find(([, field]) => field.in === "title")!;
-    return this.typing(name, "line", this.blank.data.creates!.asks);
-  }
-  tools(): readonly ToolbarAction[] { return []; }
-  create(event: unknown): Promise<unknown> {
-    if (this.otherAccount) return Promise.resolve(null);
-    const { blank } = this;
-    for (const [name, field] of Object.entries(blank.data.fields)) {
-      if (!blank.may(name)) continue;
-      const control = controlOf(field.type);
-      if (field.make && (control === "one" || control === "line")) {
-        const slot = `add:${name}`;
-        const raw = (this.asked[name]?.peek() || this.drafts.get(slot)?.text || "").trim();
-        if (raw) {
-          blank.trouble.value = {
-            zh: words.unconfirmedMake[0].replace("{field}", this.nameOf(name)[0]).replace("{text}", raw),
-            en: words.unconfirmedMake[1].replace("{field}", this.nameOf(name)[1]).replace("{text}", raw),
-          };
-          return Promise.resolve(null);
-        }
-        continue;
-      }
-      if (control === "words") {
-        const slot = `add:${name}`;
-        const draft = this.drafts.get(slot);
-        const raw = (this.asked[name]?.peek() || draft?.text || "").trim();
-        if (raw) {
-          blank.change(name, { add: [raw] });
-          this.asked[name]!.value = "";
-          if (draft) this.drafts.clear(slot, { revision: draft.revision, text: draft.text });
-        }
-        continue;
-      }
-      if (control === "number") {
-        const draft = this.drafts.get(name);
-        const raw = draft?.text.trim() ?? "";
-        if (draft && raw) {
-          const invalid = this.plainSchema(field.type).validate(raw);
-          if (invalid) {
-            blank.trouble.value = { zh: invalid[0], en: invalid[1] };
-            return Promise.resolve(null);
-          }
-          blank.change(name, Number(raw));
-          this.drafts.clear(name, { revision: draft.revision, text: draft.text });
-        }
-        continue;
-      }
-      if (control === "day") {
-        const draft = this.drafts.get(name);
-        const raw = draft?.text.trim() ?? "";
-        if (draft && raw) {
-          const parsed = parseNaturalDate(raw);
-          const day = parsed && "value" in parsed ? parsed.value : null;
-          if (!day) {
-            blank.trouble.value = {
-              zh: words.invalidDay[0].replace("{field}", this.nameOf(name)[0]).replace("{text}", raw),
-              en: words.invalidDay[1].replace("{field}", this.nameOf(name)[1]).replace("{text}", raw),
-            };
-            return Promise.resolve(null);
-          }
-          blank.change(name, day);
-          this.drafts.clear(name, { revision: draft.revision, text: draft.text });
-        }
-      }
-    }
-    return this.screen.desk.create(this.blank, event);
-  }
-
-  body(): Child {
-    if (this.otherAccount && this.#hasDraftContent) {
-      return h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched });
-    }
-    const { blank, screen } = this, { creates, fields, parts, kind } = blank.data, values = blank.values.value, workspace = this.workspace, states = creates!.states;
-    const arranged = arrange(blank.data, {}, values, new Set(), name => blank.may(name), workspace);
-    const hasFieldDraft = (name: string) => this.hasDraft(name) || this.hasDraft(`add:${name}`) || this.focusedRestored.value.has(name);
-    const draftFacts = arranged.add.filter(name => hasFieldDraft(name) && fields[name]?.in === "facts");
-    const facts = [...arranged.facts, ...draftFacts], add = arranged.add.filter(name => !draftFacts.includes(name)), said = arranged.words;
-    const path = Object.entries(fields).filter(([, field]) => field.in === "path").map(([name]) => name);
-    const at = states ? String(values[states.field] ?? states.normal) : "", waits = screen.desk.waiting.value.filter(one => one.key !== blank.key).at(-1), trouble = blank.trouble.value;
-    const stateWord = states && h(EditableWord, { name: words.state, value: pair(states.options[at]!), change: { turn: menu(() => Object.entries(states.options).map(([id, name]) => ({ id: `detail.state.${id}`, label: pair(name), checked: id === at, onPress: () => { blank.change(states.field, id); } }))) as never } });
-    return [
-      waits && h(AlertBar, { key: "waits", text: fill(words.unfinished, { title: waits.title ? asWritten(waits.title) : words.untitled }), exits: [{ label: words.goOn, onPress: () => screen.desk.resume(waits.key) }, { label: words.discard, onPress: () => screen.desk.forget(waits.key) }] }),
-      this.sentence(said, stateWord),
-      this.facts([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]),
-      ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
-      trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
-      h(ActionRow, { key: `${kind}:foot`, label: words.doable },
-        h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) }),
-        this.adds([...path.filter(name => !hasValue(values[name])), ...add], [], () => undefined)),
-    ];
-  }
-}
-export const sentOf = (saved: Saved, say: (words: Words) => string) => "failed" in saved ? { failed: say(pair(saved.failed)) } : saved;

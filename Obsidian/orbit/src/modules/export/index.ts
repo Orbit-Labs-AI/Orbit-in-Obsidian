@@ -3,7 +3,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { fromNote } from "./note.ts";
 import { protectExports } from "./prepare-word.ts";
 import { fields } from "../../contracts/editor.ts";
-import { exportHost, exportMemory, exportModule, noNotes, rememberExport } from "../../contracts/export.ts";
+import { exportHost, exportMemory, exportModule, exportNotes, type ExportNotes, noNotes, rememberExport } from "../../contracts/export.ts";
 import { implement, Refusal, type Json } from "../../kernel/index.ts";
 import type { ExportHostAdapter } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
@@ -44,7 +44,11 @@ export default implement(exportModule, async context => {
       };
     }
   };
-  const module = new ExportModule(adapter, word, ui, {
+  let prepare: readonly ExportNotes[] = [];
+  context.defer(context.items(exportNotes, items => { prepare = items.flatMap(item => item.code ?? []); }));
+  const module = new ExportModule({ ...adapter, async readNoteMarkdown(note) {
+    return prepare.reduce((text, draw) => draw(note.path, text), await adapter.readNoteMarkdown(note));
+  } }, word, ui, {
     read: () => (context.get(exportMemory, row)?.options ?? null) as Record<string, unknown> | null,
     write: async options => {
       try { await me.call(rememberExport, { options: options as unknown as Json }); } catch (error) { ui.host.report(error, ui.here); }

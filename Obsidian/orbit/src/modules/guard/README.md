@@ -19,7 +19,7 @@ Only verified maintainers can change team settings, protection rules, the signer
 
 ## Older builds
 
-When you switch from Team dev.23, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.
+When you switch from the earlier Team edition, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.
 
 ## Signed team files on Git
 

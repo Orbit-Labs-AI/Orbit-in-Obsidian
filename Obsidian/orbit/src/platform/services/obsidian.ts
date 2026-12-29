@@ -5,6 +5,7 @@ import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSys
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
+import { keptVersionPurge } from "../../contracts/erase.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -53,6 +54,7 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
+import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianTemplateHost } from "./templates.ts";
@@ -267,7 +269,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
 
-  const secretsSvc = createObsidianSecrets(app, borrowed);
+  const keychain = createObsidianSecrets(app, borrowed), secretsSvc = keychain?.service;
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
@@ -346,6 +348,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Copies>(copies, copiesSvc),
     offer<OwnWays>(ownWays, ownWaysCtrl.service),
     offer(keptVersions, protectedFiles),
+    offer(keptVersionPurge, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
@@ -360,7 +363,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
   }
-  if (secretsSvc) entries.push(offer<Secrets>(secrets, access.secrets(secretsSvc)));
+  if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

@@ -43,4 +43,3 @@ Call `component.list-kinds` in the current workspace. Choose a returned example 
 ## Limits
 
 - When two devices fill in the same form, each keeps its own draft and each press adds a row of its own.
-- Numbers/chart/outline by `block-figures` (piece 4); task/decision kinds and legacy fences by pieces 6 and 7; insert/edit/to-text/skill by piece 8.

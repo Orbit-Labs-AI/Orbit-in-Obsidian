@@ -195,7 +195,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       ok(await screen.run(() => Boolean(document.querySelector(".orbit-dialog"))), "checking Share checkbox must not prematurely submit")
       await press(screen, "Save view", ".orbit-dialog")
       await until(screen, "shared saved", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Team triage")
-      ok(await screen.run(() => document.querySelector(".orbit-page-news")!.textContent!.includes("Shared")))
+      ok(await screen.run(() => document.querySelector(".orbit-page-beside")!.textContent!.includes("Shared")))
+      strictEqual(await screen.run(() => document.querySelector(".orbit-page-news")?.textContent?.trim() ?? ""), "")
 
       await openMenu()
       strictEqual(await screen.run(() => /first/i.test(document.querySelector(".orbit-menu")!.textContent!)), false)

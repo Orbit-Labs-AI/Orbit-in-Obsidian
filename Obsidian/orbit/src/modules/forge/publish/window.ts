@@ -1,3 +1,4 @@
+import { attempts, settleAttempt } from "../../../contracts/forge-act.ts";
 import { checkNote, openPublish, publishAs, publishNote, publishSteps, stops as stopText, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
 import { openGitHub } from "../../../contracts/forge.ts";
 import type { Context, Of, Stay } from "../../../kernel/index.ts";
@@ -42,6 +43,7 @@ const words = {
   keepNote: ["嵌入笔记 {name}", "Include note {name}"],
   none: ["没有打开的笔记。", "No open note."],
   refresh: ["更新方案", "Update plan"],
+  vaultLinksWarn: ["包含 {n} 处指向其他笔记的内部链接，发布到 GitHub 时将改为纯文字。", "{n} internal note link(s) will be published as plain text on GitHub."],
 } as const satisfies Record<string, Words>;
 
 const pairOf = (n: { readonly zh: string; readonly en: string }): Words => [n.zh, n.en];
@@ -83,11 +85,12 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
   const forceNew = state<boolean>(false);
   const useResume = state<boolean>(true);
 
+  let hasTicked = !!input.ticked;
   let serial = 0;
-  const refreshPlan = async () => {
+  const refreshPlan = async (keepError = false) => {
     const ticket = ++serial;
     loading.value = true;
-    errorText.value = null;
+    if (!keepError) errorText.value = null;
     try {
       const intoNum = !forceNew.peek() && intoState.peek() ? Number(intoState.peek()) : undefined;
       const targetAs = asState.peek() === "issue" ? "issue" as const : "pull" as const;
@@ -99,11 +102,12 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         ...(intoNum && Number.isSafeInteger(intoNum) && intoNum > 0 ? { into: intoNum } : {}),
         ...(titleState.peek() ? { title: titleState.peek() } : {}),
         ...(messageState.peek() ? { message: messageState.peek() } : {}),
-        ticked: tickedState.peek(),
+        ...(hasTicked ? { ticked: tickedState.peek() } : {}),
       }, { signal: end.signal });
       if (ticket !== serial || end.signal.aborted) return;
       const next = result.out;
       planState.value = next;
+      if (!hasTicked) tickedState.value = next.ticked;
       if (!repoState.peek() && next.repository) repoState.value = next.repository;
       if (!toState.peek() && next.files[0]?.to && next.as === "pull") toState.value = next.files[0].to;
       if (!titleState.peek() && next.title) titleState.value = next.title;
@@ -142,9 +146,12 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         message: plan.message,
         sum: plan.sum,
       };
-      const seed = useResume.peek() && plan.left?.sameWords ? plan.left.attempt : String(ctx.now());
+      if (!useResume.peek() && plan.left) {
+        const row = stay.get(attempts, plan.left.attempt);
+        if (row) try { await stay.call(settleAttempt, { attempt: plan.left.attempt }, { expect: row.$.revision }); } catch {}
+      }
       const call = stay.call(publishNote, req, {
-        key: keyOf(publishNote, req, seed),
+        key: keyOf(publishNote, req, String(ctx.now())),
         press: ui.pressed(from.event),
       });
       for await (const step of call) {
@@ -160,10 +167,11 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
       const code = (error as { code?: string })?.code;
       if (code === "changed") {
         errorText.value = words.changedNotice;
-        void refreshPlan();
+        void refreshPlan(true);
       } else {
         const says = (error as { says?: { zh: string; en: string } })?.says;
         errorText.value = says ? [says.zh, says.en] : ["发布失败。", "Could not publish."];
+        if (code === "unsure") void refreshPlan(true);
       }
     }
   };
@@ -208,6 +216,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
               label: labelWord,
               checked,
               onChange: next => {
+                hasTicked = true;
                 tickedState.value = { ...tickedState.peek(), [field]: toggle(tickedState.peek()[field], item, next) };
                 void refreshPlan();
               },
@@ -286,6 +295,10 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
           plan.as === "pull" && h(TextField, { label: words.prBody, value: messageState }),
           ...plan.files.map(f => sentence(asWritten(`${f.to} · ${f.bytes} B · ${f.there}`), {}, "side")),
           needsReplace && h(Checkbox, { label: words.replace, checked: replaceOk }),
+          (() => {
+            const links = plan.taken.find(group => group.kind === "vault-link");
+            return links ? h(AlertBar, { text: fill(words.vaultLinksWarn, { n: links.what.length }), tone: "warn" }) : null;
+          })(),
           takenFolds.length > 0 && h(Disclosure, { label: words.staysHere, folds: takenFolds, place: "forge.publish.taken" }),
           plan.stops.length === 0 && !!plan.account && !!plan.repository && h(Button, {
             label: fill(words.publishAs, { repo: plan.repository, login: plan.account.login }),

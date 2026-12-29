@@ -6,6 +6,7 @@ import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
 import { cardModule } from "../contracts/card.ts";
+import { citeModule } from "../contracts/cite.ts";
 import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { componentModule } from "../contracts/component.ts";
 import { config } from "../contracts/config.ts";
@@ -63,6 +64,7 @@ export const modules: readonly Module[] = [
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
   { of: cardModule, load: () => import("./card/index.ts") },
+  { of: citeModule, load: () => import("./cite/index.ts") },
   { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: componentModule, load: () => import("./component/index.ts") },
   { of: config, load: () => import("./config/main.ts") },

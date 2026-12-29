@@ -936,7 +936,7 @@
             "cite.set",
             "cite.look-up"
           ],
-          "says": "What leaves this device when a number is looked up."
+          "says": "A lookup needs explicit device consent and a press. Explain which identifier or title is sent."
         },
         {
           "id": "check",
@@ -3506,9 +3506,18 @@
           "zh": "连接账号",
           "for": "everybody",
           "from": [
+            "auth",
             "forge"
           ],
           "owns": [
+            "auth.github-auto",
+            "auth.github-connect",
+            "auth.github-consumers",
+            "auth.github-disconnect",
+            "auth.github-match",
+            "auth.github-retry",
+            "auth.github-secret",
+            "auth.wait-identity",
             "forge.settings"
           ],
           "says": "Where the token lies, how one knows which account is used, and how to end it."
@@ -3931,6 +3940,7 @@
           "for": "team",
           "from": [],
           "owns": [
+            "auth.per-member",
             "config.explain",
             "config.own-appearance"
           ]

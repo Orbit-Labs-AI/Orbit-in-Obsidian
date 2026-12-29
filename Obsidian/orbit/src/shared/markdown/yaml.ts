@@ -651,7 +651,7 @@ function listText(values: YamlScalar[], old: Entry | undefined, indent: string, 
 function unsupported(line: number | null) {
   return makeError("unsupported-entry", line, null,
     "Edit this property in the note. Orbit can change only simple values or lists under a name on its own line.",
-    "请在笔记中手动修改此属性。Orbit 只能修改独占一行的属性名下的简单值或列表。");
+    "请在笔记中手动修改这个属性。Orbit 只能修改独占一行的属性名下的简单值或列表。");
 }
 
 function render(change: Change, source: Entry | undefined, indent: string, eol: string): string | YamlError {
