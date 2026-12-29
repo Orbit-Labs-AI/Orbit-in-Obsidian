@@ -1325,5 +1325,25 @@ test("every OpenAI chat model sends max_output_tokens equal to longest and every
     await peer.collectUntil("settled");
   }
 
+  const runName = "run:question-token-check";
+  const questionWords = "What did the captain write?";
+  for (const [id, route] of [
+    ["q-google", googleRoute()],
+    ["q-anthropic-adaptive", anthropicRoute()],
+    ["q-anthropic-budget", anthropicRoute({ model: haiku45 })],
+    ["q-openai-54", openaiRoute()],
+    ["q-openai-62", openaiRoute({ model: "openai/gpt-6.2-astra" })],
+  ] as const) {
+    peer.send({ kind: "submit", callId: id, revision: "r1", model: route.model, text: runName, route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    let places = 0;
+    const replaced = JSON.stringify(JSON.parse(req.body, (_, value: unknown) => value === runName ? (places++, questionWords) : value));
+    assert.equal(places, 1, id);
+    assert.ok(replaced.includes(questionWords) && !replaced.includes(runName), id);
+    peer.send({ kind: "no", exchangeId: req.exchangeId, reason: "stopped" });
+    await peer.collectUntil("settled");
+  }
+
   await peer.close();
 });
