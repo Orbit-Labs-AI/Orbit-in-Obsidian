@@ -7,6 +7,7 @@ import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
+import { validateOrbitManifest } from "./release.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 4_900_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
@@ -368,23 +369,24 @@ export async function compileBundle(dir = root, usage = false) {
   return { files, metafiles };
 }
 
-function checkBudgets(files: Map<string, Buffer>) {
+function checkOutputs(files: Map<string, Buffer>) {
   for (const [file, data] of files) {
     const budget = budgets.get(file);
     if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
     checkSize(file, data.length, budget);
+    if (file === manifest) validateOrbitManifest(JSON.parse(data.toString()));
   }
 }
 
 export async function buildPlugin(dir = root, usage = false) {
   const { files } = await compileBundle(dir, usage);
-  checkBudgets(files);
+  checkOutputs(files);
   return files;
 }
 
 export async function checkPlugin(dir = root, usage = false) {
   const { files, metafiles } = await compileBundle(dir, usage);
-  checkBudgets(files);
+  checkOutputs(files);
   verifyNotices(dir, metafiles);
   return files;
 }

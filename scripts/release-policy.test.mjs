@@ -26,6 +26,10 @@ test('milestones require the exact tool and version', () => {
   assert.throws(() => checkVersion('tool', '0.2.0', '0.0.1', ['tool-v0.0.1']));
   assert.throws(() => parseVersion('999999999999999999999.0.0'));
 });
+test('release notes normalize multiline CRLF without swallowing the next heading', () => {
+  assert.equal(releaseNotes('## 0.2.1 — 2026-10-09\r\n\r\n- First.\r\n- Second.\r\n## Older\r\n- Gone.', '0.2.1'), '- First.\n- Second.');
+});
+
 test('release notes need a dated, nonempty exact heading', () => {
   assert.equal(releaseNotes('## Unreleased\n\n## 0.2.1 — 2026-10-09\n\n- Change.\n\n## 0.2.0 — 2026-10-01\nOld', '0.2.1'), '- Change.');
   assert.throws(() => releaseNotes('## 0.2.1\nChange', '0.2.1'));

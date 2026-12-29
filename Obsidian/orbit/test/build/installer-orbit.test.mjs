@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { BUILD_FILES, EDITIONS, RELEASE_DESCRIPTOR_FILE } from "../../../installer/editions.mjs";
 import { installerText, packageRelease, zipArchive } from "../../../installer/package-release.mjs";
-import { verifyFiles } from "../../../../scripts/release-draft.mjs";
+import { verifyFiles, verifySource } from "../../../../scripts/release-draft.mjs";
 import { INSTALL, PS1, createInstaller, installerDir, run, supported, tree } from "../../../orbit-collab-core/test/helpers/one-step-installer.mjs";
 
 const ORBIT = EDITIONS.orbit;
@@ -57,7 +57,37 @@ function resum(folder, file, data) {
 }
 
 describe("unified Orbit in Obsidian packaging and release descriptor", () => {
-  it("packages deterministic single-plugin outputs, launchers, release.json and SHA256SUMS verified by release-draft.mjs", { tags: ["system.bundle-build"] }, t => {
+  it("requires an increasing unified draft with matching manifest and dated bilingual evidence before packaging", { tags: ["system.release-packaging"] }, () => {
+    const previous = "orbit-collab-v0.1.0-dev.23";
+    const en = "### Development build 0.1.0-dev.24 (2026-12-23)\r\n- Update.";
+    const zh = "### 开发版 0.1.0-dev.24（2026-12-23）\r\n- 更新。";
+    function verify({ tags = [previous], version = LABEL, id = "orbit", english = en, chinese = zh, legacy = "" } = {}) {
+      const files = {
+        "Obsidian/orbit/manifest.json": JSON.stringify({ id, name: "Orbit in Obsidian", version }),
+        "Obsidian/orbit-collab-core/CHANGELOG.md": english,
+        "Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md": chinese,
+      };
+      verifySource(`orbit-v${LABEL}`, (command, ...args) => {
+        if (command === "tag") return [...tags, `orbit-v${LABEL}`].join("\n");
+        if (command === "show") return files[args.at(-1).slice("head:".length)];
+        if (command === "diff") return legacy;
+        if (command === "rev-list" || command === "rev-parse") return "head";
+        throw Error(command);
+      });
+    }
+    verify();
+    assert.throws(() => verify({ id: "orbit-personal" }), /manifest\.json/);
+    assert.throws(() => verify({ version: "0.1.0-dev.23" }), /manifest\.json/);
+    assert.throws(() => verify({ tags: ["orbit-v0.1.0-dev.100"] }), /increase/);
+    assert.throws(() => verify({ tags: ["orbit-v0.1.0"] }), /increase/);
+    assert.throws(() => verify({ legacy: "Obsidian/orbit-personal/suite.json" }), /legacy/);
+    assert.throws(() => verify({ english: en.replace("2026-12-23", "in preparation") }), /dated/);
+    assert.throws(() => verify({ chinese: zh.split("\r")[0] + "\n### Other\n- Older." }), /Empty/);
+    assert.throws(() => verify({ chinese: en }), /dated/);
+    assert.throws(() => verify({ chinese: zh.replace("2026-12-23", "2026-12-24") }), /date/);
+  });
+
+  it("packages deterministic single-plugin outputs, launchers, release.json and SHA256SUMS verified by release-draft.mjs", { tags: ["system.bundle-build", "system.release-packaging"] }, t => {
     const { root } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "flat-build"), LABEL);
     const first = packageRelease({ out: path.join(root, "rel-1"), label: LABEL, from: buildDir, edition: "orbit" });
