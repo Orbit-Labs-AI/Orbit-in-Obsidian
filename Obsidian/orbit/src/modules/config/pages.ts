@@ -86,6 +86,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "日历标不标节假日",
         "en": "whether the calendar marks holidays"
+      },
+      {
+        "of": [
+          "compose.leave"
+        ],
+        "zh": "移走内容后原处留下什么",
+        "en": "what stays after moving text"
       }
     ]
   },

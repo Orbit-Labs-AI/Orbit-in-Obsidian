@@ -372,6 +372,7 @@ test("createObsidianLinks starts lazily with zero reads or listeners before aske
   fake.resolvedLinks["A.md"] = {};
   fake.fireLayoutReady();
   const wrappedApp: LinksAppLike = {
+    fileManager: fake.app.fileManager,
     vault: {
       ...fake.app.vault,
       getFiles: () => { getFilesCalls++; return fake.app.vault.getFiles(); },

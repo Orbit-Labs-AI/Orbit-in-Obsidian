@@ -51,6 +51,9 @@ const done = {
 const noNote = { zh: "没有这篇笔记。", en: "There is no such note." };
 const refuses = {
   "no-note": noNote,
+  busy: { zh: "请等这次移动结束。", en: "Wait for the current move to finish." },
+  overlap: { zh: "所选内容有重叠。", en: "Some of the selected blocks overlap." },
+  empty: { zh: "请选择要移动的块。", en: "Choose blocks to move." },
   changed: { zh: "这些块刚被改过，什么也没有动。", en: "These blocks have just been changed. Nothing was moved." },
   unsure: { zh: "分不清是哪个块，什么也没有动。", en: "It isn't certain which block is meant. Nothing was moved." },
   gone: { zh: "这些块已经不在笔记里，什么也没有动。", en: "The blocks are no longer in the note. Nothing was moved." },
@@ -164,7 +167,7 @@ export const workStep = shape({
   path: file({ zh: "笔记路径", en: "Where the note is" }),
   file: maybe(text(200, { zh: "笔记的持久编号", en: "Its lasting key" })),
   key: text(200, { zh: "这一次写入的名称", en: "The key of this write" }),
-  before: text(40), after: text(40), edits: changes, back: changes,
+  before: text(40), after: text(40), edits: changes, back: changes, rawBack: maybe(changes),
   text: maybe(text(5_000_000, { zh: "新笔记的全文，或进回收站的笔记原来的全文", en: "The whole text of a new note, or of one that goes to the trash" })),
   is: one({ reverted: { zh: "已撤回", en: "Taken back" }, meant: { zh: "还没有写", en: "Not written yet" }, done: { zh: "已写入", en: "Written" }, refused: { zh: "没有写入", en: "Refused" } }),
 });
@@ -179,7 +182,7 @@ export const works = collection({
     does: acts, title: text(500, { zh: "一句话说明", en: "What it is, in one sentence" }),
     state: states, steps: list(workStep, limits.steps), at: maybe(moment({ zh: "开始的时间", en: "When it began" })),
     version: text(80), selection: from.blocks, leave: one(leaves), pairs, along, stayed: done.stayed,
-    agent: flag(), receipt: text(40),
+    agent: flag(), receipt: text(40), shared: flag(), asked: text(1_200_000), anchors: list(text(2_000), limits.blocks),
   },
 });
 export type Work = Of<typeof keepWork.input>;
@@ -207,7 +210,8 @@ export const tellMoved = operation({
   name: { zh: "说明块移到了哪里", en: "Tell where blocks went" },
   what: { zh: "由模块自己在两篇笔记都写好之后调用，让讨论、任务和链接跟过去。", en: "By the module itself once both notes are written, so that threads, tasks and links follow." },
   input: shape({ move: key("move"), from: key("file", { zh: "原来的笔记", en: "The old note" }), to: key("file", { zh: "现在的笔记", en: "The note where they are" }), version: moves.fields.version, blocks: moves.fields.blocks, back: moves.fields.back }),
-  writes: [writes(moves, { create: true, fields: ["blocks", "back"] })],
+  writes: [writes(moves, { create: true, fields: ["back"] })],
+  refuses: { "not-prepared": { zh: "只有两篇笔记中的改动都已核实才能记录移动。", en: "A move can be recorded only once the changes in both notes are verified." } },
   says: ({ from: old, to, back }, language, nameOf) => {
     const [a, b] = back ? [to, old] : [old, to];
     return language === "zh" ? `块从“${nameOf(a)}”移到“${nameOf(b)}”` : `Blocks went from "${nameOf(a)}" to "${nameOf(b)}"`;
@@ -233,7 +237,7 @@ export const listWorks = operation({
 });
 
 export const leaveSetting = setting({
-  id: "compose.leave", feature: "compose.take-out", for: "person", level: "advanced", at: "general/window", order: 40, normal: "link",
+  id: "compose.leave", feature: "compose.take-out", agent: "may", for: "person", level: "advanced", at: "general/window", order: 40, normal: "link",
   type: one(leaves),
   name: { zh: "取出内容后，原处留下", en: "After taking text out, leave" }, short: { zh: "原处留下", en: "Left in place" },
   what: { zh: "把内容变成新笔记或移走以后，原来的地方留下什么。", en: "What stays in the old place when text becomes a note of its own." },

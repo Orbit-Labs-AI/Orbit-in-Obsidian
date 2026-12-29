@@ -759,8 +759,8 @@ export function createObsidianLinks(options: {
       return ensureStarted() ? resolveLinkPath(link, from, app) : null;
     },
     write(path, from) {
-      const file = app.vault.getAbstractFileByPath(normalizeVaultPath(path));
-      return isFileLike(file) ? app.fileManager.generateMarkdownLink(file, normalizeVaultPath(from)) : null;
+      const file = app.vault.getAbstractFileByPath?.(normalizeVaultPath(path));
+      return file && isFileLike(file) ? app.fileManager.generateMarkdownLink(file, normalizeVaultPath(from)) : null;
     },
     watch(changed: () => void): Stop {
       if (!ensureStarted()) return () => {};
