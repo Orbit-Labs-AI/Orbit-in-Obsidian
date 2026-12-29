@@ -1,19 +1,21 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../../src/contracts/board.ts"
+import { boardModule, countWaiting, looks, moveCard, refusals, updateLook } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, moveTask, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { actionsOf, stateWord, StepSlip } from "../../../src/modules/board/view/change.ts"
+import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { RestoreSlip } from "../../../src/modules/board/view/trash.ts"
 import { lineOf } from "../../../src/modules/board/view/words.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
+import type { Spot } from "../../../src/ui/index.ts"
 import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
-import { boardOn } from "./stand.ts"
+import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -295,7 +297,7 @@ function boardSurface(orbit: Orbit) {
   const ground = { host, view, clock: { now: () => 0, after: () => () => {} }, win: { value: {}, peek: () => ({}) }, report: (error: unknown) => { throw error } }
   const shelf = footShelf(ground as never, life as never, () => true)
   const stay = orbit.stay(orbit.me, end.signal)
-  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device)
+  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device, around)
   return {
     board: viewBoard, ground, shelf,
     close() { host.life.ended = true; end.abort(); for (const stop of cleanups.splice(0).reverse()) stop() },
@@ -350,4 +352,42 @@ test("in the trash list, Restore brings back a grandchild below a live middle, a
   slip.componentWillUnmount()
   close()
   for (const one of [ada, bob]) await one.device.close()
+})
+
+test("a row goes between two others, below another, to another person and into a heading, each in one act that says before what it does, writes nobody else and is taken back", async () => {
+  const { world, orbit, me, make, row } = await desk(Member), ctrl = new AbortController(), stops: (() => void)[] = [], event = {} as Event
+  try {
+    const guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project, [a, b, c, d] = [await make({ title: "A" }), await make({ title: "B" }), await make({ title: "C", assignees: [{ to: "person", person: "bob" }] }), await make({ title: "D" })]
+    const board = boardOn(orbit, me, ctrl.signal, stops, { view: { layout: "list", group: null, order: [{ field: "rank" }], levels: true } }), { moves } = new Rows(board)
+    await world.run()
+    const rows = () => board.shown.peek()!.rows.filter(one => one.kind === "item"), at = (key: TaskKey) => rows().find(one => one.id === key)!, order = () => rows().map(one => one.item.title).join("")
+    const others = () => [a, b, d].map(key => row(key!).$.revision)
+    const go = async (key: TaskKey, to: Spot) => { const said = moves.means(at(key), to); await world.finish(Promise.resolve(moves.onMove(at(key), to, event))); await world.run(); return "refused" in said ? said.refused[1] : said[1] }
+    const between = (after: TaskKey | null, before: TaskKey | null): Spot => ({ at: "between", after: after && at(after).key, before: before && at(before).key })
+
+    strictEqual(order(), "ABCD")
+    const before = others()
+    deepStrictEqual([await go(c, between(a, b)), order()], ["Put it here", "ACBD"])
+    deepStrictEqual(others(), before)
+    await world.finish(board.undo(event))
+    await world.run()
+    strictEqual(order(), "ABCD")
+    deepStrictEqual([await go(a, between(d, null)), order(), await go(a, between(null, b)), order()], ["Put it here", "BCDA", "Put it here", "ABCD"])
+
+    deepStrictEqual([await go(c, { at: "onto", id: at(a).key }), row(c).parent, order()], ["Subtask of A", a, "ACBD"])
+    deepStrictEqual([await go(a, { at: "onto", id: at(c).key }), row(a).parent], [refusals.cycle.en, null])
+    deepStrictEqual([await go(b, between(a, c)), row(b).parent], [refusals["different-parents"].en, null])
+    deepStrictEqual([await go(c, between(b, d)), row(c).parent, order()], ["Put it here", null, "ABCD"])
+
+    board.set({ order: [{ field: "title" }] })
+    deepStrictEqual([await go(c, between(a, b)), order()], [refusals.sorted.en, "ABCD"])
+    await world.finish(me.call(moveTask, { tasks: [d], project: guide }))
+    await world.run()
+    board.set({ group: "project" })
+    deepStrictEqual([await go(a, { at: "group", id: guide }), row(a).project, await go(d, { at: "group", id: "" }), row(d).project], ["Move to Guide", guide, "Move to No project", null])
+    board.set({ group: "assignees" })
+    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
+    deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
+    deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
+  } finally { ctrl.abort(); for (const stop of stops) stop() }
 })

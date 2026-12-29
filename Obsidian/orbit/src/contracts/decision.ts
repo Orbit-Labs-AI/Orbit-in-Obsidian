@@ -1,3 +1,4 @@
+import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
@@ -271,18 +272,18 @@ export const decisionItem = on.item({
       name: { zh: "后续任务", en: "Dependent tasks" }, place: "beside", order: 100, as: "rows",
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
-        chosen: ({ key, revision }, one) => act(updateTask, { tasks: [one.key], set: { prerequisites: { add: [key] } } }, [revision, one.revision]),
+        chosen: ({ key, revision }, all) => act(updateTask, { tasks: all.map(one => one.key), set: { prerequisites: { add: [key] } } }, [revision, ...all.map(one => one.revision)]),
       },
     }),
     related: on.part<Related extends Key<infer K> ? K : never>({
       name: decisionFields.related, place: "beside", order: 110, as: "rows",
-      add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { related: { add: [one.key] } } }, [revision]) },
+      add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { related: { add: all.map(one => one.key) } } }, [revision]) },
     }),
     follows: on.part<"decision">({ name: decisionFields.follows, place: "beside", order: 115, as: "rows",
-      add: { name: { zh: "添加前一条决策", en: "Add an earlier decision" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { follows: { add: [one.key] } } }, [revision]) },
+      add: { name: { zh: "添加前一条决策", en: "Add an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { follows: { add: all.map(one => one.key) } } }, [revision]) },
     }),
     replaces: on.part<"decision">({ name: decisionFields.replaces, place: "beside", order: 120, as: "rows",
-      add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { replaces: { add: [one.key] } } }, [revision]) },
+      add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { replaces: { add: all.map(one => one.key) } } }, [revision]) },
     }),
   },
   creates: {
@@ -308,6 +309,7 @@ export const decisionModule = contract({
   events: [concluded, created, deleted, restored, updated],
   gives: [
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
+    give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
