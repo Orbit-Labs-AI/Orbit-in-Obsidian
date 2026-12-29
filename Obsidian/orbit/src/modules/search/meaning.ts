@@ -161,7 +161,7 @@ export class Meaning {
       const pages = run();
       let step = await pages.next();
       for (; !step.done; step = await pages.next()) yield step.value;
-      const isThere = await Promise.race([sense.then(() => true), new Promise<false>(resolve => { queueMicrotask(() => queueMicrotask(() => resolve(false))); })]);
+      const isThere = await Promise.race([sense.then(() => true), Promise.resolve().then(() => false as const)]);
       if (!isThere) yield { ...step.value, complete: false };
       const found = await sense;
       if (found === null) return step.value;

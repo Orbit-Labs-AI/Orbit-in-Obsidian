@@ -226,10 +226,10 @@ export const dailyRemote = setting({
   id: "agent.daily-remote", feature: "agent.limits", agent: "asks", for: "device", level: "advanced", at: "agents/runs", order: 15,
   when: { workspace: "team" },
   type: whole(0, 1_000, { zh: "个请求", en: "requests" }), normal: 20,
-  name: {zh: "同事每天可发来的请求总数",en: "Daily requests from teammates"}, short: {zh: "每天的请求",en: "Daily requests"},
-  what: {zh: "这台设备一天内接收的同事请求总数。零表示不接收。按本地午夜结算，自己的其他设备不计入。",en: "Total requests accepted from teammates on this device. Zero blocks them. The count resets at local midnight and excludes your other devices."},
-  words: [{zh: "每天 上限 次数 同事 远程",en: "daily limit remote requests teammates"}],
-  says: {some: {zh: "每天最多接收 {<n> 个同事请求}。",en: "Accept at most {<n|request|requests>} per day from teammates."}},
+  name: {zh: "成员每天可发来的请求总数",en: "Daily requests from members"}, short: {zh: "每天的请求",en: "Daily requests"},
+  what: {zh: "这台设备每天接收的成员请求总数，零表示不接收，按本地午夜重置，不计自己的其他设备。",en: "The limit on this device resets at local midnight and excludes your own devices; zero blocks all requests from other members."},
+  words: [{zh: "每天 上限 次数 成员 远程",en: "daily limit remote requests members"}],
+  says: {some: {zh: "这台设备每天最多接收 {<n> 个成员请求}。",en: "Accept at most {<n|request|requests>} per day from members on this device."}},
 });
 
 export const maxMinutes = setting({

@@ -25,7 +25,7 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   const day = permit && permit.from.person !== me ? localDay(now) : null;
   let active = 0, received = 0;
   for (const row of look.all(requests)) {
-    if (day && row.from && row.from.person !== me && localDay(Date.parse(row.$.made.at)) === day) received++;
+    if (day && row.from && row.from.person !== me && (!row.$.made.at || localDay(Date.parse(row.$.made.at)) === day)) received++;
     if (row.session !== session || !isActive(row.state)) continue;
     if (permit) throw new Refusal("busy", reasons.busy);
     if (++active > limits.waiting) throw cannot("limit");

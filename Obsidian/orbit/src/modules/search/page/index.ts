@@ -92,8 +92,9 @@ export const page: Draw = (screen, stay) => {
       const off = result?.left.some(one => one.why === "off" && !one.what) && !result.found.length;
       const loading = !failed && !off && hasTerms(current) && !result?.complete;
       const exits = [{ label: exitLabel, onPress: exit }];
+      const { act, controls } = filters(current, names.value, apply, kept.buttons);
       return h(Page, {
-        title, heading: field(words), ...filters(current, names.value, apply, kept.buttons),
+        title, act, news: [field(words), ...controls],
         foot: result && !off && foot(result, exit, next, back),
       },
       failed || off ? h(FailedState, {
