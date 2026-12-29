@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "preact";
 import type { StandPlace } from "../../../src/ui/host.ts";
-import { StandInRegistry } from "../../../src/ui/stand-ins.ts";
+import { beforeCleaning, StandInRegistry } from "../../../src/ui/stand-ins.ts";
 import { readingStandIns } from "../../../src/ui/shell/stand-ins.ts";
 import { domHost } from "../dom-host.ts";
 
@@ -83,4 +83,35 @@ test("card.show: detached canvas cards stay read-only, refresh, and end with the
   assert.equal(p.places.length, 2);
   assert.equal(p.counts()[1], 2);
   assert.ok(p.section.querySelector("a"));
+});
+
+test("card.show: field cards come after cleaning, strangers keep only links", t => {
+  for (const strict of [false, true]) {
+    const p = page();
+    t.after(p.dispose);
+    const parent = p.win.document.createElement("div");
+    parent.append(p.section);
+    const cleaned = beforeCleaning(parent, strict);
+    p.link();
+    p.render();
+    assert.equal(p.places.length, 0);
+    cleaned();
+    assert.equal(Boolean(p.section.querySelector("button")), !strict);
+    if (!strict) assert.equal(p.places[0]!.line(), null);
+    assert.equal(p.counts()[0], 0);
+  }
+});
+
+test("card.show: paper has no writable line and a closed window drops the registry watcher", t => {
+  const p = page();
+  t.after(p.dispose);
+  p.section.dataset.orbitPaper = "";
+  p.link();
+  p.render();
+  assert.equal(p.places[0]!.in, "paper");
+  assert.equal(p.places[0]!.line(), null);
+  p.win.dispatchEvent(new p.win.Event("unload"));
+  p.registration.again();
+  assert.equal(p.places.length, 1);
+  assert.deepEqual(p.counts(), [0, 1]);
 });

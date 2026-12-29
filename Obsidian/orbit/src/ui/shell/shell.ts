@@ -19,6 +19,7 @@ import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.ts";
 import { createStandInsExtension } from "../note-layer/stand-ins.ts";
+import { readingStandIns } from "./stand-ins.ts";
 import { StandInRegistry } from "../stand-ins.ts";
 import { noteTops, openNote } from "./note.ts";
 import { openPasteStrip } from "./paste-strip.ts";
@@ -167,7 +168,15 @@ export class Shell extends Component {
       },
       isLivePreview: state => Boolean(state.field(editorLivePreviewField as never, false)),
     }));
-    this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
+    const read = readingStandIns(this.host, this.#standIns, (el, end) => {
+      const child = new MarkdownRenderChild(el);
+      child.onunload = end;
+      return child;
+    });
+    this.#plugin.registerMarkdownPostProcessor((el, context) => {
+      this.#sections.hear(el, context);
+      read(el, context);
+    });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
     app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
