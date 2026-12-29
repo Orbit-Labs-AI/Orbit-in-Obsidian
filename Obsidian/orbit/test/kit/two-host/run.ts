@@ -44,6 +44,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       side: "here",
       run: first.run,
       login: first.people.here,
+      otherLogin: first.people.mini,
       adapter,
       ...(shots ? { shots } : {}),
       journeys: plans.map(plan => ({
@@ -59,6 +60,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       side: "mini",
       run: first.run,
       login: first.people.mini,
+      otherLogin: first.people.here,
       adapter,
       ...(shots ? { shots } : {}),
       journeys: plans.map(plan => ({

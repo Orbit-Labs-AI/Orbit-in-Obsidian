@@ -96,6 +96,7 @@ try {
   };
   if (zh) {
     await resetFresh(true);
+    await session.seedGuideOff();
     await session.keepStored("language");
     await session.quit();
     rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
@@ -105,6 +106,7 @@ try {
   if (phone) {
     await resetFresh(false);
     rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
+    await session.seedGuideOff({ mobile: true });
     const before = await hand.run(() => performance.timeOrigin);
     await hand.run(() => { setTimeout(() => window.app.emulateMobile(true), 0); });
     ok("phone stands", await until((origin: number) => performance.timeOrigin !== origin && Boolean(window.app?.isMobile && window.app.workspace.layoutReady), before));
