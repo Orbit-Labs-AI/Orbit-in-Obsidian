@@ -10,6 +10,8 @@
 {"old":"kernel/transfer.legacy-personal-stop","to":"transfer.legacy-personal-preflight"}
 {"old":"kernel/transfer.personal-install-journal","to":"transfer.handoff-journal"}
 {"old":"kernel/transfer.personal-task-upgrade","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
+{"old":"personal/orbit-personal/command/normalize-all-document-properties","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"personal/orbit-projects/command/bind-folder","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
 {"old":"store/store.move","to":"transfer.import-records","why":"Orbit imports early layout-1 Agent/collaboration/ records directly into Orbit-Ob/ during the confirmed takeover without requiring a separate manual move to Collaboration/."}
 {"old":"store/transfer.first-personal-store","why":"Already removed prior to Personal 0.0.12; unsupported 0.0.1 vaults are stopped safely by preflight."}
 {"old":"store/transfer.first-team-events","why":"Early hidden events are imported once during migration instead of scanning that retired folder on every startup."}
@@ -17,6 +19,14 @@
 {"old":"store/transfer.old-service-id","why":"Already removed prior to Personal 0.0.12; unsupported 0.0.1 vaults are stopped safely by preflight."}
 {"old":"store/transfer.readiness","to":"transfer.device-readiness"}
 {"old":"store/transfer.upgrade-steps","to":"transfer.plugin-takeover","why":"Ten Team plugins or eight Personal plugins hand over once to the single Orbit in Obsidian plugin."}
+{"old":"team/orbit-identity/command/normalize-all-document-properties","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"team/orbit-identity/operation/store.migrate","reader":"Obsidian/orbit/src/modules/transfer/run.ts#migration","test":"Obsidian/orbit/test/modules/transfer/run.test.ts#an explicit import preserves the source, retries once per record and keeps the text of an unreadable neighbour locally","successor":"operation:transfer.start"}
+{"old":"team/orbit-projects/command/bind-folder","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"team/orbit-projects/command/clear-cache","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"team/orbit-projects/command/connect","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"team/orbit-projects/command/refresh","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"team/orbit-sync/command/apply-team-layout","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
+{"old":"team/orbit-sync/command/clean-up","reader":"Obsidian/orbit/src/modules/transfer/commands.ts#LEGACY_COMMAND_ENTRIES","test":"Obsidian/orbit/test/modules/transfer/commands.test.ts#covers every single one of the 65 Team and 48 Personal old commands with zero gaps"}
 {"old":"work/decision.manual-result","why":"Gone since 0.0.2; the reader of old votes keeps a typed result that it still meets as the outcome."}
 {"old":"work/task.keep-both","to":"transfer.keep-both-tasks"}
 {"old":"work/task.legacy-list","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}

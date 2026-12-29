@@ -11,6 +11,8 @@
 {"old":"kernel/document.bridge-edit","to":"document.agent-create-update"}
 {"old":"kernel/document.bridge-people","to":"document.set-people"}
 {"old":"kernel/task.bridge-scope","to":"document.scan-scope"}
+{"old":"personal/orbit-personal/operation/scope.get","reader":"Obsidian/orbit/src/contracts/document.ts#watchedFolders","test":"Obsidian/orbit/test/modules/document/scope.test.ts#noteScope and document.check classify hidden, archived, excluded, Obsidian-ignored, Orbit store, and outside notes accurately","successor":["setting:document.watched-folders","setting:document.excluded-folders"]}
+{"old":"personal/orbit-personal/operation/scope.set","reader":"Obsidian/orbit/src/contracts/document.ts#watchedFolders","test":"Obsidian/orbit/test/modules/document/scope.test.ts#noteScope.watch fires on setting changes, archive folder changes, and Obsidian ignore changes, and stops cleanly","successor":["setting:document.watched-folders","setting:document.excluded-folders"]}
 {"old":"settings/config.board-scan-scope","to":"document.scan-scope"}
 {"old":"settings/config.identity-new-note-settings","to":"document.auto-attribution"}
 {"old":"split/document.split-pulled-renames","to":"document.pulled-renames"}

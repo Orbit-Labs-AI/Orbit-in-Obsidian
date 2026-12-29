@@ -6,6 +6,7 @@
 {"old":"identity/identity.personal-board","to":"board.visit-view","why":"The link to a member's board and the note that held it are links to a view with a filter."}
 {"old":"settings/board.commands-and-menus","to":"board.open","why":"Opening from ribbon, command, link and menu is one operation with one input."}
 {"old":"settings/config.board-team-defaults","to":"board.shared-views","why":"The team default was a second way to keep a view."}
+{"old":"team/orbit-collab-core/record/Collaboration/records/tasks.base","why":"Retired by owner decision (2026-12-29 17:50, TeamHub bc4740f21, group 3): legacy Bases view removed in favor of unified Board views.","source":"owner:bc4740f21#work/board.bases-view"}
 {"old":"work/board.api","to":"board.list","why":"The interface for plugins became operations; tasks are read and changed with those of task."}
 {"old":"work/board.bases-view","why":"Gone since dev.8."}
 {"old":"work/board.choices-tab","to":"board.kinds","why":"Four tabs with four sets of controls were four boards."}
