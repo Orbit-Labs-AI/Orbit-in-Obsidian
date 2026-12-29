@@ -1,12 +1,12 @@
 import { localRights } from "../../../contracts/access.ts";
 import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
-import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import { comments, threads, type Comment, type CommentPassages, type ItemTalk, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { listModels, modelModule } from "../../../contracts/model.ts";
-import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
+import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
-  canRestoreComment, creditFor, resolveIdentity, taskBarrier,
+  canRestoreComment, creditFor, resolveIdentity,
   type AuthorCredit, type IdentitySource,
 } from "../rules.ts";
 import { firstWords } from "../window/preview.ts";
@@ -75,8 +75,8 @@ export interface CommentEnv {
   readonly fields: FieldsService;
   readonly embedded: boolean;
   readonly on: { value: Key | null; peek(): Key | null };
-  readonly taskKey: Live<TaskKey | null>;
-  readonly taskRow: Live<Task | undefined>;
+  readonly item: Live<ItemTalk | null>;
+  readonly itemTitle: Live<string>;
   readonly barrier: Live<Name | null>;
   readonly credit: Live<AuthorCredit>;
   readonly name: Live<string>;
@@ -114,24 +114,27 @@ export function createCommentEnv(
   on: { value: Key | null; peek(): Key | null },
   embedded: boolean,
 ): CommentEnv {
-  const { host, fields, about, device, privacy, identity, release, asker, fileOf, trash } = around;
+  const { host, fields, about, device, privacy: filePrivacy, identity, release, asker, fileOf, trash } = around;
   const { stay, life, ground, screen } = surface;
   const problem = state<Words | null>(null);
   const trashTick = state(0);
   const say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
 
-  const taskKey = derived(() => on.value?.startsWith("task:") ? on.value as TaskKey : null);
-  const taskRow = state<Task | undefined>(undefined);
+  const item = state<ItemTalk | null>(null);
   life.effect(() => {
-    const key = taskKey.value;
-    if (!key) { taskRow.value = undefined; return; }
-    taskRow.value = stay.get(tasks, key);
-    return stay.live(tasks, { where: (row: Task) => row.key === key }, rows => { taskRow.value = rows[0]; });
+    const key = on.value;
+    item.value = key && isItem(key) ? { is: "missing" } : null;
+    if (key && isItem(key)) return watchItem(stay, key, talk => { item.value = talk; });
   });
-  const barrier = derived(() => {
-    const key = taskKey.value;
-    return key ? taskBarrier(stay.workspace, key, taskRow.value) : null;
+  const barrier = derived(() => item.value && barrierOf(item.value));
+  const itemTitle = derived(() => {
+    const key = on.value;
+    if (!key || !item.value || !("private" in item.value)) return "";
+    const title = stay.nameOf(key);
+    return title === key ? "" : title;
   });
+  const privacy: CurrentPrivacy = (key, change, eye) => !isItem(key) ? filePrivacy(key, change, eye)
+    : item.value && key === on.value ? itemScope(item.value) : "unknown";
   const readOnly = () => Boolean(barrier.value);
 
   const identityNow = state<IdentityReads | undefined>(undefined);
@@ -168,7 +171,7 @@ export function createCommentEnv(
   };
 
   const note = derived(() => on.value && about(on.value));
-  const name = derived(() => note.value?.name ?? taskRow.value?.title ?? "");
+  const name = derived(() => note.value?.name ?? itemTitle.value);
 
   const models = state<ReadonlyMap<string, string>>(new Map());
   if (stay.isOn(modelModule)) life.own(stay.answer(listModels, {}, ({ models: available }) => {
@@ -304,7 +307,7 @@ export function createCommentEnv(
   });
 
   return {
-    around, stay, life, host, ground, fields, embedded, on, taskKey, taskRow, barrier, credit, name, problem, trashTick, unasked,
+    around: { ...around, privacy }, stay, life, host, ground, fields, embedded, on, item, itemTitle, barrier, credit, name, problem, trashTick, unasked,
     say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
     pressed: byPerson,
     markPressed: () => { pressedFlag = true; },

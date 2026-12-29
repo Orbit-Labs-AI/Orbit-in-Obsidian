@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread, itemRules, openList,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -19,7 +19,8 @@ import { readThreadList } from "./read/list.ts";
 import { formerPaths, type ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
-import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck, type TaskCheck } from "./privacy.ts";
+import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { discussions, isItem, itemScope, mayResolveAll } from "./items.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -40,7 +41,6 @@ export interface CommentOptions {
   readonly side?: Draw;
   readonly privacy?: PrivacyCheck;
   readonly currentPrivacy?: CurrentPrivacy;
-  readonly checkTask?: TaskCheck;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
   readonly identity?: IdentitySource | undefined;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
@@ -85,8 +85,9 @@ export function createCommentModule(options: CommentOptions = {}) {
   };
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, resolveIdentity(options.identity), localRights(context, by).maintains);
-    const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy, "content", options.checkTask);
-    const visibility = destinations(options.privacy, options.currentPrivacy, "visibility", options.checkTask);
+    const items = discussions(context);
+    const { check, checkUndo, onThread, verify } = destinations(items, options.privacy, options.currentPrivacy);
+    const visibility = destinations(items, options.privacy, options.currentPrivacy, "visibility");
     const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
       let current: readonly Item<Data, Code>[] = [];
       context.defer(context.items(point, items => { current = items; }));
@@ -95,7 +96,6 @@ export function createCommentModule(options: CommentOptions = {}) {
         return item?.code ?? item?.load();
       };
     };
-    const itemRule = watchPoint(itemRules);
     const readEnv: ReadEnv = {
       context,
       former: formerPaths(context),
@@ -105,7 +105,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       identity: watchPoint(identityReads),
       register: options.register ?? watchPoint(fileRegister),
       anchors: options.anchors ?? watchPoint(anchorsPoint),
-      itemRule: kind => itemRule(data => data.kind === kind),
+      item: items.ask,
     };
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
@@ -219,10 +219,14 @@ export function createCommentModule(options: CommentOptions = {}) {
           return { thread, comment: first };
         },
       },
-      openThread(input, eye) {
+      async openThread(input, eye) {
         const existingThread = visibleThread(eye, input.thread);
         if (!existingThread) {
           throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
+        }
+        if (isItem(existingThread.on)) {
+          const talk = await items.ask(existingThread.on, eye);
+          if (talk.is === "missing" || "private" in talk && talk.private !== existingThread.$.private) throw new Refusal("missing", itemRefusals.missing);
         }
         if (input.comment !== undefined && input.comment !== null) {
           const existingComment = eye.get(comments, input.comment);
@@ -248,7 +252,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         }
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
-        if (eye.by.agent && input.on) await check(input.on, eye);
+        if (input.on && (eye.by.agent || isItem(input.on))) await check(input.on, eye);
         return ui.openNew(input, eye);
       },
       reopenThread: onThread<Of<typeof reopenThread.input>>((tx, { thread }) => {
@@ -329,7 +333,17 @@ export function createCommentModule(options: CommentOptions = {}) {
       },
       getThread: (input, eye) => readOneThread(input, eye, readEnv),
       listThreads: (input, eye) => readThreadList(input, eye, readEnv),
-      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
+      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread, also }, row, place) => {
+        if (also?.length) {
+          if (!isItem(row.on) || !mayResolveAll(context, tx.by, place.resolveAll)) throw new Refusal("not-allowed", resolveThread.refuses["not-allowed"]);
+          for (const key of new Set(also)) {
+            if (key === thread) continue;
+            const other = visibleThread(tx.visible, key);
+            if (!other) throw new Refusal("missing", itemRefusals.missing);
+            if (other.on !== row.on || other.$.private !== row.$.private || unsettled(other, ["on"])) throw new Refusal("other-item", resolveThread.refuses["other-item"]);
+            tx.change(threads, key, { resolved: true });
+          }
+        }
         tx.change(threads, thread, { resolved: true });
       }),
       deleteComment: changeComment(false),
@@ -347,13 +361,14 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
-      ...commentRules(context, creditOf, options.currentPrivacy),
+      ...commentRules(context, creditOf, items, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
       "comment.old-threads": oldThreads(context),
       "comment.counted": countedComments,
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
-      "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
+      "comment.waiting": waitingThreads(context, options.nameOf, async (on, eye) =>
+        isItem(on) ? itemScope(await items.ask(on, eye)) : await options.privacy?.(on, eye) ?? "unknown"),
       "comment.side"(screen, stay) {
         if (!options.side) throw new Refusal("off", windowUnavailable);
         return options.side(screen, stay);

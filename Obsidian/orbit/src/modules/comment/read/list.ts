@@ -1,6 +1,6 @@
 import {
   listThreads, readThreads, threads,
-  type Comment, type ItemRule, type Thread, type ThreadKey,
+  type Comment, type ItemTalk, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import { Refusal, type Eye, type Key, type Of, type Stamp } from "../../../kernel/index.ts";
 import {
@@ -35,11 +35,19 @@ function matchesOnSet(on: Key, wanted: ReadonlySet<string>, same: ReadEnv["same"
 export async function readThreadList(input: ListThreadsInput, eye: Eye, env: ReadEnv): Promise<ListThreadsOutput> {
   const [register, identityReads] = await Promise.all([env.register(), env.identity()]);
   const baseGate = new PrivateGate(eye, env.context.me);
+  const items = new Map<Key, ItemTalk>();
+  const lookup = async (key: Key) => {
+    const cached = items.get(key);
+    if (cached) return cached;
+    const talk = await env.item(key, eye, baseGate);
+    items.set(key, talk);
+    return talk;
+  };
 
   let onKeys: ReadonlySet<string> | null = null;
   let forceSharedList = false;
   if (input.on !== undefined) {
-    const resolved = await resolveOnKeys(input.on, eye, env, register, baseGate);
+    const resolved = await resolveOnKeys(input.on, eye, env, register, baseGate, lookup);
     onKeys = resolved.keys;
     forceSharedList = resolved.allShared;
   }
@@ -56,19 +64,11 @@ export async function readThreadList(input: ListThreadsInput, eye: Eye, env: Rea
     const sinceMs = input.since !== undefined ? Date.parse(input.since) : null;
     const validSince = sinceMs !== null && Number.isFinite(sinceMs) ? sinceMs : null;
 
-    const ruleCache = new Map<string, ItemRule | undefined>();
-    const ruleLookup = async (kind: string): Promise<ItemRule | undefined> => {
-      if (ruleCache.has(kind)) return ruleCache.get(kind);
-      const found = await env.itemRule(kind);
-      ruleCache.set(kind, found);
-      return found;
-    };
-
     const targetCache = new Map<string, ResolvedTarget | null>();
     const getTarget = async (on: Key, isPrivate: boolean): Promise<ResolvedTarget | null> => {
       const cacheKey = isPrivate ? `1\0${on}` : `0\0${on}`;
       if (targetCache.has(cacheKey)) return targetCache.get(cacheKey)!;
-      const found = await resolveTarget(on, isPrivate, eye, env, register, gate, ruleLookup);
+      const found = await resolveTarget(on, isPrivate, eye, env, register, gate, lookup);
       targetCache.set(cacheKey, found);
       return found;
     };

@@ -5,10 +5,10 @@ import {
   type ThreadKey,
 } from "../../../../src/contracts/comment.ts";
 import type { FieldsService } from "../../../../src/contracts/editor.ts";
-import { createTask, deleteTask, tasks, type TaskKey } from "../../../../src/contracts/task.ts";
+import { createTask, deleteTask, tasks } from "../../../../src/contracts/task.ts";
 import { Refusal, type Key, type Module } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
-import { readThread, taskBarrier, type CommentIdentity } from "../../../../src/modules/comment/rules.ts";
+import { readThread, type CommentIdentity } from "../../../../src/modules/comment/rules.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import type { TargetPrivacy } from "../../../../src/shared/privacy.ts";
 import { state } from "../../../../src/ui/component.ts";
@@ -284,19 +284,7 @@ test("read-only task offers no refused exits and Back names the task when opened
   const commentMod: Module = {
     of: commentModule,
     load: async () => ({
-      default: createCommentModule({
-        privacy: (target, eye) => {
-          if (target.startsWith("task:")) {
-            const reason = taskBarrier(device.orbit.me.workspace, target as TaskKey, eye.get(tasks, target as TaskKey));
-            if (reason) throw new Refusal("private", reason);
-          }
-          return "shared" as const;
-        },
-        checkTask: (key, look) => {
-          const reason = taskBarrier(device.orbit.me.workspace, key, look.get(tasks, key));
-          if (reason) throw new Refusal("private", reason);
-        },
-      }),
+      default: createCommentModule(),
     }),
   };
   const device = new Device(world, [...taskModules, commentMod], "me");
