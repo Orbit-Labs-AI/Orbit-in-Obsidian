@@ -458,17 +458,15 @@ const restart: Steps = [
     }
     await hand.until("the reason", () => ["no answer was written", "the connection broke"].some(words => document.body.innerText.includes(words)) && !document.body.innerText.includes("Working"));
     if (phone) {
-      await hand.press("read the interrupted answer", "What was written so far");
-      await hand.until("the part already seen", shows, "Nine of");
       assert.deepEqual([before.limit, before.lines.length, before.lines[0]?.requests, before.lines[0]?.atMost], [7, 1, 1, 1]);
       assert.ok(before.cost > 0);
       assert.deepEqual(done(await call("model.list-usage", {})), before);
     }
     await hand.picture("1-after-restart");
-    assert.equal(await hand.run((surface: string) => {
+    await hand.until("the partial reply stands in the thread once", (surface: string) => {
       const box = document.querySelector<HTMLElement>(surface);
-      return box ? box.querySelectorAll("[data-entry]").length : 0;
-    }, SURFACE), 1);
+      return !!box && box.querySelectorAll("[data-entry]").length === 2 && box.innerText.includes("Nine of");
+    }, SURFACE);
     await new Promise(done => setTimeout(done, 1500));
     assert.equal(providers.answers.length, sent, "something went out again by itself");
   }],
@@ -481,7 +479,7 @@ const restart: Steps = [
     asking.end();
     await hand.until("the answer", (surface: string) => {
       const box = document.querySelector<HTMLElement>(surface);
-      return !!box && box.querySelectorAll("[data-entry]").length === 3 && !document.body.innerText.includes("Working");
+      return !!box && box.querySelectorAll("[data-entry]").length === 4 && !document.body.innerText.includes("Working");
     }, SURFACE);
     if (phone) {
       const { lines } = done(await call("model.list-usage", {}));

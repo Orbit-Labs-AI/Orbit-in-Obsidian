@@ -12,7 +12,7 @@
 | `rules.ts` | 为消息、共同发送者确认、“知道了”和等待回复向 `access` 提供同步记录权限规则 |
 | `blocks.ts` | 注册 `messages` 笔记块（`message.block`），每位读者仅看到自己的匹配消息，点击后在详情弹窗打开 |
 | `read.ts` | 按 `concernOf` 严格过滤的分页列表与详情读取（`message.list`、`message.get`），实时解析关联项、等待筛选、共同发送者与“知道了”，并拒绝失效游标 |
-| `waiting.ts` | 通过 `inbox.waiting` 向收件箱提供写给本人的未读消息、待回复邀请与待确认共同发送者，处理后即移出收件箱 |
+| `waiting.ts` | 通过 `inbox.waiting` 向收件箱提供写给本人的未读消息、待回复邀请与待确认共同发送者，并为 `inbox.update` 解析消息板上可见的未过期消息而不污染收件箱列表 |
 | `write.ts` | 校验收件人、共同发送者、请人回复、私密范围与链接，在本机保存草稿选项，记录“知道了”确认并处理撤回。同一个 `sending` 键或 Orbit 事件（`matter`）即使重试也只生成一条消息。 |
 | `compose.ts` | 使用 `draftOf` 打开通用 Markdown 编辑器，恢复收件人、标题和显示天数；只报告已知的送达情况，不声称对方已读 |
 | `recipients.ts` | 汇集个人收件人（你的 Agent 和自己）以及团队收件人（不含 Agent 的所有成员、成员、Agent 与 `agents-of` 范围）。 |

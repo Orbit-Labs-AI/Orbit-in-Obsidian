@@ -4,10 +4,17 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { VIEW } from "../comment/side-walk.ts";
 
 const [shots] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
 const session = await openOrbitApp({ name: "answer-ends", deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n" } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "ends-"));
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "ends-"))
+  , SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`
+  , COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
+const composerVisible = (surface: string) => {
+  const box = document.querySelector<HTMLElement>(surface + " .orbit-composer .cm-content");
+  return !!box && box.getClientRects().length > 0;
+};
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 const ready = async () => {
@@ -24,7 +31,7 @@ const last = async (wanted: string) => {
   assert.fail(`the last request is not "${wanted}": ${is.join(", ")}`);
 };
 const asked = async () => Promise.race([providers.next(), wait(9_000).then(() => assert.fail("nothing came to the provider"))]);
-const entries = () => hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length);
+const entries = () => hand.run((surface: string) => document.querySelector(surface)?.querySelectorAll("[data-entry]").length ?? 0, SURFACE);
 const free = () => hand.until("the worker has gone with what it kept", async () => {
   const names = [...((await navigator.locks.query()).held ?? []).map(({ name }) => name), ...(await indexedDB.databases()).map(({ name }) => name)];
   return !names.some(name => name?.startsWith("orbit.alphaino:"));
@@ -36,14 +43,14 @@ const openComments = async () => {
     await new Promise(done => setTimeout(done, 300));
     app.commands.executeCommandById("orbit:comment.open-new");
   });
-  await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
+  await hand.until("the box", composerVisible, SURFACE);
 };
 const ask = async (words: string, button: "Comment" | "Reply" = "Reply") => {
-  await hand.until("the box has the caret", () => {
-    const box = document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer .cm-content')!;
+  await hand.until("the box has the caret", (selector: string) => {
+    const box = document.querySelector<HTMLElement>(selector)!;
     box.scrollIntoView({ block: "nearest" });
     return document.activeElement === box || (box.focus(), false);
-  });
+  }, COMMENT_BOX);
   for (const one of "@al") await hand.type(one);
   await hand.until("the list", () => [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")][0]?.innerText.includes("AlphainO"));
   await hand.key("Enter", "Enter", 13);
