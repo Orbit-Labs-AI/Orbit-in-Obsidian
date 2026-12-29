@@ -14,8 +14,8 @@ function ask(ui: Screens, review: Review, forget: () => void) {
   const count = files.length, bytes = files.reduce((sum, file) => sum + file.bytes, 0);
   const layer = confirm({
     title: [`为团队移除 ${count} 个过期文件（${bytes} 字节）？`, `Remove ${count} obsolete team ${count === 1 ? "file" : "files"} (${bytes} bytes)?`],
-    says: ["一次提交只会移除列出的旧索引和设备标记。保留笔记、记录、设置和未同步的修改。可从 Git 历史恢复。",
-      "One commit removes only the listed old indexes and device markers. Notes, records, settings and unsynced changes stay. Git history keeps a copy."],
+    says: ["一次提交只从共享分支移除列出的旧索引和设备标记。保留笔记、记录、设置和未同步的修改。本机可能仍有副本，可从 Git 历史恢复。",
+      "One commit removes only the listed indexes and device markers from the shared branch. Notes, records, settings and unsynced changes stay. Local copies may remain. Git history keeps a copy."],
     items: files.map(file => `${file.path} · ${file.bytes} B`),
     act: {
       label: ["一次提交移除", "Remove in one commit"],
@@ -99,7 +99,7 @@ export function sharedHandlers(context: Context) {
         }
         context.emit(diagnostic, { step: "system.clean", level: "info" }, turn);
         if (context.has(screens)) toast(context.use(screens).here, {
-          key: cleanShared.id, text: ["已提交清理。同步会在各设备上应用这次修改。", "Cleanup committed. Sync will apply the change on each device."],
+          key: cleanShared.id, text: ["已从共享分支移除这些文件。本机可能仍有副本。", "Removed from the shared branch. Local copies may remain."],
         });
         return { removed: reviewed.plan.files.length };
       },

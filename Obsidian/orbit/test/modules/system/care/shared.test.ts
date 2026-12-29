@@ -8,6 +8,8 @@ import { contract, implement, offer, settingsParts, updateSettings } from "../..
 import { modules } from "../../../../src/modules/index.ts";
 import { careHandlers } from "../../../../src/modules/system/care/index.ts";
 import { sharedCare } from "../../../../src/platform/services/system-care.ts";
+import { neverMoves } from "../../../../src/platform/desktop/git-carrier/left-out.ts";
+import { retiredBlobs } from "../../../../src/platform/desktop/git-carrier/outgoing.ts";
 import type { DeviceInfo, DeviceSummary } from "../../../../src/contracts/transfer.ts";
 import { reviewCleanup, type CleanupSource } from "../../../../src/platform/services/obsolete.ts";
 import { Device, World } from "../../../kit/world/world.ts";
@@ -46,17 +48,17 @@ function workspace() {
   const source: CleanupSource = {
     async read() {
       return { generation: state.generation, files: disk.names().map(path => ({
-        path, identity: String(state.stamp), modified: state.modified, text: disk.peek(path)!,
+        path, version: path + ":" + disk.peek(path), identity: String(state.stamp), modified: state.modified, text: disk.peek(path)!,
         bytes: new TextEncoder().encode(disk.peek(path)).length, linked: state.linked,
       })) };
     },
-    async commit(generation, paths, approve, signal) {
+    async commit(generation, selected, approve, signal) {
       if (state.locked || generation !== state.generation) return false;
       state.locked = true;
       try {
         if (state.interrupt) throw new Error("interrupted");
         if (!await approve() || signal.aborted || generation !== state.generation) return false;
-        commits.push([...paths]);
+        commits.push(selected.map(file => file.path));
         return true;
       } finally { state.locked = false; }
     },
@@ -108,6 +110,31 @@ test("one immutable set is approved under the lock; replacement, revocation, int
   state.interrupt = false;
   equal(await (await review()).commit(yes, signal), true);
   deepStrictEqual(commits, [[snapshot]]);
+});
+
+test("the approved legacy paths are read from the Git tip even though ordinary sync excludes Collaboration", { tags }, async () => {
+  const { source, devices, clock, signal } = workspace();
+  equal(neverMoves(marker), "excluded");
+  equal(neverMoves(snapshot), "excluded");
+  const plan = await reviewCleanup({
+    ...source,
+    async read(stop, names) {
+      ok(names?.has(marker) && names.has(snapshot), "cleanup must select the two Git paths independently of normal sync");
+      ok(!names.has("Notes/ada.json"));
+      const all = await source.read(stop, names);
+      const blobs = await retiredBlobs({
+        async *tree(tip, _signal, paths) {
+          equal(tip, all.generation);
+          ok(paths?.includes(marker) && paths.includes(snapshot));
+          for (const file of all.files) yield { path: file.path, mode: "100644", type: "blob", oid: file.version };
+          yield { path: "Collaboration/index/ada.json", mode: "120000", type: "blob", oid: "link" };
+        },
+      }, all.generation, names, stop);
+      deepStrictEqual([...blobs.keys()], [marker, snapshot]);
+      return { ...all, files: all.files.filter(file => blobs.get(file.path) === file.version) };
+    },
+  }, devices, clock.now(), signal);
+  deepStrictEqual(plan.files.map(file => file.path), [marker, snapshot]);
 });
 
 const care = contract({ id: "system", name: systemModule.name, signals: [diagnostic], ...careContract });

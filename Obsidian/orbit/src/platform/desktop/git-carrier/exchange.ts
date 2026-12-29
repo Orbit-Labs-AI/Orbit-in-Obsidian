@@ -7,7 +7,7 @@ import { blobId, GitError, type GitRepository, type Page, type Settings } from "
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
-import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
+import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import type { DesktopGuard } from "../guard-git.ts";
 import { untracked } from "./aside.ts";
@@ -748,19 +748,21 @@ export class Exchange {
           this.#apart.size || this.waiting || this.#touched.size || this.#refresh || this.#dirty || this.ownCommits) throw new Trouble("moved");
       return this.#tip + ":" + guard.generation;
     };
-    const allowed = (path: string) => this.#there.has(path) && this.#there.get(path) === folder.files.get(path)?.oid &&
-      !this.#links.has(path) && !this.#executable.has(path) && !this.held.has(path) && !waits(path) &&
-      !shareIssue(path, this.ignored(path), guard);
+    const allowed = (path: string) => !this.held.has(path) && !waits(path) && !shareIssue(path, false, guard);
     return reviewCleanup({
-      async read(stop) {
-        const before = generation(), files = await folder.retired(stop, allowed);
+      read: async (stop, wanted) => {
+        const before = generation(), tracked = await retiredBlobs(repo, this.#tip, wanted, stop);
+        const ignored = await ignoredPaths(this.#is, [...tracked.keys()], this.#rules, stop);
+        if (!ignored) throw new Trouble("policy");
+        for (const path of tracked.keys()) if (ignored.has(path) || !allowed(path)) tracked.delete(path);
+        const files = await folder.retired(stop, tracked);
         if (before !== generation()) throw new Trouble("moved");
         return { generation: before, files };
       },
-      commit: (expected, paths, approve, stop) => exclusive(stop, async (held, stillHeld) => {
-        const names = [...paths], tip = this.#tip;
+      commit: (expected, selected, approve, stop) => exclusive(stop, async (held, stillHeld) => {
+        const names = selected.map(file => file.path), tip = this.#tip;
         if (generation() !== expected || !names.every(allowed) || !await approve()) return false;
-        const changes = names.map(path => ({ path, gone: true, tracked: true, ignored: false, byOrbit: true as const, version: this.#there.get(path)! }));
+        const changes = selected.map(({ path, version }) => ({ path, version, gone: true, tracked: true, ignored: false, byOrbit: true as const }));
         if ((await guard.going(changes, held)).size) return false;
         const plan = await team.prepare(repo, signing, names, held);
         if (!plan.sign && plan.required.size) return false;
@@ -770,13 +772,13 @@ export class Exchange {
           approve: async () => {
             await copy.publishing(held);
             if (await repo.staged(copy.head, held) || (await folder.inUse(names)).size) return false;
-            if (!await approve() || !await this.#approved(names, held)) return false;
+            if (!await approve() || !await folder.unchangedRules(names) || !await folder.stillRetired(selected)) return false;
             await stillHeld();
             return generation() === expected && names.every(allowed);
           },
         });
         if (!committed) return false;
-        for (const { path, version } of changes) copy.removed.set(path, version);
+        for (const { path, version } of changes) if (!neverMoves(path)) copy.removed.set(path, version);
         guard.delivered("going");
         return true;
       }),
