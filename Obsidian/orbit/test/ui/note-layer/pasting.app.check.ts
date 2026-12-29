@@ -41,6 +41,10 @@ const session = await openOrbitApp({
 });
 
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots);
+const setCard = (set: Record<string, unknown>) => hand.run(async (set: Record<string, unknown>) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("config.update"), { for: "person", set });
+}, set);
 
 await installWith(session.pluginDir, "../../test/ui/note-layer/pasting.sample.ts", "modules", true);
 
@@ -143,6 +147,7 @@ step("note empty line becomes card, strip stands below card without stealing foc
   assert.deepEqual(
     info.offers.map(([id, cur]) => [id, cur]),
     [
+      ["cite.paste", ""],
       ["card.paste.card", "true"],
       ["card.paste.short", ""],
       ["card.paste.plain", ""],
@@ -273,7 +278,7 @@ step("blocked contexts and non-empty selection do not convert URLs or open the s
 });
 
 step("offers-only mode keeps URL plain and lets strip convert it to a card", async () => {
-  await hand.run(() => { (window as any).orbitPasteProbe.pasteAsCard = false; });
+  await setCard({ "card.paste-as-card": false });
   await placeCursor(7, 0);
   await dispatchPasteOnActive("https://example.com/plain-first");
   await hand.until("strip shown in offers-only mode", () => Boolean(document.querySelector(".orbit-paste-strip")));
@@ -288,7 +293,7 @@ step("offers-only mode keeps URL plain and lets strip convert it to a card", asy
   await hand.until("card offer converted plain URL", () =>
     (window as any).app.workspace.activeLeaf.view.editor.cm.state.doc.line(7).text === '[example.com · plain-first](https://example.com/plain-first "card")',
   );
-  await hand.run(() => { (window as any).orbitPasteProbe.pasteAsCard = true; });
+  await setCard({ "card.paste-as-card": true });
 });
 
 step("comment rich field formats card and short link, shows strip with cite, and undoes in one step", async () => {
@@ -365,6 +370,7 @@ await walk(
       await orbit.still();
     });
     await hand.until("paste probe ready", () => Boolean((window as any).orbitPasteProbe));
+    await setCard({ "card.show-in": "off" });
   },
   steps,
 );
