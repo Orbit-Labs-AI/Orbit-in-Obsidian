@@ -28,7 +28,7 @@ export const fetchTitle = operation({ ...base("fetch"), does: "write", agent: "m
 export const send = operation({ ...base("send"), does: "reach", agent: "may", says: () => "send", input: given, output: text(100) });
 export const added = event({ id: "desk.added", feature: "desk.notes", name: words("added"), of: notes, is: "created" });
 export const counted = event({ id: "desk.counted", feature: "desk.notes", name: words("counted"), of: notes, is: "changed", fields: ["count"] });
-export const size = setting({ id: "desk.size", feature: "desk.notes", name: words("size"), what: words("size"), type: whole(0, 100000), normal: 0, for: "person", level: "main" });
+export const size = setting({ id: "desk.size", feature: "desk.notes", name: words("size"), what: words("size"), type: whole(0, 100000), agent: "asks", normal: 0, for: "person", level: "main" });
 export const desk = contract({
   id: "desk", name: words("desk"), collections: [notes], settings: [size],
   operations: { add, split, rename, finish, accept, stamp, vote, count, init, clear, trash, erase, fetchTitle, send },

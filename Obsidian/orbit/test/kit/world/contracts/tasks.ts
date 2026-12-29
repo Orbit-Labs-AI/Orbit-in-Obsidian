@@ -47,7 +47,7 @@ export const taskPart = contract({
   collections: [tasks],
   operations: { createTask, changeTask, moveBranch, deleteTask, acceptTask, findTasks, takeOverTasks },
   settings: { showDone: { type: one("yes", "no"), agent: "asks", normal: "no", feature: "task.show-done", words: { en: "Show finished tasks", zh: "显示已完成的任务" } },
-    page: { type: one("yes", "no"), normal: "yes", feature: "task.page", words: { en: "Keep a readable page of all tasks", zh: "保留一份可直接阅读的任务页" } } },
+    page: { type: one("yes", "no"), agent: "asks", normal: "yes", feature: "task.page", words: { en: "Keep a readable page of all tasks", zh: "保留一份可直接阅读的任务页" } } },
   gives: [gift(views, "tasks.board", { words: { en: "Tasks", zh: "任务" }, icon: "square-check", place: "main" }, "task.board")],
   skill: "Create a task with tasks.create. Look for one with tasks.find first, so that nothing stands twice.",
 });
