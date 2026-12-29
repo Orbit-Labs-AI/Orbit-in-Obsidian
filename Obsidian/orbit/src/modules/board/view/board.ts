@@ -401,9 +401,9 @@ export class Board {
     return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
   }
 
-  open(item: Pick<Item, "key">, at?: string) {
+  open(item: Pick<Item, "key">, besideOrAt?: boolean | string) {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
-    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...(at && { at }) })
+    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...(typeof besideOrAt === "boolean" ? { beside: besideOrAt } : besideOrAt ? { at: besideOrAt } : {}) })
   }
   /** Why the board cannot write right now, or null when writes are allowed. */
   readOnlyReason(): Words | null {
