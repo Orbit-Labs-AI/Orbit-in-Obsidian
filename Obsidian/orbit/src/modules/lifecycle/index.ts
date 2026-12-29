@@ -185,7 +185,7 @@ export default implement(lifecycleModule, async context => {
         }
         toast(ui.here, {
           key: `lifecycle.open.${input.action}`,
-          text: ["Agent 想打开文件处理预览", "Your agent wants to open the file preview"],
+          text: ["Agent 想打开文件操作预览", "Your agent wants to open the file action preview"],
           action: { label: ["打开预览", "Open preview"], onPress: open },
           lasting: true,
         });
@@ -219,7 +219,7 @@ export default implement(lifecycleModule, async context => {
       },
       result({ ticket }, eye) {
         const row = eye.get(moves, ticket) ?? eye.deleted(moves, ticket);
-        if (!row) throw new Refusal("missing", { en: "This note change is not here.", zh: "找不到这次笔记操作。" });
+        if (!row) throw new Refusal("missing", { en: "Could not find this file action record.", zh: "找不到这条文件操作记录。" });
         const outcome = eye.get(outcomes, ticket);
         return { state: outcome?.state ?? "pending", destination: outcome?.destination ?? row.destination, act: row.$.made.act };
       },

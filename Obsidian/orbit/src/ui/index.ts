@@ -75,6 +75,7 @@ export { Switch } from "./parts/switch/switch.ts";
 export { TextField } from "./parts/text-field/text-field.ts";
 export { Thread, type ThreadAuthor, type ThreadBody, type ThreadComposer, type ThreadDraw, type ThreadEmpty, type ThreadEntry, type ThreadEntryAction, type ThreadPassage, type ThreadReaction, type ThreadStepItem, type ThreadSteps } from "./parts/thread/thread.ts";
 export { Time } from "./parts/time/time.ts";
+export { Timeline, type TimelineMark, type TimelineMissing, type TimelineProps, type TimelineStep } from "./parts/timeline/timeline.ts";
 export { toast } from "./parts/toast/toast.ts";
 export type { ToastSpec } from "./parts/toast/shelf.ts";
 export { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";

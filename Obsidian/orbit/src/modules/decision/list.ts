@@ -140,8 +140,8 @@ export const listView = (context: Context): Draw => (screen, stay) => {
           return day ? dayWords(day, localDay(Date.now())) : null;
         } }],
         empty: h(EmptyState, { reason: search.value ? ["没有匹配的决策", "No matching decisions"] : tab.value === "current" ? ["写下问题和选项，以后还能查到当初为什么这样决定。", "Keep a question and its options so you can look up why you chose one."] : ["这里还没有决策", "No decisions here"] }),
-        onOpen: async ({ key }) => {
-          try { await stay.call(openItem, { item: key, among: amongOf(rows.map(one => one.key), key) }); }
+        onOpen: async ({ key }, beside) => {
+          try { await stay.call(openItem, { item: key, beside, among: amongOf(rows.map(one => one.key), key) }); }
           catch (error) { failure.value = why(error); }
         },
       }));

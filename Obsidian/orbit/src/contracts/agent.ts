@@ -330,7 +330,7 @@ export const agentModule = contract({
     give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
-    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],

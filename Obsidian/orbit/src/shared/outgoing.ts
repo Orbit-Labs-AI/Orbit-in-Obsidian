@@ -19,7 +19,7 @@ export const taken = {
   "local-address": { zh: "只在这台设备上有效的地址", en: "Addresses that only this device knows" },
   "card-mark": { zh: "链接卡片的标记", en: "Marks of link cards" },
   mention: { zh: "提及，已去掉 @", en: "Mentions, now without @" },
-  attachment: { zh: "图片和附件", en: "Pictures and files" },
+  attachment: { zh: "图片和附件", en: "Images and attachments" },
   embed: { zh: "嵌入的笔记", en: "Embedded notes" },
   query: { zh: "查询", en: "Queries" },
   "live-block": { zh: "交互块", en: "Interactive blocks" },

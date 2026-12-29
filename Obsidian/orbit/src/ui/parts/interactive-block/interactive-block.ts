@@ -50,7 +50,7 @@ const KIND_WORDS: Readonly<Record<BlockKind, Words>> = {
 export const InteractiveBlock = component({
   id: "interactive-block",
   name: ["交互块", "Interactive block"],
-  purpose: ["嵌入笔记或讨论里等待确认或展示变化的结构化区块：上下两条细线、Agent 标记与名称、末尾操作、离线与错态回退、导出冻结快照。", "Inline block for notes and threads with one hairline above and one below, the agent's sign and name, actions at the end, offline and error fallbacks, and frozen export view."],
+  purpose: ["嵌入笔记或讨论里等待确认或展示变化的结构化块：上下两条细线、Agent 标记与名称、末尾操作、离线与错态回退、导出静态快照。", "Inline block for notes and threads with one hairline above and one below, the agent's sign and name, actions at the end, offline and error fallbacks, and static export view."],
   props: {
     kind: s.choice("approval", "decision", "link", "view", "form"),
     title: s.words(),

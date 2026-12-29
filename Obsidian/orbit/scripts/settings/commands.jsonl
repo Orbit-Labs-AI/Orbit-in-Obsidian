@@ -42,6 +42,8 @@
 {"id":"project.open","name":{"zh":"打开项目","en":"Open projects"}}
 {"id":"property.tidy","name":{"zh":"整理这篇笔记的属性","en":"Tidy the properties of this note"},"when":"a note with properties is open","replaces":["team/orbit-identity/command/normalize-document-properties","personal/orbit-personal/command/normalize-document-properties"]}
 {"id":"review.approve","name":{"zh":"通过","en":"Approve"},"when":"a note is open"}
+{"id":"review.open-list","name":{"zh":"在分栏中查看待审阅的笔记","en":"Show notes to review in the panes"},"replaces":["team/orbit-split-explorer/command/show-review","personal/orbit-split-explorer/command/show-review"]}
+{"id":"review.open-new","name":{"zh":"请人审阅","en":"Ask for a review"},"when":"a note is open"}
 {"id":"review.reopen","name":{"zh":"重新打开审阅","en":"Reopen review"},"when":"a note is open"}
 {"id":"review.submit","name":{"zh":"提交审阅","en":"Submit for review"},"when":"a note is open"}
 {"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent file section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
@@ -67,8 +69,6 @@
 {"id":"transfer.open","name":{"zh":"查看旧版插件","en":"Review legacy plugins"}}
 {"id":"ui.use-orbit-look","name":{"zh":"使用 Orbit 的外观","en":"Use Orbit's own look"}}
 {"id":"ui.use-own-theme","name":{"zh":"换回我自己的主题","en":"Go back to my own theme"}}
-{"old":"team/orbit-split-explorer/command/show-review","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"personal/orbit-split-explorer/command/show-review","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"team/orbit-identity/command/normalize-all-document-properties","fate":"place","says":{"zh":"设置，维护，整理所有笔记的属性。","en":"Settings, Maintenance, Tidy the properties of all notes."}}
 {"old":"personal/orbit-personal/command/normalize-all-document-properties","fate":"place","says":{"zh":"设置，维护，整理所有笔记的属性。","en":"Settings, Maintenance, Tidy the properties of all notes."}}
 {"old":"team/orbit-identity/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
