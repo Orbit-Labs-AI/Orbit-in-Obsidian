@@ -22,6 +22,7 @@ import {
   versionOf,
   worthSharing,
 } from "../../../src/modules/anchor/rules.ts";
+import { sha256 } from "../../../src/shared/sha256.ts";
 
 const FILE: FileKey = "file:k7m2q9xd4p";
 const OTHER: FileKey = "file:p9x4m2q7kd";
@@ -61,6 +62,13 @@ function selectOnce(tree: MarkdownTree, words: string) {
   assert.ok(from >= 0 && tree.text.indexOf(words, from + 1) < 0, words);
   return spotAt(tree, { from, to: from + words.length })!;
 }
+
+test("an old digest is the whole SHA-256 of the words and a new one its first 16 letters", () => {
+  for (const sample of ["", "abc", "黑腹滨鹬在崇明东滩平均停留 9 天。"]) {
+    assert.equal(digestOld(sample), sha256(sample));
+    assert.equal(digest(sample), sha256(sample).slice(0, 16));
+  }
+});
 
 test("pick accepts whole note, block place, short name, and exact span, and refuses ambiguous or outside spans", () => {
   const tree = read("# Harbour\n\nRent is 40, food is 40.\n\nSkippers report cargo before dawn.\n");

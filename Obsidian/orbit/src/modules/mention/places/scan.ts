@@ -1,5 +1,5 @@
 import { sha256Url } from "../../../kernel/index.ts";
-import { type Address, type Name } from "../../../contracts/mention.ts";
+import type { Address, Name } from "../../../contracts/mention.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey } from "../../../shared/markdown/place.ts";
 import type { Block } from "../../../shared/markdown/tree.ts";

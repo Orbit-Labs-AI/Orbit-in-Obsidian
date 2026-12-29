@@ -18,10 +18,7 @@ test("pure-TS sha256 matches node:crypto across empty, boundary, CJK, surrogate,
     "x".repeat(9_999) + "🛟",
   ];
   for (const sample of samples) {
-    const expected = createHash("sha256").update(sample, "utf8").digest("hex");
-    assert.equal(sha256(sample), expected);
-    assert.equal(digestOld(sample), expected);
-    assert.equal(digest(sample), expected.slice(0, 16));
+    assert.equal(sha256(sample), createHash("sha256").update(sample, "utf8").digest("hex"));
   }
 });
 
