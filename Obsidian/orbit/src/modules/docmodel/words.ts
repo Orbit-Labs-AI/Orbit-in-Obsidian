@@ -85,7 +85,7 @@ export function mistake(edit: NoteEdit, index: number): Refusal | null {
   const isPart = extra.includes("find")
   return new Refusal("invalid", {
     en: "Nothing was written: edit " + n + " (" + edit.do + ") " + [lacks.length ? "lacks " + lacks.join(", ") : "", extra.length ? "takes no " + extra.join(", ") : ""].filter(Boolean).join(" and ") + "." + (isPart ? " To change or delete only some letters use \"words\" with \"find\" and \"text\"." : ""),
-    zh: "没有写入任何内容：第 " + n + " 处（" + edit.do + "）" + [lacks.length ? "缺少 " + lacks.join("、") : "", extra.length ? "不接受 " + extra.join("、") : ""].filter(Boolean).join("，") + "。" + (isPart ? "只改或只删其中几个字时，请用 words，并填写 find 和 text。" : ""),
+    zh: "没有写入任何内容：第 " + n + " 处（" + edit.do + "）" + [lacks.length ? "缺少 " + lacks.join("、") : "", extra.length ? "不接受 " + extra.join("、") : ""].filter(Boolean).join("，") + "。" + (isPart ? "只修改或删除其中几个字时，请选择局部替换，填写原文和替换后的文字。" : ""),
   }, { edit: index, lacks, extra })
 }
 

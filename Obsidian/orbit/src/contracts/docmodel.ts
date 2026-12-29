@@ -87,7 +87,7 @@ export const getBlocks = operation({
     section: maybe(place({ en: "Use this place for the whole section. Only given when all of it was shown.", zh: "修改整个章节时用这个位置。只在完整显示该章节时提供。" })),
     blocks: list(shape({
       at: place({ en: "The place of the block in this version", zh: "块在这个版本中的位置" }),
-      kind: text(40, { en: "Kind of block, such as paragraph, item, table", zh: "块的类型，如 paragraph、item、table" }),
+      kind: text(40, { en: "Kind of block, such as `paragraph`, `item`, `table`", zh: "块的类型，如 paragraph、item、table" }),
       text: text(TEXT, { en: "Its Markdown, as if it stood alone", zh: "块的 Markdown，按单独存在来写" }),
       cut: maybe(whole(1, 100_000_000, { en: "Characters that did not fit", zh: "没有放下的字数" })),
     }), 100_000, { en: "The blocks in order", zh: "按顺序排列的块" }),
