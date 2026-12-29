@@ -45,7 +45,7 @@ export default implement(activityModule, context => {
         try {
           const found = await read(sources, eye, {
             before: before ? spotOf(before) : null, limit, late, fits: fitting(eye, filters), slow: context.say(words.late),
-            ask: { until, record: record ?? null, visit: kept?.arrived && kept.visited ? { arrived: kept.arrived, at: kept.visited } : null },
+            ask: { until, record: record ?? null, visit: kept?.visited ? { arrived: kept.arrived ?? "", at: kept.visited } : null },
             met: one => { if (one.by) who.set(whoOf(one), one.by); what.set(one.event, one.says); },
             spent: () => context.now() - began >= READING[pace],
             why: error => error instanceof Refusal ? context.say(error.says) : String(error),

@@ -30,7 +30,9 @@ export const actsSource = (things: Things, device: string): HappenedSource => {
         for (const one of past.acts) {
           const { act } = one, told = new Map<Change, Event<any>[]>();
           for (const { event, change } of one.happened) if (!change.old && things.tells(event) && !quiet(event, change)) told.set(change, [...told.get(change) ?? [], event]);
-          for (const [change, fits] of [...told].reverse()) lines.push(await lineOf(look, one, change, best(fits), act.do.indexOf(change)));
+          // Whoever looked while there was nothing yet has seen nothing of all this.
+          const fresh = one.fresh || visit?.arrived === "";
+          for (const [change, fits] of [...told].reverse()) lines.push(await lineOf(look, { act, fresh }, change, best(fits), act.do.indexOf(change)));
         }
         place = past.next;
         if (!place || lines.length >= most) break;

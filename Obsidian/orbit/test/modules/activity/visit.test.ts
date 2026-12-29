@@ -59,3 +59,12 @@ test("an agent can’t say that the person has seen something", quick, async () 
   await assert.rejects(agent(markSeen, { arrived: (await list()).arrived }), only("not-looked"));
   assert.equal(orbit.me.get(here, thisDevice), undefined);
 });
+
+test("whoever has looked while there was nothing yet finds the first thing marked", quick, async () => {
+  const world = new World(12), { list, seen, agent, me } = await desk(world);
+  await seen();
+  world.now += HOUR;
+  await agent(createTask, { title: "The first one" });
+  await me(createTask, { title: "My own" });
+  assert.deepEqual((await list({ each: true })).lines.map(one => [one.title, one.fresh]), [["My own", false], ["The first one", true]]);
+});

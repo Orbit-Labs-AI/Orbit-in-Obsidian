@@ -45,7 +45,8 @@ await walk(session, hand, "activity", ready, [
     await call("me", "decision.create", { question: words.question, options: [{ words: "A" }, { words: "B" }] });
     await has(words.question);
     await call("me", "activity.mark-seen", { arrived: (await call("me", "activity.list", {})).arrived });
-    await call("agent", "task.submit", { tasks: [task], report: "Ordered" });
+    const seen = await hand.run(task => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return orbit.me.get(orbit.part("task").of.collections.find((one: { id: string }) => one.id === "task.tasks"), task).$.revision as string; }, task);
+    await call("agent", "task.submit", { tasks: [task], report: "Ordered" }, seen);
     await call("agent", "task.create", { title: words.map, project });
     await has(words.map);
     for (const dark of [false, true]) { await theme(dark); await hand.picture("list-" + (dark ? "dark" : "light")); }
@@ -66,9 +67,9 @@ await walk(session, hand, "activity", ready, [
     await hand.until("the task is closed", () => !document.querySelector(".orbit-dialog"));
   }],
   ["who did it narrows the list, and Back brings the choice again", async () => {
-    await hand.press("more", say("更多", "More"));
-    await hand.press("who did it", say("谁做的", "Who did it"));
-    await hand.press("the agent", "AlphainO");
+    await hand.reach("more of the page", selector => document.querySelector(selector), view + " .orbit-page-more button");
+    await hand.reach("who did it", () => document.querySelector("[data-line='activity.who']"));
+    await hand.reach("the agent", () => [...document.querySelectorAll<HTMLElement>("[data-line^='activity.who.']")].find(one => one.innerText.includes("AlphainO")));
     await hand.until("only what the agent did", (selector, mine) => { const all = [...document.querySelectorAll<HTMLElement>(selector)].map(el => el.innerText); return all.length > 0 && !all.some(text => text.includes(mine)); }, row, words.print);
     await hand.picture("narrowed");
     await hand.run(() => (window as any).app.workspace.openLinkText("Harbour guide.md", "", false));
