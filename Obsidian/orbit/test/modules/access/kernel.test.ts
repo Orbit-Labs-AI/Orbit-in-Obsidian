@@ -416,6 +416,13 @@ test("the registered owners check actual changes, including undo and conflict ch
   assert.equal(may(config, ann, { content: "{}" }, undo), false);
 });
 
+test("imported identity labels and takeover receipts stay on the importing device", () => {
+  for (const [owner, id] of [["identity", "identity.earlier-names"], ["transfer", "transfer.things"]] as const) {
+    const records = modules.find(m => m.of.id === owner)?.of.collections;
+    assert.equal(records?.find(c => c.id === id)?.place, "device", id);
+  }
+});
+
 test("only access guards, and each shared collection has one owner rule or an explicit write policy", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
