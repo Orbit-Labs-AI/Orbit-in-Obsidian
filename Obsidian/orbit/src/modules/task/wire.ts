@@ -336,7 +336,7 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
               span = (await engine.locate(one.file, version, one.read))?.span ?? undefined;
             }
           }
-          await ui.notes.show(info.path, span);
+          await ui.notes.show(info.path, span && { span });
         };
         return () => rows.value.length
           ? list({

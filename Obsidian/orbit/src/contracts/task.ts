@@ -251,6 +251,7 @@ const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" 
 const untitled: Name = { zh: "请写标题", en: "It needs a title" };
 const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的一部分或前置", en: "A task that only you can see can't be part or prerequisite of one that the team sees" };
 
+const unavailable: Name = { zh: "暂时不能保存私人任务，尚未写入。", en: "Private storage isn't available yet. Nothing was written." };
 const privatePassage: Name = { zh: "私密笔记的原文不能放入共享任务。", en: "A passage from a private note can’t go into a shared task." };
 const anchorsOff: Name = { zh: "现在不能读取或记下原文，尚未写入。", en: "Passages can’t be read or kept now. Nothing was written." };
 const takenTask: Name = { zh: "这处提及已对应另一个你无法查看的任务。", en: "This mention already points to another task you can’t see." };
