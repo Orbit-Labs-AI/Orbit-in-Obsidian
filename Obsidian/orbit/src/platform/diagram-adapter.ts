@@ -687,7 +687,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (folderMaps.size) redrawFolderMaps();
     });
     if (gen > 1) {
-      for (const doc of documents()) for (const el of doc.body.querySelectorAll<HTMLElement>(".mermaid")) handles.get(el)?.reattach();
+      for (const doc of documents()) for (const el of doc.querySelectorAll<HTMLElement>(".mermaid")) handles.get(el)?.reattach();
       ws?.trigger?.("post-processor-change");
     }
   }
