@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
-import { approveReview, checkReview, keepSeen, listReviews, reviews, reviewSeen, reviewTexts, reviseReview, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
+import { approveReview, checkReview, keepSeen, listReviews, openReview, reviews, reviewSeen, reviewTextKeyOf, reviewTexts, reviseReview, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
 import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  agentEntry, contract, files, filesChanged, implement, offer, operation, shape, undo, writes, updateSettings,
+  agentEntry, contract, files, filesChanged, implement, offer, operation, resolveConflict, shape, undo, writes, updateSettings,
   type AgentEntry, type Context, type FileChange, type Module, type Stay, type Tx,
 } from "../../../src/kernel/index.ts";
 import { changesOf } from "../../../src/modules/review/diff.ts";
@@ -393,21 +393,31 @@ test("only my own visible remarks on this note in this round can stand in for a 
   assert.equal((await send()).out.state, "sent-back");
 });
 
+const batch = operation({
+  id: "review.batch", feature: "review.people-decide", does: "write", agent: "may", name: bridgeContract.name, what: bridgeContract.what,
+  input: shape({}), writes: [writes(reviews, { fields: ["decisions", "due"] })], says: () => "Change date and send back",
+});
 const alterText = operation({
   id: "review.alter-text", feature: "review.check", does: "write", agent: "may", name: bridgeContract.name, what: bridgeContract.what,
   input: shape({}), writes: [writes(reviewTexts, { fields: ["text"] })], says: () => "Replace the approved text",
 });
 
-async function teamDesk(t: TestContext, seed = 61) {
+async function teamDesk(t: TestContext, seed = 61, opened?: (path: string) => void) {
   const world = new World(seed), hub = new Hub(world);
   const teamMods = modules.map((m): Module => {
     if (m.of.id !== "review") return m;
     const { when: _soloOnly, ...team } = m.of;
     return {
-      of: { ...team, operations: { ...team.operations, alterText } },
+      of: { ...team, operations: { ...team.operations, alterText, batch } },
       load: async () => ({ default: async (context, caller) => {
-        const real = await (await m.load()).default(context, caller);
-        return { ...real, operations: { ...real.operations, alterText: { do: (tx: Tx) => {
+        const here = opened ? Object.create(context, { use: { value: (service: typeof screens) => service === screens ? { notes: { show: opened } } : context.use(service) } }) as Context : context;
+        const real = await (await m.load()).default(here, caller);
+        return { ...real, operations: { ...real.operations, batch: { do: (tx: Tx) => {
+          for (const row of tx.all(reviews)) {
+            const first = row.decisions[0]!;
+            tx.change(reviews, row.review, { due: "2027-01-01", decisions: { add: [{ ...first, id: "through-batch", kind: "send-back", reason: "Change it" }] } });
+          }
+        } }, alterText: { do: (tx: Tx) => {
           for (const row of tx.all(reviewTexts)) tx.change(reviewTexts, row.kept, { text: "different" });
         } } } };
       } }),
@@ -472,6 +482,14 @@ test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve 
 
   const bobAct = await world.finish(bob.orbit.me.call(approveReview, { path: "Notes/Big.md", version: sub.version }, { press: bob.orbit.press() }));
   assert.equal(bobAct.out.state, "approved");
+  const agent = bob.orbit.as({ person: "bob", agent: { id: "alphaino" } }, "agent");
+  const before = bob.orbit.me.get(reviews, sub.review)!;
+  const member = before.decisions[0]!.id;
+  const denied = (error: { code?: string }) => ["person-only", "forbidden", "not-allowed"].includes(error.code ?? "");
+  await assert.rejects(world.finish(agent.call(undo, { act: bobAct.act! })), denied);
+  await assert.rejects(world.finish(agent.call(resolveConflict, { of: reviews.id, key: sub.review, field: "decisions", member, take: bobAct.act! }, { expect: before.$.revision })), denied);
+  await assert.rejects(world.finish(agent.call(batch, {})), denied);
+  assert.equal(bob.orbit.me.get(reviews, sub.review)!.$.last.act, before.$.last.act);
   await assert.rejects(world.finish(bob.orbit.me.call(alterText, {})), { code: "not-allowed" });
   await world.finish(hub.meet(bob.dev, "sync"));
   await world.finish(hub.meet(carol.dev, "sync"));
@@ -510,7 +528,7 @@ test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve 
 test("notes over 2,000,000 chars are approved without crashing withText and explain why they cannot be compared; missing kept text or incomplete review is never approved", {
   tags: ["review.check", "review.approve"],
 }, async t => {
-  const { world, orbit, vault } = await privacyDesk(t);
+  const { world, orbit, vault, dev } = await privacyDesk(t);
   const huge = "# Huge\n" + "a".repeat(2_000_050);
   vault.seed("Notes/Huge.md", huge, 1000);
   await world.run();
@@ -539,4 +557,48 @@ test("notes over 2,000,000 chars are approved without crashing withText and expl
   const noTextCheck = (await world.finish(orbit.me.call(checkReview, { path: "Notes/NoText.md" }))).out;
   assert.equal(noTextCheck.state, "approved");
   assert.equal(noTextCheck.approved, false, "without the kept text to compare, review.check never returns approved: true");
+  await dev.close();
+  const again = await dev.open();
+  await world.finish(again.part(documentModule.id).start());
+  await world.finish(again.part("review").start());
+  const certain = async () => (await world.finish(again.me.call(checkReview, { file, withText: true }))).out.approved;
+  assert.equal(await certain(), false, "a restart does not turn the gap into an approval");
+  const kept = reviewTextKeyOf(file, ver);
+  await world.finish(again.store.commit({ by: { person: "me" }, via: "window", op: approveReview.id,
+    do: [again.store.table(reviewTexts).change(kept, { file, version: ver, parts: [], text: "# Different text under the same version label" }, true)] }));
+  assert.equal(await certain(), false);
+  await world.finish(again.store.commit({ by: { person: "me" }, via: "window", op: approveReview.id,
+    do: [again.store.table(reviewTexts).change(kept, { text: "# Only decision\n" })] }));
+  assert.equal(await certain(), true);
+  await world.finish(again.store.commit({ by: { person: "me" }, via: "window", op: approveReview.id,
+    do: [again.store.table(reviews).change(noTextCheck.review!, { "decisions/broken": { id: "broken", kind: "unreadable" } })] }));
+  assert.equal(again.me.get(reviews, noTextCheck.review!)!.$.open.some(one => one.is === "unreadable"), true);
+  assert.equal(await certain(), false);
+});
+
+test("an empty note has a comparable saved text, not a too-long or missing one", { tags: ["review.check"] }, async t => {
+  const { world, orbit, vault } = await privacyDesk(t);
+  const path = "Notes/Empty.md";
+  vault.seed(path, "", 1_000);
+  await world.finish(orbit.me.call(approveReview, { path, version: versionOf("") }, { press: orbit.press() }));
+  const checked = (await world.finish(orbit.me.call(checkReview, { path, withText: true }))).out;
+  assert.equal(checked.approved, true);
+  assert.equal(checked.answeredText, "");
+});
+
+test("a review link checks team folder privacy before probing the vault", { tags: ["review.copy-link", "review.check"] }, async t => {
+  const shown: string[] = [];
+  const { world, openDevice } = await teamDesk(t, 68, path => shown.push(path));
+  const path = "NotForSharing/Plan.md";
+  const { orbit, vault } = await openDevice("alice", { [path]: "Personal", "Public.md": "Everyone" });
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "NotForSharing" } }));
+  await world.run();
+  let probes = 0;
+  const get = vault.service.get;
+  vault.service.get = target => { probes++; return get(target); };
+  await assert.rejects(world.finish(orbit.me.call(openReview, { path })), { code: "no-note" });
+  assert.equal(probes, 0);
+  const shared = await world.finish(orbit.me.call(openReview, { path: "Public.md" }));
+  assert.equal(shared.out.shown, "here");
+  assert.deepEqual(shown, ["Public.md"]);
 });

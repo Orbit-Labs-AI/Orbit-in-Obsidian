@@ -23,12 +23,13 @@ async function keptTextOf(eye: Look & Archive, register: FileRegister | undefine
   const archived = [...eye.deletedOf(reviewTexts)].filter(one => one.version === version && one.file && keys.has(one.file));
   let tooLong = false, onItsWay = false;
   for (const { kept, text: { length } } of [...live, ...archived]) {
-    if (!length) { tooLong = true; continue; }
+    if (!length && !eye.wrote(reviewTexts, kept, "text")) { tooLong = true; continue; }
     try {
       const { text } = await eye.text(reviewTexts, kept, "text");
       if (versionOf(text) === version) return { is: "text", text };
     } catch (error) {
-      if (error instanceof Refusal && error.code === "on-its-way") onItsWay = true;
+      if (!(error instanceof Refusal) || error.code !== "on-its-way") throw error;
+      onItsWay = true;
     }
   }
   return onItsWay ? { is: "on-its-way" } : tooLong ? { is: "too-long" } : { is: "missing" };
