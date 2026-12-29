@@ -4,6 +4,7 @@
     display: grid;
     gap: 10px;
     inline-size: 100%;
+    font-variant-numeric: tabular-nums;
   }
 
   .orbit-loading-state-track {
@@ -90,8 +91,5 @@
     font-size: var(--orbit-side);
   }
 
-  .orbit-loading-state-count {
-    font-variant-numeric: tabular-nums;
-  }
 
 }

@@ -15,20 +15,13 @@
 
 .orbit-split > [data-orbit-pane] > .nav-files-container { padding-block: 0; }
 
-.orbit-split > :is([data-folded], [hidden]) {
-  display: none;
-}
-
-.orbit-split-waiting {
-  flex: none;
-  padding: 4px 8px;
-}
-
+.orbit-split > :is([data-folded], [hidden]),
 .orbit-split-waiting:empty {
   display: none;
 }
 
-.orbit-split-head {
+.orbit-split-head,
+.orbit-split-waiting {
   flex: none;
   min-width: 0;
   padding-inline: 8px 4px;
@@ -62,9 +55,6 @@
     justify-content: flex-end;
   }
 
-  .orbit-split-head .orbit-action-row-end > .orbit-unfolding-action {
-    flex: none;
-  }
 }
 
 .orbit-split-height {

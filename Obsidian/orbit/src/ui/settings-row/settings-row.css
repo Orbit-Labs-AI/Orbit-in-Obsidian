@@ -9,7 +9,8 @@
 
   .setting-item.orbit-settings-row[data-empty],
   .setting-group[data-orbit-empty],
-  .orbit-setting-find-input::-webkit-search-cancel-button {
+  .orbit-setting-find-input::-webkit-search-cancel-button,
+  .orbit-setting-find-results:empty {
     display: none;
   }
 
@@ -34,12 +35,24 @@
   }
 
   .orbit-setting-intro,
-  .orbit-setting-list-editor-empty {
-    margin: 0 0 8px;
+  .orbit-setting-list-editor-empty,
+  .orbit-setting-found-where,
+  .orbit-setting-found-note,
+  .orbit-setting-cause-fine,
+  .orbit-setting-line-label,
+  .orbit-setting-item-beside {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    margin: 0;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     line-height: 1.6;
     overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-intro,
+  .orbit-setting-list-editor-empty {
+    margin-block-end: 8px;
   }
 
   .orbit-setting-intro {
@@ -135,17 +148,7 @@
     margin-block-start: 10px;
   }
 
-  .orbit-setting-find-results:empty {
-    display: none;
-  }
 
-  .orbit-setting-found-where,
-  .orbit-setting-found-note,
-  .orbit-setting-cause-fine {
-    margin: 0;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
 
   .orbit-setting-cause-title {
     margin: 0;
@@ -154,18 +157,16 @@
   }
 
   .orbit-setting-cause-says,
-  .orbit-setting-todo-text {
+  .orbit-setting-todo-text,
+  .orbit-setting-cause-fine {
     margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
   .orbit-setting-cause-act {
     justify-self: start;
     margin-block: 4px;
-  }
-
-  .orbit-setting-cause-fine {
-    padding: 0;
-    list-style: none;
   }
 
   .orbit-setting-cause-looked {
@@ -182,18 +183,13 @@
     padding: 4px 0;
   }
 
-  .orbit-setting-line-label,
-  .orbit-setting-item-beside {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+  .orbit-setting-line-value,
+  .orbit-setting-todo-body,
+  .orbit-setting-item-name {
+    min-inline-size: 0;
+    max-inline-size: 100%;
     line-height: 1.6;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-setting-line-value,
-  .orbit-setting-todo-body {
-    min-inline-size: 0;
-    line-height: 1.6;
   }
 
   .orbit-setting-todo {
@@ -245,13 +241,6 @@
     min-inline-size: 0;
     /* The first line stands level with the icon and the actions, however many follow. */
     padding-block: calc((var(--orbit-setting-item-line) - 1.6em) / 2);
-  }
-
-  .orbit-setting-item-name,
-  .orbit-setting-item-beside {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    overflow-wrap: anywhere;
   }
 
   .orbit-setting-item-note {

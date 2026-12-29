@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import type { App, TAbstractFile } from "obsidian";
 import { documentModule } from "../../../src/contracts/document.ts";
-import { archiveDialog, lifecycleModule } from "../../../src/contracts/lifecycle.ts";
+import { lifecycleModule, openPreview } from "../../../src/contracts/lifecycle.ts";
 import {
   dialogMoveTo, openFolderPicker, splitHost, splitModule, updatePane,
   type ListHears, type ListPlace, type PaneId,
@@ -73,23 +73,14 @@ async function setupHand(t: TestContext, options: {
       default: implement(lifecycleModule, () => ({
         alarms() {},
         operations: {
-          archiveNote: { do: () => ({ tickets: [] }) },
-          deleteNote: { do: () => ({ tickets: [] }) },
-          impact: () => ({ stamp: "s", roots: [], records: [], unknown: [], expect: [] }),
-          listFinds: () => ({ stamp: "s", counts: [], loose: [], files: [], waits: null, expect: [] }),
-          listMoves: () => ({ rows: [], all: 0 }),
-          receipt: () => ({}),
-          result: () => ({ state: "applied", destination: "", act: "" }),
-          retryMove: () => ({}),
-          settle: () => ({ settled: 0 }),
+          ...Object.fromEntries(Object.keys(lifecycleModule.operations).map(name => [name, () => ({})])),
+          openPreview: (input: unknown) => {
+            opened.push({ id: openPreview.id, input });
+            return { shown: "here" as const };
+          },
         },
-        follows: { move: () => {}, again: () => {}, noticed: () => {} },
-        gives: {
-          "lifecycle.archive-dialog": () => {},
-          "lifecycle.delete-dialog": () => {},
-          "lifecycle.link-marks": () => {},
-          "lifecycle.waiting": () => {},
-        },
+        follows: Object.fromEntries(Object.keys(lifecycleModule.follows ?? {}).map(name => [name, () => {}])),
+        gives: Object.fromEntries((lifecycleModule.gives ?? []).map(g => [g.id, () => {}])),
       })) as never,
     }),
   } : null;
@@ -214,8 +205,8 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     assert.deepEqual(archiveHover, { takes: true, says: { zh: "归档…", en: "Archive…" } });
     handlers.drop!("middle", { folder: "Archive", at: "row" }, { from: "here", paths: ["Desk/plan.md"] });
     await world.finish(orbit.still());
-    assert.equal(opened.at(-1)?.id, archiveDialog.id);
-    assert.deepEqual(opened.at(-1)?.input, { path: "Desk/plan.md" });
+    assert.equal(opened.at(-1)?.id, openPreview.id);
+    assert.deepEqual(opened.at(-1)?.input, { action: "archive", paths: ["Desk/plan.md"] });
 
     handlers.drop!("middle", { folder: "Harbour", at: "row" }, { from: "here", paths: ["Desk/plan.md"] });
     await world.finish(orbit.still());

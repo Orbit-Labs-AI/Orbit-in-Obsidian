@@ -36,6 +36,7 @@
     outline-offset: -2px;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     cursor: pointer;
     transition: opacity var(--orbit-quick);
@@ -78,7 +79,4 @@
     text-overflow: ellipsis;
   }
 
-  .orbit-icon-row-more {
-    font-variant-numeric: tabular-nums;
-  }
 }

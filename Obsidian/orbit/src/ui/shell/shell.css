@@ -1,9 +1,6 @@
 @layer orbit.parts {
   .orbit-view {
     position: relative;
-  }
-
-  .orbit-view:focus {
     outline: none;
   }
 
