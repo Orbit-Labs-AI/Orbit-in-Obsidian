@@ -174,7 +174,16 @@ export const connectProject = operation({
     ...noFolder, "no-folder": { zh: "没有这个文件夹", en: "There is no such folder" }, "folder-taken": { zh: "这个文件夹已属于另一个项目", en: "This folder belongs to another project" },
     "no-repository": { zh: "先把仓库加到项目里", en: "Add the repository to the project first" }, "too-many": { zh: "一个项目最多 50 个文件夹", en: "A project has 50 folders at most" },
   },
-  says: says({ zh: "设置项目的文件夹与发布位置", en: "Set folders and publishing of" }),
+  says({ project, folders, branches, targets }, language, nameOf) {
+    const isZh = language === "zh", all = (paths: readonly string[]) => paths.map(path => isZh ? `“${path || "整个仓库"}”` : `"${path || "the whole vault"}"`).join(isZh ? "、" : ", ");
+    const { add = [], remove = [] } = folders ?? {}, name = nameOf(project);
+    return [
+      ...add.length ? [isZh ? `把文件夹${all(add)}归入项目“${name}”` : `Add ${all(add)} to the project "${name}"`] : [],
+      ...remove.length ? [isZh ? `把文件夹${all(remove)}移出项目“${name}”，文件夹和笔记不变` : `Take ${all(remove)} out of the project "${name}"; folders and notes stay`] : [],
+      ...Object.entries(branches ?? {}).map(([repository, branch]) => isZh ? `${repository} 发布到${branch ? `分支“${branch}”` : "默认分支"}` : `Publish to ${branch ? `the branch "${branch}"` : "the default branch"} of ${repository}`),
+      ...Object.entries(targets ?? {}).map(([repository, folder]) => isZh ? `${repository} 发布到${folder ? `文件夹“${folder}”` : "默认文件夹"}` : `Publish to ${folder ? `the folder "${folder}"` : "the usual folder"} of ${repository}`),
+    ].join(isZh ? "；" : "; ") || (isZh ? `项目“${name}”没有变化` : `Nothing changes in the project "${name}"`);
+  },
   replaces: ["team/orbit-projects/operation/projects.set", "personal/orbit-projects/operation/projects.set"],
 });
 export const moveFolder = operation({
