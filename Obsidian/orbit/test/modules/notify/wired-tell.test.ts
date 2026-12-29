@@ -5,7 +5,7 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { inboxModule, listWaiting, waiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { notifyModule } from "../../../src/contracts/notify.ts";
 import { banners, type Banner, type BannerState } from "../../../src/contracts/services.ts";
-import { collection, contract, give, implement, key, offer, operation, shape, text, writes, type Key, type Module } from "../../../src/kernel/index.ts";
+import { collection, contract, give, implement, key, offer, operation, shape, switchModule, text, updateSettings, writes, type Key, type Module } from "../../../src/kernel/index.ts";
 import { createHarness, NOTE_BODY } from "../comment/wired.ts";
 
 const PATH = "Harbour guide.md";
@@ -27,11 +27,14 @@ const lateModule = contract({
   alarms: true, collections: [notes], operations: { addNote },
   gives: [give(waiting, { id: "late.waiting", feature: "notify.system-banners", data: {} })],
 });
+const otherModule = contract({ id: "other", name: { en: "Other", zh: "另一个" }, what: { en: "A module that gives the Inbox nothing", zh: "一个不给收件箱任何东西的模块" }, alarms: true });
 
-let readable = false, since = () => new Date(0).toISOString();
+let readable = false, reads = 0, hold: PromiseWithResolvers<void> | null = null, since = () => new Date(0).toISOString();
 const source: WaitingSource = {
-  read(look) {
+  async read(look) {
     if (!readable) throw new Error("the source cannot be read yet");
+    reads++;
+    if (hold) await hold.promise;
     return {
       entries: [...look.all(notes)].map(row => ({
         entry: "answer/" + row.note, round: "1", kind: "answer" as const, item: row.note as Key,
@@ -53,16 +56,25 @@ const late: Module = {
     })),
   }),
 };
+const other: Module = { of: otherModule, load: async () => ({ default: implement(otherModule, () => ({ alarms() {} })) }) };
+
+const service = () => {
+  const sent: Banner[] = [];
+  return {
+    sent,
+    value: {
+      os: "mac" as const, state: "allowed" as BannerState, inFront: false,
+      async show(one: Banner) { sent.push(one); return true; },
+      async ask() { throw new Error("no automatic requests"); },
+    },
+  };
+};
 
 test("an answer of a source that could not be read at the baseline is told once it can be", { tags: ["notify.initial-baseline", "notify.system-banners"] }, async t => {
-  const sent: Banner[] = [];
-  const service = {
-    os: "mac" as const, state: "allowed" as BannerState, inFront: false,
-    async show(value: Banner) { sent.push(value); return true; },
-    async ask() { throw new Error("no automatic requests"); },
-  };
-  readable = false;
-  const h = await createHarness({ workspace: { kind: "solo", name: "" }, extra: [inbox, notify, late], services: [offer(banners, service)] });
+  const { sent, value } = service();
+  readable = false; reads = 0; hold = null;
+  since = () => new Date(0).toISOString();
+  const h = await createHarness({ workspace: { kind: "solo", name: "" }, extra: [inbox, notify, late], services: [offer(banners, value)] });
   t.after(() => h.dispose());
   h.services.files.put(PATH, NOTE_BODY);
   h.services.files.flush();
@@ -84,14 +96,65 @@ test("an answer of a source that could not be read at the baseline is told once 
   assert.equal(sent.length, 1, "the answer is told with a banner");
 });
 
+test("what a source switched on later had before Orbit began stays untold", { tags: ["notify.initial-baseline", "notify.system-banners"] }, async t => {
+  const { sent, value } = service();
+  readable = false; reads = 0; hold = null;
+  since = () => new Date(0).toISOString();
+  const h = await createHarness({ workspace: { kind: "solo", name: "" }, extra: [inbox, notify, late], services: [offer(banners, value)] });
+  t.after(() => h.dispose());
+  h.services.files.put(PATH, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  const { orbit } = h.device, { me } = orbit;
+  await h.world.run();
+  await h.world.finish(me.call(orbit.named("notes.add"), { title: "The harbour fees" }));
+  const baseline = (await h.world.finish(me.call(listWaiting, {}))).out;
+  assert.deepEqual(baseline.missing.map(one => one.source), ["late.waiting"], "the source is unreadable at the baseline");
+  await h.world.finish(me.call(switchModule, { module: "late", on: false, for: "device" }, { press: orbit.press() }));
+  await h.world.run();
+  const off = (await h.world.finish(me.call(listWaiting, {}))).out;
+  assert.deepEqual(off.missing, [], "a switched off source is simply absent");
+  assert.equal(sent.length, 0);
+  readable = true;
+  hold = Promise.withResolvers<void>();
+  const switching = me.call(switchModule, { module: "late", on: true, for: "device" }, { press: orbit.press() });
+  await h.world.run(h.world.now + 200);
+  const tuning = me.call(updateSettings, { set: { "notify.group-minutes": 45 }, for: "person" });
+  await h.world.run(h.world.now + 200);
+  hold.resolve();
+  hold = null;
+  await h.world.finish(Promise.all([switching, tuning]));
+  await h.world.run(h.world.now + 10_000);
+  const after = (await h.world.finish(me.call(listWaiting, {}))).out;
+  assert.equal(after.entries.length, 1, "the old answer waits in the inbox");
+  assert.equal(sent.length, 0, "what waited before Orbit began is not told");
+  assert.deepEqual(orbit.problems.map(one => [one.where, String(one.error)]), []);
+});
+
+test("a module that starts or stops beside the Inbox asks it for nothing new", { tags: ["notify.system-banners"] }, async t => {
+  const { sent, value } = service();
+  readable = true; reads = 0; hold = null;
+  since = () => new Date(0).toISOString();
+  const h = await createHarness({ workspace: { kind: "solo", name: "" }, extra: [inbox, notify, late, other], services: [offer(banners, value)] });
+  t.after(() => h.dispose());
+  h.services.files.put(PATH, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  const { orbit } = h.device, { me } = orbit;
+  await h.world.run();
+  await h.world.finish(me.call(listWaiting, {}));
+  const before = reads;
+  await h.world.finish(orbit.part("other").stop());
+  await h.world.finish(orbit.part("other").start());
+  await h.world.run();
+  assert.equal(reads, before, "the Inbox is not asked again");
+  assert.equal(sent.length, 0);
+  assert.deepEqual(orbit.problems.map(one => [one.where, String(one.error)]), []);
+});
+
 test("an agent's answer on a note reaches the banner", { tags: ["notify.system-banners", "inbox.comment-relevance"] }, async t => {
-  const sent: Banner[] = [];
-  const service = {
-    os: "mac" as const, state: "allowed" as BannerState, inFront: false,
-    async show(value: Banner) { sent.push(value); return true; },
-    async ask() { throw new Error("no automatic requests"); },
-  };
-  const h = await createHarness({ workspace: { kind: "solo", name: "" }, extra: [inbox, notify], services: [offer(banners, service)] });
+  const { sent, value } = service();
+  const h = await createHarness({ workspace: { kind: "solo", name: "" }, extra: [inbox, notify], services: [offer(banners, value)] });
   t.after(() => h.dispose());
   h.services.files.put(PATH, NOTE_BODY);
   h.services.files.flush();

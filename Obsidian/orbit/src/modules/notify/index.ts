@@ -32,19 +32,28 @@ export default implement(notifyModule, context => {
   context.live(here, {}, rows => {
     if (blocked && !rows[0]?.refused) { blocked = undefined; schedule(); }
   });
-  let stop: Stop | undefined;
+  let stop: Stop | undefined, asked = "", ticked = false;
+  const sign = (items: readonly Item<{}, WaitingSource>[]) => items.map(one => one.id + (one.code ? "+" : "-")).join();
   const ask = () => {
     stop?.();
+    asked = sign(sources);
+    ticked = false;
+    ready = false;
     stop = context.isOn(inboxModule) ? context.answer(listWaiting, { limit: limits.remembered }, answer => {
       entries = answer.entries;
       missing = new Set(answer.missing.map(row => row.source));
       ready = true;
       schedule();
+      if ((ticked && missing.size > 0) || sign(sources) !== asked) ask();
     }) : undefined;
-    if (!stop) { entries = []; ready = false; }
+    if (!stop) { entries = []; missing = new Set(); }
   };
+  context.items(waiting, items => {
+    sources = items;
+    if (!stop) return;
+    if (sign(items) !== asked || missing.size > 0) { if (ready) ask(); else ticked = true; }
+  });
   context.modules(() => { if (!context.isOn(inboxModule) || !stop) ask(); });
-  context.items(waiting, items => { sources = items; if (stop) ask(); });
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);
