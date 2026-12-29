@@ -40,10 +40,9 @@ function defaultWatchNear(element: HTMLElement, life: Life, tell: (near: boolean
     tell(next);
   };
   const checkRect = (): boolean => {
-    if (!win) return true;
+    if (!win || !element.isConnected) return true;
     const rect = element.getBoundingClientRect();
     const vh = win.innerHeight || 800;
-    if (rect.width === 0 && rect.height === 0 && !element.isConnected) return false;
     return rect.bottom >= -vh && rect.top <= vh * 2;
   };
   if (checkRect()) emit(true);

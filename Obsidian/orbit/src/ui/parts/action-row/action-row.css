@@ -5,6 +5,14 @@
     gap: 4px 12px;
   }
 
+  /* A number in the row keeps to its line: its name, its value and what changed stand side by side. */
+  .orbit-action-row > .orbit-metric {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75em;
+  }
+
   /* A sentence gives way, so that what one can do about it stays at its end. */
   .orbit-action-row > .orbit-sentence-pattern {
     flex: 1 1 11em;
