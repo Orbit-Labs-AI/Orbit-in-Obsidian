@@ -1,7 +1,6 @@
 import type { BlockFrame, BlockPart, Finding, Repair, Shown } from "../../../contracts/component.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { now, sentence as joinSentences } from "../../../shared/block/say.ts";
-import { still } from "../../../shared/block/still.ts";
 import { h, Native, type Child } from "../../../ui/index.ts";
 import { drawEmpty, drawSkipped } from "../wrong.ts";
 import { drawChart } from "./chart.ts";
@@ -32,18 +31,6 @@ export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, optio
       ...(options.fieldsService !== undefined ? { fieldsService: options.fieldsService } : {}),
       ...(options.formSession ? { formSession: options.formSession } : {}),
     });
-    default: {
-      const fallback = still({ ...shown, parts: [part], title: "", notes: [] }, frame.here) || shown.says;
-      return fallback ? h(Native, {
-        key: `fallback:${part.part}:${fallback}`,
-        mount(root: HTMLElement) {
-          const p = root.ownerDocument.createElement("p");
-          p.className = "orbit orbit-block-below";
-          p.textContent = fallback;
-          root.replaceChildren(p);
-        },
-      }) : null;
-    }
   }
 }
 
