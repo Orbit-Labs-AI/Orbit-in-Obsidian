@@ -57,6 +57,22 @@ export class Exchange {
   readonly #is: Parts;
   readonly #there = new Map<string, string>();
   readonly #links = new Set<string>();
+  readonly #executable = new Set<string>();
+  readonly #reported: { from: string; to: string; folder: boolean }[] = [];
+
+  renamed(from: string, to: string, folder: boolean) {
+    this.#reported.push({ from, to, folder });
+    if (this.#started) this.#collectMoves();
+  }
+
+  #collectMoves() {
+    const { moves } = this.#is.copy;
+    for (const { from, to, folder } of this.#reported.splice(0)) {
+      if (!folder) moves.note(from, to, this.#there);
+      else for (const path of this.#there.keys()) if (path.startsWith(from + "/")) moves.note(path, to + path.slice(from.length), this.#there);
+    }
+  }
+
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
   #refresh = true;
@@ -115,7 +131,10 @@ export class Exchange {
     for (const path of this.#there.keys()) if (path.startsWith(folder + "/")) this.touch(path);
   }
 
-  async leave() { if (this.#is.copy.removed.size) await this.#is.copy.save(); }
+  async leave() {
+    const { copy } = this.#is;
+    if (copy.points.shared && (copy.removed.size || copy.moves.dirty)) await copy.save();
+  }
 
   place(path: string): FilePlace | null {
     const why = this.copies.has(path) ? "kept-copy" : neverMoves(path) ?? this.held.get(path);
@@ -150,8 +169,10 @@ export class Exchange {
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
         if (this.#started && !this.#refresh && policy !== folder.policy) this.invalidateRules();
         for (const [path, why] of folder.blocked) { this.#open.add(path); this.held.set(path, why); }
+        if (copy.points.shared && copy.moves.dirty) await copy.save();
         await this.#ask(signal);
         this.#started = true;
+        this.#collectMoves();
         this.#newLog = false;
         if (!await this.#plan(signal)) {
           await this.#bring(signal);
@@ -218,6 +239,7 @@ export class Exchange {
     if (why === "hidden") return false;
     if (oid) this.#there.set(path, oid); else this.#there.delete(path);
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
+    if (oid && mode === "100755") this.#executable.add(path); else this.#executable.delete(path);
     return true;
   }
 
@@ -243,8 +265,10 @@ export class Exchange {
     }
     const { shared } = copy.points, pending = copy.pending;
     if (tip !== shared && await repo.mergeBase(shared, tip, signal) !== shared) throw new Trouble("rewritten");
-    if (pending?.from === shared && await repo.known(pending.to, signal) && await repo.mergeBase(pending.to, tip, signal) === pending.to)
+    if (pending?.from === shared && await repo.known(pending.to, signal) && await repo.mergeBase(pending.to, tip, signal) === pending.to) {
       await this.#advance(pending.to, true, signal);
+      if (pending.moves) copy.moves.complete(pending.moves);
+    }
     await this.#advance(tip, false, signal);
     await this.#save(signal);
     if (pending) { copy.pending = undefined; await copy.save(); }
@@ -589,15 +613,18 @@ export class Exchange {
 
   async #send(signal: AbortSignal): Promise<boolean> {
     const { repo, folder, copy, remote, author, now, passed, port } = this.#is;
-    const paths = this.#list("out");
+    const move = await copy.moves.plan(repo, this.#is.guard, this.#there, folder.files, new Set(this.#list("out")),
+      this.#open, this.held, this.ignored, this.#conversions, this.#executable, signal);
+    if (copy.points.shared && copy.moves.dirty) await copy.save();
+    const moving = move.pages.length > 0, paths = moving ? [] : this.#list("out");
     let history: string[] | undefined;
-    if (await copy.unpublished(signal)) {
+    if (!moving && await copy.unpublished(signal)) {
       const result = await this.#history(signal);
       if (typeof result === "string") copy.refuse(result);
       else history = result;
     }
-    for (let offset = 0; offset < paths.length || history;) {
-      const batch = await freezeBatch(this.#is, this.#conversions, paths, offset, this.held,
+    for (let offset = 0; offset < paths.length || history || moving && !offset;) {
+      const batch = moving ? { pages: move.pages, offset: 1 } : await freezeBatch(this.#is, this.#conversions, paths, offset, this.held,
         path => this.#there.has(path) && this.#picks.get(path)?.version !== this.#version(path), signal);
       const { pages } = batch;
       offset = batch.offset;
@@ -622,7 +649,7 @@ export class Exchange {
             if ((first || checked) && await repo.staged(copy.head || null, signal)) return false;
             if (first) copy.firstHead = copy.head;
             this.#authorized();
-            copy.pending = { from: this.#tip, to };
+            copy.pending = { from: this.#tip, to, ...moving && { moves: move.selected } };
             await copy.save();
             this.#authorized();
             for (const path of names) this.#sending.add(path);
@@ -636,7 +663,14 @@ export class Exchange {
       } finally { this.#sending.clear(); }
       if (!commit) continue;
       await passed("pushed");
-      for (const path of names) {
+      if (moving) copy.moves.complete(move.selected);
+      for (const { path, bytes, mode } of pages) {
+        if (moving) {
+          this.#set(path, mode ?? "100644", bytes && blobId(repo.objectFormat, bytes));
+          this.#apart.delete(path);
+          this.#open.add(path);
+          continue;
+        }
         const pick = this.#picks.get(path);
         if (pick?.version === this.#version(path) && pick.action === "send") pick.applied = true;
         this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
@@ -649,6 +683,11 @@ export class Exchange {
       await this.#save(signal);
       this.#delivered();
       port.proven?.();
+      if (moving) {
+        await copy.save();
+        if (!await this.#plan(signal)) throw new Trouble("unread-log");
+        return this.#send(signal);
+      }
       if (first && copy.head) return this.#send(signal);
     }
     return true;

@@ -6,12 +6,14 @@ import type { CommitInfo, GitRepository } from "../git/index.ts";
 import type { HeldWhy, OwnCommits } from "../../../contracts/sync.ts";
 import { Trouble } from "./trouble.ts";
 import { neverMoves } from "./left-out.ts";
+import { LocalMoves, type KnownMove } from "./moves.ts";
 
 const key = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
 const operation = /^(?:MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|BISECT_START|rebase-(?:apply|merge)|sequencer)$/;
 type Points = { shared: string; common: string; track: string };
 
 export class WorkingCopy {
+  readonly moves = new LocalMoves();
   readonly removed = new Map<string, string>();
   readonly checkouts = new Map<string, string | null>();
   previousHead: string | undefined;
@@ -32,7 +34,7 @@ export class WorkingCopy {
   readonly #watch = new Set([join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config")]);
   #mark = "";
   #policy = "";
-  pending: { from: string; to: string } | undefined;
+  pending: { from: string; to: string; moves?: readonly KnownMove[] } | undefined;
 
   constructor(repo: GitRepository, root: string, device: string, alone: () => Promise<void>) {
     this.#repo = repo;
@@ -102,6 +104,7 @@ export class WorkingCopy {
       this.firstHead = id.firstHead;
       this.#blocked = id.kept;
       this.#saving = id.saving;
+      this.moves.restore(id.moves ?? []);
       this.previousHead = id.previousHead;
       for (const [path, version] of id.checkouts ?? []) this.checkouts.set(path, version);
     }
@@ -212,7 +215,8 @@ export class WorkingCopy {
 
   async save() {
     const part = this.#file + ".part";
-    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending, firstHead: this.firstHead,
+    this.moves.dirty = false;
+    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], moves: this.moves.entries(), pending: this.pending, firstHead: this.firstHead,
       checkouts: [...this.checkouts], previousHead: this.previousHead,
       kept: this.#blocked?.kept ? this.#blocked : undefined, saving: this.#saving }), { mode: 0o600 });
     await rename(part, this.#file);

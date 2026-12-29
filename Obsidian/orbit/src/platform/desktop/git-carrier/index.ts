@@ -84,6 +84,7 @@ export class GitCarrier implements Carrier, Transport {
   #bell = new AbortController();
   #waiters: (() => void)[] = [];
   #touched = new Set<string>();
+  readonly #moves: { from: string; to: string; folder: boolean }[] = [];
   #failures = 0;
   #busy = 0;
   #holds = 0;
@@ -205,6 +206,15 @@ export class GitCarrier implements Carrier, Transport {
     this.#edits.touch(path, this.#is.clock.now());
     if (this.#edits.editing) this.#opened?.checks.edited();
     this.#bell.abort();
+  }
+
+  renamed(from: string, to: string, folder = false) {
+    if (this.#run) {
+      if (this.#opened) this.#opened.exchange.renamed(from, to, folder);
+      else this.#moves.push({ from, to, folder });
+    }
+    this.touched(from, { folder, deleted: true });
+    this.touched(to, { folder });
   }
 
   touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
@@ -431,6 +441,7 @@ export class GitCarrier implements Carrier, Transport {
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
+      for (const { from, to, folder } of this.#moves.splice(0)) exchange.renamed(from, to, folder);
       this.#touched.clear();
       const checks = new RemoteChecks(clock, settings.remote, this.#choice ?? undefined);
       return { repo, exchange, checks, release };

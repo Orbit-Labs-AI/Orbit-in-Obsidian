@@ -15,8 +15,7 @@ async function empty(t: TestContext) {
   return { ...s, server, root };
 }
 
-const start = { tags: ["git.first-push", "git.fixed-branch"] };
-test("an empty clone sends allowed bytes once and never recreates a deleted upstream", start, async t => {
+test("an empty clone sends allowed bytes once and never recreates a deleted upstream", { tags: ["git.first-push", "git.fixed-branch"] }, async t => {
   const s = await empty(t), a = await s.open("First");
   await a.write("Plan.md", "first");
   await a.write("Orbit/private/secret.json", "private");
@@ -33,7 +32,7 @@ test("an empty clone sends allowed bytes once and never recreates a deleted upst
   assert.equal(await s.at(s.server, "for-each-ref", "--format=%(refname)"), "");
 });
 
-test("a tag-only server and a vanished tracked tip are not an empty first start", start, async t => {
+test("a tag-only server and a vanished tracked tip are not an empty first start", { tags: ["git.first-push", "git.fixed-branch"] }, async t => {
   const s = await empty(t);
   await s.at(s.seed, "push", "-q", s.server, "HEAD:refs/tags/only");
   const a = await s.open("First");
@@ -49,7 +48,7 @@ test("a tag-only server and a vanished tracked tip are not an empty first start"
   assert.equal(await other.at(other.server, "for-each-ref", "--format=%(refname)"), "");
 });
 
-test("a wrong pinned branch cannot send; a first publication leaves staging alone", start, async t => {
+test("a wrong pinned branch cannot send; a first publication leaves staging alone", { tags: ["git.first-push", "git.fixed-branch"] }, async t => {
   const s = await empty(t), a = await s.open("First", { branch: "review" });
   await a.write("Draft.md", "staged");
   await a.git("add", "Draft.md");
@@ -108,8 +107,7 @@ test("one blocked destination holds the whole chain and a replacement across res
   assert.equal(await s.at(s.server, "show", "main^:C.md"), "second");
 });
 
-const aside = { tags: ["git.set-aside-copies", "git.interrupted-pull"] };
-test("the untracked file is protected before landing and listed beside it on restart", aside, async t => {
+test("the untracked file is protected before landing and listed beside it on restart", { tags: ["git.set-aside-copies", "git.interrupted-pull"] }, async t => {
   const s = await shared(t), kept: string[] = [];
   const a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite(path, bytes) { kept.push(path + ":" + Buffer.from(bytes).toString()); } } });
   const b = await s.add("B");
@@ -135,7 +133,7 @@ test("the untracked file is protected before landing and listed beside it on res
   assert.deepEqual([...again.carrier.held()], []);
 });
 
-test("a staged obstruction stays staged; declining its guard backup displaces nothing", aside, async t => {
+test("a staged obstruction stays staged; declining its guard backup displaces nothing", { tags: ["git.set-aside-copies", "git.interrupted-pull"] }, async t => {
   const s = await shared(t), a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite() { throw Object.assign(new Error("full"), { code: "ENOSPC" }); } } });
   const b = await s.add("B");
   await Promise.all([a.now(), b.now()]);
