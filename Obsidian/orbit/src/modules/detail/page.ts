@@ -339,7 +339,7 @@ export class Page {
     } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> } = {}): Promise<Undoing | null> {
+  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> | undefined } = {}): Promise<Undoing | null> {
     let committed: ActId | undefined;
     return this.#inTurn(writes, async () => {
       const act = typeof make === "function" ? make() : make;
