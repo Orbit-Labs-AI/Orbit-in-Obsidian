@@ -1,5 +1,5 @@
 import { act, type Step } from "../../contracts/detail.ts";
-import { registeredFiles, type FileRegister } from "../../contracts/document.ts";
+import { pagePrivacy, registeredFiles, type FileRegister } from "../../contracts/document.ts";
 import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts";
 import { approveReview, evaluateReview, reviewKeyOf, reviewStates, reviews, versionOf, type Review, type ReviewKey } from "../../contracts/review.ts";
 import { files, type Context, type Eye } from "../../kernel/index.ts";
@@ -57,6 +57,7 @@ export function waitingReviews(context: Context, getRegister: () => Promise<File
           due: null,
           from: req && (req.agent || !solo) ? { person: req.by, agent: req.agent } : null,
           revision: merged.primary.$.revision,
+          private: Boolean(merged.primary.$.private) || (about.private !== undefined ? about.private : pagePrivacy(context.workspace, path) !== "shared"),
         });
       }
       return { entries };
