@@ -1,0 +1,1 @@
+export const PAPER = { question: "Which paper for the cover?", options: [{ words: "120 g lightweight paper", for: ["A fifth cheaper"] }, { words: "140 g matte coated paper" }, { words: "128 g coated paper for the plates only" }], voters: ["p-lin", "p-shen", "p-marta", "p-jonas"] };

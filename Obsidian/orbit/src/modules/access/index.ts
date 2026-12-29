@@ -1,5 +1,5 @@
 import { accessModule, localRights, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
-import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState } from "../../kernel/index.ts";
+import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { changesOf } from "./change.ts";
 import { confirmHere } from "./confirm.ts";
@@ -52,6 +52,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
   function check(by: By, changes: readonly Change[], restores: boolean, visible?: Look): May {
     const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
     let ask: ReturnType<typeof effects> | undefined;
+    let notice: Words | undefined;
     for (const change of changes) {
       const entry = rules.get(change.in);
       if (entry === null) return ambiguous;
@@ -61,12 +62,18 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       ask ??= effects(context, changes, actor, visible);
       const answer = ask(rule, change);
       if (answer instanceof Promise) void answer.catch(report);
-      if (answer?.yes === true) continue;
+      if (answer?.yes === true) {
+        if (answer.notice === undefined) continue;
+        if (typeof answer.notice === "object" && answer.notice !== null && typeof answer.notice.en === "string" && typeof answer.notice.zh === "string") {
+          notice ??= answer.notice;
+          continue;
+        }
+      }
       if (answer?.yes === false && typeof answer.code === "string" && typeof answer.says?.en === "string" && typeof answer.says.zh === "string") return answer;
       report(new Error(`Invalid rule answer for ${change.in}`));
       return waiting;
     }
-    return yes;
+    return notice ? { yes: true, notice } : yes;
   }
 
   let checked: { changes: readonly Change[]; by: By; answer: May } | undefined;
