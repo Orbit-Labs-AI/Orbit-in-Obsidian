@@ -6,7 +6,7 @@ import { asking, compared, deletionOf, looked, newsOf, questionWords, readable, 
 
 const seen = (title: string, revision = "1"): Seen => ({ key: `task:${title}` as Key, title, revision: revision as Revision });
 const step = (item: Seen, along: readonly Seen[] = [], stays = ""): Step => ({
-  id: "delete", name: { zh: "删除", en: "Delete" }, after: { zh: "已删除", en: "Deleted" }, icon: "trash-2", item, along: { name: { zh: "一起", en: "Along" }, items: along, whole: true },
+  id: "delete", name: { zh: "删除", en: "Delete" }, after: { zh: "已删除", en: "Deleted" }, icon: "trash-2", item, along: { name: { zh: "一起", en: "Along" }, items: along },
   says: [{ words: { zh: "{name}留下", en: "{name} stays" }, with: { name: stays } }], act: () => undefined!,
 }), every = () => true;
 
@@ -34,7 +34,7 @@ test("one's own saves are no news, a step that is no longer there ends the quest
 });
 
 const kept = { zh: "可以恢复。", en: "It can be restored." }, deleting = (along: readonly string[]): Step => ({
-  ...step(seen("Book")), says: [{ words: { zh: "“{name}”会留下。", en: "“{name}” stays." }, with: { name: "Index" } }, { words: kept }], along: { name: { zh: "一起删除：", en: "Deleted with it:" }, items: along.map(one => seen(one)), whole: true },
+  ...step(seen("Book")), says: [{ words: { zh: "“{name}”会留下。", en: "“{name}” stays." }, with: { name: "Index" } }, { words: kept }], along: { name: { zh: "一起删除：", en: "Deleted with it:" }, items: along.map(one => seen(one)) },
 });
 
 test("the question before Delete is one for every surface: what goes along is named and counted, and a change is looked at before anybody can say yes", () => {

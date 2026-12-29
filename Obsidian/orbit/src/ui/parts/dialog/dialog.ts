@@ -72,8 +72,6 @@ export const Dialog = component({
     foot: s.optional(s.slot()),
     /** Drawn in the place of the title, for one that can be changed. */
     heading: s.optional(s.slot()),
-    /** Where the matter belongs: a path, above the title. */
-    path: s.optional(s.slot()),
     /** What one can do with it, beside Close. */
     tools: s.preset(s.own<readonly ToolbarAction[]>(), []),
     /** The matter from which one came to this one, in the same window. */
@@ -236,7 +234,7 @@ export const Dialog = component({
   });
 
   let armed = false;
-  return ({ title, news, foot: actions, heading: drawn, path, tools, back, pages }) => {
+  return ({ title, news, foot: actions, heading: drawn, tools, back, pages }) => {
     if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
     const { left, top, width: wide } = page.value ? room.value : seen.value;
     const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
@@ -250,14 +248,14 @@ export const Dialog = component({
       if (scarce) reason = around.value;
       short = scarce;
     }
-    const first = news.find(({ answers }) => answers), leads = Boolean(back || path);
+    const first = news.find(({ answers }) => answers), leads = back !== undefined;
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
           createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
-            leads && createElement("div", ui.at("path"), back && h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress }), path),
+            back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
