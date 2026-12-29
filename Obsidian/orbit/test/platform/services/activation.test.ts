@@ -97,11 +97,13 @@ async function pressed(t: TestContext, module: "card" | "export") {
           assert.equal(await context.use(saveAs, turn).save(id + ".pdf", new Uint8Array([1])), null);
         }
       };
-      const [first, second] = await Promise.allSettled([take("first"), take("second")]);
-      for (const result of [first, second]) {
-        if (result.status === "rejected") assert.equal(result.reason.code, "person-only");
-      }
-      return { first: first.status === "fulfilled", second: second.status === "fulfilled" };
+      const attempt = (id: string) => take(id).then(() => true, error => {
+        assert.equal(error.code, "person-only");
+        return false;
+      });
+      if (module === "export") return { first: await attempt("first"), second: await attempt("second") };
+      const [first, second] = await Promise.all([attempt("first"), attempt("second")]);
+      return { first, second };
     } } },
   })) }) };
   const orbit = await world.finish(Orbit.open(new Device(world, []).host(), [part], {
