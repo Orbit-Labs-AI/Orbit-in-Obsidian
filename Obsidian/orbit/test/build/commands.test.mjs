@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
-import { fixture } from "./fixture.ts";
+import { fixture, pluginManifest } from "./fixture.ts";
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
   const root = fixture(t, {
@@ -14,7 +14,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/package.json": readFileSync(new URL("../../package.json", import.meta.url)),
     "Obsidian/orbit/tsconfig.json": readFileSync(new URL("../../tsconfig.json", import.meta.url)),
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
-    "Obsidian/orbit/manifest.json": "{}",
+    "Obsidian/orbit/manifest.json": pluginManifest,
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
     "Obsidian/orbit/src/ui/styles.css": '@import "./missing.css";',
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',

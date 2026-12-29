@@ -136,6 +136,8 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 [Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
 
+When both devices edit the same passage, open **Sync** and choose “Review 1 conflict” to [compare the versions](../../docs/guide/two-versions.md).
+
 ## Task comments
 
 In a solo workspace, open a saved task and write under **Comments**. **Comment** starts a thread. To ask AlphainO, pick it from the `@` list before posting. Its reply appears in that thread. Choose "All threads" to read another discussion or start one. Unsent drafts stay on this device. Discussions on deleted or imported tasks are read-only. Team workspaces do not yet accept task comments.

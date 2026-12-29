@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { orbitVersion, validateOrbitManifest } from '../Obsidian/orbit/scripts/release.ts';
 
 export const TOOLS = {
   // The Personal edition (orbit-personal): five Obsidian plugins for one person's vault, with their own sources (core/
@@ -38,9 +39,9 @@ function parseJson(text, label) {
   }
 }
 
-function findDatedHeading(lines, version) {
+function findDatedHeading(lines, version, heading = DATED_HEADING) {
   for (let index = 0; index < lines.length; index += 1) {
-    const match = DATED_HEADING.exec(lines[index]);
+    const match = heading.exec(lines[index]);
     if (match && match[1] === version) return { index, date: match[2] };
   }
   return null;
@@ -65,9 +66,9 @@ export function checkVersion(tool, before, after, approvals = []) {
   throw new Error(`${tool}: ${before} -> ${after} is not the next patch. Minor/major requires an exact maintainer approval; resets, skipped patches and prereleases are not allowed.`);
 }
 
-export function releaseNotes(text, version) {
-  const lines = text.split('\n');
-  const found = findDatedHeading(lines, version);
+function datedNotes(text, version, heading = DATED_HEADING) {
+  const lines = text.split(/\r?\n/);
+  const found = findDatedHeading(lines, version, heading);
   if (!found) throw new Error(`Missing dated changelog heading for ${version}`);
   let fence = '';
   let end = -1;
@@ -82,7 +83,39 @@ export function releaseNotes(text, version) {
   }
   const notes = lines.slice(found.index + 1, end < 0 ? undefined : end).join('\n').trim();
   if (!notes) throw new Error(`Empty release notes for ${version}`);
-  return notes;
+  return { notes, date: found.date };
+}
+
+export function releaseNotes(text, version) {
+  return datedNotes(text, version).notes;
+}
+
+const lastTeamTag = 'orbit-collab-v0.1.0-dev.23';
+const orbitHeading = /^## \[([^\]]+)\] (?:—|-) (\d{4}-\d{2}-\d{2})$/;
+const orbitChangelogs = ['CHANGELOG.md', 'CHANGELOG.zh-CN.md'];
+
+function compareBuilds(a, b) {
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  if (a.dev === b.dev) return 0;
+  if (a.dev === null || b.dev === null) return a.dev === null ? 1 : -1;
+  return a.dev - b.dev;
+}
+
+export function validateOrbitRelease(read, head, tag, version) {
+  const file = 'Obsidian/orbit/manifest.json';
+  const current = validateOrbitManifest(parseJson(read('show', `${head}:${file}`), file), version);
+  const tags = read('tag', '--list', '--merged', head, 'orbit-v*', lastTeamTag).split(/\r?\n/);
+  const previous = tags.filter(name => name && name !== tag)
+    .map(name => ({ name, build: orbitVersion(name.slice(name.indexOf('-v') + 2)) }))
+    .sort((a, b) => compareBuilds(b.build, a.build))[0];
+  if (!previous) throw new Error(`Missing Orbit release baseline: expected ${lastTeamTag} or a unified tag`);
+  if (compareBuilds(current, previous.build) <= 0) throw new Error(`Orbit version must increase from ${previous.name}`);
+  const suites = Object.values(TOOLS).map(tool => `${tool.directory}/suite.json`);
+  if (read('diff', '--name-only', `refs/tags/${previous.name}`, head, '--', ...suites)) {
+    throw new Error('An Orbit release cannot change legacy suite manifests');
+  }
+  const dates = orbitChangelogs.map(name => datedNotes(read('show', `${head}:${name}`), version, orbitHeading).date);
+  if (dates[0] !== dates[1]) throw new Error('Orbit release dates differ between the two changelogs');
 }
 
 function createGitReader(cwd) {
@@ -190,7 +223,7 @@ function validateSuiteManifest({ readRequired, headSha, tool, version, plugins }
   const suiteFile = `${tool.directory}/${tool.suite.manifest}`;
   const data = parseJson(readRequired(headSha, suiteFile), suiteFile);
   if (data.name !== tool.suite.name) throw new Error(`${tool.suite.manifest} must name the suite ${tool.suite.name}`);
-  const heading = findDatedHeading(readRequired(headSha, `${tool.directory}/CHANGELOG.md`).split('\n'), version);
+  const heading = findDatedHeading(readRequired(headSha, `${tool.directory}/CHANGELOG.md`).split(/\r?\n/), version);
   if (!heading || data.date !== heading.date) {
     throw new Error(`${tool.suite.manifest} date must be the release date of ${version} in CHANGELOG.md`);
   }
