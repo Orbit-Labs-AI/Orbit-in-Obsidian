@@ -38,6 +38,7 @@ export async function writeMarkdownFolder(bundle: MarkdownBundle, parent: string
   if (!path.isAbsolute(parent) || bundle.name.includes("/")) throw new Error("Invalid export destination");
   checkExportPaths([{ to: bundle.name }]);
   const entries = [...bundle.texts, ...bundle.files];
+  bundle.check?.();
   checkExportPaths(entries);
   const stage = await fs.mkdtemp(path.join(parent, ".orbit-"));
   try {
@@ -55,6 +56,7 @@ export async function writeMarkdownFolder(bundle: MarkdownBundle, parent: string
       if (taken.has(folderKey(name))) continue;
       const to = path.join(parent, name);
       signal.throwIfAborted();
+      bundle.check?.();
       try {
         await fs.rename(stage, to);
         return entries.map(entry => path.join(to, entry.to));

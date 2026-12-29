@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { makeBundle, type MarkdownSource, type MarkdownTools } from "../../../../src/modules/export/markdown/bundle.ts";
+import type { BundleWatch, MarkdownChoices } from "../../../../src/modules/export/markdown/parts.ts";
+import { apply } from "../../../../src/shared/markdown/text.ts";
+import type { Cut, NoteRef, Outgoing } from "../../../../src/shared/outgoing.ts";
+
+const note = (path: string) => ({ path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md", kind: "note" as const });
+const choices: MarkdownChoices = { reader: "github", as: "archive", several: "separate", properties: [] };
+const watch: BundleWatch = { signal: new AbortController().signal, onProgress() {} };
+const root = note("Port/Guide.md"), other = note("Port/Charts & tables.md");
+const secret = "Diary/secret.png", image = "Images/Pasted image 2026.png";
+const first = "# Harbour\n\n![[photo]]\n![[privatePic|secret label]]\n![[details]]\n[[tables]]";
+const more = "Tides\n\n%%secret remark%%";
+const result = (source: string, cuts: Cut[]): Outgoing => ({
+  source, text: apply(source, cuts), cuts, heading: null, addresses: [], notes: [], files: [],
+});
+const link = (note: string): NoteRef => ({ note, heading: null, block: null });
+const tools: MarkdownTools = {
+  outgo(source, ways) {
+    const cuts: Cut[] = [];
+    if (source === more) cuts.push({ from: 7, to: more.length, insert: "", kind: "comment", does: "out", what: "secret remark" });
+    if (source !== first) return result(source, cuts);
+    for (const [target, label] of [["photo", ""], ["privatePic", "secret label"]] as const) {
+      const from = first.indexOf("![[" + target), to = first.indexOf("]]", from) + 2;
+      const ref = { target, words: label, width: null }, goes = ways?.along?.(ref);
+      cuts.push({ from, to, ref, kind: "attachment", does: "changed", what: target, insert: goes ? "![](" + goes + ")" : label, ...goes && { goes } });
+    }
+    const from = first.indexOf("![[details]]"), ref = link("details"), embedded = ways?.embed?.(ref);
+    const inner = embedded ? tools.outgo(embedded, ways) : null;
+    cuts.push({ from, to: from + 12, ref, kind: "embed", what: "details", ...inner
+      ? { does: "brought in", insert: inner.text, inner } : { does: "out", insert: "" } });
+    const address = ways?.link?.(link("tables"));
+    cuts.push({ from: first.indexOf("[[tables]]"), to: first.length, ref: link("tables"), kind: "vault-link", what: "tables", does: "changed",
+      insert: address ? "[tables](" + address + ")" : "tables", ...address && { goes: address } });
+    return result(source, cuts);
+  },
+  travel: text => ({ text, changes: [], diagrams: [] }),
+  join: parts => parts.map(part => part.text).join("\n"),
+  slugs: titles => titles.map(title => title.toLowerCase()),
+};
+
+function harbour() {
+  const hidden = new Set([secret]), reads: string[] = [];
+  const notes = new Map([[root.path, first], [other.path, "# Tables"], ["Port/Details.md", more]]);
+  const targets = new Map([["photo", image], ["privatePic", secret], ["details", "Port/Details.md"], ["tables", other.path]]);
+  const source: MarkdownSource = {
+    language: "en", vault: "ForbiddenVault", breaks: true,
+    shared: path => !hidden.has(path),
+    async read(path) { reads.push(path); return { text: notes.get(path)!, version: "1" }; },
+    follow: name => targets.get(name) ?? null,
+    asset(path) { reads.push(path); return { bytes: 3, read: async () => new Uint8Array([1, 2, 3]) }; },
+  };
+  return { hidden, reads, notes, source };
+}
+
+test("export.markdown: private pictures never open or leave their alt text; an embedded note loses comments and exported links use the final file names", { tags: ["export.markdown"] }, async () => {
+  const { source, hidden, reads } = harbour();
+  const bundle = await makeBundle(source, tools)([root, other], "ForbiddenVault", choices, watch);
+  assert.equal(bundle.name, "Notes");
+  assert.deepEqual(bundle.files.map(f => f.to), ["assets/Guide 1.png"]);
+  assert.equal(bundle.texts[0]!.text, "# Harbour\n\n![](assets/Guide%201.png)\n\nTides\n\n\n[tables](Charts%20%26%20tables.md)");
+  assert.deepEqual(bundle.notes, ["Port/Details.md"]);
+  assert.equal(reads.includes(secret), false);
+  assert.doesNotMatch(JSON.stringify(bundle.texts), /ForbiddenVault|secret|Port\/|Images\//);
+  hidden.add(image);
+  await assert.rejects(bundle.files[0]!.read());
+  assert.throws(() => bundle.check?.());
+});
+
+test("export.markdown: fail closed on a replaced or private source, even while an embedded note is loading", { tags: ["export.markdown"] }, async () => {
+  const { source, hidden, reads } = harbour();
+  hidden.add(root.path);
+  await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch), { code: "no-note" });
+  assert.deepEqual(reads, []);
+  hidden.delete(root.path);
+  const slow: MarkdownSource = { ...source, async read(path) {
+    const note = await source.read(path);
+    if (path === "Port/Details.md") hidden.add(root.path);
+    return note;
+  } };
+  await assert.rejects(makeBundle(slow, tools)([root], "Guide", choices, watch), { code: "no-note" });
+});
+
+test("export.markdown: a changed word without a named cut or a travel edit never leaves the vault", { tags: ["export.markdown"] }, async () => {
+  const { source } = harbour();
+  await assert.rejects(makeBundle(source, { ...tools, outgo: text => ({ ...result(text, []), text: "not the note" }) })([root], "Guide", choices, watch));
+  await assert.rejects(makeBundle(source, { ...tools, travel: () => ({ text: "not the note", changes: [], diagrams: [] }) })([root], "Guide", choices, watch));
+});
+
+test("export.markdown: no source path, vault name or local URI is allowed in the finished Markdown", { tags: ["export.markdown"] }, async () => {
+  const { source, notes } = harbour();
+  for (const text of ["file:///Users/me/Work", "obsidian://open?vault=Elsewhere", "ForbiddenVault", "Port/Guide.md"]) {
+    notes.set(root.path, text);
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch));
+  }
+});

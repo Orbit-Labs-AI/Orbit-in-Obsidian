@@ -15,6 +15,7 @@ function record(size: number, signature: number) {
 export async function archive(bundle: MarkdownBundle, watch: BundleWatch): Promise<Uint8Array> {
   const entries = [...bundle.texts, ...bundle.files], { signal } = watch;
   signal.throwIfAborted();
+  bundle.check?.();
   checkExportPaths(entries);
   if (entries.length >= 0xffff) throw new RangeError("Too many files for ZIP");
   const data: Uint8Array[] = [], directory: Uint8Array[] = [];
@@ -59,5 +60,6 @@ export async function archive(bundle: MarkdownBundle, watch: BundleWatch): Promi
     bytes.set(part, at);
     at += part.length;
   }
+  bundle.check?.();
   return bytes;
 }

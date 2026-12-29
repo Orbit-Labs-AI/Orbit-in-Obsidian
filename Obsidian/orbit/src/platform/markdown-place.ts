@@ -3,6 +3,7 @@ import type { DesktopExportFiles } from "./export-adapter.ts";
 import { saveVaultExport, type VaultTarget } from "./export-files.ts";
 
 export interface BundleFile {
+  readonly path?: string;
   /** Where it lies beside the text, with a name that every system takes. */
   readonly to: string;
   readonly bytes: number;
@@ -10,6 +11,7 @@ export interface BundleFile {
 }
 /** All that would be written, worked out before anything is. The dialog shows it, and saving writes exactly this. */
 export interface MarkdownBundle {
+  check?(): void;
   /** Name of the file, folder or archive, without its ending. */
   readonly name: string;
   readonly texts: readonly { readonly to: string; readonly text: string }[];
@@ -52,6 +54,7 @@ export function createMarkdownPlace(
     },
     async write(bundle, as, to, watch) {
       watch.signal.throwIfAborted();
+      bundle.check?.();
       const disk = await desktop();
       if (!disk) return [await saveVaultExport(vault, bundle.name, "zip", await pack(bundle, watch), "/", watch.signal)];
       if (as === "folder") return (await import("./desktop/markdown-desktop.ts")).writeMarkdownFolder(bundle, to, watch);
