@@ -223,7 +223,8 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
     const started = await hand.run(async mode => {
       const app = (window as any).app, plugins = app.plugins, slots = app.internalPlugins.plugins;
       const previous = plugins.plugins.orbit, original = slots.sync;
-      await plugins.disablePlugin("orbit");
+      await previous?.running?.orbit.still();
+      if (previous) await plugins.disablePlugin("orbit");
       await previous?.close();
       await new Promise<void>((resolve, reject) => {
         const deletion = indexedDB.deleteDatabase("orbit:profile");
@@ -263,7 +264,12 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           [...document.querySelectorAll(".modal")].filter(one => one.textContent?.includes(text)).length === 1,
           lang === "zh" ? "Orbit 尚未启动" : "Orbit has not started yet");
         assert.equal(await hand.run(() => !!(window as any).app.plugins.plugins.orbit.running), false);
-        await hand.picture("stall-" + lang);
+        await hand.until("both choices visible", () => {
+          const buttons = [...document.querySelectorAll(".modal .modal-button-container button")];
+          return buttons.length === 2 && buttons.every(b => b.getBoundingClientRect().bottom <= innerHeight);
+        });
+        await new Promise(done => setTimeout(done, 320));
+        await hand.picture("stall-" + mode + "-" + lang);
         const start = mode === "early";
         await hand.press("first download choice", lang === "zh" ? start ? "现在启动" : "继续等待" : start ? "Start now" : "Wait");
         if (!start) await hand.run(() => {
@@ -284,6 +290,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
         const alone = lang === "zh" ? "只有我使用" : "Only I use it", shared = lang === "zh" ? "还有其他人使用" : "Others use it too";
         const restart = () => hand.run(async () => {
           const { plugins } = (window as any).app, previous = plugins.plugins.orbit;
+          await previous.running.orbit.still();
           await plugins.disablePlugin("orbit");
           await previous.close();
           await plugins.enablePlugin("orbit");
@@ -291,7 +298,11 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
         });
         const answer = mode === "default" ? alone : shared;
         const question = async () => {
-          await pastFirstPage(hand);
+          await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.still(); });
+          if (await hand.run(() => !!document.querySelector(".orbit-setting-sheet"))) {
+            await hand.key("Escape", "Escape", 27);
+            await hand.until("welcome dismissed", () => !document.querySelector(".orbit-setting-sheet"));
+          }
           await hand.run(() => {
             for (const notice of document.querySelectorAll<HTMLElement>(".notice")) {
               if (!notice.querySelector("button") && notice.textContent?.includes("Obsidian Sync")) notice.click();
@@ -300,6 +311,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           await hand.until("sharing question", word => document.body.innerText.includes(word), answer);
         };
         await question();
+        await new Promise(done => setTimeout(done, 320));
         await hand.picture("sharing-" + mode + "-" + lang);
         if (mode === "default") {
           assert.ok(result.warning);
@@ -308,7 +320,8 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           await restart();
           await question();
         }
-        await hand.press("sharing choice", answer);
+        await hand.reach("sharing choice", word =>
+          [...document.querySelectorAll<HTMLElement>(".notice button")].find(n => n.innerText.trim() === word), answer);
         await hand.until("choice applied", (word, expected) => !document.body.innerText.includes(word) &&
           (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === expected, answer, mode === "default" ? "solo" : "team");
         await restart();
@@ -350,6 +363,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           const local = await host.local.keys("private/log/");
           const saved = [...(await host.local.read(local)).values()].join("\n");
           if (!saved.includes(path) || !refused && !saved.includes(text)) throw new Error("Missing private record on the device");
+          await orbit.still();
           const marker = await vault.create("Collaboration/store.json", "{}");
           const client = app.internalPlugins.plugins.sync.instance;
           client.newServerFiles.length = 0;
@@ -375,6 +389,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
     } finally {
       await hand.run(async () => {
         const { plugins } = (window as any).app, plugin = plugins.plugins.orbit;
+        await plugin?.running?.orbit.still();
         await plugins.disablePlugin("orbit");
         await plugin?.close();
         (window as any).restoreFirstStart();
