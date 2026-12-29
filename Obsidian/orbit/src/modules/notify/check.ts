@@ -1,13 +1,15 @@
 import { inboxModule } from "../../contracts/inbox.ts";
 import { checkBanners, confirmTest, here, openSystemSettings, rememberTold, states, steps, testBanner, thisDevice } from "../../contracts/notify.ts";
 import type { Banners } from "../../contracts/services.ts";
-import { Refusal, type Context, type Line, type Lines, type Of, type Watch } from "../../kernel/index.ts";
+import { Refusal, type Context, type Lines, type Of, type Watch } from "../../kernel/index.ts";
 
 type State = keyof typeof states;
 const wording = {
   yes: { zh: "看到了", en: "I saw it" },
   no: { zh: "没看到", en: "I didn’t see it" },
   try: { zh: "发送测试横幅", en: "Send a test banner" },
+  test: { zh: "测试横幅", en: "Test banner" },
+  sent: { zh: "已发送测试横幅", en: "Test banner sent" },
   example: { zh: "这是一条测试横幅，点按它即可确认横幅能正常显示。", en: "This is a test banner. Press it to confirm that banners are visible." },
 };
 
@@ -30,23 +32,19 @@ export function check(context: Context, system?: Banners) {
   }
   const lines: Lines = (stay, show) => stay.live(here, {}, () => {
     const state = status(stay, system);
-    const rows: Line[] = [];
-    if (state === "sent") {
-      rows.push({
-        kind: "todo", id: "notify.confirm", says: states.sent,
-        act: { by: confirmTest, input: { seen: true }, name: wording.yes },
-        or: [{ by: confirmTest, input: { seen: false }, name: wording.no }],
-      });
-    } else {
-      const guidance = system && ["blocked", "refused", "missed"].includes(state) ? help(system) : null;
-      rows.push({
-        kind: "todo", id: "notify.state",
-        says: guidance ? { zh: states[state].zh + guidance.zh, en: states[state].en + " " + guidance.en } : states[state],
-        ...(guidance && system?.openSettings && { act: { by: openSystemSettings, input: {}, name: openSystemSettings.name } }),
-      });
-    }
-    if (system && state !== "sent") rows.push({ kind: "act", id: "notify.try", act: { by: testBanner, input: {}, name: wording.try, icon: "bell-ring" } });
-    show(rows);
+    if (state === "sent") return show([{
+      kind: "state", id: "notify.confirm", tone: "busy", name: wording.sent, says: states.sent,
+      act: { by: confirmTest, input: { seen: true }, name: wording.yes },
+      or: [{ by: confirmTest, input: { seen: false }, name: wording.no }],
+    }]);
+    const guidance = system && (state === "blocked" || state === "refused" || state === "missed") ? help(system) : null;
+    const settings = guidance && system?.openSettings ? [{ by: openSystemSettings, input: {}, name: openSystemSettings.name }] : [];
+    const [act, ...or] = [...settings, ...system ? [{ by: testBanner, input: {}, name: wording.try }] : []];
+    show([{
+      kind: "state", id: "notify.state", tone: guidance ? "warn" : state === "seen" ? "good" : "off", name: wording.test,
+      says: guidance ? { zh: states[state].zh + guidance.zh, en: states[state].en + " " + guidance.en } : states[state],
+      ...act && { act, or },
+    }]);
   });
   return {
     lines,

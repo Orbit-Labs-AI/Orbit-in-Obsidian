@@ -88,8 +88,8 @@ async function locate(name: string, vault?: string, first: readonly string[] = [
 }
 
 const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
-async function verifyNative(path: string, embedding = false) {
-  if (embedding ? !/^llama-embedding(?:\.exe)?$/i.test(basename(path)) : !agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
+async function verifyNative(path: string, llama = "") {
+  if (llama ? basename(path).toLowerCase() !== (process.platform === "win32" ? `${llama}.exe` : llama) : !agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
   const file = await open(path, "r");
   try {
     const bytes = Buffer.alloc(4);
@@ -135,13 +135,13 @@ async function checkPiFolder(name: string, vault?: string, home?: string) {
 
 const embeddingFolders = process.platform === "win32" ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
 
-export async function embeddingProgram(vault: string, directories: readonly string[] = embeddingFolders) {
+async function llama(name: string, vault: string, directories: readonly string[]) {
   const windows = process.platform === "win32";
   for (const dir of directories) {
     try {
-      const file = await outside(join(dir, windows ? "llama-embedding.exe" : "llama-embedding"), vault);
+      const file = await outside(join(dir, windows ? `${name}.exe` : name), vault);
       await access(file, windows ? 0 : 1);
-      return await verifyNative(file, true);
+      return await verifyNative(file, name);
     } catch (error) {
       if (!absent(error) && !(error instanceof Refusal) && (error as NodeJS.ErrnoException).code !== "EACCES") throw error;
     }
@@ -149,11 +149,19 @@ export async function embeddingProgram(vault: string, directories: readonly stri
   return undefined;
 }
 
+export const embeddingProgram = (vault: string, directories: readonly string[] = embeddingFolders) => llama("llama-embedding", vault, directories);
+export const serverProgram = (vault: string, directories: readonly string[] = embeddingFolders) => llama("llama-server", vault, directories);
+
 export class EmbeddingPrograms {
   readonly #handles = new WeakMap<object, { file: string; check(): void }>();
+  readonly #servers = new WeakMap<object, { file: string; port: number; key: string }>();
   readonly #signal: AbortSignal;
+  readonly directories: readonly string[];
 
-  constructor(signal: AbortSignal) { this.#signal = signal; }
+  constructor(signal: AbortSignal, directories: readonly string[] = embeddingFolders) {
+    this.#signal = signal;
+    this.directories = directories;
+  }
 
   readonly command = (file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand => {
     if (this.#signal.aborted) refused();
@@ -165,20 +173,43 @@ export class EmbeddingPrograms {
     return { program: "llama-embedding", files, args: [] };
   };
 
+  /** A server that stays loaded: its model, its port on the loopback and the key of this run are told to nobody but the program itself. */
+  readonly serve = (file: string, port: number, key: string): ProcessOpenCommand => {
+    if (this.#signal.aborted) refused();
+    const files = Object.freeze({});
+    this.#servers.set(files, { file, port, key });
+    return { program: "llama-server", files, args: [] };
+  };
+
   take(files: object) {
     if (this.#signal.aborted) return;
     const handle = this.#handles.get(files);
     this.#handles.delete(files);
     return handle;
   }
+
+  takeServer(files: object) {
+    if (this.#signal.aborted) return;
+    const server = this.#servers.get(files);
+    this.#servers.delete(files);
+    return server;
+  }
 }
 
 export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string, embeddings?: EmbeddingPrograms): Promise<{
   at: string; path: string; args: readonly string[]; env: NodeJS.ProcessEnv; check?(): void;
 }> {
-  const embedding = "files" in command && command.files && embeddings?.take(command.files);
-  if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
-    const path = await embeddingProgram(vault);
+  const open = embeddings && "files" in command && command.files && vault && mode === "open" && !command.cwd && !command.args.length
+    ? { programs: embeddings, files: command.files, vault } : undefined;
+  const server = open && command.program === "llama-server" ? open.programs.takeServer(open.files) : undefined;
+  if (open && server) {
+    const path = await serverProgram(open.vault, open.programs.directories);
+    if (!path) refused();
+    return { at: path, path, env: environment(), args: ["--offline", "-m", server.file, "--host", "127.0.0.1", "--port", String(server.port), "--api-key", server.key, "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"] };
+  }
+  const embedding = open && command.program === "llama-embedding" ? open.programs.take(open.files) : undefined;
+  if (open && embedding) {
+    const path = await embeddingProgram(open.vault, open.programs.directories);
     if (!path) refused();
     return { at: path, path, env: environment(), check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
   }

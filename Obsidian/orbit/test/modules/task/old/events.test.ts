@@ -4,7 +4,7 @@ import test from "node:test";
 import { readTaskLogs, type OldTask } from "../../../../src/modules/task/old/index.ts";
 import { timeOf } from "../../../../src/shared/old.ts";
 import { seeded } from "../../../kit/world/world.ts";
-import { uuid } from "./old-build.ts";
+import { old, oldDbVault, oldTaskDb, uuid } from "./old-build.ts";
 
 type Story = { readonly files: Record<string, string>; readonly tasks: Record<string, Record<string, unknown>> };
 const { stories }: { readonly stories: readonly Story[] } = JSON.parse(readFileSync(process.env.ORBIT_OLD_STORIES ?? new URL("./personal-0.0.12.json", import.meta.url), "utf8"));
@@ -106,6 +106,53 @@ test("a diff3 ancestor stays in the conflict report and is never replayed", () =
   const { tasks, remarks } = read(["<<<<<<< ours", event(1, 1, "create"), "||||||| base", gone, "=======", sibling, ">>>>>>> theirs"]);
   assert.deepEqual(tasks.map(one => [one.title, one.deletedAt]), [["Print", undefined], ["Sibling", undefined]]);
   assert.ok(remarks.some(one => one.is === "version" && one.words?.includes(gone)));
+});
+
+test("old Board migrate copies give orphaned tasks the fields and status of readDbRecords and fromDbTask without remarks", async () => {
+  const db = oldTaskDb(), root = "Collaboration/tasks-db/2026-12/";
+  const recA = { ...db.toDbTask({ data: old(101, { title: "Copy A", description: "Body A", priority: "high", labels: ["alpha", "beta"], due: "2026-10-05", rank: 7 }) }, "Old/One.md"), boardStatus: "in-review", status: "doing" };
+  const recB = db.toDbTask({ data: old(102, { title: "Copy B" }) }, "Old/Two.md");
+  delete recB.boardStatus;
+  recB.status = "doing";
+  const recC = db.toDbTask({ data: old(103, { title: "Copy C" }) }, "Old/Three.md");
+  delete recC.boardStatus;
+  recC.status = "cancelled";
+  const line = (at: string, record: Record<string, unknown>, device = "board") => JSON.stringify({ schema: 1, op: "migrate", actor: "linwei", device, at, record });
+  const textA = [line("2026-12-02T00:00:00.000Z", recA), line("2026-12-02T00:00:00.000Z", recB), line("2026-12-02T00:00:00.000Z", recC)].join("\n") + "\n";
+  const textB = line("2026-12-02T01:00:00.000Z", recA, "second") + "\n";
+  const { app } = oldDbVault(new Map(), new Map([[root + "linwei--board.jsonl", textA], [root + "linwei--second.jsonl", textB]]));
+  const expected = new Map((await db.readDbRecords(app, {})).records.map(record => [record.id as string, db.fromDbTask(record)]));
+  const logs = [{ path: root + "linwei--board.jsonl", text: textA }, { path: root + "linwei--second.jsonl", text: textB }];
+  const first = readTaskLogs(logs);
+  assert.deepEqual(readTaskLogs([...logs].reverse()), first);
+  assert.deepEqual(first.remarks, []);
+  assert.deepEqual(first.tasks.map(task => task.id).sort(), [...expected.keys()].sort());
+  for (const [id, view] of expected) {
+    const task = first.tasks.find(one => one.id === id)!;
+    for (const [field, value] of Object.entries(view.values)) {
+      if (field === "assignee") continue;
+      assert.deepEqual(task[field as keyof OldTask], value, id + " " + field);
+    }
+    assert.deepEqual(task.assignees, [...view.assignees]);
+  }
+  assert.equal(first.tasks.find(task => task.id === uuid(101))!.status, "in-review");
+  assert.equal(first.tasks.find(task => task.id === uuid(102))!.status, "in-progress");
+  assert.equal(first.tasks.find(task => task.id === uuid(103))!.status, "canceled");
+});
+
+test("a Board copy yields to pages and later log lines and deletions, and unreadable copies alone are damaged", () => {
+  const db = oldTaskDb(), path = "Collaboration/tasks-db/2026-12/linwei--board.jsonl";
+  const at = "2026-12-02T00:00:00.000Z", later = "2026-12-03T00:00:00.000Z";
+  const copy = (n: number, title: string) => JSON.stringify({ schema: 1, op: "migrate", actor: "linwei", device: "board", at, record: db.toDbTask({ data: old(n, { title }) }, "Old.md") });
+  const update = JSON.stringify({ schema: 1, op: "update", id: uuid(202), at: later, rev: 2, changed: ["title"], values: { title: "From later log", updatedAt: later } });
+  const gone = JSON.stringify({ schema: 1, op: "delete", id: uuid(203), at: later, rev: 2 });
+  const badId = JSON.stringify({ schema: 1, op: "migrate", actor: "linwei", device: "board", at, record: { title: "No id" } });
+  const badAt = JSON.stringify({ schema: 1, op: "migrate", actor: "linwei", device: "board", at: "never", record: { id: uuid(209), title: "Bad time" } });
+  const noRecord = JSON.stringify({ schema: 1, op: "migrate", actor: "linwei", device: "board", at });
+  const { tasks, remarks, gone: goneIds } = readTaskLogs([{ path, text: [copy(201, "On page"), copy(202, "Copy 202"), update, copy(203, "Copy 203"), gone, copy(204, "Survives"), badId, badAt, noRecord].join("\n") }], new Set([uuid(201)]));
+  assert.deepEqual(tasks.map(task => [task.id, task.title]), [[uuid(202), "From later log"], [uuid(204), "Survives"]]);
+  assert.deepEqual(goneIds?.map(one => one.id), [uuid(203)]);
+  assert.deepEqual(remarks.map(one => [one.is, one.line, one.words]), [["damaged", 6, badId], ["damaged", 7, badAt], ["damaged", 8, noRecord]]);
 });
 
 test("a time without a zone is UTC on every device, and is named where it decides", () => {

@@ -1,0 +1,5 @@
+@layer orbit.parts {
+  .orbit-page-main > .orbit-checkbox + .orbit-button {
+    margin-block-start: 16px;
+  }
+}

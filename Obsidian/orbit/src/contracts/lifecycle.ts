@@ -1,11 +1,12 @@
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting,
-  settingsPart, shape, text, way, whole, writes, type Of, type Revision, type Stop,
+  isOrbitRoot, settingsPart, shape, text, way, whole, writes, type Of, type Revision, type Stop,
 } from "../kernel/index.ts";
 import { deleteThread, restoreThread } from "./comment.ts";
 import { archiveDecision, deleteDecision, restoreDecision, updateDecision } from "./decision.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles } from "./document.ts";
+import { pathPrivacy } from "./guard.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { archiveProject, deleteProject, restoreProject, updateProject } from "./project.ts";
@@ -324,6 +325,14 @@ export const archiveDays = setting({
   says: { some: { zh: "归档的文件保留 {<n>} 天后提醒清理。", en: "Orbit reminds you to clean up archived files after {<n|day|days>}." }, none: { zh: "归档的文件{一直保留}。", en: "Archived files are {kept for good}." } },
   words: [{ zh: "归档 过期 清理 保留", en: "archive retention expire clean up old files" }],
 });
+export function attachmentListPathAllowed(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !raw || raw.length > 1000 || raw.includes("\\") || raw.startsWith("~") || !/\.json$/i.test(raw)) return false;
+  if (pathPrivacy(raw, { folder: "", additional: [], ignored: false }) !== "shared") return false;
+  const parts = raw.split("/");
+  if (parts.length < 2 || isOrbitRoot(parts[0]!)) return false;
+  const top = parts[0]!.toLowerCase();
+  return top !== "collaboration" && !(top === "agent" && parts[1]!.toLowerCase() === "collaboration");
+}
 export const attachmentLists = setting({
   id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
   name: { zh: "附件清单", en: "Attachment manifests" },

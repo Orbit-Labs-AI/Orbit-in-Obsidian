@@ -8,6 +8,7 @@ import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, 
 import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { below, comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "./comment.ts";
+import { messages } from "./message-records.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
@@ -184,7 +185,7 @@ export const tryAgain = setting({
   normal: false,
   name: { zh: "中断后自动再试", en: "Try again after an interruption" },
   short: { zh: "中断后自动再试", en: "Try again after a break" },
-  what: { zh: "可能多用一次模型请求，所以默认不重试。", en: "It may cost a second request to the model, so it is off at first." },
+  what: { zh: "运行中断后自动重试。重试可能产生额外的模型请求，因此默认关闭。", en: "Tries again by itself after an interruption. This may cost another request to the model, so it is off by default." },
   says: {
     on: { zh: "请求中断后，Orbit {自动再试一次}。", en: "When a request breaks off, Orbit {tries once more by itself}." },
     off: { zh: "请求中断后，Orbit {等我重新开始}。", en: "When a request breaks off, Orbit {waits until I start it again}." },
@@ -729,7 +730,7 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [answers, askBacks, swarmParts, programs, proposals, requests],
-  reads: [comments, threads, tasks],
+  reads: [comments, messages, threads, tasks],
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
@@ -748,6 +749,7 @@ export const agentModule = contract({
     }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: { name: { zh: "Agent 请求", en: "Agent requests" } } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
+    give(parts, { id: "agent.on-message", feature: "agent.progress", data: { on: ["message"], name: { zh: "Agent", en: "Agent" }, place: "centre", order: 140, as: "own" } }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),
     give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),

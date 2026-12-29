@@ -5,10 +5,10 @@ import {
   type FolderEntry, type ListHost, type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import type { MayChange } from "../../contracts/access.ts";
+import { accessReads, type MayChange } from "../../contracts/access.ts";
 import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { policyChanged } from "../../contracts/guard.ts";
+import { policyChanged, transferGuard } from "../../contracts/guard.ts";
 import { destinationIn } from "../../shared/home.ts";
 import { maintainerRefusal, mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
@@ -22,7 +22,7 @@ import { hiddenVisibility, protectedPath, revealKey } from "./hidden.ts";
 import { revealInPane, watchFinding } from "./find.ts";
 import { mountMoveToDialog } from "./move-to.ts";
 import { mountSidebar } from "./sidebar.ts";
-import { previousTab, mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
+import { previousTab, mountHistoryDialog, mountPaneManager, historySettingsLines, statusSettingsLines } from "./view.ts";
 
 function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   return context.has(svc) ? context.use(svc) : undefined;
@@ -79,6 +79,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
   const team = gate.team;
   let retryOnGrant = false;
+  let movesWait = false;
 
   const takeoverLegacy = async (caller: Speaker) => {
     const state = context.get(deviceState, context.device);
@@ -100,7 +101,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     engine.notify("kind", [path]);
   }));
   if (team) context.defer(context.rights(caller => {
-    if (retryOnGrant && gate.canManage(caller.by)) context.work.once("legacy", "soon", resume);
+    if (movesWait || (retryOnGrant && gate.canManage(caller.by))) context.work.once("legacy", "soon", resume);
+  }));
+  if (team) context.defer(context.items(accessReads, () => {
+    if (movesWait) context.work.once("legacy", "soon", resume);
+  }));
+  if (team) context.defer(context.items(transferGuard, () => {
+    if (movesWait && !gate.waitingForRights) context.work.once("legacy", "soon", resume);
   }));
 
   type Moves = Of<typeof followPaths.input>["moves"];
@@ -132,10 +139,47 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     get actor() { return actor ??= ui.stay(context.signal); },
     report: (error: unknown) => ui.host.report(error),
   };
+  type SectionReason = ReturnType<typeof engine.classifier.explainSection>["reason"];
+  const stronger = (path: string, why: string) => new Refusal("stronger-rule", {
+    zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
+  });
+  const sectionBlocked = (path: string, reason: SectionReason, scope: string) => {
+    const why = reason.by === "store-root" ? reason.root : reason.by === "property" && !team ? reason.key
+      : reason.by === "glob" && reason.scope === "device" && scope !== "device" ? "device rules" : null;
+    if (why) throw stronger(path, why);
+  };
+  const placeScope = (tx: Parameters<typeof engine.readDeviceRules>[0], paths: readonly string[], field: "section" | "kind") =>
+    paths.every(path => Boolean(engine.readDeviceRules(tx).places[path]?.[field])) ? "device" : engine.defaultMoveScope();
+  const askSection = (caller: Speaker, steps: readonly { readonly from: string; readonly to: string; readonly folder: boolean; readonly section: Of<typeof switchSection.input>["section"] }[]) => {
+    engine.syncClassifier(context);
+    const devicePlaces = engine.readDeviceRules(context).places;
+    const after = (step: (typeof steps)[number]) => {
+      const at = engine.classifier.explainSection(step.to, step.folder), from = engine.classifier.explainSection(step.from, step.folder);
+      if (at.reason.by === "store-root") return at;
+      if (!team && from.reason.by === "property") return from;
+      const device = devicePlaces[step.from]?.section ?? devicePlaces[step.to]?.section;
+      if (device) return { section: device, reason: { by: "place", scope: "device", path: step.to } as SectionReason };
+      if (at.reason.by === "glob" && at.reason.scope === "device") return at;
+      const vault = (gate.canManage(caller.by) ? context.get(places, sharedKey(step.from))?.section : undefined) ?? context.get(places, sharedKey(step.to))?.section;
+      if (vault) return { section: vault, reason: { by: "place", scope: "vault", path: step.to } as SectionReason };
+      if (at.reason.by === "glob") return at;
+      return from.reason.by === "property" ? from : at;
+    };
+    const wanted = steps.filter(step => after(step).section !== step.section);
+    for (const section of new Set(wanted.map(step => step.section))) {
+      const group = wanted.filter(step => step.section === section);
+      const own = group.every(step => Boolean(devicePlaces[step.to]?.section ?? devicePlaces[step.from]?.section));
+      const scope = own ? "device" : engine.defaultMoveScope();
+      if (scope !== "device" && group.some(step => gate.isShared(step.to)) && !gate.canManage(caller.by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
+      for (const step of group) sectionBlocked(step.to, after(step).reason, scope);
+    }
+    engine.classifier.invalidate();
+  };
   const finding = watchFinding(engine, host, actions);
-  const moving = fileMoves(engine, followChanges, actions);
+  const moving = fileMoves(engine, followChanges, actions, askSection);
 
   if (team) context.hear(policyChanged, async (_, caller) => {
+    if (movesWait) context.work.once("legacy", "soon", resume);
     await followChanges(caller, [], [], true);
   });
   context.hear(filesChanged, async (change, caller) => {
@@ -177,12 +221,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
     const field = "kind" in input ? "kind" : "section";
     const devicePlaces = engine.readDeviceRules(tx).places;
-    const allOwn = updated.every(path => Boolean(devicePlaces[path]?.[field]));
-    const scope = input.scope ?? (allOwn ? "device" : engine.defaultMoveScope());
+    const scope = input.scope ?? placeScope(tx, updated, field);
     const what = "section" in input ? switchSection.name : markKind.name;
-    const blocked = (path: string, why: string) => new Refusal("stronger-rule", {
-      zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
-    });
 
     const choice = tx.fresh(choiceKey), writes = new Map<string, PlaceWrite>();
     for (const path of updated) {
@@ -195,16 +235,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       const write: PlaceWrite = { prior: { choice, before }, alternatives: keep?.length ? keep : null, resolve: [field],
         ...(own && { clearLocal: field }) };
       if ("section" in input) {
-        const { reason } = engine.classifier.explainSection(path, folder);
-        if (reason.by === "store-root") throw blocked(path, reason.root);
-        if (reason.by === "property" && !team) throw blocked(path, reason.key);
-        if (reason.by === "glob" && reason.scope === "device" && scope !== "device") throw blocked(path, "device rules");
+        sectionBlocked(path, engine.classifier.explainSection(path, folder).reason, scope);
         write.section = input.section;
       } else {
         const { kind } = engine.classifier.explainKind(path, folder);
         write.kind = input.kind === "inherit" ? null : input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
-      if (own && !team && input.scope === "vault") throw blocked(path, "device rules");
+      if (own && !team && input.scope === "vault") throw stronger(path, "device rules");
       writes.set(path, write);
     }
     const { shared } = gate.share(tx, { places: writes, device: scope === "device", history: what });
@@ -223,7 +260,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     } finally {
       retryOnGrant = !gate.canManage(caller.by);
       await takeoverLegacy(caller);
-      await moving.resume(caller);
+      try {
+        await moving.resume(caller);
+        movesWait = false;
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        movesWait = error.code === "rights-unknown" || error.code === "not-ready";
+      }
       if (team && gate.canManage(caller.by) && !context.get(deviceState, context.device)?.teamMigrated) {
         await followChanges(caller, [], [], true);
       }
@@ -853,6 +896,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       "split.pane-manager": (screen, stay) => mountPaneManager(screen, stay, engine),
       "split.history-dialog": (screen, stay) => mountHistoryDialog(screen, stay, engine),
       "split.status-summary": statusSettingsLines(Boolean(dots)),
+      "split.history": historySettingsLines,
       [panes.id]: mayChangeShared(panes),
       [places.id]: mayChangeShared(places),
       [vaultRules.id]: mayChangeShared(vaultRules),
