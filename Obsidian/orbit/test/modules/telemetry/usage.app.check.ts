@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { join } from "node:path";
+import { test } from "node:test";
+import { compileBundle, receiver, writePlugin } from "../../../scripts/build.ts";
+import { serve } from "../../../server/telemetry/server.ts";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+import { linesOf, newStore, scratch } from "../../server/telemetry/kit.ts";
+
+test("the first page and Maintenance control the sender and the receipt shows exactly what reached loopback", { timeout: 150_000 }, async t => {
+  const { files, usage } = await compileBundle(undefined, true);
+  assert.ok(usage);
+  const { store, place } = await newStore(t);
+  await store.addBuild(JSON.stringify(usage.build), Buffer.from(usage.map).toString());
+  const server = serve({ store, phrase: async () => undefined, log: () => {} });
+  server.listen(Number(new URL(receiver).port), "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const dir = await scratch(t);
+  process.env.ORBIT_APP_BUILD = dir;
+  writePlugin(dir, files);
+  const session = await openOrbitApp({ name: "usage", deadlineMs: 140_000, seedFiles: { "Synthetic.md": "# Synthetic\n" } });
+  const hand = new Hand((method, params) => session.host.cdp!.send(method, params), join(process.env.ORBIT_GATE_OUT ?? dir, "usage-"));
+  try {
+    await session.launch({ enableOrbit: true });
+    const resize = (width: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
+    await hand.until("the usage switch on the first page", () => /sends its makers|会向开发者发送/.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
+    assert.equal(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.part("telemetry").state), "running");
+    await resize(360);
+    await hand.picture("first");
+    const zh = await hand.run(() => document.body.innerText.includes("会向开发者发送"));
+    const on = zh ? "会向开发者发送" : "sends its makers", off = zh ? "不发送" : "sends no";
+    await hand.press("usage data", on);
+    await hand.press("off", off);
+    await hand.until("off takes effect", () => /sends no usage data|不发送.*任何使用数据/.test(document.body.innerText));
+    assert.equal((await linesOf(place.folder)).length, 0);
+    await hand.press("change the choice", off);
+    await hand.press("on", zh ? "使用默认值" : "Use default");
+    await hand.until("the switch is back on", () => /sends its makers|会向开发者发送/.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
+    await pastFirstPage(hand);
+    await hand.run(async () => {
+      const { app } = window as any;
+      app.vault.setConfig("settingsPopoutWindow", false);
+      const { orbit, host } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("telemetry.save"), {});
+      let offset = 86_400_000;
+      const wait = host.clock.wait;
+      host.clock.now = () => Date.now() + offset;
+      host.clock.wait = (ms: number, signal: AbortSignal) => {
+        if (ms < 14_900 || ms >= 60_000) return wait(ms, signal);
+        host.clock.wait = wait;
+        offset += ms;
+        return wait(0, signal);
+      };
+      await orbit.caughtUp();
+    });
+    await hand.until("one day was sent", () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const journal = orbit.part("telemetry").of.collections[0];
+      return orbit.me.get(journal, "here")?.days.some((row: any) => row.state === "sent");
+    });
+    const received = await linesOf(place.folder);
+    assert.equal(received.length, 1);
+    await resize(940);
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
+    });
+    const see = zh ? "看看发送过什么" : "See what was sent";
+    await hand.until("the action in Maintenance", text => document.body.innerText.includes(text), see);
+    await hand.run(async () => {
+      const transitions = document.getAnimations().filter(animation => animation.effect?.getTiming().iterations === 1);
+      await Promise.allSettled(transitions.map(animation => animation.finished));
+    });
+    await hand.picture("maintenance");
+    await hand.press("open the receipts", see);
+    await resize(360);
+    await hand.until("the day in the list", () => !!document.querySelector('.orbit-dialog .orbit-list [data-id="1"]'));
+    await hand.picture("days");
+    await hand.run(() => document.querySelector<HTMLElement>('.orbit-dialog .orbit-list [data-id="0"]')!.focus());
+    await hand.key("ArrowDown", "ArrowDown", 40);
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("a summary of the message", () => !!document.querySelector(".orbit-dialog .orbit-disclosure"));
+    await hand.clickOn(".orbit-dialog .orbit-disclosure button");
+    await hand.until("the raw message", () => !!document.querySelector(".orbit-dialog textarea"));
+    const value = await hand.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")!.value);
+    assert.equal(value, received[0]);
+    for (const dark of [false, true]) {
+      await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
+      await hand.until("theme", dark => document.body.classList.contains("theme-dark") === dark, dark);
+      await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      assert.ok(await hand.run(() => [...document.querySelectorAll(".orbit-dialog")].every(el => el.scrollWidth <= el.clientWidth + 1)));
+      await hand.picture(dark ? "dark" : "light");
+    }
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("back to days", () => !!document.querySelector(".orbit-dialog .orbit-list"));
+    console.log("One day received; exact selectable message: " + value.length + " bytes; Escape returned to the list.");
+  } catch (error) {
+    await hand.picture("failure");
+    console.error(await hand.run(() => {
+      const orbit = (window as any).app?.plugins?.plugins?.orbit?.running?.orbit;
+      return [document.body.innerText.slice(-500), orbit?.me.get(orbit.part("config").of.collections[0], "here")?.told, orbit?.me.get(orbit.part("telemetry").of.collections[0], "here")?.days.map((r: any) => [r.day, r.state, r.tries]), orbit?.problems?.filter((p: any) => p.where !== "inbox.waiting").slice(-4).map((p: any) => [p.where, String(p.error)]), orbit?.parts()?.find((p: any) => p.id === "telemetry")];
+    }));
+    throw error;
+  } finally { await session.close(); }
+});

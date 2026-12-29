@@ -1,6 +1,6 @@
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { build, type Metafile } from "esbuild";
 import { formatBanner, verifyNotices } from "./notices.ts";
@@ -61,26 +61,35 @@ async function workerSources(dir: string) {
   return { sources, metafile: result.metafile };
 }
 
-export async function compileBundle(dir = root) {
+export const receiver = "http://127.0.0.1:8411";
+
+export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const noticeFile = join(dir, notices);
   const bannerJs = existsSync(noticeFile) ? formatBanner(readFileSync(noticeFile, "utf8")) : "";
-  const banner = bannerJs ? { js: bannerJs } : undefined;
+  const banner = usage || bannerJs ? { js: usage ? "\n" + bannerJs : bannerJs } : undefined;
+  const description = readFileSync(join(dir, manifest));
+  const version: string = usage ? JSON.parse(description.toString()).version : "";
   const workers = await workerSources(dir);
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(workers.sources) },
+    define: { ORBIT_WORKERS: JSON.stringify(workers.sources), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
+    sourcemap: usage ? "external" : false,
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
-  const files = new Map([[manifest, readFileSync(join(dir, manifest))]]);
-  for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  const files = new Map([[manifest, description]]);
+  for (const output of result.outputFiles) if (!output.path.endsWith(".map")) files.set(basename(output.path), Buffer.from(output.contents));
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
-  return { files, metafiles };
+  if (!usage) return { files, metafiles };
+  const [{ modules }, { usageBuild }] = await Promise.all([import("../src/modules/index.ts"), import("../src/modules/usage.ts")]);
+  const map = result.outputFiles.find(file => basename(file.path) === "main.js.map");
+  if (!map || !version) throw new Error("A usage build needs a version and source map");
+  return { files, metafiles, usage: { build: usageBuild(modules, version), map: map.contents } };
 }
 
 function checkBudgets(files: Map<string, Buffer>) {
@@ -110,13 +119,22 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
   for (const [file, data] of files) writeFileSync(join(dir, file), data, { flag: "wx" });
 }
 
+export function writeUsage(folder: string, { build, map }: NonNullable<Awaited<ReturnType<typeof compileBundle>>["usage"]>) {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, build.version + ".map"), map);
+  writeFileSync(join(folder, build.version + ".json"), JSON.stringify(build) + "\n");
+}
+
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { out: { type: "string" }, check: { type: "boolean" } } });
-  const files = values.check ? await checkPlugin() : await buildPlugin();
+  const { values } = parseArgs({ options: { out: { type: "string" }, usage: { type: "boolean" }, check: { type: "boolean" } } });
+  const { files, metafiles, usage } = await compileBundle(root, values.usage);
+  checkBudgets(files);
+  if (values.check) verifyNotices(root, metafiles);
   if (!values.check) {
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
     writePlugin(out, files);
+    if (usage) writeUsage(join(dirname(out), "usage"), usage);
   }
   for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
 }
