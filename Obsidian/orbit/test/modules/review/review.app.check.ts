@@ -185,20 +185,23 @@ const alone: [string, () => Promise<void>][] = [
     assert.equal(await hand.run(at => !!document.activeElement?.closest(at), LINE), true);
   }],
   ["two panes with the same note say the same", async () => {
-    await open("Notes/Rollout.md", false, true);
-    const lines = ".orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)";
-    await hand.until("both panes offer the comparison", at => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].filter(one => one.getClientRects().length).length === 2, lines);
-    const panes = await hand.run(at => [...document.querySelectorAll<HTMLElement>(at)].filter(one => one.getClientRects().length).map(one => ({
-      state: one.querySelector<HTMLElement>(".orbit-sentence-pattern")!.innerText.trim(),
-      action: one.querySelector<HTMLElement>(".orbit-button")!.innerText.trim(),
-      narrow: one.closest(".orbit-note-top")!.hasAttribute("data-orbit-narrow"),
-    })), lines);
-    assert.equal(panes.length, 2);
-    for (const pane of panes) {
-      assert.equal(pane.state, say("你通过之后，笔记有修改。", "Approved by you, changed since."));
-      assert.equal(pane.action, pane.narrow ? say("变化", "Changes") : say("有什么变化", "What changed"));
+    try {
+      await open("Notes/Rollout.md", false, true);
+      const lines = ".orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)";
+      await hand.until("both panes offer the comparison", at => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].filter(one => one.getClientRects().length).length === 2, lines);
+      const panes = await hand.run(at => [...document.querySelectorAll<HTMLElement>(at)].filter(one => one.getClientRects().length).map(one => ({
+        state: one.querySelector<HTMLElement>(".orbit-sentence-pattern")!.innerText.trim(),
+        action: one.querySelector<HTMLElement>(".orbit-button")!.innerText.trim(),
+        narrow: one.closest(".orbit-note-top")!.hasAttribute("data-orbit-narrow"),
+      })), lines);
+      assert.equal(panes.length, 2);
+      for (const pane of panes) {
+        assert.equal(pane.state, pane.narrow ? say("通过后有修改", "Changed since approval") : say("你通过之后，笔记有修改。", "Approved by you, changed since."));
+        assert.equal(pane.action, pane.narrow ? say("变化", "Changes") : say("有什么变化", "What changed"));
+      }
+    } finally {
+      await hand.run(() => { const { workspace } = (window as any).app; if (workspace.getLeavesOfType("markdown").length > 1) workspace.activeLeaf.detach(); });
     }
-    await hand.run(() => { (window as any).app.workspace.activeLeaf.detach(); });
   }],
   ["a free property leaves the note approved, then replacing its picture wakes this pane and opens a comparison", async () => {
     const path = "Notes/Artwork.md";

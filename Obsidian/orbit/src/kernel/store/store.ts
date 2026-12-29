@@ -8,6 +8,7 @@ import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
+import { withoutCollections } from "./scrub-legacy.ts";
 import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
@@ -277,6 +278,10 @@ export class Store {
   }
   #readAct = (act: Act, mine: boolean): Act | undefined => {
     if (act.op === "store.erase" && !act.erase && act.do.some(c => c.in !== "ops.reaches")) return;
+    if (!mine && act.do.some(change => this.#neverShared.has(change.in))) {
+      this.#scrubPending ||= !this.log.owns(act);
+      act = withoutCollections(this.#neverShared)(act);
+    }
     if (mine && act.erase && (act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window"
       || !this.#eraseTrusted(act) || !this.#privateTargets(act))) return;
     if (!mine && act.erase && !this.#approved.has(act) && (!this.#order.erasedDigests.has(act.act) && !this.log.signed.has(act) ||
@@ -366,6 +371,30 @@ export class Store {
     const removedAttachments = candidateAttachments.size ? await this.#eraseUnreferencedAttachments(candidateAttachments) : 0;
     return { act: act.act, rewrittenFiles: rewrite.rewrittenFiles, pendingRemovals: rewrite.pendingRemovals, removedAttachments };
   }
+  readonly #neverShared = new Set<string>();
+  async scrubShared(signal?: AbortSignal): Promise<number> {
+    if (!this.#neverShared.size || this.#stop.aborted) return 0;
+    return this.#work.do([IMAGES], "now", async () => {
+      await this.log.settle();
+      const scrubbed = await this.log.scrubShared(this.#neverShared, signal);
+      if (scrubbed && this.ready) await this.#save();
+      return scrubbed;
+    }, signal);
+  }
+  #scrubPending = false;
+  async #scrubAtOpening(): Promise<void> {
+    this.#scrubPending = false;
+    try { await this.scrubShared(); }
+    catch (error) {
+      if (!(error instanceof Error)) throw error;
+      this.#scrubPending = true;
+      this.#host.privacy?.tell?.({
+        en: "Orbit could not yet remove open tabs that an earlier build saved in shared history. It tries again before Git sends and when Orbit next opens.",
+        zh: "Orbit 暂时无法从共享历史中移除早期版本保存的已打开标签页。Git 发送前以及下次打开 Orbit 时会再次尝试。",
+      });
+    }
+  }
+
   #rewrite(signal?: AbortSignal): Promise<RedactResult> {
     const scopes = { private: this.#order.erasedPrivate.size > 0, shared: this.#order.erasedShared.size > 0 };
     return this.log.redactOwn((act, mine) => redact(act, this.#order.erasedScope(mine), this.#order.name), scopes, signal);
@@ -639,6 +668,7 @@ export class Store {
     this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
+    host.disk.leaving?.(signal => this.scrubShared(signal), stop);
     this.#files = new FileUses({
       schemas: this.#schemas, fileColumns: this.#privateFileCols, isHeld: name => this.#isHeld(name),
       log: this.log, work, stop, tables: this.#tables, order: () => this.#order, now: () => host.clock.now(), whole: () => !this.#hasUnloadedPrivateWork(),
@@ -651,8 +681,10 @@ export class Store {
     this.#isHeld = isHeld;
     this.#privateFileCols.clear();
     this.#schemas.clear();
+    this.#neverShared.clear();
     for (const of of cols) {
       this.#schemas.set(of.id, of);
+      if (of.neverShared) this.#neverShared.add(of.id);
       const fields = new Map(Object.entries(of.fields as Fields).filter(([, t]) => hasPrivateFile(t)));
       if (fields.size) this.#privateFileCols.set(of.id, { of, fields });
     }
@@ -717,6 +749,7 @@ export class Store {
     for (const id of head.skips) order.skipped.add(id);
     for (const [act, past] of head.blocked) this.#receive(act, past);
     this.#previous = JSON.stringify(head);
+    await this.#scrubAtOpening();
   }
   origin(act: Act): boolean { return this.log.owns(act); }
   async hash(value: unknown): Promise<string> { return (await this.#host.hash(canonical(value))).slice(0, 20); }
@@ -729,6 +762,7 @@ export class Store {
     return this.#work.once("kernel:look", "now", async () => {
       const startup = !this.ready;
       if (startup) await this.log.clean();
+      if (startup) await this.#scrubAtOpening();
       const first = !this.#began, scan = !this.ready || this.#scan, verify = this.#audit;
       const rechecking = new Set(this.#recheck);
       const paths = scan ? undefined : [...new Set([...this.#paths, ...this.#recheck])];
@@ -805,6 +839,7 @@ export class Store {
       this.#began = this.ready = true;
       await this.#scrubErased();
       if (this.#order.hasErased() && !this.#stop.aborted) await this.redactOwn();
+      if (this.#scrubPending) await this.#scrubAtOpening();
       this.#tell();
       if (this.#onAside) {
         let count = 0, newer = false;

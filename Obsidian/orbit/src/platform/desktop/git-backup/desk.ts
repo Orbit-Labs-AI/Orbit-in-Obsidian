@@ -10,7 +10,7 @@ import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { historyBranch } from "./checkpoint.ts";
 import { Recorder, type RecordHost } from "./record.ts";
 
-export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "program"> {
+export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "program" | "prepare"> {
   carrier: GitCarrier;
   readonly backupHistory?: BackupHistory | undefined;
 }
@@ -56,6 +56,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
     const recorder = new Recorder({
       ...host, program: active.program, guard: protect,
       approved: (repo, signal) => access.approved(repo, signal),
+      prepare: signal => carrier.prepare(signal),
       paused: () => carrier.onHold || host.paused() || life.aborted,
     });
     const dirty = new Map<string, boolean>();
