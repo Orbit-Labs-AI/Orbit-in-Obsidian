@@ -191,6 +191,37 @@ test("a solo choice follows the files, not the random person on each device", { 
   await colleague.close();
 });
 
+test("a private personal setting is absent from team files and the next person's session on the same device", async () => {
+  const option = setting({ id: "later.note", feature: "later.list", agent: "may", name, what: name, for: "person", level: "main", type: text(200), normal: "", private: true });
+  const of = contract({ id: "later", settings: [showRead, option] });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({})) }) }], "ann", { privacy: { tell() {} } });
+  const enter = async (person: string) => {
+    device.setup = () => ({ person, workspace: { kind: "team", name: "team" } });
+    return device.open();
+  };
+  const value = "Use only the private harbour register.";
+  const change = (scope: "team" | "person" | "device", text: string | null) =>
+    world.finish(device.orbit.me.call(updateSettings, { for: scope, set: { [option.id]: text } }));
+  const ann = await enter("ann");
+  await change("person", value);
+  strictEqual(ann.me.setting(option), value);
+  strictEqual(device.disk.names().some(path => device.disk.peek(path)?.includes(value)), false);
+  strictEqual(ann.me.get(settings, "later@ann/private")?.$.private, true);
+  strictEqual(ann.stay(ann.as({ person: "ben" }, "window"), ann.me.signal).setting(option), "");
+  for (const scope of ["device", "team"] as const) await rejects(change(scope, value), { code: "not-allowed" });
+  await device.close();
+  const ben = await enter("ben");
+  strictEqual(ben.me.setting(option), "");
+  strictEqual(ben.me.get(settings, "later@ann/private") === undefined, true);
+  await change("person", "Not Ann");
+  await device.close();
+  const owner = await enter("ann");
+  strictEqual(owner.me.setting(option), value);
+  await change("person", null);
+  strictEqual(owner.me.setting(option), "");
+  await device.close();
+});
+
 test("the linked solo person alone keeps personal settings after sign-in", { tags: ["store.account-state"] }, async () => {
   const world = new World(), mac = new Device(world, [later], "me");
   await mac.open();

@@ -1,3 +1,4 @@
+import type { ProgramChoice } from "./program-choices.ts";
 import type { Place } from "../../contracts/identity.ts";
 import type { TriggerAsking, TriggerCode } from "../../contracts/editor.ts";
 import { addressKey, CJK, noWish, sameAddress, type Address, type Choice, type Taken } from "../../contracts/mention.ts";
@@ -10,7 +11,7 @@ import type { FileKey } from "../../contracts/document.ts";
 import { reference, type Passage } from "./places/sentences.ts";
 import { words } from "./words.ts";
 
-export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly place?: Place; readonly owner?: string; readonly device?: string }
+export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly program?: ProgramChoice; readonly place?: Place; readonly owner?: string; readonly device?: string }
 export interface SaysRow { readonly is: "says"; readonly says: Words }
 export type Row = AgentRow | NoteRow | HeadingRow | Passage | SaysRow;
 

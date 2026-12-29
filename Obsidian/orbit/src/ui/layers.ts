@@ -614,6 +614,7 @@ export class Layer implements Steps {
   #release: End = () => {};
   /** How far the spot lies within the anchor. */
   readonly #spot: Spot | null;
+  readonly #width = signal(Infinity);
   #waits: End | null = null;
   #moved: { rearm(): void; readonly end: End } | null = null;
   #remove: End | null = null;
@@ -664,7 +665,7 @@ export class Layer implements Steps {
         this.element.lang = stack.host.language.value === "zh" ? "zh-CN" : "en";
         const content = this.element.querySelector("[data-slip-body]") ?? this.element;
         const stance = standsAs({
-          kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside),
+          kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside), width: this.#width.value,
           works: this.kind === "menu" || !!content.querySelector(TABBABLE),
         });
         this.element.dataset.stands = stance;
@@ -792,26 +793,42 @@ export class Layer implements Steps {
     if (!anchor || !this.open) return;
     if (!visible(anchor)) return this.close("anchor");
     const room = roomOf(this.#stack.win);
-    const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
+    this.#width.value = room.width;
+    const maxH = Math.max(0, room.height - 2 * EDGE_PX);
     if (element.dataset.stands === "sheet") {
       const box = sheetIn(room, room.height, false);
       delete element.dataset.side;
       Object.assign(element.style, {
         left: px(box.left), top: "auto", bottom: px(this.#stack.win.innerHeight - room.top - room.height),
-        width: px(box.width), maxWidth: px(box.width), maxHeight: px(box.height),
+        width: px(box.width), maxWidth: px(box.width), maxBlockSize: px(box.height),
       });
       this.#moved?.rearm();
       return;
     }
     Object.assign(element.style, { bottom: "", width: "", maxWidth: "" });
-    const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
+    const { beside, side = "below", align = "start" } = this.#options;
+    if (beside) applyRoomVars(element, this.#stack.win, room);
+    const border = element.offsetHeight - element.clientHeight;
+    const size = { width: element.offsetWidth, height: element.scrollHeight + border };
     const box = anchor.getBoundingClientRect();
-    const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
+    let target: Box = box;
+    if (this.#spot) target = { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 };
+    else if (beside && anchor.matches(FIELD)) {
+      const caret = caretRectOf(this.#stack.win, anchor as HTMLElement);
+      target = { left: box.left, width: box.width, top: caret.top, height: caret.bottom - caret.top };
+    }
+    const at = place({ anchor: target, size, room, side, align, gap: GAP_PX, edge: EDGE_PX });
+    if (beside && at.height < size.height) {
+      const style = this.#stack.win.getComputedStyle(element);
+      const start = parseFloat(style.paddingTop) + element.clientTop;
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      applyRoomVars(element, this.#stack.win, { ...room, top: at.top + start, height: Math.max(0, at.height - border - padding) });
+    }
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
       maxWidth: at.width < size.width ? px(at.width) : "",
-      maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
+      maxBlockSize: px(at.height < size.height ? at.height : maxH),
     });
     this.#moved?.rearm();
   }

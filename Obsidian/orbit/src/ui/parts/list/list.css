@@ -269,7 +269,6 @@
     }
   }
 
-  /* The sign for the other acts ends where the line does, not its room for the finger. */
   @media (hover: none) {
     .orbit-list {
       --orbit-row: 44px;
@@ -279,15 +278,15 @@
       padding-block: 10px;
     }
 
-    .orbit-list-actions {
-      margin-inline-end: calc((18px - var(--orbit-target)) / 2);
-    }
-
     .orbit-list-under > .orbit-stem-fold {
       inline-size: 44px;
       block-size: 44px;
       margin-block: calc((var(--orbit-lead) - 44px) / 2);
       margin-inline: -12px;
+    }
+
+    .orbit-list-under > .orbit-stem-fold:first-child {
+      margin-inline-start: 6px;
     }
   }
 
@@ -356,7 +355,7 @@
     .orbit-list-name > .orbit-stems-tools {
       --orbit-target: 44px;
       margin-block: calc((var(--orbit-lead) - 44px) / 2);
-      margin-inline: auto calc((18px - 44px) / 2);
+      margin-inline-start: auto;
     }
   }
 

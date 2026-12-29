@@ -24,7 +24,7 @@ export function createDesktopSaveAs(): (name: string, data: Uint8Array) => Promi
     } catch (error) {
       throw new Refusal("failed", held(error) ? {
         en: "Another program may have this file open. Save under another name or close the file and try again.",
-        zh: "其他程序可能正在使用此文件。请换个名称保存，或关闭文件后重试。",
+        zh: "其他程序可能正在使用这个文件。请换个名称保存，或关闭文件后重试。",
       } : {
         en: "Could not save the file.",
         zh: "无法保存文件。",

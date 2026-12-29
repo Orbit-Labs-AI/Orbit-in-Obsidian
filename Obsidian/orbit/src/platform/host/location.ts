@@ -110,7 +110,7 @@ function byNumber(all: readonly Location[], number: string): Location | undefine
   return born ? all.find(item => item.number === inode) : undefined;
 }
 
-export async function register(index: Local, here: Place, devices: readonly string[], signal: AbortSignal, readFile?: Storage["read"]) {
+export async function register(index: Local, here: Place, devices: readonly string[], signal: AbortSignal, readFile?: (path: string, image: string) => ReturnType<Storage["read"]>) {
   const read = async () => (await index.read(["locations"])).get("locations") as Location[] | undefined ?? [];
   const save = (all: Location[]) => index.write(new Map([["locations", all]]));
   const lock = <T>(run: () => Promise<T>) => navigator.locks.request("orbit:folders", { signal }, run);
@@ -119,7 +119,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
   const proof = previous?.proof;
   let verified = false;
   if (proof && (!here.number || !previous.number) && readFile) {
-    const text = await readFile(proof.path).catch(() => undefined);
+    const text = await readFile(proof.path, previous.image).catch(() => undefined);
     verified = text !== undefined && await hash(text) === proof.sum;
   }
   const { entry, from, movedTo } = await lock(async () => {

@@ -62,7 +62,7 @@ function fakeScreens(language: "zh" | "en" = "en"): { readonly service: Screens;
     pressed: () => undefined,
     here: {} as any,
     note: state(null),
-    notes: { picked: () => null, text: async () => null, show: async () => {} },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
     again: () => {},
     open: async (what, input) => { opened.push({ what, input }); },
     lines: () => [],

@@ -63,7 +63,7 @@ export function said(now: Status): Said {
 export const troubled = ({ by, phase, cause }: Status) => by.includes("git") && phase !== "settled" && cause && cause !== "off" ? waysOut[cause] : null;
 export function item(now: Status): { readonly words: Words | null; readonly tone: "quiet" | "attention" } {
   if (!now.by.includes("git")) return now.conflicts
-    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to review" : "{n} conflicts to review"], { n: now.conflicts }), tone: "attention" }
+    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to check" : "{n} conflicts to check"], { n: now.conflicts }), tone: "attention" }
     : { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
   return { words: short, tone: asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  addressKey, asks, digestOf, linkTo, recipients, requestKey, sameAddress, sha256, TRIGGER,
+  addressKey, asks, choiceOf, digestOf, linkTo, recipients, requestKey, sameAddress, TRIGGER,
   type Address, type AgentRef, type Ask, type Choice, type Instruction, type Picked, type Recipient, type Target,
 } from "../../../src/contracts/mention.ts";
 import { Names, read, written, type Look } from "../../../src/modules/mention/names.ts";
@@ -137,8 +136,21 @@ test("a pick that the field lost asks nobody else in its place, unless the same 
 test("people, groups, everyone and things are picked and never asked; a pick that can't be read is reported", () => {
   const tree = parse("@x"), things: Target[] = [{ to: "person", person: "gh-bob" }, { to: "group", group: "g1" }, { to: "everyone" }, { to: "tool", tool: "exa" }, { to: "item", item: "task:t-1" }];
   assert.deepEqual(recipients(things.map(one => pick(one, "@x", 0)), tree, own, []), { to: [own], dropped: [] });
-  for (const value of ["{", "null", "[]", '{"target":{"to":"agent"}}']) assert.equal(recipients([{ ...pick(target(bob), "@x", 0), value }], tree, own, []).dropped.length, 1, value);
+  for (const value of ["{", "null", "[]", '{"target":{"to":"agent"}}', '{"target":{"to":"agent","person":"gh-bob","agent":"alphaino"},"wish":{"model":null,"thinking":null,"at":{"device":123}}}']) {
+    assert.equal(choiceOf(value), null, value);
+    assert.equal(recipients([{ ...pick(target(bob), "@x", 0), value }], tree, own, []).dropped.length, 1, value);
+  }
   assert.deepEqual(recipients([{ ...pick(target(bob), "@x", 0), trigger: "editor.text" }], tree, null, []), { to: [], dropped: [] });
+});
+
+test("picking the same agent twice with conflicting remote devices drops the conflict", () => {
+  const text = "@AlphainO and @AlphainO", tree = parse(text);
+  const localPick = pick(target(mine), "@AlphainO", 0, { wish: none });
+  const remotePick = pick(target(mine), "@AlphainO", 14, { wish: { ...none, at: { device: "dev-2", key: "k-2" } } });
+  const otherRemote = pick(target(mine), "@AlphainO", 14, { wish: { ...none, at: { device: "dev-3", key: "k-3" } } });
+  const firstRemote = pick(target(mine), "@AlphainO", 0, { wish: { ...none, at: { device: "dev-2", key: "k-2" } } });
+  assert.equal(recipients([localPick, remotePick], tree, null, []).dropped.length, 1);
+  assert.equal(recipients([firstRemote, otherRemote], tree, null, []).dropped.length, 1);
 });
 
 const says = (over: Partial<Instruction> = {}): Instruction => ({
@@ -181,11 +193,4 @@ test("the request that talk signed once keeps the digest that it was signed with
   const [made] = asks({ ...ask, key: "again", to: [{ agent: ask.to, wish: ask.wish }] });
   assert.deepEqual({ ...made, request: ask.request }, ask);
   assert.equal(JSON.stringify({ ...made, request: ask.request }), JSON.stringify(ask));
-});
-
-test("the digest is SHA-256 for every length around a block, for Chinese, emoji and half a surrogate", () => {
-  for (const sign of ["a", "字", "😀", "\ud800"]) for (let length = 0; length < 200; length++) {
-    const text = sign.repeat(length);
-    assert.equal(sha256(text), createHash("sha256").update(text).digest("base64url"));
-  }
 });

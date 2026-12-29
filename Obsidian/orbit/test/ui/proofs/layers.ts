@@ -303,6 +303,63 @@ export const layers: readonly Proof[] = [
     await screen.run(() => { (window as unknown as { lent: InstanceType<typeof orbit.Life> }).lent.end(); });
     assert.equal(await layers(), 0);
   } },
+  { name: "an interactive slip flips over a low anchor and becomes a sheet only when the room narrows", async run({ screen }) {
+    await screen.size(640, 500);
+    await screen.run(() => {
+      orbit.stand("slip", () => orbit.createElement("button", { id: "date" }, "Date"), "position:absolute;top:320px");
+      orbit.openLayer(orbit.grounds.get("slip")!, orbit.lives.get("slip")!, {
+        kind: "popover", anchor: document.getElementById("date")!,
+        draw: () => orbit.createElement("button", { style: { height: "540px" } }, "Today"),
+      });
+    });
+    const position = () => screen.run(() => {
+      const el = document.querySelector<HTMLElement>(".orbit-layer")!;
+      const edge = el.dataset.stands === "sheet" ? innerHeight : document.getElementById("date")!.getBoundingClientRect().top - 4;
+      return [el.dataset.stands, el.dataset.side ?? "", Math.abs(el.getBoundingClientRect().bottom - edge) <= 1, el.scrollHeight > el.clientHeight];
+    });
+    await screen.rest();
+    assert.deepEqual(await position(), ["beside", "above", true, true]);
+    await screen.size(509, 500);
+    await screen.rest();
+    assert.deepEqual(await position(), ["sheet", "", true, true]);
+    await screen.size(510, 500);
+    await screen.rest();
+    assert.deepEqual(await position(), ["beside", "above", true, true]);
+  } },
+  { name: "the inline picker scrolls above the caret and leaves the keyboard and the writing focus alone", async run({ screen }) {
+    await screen.size(390, 700, true);
+    await screen.run(() => {
+      orbit.stand("write", () => orbit.createElement("textarea", {
+        id: "compose", style: { height: "240px", lineHeight: "20px", padding: "0", border: "0" }, value: "\n".repeat(8) + "@",
+      }), "position:absolute;top:60px");
+      const anchor = document.querySelector<HTMLTextAreaElement>("#compose")!;
+      anchor.focus();
+      anchor.setSelectionRange(anchor.value.length, anchor.value.length);
+      document.body.style.setProperty("--keyboard-height", "360px");
+      const value = orbit.state("");
+      orbit.openLayer(orbit.grounds.get("write")!, orbit.lives.get("write")!, {
+        kind: "popover", anchor, beside: true,
+        draw: () => orbit.h(orbit.Picker, { label: ["人", "People"], kind: "people", workspace: "team", inline: true, value,
+          options: Array.from({ length: 12 }, (_, i) => ({ id: String(i), label: [String(i), String(i)] as const })),
+        }),
+      });
+    });
+    await screen.rest();
+    const result = await screen.run(() => {
+      const box = document.querySelector<HTMLElement>(".orbit-picker-list-listbox")!;
+      const row = box.querySelector<HTMLElement>('[role="option"]')!;
+      const layer = box.closest<HTMLElement>(".orbit-layer")!;
+      const { top, bottom } = box.getBoundingClientRect();
+      const caret = orbit.caretRectOf(window, document.getElementById("compose")!);
+      document.body.style.removeProperty("--keyboard-height");
+      return {
+        side: layer.dataset.side, inside: top >= 8 && bottom < caret.top,
+        listScrolls: box.clientHeight > 100 && box.clientHeight < box.scrollHeight,
+        layerScrolls: layer.scrollHeight > layer.clientHeight + 1, touch: row.offsetHeight >= 44, focus: document.activeElement?.id,
+      };
+    });
+    assert.deepEqual(result, { side: "above", inside: true, listScrolls: true, layerScrolls: false, touch: true, focus: "compose" });
+  } },
   { name: "layers stay inside what can be seen, also when the seen part is smaller than the page, as above a keyboard", async run({ screen }) {
     await screen.size(390, 700, true);
     await screen.run(() => {

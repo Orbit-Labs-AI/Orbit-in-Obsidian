@@ -63,6 +63,7 @@ function vaultReads(checker: Checker, file: string, source: ts.SourceFile, error
     for (let next = node.parent; next; next = next.parent) {
       if (!ts.isFunctionLike(next)) continue;
       if (ts.isFunctionDeclaration(next)) return next.name?.text;
+      if (ts.isMethodDeclaration(next) && ts.isPrivateIdentifier(next.name)) return next.name.text;
       if (ts.isArrowFunction(next) && next.parent && ts.isVariableDeclaration(next.parent)
         && ts.isIdentifier(next.parent.name)) return next.parent.name.text;
       break;

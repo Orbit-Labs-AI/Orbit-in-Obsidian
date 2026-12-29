@@ -209,7 +209,7 @@ test("identity page offers cleanup only for trusted devices silent for 180+ days
   const recentSeenIso = new Date(nowAfter200Days - 30 * 86_400_000).toISOString();
   const unreadablePath = [...mac.disk.data.keys()].find(p => p.includes("log/"));
   assert.ok(unreadablePath);
-  mac.disk.data.set("Orbit/log/corrupt-device/000001.jsonl", "{not valid json\n");
+  mac.disk.data.set("Orbit-Ob/log/corrupt-device/000001.jsonl", "{not valid json\n");
   mac.disk.notify();
   await mac.rest();
 

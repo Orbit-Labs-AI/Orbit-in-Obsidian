@@ -12,8 +12,8 @@ export function registerCommand(
   const adapter = plugin.app.vault.adapter as Partial<FileSystemAdapter>;
   if (typeof plugin.registerCliHandler !== "function" || typeof adapter.getBasePath !== "function") return;
   const zh = language === "zh";
-  plugin.registerCliHandler(commandLine.id, zh ? "在此仓库向 Orbit 发送请求或查询结果" : "Send a request to Orbit in this vault or check its result", {
-    request: { value: "ticket", description: zh ? "私有请求的凭据" : "Private request ticket" },
+  plugin.registerCliHandler(commandLine.id, zh ? "在这个仓库中向 Orbit 发送请求或查询结果" : "Send a request to Orbit in this vault or check its result", {
+    request: { value: "ticket", description: zh ? "私有请求的票据" : "Private request ticket" },
     became: { value: "ticket", description: zh ? "只查询上次请求的结果" : "Check an earlier request without running it again" },
   }, async params => {
     const orbit = await live();

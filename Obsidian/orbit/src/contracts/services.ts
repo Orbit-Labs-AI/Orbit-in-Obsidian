@@ -19,7 +19,7 @@ export const bothVersions = operation({
 export const deviceAccess = {
   auth: { net: "key" },
   model: { net: "key" },
-  forge: { net: "connection" },
+  forge: { net: "connection", processes: "forge.auth-source" },
   card: { web: "card.fetch-online" },
   cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
   export: { net: "never" },
@@ -108,28 +108,34 @@ export interface ProcessCommand {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+/** `program`: where it was found, by the name that stays through its updates. */
 export interface ProcessResult {
+  readonly program?: string;
   readonly code: number;
   readonly out: Uint8Array;
   readonly err: string;
 }
 
+/** Without `cwd` a program starts in an empty folder of its own outside the vault, which goes when it has ended. `files` lie in that folder, for nobody else to read. */
 export interface ProcessOpenCommand {
   readonly program: string;
   readonly args: readonly string[];
   readonly cwd?: string;
+  readonly files?: Readonly<Record<string, string>>;
   readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
   closeInput?(): Promise<void>;
+  readonly folder?: Promise<string>;
   readonly out: AsyncIterable<Uint8Array>;
   readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }
 
 export interface Processes {
+  readonly windows?: boolean;
   run(command: ProcessCommand, signal: AbortSignal): Promise<ProcessResult>;
   open(command: ProcessOpenCommand, signal: AbortSignal): ProcessHandle;
 }

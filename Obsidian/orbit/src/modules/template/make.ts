@@ -1,5 +1,5 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
-import { documentModule, ensureFile, fileKey, fileRegister } from "../../contracts/document.ts";
+import { documentModule, ensureFile, fileKey } from "../../contracts/document.ts";
 import { identityReads } from "../../contracts/identity.ts";
 import { createTask, taskModule, type Assignee } from "../../contracts/task.ts";
 import {
@@ -9,8 +9,8 @@ import {
 import { digest, Refusal, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
-import { fillTemplate, mergeFrontmatterForInsert } from "./fill.ts";
-import { cleanPath, getTemplateHost, loadTemplate } from "./list.ts";
+import { fillTemplate, mergeFrontmatterForInsert, TOO_LARGE, type FilledTemplate } from "./fill.ts";
+import { cleanPath, getTemplateHost, loadTemplate, readRegister, type LoadedTemplate } from "./list.ts";
 import { sanitizeFileName } from "./read.ts";
 
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
@@ -23,15 +23,9 @@ const BUSY = { zh: "暂时无法写入这篇笔记。", en: "This note cannot be
 function resolveNotePath(context: Context, target: string, eye: Eye): string {
   const checked = fileKey.check(target);
   if (!checked.ok) return cleanPath(target);
-  let resolved: string | undefined;
-  const stop = context.items(fileRegister, items => {
-    const reg = items[0]?.code;
-    const state = reg?.about(checked.value, eye);
-    if (state?.is === "here") resolved = state.path;
-  });
-  stop();
-  if (!resolved) throw new Refusal("no-note", NO_NOTE);
-  return resolved;
+  const state = readRegister(context)?.about(checked.value, eye);
+  if (state?.is !== "here") throw new Refusal("no-note", NO_NOTE);
+  return state.path;
 }
 
 function resolveAssignees(context: Context, rawNames: readonly string[] | undefined): Assignee[] | undefined {
@@ -71,6 +65,21 @@ function resolveAssignees(context: Context, rawNames: readonly string[] | undefi
 function runIdOf(context: Context, turnKey: string | undefined): string {
   if (turnKey) return digest(turnKey).slice(0, 12);
   return digest(`${context.device}:${context.now()}:${Math.random().toString(36).slice(2)}`).slice(0, 12);
+}
+
+function checkOutput(context: Context, eye: Eye, loaded: LoadedTemplate, filled: FilledTemplate, destination: string, chosen?: readonly number[]) {
+  if (filled.tooLarge) throw new Refusal("too-large", TOO_LARGE);
+  const register = readRegister(context);
+  const privacy = (path: string) => register?.privacy(path, eye) ?? "unknown";
+  const restricted = privacy(loaded.path) === "private" ||
+    [...loaded.sources].some(([path, shared]) => !shared || privacy(path) !== "shared");
+  if (!restricted) return;
+  const sharesTasks = context.workspace.kind === "team" && context.isOn(taskModule) &&
+    filled.tasks.some(task => !chosen || chosen.includes(task.line));
+  if (privacy(destination) !== "private" || sharesTasks) throw new Refusal("private", {
+    zh: "模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。",
+    en: "The template or an included note is not shared. Choose a private note and deselect team tasks.",
+  });
 }
 
 async function createPlannedTasks(
@@ -141,7 +150,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
       now: context.now(),
       ...(input.title ? { title: input.title } : {}),
       ...(input.answers ? { answers: input.answers } : {}),
-      loadInclude: target => loaded.includes.get(target) ?? null,
+      loadInclude: loaded.loadInclude,
     });
 
     if (existing?.state === "done") {
@@ -162,6 +171,8 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
     if (!safeName) throw new Refusal("title", NEED_TITLE);
     const folder = cleanPath(input.folder ?? filled.folder ?? "");
     const path = existing?.path ?? (folder ? `${folder}/${safeName}.md` : `${safeName}.md`);
+    const check = () => checkOutput(context, turn, loaded, filled, path, input.tasks);
+    check();
     const nowIso = new Date(context.now()).toISOString();
 
     let version = existing?.version ?? "";
@@ -181,6 +192,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         at: nowIso,
       });
 
+      check();
       const created = await managed.create(
         { path, ...(turn.key ? { key: `${turn.key}/note` } : {}), text: filled.text },
         { operation: createNote, input, turn },
@@ -202,6 +214,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
       });
     }
 
+    check();
     try {
       const doneTasks = await createPlannedTasks(
         context,
@@ -249,7 +262,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
       now: context.now(),
       title: noteTitle,
       ...(input.answers ? { answers: input.answers } : {}),
-      loadInclude: target => loaded.includes.get(target) ?? null,
+      loadInclude: loaded.loadInclude,
     });
 
     if (existing?.state === "done") {
@@ -271,6 +284,8 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
     let back = existing ? [...existing.back] : [];
     let saved = true;
     let insertedText = filled.text;
+    const check = () => checkOutput(context, turn, loaded, filled, targetPath, input.tasks);
+    check();
 
     if (!existing || existing.state === "meant") {
       await context.own.call(keepRun, {
@@ -293,6 +308,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
           ...(turn.key ? { key: `${turn.key}/note` } : {}),
           undo: "own step",
           make(now) {
+            check();
             if (now.version !== input.since) throw new Refusal("changed", CHANGED);
             const merged = mergeFrontmatterForInsert(now.text, filled.text);
             const changes: { from: number; to: number; insert: string }[] = [];
@@ -338,6 +354,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
       });
     }
 
+    check();
     try {
       const doneTasks = await createPlannedTasks(
         context,

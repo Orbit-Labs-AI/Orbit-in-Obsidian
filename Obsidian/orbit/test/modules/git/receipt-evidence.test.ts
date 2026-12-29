@@ -150,7 +150,7 @@ test("receipt-only growth never creates an upload, but a shared edit in the same
     }) + "\n";
   }
   async function uploaded() {
-    await write("Orbit/log/office/growing.jsonl", segment);
+    await write("Orbit-Ob/log/office/growing.jsonl", segment);
     const time = Date.parse(at(n));
     const batch = await snapshot(source, { parent, policy: null, at: time }, t.signal);
     if (!batch.pages.length) return false;
