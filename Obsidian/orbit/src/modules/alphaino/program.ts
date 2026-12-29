@@ -93,7 +93,7 @@ export class Program implements Driver {
     try {
       signal.throwIfAborted();
       this.#starts.set(run, () => {
-        now = this.#talk({ call: { callId: run, revision, model, text, route: answer.route }, take: event => answer.take(event), say });
+        now = this.#talk({ call: { callId: run, revision, model, text, route: answer.route, answerOnly: true }, take: event => answer.take(event), say });
         return now.begun;
       });
       await this.#context.work.run({ lane: "now", signal }, caller => caller.call(sendQuestion, { request, run }, { key: run, signal }));

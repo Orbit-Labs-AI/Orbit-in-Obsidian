@@ -66,7 +66,6 @@ export function talk(channel: WorkerChannel, { open, call, take, say }: Errand):
         exchange = event.exchangeId;
         say(text);
         return true;
-      case "waiting": post({ kind: "decide", callId, taskId: event.taskId, ticket: event.ticket, allow: false }); return true;
       case "settled": end(endOf(event, isWhole)); return true;
       case "refused":
         if (event.reason === "stale" || event.reason === "busy") return true;

@@ -24,7 +24,7 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 - A question whose answer goes below or in place of a passage is refused before anything is sent if that passage can't be found.
 - `alphaino.send-question` is called with the key of the run. The kernel records it before the worker starts, so a run goes out once at most. Only the run itself may call it.
 - A private source is read only for an answer that stays in a private place. Otherwise it is left out, and the model is told that something is missing.
-- What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: a tool that the model asks for is denied.
+- What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: the model is offered no tool, and one that it asks for all the same isn't there.
 - An answer that reaches its longest length ends as `cut` and is never published as a finished one. Its words stay in `agent.answers`.
 - Stop, a refusal and the end of a run close the exchange at the door and the worker. A worker that doesn't end is ended after 5 seconds, and the next question waits for that.
 - The worker keeps the question and what was read in its own storage on this device while it works, and deletes both at the end. After a crash the next question finds them, cancels the old call without sending it and deletes them.
