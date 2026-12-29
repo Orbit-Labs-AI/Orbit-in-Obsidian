@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dated, listDated, listReminders, markRead, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
+import { dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
 import type { Act } from "../../../src/contracts/detail.ts";
+import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
-import { contract, give, implement, updateSettings, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, give, implement, statusItems, switchModule, updateSettings, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { calendarModule } from "../../../src/contracts/calendar.ts";
 import { datedTasks } from "../../../src/modules/task/dated.ts";
 import { Work } from "../../../src/modules/task/work.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { beginningOf } from "../../../src/shared/due.ts";
+import { message } from "../../../src/modules/calendar/reminders.ts";
+import { screens } from "../../../src/ui/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World as Clock } from "../../kit/world/world.ts";
 import { Device as Member, taskModules, only } from "../task/fixture.ts";
@@ -50,6 +53,10 @@ test("a week holds what has a date in it, what is late while today is one of its
   const { wording, options } = await call(getDecision, { decision: kept! });
   await call(conclude, { decision: kept!, wording, outcome: [options[0]!.id], reason: "Close by", again: on(3) });
 
+  const due = await call(listReminders, {});
+  assert.deepEqual(due.counts, { overdue: 1, today: 1, soon: 1, again: 1 });
+  assert.deepEqual(message(due.reminders), ["逾期 1 项 · 今天截止 1 项 · 三天内截止 1 项 · 1 项决策该再看一次", "1 overdue · 1 due today · 1 due within three days · 1 to look at again"]);
+  assert.deepEqual(message(due.reminders.slice(-1)), ["该再看一次“Which harbour?”了", "It is time to look at “Which harbour?” again"]);
   const seen = await week({ undated: true });
   assert.deepEqual(said(seen.entries, on), [
     ["Order the maps", "due", -9], ["Call the printer", "due", 0], ["Which paper?", "closes", 1], ["Walk the quay", "start", 2], ["Which harbour?", "again", 3], ["Read the proofs", "due", 5], ["Some day", "due", null],
@@ -148,6 +155,7 @@ test("the message is off without hiding the list; a private item never even coun
   orbit.me.on(reminded, event => { heard.push(event); });
   await settle();
   assert.equal(heard.length, 0);
+  assert.equal(world.waiting, 1);
   await call(updateSettings, { for: "person", set: { [remind.id]: false } });
   const key = await task("Shared", { due: on(-1) });
   await settle();
@@ -192,4 +200,40 @@ test("two offline readers merge different marks, and today’s first mark drops 
   assert.deepEqual(Object.values([...left.orbit.me.all(readReminders)][0]!.read), [left.on(1)]);
   await meet();
   assert.equal((await right.call(listReminders, {})).unread, 1);
+});
+
+test("My reminders leads to dates first in the Inbox, or to today when the Inbox is off; its count stays independent of the message", { tags: ["calendar.dialog", "calendar.open"] }, async () => {
+  const opened: unknown[] = [];
+  class Desktop extends Device {
+    override setup() {
+      const setup = super.setup();
+      return { ...setup, environment: { device: "computer" as const }, services: [...setup.services!, [screens, {
+        open: async (view: { id: string }, input: unknown) => { opened.push([view.id, input]); },
+      }] as const] };
+    }
+  }
+  const inbox = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  const { call, task, on, orbit, world } = await desk(new Desktop(new World(17), [...taskModules, calendar, inbox]));
+  await call(updateSettings, { for: "person", set: { [remind.id]: false } });
+  let count: string | undefined;
+  orbit.me.items(statusItems, items => {
+    const item = items.find(one => one.id === "calendar.reminders");
+    if (item) void item.load().then(run => run(orbit.me, state => { count = state.words; }));
+  });
+  await world.run();
+  assert.equal(count, "");
+  await task("Later", { due: on(2) });
+  await task("Earlier", { due: on(-1) });
+  assert.equal(count, "2");
+  await call(openReminders, {});
+  assert.deepEqual(opened, [["inbox.main", { datedFirst: true }]]);
+  assert.equal((await call(listWaiting, { datedFirst: true, limit: 1 })).entries[0]?.title, "Earlier");
+  const { reminders } = await call(listReminders, {});
+  await call(markRead, { reminders: [reminders[0]!.reminder] });
+  assert.equal(count, "1");
+  await call(updateSettings, { for: "person", set: { "calendar.reminder-count": false } });
+  assert.equal(count, "");
+  await call(switchModule, { module: "inbox", on: false, for: "device" });
+  await call(openReminders, {});
+  assert.deepEqual(opened[1], ["calendar.main", { day: on(0) }]);
 });
