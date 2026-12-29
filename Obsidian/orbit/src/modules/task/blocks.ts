@@ -1,7 +1,7 @@
 import type { Here, KindCode, ListRow, NamedChoice, Shown, ValueType, Values } from "../../contracts/component.ts";
 import { openItem } from "../../contracts/detail.ts";
 import { finishTask, getTask, reopenTask, statuses, tasks, type Assignee, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import type { Context, Stay, Stop } from "../../kernel/index.ts";
+import type { Context, Stop, Watch } from "../../kernel/index.ts";
 import { both, dayOnPaper, dayText, now, say } from "../../shared/block/say.ts";
 import { bare, unquote } from "../../shared/block/values.ts";
 import { words } from "../../shared/block/words.ts";
@@ -21,6 +21,15 @@ const taskIdValue: ValueType<TaskKey> = {
   },
   write: value => value,
 };
+
+function isPrivateNote(here: Here): boolean {
+  if (here.workspace === "alone") return true;
+  if (!here.note) return false;
+  return here.note.split(/[\\/]/).slice(0, -1).some(part => {
+    const name = part.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
+    return name === "私有" || name === "私人" || name === "private";
+  });
+}
 
 function visibleAssignees(rows: readonly Assignee[], here: Here): readonly string[] {
   const names: string[] = [];
@@ -62,6 +71,16 @@ export const taskKindCode: KindCode<Values, TaskProfile> = {
         says: title || answer.task,
         parts: [],
         empty: say(here, "Task could not be read.", "无法读取这项任务。"),
+        alive: true,
+      };
+    }
+    if (fields.private && !isPrivateNote(here)) {
+      const hidden = say(here, "Private task hidden in shared note.", "共享笔记中不显示私密任务。");
+      return {
+        title: "",
+        says: hidden,
+        parts: [],
+        empty: hidden,
         alive: true,
       };
     }
@@ -114,10 +133,13 @@ export const taskKindCode: KindCode<Values, TaskProfile> = {
   },
 };
 
-export function taskTagNamesSource(context: Context): (stay: Stay, show: (names: readonly NamedChoice[]) => void) => Stop {
+export function taskTagNamesSource(context: Context): (stay: Watch, show: (names: readonly NamedChoice[]) => void) => Stop {
   return (_stay, show) => context.live(tasks, {}, rows => {
     const tags = new Set<string>();
-    for (const row of rows) for (const tag of row.tags) if (tag) tags.add(tag);
+    for (const row of rows) {
+      if (row.$.private) continue;
+      for (const tag of row.tags) if (tag) tags.add(tag);
+    }
     const sorted = [...tags].sort((a, b) => a.localeCompare(b));
     show(sorted.map(tag => ({ id: tag, words: { zh: tag, en: tag } })));
   });

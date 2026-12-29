@@ -121,8 +121,8 @@ export default implement(boardModule, context => {
     gives: {
       "board.tasks-block": tasksKindCode,
       "board.old-views": oldViews,
-      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
-      "board.page-of": (of: string) => (screen, stay) => { mount(screen, stay, surface => drawKindBoard(surface, of)) },
+      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache, () => context.now())) },
+      "board.page-of": (of: string) => (screen, stay) => { mount(screen, stay, surface => drawKindBoard(surface, of, undefined, context.device, undefined, () => context.now())) },
     },
   }
 })

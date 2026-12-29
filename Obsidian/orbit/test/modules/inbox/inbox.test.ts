@@ -75,7 +75,7 @@ test("what is put away stays away until a new round begins, and can be put back"
   await agent(replyTo, { thread, text: "Second question" });
   const [second] = await list();
   assert.deepEqual([second!.title, second!.read, (await list("away")).length], ["Second question", false, 0]);
-  await set(first!, { read: true });
+  await assert.rejects(set(first!, { read: true }), only("changed"));
   assert.equal((await list())[0]!.read, false, "a mark for the round before says nothing about this one");
 });
 
