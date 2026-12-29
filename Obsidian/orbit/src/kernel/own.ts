@@ -154,6 +154,72 @@ async function fetchActsByFile(
   }
 }
 
+interface ChainCheck {
+  readonly col: string;
+  readonly id: string;
+  readonly path: string;
+  readonly same: (id: string) => boolean;
+  readonly wantAct: boolean;
+  readonly wantEmpty: boolean;
+  cur: string;
+  readonly visited: Set<string>;
+  matched: boolean;
+}
+
+async function resolveUndoChains(
+  store: Store,
+  checks: readonly ChainCheck[],
+  signal: AbortSignal,
+  breathe: () => Promise<void>,
+): Promise<void> {
+  let active = [...checks];
+  while (active.length) {
+    const curIds = new Set<string>();
+    for (const check of active) curIds.add(check.cur);
+    const undoneOf = new Map<string, string>();
+    await fetchActsByFile(store, curIds, signal, breathe, async curAct => {
+      if (curAct.undoes) undoneOf.set(curAct.act, curAct.undoes);
+    });
+    const byUndone = new Map<string, ChainCheck[]>();
+    for (const check of active) {
+      const undoneId = undoneOf.get(check.cur);
+      if (!undoneId) continue;
+      let list = byUndone.get(undoneId);
+      if (!list) byUndone.set(undoneId, list = []);
+      list.push(check);
+    }
+    const nextActive: ChainCheck[] = [];
+    if (byUndone.size) {
+      await fetchActsByFile(store, new Set(byUndone.keys()), signal, breathe, async undoneAct => {
+        const list = byUndone.get(undoneAct.act);
+        if (!list) return;
+        byUndone.delete(undoneAct.act);
+        const index = indexActChanges(undoneAct.do);
+        for (let i = 0; i < list.length; i++) {
+          const check = list[i]!;
+          const change = findActChange(index, check.col, check.id, check.path);
+          if (change) {
+            const over = Object.hasOwn(change.over ?? {}, check.path) ? change.over![check.path]! : [];
+            if (!over.length) {
+              if (check.wantEmpty) check.matched = true;
+            } else if (over.length === 1) {
+              const next = over[0]!;
+              if (check.wantAct && check.same(next)) check.matched = true;
+              else if (!check.visited.has(next)) {
+                check.visited.add(next);
+                check.cur = next;
+                nextActive.push(check);
+              }
+            }
+          }
+          if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); signal.throwIfAborted(); }
+        }
+      });
+    }
+    active = nextActive;
+  }
+}
+
 export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean, work?: Work): Map<string, Doing> {
   const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
     const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
@@ -161,7 +227,14 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     const values = { [name]: value };
     if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
-  type Step = { readonly change: Change; readonly path: string; before: PriorHead[] | undefined };
+  type Step = {
+    readonly change: Change;
+    readonly path: string;
+    before: PriorHead[] | undefined;
+    verifiedHead?: string;
+    verifiedGoneHead?: string;
+    verifiedTips?: readonly string[];
+  };
   const breathe = () => work ? work.breathe() : Promise.resolve();
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
@@ -232,6 +305,71 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           if (!slots.includes(undefined)) steps[pendingStepIndexes[i]!]!.before = slots as PriorHead[];
           if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
         }
+        const chainChecks: ChainCheck[] = [];
+        const headBindings: { readonly step: Step; readonly headAct: string; readonly check: ChainCheck }[] = [];
+        const goneBindings: { readonly step: Step; readonly headAct: string; readonly check: ChainCheck }[] = [];
+        const tipCheckIds = new Set<string>();
+        const createdBindings: {
+          readonly step: Step;
+          readonly tips: readonly string[];
+          readonly extraTips: readonly string[];
+          readonly checks: readonly ChainCheck[];
+        }[] = [];
+        const makeCheck = (col: string, rowId: string, path: string, cur: string, same: (a: string) => boolean, wantAct: boolean, wantEmpty: boolean): ChainCheck => {
+          const check: ChainCheck = { col, id: rowId, path, same, wantAct, wantEmpty, cur, visited: new Set([cur]), matched: false };
+          chainChecks.push(check);
+          return check;
+        };
+        for (let i = 0; i < steps.length; i++) {
+          const step = steps[i]!;
+          const of = find(step.change.in);
+          if (of && step.before) {
+            const table = store.table(of), rowId = step.change.id, same = (a: string) => table.name(a) === table.name(act.act);
+            const heads = table.heads(rowId, step.path);
+            if (step.path === GONE && step.change.made) {
+              if (heads.length === 1) {
+                const headAct = heads[0]!.stamp.act;
+                goneBindings.push({ step, headAct, check: makeCheck(step.change.in, rowId, GONE, headAct, same, false, true) });
+              }
+              const last = table.lastChanges(rowId);
+              if (last.length && !last.every(same) && !last.some(tip => tip.startsWith("?"))) {
+                const row = table.rows.get(rowId);
+                if (row) {
+                  let ok = true;
+                  const checks: ChainCheck[] = [];
+                  for (const path of row.heads.keys()) {
+                    if (path === GONE) continue;
+                    const fieldHeads = table.heads(rowId, path);
+                    if (fieldHeads.length !== 1) { ok = false; break; }
+                    const fieldAct = fieldHeads[0]!.stamp.act;
+                    if (!same(fieldAct)) checks.push(makeCheck(step.change.in, rowId, path, fieldAct, same, true, true));
+                  }
+                  if (ok) {
+                    const extraTips = last.filter(tip => !same(tip));
+                    for (const tip of extraTips) tipCheckIds.add(tip);
+                    createdBindings.push({ step, tips: last.map(table.name), extraTips, checks });
+                  }
+                }
+              }
+            } else if (heads.length === 1 && !same(heads[0]!.stamp.act)) {
+              const headAct = heads[0]!.stamp.act;
+              headBindings.push({ step, headAct, check: makeCheck(step.change.in, rowId, step.path, headAct, same, true, false) });
+            }
+          }
+          if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
+        }
+        const undoTipIds = new Set<string>();
+        if (tipCheckIds.size) {
+          await fetchActsByFile(store, tipCheckIds, eye.signal, breathe, async tipAct => {
+            if (tipAct.undoes) undoTipIds.add(tipAct.act);
+          });
+        }
+        if (chainChecks.length) await resolveUndoChains(store, chainChecks, eye.signal, breathe);
+        for (const { step, headAct, check } of headBindings) if (check.matched) step.verifiedHead = headAct;
+        for (const { step, headAct, check } of goneBindings) if (check.matched) step.verifiedGoneHead = headAct;
+        for (const { step, tips, extraTips, checks } of createdBindings) {
+          if (extraTips.every(tip => undoTipIds.has(tip)) && checks.every(check => check.matched)) step.verifiedTips = tips;
+        }
         return { act, steps, keep: new Set() };
       },
       do(tx, _, { act, steps, keep }) {
@@ -243,12 +381,16 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           alternatives.push(entry);
           altChars += entry.length + 2;
         };
-        for (const { change, path, before } of steps) {
+        for (const step of steps) {
+          const { change, path, before } = step;
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
           const leave = () => { keep.add(change.in); kept.push(target); };
           if (!of || !before) { leave(); continue; }
           const table = store.table(of), heads = table.heads(id, path), same = (a: string) => table.name(a) === table.name(act.act);
-          if (path === GONE && change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { leave(); continue; }
+          const headMatches = path === GONE && change.made
+            ? !heads.length || (heads.length === 1 && step.verifiedGoneHead !== undefined && table.name(heads[0]!.stamp.act) === table.name(step.verifiedGoneHead))
+            : heads.length === 1 && (same(heads[0]!.stamp.act) || (step.verifiedHead !== undefined && table.name(heads[0]!.stamp.act) === table.name(step.verifiedHead)));
+          if (!headMatches) { leave(); continue; }
           const old = before[0];
           if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
             leave();
@@ -258,7 +400,8 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           if (old && !table.accepts(path, old.value)) { leave(); continue; }
           if (path === GONE && change.set[GONE] !== true) {
             const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
-            if (!tx.get(of, id) || (change.made ? !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
+            const madeUnchanged = last.every(same) || (step.verifiedTips !== undefined && equal([...last].sort(), [...step.verifiedTips].sort()));
+            if (!tx.get(of, id) || (change.made ? !madeUnchanged : old?.value !== true || !equal(last.sort(), covered.sort()))) {
               leave();
               if (!change.made) addAlt(target + ": keep / delete");
               continue;

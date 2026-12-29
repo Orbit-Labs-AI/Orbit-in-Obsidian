@@ -323,3 +323,64 @@ test("undo of a 10,000-change update act completes in one act, reports kept reco
   strictEqual(orbit.me.get(rows, "row:5000")?.title, "v2");
   strictEqual(orbit.me.get(rows, "row:9999")?.title, "v1");
 });
+
+test("undo pressed twice walks back through prior undo acts on fields and restored creations, while keeping rivals intact", { tags: ["ops.undo"] }, async () => {
+  const { world, orbit } = await start(111), { me } = orbit, say = <T>(work: PromiseLike<T>): Promise<T> => world.finish(work);
+  const { out: { id } } = await say(me.call(createTask, { title: "One." }));
+  const second = await say(me.call(changeTask, { id, title: "Two." }));
+  const third = await say(me.call(changeTask, { id, title: "Three." }));
+  const fourth = await say(me.call(changeTask, { id, title: "Four." }));
+
+  const u4 = await say(me.call(undo, { act: fourth.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, u4.out], ["Three.", { undone: 1, kept: [] }]);
+  const u3 = await say(me.call(undo, { act: third.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, u3.out], ["Two.", { undone: 1, kept: [] }]);
+  const u2 = await say(me.call(undo, { act: second.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, u2.out], ["One.", { undone: 1, kept: [] }]);
+
+  const redo2 = await say(me.call(undo, { act: u2.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, redo2.out], ["Two.", { undone: 1, kept: [] }]);
+  const backAgain = await say(me.call(undo, { act: second.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, backAgain.out], ["One.", { undone: 1, kept: [] }]);
+
+  const created1 = await say(me.call(createTask, { title: "Fresh" }));
+  const del1 = await say(me.call(deleteTask, { id: created1.out.id }));
+  await say(me.call(undo, { act: del1.act! }));
+  strictEqual(orbit.store.table(tasks).get(created1.out.id)?.title, "Fresh");
+  const undoCreateAfterDel = await say(me.call(undo, { act: created1.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(created1.out.id), undoCreateAfterDel.out], [undefined, { undone: 1, kept: [] }]);
+
+  const created2 = await say(me.call(createTask, { title: "Draft" }));
+  const edit2 = await say(me.call(changeTask, { id: created2.out.id, title: "Edited", due: "2027-06-01" }));
+  await say(me.call(undo, { act: edit2.act! }));
+  const undoCreateAfterEdit = await say(me.call(undo, { act: created2.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(created2.out.id), undoCreateAfterEdit.out], [undefined, { undone: 1, kept: [] }]);
+
+  const created3 = await say(me.call(createTask, { title: "Safe", body: "Keep" }));
+  const editTitle = await say(me.call(changeTask, { id: created3.out.id, title: "Tmp" }));
+  await say(me.call(changeTask, { id: created3.out.id, body: "Changed" }));
+  await say(me.call(undo, { act: editTitle.act! }));
+  const keptCreate = await say(me.call(undo, { act: created3.act! }));
+  strictEqual(keptCreate.out.undone, 0);
+  strictEqual((await say(orbit.store.archive.text(tasks, created3.out.id, "body"))).text, "Changed");
+
+  const world2 = new World(112), hub = new Hub(world2);
+  const a = new Device(world2, modules, "ada"), b = new Device(world2, modules, "ben");
+  const syncAll = async () => {
+    for (const dev of [a, b, a, b]) {
+      await world2.finish(hub.meet(dev, "sync"));
+      await world2.finish(dev.orbit.still());
+    }
+  };
+  const oa = await a.open(), ob = await b.open();
+  const base = await world2.finish(oa.me.call(createTask, { title: "Start" }));
+  await syncAll();
+  const stepA = await world2.finish(oa.me.call(changeTask, { id: base.out.id, title: "Ada-1" }));
+  const stepA2 = await world2.finish(oa.me.call(changeTask, { id: base.out.id, title: "Ada-2" }));
+  await world2.finish(oa.me.call(undo, { act: stepA2.act! }));
+  await world2.finish(ob.me.call(changeTask, { id: base.out.id, title: "Ben-rival" }));
+  await syncAll();
+  const rivalResult = await world2.finish(oa.me.call(undo, { act: stepA.act! }));
+  deepStrictEqual(rivalResult.out, { undone: 0, kept: [`tasks/${base.out.id}/title`] });
+  await a.close(); await b.close();
+});
