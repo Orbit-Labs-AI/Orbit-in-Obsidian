@@ -8,6 +8,7 @@ import { net, processes, secrets, type Net, type Processes, type Secrets } from 
 import { offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
 
@@ -85,13 +86,12 @@ test("sign-in waits for the member and a declined account does not prevent choos
   const offered = await here.world.finish(here.change("bob"));
   assert.ok("ticket" in offered && offered.name === "bob");
   const { orbit } = here.device, dom = domHost();
-  t.after(() => dom.dispose());
+  const pages = new Pages(orbit, dom.host);
+  t.after(() => { pages.end(); dom.dispose(); });
   async function show() {
-    const el = dom.win.document.createElement("div"), end = new AbortController();
-    const close = () => end.abort();
-    await here.world.finish(orbit.show(connectGitHub, {
-      el, host: dom.host, signal: end.signal, input: {}, title() {}, close, pressed: () => orbit.press(),
-    }));
+    const el = dom.win.document.createElement("div");
+    const close = pages.open(el, forgeModule, connectGitHub, { input: {} });
+    await here.world.run();
     dom.flushFrames();
     assert.equal(dom.errors.length, 0);
     return { el, close };

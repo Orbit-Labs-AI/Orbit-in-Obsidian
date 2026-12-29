@@ -12,7 +12,7 @@ test("events follow committed changes and undo checks the restored status rather
     const of = contract({ id: name, name: event.name, what: event.name, follows: { heard: { event, runs: "everywhere", feature: event.feature } } });
     return { of, load: async () => ({ default: implement(of, () => ({ follows: { heard: () => { events.push(event.id); } } })) }) };
   }
-  const of = contract({ id: "check", words: { en: "Access", zh: "权限" }, guards: true });
+  const of = contract({ id: "check", name: { en: "Access", zh: "权限" }, guards: true });
   const check = { of, load: async () => ({ default: implement(of, () => ({ guard: {
     sees: () => true,
     may: ({ operation, changes }) => {
