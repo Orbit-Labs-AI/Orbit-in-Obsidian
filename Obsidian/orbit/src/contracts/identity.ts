@@ -1,5 +1,5 @@
 import {
-  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
 
@@ -501,10 +501,10 @@ const teamFolder = {
 const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
   const value = pathText.check(raw, path);
   if (/[\\:*?"<>|\u0000-\u001f]/.test(value) || value.split("/").some(part => !part || part !== part.trim() || part.startsWith("."))) {
-    throw new Refusal("invalid", { en: "Enter a folder path inside the vault, without hidden folders.", zh: "请填写仓库内的文件夹路径，不含隐藏文件夹。" });
+    throw new InvalidFolder("invalid", { en: "Enter a folder path inside the vault, without hidden folders.", zh: "请填写仓库内的文件夹路径，不含隐藏文件夹。" });
   }
   if (weekly && (!/\{(?:name|member)\}/.test(value) || value === "{member}")) {
-    throw new Refusal("invalid", { en: "Use {name} or a subfolder of {member} for weekly reports.", zh: "请用 {name} 或 {member} 下的子文件夹存放周报。" });
+    throw new InvalidFolder("invalid", { en: "Use {name} or a subfolder of {member} for weekly reports.", zh: "请用 {name} 或 {member} 下的子文件夹存放周报。" });
   }
   return value;
 });

@@ -124,6 +124,10 @@ test("legacy projectRoot is read safely, filters disallowed folders via whyNoPro
   assert.equal(projectRootEntry?.kind, "dropped");
   assert.equal(projectRootEntry?.entry.reason, "record-not-setting");
 
+  const signers = lookupOldSetting("team", "orbit-sync", "signersPin");
+  assert.equal(signers?.kind, "dropped");
+  assert.equal(signers?.entry.reason, "record-not-setting");
+
   const langEntry = lookupOldSetting("team", "orbit-identity", "language");
   assert.equal(langEntry?.kind, "mapped");
   assert.equal(langEntry?.entry.to, "ui.language");

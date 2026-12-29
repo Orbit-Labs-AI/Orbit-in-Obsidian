@@ -61,8 +61,12 @@ test("the real config module applies delivered app settings through the host por
 });
 
 test("the team has one member root for Identity and Split View and one template for weekly folders", { tags: ["config.member-folders", "identity.member-folders"] }, async t => {
-  const { world, orbit, opened } = await open("ada", "team");
+  const { world, orbit, opened, pages } = await open("ada", "team");
   t.after(() => world.finish(orbit.close()));
+  const solo = await open();
+  t.after(() => solo.world.finish(solo.orbit.close()));
+  assert.ok(pages().includes("team"));
+  assert.ok(!solo.pages().includes("team"));
   const old = (plugin: string, key: string) => {
     const match = lookupOldSetting("team", plugin, key);
     assert.ok(match?.kind === "mapped" && match.entry.for === "team");

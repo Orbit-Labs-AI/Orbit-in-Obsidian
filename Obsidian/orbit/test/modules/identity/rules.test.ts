@@ -141,7 +141,8 @@ test("only operations that need a press write answer, whose, gone or kept; the v
 });
 
 test("alone no word about others stands in a command, tool, field or refusal", { tags: ["identity.me", "identity.overview"] }, () => {
-  const words = JSON.stringify(identityModule, (key, value) => (key === "replaces" || key === "member" || typeof value === "function" ? undefined : value));
+  const settings = identityModule.settings.filter(s => s.when?.workspace !== "team");
+  const words = JSON.stringify({ ...identityModule, settings }, (key, value) => (key === "replaces" || key === "member" || typeof value === "function" ? undefined : value));
   assert.deepEqual(words.match(/成员|同事|队友|团队|名册|指派|协作|\b(member|colleague|teammate|team|roster|assign)\w*/gi), null);
 });
 

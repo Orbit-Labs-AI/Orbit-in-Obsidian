@@ -699,14 +699,6 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "to": "system.guide-note",
     "for": "team",
     "fromOld": "Copy stored relative note path guidePage directly; empty string means no custom team link."
-  },
-  {
-    "edition": "team",
-    "plugin": "orbit-sync",
-    "key": "signersPin",
-    "to": "guard.trusted-key",
-    "for": "device",
-    "fromOld": "Carry over existing pinned fingerprint(s) from signers-pin.json into this device's trusted key pin."
   }
 ] as const;
 
@@ -815,6 +807,13 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "key": "sync.json:startup",
     "reason": "record-not-setting",
     "fate": "Migrated by transfer into layout module team startup view records."
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-sync",
+    "key": "signersPin",
+    "reason": "record-not-setting",
+    "fate": "Kept as guard's typed device-local trust record (root, commit, accepted maintainer fingerprints) and shown via guard's own settings part; never converted to text."
   },
   {
     "edition": "team",
