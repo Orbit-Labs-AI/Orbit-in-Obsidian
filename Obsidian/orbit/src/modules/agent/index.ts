@@ -12,7 +12,7 @@ import { drawRequests, undoBeside } from "./view.ts";
 export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
-  const answers = new Answers(context, runs.session);
+  const answers = new Answers(context, runs);
   const draw = drawRequests(answers, () => ({ host: context.use(screens).host, fields: context.use(fields) }));
   const asked: PartCode["rows"] = (item, stay, show) => requestsOn(stay, item, found => { show(found.map(({ request }) => ({ key: request, title: "" }))); });
   return {
@@ -46,9 +46,9 @@ export default implement(agentModule, async context => {
         else if (row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
         else return;
-        trim(tx);
+        answers.forget(trim(tx));
       },
-      moveRequest(tx, input) { runs.move(tx, input); },
+      moveRequest(tx, input) { answers.forget(runs.move(tx, input)); },
     },
   };
 });

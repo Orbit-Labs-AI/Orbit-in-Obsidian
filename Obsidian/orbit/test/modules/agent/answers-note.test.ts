@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { requestsOn } from "../../../src/contracts/agent.ts";
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
+import { keptWhys } from "../../../src/contracts/answer.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import type { AnswerPlace, NewRequest } from "../../../src/contracts/mention.ts";
 import type { Module } from "../../../src/kernel/index.ts";
 import { MemoryPages, type Moment } from "../docmodel/pages.ts";
-import { Desk, no, refused, TEXT } from "./desk.ts";
+import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
 
 const NOTE = "Projects/Delta.md";
 const LINE = "The limit is 30 days.";
@@ -21,8 +22,8 @@ class NoteDesk extends Desk {
   readonly notes: MemoryPages;
   readonly #writes = Promise.withResolvers<void>();
   words = TEXT;
-  constructor(notes = new MemoryPages()) {
-    super({ notes, more: modules });
+  constructor(notes = new MemoryPages(), hasSecret = false) {
+    super({ notes, more: modules, hasSecret });
     this.notes = notes;
     if (!notes.files.size) notes.files.set(NOTE, NOW);
     this.program.work = async handoff => {
@@ -98,11 +99,123 @@ test("an edit between the last look and the write is refused by the same turn th
   assert.deepEqual([desk.count(), desk.text.includes("45 days"), desk.state(sent)[1], desk.kept(sent)?.why], [0, true, "not-placed", "changed"]);
 });
 
-test("a change elsewhere, also from another device, doesn't stand in the way", { tags: ["agent.answer-in-note"] }, async () => {
-  const desk = await new NoteDesk().open(), sent = await desk.askNote();
-  desk.notes.outside(NOTE, NOW.replace("Nobody has", "They have"));
+test("a change elsewhere, also from another device, doesn't stand in the way of a passage that nothing else reads like", { tags: ["agent.answer-in-note"] }, async () => {
+  const long = "Everybody who took part in the survey of the northern harbour gets the final report before the end of October.", notes = new MemoryPages(), text = NOW.replace(LINE, long);
+  notes.files.set(NOTE, text);
+  const desk = await new NoteDesk(notes).open(), sent = await desk.askNote("below", long);
+  desk.notes.outside(NOTE, text.replace("Nobody has", "They have"));
   await desk.go();
-  assert.deepEqual([desk.text, desk.state(sent)[0]], [DONE.replace("Nobody has", "They have"), "answered"]);
+  assert.deepEqual([desk.text, desk.state(sent)[0]], [text.replace(long, long + "\n\n" + TEXT).replace("Nobody has", "They have"), "answered"]);
+});
+
+test("where the document model is unsure after another device's change, the answer waits and is offered with the heading over the place", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), sent = await desk.askNote(), now = NOW.replace("Nobody has", "They have");
+  desk.notes.outside(NOTE, now);
+  await desk.go();
+  assert.deepEqual([desk.text, desk.state(sent), desk.kept(sent)?.why], [now, ["failed", "not-placed"], "unsure"]);
+  const view = await desk.look(sent);
+  assert.deepEqual([view.was, view.now], [LINE, "# Delta\n\n" + LINE]);
+  await desk.place(sent, view.seen!);
+  assert.equal(desk.text, now.replace(LINE, LINE + "\n\n" + TEXT));
+});
+
+const TWIN = NOW + "\n## Other section\n\n" + LINE + "\n";
+const OTHER = "## Other section\n\n" + LINE;
+const twins = (): MemoryPages => { const notes = new MemoryPages(); notes.files.set(NOTE, TWIN); return notes; };
+
+test("an uncertain place is no place: while the same words stand elsewhere, what another device did to the note lets nothing be written by itself", { tags: ["agent.answer-in-note"] }, async () => {
+  const cases: readonly (readonly [string, string | null])[] = [
+    [TWIN.replace("30", "31"), OTHER], [TWIN.replace(LINE, ""), OTHER], [TWIN.replace(LINE + "\n\n", ""), OTHER], [TWIN.replace("Nobody", "Somebody").replace("# Delta", "# Epsilon"), null],
+  ];
+  for (const [now, shown] of cases) {
+    const desk = await new NoteDesk(twins()).open(), sent = await desk.askNote();
+    desk.notes.outside(NOTE, now);
+    await desk.go();
+    assert.deepEqual([desk.text, desk.state(sent), desk.kept(sent)?.why, desk.kept(sent)?.text], [now, ["failed", "not-placed"], "unsure", TEXT]);
+    const view = await desk.look(sent);
+    assert.deepEqual([view.now, view.seen !== null, view.why], [shown, shown !== null, "unsure"]);
+  }
+  const copied = await new NoteDesk().open(), sent = await copied.askNote();
+  copied.notes.outside(NOTE, TWIN.replace("30", "31"));
+  await copied.go();
+  assert.deepEqual([copied.count(), copied.kept(sent) !== undefined], [0, true]);
+});
+
+test("in a note with twins the answer still stands by itself below the one that was asked about, as long as every edit was seen", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk(twins()).open();
+  desk.notes.open(NOTE);
+  await desk.askNote();
+  desk.type("# Delta", LINE + "\n\n# Delta");
+  await desk.go();
+  assert.equal(desk.text, LINE + "\n\n" + TWIN.replace(LINE, LINE + "\n\n" + TEXT));
+});
+
+test("an old press never follows the words to another place: it refuses, and the next look says what stands there now", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const now of [TWIN.replace("30", "31"), TWIN.replace(LINE, ""), TWIN.replace("30", "31").replace("Other section", "Unrelated")]) {
+    const desk = await new NoteDesk(twins()).open(), sent = await desk.askNote("instead");
+    await desk.go();
+    const { seen } = await desk.look(sent);
+    desk.notes.outside(NOTE, now);
+    await assert.rejects(desk.place(sent, seen!), refused("moved"));
+    const next = await desk.look(sent);
+    assert.deepEqual([desk.text, next.now, next.why, next.text], [now, now.includes("Unrelated") ? OTHER.replace("Other section", "Unrelated") : OTHER, "unsure", TEXT]);
+    assert.notEqual(next.seen, seen);
+  }
+});
+
+test("a press belongs to the version of the note it was shown with, and to the answer as it was kept", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), sent = await desk.askNote("instead");
+  await desk.go();
+  const { seen } = await desk.look(sent), other = NOW.replace("Nobody", "Somebody");
+  desk.notes.outside(NOTE, other);
+  await assert.rejects(desk.place(sent, seen!), refused("moved"));
+  assert.equal(desk.text, other);
+  await desk.place(sent, (await desk.look(sent)).seen!);
+  assert.equal(desk.text, other.replace(LINE, TEXT));
+});
+
+test("what the run read in private stays out of a note until the person puts it there, also where it is to replace a passage", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const [answer, why] of [["below", "private"], ["instead", "asks"]] as const) {
+    const desk = await new NoteDesk(undefined, true).open(), read = await desk.secret();
+    desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(await read(handoff)); return desk.end(draft); };
+    const sent = await desk.askNote(answer);
+    assert.deepEqual([desk.text, desk.kept(sent)?.why], [NOW, why]);
+    const view = await desk.look(sent);
+    assert.match(why === "private" ? keptWhys.private.en : view.says!.en, /private/);
+    await desk.place(sent, view.seen!);
+    assert.equal(desk.text, answer === "below" ? NOW.replace(LINE, LINE + "\n\n" + SECRET) : NOW.replace(LINE, SECRET));
+  }
+});
+
+test("an answer counts as written when the file has it: one that only the open note has is saved first, or stays kept", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const moved = NOW.replace("Nobody", "Somebody"), race = (desk: NoteDesk, times: number): void => {
+    let n = 0;
+    desk.notes.meanwhile = moment => { if (moment === "decided" && n < times) desk.notes.files.set(NOTE, NOW.replace("Nobody", n++ % 2 ? "Anybody" : "Somebody")); };
+  };
+  const restart = async (desk: NoteDesk): Promise<void> => { desk.device.cut("power"); desk.notes.panes = () => []; desk.notes.meanwhile = () => {}; await desk.open(); await desk.pass(); };
+  const once = await new NoteDesk().open();
+  once.notes.open(NOTE);
+  const sent = await once.askNote();
+  race(once, 1);
+  await once.go();
+  assert.deepEqual([once.notes.files.get(NOTE), once.state(sent), once.kept(sent)], [moved.replace(LINE, LINE + "\n\n" + TEXT), ["answered", null], undefined]);
+  await restart(once);
+  assert.deepEqual([once.count(), once.state(sent)[0], once.kept(sent)], [1, "answered", undefined]);
+
+  for (const wait of [2_000, 40_000]) {
+    const never = await new NoteDesk().open();
+    never.notes.open(NOTE);
+    const asked = await never.askNote();
+    race(never, Infinity);
+    await never.go();
+    await never.pass(wait);
+    assert.ok(never.state(asked)[0] !== "answered" && never.kept(asked)?.text === TEXT, String(wait));
+    if (wait > 10_000) assert.deepEqual([never.state(asked), never.kept(asked)?.state, never.kept(asked)?.why], [["failed", "unclear"], "kept", "unclear"]);
+    await restart(never);
+    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "kept", "unclear", TEXT]);
+    await never.place(asked, (await never.look(asked)).seen!);
+    assert.deepEqual([never.count(), never.kept(asked)], [1, undefined]);
+  }
 });
 
 test("instead of the passage waits for the person, and replaces it only as it was seen", { tags: ["agent.answer-in-note"] }, async () => {

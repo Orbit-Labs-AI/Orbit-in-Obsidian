@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stopRequest } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
@@ -40,8 +41,10 @@ function window(desk: Desk, on: () => readonly Key[]) {
 }
 
 test("a window asks for Undo only for the answers it shows", { tags: ["agent.answer-in-note"] }, async () => {
-  const desk = await new Desk().open(), first = await desk.ask(await desk.question("One?", "one")), second = await desk.ask(await desk.question("Two?", "two"));
-  const [one, two] = [first, second].map(({ ask }) => desk.by(TEXT).find(({ comment }) => comment.includes(ask.request))!.comment);
+  const desk = await new Desk().open(), first = await desk.ask(await desk.question("One?", "one")), about = [{ on: { to: "item", item: await desk.question("Two?", "two") }, seen: null, words: null, why: "here" }] as const;
+  const second = await desk.send(desk.request({ key: "comment-2", about }));
+  await desk.pass();
+  const [one, two] = [first, second].map(({ ask }) => commentOf(`${ask.request}/reply`));
   const shows = window(desk, () => [one!]);
   shows.open();
   await desk.pass();
@@ -63,4 +66,13 @@ test("an answer that was kept and then placed by a press can be taken back in ev
   await desk.soon(windows[0]!.seen.acts.get(answer)![0]!.run(desk.orbit.press()));
   await desk.pass();
   assert.deepEqual([windows.map(({ names }) => names()), desk.by(TEXT).length, desk.orbit.me.get(answers, sent.ask.request)?.state], [[[], []], 0, "undone"]);
+});
+
+test("what Undo keeps in memory goes with the details of an old request", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), sent = await desk.ask(await desk.question()), { request } = sent.ask, by = desk.orbit.me;
+  assert.ok(await desk.soon(desk.answering.undoing(request, by)));
+  for (let i = 0; i < 500; i++) await desk.soon(by.call(stopRequest, { request: `request:later-${i}` as never }));
+  assert.equal(desk.row(request)?.answer, null);
+  assert.equal(await desk.soon(desk.answering.undoing(request, by)), null);
+  assert.equal(desk.by(TEXT).length, 1);
 });

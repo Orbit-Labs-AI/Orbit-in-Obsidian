@@ -12,10 +12,8 @@ export interface Placed { readonly answer: Key | null; readonly undo: Undo | nul
 export interface Way {
   readonly allows: readonly Operation[];
   became(run: Speaker): Promise<Fate>;
-  put(run: Speaker): Promise<Placed>;
+  put(run: Speaker, pause: () => Promise<void>): Promise<Placed>;
 }
-
-const replyKey = (request: RequestKey): string => `${request}/reply`;
 
 function saying<I>(operation: Operation<I, { readonly comment: CommentKey }>, input: I, key: string): Way {
   return {
@@ -31,10 +29,11 @@ function saying<I>(operation: Operation<I, { readonly comment: CommentKey }>, in
   };
 }
 
-export function wayTo(request: RequestKey, { to, text }: Pick<KeptAnswer, "to" | "text">): Way | null {
-  const key = replyKey(request), comment = commentOf(key);
+/** In a note each press is a piece of work of its own, so that a doubtful one doesn’t block the next; a comment has one key for ever. */
+export function wayTo(request: RequestKey, { to, text, press }: Pick<KeptAnswer, "to" | "text"> & Partial<Pick<KeptAnswer, "press">>): Way | null {
+  const key = `${request}/reply`, comment = commentOf(key);
   if (!to) return null;
-  if (isNote(to)) return noteWay(to, text, key);
+  if (isNote(to)) return noteWay(to, text, press ? `${key}/${press}` : key);
   if (to.how === "reply") return saying(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
   return saying(createComment, { on: to.on, text, comment }, key);
 }

@@ -9,7 +9,7 @@ const LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const ANY_END_IS_HEARD = Promise.resolve();
-const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
+export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
   signal.aborted ? Promise.resolve() : new Promise(resolve => { AbortSignal.any(done ? [signal, done] : [signal]).onabort = () => resolve(); });
 
 const isSame = (a: Terms, b: Terms): boolean => (Object.keys(b) as (keyof Terms)[]).every(name => a[name] === b[name]);
@@ -33,6 +33,7 @@ export class Runs {
   #shown: { readonly run: RunKey; readonly at: number; readonly terms: Terms; readonly ask: Ask } | undefined;
   readonly #begun = new Set<string>();
   readonly #moving = new Set<string>();
+  readonly #outer = new WeakMap<Handoff, Speaker>();
   #drivers: readonly Item<{ readonly agent: string }, Driver>[] = [];
   #live: Run | undefined;
 
@@ -47,6 +48,9 @@ export class Runs {
     }));
     this.#context.live(requests, {}, rows => this.#follow(rows));
   }
+
+  /** Everything the run does goes through this caller, so what the kernel learns of the reading holds for the writing. Only an issued handoff has one. */
+  outerOf(handoff: Handoff): Speaker | undefined { return this.#outer.get(handoff); }
 
   #runOf({ ask, until }: NewRequest): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, this.session]))}`; }
 
@@ -81,13 +85,13 @@ export class Runs {
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer }: Of<typeof moveRequest.input>): void {
+  move(tx: Tx, { request, run, to, why, answer }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
-    if (!isActive(row.state) && to === "failed") return;
+    if (!isActive(row.state) && to === "failed") return [];
     if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
     tx.change(requests, request, to === "publishing" ? { state: to } : { state: to, why, answer });
-    if (to !== "publishing") trim(tx);
+    return to === "publishing" ? [] : trim(tx);
   }
 
   async #move({ request, run }: Pick<Run, "request" | "run">, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
@@ -162,11 +166,14 @@ export class Runs {
       if (isPast(until, this.#context.now())) return this.#break(live, "expired");
       if (this.#late(live)) return;
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
-      const as = await this.#context.work.run({ lane: "now", signal }, async from => this.#reader(from, by.agent, signal));
-      const why = await code.run(Object.freeze({
-        request, run, session: this.session, by, ask, terms, signal, as,
+      const outer = await this.#context.work.run({ lane: "now", signal }, async from =>
+        this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, bounds: () => ({ yes: true }) }));
+      const handoff: Handoff = Object.freeze({
+        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal),
         publish: (write: Write) => this.#publish(live, signal, write),
-      }));
+      });
+      this.#outer.set(handoff, outer);
+      const why = await code.run(handoff);
       live.ended = true;
       live.why ??= why;
     } catch (error) {

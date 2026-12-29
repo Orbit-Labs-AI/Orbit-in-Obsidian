@@ -1,5 +1,5 @@
 import { BUILT_IN, cannot, isActive, requests, standsAs, type Terms } from "../../contracts/agent.ts";
-import { isWhole, type NewRequest } from "../../contracts/mention.ts";
+import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Tx } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 
@@ -17,10 +17,12 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) throw cannot("limit");
 }
 
-export function trim(tx: Tx): void {
-  for (const { request, state, on, terms, answer } of [...tx.all(requests)].toSorted((a, b) => (b.$?.made.n ?? Infinity) - (a.$?.made.n ?? Infinity)).slice(SHOWN)) {
-    if (!isActive(state) && (on.length || terms || answer)) tx.change(requests, request, { on: [], terms: null, answer: null });
-  }
+/** Which requests have lost their details by this. */
+export function trim(tx: Tx): readonly RequestKey[] {
+  const old = [...tx.all(requests)].toSorted((a, b) => (b.$?.made.n ?? Infinity) - (a.$?.made.n ?? Infinity)).slice(SHOWN)
+    .filter(({ state, on, terms, answer }) => !isActive(state) && (on.length || terms || answer)).map(({ request }) => request);
+  for (const request of old) tx.change(requests, request, { on: [], terms: null, answer: null });
+  return old;
 }
 
 export function keepsWish({ ask: { wish } }: NewRequest, terms: Terms): void {

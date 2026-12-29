@@ -125,10 +125,10 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     ];
   };
   const one = (row: RequestSeen): Child[] => {
-    const { request, state: is, why } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer;
+    const { request, state: is, why } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.get(request), said = trouble.value?.request === request && trouble.value.says;
     if (!done && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
-    const reason = said || (waits && waits.says ? both(waits.says) : waits && waits.why && waits.why !== "broken" ? both(keptWhys[waits.why]) : why && both(reasons[why]));
+    const reason = said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why]));
     return [
       h(ActionRow, { key: request, label: words.about },
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
