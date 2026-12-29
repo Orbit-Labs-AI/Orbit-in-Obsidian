@@ -48,11 +48,11 @@ export async function ignorePlan(options: GitCarrierOptions) {
   if (next === before) return null;
   return {
     stamp: fingerprint(rules.before, next),
-    async write(guard: Guard, check: () => void) {
+    async write(guard: Guard, check: () => void, afterWrite?: () => void) {
       if (rules.before !== null) await guard.beforeWrite(".gitignore", Buffer.from(before), "takeover");
       check();
       await rules.write(next, check);
-      guard.ignoresChanged();
+      afterWrite?.();
     },
   };
 }

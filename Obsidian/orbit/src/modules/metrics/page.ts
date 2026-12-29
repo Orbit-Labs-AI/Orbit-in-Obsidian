@@ -178,11 +178,12 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     return () => {
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
       const problem = error ? error instanceof Refusal ? pair(error.says) : words.failed : coverage?.history === "failed" ? pair(histories.failed) : null;
+      const says = coverage?.says.filter(one => one.zh !== histories.failed.zh) ?? [];
       const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
       return h(Page, {
         title: words.title, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
         news: problem && h(AlertBar, { tone: error ? "crit" : "warn", text: problem, exits: [{ label: words.again, onPress: retry }] }),
-        foot: !!coverage?.says.length && h(FootLine, {}, sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side")),
+        foot: says.length > 0 && h(FootLine, {}, sentence([says.map(one => one.zh).join(""), says.map(one => one.en).join(" ")], {}, "side")),
       },
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value
