@@ -14,7 +14,7 @@ let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof 
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]); });
 after(() => { chrome?.close(); files?.close(); });
 
-const PAPER = { question: "Which paper for the cover?", options: [{ words: "120 g lightweight paper", for: ["A fifth cheaper"] }, { words: "140 g matte coated paper" }, { words: "128 g coated paper for the plates only" }], voters: ["p-lin", "p-shen", "p-marta", "p-jonas"] };
+import { PAPER } from "./page/paper.ts";
 const text = () => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText;
 /** Every answer as it can be read: its state, words, count and names. */
 const answers = () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-answers-answer")].map(one => {

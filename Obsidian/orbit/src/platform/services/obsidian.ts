@@ -2,12 +2,13 @@ import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import * as obsidian from "obsidian";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
-import { offer, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
+import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
+import { hostDevice } from "../host/form.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
@@ -52,12 +53,15 @@ import { createObsidianSurroundings, type SurroundingsController } from "./surro
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
+import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
+import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
   readonly desktop: boolean;
+  readonly clock: Clock;
   readonly borrowed: BorrowedReport;
   readonly bridge: SignalBridge;
   readonly modules: readonly Module[];
@@ -74,6 +78,7 @@ export interface HostServicesRuntime {
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
   readonly obsidianSync: ObsidianSyncRuntime;
+  readonly noteVersions: NoteVersionsController;
   readonly links: ObsidianLinksController;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
@@ -169,7 +174,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const { app } = options;
   const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
   const borrowed = probeBorrowed(app, { desktop: false, platform: Platform });
-  const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
+  const device = hostDevice(Platform, borrowed.get("appMobileFlag"));
+  const desktop = device.form === "computer";
   let detectGit: (() => boolean) | undefined;
   let defaultCwd: string | undefined;
   if (desktop) {
@@ -197,12 +203,22 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
-  const linksCtrl = createObsidianLinks({ app, clock: time, signal });
+  const linksCtrl = createObsidianLinks({
+    app, clock: time, signal,
+    hasPlace(path, part) {
+      const file = app.vault.getFileByPath(path), cache = file && app.metadataCache.getFileCache(file);
+      return !!cache && obsidian.resolveSubpath(cache, part) !== null;
+    },
+    linkText(path, from) {
+      const file = app.vault.getFileByPath(path);
+      return file ? app.metadataCache.fileToLinktext(file, from, true) : path;
+    },
+  });
 
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
-    form: desktop ? "computer" : Platform.isTablet ? "tablet" : "phone",
+    device,
     clock: time,
     borrowed,
     getLanguage,
@@ -220,6 +236,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     isOnline: () => surroundingsCtrl.service.online,
   });
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
+  const noteVersionsCtrl = createNoteVersions({
+    app,
+    desktop,
+    ...(defaultCwd !== undefined ? { root: defaultCwd } : {}),
+    versions: options.versions,
+    now: () => time.now(),
+    watchSync: listener => obsidianSyncCtrl.watch(report => { if (report.phase === "settled") listener(); }),
+  });
 
   const netCtrl = await createObsidianNet({
     desktop,
@@ -286,6 +310,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
+    offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
@@ -317,6 +342,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     leavingCtrl.dispose();
     obsidianSyncCtrl.dispose();
     await Promise.all([
+      noteVersionsCtrl.dispose(),
       processesCtrl?.dispose() ?? Promise.resolve(),
       printingCtrl?.dispose() ?? Promise.resolve(),
     ]);
@@ -332,6 +358,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   options.registerEditorExtension(pageInput(filesCtrl));
   return {
     desktop,
+    clock: time,
     borrowed,
     bridge,
     modules: [bridge.module],
@@ -348,6 +375,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     printing: printingCtrl,
     leaving: leavingCtrl,
     obsidianSync: obsidianSyncCtrl,
+    noteVersions: noteVersionsCtrl,
     links: linksCtrl,
     attach,
     dispose,
