@@ -6,6 +6,7 @@ export function sightOf(context: Context) {
   const rules = new Map<string, SightRule | null>();
   return {
     add(owner: Contract, rule: SightRule) {
+      if (context.workspace.kind === "solo") return;
       const { id } = rule.of;
       rules.set(id, !rules.has(id) && owner.collections?.includes(rule.of) ? rule : null);
     },

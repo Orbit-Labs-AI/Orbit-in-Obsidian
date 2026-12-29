@@ -24,6 +24,10 @@ const room: Module = { of: directory, load: async () => ({ default: implement(di
 type See = MaySee<typeof letters, typeof rooms>;
 const addressed: See = ({ before }, by) => before.person === by.person && (!by.agent || before.agent === by.agent.id);
 
+class TeamDevice extends Device {
+  override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Post" } }; }
+}
+
 async function setup(...rules: See[]) {
   const of = contract({
     id: "post", collections: [letters], operations: { make },
@@ -47,7 +51,7 @@ async function setup(...rules: See[]) {
       })) }) },
     },
   })) }) };
-  const world = new World(), device = new Device(world, [
+  const world = new World(), device = new TeamDevice(world, [
     { of: accessModule, load: () => import("../../../src/modules/access/index.ts") },
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
     room, post,
@@ -104,7 +108,7 @@ test("visibility opens cold dependencies and updates a live list even when the l
 
 test("a device that opens an empty list before first sync sees the first permitted delivery without reopening", { tags: [feature] }, async t => {
   const { world, device, orbit, post } = await setup(({ other }, by) => other(rooms, "room:first")?.before.person === by.person);
-  const hub = new Hub(world), second = new Device(world, device.modules, "bob", { carrier: carrier(() => true) });
+  const hub = new Hub(world), second = new TeamDevice(world, device.modules, "bob", { carrier: carrier(() => true) });
   const next = await second.open();
   t.after(async () => { await second.close(); await device.close(); });
   const sizes: number[] = [];
