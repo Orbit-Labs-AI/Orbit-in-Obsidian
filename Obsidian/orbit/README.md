@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
-[Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in **Sync and backup**. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
+[Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
@@ -29,9 +29,9 @@ Agents can prepare a question with `decision.create` and `decision.update` and r
 
 ## Repeating tasks
 
-Open a task, choose **Add** and **Repeat**, and check the next three dates before applying. **Mon–Fri** always means Monday to Friday. **Every working day** follows China’s public holidays and make-up workdays. If a year is missing, Orbit tells you and uses Monday to Friday for that year. **Custom** lets you count days, weeks on selected weekdays, months on a given day or their last day, or years. Count from the due date or from completion. Without a due date the first interval starts on completion.
+Open a task, choose “Add” and “Repeat”, and check the next three dates before applying. “Mon–Fri” always means Monday to Friday. “Every working day” follows China’s public holidays and make-up workdays. If a year is missing, Orbit tells you and uses Monday to Friday for that year. “Custom” lets you count days, weeks on selected weekdays, months on a given day or their last day, or years. Count from the due date or from completion. Without a due date the first interval starts on completion.
 
-**Done** and **Skip this occurrence** each create at most one successor, even when two devices act offline. It keeps the task’s text, people, permissions, project and parent. Its checklist starts unticked. Results, discussions and the old dates stay with the original. Undo takes the two changes back together. Reopening and finishing again respects edits to the successor and never restores a deleted one. Canceling ends the repeat. The Tasks plugin still owns note checkboxes marked 🔁.
+“Done” and “Skip this occurrence” each create at most one successor, even when two devices act offline. It keeps the task’s text, people, permissions, project and parent. Its checklist starts unticked. Results, discussions and the old dates stay with the original. Undo takes the two changes back together. Reopening and finishing again respects edits to the successor and never restores a deleted one. Canceling ends the repeat. The Tasks plugin still owns note checkboxes marked 🔁.
 
 Agents create without a repeat and ask before setting or ending one. Call `task.set-repeat` with `tasks` and `repeat`, using the [structured rule](src/contracts/repeat.ts) or `null`. For example, `{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` means six occurrences including this one, on the last working day of each month. Use `task.cancel` with `skip: true` to skip one. No background timer creates tasks.
 

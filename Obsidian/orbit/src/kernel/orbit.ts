@@ -7,7 +7,7 @@ import { deviceSettings, doings, own, personSettings, settings } from "./own.ts"
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created } from "./store/seen.ts";
-import { memory, Store, type Head, type Query } from "./store/store.ts";
+import { memory, Store, Unopened, type Head, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
 import { freeze } from "./store/table.ts";
@@ -422,6 +422,7 @@ export class Orbit {
   }
 
   report(where: string, error: unknown): void {
+    if (error instanceof Unopened && this.problems.some(problem => problem.error instanceof Unopened && problem.error.collection === error.collection)) return;
     this.problems.push({ where, error });
     if (this.problems.length > 100) this.problems.shift();
   }
@@ -481,7 +482,7 @@ export class Orbit {
       const left = this.#holds.get(of.id)! - 1;
       if (left) return void this.#holds.set(of.id, left);
       this.#holds.delete(of.id);
-      if (!this.#stop.signal.aborted) void this.store.unload(of);
+      if (!this.#stop.signal.aborted) void this.store.unload(of, () => this.#holds.has(of.id));
     });
   }
 
