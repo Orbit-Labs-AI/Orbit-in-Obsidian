@@ -5,9 +5,9 @@ import { choose, chooseAccount, createConsent, exchanges, status } from "../../.
 import type { Net } from "../../../src/contracts/services.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
-import { receiveRequest, requests } from "../../../src/contracts/agent.ts";
+import { receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
-import { allow, evidence, letters, send, stop } from "../../../src/contracts/delivery.ts";
+import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
 import { triggers, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { unlinkRecords, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, digestOf, sendings, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
@@ -386,7 +386,7 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   await redraw();
   assert.doesNotMatch(ui.win.document.body.textContent!, /Send request/, "the same confirmed device and agent do not ask again");
   assert.ok("done" in await again);
-  await alice.copy(bob);
+  await bob.rest(); await alice.copy(bob);
   assert.equal(alice.program.runs.length, 2);
   const reasons = await list.find({ ...query, asksAgents: false }) as readonly Row[];
   assert.equal(reasons.some(item => item.is === "agent" && item.place), false, "a reason field has Send but cannot ask an agent");
@@ -514,4 +514,120 @@ test("an interrupted run is not launched again, even if its receipt has not cros
   await bob.restart(); await bob.copy(alice);
   assert.equal(alice.program.runs.length, 1);
   assert.equal((await bob.state(request)).events.at(-1)?.why, "interrupted");
+});
+
+for (const frameMode of ["immediate", "coalesced"] as const) for (const approval of ["fresh-once", "remembered"] as const) test("final receipt under " + frameMode + " frame with " + approval + " approval keeps owner-only rights, exact destination and resists delayed duplicates", { tags: ["delivery.reach", "delivery.proof", "delivery.once", "delivery.check"] }, async t => {
+  const { alice, bob } = await pair(t);
+  if (approval === "remembered") await alice.permit(bob);
+  const key = frameMode + "-" + approval;
+  const { request } = await bob.send(alice, key);
+  const next = Promise.withResolvers<void>(), frame = alice.clock.frame, write = Promise.withResolvers<void>();
+  let held = false;
+  if (frameMode === "coalesced") {
+    alice.disk.hook = async kind => {
+      if (kind === "write" && alice.orbit.me.get(requests, request)?.state === "publishing") {
+        held = true;
+        alice.clock.frame = () => next.promise;
+      }
+    };
+    const origOnce = alice.orbit.work.once.bind(alice.orbit.work);
+    let slowed = false;
+    alice.orbit.work.once = (jobKey, lane, run, also, owner) => {
+      if (!slowed && jobKey === "delivery:delivery" && held) {
+        slowed = true;
+        return origOnce(jobKey, lane, async () => {
+          for (let i = 0; i < 8; i++) await Promise.resolve();
+          return await run();
+        }, also, owner);
+      }
+      return origOnce(jobKey, lane, run, also, owner);
+    };
+    alice.program.work = async handoff => {
+      await write.promise;
+      try { return await alice.reply(handoff); }
+      finally {
+        delete alice.disk.hook;
+        alice.clock.frame = frame;
+        next.resolve();
+      }
+    };
+  }
+  await alice.copy(bob);
+  if (approval === "fresh-once") {
+    assert.equal((await alice.state(request)).state, "arrived");
+    await alice.press(allow, { request, agent, key: bob.address.key, allow: true });
+  }
+  if (frameMode === "coalesced") {
+    await bob.copy(alice);
+    assert.equal((await bob.state(request)).state, "started");
+    write.resolve();
+    await next.promise;
+    await alice.rest();
+    assert.equal(held, true);
+  }
+  assert.equal(alice.orbit.me.get(requests, request)?.state, "answered");
+  assert.deepEqual((await alice.state(request)).events.map(event => event.state), ["sent", "arrived", "started", "answered"]);
+  await bob.copy(alice);
+  assert.deepEqual((await bob.state(request)).events.map(event => event.state), ["sent", "arrived", "started", "answered"]);
+  const origin = alice.orbit.me.get(comments, commentOf(key));
+  const reply = alice.orbit.me.get(comments, commentOf(request + "/reply"));
+  assert.ok(origin && reply);
+  assert.equal(reply.after, origin.comment);
+  assert.equal(reply.thread, origin.thread);
+  assert.equal(reply.$.made.by?.person, alice.person);
+  assert.equal(reply.$.made.by?.agent?.id, agent);
+  assert.equal(reply.$.made.device, alice.host.id);
+  assert.equal([...alice.orbit.me.all(comments)].filter(row => row.after === origin.comment).length, 1);
+  assert.equal([...alice.orbit.me.all(letters)].filter(row => row.line.includes(request) && row.line.includes('"answered"')).length, 1);
+  assert.equal(alice.program.runs.length, 1);
+  const forged = alice.orbit.as({ person: alice.person, agent: { id: agent, session: "run:forged" } }, "agent");
+  await assert.rejects(async () => forged.call(remember, { id: "forged-receipt" }), { code: "not-trusted" });
+  await assert.rejects(async () => forged.call(publish, { id: "forged-receipt" }), { code: "not-trusted" });
+  if (approval === "fresh-once") {
+    const follow = await bob.send(alice, key + "-second");
+    await alice.copy(bob);
+    assert.equal((await alice.state(follow.request)).state, "arrived");
+    assert.equal(alice.program.runs.length, 1);
+  }
+  alice.clock.advance(10_000); bob.clock.advance(10_000);
+  await alice.copy(bob, line => line.includes(letters.id));
+  await alice.restart(); await bob.restart();
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal([...alice.orbit.me.all(comments)].filter(row => row.after === origin.comment).length, 1);
+  assert.deepEqual((await bob.state(request)).events.map(event => event.state), ["sent", "arrived", "started", "answered"]);
+});
+
+for (const kind of ["sender-withdraw", "owner-stop"] as const) test("cancellation by " + kind + " settles one refused receipt without a reply or restart on delayed duplicate", { tags: ["delivery.reach", "delivery.once", "agent.stop"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  alice.program.work = () => new Promise(() => {});
+  const { request } = await bob.send(alice, kind);
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal((await alice.state(request)).state, "started");
+  if (kind === "sender-withdraw") {
+    await bob.press(stop, { request, to: alice.address });
+    await alice.copy(bob);
+  } else {
+    await bob.copy(alice);
+    assert.equal((await bob.state(request)).state, "started");
+    await alice.press(stopRequest, { request });
+  }
+  const expectedWhy = kind === "sender-withdraw" ? "stopped" : "owner-stop";
+  assert.equal(alice.program.runs[0]!.signal.aborted, true);
+  assert.equal(alice.orbit.me.get(comments, commentOf(request + "/reply")), undefined);
+  assert.equal((await alice.state(request)).state, "refused");
+  assert.equal((await alice.state(request)).events.at(-1)?.why, expectedWhy);
+  await bob.copy(alice);
+  assert.equal((await bob.state(request)).state, "refused");
+  assert.equal((await bob.state(request)).events.at(-1)?.why, expectedWhy);
+  alice.clock.advance(10_000);
+  await alice.copy(bob, line => line.includes(letters.id));
+  await alice.restart();
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal(alice.orbit.me.get(comments, commentOf(request + "/reply")), undefined);
+  assert.equal((await alice.state(request)).state, "refused");
+  assert.equal((await alice.state(request)).events.at(-1)?.why, expectedWhy);
 });
