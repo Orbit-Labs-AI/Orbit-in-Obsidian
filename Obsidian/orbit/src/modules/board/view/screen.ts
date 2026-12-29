@@ -7,6 +7,7 @@ import {
 import type { BoardCache } from "../cache.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
+import { ChosenBar } from "./chosen.ts"
 import { closedLines, displayTool } from "./display.ts"
 import { Faults } from "./faults.ts"
 import { filters, narrowing, wordsOfFilter } from "./find.ts"
@@ -62,7 +63,7 @@ const Shown = component({
     const entries = rows.entries(drawn, view, null)
     if (layout === "table") return h(BoardTable, { key: entries.place, board, entries })
     if (layout === "columns") return lanes.draw(entries)
-    const own = { ...entries, key: entries.place }
+    const own = { ...entries, key: entries.place, chosen: board.chosen }
     return list<Row>(own)
   }
 })
@@ -125,7 +126,8 @@ const BoardPage = component({
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),
       ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() },
-      ...some && !today && { counts: counts() }, ...(some || all) && { more }, foot: h(Foot, { board }),
+      ...some && !today && { counts: counts() }, ...(some || all) && { more },
+      foot: board.chosen.value.size > 0 ? h(ChosenBar, { board, rows }) : h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }
 })
