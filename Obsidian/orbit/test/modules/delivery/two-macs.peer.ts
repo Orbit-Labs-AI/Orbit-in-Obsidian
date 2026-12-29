@@ -8,9 +8,9 @@ import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { openAndPlaceCursor, pollUntil } from "../../../../orbit-collab-core/e2e/lib.mjs";
 import { Hand, pastFirstPage, shows } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
-import { OrbitAdapter } from "../../kit/two-host/app.ts";
+import { OrbitAdapter, resolvePendingIdentity } from "../../kit/two-host/app.ts";
 import { machineTag } from "../../kit/two-host/machine.ts";
-import { ensureTeamGuard } from "../../kit/two-host/team-guard.ts";
+import { startOrbitTeam } from "../../kit/two-host/team-guard.ts";
 import type { PeerOrder } from "./two-macs.run.ts";
 
 const SSH_CMD =
@@ -198,7 +198,10 @@ async function launch(firstBoot: boolean): Promise<void> {
   await hand.run(routeToStandIn, standIn.port, Object.values(hosts));
   const { missing } = await host.enablePlugins(["orbit"]);
   if (missing.length) throw new Error(`plugins did not start: ${missing.join(", ")}`);
-  await hand.until("orbit kernel runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running));
+  await hand.until("orbit kernel runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
+  if (await hand.run(resolvePendingIdentity)) {
+    await hand.until("orbit kernel runs after identity choice", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
+  }
   await hand.run(async () => {
     const plugin = (window as any).app.plugins.plugins.orbit;
     await plugin.running.orbit.settled;
@@ -207,7 +210,7 @@ async function launch(firstBoot: boolean): Promise<void> {
   await pastFirstPage(hand);
   await callOp("config.update", { set: { "ui.language": "en" }, for: "device" }, true);
   if (firstBoot) {
-    await ensureTeamGuard((operation, input, press) => callOp(operation, input, press), { canFound: order.role === "alice" });
+    await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: order.role === "alice" });
   }
   await openAndPlaceCursor(host, NOTE, NOTE_QUOTE);
 }
