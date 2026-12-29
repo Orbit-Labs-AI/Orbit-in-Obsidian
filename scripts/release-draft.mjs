@@ -8,10 +8,13 @@ import {
   BUILD_FILES,
   CHECKSUMS_FILE,
   EDITIONS,
-  INSTALLER_BUNDLES,
   INSTALLER_FILES,
+  NOTICES_FILE,
+  OFFLINE_INSTALLER,
   RELEASE_DESCRIPTOR_FILE,
 } from "../Obsidian/installer/editions.mjs";
+
+import { offlineInstaller, pluginArchive } from "../Obsidian/installer/package-release.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 }).trim();
 const ORBIT_TAG_PREFIX = EDITIONS.orbit.tagPrefix;
@@ -21,12 +24,24 @@ const DESCRIPTOR_KEYS = Object.freeze([
 ]);
 const FILE_RECORD_KEYS = Object.freeze(["sha256", "size"]);
 
+export function isOrbitVersion(version) {
+  if (typeof version !== "string") return false;
+  try {
+    orbitVersion(version);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function releaseVersion(tag) {
   if (typeof tag !== "string" || !tag.startsWith(ORBIT_TAG_PREFIX)) {
     throw new Error(`Expected a unified Orbit tag starting with ${ORBIT_TAG_PREFIX}`);
   }
   const version = tag.slice(ORBIT_TAG_PREFIX.length);
-  orbitVersion(version);
+  if (!isOrbitVersion(version)) {
+    throw new Error(`Expected a unified Orbit version tag like ${ORBIT_TAG_PREFIX}0.1.0 or ${ORBIT_TAG_PREFIX}0.1.0-dev.24`);
+  }
   return version;
 }
 
@@ -65,6 +80,64 @@ function verifyFileMap(expected, actual, label) {
   }
 }
 
+function verifyChecksums(text, digests, exact = false) {
+  const sumLines = text.trimEnd().split(/\r?\n/);
+  const listed = new Map();
+  for (const line of sumLines) {
+    const match = /^([0-9a-f]{64})  ([^\s/]+)$/.exec(line);
+    if (!match || listed.has(match[2])) throw new Error(`Invalid ${CHECKSUMS_FILE} line: ${line}`);
+    listed.set(match[2], match[1]);
+  }
+  if (exact && listed.size !== Object.keys(digests).length) throw new Error(`${CHECKSUMS_FILE} file count mismatch`);
+  for (const [file, info] of Object.entries(digests)) {
+    if (listed.get(file) !== info.sha256) throw new Error(`${CHECKSUMS_FILE} mismatch for ${file}`);
+  }
+  return listed;
+}
+
+function verifyDescriptor(descriptor, manifest, tag, version, archive, digests) {
+  if (!descriptor || typeof descriptor !== "object" || Array.isArray(descriptor)) {
+    throw new Error("Invalid release.json object");
+  }
+  if (JSON.stringify(Object.keys(descriptor).sort()) !== JSON.stringify(DESCRIPTOR_KEYS)) {
+    throw new Error("Invalid release.json keys");
+  }
+  if (descriptor.schema !== 1) throw new Error("Invalid schema in release.json");
+  if (descriptor.id !== manifest.id) throw new Error("Invalid id in release.json");
+  if (descriptor.name !== manifest.name) throw new Error("Mismatched name in release.json");
+  if (descriptor.version !== version) throw new Error("Invalid version in release.json");
+  if (descriptor.tag !== tag) throw new Error("Invalid tag in release.json");
+  if (descriptor.minAppVersion !== manifest.minAppVersion) throw new Error("Mismatched minAppVersion in release.json");
+  if (descriptor.prerelease !== version.includes("-")) throw new Error("Invalid prerelease in release.json");
+  if (descriptor.archive !== archive) throw new Error("Invalid archive in release.json");
+  verifyFileMap(descriptor.pluginFiles, Object.fromEntries(BUILD_FILES.map(n => [n, digests[n]])), "pluginFiles");
+}
+
+export function verifyInstallSource(folder, built) {
+  const sidecar = name => {
+    const file = join(folder, name);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isFile() || !stat.size) throw new Error(`Empty or linked ${name}`);
+    return readFileSync(file);
+  };
+  const sums = sidecar(CHECKSUMS_FILE);
+  const descriptor = sidecar(RELEASE_DESCRIPTOR_FILE);
+  if (!sums && !descriptor) return;
+  if (!sums) throw new Error(`Missing ${CHECKSUMS_FILE}`);
+  const manifest = JSON.parse(built["manifest.json"]);
+  const archive = `${ORBIT_ID}-${manifest.version}.zip`;
+  const files = descriptor ? { ...built, [RELEASE_DESCRIPTOR_FILE]: descriptor } : built;
+  const digests = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, { size: data.length, sha256: sha256Hex(data) }]));
+  const listed = verifyChecksums(sums.toString("utf8"), digests);
+  if (!descriptor) {
+    if (listed.has(RELEASE_DESCRIPTOR_FILE) || listed.has(archive)) throw new Error(`Missing ${RELEASE_DESCRIPTOR_FILE}`);
+    return;
+  }
+  const tag = ORBIT_TAG_PREFIX + manifest.version;
+  verifyDescriptor(JSON.parse(descriptor), manifest, tag, releaseVersion(tag), archive, digests);
+}
+
 export function verifyFiles(tag, folder) {
   const version = releaseVersion(tag);
   if (!lstatSync(folder).isDirectory()) throw new Error("Expected a release directory");
@@ -76,7 +149,8 @@ export function verifyFiles(tag, folder) {
     RELEASE_DESCRIPTOR_FILE,
     CHECKSUMS_FILE,
     ...INSTALLER_FILES,
-    ...Object.keys(INSTALLER_BUNDLES),
+    NOTICES_FILE,
+    OFFLINE_INSTALLER,
   ]);
   for (const file of entries) {
     const stat = lstatSync(join(folder, file));
@@ -100,34 +174,16 @@ export function verifyFiles(tag, folder) {
       return [file, { size: data.length, sha256: sha256Hex(data) }];
     }),
   );
-  const sumLines = readFileSync(join(folder, CHECKSUMS_FILE), "utf8").trimEnd().split("\n");
-  const listed = new Map();
-  for (const line of sumLines) {
-    const match = /^([0-9a-f]{64})  ([^\s/]+)$/.exec(line);
-    if (!match || listed.has(match[2])) throw new Error(`Invalid ${CHECKSUMS_FILE} line: ${line}`);
-    listed.set(match[2], match[1]);
-  }
-  if (listed.size !== Object.keys(digests).length) throw new Error(`${CHECKSUMS_FILE} file count mismatch`);
-  for (const [file, info] of Object.entries(digests)) {
-    if (listed.get(file) !== info.sha256) throw new Error(`${CHECKSUMS_FILE} mismatch for ${file}`);
-  }
+  verifyChecksums(readFileSync(join(folder, CHECKSUMS_FILE), "utf8"), digests, true);
   const descriptor = JSON.parse(readFileSync(join(folder, RELEASE_DESCRIPTOR_FILE), "utf8"));
-  if (!descriptor || typeof descriptor !== "object" || Array.isArray(descriptor)) {
-    throw new Error("Invalid release.json object");
-  }
-  if (JSON.stringify(Object.keys(descriptor).sort()) !== JSON.stringify(DESCRIPTOR_KEYS)) {
-    throw new Error("Invalid release.json keys");
-  }
-  if (descriptor.schema !== 1) throw new Error("Invalid schema in release.json");
-  if (descriptor.id !== manifest.id) throw new Error("Invalid id in release.json");
-  if (descriptor.name !== manifest.name) throw new Error("Mismatched name in release.json");
-  if (descriptor.version !== version) throw new Error("Invalid version in release.json");
-  if (descriptor.tag !== tag) throw new Error("Invalid tag in release.json");
-  if (descriptor.minAppVersion !== manifest.minAppVersion) throw new Error("Mismatched minAppVersion in release.json");
-  if (descriptor.prerelease !== version.includes("-")) throw new Error("Invalid prerelease in release.json");
-  if (descriptor.archive !== archive) throw new Error("Invalid archive in release.json");
-  verifyFileMap(descriptor.pluginFiles, Object.fromEntries(BUILD_FILES.map(n => [n, digests[n]])), "pluginFiles");
+  verifyDescriptor(descriptor, manifest, tag, version, archive, digests);
   verifyFileMap(descriptor.assets, Object.fromEntries(Object.entries(digests).filter(([n]) => n !== RELEASE_DESCRIPTOR_FILE)), "assets");
+  const built = Object.fromEntries(BUILD_FILES.map(name => [name, readFileSync(join(folder, name))]));
+  const plugin = pluginArchive(ORBIT_ID, built);
+  if (sha256Hex(plugin) !== digests[archive].sha256) throw new Error("Plugin archive differs from built files");
+  const notices = readFileSync(join(folder, NOTICES_FILE));
+  const bundle = offlineInstaller({ manifest, archive, pluginFiles: descriptor.pluginFiles }, plugin, notices);
+  if (sha256Hex(bundle) !== digests[OFFLINE_INSTALLER].sha256) throw new Error("Offline installer differs from the verified release");
 }
 
 if (import.meta.main) {

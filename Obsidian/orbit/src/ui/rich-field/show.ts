@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
 import { parse } from "../../shared/markdown/parser.ts";
+import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { renderedMarks } from "./rendered.ts";
 import { inDialog } from "./core.ts";
 import { noteOf } from "./field.ts";
@@ -12,7 +13,7 @@ import {
   SAFE_BREAK,
 } from "./safe-markdown.ts";
 import type { Base, FieldHost, Shape, ShowOptions, Tick, Ticked } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { standalone, type FieldLocale, FIELD_WORDS, say } from "./words.ts";
 
 const LINE_BLOCK_LEADER =
   /^(?:[ \t]*#{1,6}(?:[ \t]|$)|[ \t]*[-*+](?:[ \t]|$)|[ \t]*\d{1,9}[.)](?:[ \t]|$)|[ \t]*>|[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$|[ \t]*(?:`{3,}|~{3,})| {4,}|\t|[ \t]*\[[^\]\r\n]+\]:)/;
@@ -33,6 +34,7 @@ export interface DrawOptions {
 }
 
 export interface TickTarget {
+  readonly language?: () => "zh" | "en";
   readonly el: HTMLElement;
   readonly text: () => string;
   readonly onTick: (tick: Tick) => Promise<Ticked>;
@@ -83,33 +85,45 @@ export function stripHtmlCommentBlocks(text: string): string {
   return out;
 }
 
-export function gaps(text: string): number[] {
-  const tree = parse(text);
-  const visible = tree.roots.filter(block => {
+/** The blocks that have an element of their own at rest: all footnotes together have one. */
+function drawnRoots(tree: MarkdownTree): readonly Block[] {
+  let hasFootnotes = false;
+  return tree.roots.filter(block => {
     if (block.kind === "comment" || block.kind === "linkDefinition") return false;
     if (block.kind === "html") {
-      const loc = tree.locate(block);
-      if (isHtmlCommentBlock(text, loc.from, loc.to)) return false;
+      const { from, to } = tree.locate(block);
+      return !isHtmlCommentBlock(tree.text, from, to);
     }
-    return true;
+    if (block.kind !== "footnote") return true;
+    const isFirst = !hasFootnotes;
+    hasFootnotes = true;
+    return isFirst;
   });
-  const found: number[] = [];
-  let prevEnd = -1;
-  let first = true;
-  let sawFootnote = false;
-  for (const block of visible) {
-    if (block.kind === "footnote") {
-      if (sawFootnote) continue;
-      sawFootnote = true;
-    }
-    const loc = tree.locate(block);
-    if (!first) {
-      found.push(Math.max(0, loc.line - prevEnd - 1));
-    }
-    prevEnd = loc.endLine;
-    first = false;
-  }
-  return found;
+}
+
+/** The empty lines before each block but the first. */
+const between = (tree: MarkdownTree, blocks: readonly Block[]): number[] =>
+  blocks.slice(1).map((block, at) => Math.max(0, tree.locate(block).line - tree.locate(blocks[at]!).endLine - 1));
+
+export function gaps(text: string): number[] {
+  const tree = parse(text);
+  return between(tree, drawnRoots(tree));
+}
+
+const HOLDS_BLOCKS = new Set<Block["kind"]>(["list", "item", "quote"]);
+
+/** An empty line in a list or a quote is as high at rest as in the editor. A callout is the same drawing of Obsidian in both. */
+function spaceInside(tree: MarkdownTree, { kind, children }: Block, el: Element): void {
+  if (!HOLDS_BLOCKS.has(kind)) return;
+  const parts = Array.from(el.children).filter(one => one.matches("li, p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6")) as HTMLElement[];
+  const isTight = kind === "item" && children[0]?.kind === "paragraph" && parts[0]?.tagName !== "P";
+  const blocks = isTight ? children.slice(1) : children;
+  if (parts.length !== blocks.length) return;
+  const lines = [0, ...between(tree, blocks)];
+  parts.forEach((part, at) => {
+    if (lines[at]) part.style.setProperty("margin-block-start", `calc(${lines[at]} * var(--orbit-field-line))`, "important");
+    spaceInside(tree, blocks[at]!, part);
+  });
 }
 
 export function boxesIn(text: string): readonly ChecklistBox[] {
@@ -184,11 +198,12 @@ export async function draw(
     joinBreaks(next);
     flattenLineBlocks(next);
   } else {
-    const before = gaps(text);
-    const blocks = Array.from(next.children).slice(1) as HTMLElement[];
-    if (before.length === blocks.length) {
+    const tree = parse(text), roots = drawnRoots(tree), blocks = Array.from(next.children) as HTMLElement[];
+    if (roots.length === blocks.length) {
+      const lines = [1, ...between(tree, roots)];
       blocks.forEach((block, at) => {
-        if (before[at] !== 1) block.style.setProperty("--orbit-field-gap", String(before[at]));
+        if (lines[at] !== 1) block.style.setProperty("--orbit-field-gap", String(lines[at]));
+        spaceInside(tree, roots[at]!, block);
       });
     }
   }
@@ -270,7 +285,7 @@ export function handleCheckboxTick(
       outcome =
         raw && typeof raw === "object" && ("done" in raw || "failed" in raw)
           ? raw
-          : { failed: say(FIELD_WORDS.noAnswer, detectLanguage(target.el.ownerDocument.defaultView)) };
+          : { failed: say(FIELD_WORDS.noAnswer, target.language?.() ?? standalone.peek()) };
     } catch (error) {
       outcome = { failed: error instanceof Error ? error.message : String(error) };
     }
@@ -352,6 +367,7 @@ export function lively(
 export class Shown extends Component {
   readonly el: HTMLElement;
   readonly #app: App;
+  readonly #language: FieldLocale;
   readonly #shape: Shape;
   readonly #external: boolean;
   readonly #note: () => string;
@@ -366,6 +382,7 @@ export class Shown extends Component {
     app: App,
     parent: HTMLElement,
     options: {
+      readonly language?: FieldLocale;
       readonly text: string;
       readonly external?: boolean;
       readonly shape?: Shape;
@@ -375,6 +392,7 @@ export class Shown extends Component {
   ) {
     super();
     this.#app = app;
+    this.#language = options.language ?? standalone;
     this.#shape = options.shape ?? "short";
     this.#external = options.external === true;
     this.#note = options.note;
@@ -393,7 +411,7 @@ export class Shown extends Component {
       this.#onTick
         ? (box, event) =>
             handleCheckboxTick(box, event, {
-              el: this.el,
+              el: this.el, language: () => this.#language.peek(),
               text: () => this.#text,
               onTick: this.#onTick!,
               onResult: ({ base, text }) => {
@@ -450,7 +468,7 @@ export class Shown extends Component {
       this.#errorBar.setAttribute("role", "status");
       this.el.after(this.#errorBar);
     }
-    const lang = detectLanguage(doc.defaultView);
+    const lang = this.#language.peek();
     const prefix = say(FIELD_WORDS.notSaved, lang);
     const spacer = lang === "zh" ? "" : " ";
     this.#errorBar.textContent = `${prefix}${spacer}${reason}`;
@@ -466,6 +484,7 @@ export class Shown extends Component {
 
 export function createShow(host: FieldHost, parent: HTMLElement, options: ShowOptions): Shown {
   const shown = new Shown(host.app, parent, {
+    language: host.language ?? standalone,
     text: options.text,
     ...(options.shape ? { shape: options.shape } : {}),
     note: options.external ? () => "" : noteOf(host.app, options.note),

@@ -1,0 +1,576 @@
+import {
+  collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
+  type Look, type Of, type Rec, type Words,
+} from "../kernel/index.ts";
+import type { State, Why } from "./agent.ts";
+import type { RequestKey } from "./mention.ts";
+import { processes } from "./services.ts";
+
+export const crewLimits = {
+  maxDepth: 2,
+  maxAtOnce: 4,
+  maxParts: 12,
+  maxProgramPaths: 20,
+  maxModels: 1_000,
+  maxActivity: 240,
+  maxOutputBytes: 8 * 1024 * 1024,
+  maxTimeoutMinutes: 240,
+} as const;
+
+const partStates = ["waiting", "working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
+const partReasons = [
+  "expired", "interrupted", "unclear", "unavailable", "limit", "provider",
+  "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed", "signed-out", "program", "tools",
+] as const satisfies readonly [Why, ...Why[]];
+
+export const programKinds = {
+  claude: { zh: "Claude Code", en: "Claude Code" },
+  codex: { zh: "Codex", en: "Codex" },
+  agy: { zh: "Antigravity", en: "Antigravity" },
+  pi: { zh: "Pi", en: "Pi" },
+} as const satisfies Record<string, Words>;
+export type ProgramKind = keyof typeof programKinds;
+
+export const programBounds = {
+  "read-only": { zh: "仅读取并回答", en: "Read and answer only" },
+  "orbit-tools": { zh: "仅通过 Orbit 操作修改", en: "Changes only through Orbit’s operations" },
+  "unbounded-own": { zh: "按程序自己的权限（只为本人回答）", en: "By the program’s own permissions (answers only its own person)" },
+} as const satisfies Record<string, Words>;
+export type ProgramBound = keyof typeof programBounds;
+
+/** The model of a program that follows its own settings. */
+export const OWN_MODEL = "default";
+
+/** All that a check asks of a program. It costs nothing and loads nothing that somebody has added to the program. */
+export const probes = {
+  version: ["--version"],
+  models: ["--no-extensions", "--no-mcp", "--offline", "--list-models"],
+} as const;
+
+export const programStatuses = {
+  unchecked: { zh: "还没有检查", en: "Not checked yet" },
+  ready: { zh: "已安装", en: "Installed" },
+  missing: { zh: "没有找到", en: "Not found" },
+  "refused-wrapper": { zh: "只找到启动脚本", en: "Only a launcher script found" },
+  failed: { zh: "没有正常回应检查", en: "Didn’t answer the check" },
+} as const satisfies Record<string, Words>;
+export type ProgramStatus = keyof typeof programStatuses;
+
+/** Orbit never looks for a sign-in. It knows only what the program said when it was last asked. */
+export const signIns = {
+  unknown: { zh: "还不知道是否已登录", en: "Not known yet" },
+  in: { zh: "已登录", en: "Signed in" },
+  out: { zh: "没有登录", en: "Not signed in" },
+} as const satisfies Record<string, Words>;
+export type SignIn = keyof typeof signIns;
+
+export const costSources = {
+  reported: { zh: "程序上报", en: "Reported by program" },
+  estimated: { zh: "按用量估算", en: "Estimated from tokens" },
+  unknown: { zh: "未提供费用", en: "Cost not reported" },
+} as const satisfies Record<string, Words>;
+export type CostSource = keyof typeof costSources;
+
+export const costScopes = {
+  attempt: { zh: "本次尝试", en: "This attempt" },
+  turn: { zh: "本轮问答", en: "This turn" },
+  session: { zh: "整段会话", en: "Whole session" },
+  subtree: { zh: "含子任务累计", en: "Cumulative with child parts" },
+} as const satisfies Record<string, Words>;
+export type CostScope = keyof typeof costScopes;
+
+export const crewRefusals = {
+  "desktop-only": {
+    zh: "其他 Agent 程序只能在电脑上运行。你可以在这里请 AlphainO 回答，或通过跨设备投递请求你电脑上的程序。",
+    en: "External agent programs run only on a computer. Ask AlphainO here, or ask a program on your computer through delivery.",
+  },
+  unbounded: {
+    zh: "这个程序的权限无法限制在 Orbit 操作内，因此只为本人只读回答，不能替他人执行。",
+    en: "This program’s own permissions cannot be limited to Orbit’s operations, so it only answers for its own person.",
+  },
+  "cross-person": {
+    zh: "来自他人的请求不能拆分成多个 Agent 分工执行。",
+    en: "A request from another person cannot be split among several agents.",
+  },
+  "depth-limit": {
+    zh: "分工最多嵌套两层，不能继续向下拆分。",
+    en: "Swarm parts can go at most two levels deep.",
+  },
+  "parts-limit": {
+    zh: "同一次请求最多拆分为 12 个子任务。",
+    en: "One request can split into at most 12 parts in all.",
+  },
+  "at-once-limit": {
+    zh: "同时运行的子任务已达上限，请等待其中一个结束。",
+    en: "The limit on parts running at once is reached; wait for one to finish.",
+  },
+  "not-running": {
+    zh: "只有正在运行中的请求才能拆分或停止子任务。",
+    en: "Only an active run can start or stop a part.",
+  },
+  "program-missing": {
+    zh: "这台电脑上没有找到对应的 Agent 程序。",
+    en: "This agent program was not found on this computer.",
+  },
+  "not-connected": {
+    zh: "请先检查这个程序，再连接它。",
+    en: "Check this program first, then connect it.",
+  },
+  "notice-changed": {
+    zh: "说明刚刚变了，请再看一遍。",
+    en: "The notice has just changed. Please read it again.",
+  },
+  "not-trusted": {
+    zh: "只有这台设备的本人可以管理其他 Agent 程序或停止分工。",
+    en: "Only the person of this device can manage external agent programs or stop swarm parts.",
+  },
+} as const satisfies Record<string, Words>;
+export type CrewRefusal = keyof typeof crewRefusals;
+export const crewCannot = (code: CrewRefusal, says: Words = crewRefusals[code]): Refusal => new Refusal(code, says);
+
+const wordsShape = shape({ zh: text(1_000), en: text(1_000) });
+
+export const programModel = shape({
+  model: text(200),
+  name: text(120),
+  levels: list(text(40), 16),
+  blocked: orNull(wordsShape),
+});
+export type ProgramModel = Of<typeof programModel>;
+
+export const costRecord = shape({
+  inputTokens: whole(0, Number.MAX_SAFE_INTEGER),
+  outputTokens: whole(0, Number.MAX_SAFE_INTEGER),
+  cacheReadTokens: whole(0, Number.MAX_SAFE_INTEGER),
+  amount: orNull(number(0, 1_000_000)),
+  currency: orNull(text(12)),
+  source: one(costSources),
+  scope: one(costScopes),
+  cumulative: flag(),
+});
+export type CostRecord = Of<typeof costRecord>;
+
+export const programs = collection({
+  id: "agent.programs",
+  feature: "agent.programs",
+  name: { zh: "本机可用的 Agent 程序", en: "Agent programs on this computer" },
+  place: "device",
+  key: { program: key("program") },
+  fields: {
+    status: one(programStatuses),
+    executable: maybe(text(600)),
+    version: maybe(text(80)),
+    models: list(programModel, crewLimits.maxModels),
+    why: maybe(wordsShape),
+    place: maybe(text(400)),
+    checkedAt: text(40),
+    agreed: maybe(text(80)),
+  },
+});
+export type ProgramRow = Rec<typeof programs>;
+
+export const swarmParts = collection({
+  id: "agent.parts",
+  feature: "agent.swarm",
+  name: { zh: "分工子任务", en: "Swarm parts" },
+  place: "device",
+  key: { part: key("part") },
+  fields: {
+    root: text<RequestKey>(80),
+    parent: text<RequestKey>(80),
+    request: text<RequestKey>(80),
+    run: maybe(key("run")),
+    depth: whole(1, crewLimits.maxDepth),
+    agent: text(40),
+    title: text(200),
+    model: maybe(text(200)),
+    thinking: maybe(text(80)),
+    state: one(partStates),
+    activity: text(crewLimits.maxActivity),
+    why: maybe(one(partReasons)),
+    cost: maybe(costRecord),
+    result: maybe(text(200_000)),
+    session: text(80),
+    startedAt: text(40),
+    endedAt: maybe(text(40)),
+  },
+  quiet: ["activity", "cost", "result"],
+});
+export type SwarmPartRow = Rec<typeof swarmParts>;
+export type PartKey = KeyOfPart;
+type KeyOfPart = SwarmPartRow["part"];
+
+export const atOnce = setting({
+  id: "agent.at-once",
+  agent: "asks",
+  feature: "agent.limits",
+  for: "device",
+  level: "advanced",
+  at: "agents/runs",
+  order: 10,
+  type: whole(1, 8, { zh: "个请求", en: "requests" }),
+  normal: 2,
+  name: { zh: "同时处理的请求", en: "Requests at the same time" },
+  short: { zh: "同时处理", en: "At the same time" },
+  what: { zh: "其余请求排队，轮到时自动开始。", en: "The others wait in line and begin by themselves." },
+  words: [
+    { zh: "并发 同时 排队 数量", en: "parallel concurrency queue" },
+    { zh: "Agent 太占电脑", en: "agents slow down my computer" },
+  ],
+  says: {
+    some: { zh: "这台设备同时处理 {<n> 个请求}。", en: "This device works on {<n|request|requests>} at once." },
+  },
+});
+
+export const dailyRemote = setting({
+  id: "agent.daily-remote", feature: "agent.limits", agent: "asks", for: "device", level: "advanced", at: "agents/runs", order: 15,
+  when: { workspace: "team" },
+  type: whole(0, 1_000, { zh: "个请求", en: "requests" }), normal: 20,
+  name: {zh: "每天可接收的异地请求数",en: "Daily remote requests"}, short: {zh: "每天的请求",en: "Daily requests"},
+  what: {zh: "这台设备每天接收的异地请求总数，零表示不接收，按本地午夜重置，不计自己的其他设备。",en: "The limit on this device resets at local midnight and excludes your own devices; zero blocks all requests from other people."},
+  words: [{zh: "每天 上限 次数 异地 远程",en: "daily limit remote requests"}],
+  says: {some: {zh: "这台设备每天最多接收 {<n> 个异地请求}。",en: "Accept at most {<n|request|requests>} per day from other people on this device."}},
+});
+
+export const maxMinutes = setting({
+  id: "agent.minutes",
+  agent: "asks",
+  feature: "agent.limits",
+  for: "person",
+  level: "advanced",
+  at: "agents/runs",
+  order: 20,
+  type: whole(1, crewLimits.maxTimeoutMinutes, { zh: "分钟", en: "minutes" }),
+  normal: 60,
+  name: { zh: "一次最长运行多久", en: "Longest run" },
+  short: { zh: "一次最长", en: "Longest run" },
+  what: { zh: "到时间后停下，已经做的保留，可以继续。", en: "Then it stops; what is done stays, and it can go on." },
+  words: [
+    { zh: "时间 限制 超时 运行多久", en: "time limit timeout duration" },
+    { zh: "Agent 中途停了", en: "agent stopped halfway" },
+  ],
+  says: {
+    some: { zh: "Agent 一次最多运行 {<n> 分钟}。", en: "An agent runs for at most {<n|minute|minutes>} at a time." },
+  },
+});
+
+export const programPaths = setting({
+  id: "agent.program-paths",
+  agent: "asks",
+  feature: "agent.programs",
+  for: "device",
+  level: "advanced",
+  when: { device: "computer" },
+  at: "agents/runs",
+  order: 40,
+  type: list(text(400), crewLimits.maxProgramPaths),
+  normal: [],
+  name: { zh: "其他 Agent 程序的位置", en: "Where other agent programs are" },
+  short: { zh: "其他 Agent 程序", en: "Other agent programs" },
+  what: { zh: "只在 Orbit 找不到已经安装的程序时需要。", en: "Needed only where Orbit doesn't find an installed program." },
+  words: [
+    { zh: "Claude Codex Pi 路径 外部 Agent 命令行", en: "claude codex pi path outside agent command line" },
+    { zh: "找不到 Claude Code 找不到 Codex", en: "claude code not found codex not found" },
+  ],
+  says: {
+    none: { zh: "这台设备{自动查找}其他 Agent 程序。", en: "This device {finds other agent programs by itself}." },
+    one: { zh: "这台设备为 {<first>} 指定了位置，其余自动查找。", en: "This device looks for {<first>} where I said and finds the others by itself." },
+    some: { zh: "这台设备为 {<n> 个 Agent 程序}指定了位置，其余自动查找。", en: "This device looks for {<n> agent programs} where I said and finds the others by itself." },
+  },
+});
+
+export const programsSettingsPart = settingsPart({
+  id: "agent.programs",
+  feature: "agent.programs",
+  name: { zh: "其他 Agent 程序", en: "Other agent programs" },
+  icon: "terminal",
+});
+
+export const swarmDialog = dialog({
+  id: "agent.swarm",
+  feature: "agent.swarm",
+  name: { zh: "分工进度", en: "Swarm progress" },
+  icon: "git-fork",
+  size: "medium",
+  input: shape({ request: key("request") }),
+});
+
+/** `says` is one true sentence about now, and `act` the one thing that leads on from there. `provider` is empty where the program itself lets him choose one. */
+const programView = shape({
+  kind: one(programKinds),
+  agent: text(40),
+  name: text(80),
+  provider: orNull(text(80)),
+  status: one(programStatuses),
+  connected: flag(),
+  signIn: one(signIns),
+  says: wordsShape,
+  act: orNull(one(["check", "choose"])),
+  notice: shape({ id: text(80), says: wordsShape }),
+  bounds: one(programBounds),
+  executable: orNull(text(600)),
+  version: orNull(text(80)),
+  models: list(programModel, crewLimits.maxModels),
+  why: orNull(wordsShape),
+  checkedAt: orNull(moment()),
+});
+export type ProgramSummary = Of<typeof programView>;
+
+export const listPrograms = operation({
+  id: "agent.list-programs",
+  feature: "agent.programs",
+  does: "read",
+  agent: "may",
+  name: { zh: "列出其他 Agent 程序", en: "List external agent programs" },
+  what: {
+    zh: "说明 Claude Code、Codex、Antigravity 和 Pi 在这台电脑上是否已安装、已连接，以及连接前要读的说明；在手机和平板上说明它们在电脑上运行。",
+    en: "Says for Claude Code, Codex, Antigravity and Pi whether each is installed and connected on this computer, with the notice to read before connecting. On a phone or tablet it says that they run on a computer.",
+  },
+  input: shape({}),
+  output: shape({
+    canRunHere: flag(),
+    note: orNull(wordsShape),
+    programs: list(programView, 20),
+  }),
+  example: { input: {} },
+});
+
+export const scanPrograms = operation({
+  id: "agent.scan-programs",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "never",
+  uses: [processes],
+  name: { zh: "检查本机 Agent 程序", en: "Check external agent programs" },
+  what: {
+    zh: "本人点按后，在这台电脑上找到这些 Agent 程序，并只问它们的版本和模型列表，不产生费用。",
+    en: "On the person’s press, finds these agent programs on this computer and asks them only for their version and list of models, which costs nothing.",
+  },
+  input: shape({ kinds: maybe(list(one(programKinds), 4)) }),
+  output: shape({ programs: list(programView, 20) }),
+  writes: [writes(programs, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt", "agreed"] })],
+  example: { input: {} },
+});
+
+export const connectProgram = operation({
+  id: "agent.connect-program",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "连接 Agent 程序", en: "Connect an agent program" },
+  what: {
+    zh: "本人读过说明后，同意在这台电脑上把自己的问题交给这个程序。说明有变化时会再问一次。",
+    en: "After reading the notice, the person agrees that his questions go to this program on this computer. A changed notice asks again.",
+  },
+  input: shape({ kind: one(programKinds), notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
+  writes: [writes(programs, { fields: ["agreed"] })],
+  refuses: {
+    "not-connected": crewRefusals["not-connected"],
+    "notice-changed": crewRefusals["notice-changed"],
+  },
+});
+
+export const disconnectProgram = operation({
+  id: "agent.disconnect-program",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "断开 Agent 程序", en: "Disconnect an agent program" },
+  what: {
+    zh: "从现在起不再把问题交给这个程序，正在进行的回答也会停止。",
+    en: "From now on no question goes to this program, and an answer it is working on stops.",
+  },
+  input: shape({ kind: one(programKinds) }),
+  writes: [writes(programs, { fields: ["agreed"] })],
+  example: { input: { kind: "claude" } },
+});
+
+export const noteModels = operation({
+  id: "agent.note-models",
+  feature: "agent.programs",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "记下程序提供的模型", en: "Note the models that a program offers" },
+  what: {
+    zh: "只由提问的运行自己记录：程序在回答之前列出的模型和思考档位，供下次选择。",
+    en: "Recorded only by the run that asks: the models and thinking levels that the program named before it answered, to choose from next time.",
+  },
+  input: shape({ run: key("run"), kind: one(programKinds), models: list(programModel, crewLimits.maxModels) }),
+  writes: [writes(programs, { fields: ["models"] })],
+  refuses: { over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" } },
+});
+
+export const askProgram = operation({
+  id: "agent.ask-program",
+  feature: "agent.programs",
+  does: "reach",
+  agent: "may",
+  uses: [processes],
+  name: { zh: "把问题交给 Agent 程序", en: "Hand a question to an agent program" },
+  what: {
+    zh: "只由处理请求的运行自己调用：把本人确认过的问题和要读的内容交给他连接的程序，每次运行只交一次。",
+    en: "Called only by the run that works on a request: hands the confirmed question and what is read for it to the program he has connected, once for each run.",
+  },
+  input: shape({ request: key("request"), run: key("run") }),
+  says: (_, language) => language === "zh" ? "把问题交给 Agent 程序" : "Hand the question to an agent program",
+  refuses: { over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" } },
+});
+
+export const startPart = operation({
+  id: "agent.start-part",
+  feature: "agent.swarm",
+  does: "write",
+  agent: "may",
+  name: { zh: "分出一个子任务", en: "Start a swarm part" },
+  what: {
+    zh: "从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多 2 层、同时 4 个、总共 12 个。",
+    en: "Hands one part of an active own-person request to another of your own agents, within 2 levels, 4 at once and 12 in all.",
+  },
+  input: shape({
+    root: key("request", { zh: "顶层请求", en: "Root request" }),
+    parent: key("request", { zh: "父级请求", en: "Parent request" }),
+    agent: text(40, { zh: "交给哪个 Agent", en: "Which agent takes this part" }),
+    title: text(200, { zh: "这一步做什么", en: "Short description of this part" }),
+    prompt: text(60_000, { zh: "给子任务的指令", en: "Prompt for this part" }),
+    model: maybe(orNull(text(200))),
+    thinking: maybe(orNull(text(80))),
+  }),
+  output: shape({ part: key("part"), request: key("request"), depth: whole(1, crewLimits.maxDepth) }),
+  writes: [writes(swarmParts, { create: true })],
+  refuses: {
+    "cross-person": crewRefusals["cross-person"],
+    "depth-limit": crewRefusals["depth-limit"],
+    "parts-limit": crewRefusals["parts-limit"],
+    "at-once-limit": crewRefusals["at-once-limit"],
+    "not-running": crewRefusals["not-running"],
+    "program-missing": crewRefusals["program-missing"],
+    unbounded: crewRefusals.unbounded,
+    "not-trusted": crewRefusals["not-trusted"],
+  },
+  says: ({ agent, title }, language) =>
+    language === "zh" ? `分派子任务给 ${agent}：${title}` : `Assign part to ${agent}: ${title}`,
+  example: {
+    input: {
+      root: "request:k7m2q9xd4p",
+      parent: "request:k7m2q9xd4p",
+      agent: "claude",
+      title: "Check open questions",
+      prompt: "List the unresolved questions in this note.",
+    },
+  },
+});
+
+export type Assignment = Omit<Of<typeof startPart.input>, "root" | "parent">;
+export interface Branch {
+  start(input: Assignment, key: string): Promise<Of<typeof startPart.output>>;
+}
+export interface Crew extends Branch {
+  join(text: string): Promise<string>;
+}
+export interface PartWork extends Branch, Assignment {
+  readonly root: RequestKey;
+  readonly request: RequestKey;
+  readonly depth: number;
+  readonly signal: AbortSignal;
+  progress(activity: string, cost?: CostRecord): Promise<void>;
+}
+export interface PartWorker {
+  readonly owner: string;
+  permits(input: Assignment): boolean;
+  work(part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }>;
+}
+
+export const updatePart = operation({
+  id: "agent.update-part",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "更新子任务进度", en: "Update swarm part progress" },
+  what: {
+    zh: "只由执行该子任务的运行记录当前活动、费用、结果或结束状态。",
+    en: "Recorded only by the executing run for live activity, cost, result or final state.",
+  },
+  input: shape({
+    part: key("part"),
+    run: maybe(key("run")),
+    state: maybe(one(partStates)),
+    activity: maybe(text(crewLimits.maxActivity)),
+    model: maybe(orNull(text(200))),
+    thinking: maybe(orNull(text(80))),
+    why: maybe(orNull(one(partReasons))),
+    cost: maybe(costRecord),
+    result: maybe(text(200_000)),
+    endedAt: maybe(moment()),
+  }),
+  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt", "title"] })],
+  refuses: { "not-running": crewRefusals["not-running"] },
+  example: { input: { part: "part:k7m2q9xd4p", activity: "Reading note" } },
+});
+
+export const stopPart = operation({
+  id: "agent.stop-part",
+  feature: "agent.stop",
+  does: "write",
+  agent: "may",
+  name: { zh: "停止子任务", en: "Stop a swarm part" },
+  what: {
+    zh: "停止一个正在运行的子任务及其下级子任务；其余子任务继续。",
+    en: "Stops one active swarm part and its children while other parts continue.",
+  },
+  input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which part to stop" }) }),
+  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt"] })],
+  refuses: {
+    "not-trusted": crewRefusals["not-trusted"],
+    "not-running": crewRefusals["not-running"],
+  },
+  says: (_, language) => language === "zh" ? "停止一个分工子任务" : "Stop one swarm part",
+  example: { input: { part: "part:k7m2q9xd4p" } },
+});
+
+const partSummary = shape({
+  part: key("part"),
+  root: key("request"),
+  parent: key("request"),
+  request: key("request"),
+  depth: whole(1, crewLimits.maxDepth),
+  agent: text(40),
+  title: text(200),
+  model: orNull(text(200)),
+  thinking: orNull(text(80)),
+  state: one(partStates),
+  activity: text(crewLimits.maxActivity),
+  why: orNull(one(partReasons)),
+  cost: orNull(costRecord),
+  startedAt: moment(),
+  endedAt: orNull(moment()),
+});
+
+export const listParts = operation({
+  id: "agent.list-parts",
+  feature: "agent.swarm",
+  does: "read",
+  agent: "may",
+  name: { zh: "查看分工进度", en: "List swarm parts" },
+  what: {
+    zh: "列出一次请求的所有分工子任务、当前状态、正在做什么以及不重复计算的费用汇总。",
+    en: "Lists every part of a request with its state, current activity and de-duplicated cost summary.",
+  },
+  input: shape({ root: key("request", { zh: "顶层请求", en: "Root request" }) }),
+  output: shape({
+    parts: list(partSummary, crewLimits.maxParts),
+    active: whole(0, crewLimits.maxParts),
+    totalCost: orNull(costRecord),
+  }),
+  example: { input: { root: "request:k7m2q9xd4p" } },
+});
+
+/** The programs of this computer as they stand now, for a module that has to answer at once; none where they can't run. Whoever asks declares that it reads `programs` and `requests`, so that its own answer follows them. */
+export interface ProgramsHere { list(seen: Pick<Look, "get" | "all">): readonly ProgramSummary[] }
+export const programsHere = point<Record<never, never>, ProgramsHere>({
+  id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
+});

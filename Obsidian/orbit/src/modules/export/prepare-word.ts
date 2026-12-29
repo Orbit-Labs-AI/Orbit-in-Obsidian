@@ -1,4 +1,7 @@
-import type { ExportHostAdapter, ExportNoteRef } from "../../platform/export-adapter.ts";
+import { canRegisterPath, fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
+import { getMarkdown } from "../../contracts/export.ts";
+import { Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
+import type { ExportHostAdapter, ExportNoteRef, PdfRenderHost } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Still, StillDocument, StillFootnote, StillImageData } from "../../shared/still.ts";
@@ -6,63 +9,117 @@ import type { StillPaperSize } from "../../shared/still-theme.ts";
 import { detectImageKind, readImageDimensions } from "./image-size.ts";
 import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
 import { walkStill } from "./still-walk.ts";
-import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "./word/index.ts";
+import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "../../shared/word-export.ts";
 
-interface WordInspectionStats {
-  readonly notes: number;
-  readonly headings: number;
-  readonly tables: number;
-  readonly formulas: number;
-  readonly pictures: number;
-  readonly footnotes: number;
+/** What a look at the document makes only once its place is on the sheet, by the data that stands there until then. */
+export type Drawings = ReadonlyMap<StillImageData, () => Promise<Still>>;
+
+export function noNote(): never {
+  throw new Refusal("no-note", getMarkdown.refuses["no-note"]!);
+}
+
+export function protectExports(context: Context, turn: Speaker, adapter: ExportHostAdapter): ExportHostAdapter {
+  let current: Item<Record<string, never>, FileRegister> | undefined;
+  const look = context.look(turn);
+  context.defer(context.items(fileRegister, ([item]) => { current = item; }));
+  const shared = (path: string) => {
+    if (context.signal.aborted || turn.signal.aborted || !canRegisterPath(path)) return false;
+    if (current) return current.code?.privacy(path, look) === "shared";
+    return context.workspace.kind === "solo" && pagePrivacy(context.workspace, path) === "shared";
+  };
+  return {
+    ...adapter, shared,
+    async readNoteMarkdown(note) {
+      if (!shared(note.path)) noNote();
+      const text = await adapter.readNoteMarkdown(note);
+      if (!shared(note.path)) noNote();
+      return text;
+    },
+  };
+}
+
+export class ExportSources {
+  readonly #paths = new Set<string>();
+  readonly #host: PdfRenderHost;
+
+  constructor(host: PdfRenderHost) {
+    this.#host = host;
+  }
+
+  include(path: string) {
+    if (this.#host.shared && !this.#host.shared(path)) noNote();
+    this.#paths.add(path);
+  }
+
+  readonly check = () => {
+    for (const path of this.#paths) if (this.#host.shared && !this.#host.shared(path)) noNote();
+  };
+
+  async read(note: ExportNoteRef) {
+    this.include(note.path);
+    const markdown = await this.#host.readNoteMarkdown(note);
+    this.include(note.path);
+    return markdown;
+  }
 }
 
 export interface WordInspectionResult {
+  readonly check: () => void;
   readonly doc: StillDocument;
+  readonly later: Drawings;
   readonly omissions: readonly ExportOmission[];
-  readonly stats: WordInspectionStats;
+}
+
+interface WordOptions {
+  readonly isLook?: boolean;
+  readonly orbit?: NoteExportWays["orbit"];
 }
 
 function buildNoteWays(
   note: ExportNoteRef,
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
-  options?: { readonly renderDiagrams?: boolean },
+  sources: ExportSources,
+  later?: Map<StillImageData, () => Promise<Still>>,
+  options?: WordOptions,
 ): NoteExportWays {
-  const renderDiagrams = options?.renderDiagrams ?? true;
   return {
     path: note.path,
+    ...(options?.orbit ? { orbit: options.orbit } : {}),
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
-    parseProperties: yaml => adapter.parseFrontmatter("---\n" + yaml + "\n---\n"),
-    note: async ref => {
-      const targetPath = adapter.resolveLink(ref.target, note.path);
+    note: async (ref, from) => {
+      const targetPath = adapter.resolveLink(ref.target, from);
       if (!targetPath) return null;
+      sources.include(targetPath);
       const targetNote = adapter.getNoteByPath(targetPath);
       if (!targetNote) return null;
-      const md = await adapter.readNoteMarkdown(targetNote);
+      const md = await sources.read(targetNote);
       return {
         key: targetNote.path,
         title: targetNote.basename,
         tree: parse(md),
       };
     },
-    picture: async ref => {
-      const resolvedPath = adapter.resolveLink(ref.target, note.path) ?? ref.target;
+    picture: async (ref, from) => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(ref.target)) return null;
+      const resolvedPath = adapter.resolveLink(ref.target, from) ?? ref.target;
+      sources.include(resolvedPath);
       const bytes = await wordAdapter.readBinaryAsset(resolvedPath);
+      sources.include(resolvedPath);
       if (!bytes || bytes.byteLength === 0) return null;
       const kind = detectImageKind(resolvedPath, bytes);
       if (!kind) return null;
       if (kind === "webp") {
-        if (!renderDiagrams) return { data: { kind: "png", bytes }, width: 480, height: 300 };
+        if (later) return { data: { kind: "png", bytes }, ...readImageDimensions(kind, bytes) };
         const drawn = await wordAdapter.pictureToPng?.(bytes, "image/webp");
         return drawn ? { data: { kind: "png", bytes: drawn.png }, width: drawn.width, height: drawn.height } : null;
       }
       const dims = readImageDimensions(kind, bytes);
       if (kind === "svg") {
         const svg = new TextDecoder("utf-8").decode(bytes);
-        const png = renderDiagrams && wordAdapter.rasterizeSvg
+        const png = !later && wordAdapter.rasterizeSvg
           ? await wordAdapter.rasterizeSvg(svg, dims.width, dims.height)
           : null;
         const data: StillImageData = png
@@ -76,34 +133,24 @@ function buildNoteWays(
         height: dims.height,
       };
     },
-    ...(wordAdapter.renderMermaid
-      ? {
-          mermaid: async (source: string) => {
-            if (!renderDiagrams) {
-              return {
-                data: { kind: "svg", svg: "<svg xmlns='http://www.w3.org/2000/svg' width='480' height='240'></svg>" },
-                width: 480,
-                height: 240,
-                says: "Mermaid diagram",
-              };
-            }
-            const rendered = await wordAdapter.renderMermaid!(source, note.path);
-            if (!rendered) return null;
-            const svgNeedsRaster = /var\(\s*--|<foreignObject\b/i.test(rendered.svg);
-            const data: StillImageData = rendered.png
-              ? svgNeedsRaster
-                ? { kind: "png", bytes: rendered.png }
-                : { kind: "svg", svg: rendered.svg, fallback: { kind: "png", bytes: rendered.png } }
-              : { kind: "svg", svg: rendered.svg };
-            return {
-              data,
-              width: rendered.width,
-              height: rendered.height,
-              says: "Mermaid diagram",
-            };
-          },
-        }
-      : {}),
+    ...(wordAdapter.drawDiagram && {
+      diagram: async (language: string, source: string) => {
+        const drawn = await wordAdapter.drawDiagram!(language, source, note.path);
+        return drawn && {
+          data: { kind: "png", bytes: drawn.png },
+          width: drawn.width,
+          height: drawn.height,
+          says: drawn.title || (adapter.paperLocale().startsWith("zh") ? "示意图" : "Diagram"),
+        };
+      },
+    }),
+    ...(later && {
+      later: (draw: () => Promise<Still>): Still => {
+        const data: StillImageData = { kind: "svg", svg: "" };
+        later.set(data, draw);
+        return { is: "picture", data, widthPx: 0, heightPx: 0, says: "" };
+      },
+    }),
   };
 }
 
@@ -165,48 +212,21 @@ export function mergeOmissions(lists: readonly (readonly ExportOmission[])[]): r
   return Array.from(byKind, ([kind, entry]) => describeOmission(kind, entry.count, entry.samples));
 }
 
-function countStillStats(doc: StillDocument, notes: number): WordInspectionStats {
-  let headings = 0;
-  let tables = 0;
-  let formulas = 0;
-  let pictures = 0;
-  const footnotes = doc.footnotes ?? [];
-
-  walkStill([...doc.blocks, ...footnotes.flatMap(fn => fn.blocks)], {
-    block: block => {
-      if (block.is === "heading") headings++;
-      if (block.is === "table" || (block.is === "picture" && block.table)) tables++;
-      if (block.is === "math") formulas++;
-      if (block.is === "picture") pictures++;
-    },
-    run: run => {
-      if (run.is === "math") formulas++;
-      if (run.is === "picture") pictures++;
-    },
-  });
-  return {
-    notes,
-    headings,
-    tables,
-    formulas,
-    pictures,
-    footnotes: footnotes.length,
-  };
-}
-
 export async function inspectNotesForWord(
   files: readonly ExportNoteRef[],
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
   title?: string,
-  options?: { readonly renderDiagrams?: boolean },
+  options?: WordOptions,
 ): Promise<WordInspectionResult> {
+  const sources = new ExportSources(adapter);
+  const later = new Map<StillImageData, () => Promise<Still>>();
   const docs: StillDocument[] = [];
   const omissionLists: (readonly ExportOmission[])[] = [];
 
   for (const file of files) {
-    const md = await adapter.readNoteMarkdown(file);
-    const ways = buildNoteWays(file, adapter, wordAdapter, options);
+    const md = await sources.read(file);
+    const ways = buildNoteWays(file, adapter, wordAdapter, sources, options?.isLook ? later : undefined, options);
     const result = await fromNote(parse(md), ways);
     docs.push(result.doc);
     omissionLists.push(result.omissions);
@@ -214,10 +234,12 @@ export async function inspectNotesForWord(
 
   const doc = mergeStillDocuments(docs, title);
   const omissions = mergeOmissions(omissionLists);
+  sources.check();
   return {
+    check: sources.check,
     doc,
+    later,
     omissions,
-    stats: countStillStats(doc, files.length),
   };
 }
 
@@ -227,11 +249,11 @@ const WARNINGS: Readonly<Record<WordExportWarningCode, { readonly zh: string; re
   "invalid-url": { zh: "链接地址无效，只保留文字", en: "Links with an invalid address kept as text" },
   "missing-bookmark": { zh: "文档内链接找不到目标，只保留文字", en: "Links inside the document without a target kept as text" },
   "missing-footnote": { zh: "脚注标记找不到对应的脚注", en: "Footnote marks without a footnote" },
-  "duplicate-footnote": { zh: "重复的脚注只保留第一条", en: "Of repeated footnotes only the first was kept" },
+  "duplicate-footnote": { zh: "重复的脚注只保留第一条", en: "Duplicate footnotes skipped; only the first was kept" },
   "unsupported-in-footnote": { zh: "脚注中有 Word 不支持的内容", en: "Content in footnotes that Word doesn't support" },
-  "svg-without-fallback": { zh: "SVG 图片在旧版 Word 中可能不显示", en: "SVG pictures that older versions of Word may not show" },
-  "empty-image": { zh: "图片没有内容", en: "Pictures without content" },
-  "invalid-image": { zh: "图片无法读取", en: "Pictures that could not be read" },
+  "svg-without-fallback": { zh: "SVG 图片在旧版 Word 中可能不显示", en: "SVG images that older versions of Word may not display" },
+  "empty-image": { zh: "图片没有内容", en: "Images without content" },
+  "invalid-image": { zh: "图片无法读取", en: "Images that could not be read" },
   "wide-table-scaled": null,
   "header-rowspan-ignored": { zh: "表头中的合并单元格已拆开", en: "Merged cells in table headers were split" },
   "table-cell-overflow": { zh: "表格的合并单元格已缩小", en: "Merged table cells were narrowed" },
@@ -259,16 +281,13 @@ export function describeWarnings(warnings: readonly WordExportWarning[]): readon
   });
 }
 
-export async function renderStillToWordBytes(doc: StillDocument, availableFonts?: ReadonlySet<string>, paperSize?: StillPaperSize): Promise<WordExportResult> {
-  const { exportWord, mergeTheme, themeForLanguage } = await import("./word/index.ts");
-  const base = themeForLanguage(doc.meta.language);
-  const theme = mergeTheme(base, {
-    ...(paperSize ? { paper: { size: paperSize } } : {}),
-    cover: { enabled: false },
-    contents: { enabled: false },
-    headerFooter: {
-      differentFirstPage: false,
-    },
-  });
-  return exportWord(doc, { theme, ...(availableFonts && { availableFonts }) });
+export async function renderStillToWordBytes(
+  doc: StillDocument,
+  availableFonts?: ReadonlySet<string>,
+  paperSize?: StillPaperSize,
+  renderWord?: WordHostAdapter["renderWord"],
+  signal?: AbortSignal,
+): Promise<WordExportResult> {
+  if (!renderWord) throw new Error("Word export renderer is not available.");
+  return renderWord(doc, availableFonts, paperSize, signal);
 }

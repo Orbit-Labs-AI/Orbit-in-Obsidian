@@ -1,14 +1,14 @@
 import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes,
+  type Ask, type Beside, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type PrivacyClassifier, type Reader, type Takes, type Visibility,
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
-import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
+import { documentModule, getFile, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Key, type Operation } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Item, type Key, type Operation } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
 import { passageText, recordOf, revisionNow, taskHeader } from "./format.ts";
@@ -32,7 +32,41 @@ const picked = ({ on, why, seen, words }: Handle): Picked => ({
 });
 const different = (seen: string | null, revision: string) => !!seen && seen !== revision && seen !== digest(revision);
 const denied = () => new Refusal("not-allowed", "Not allowed");
-type Classify = (key: Key, path?: string) => Promise<boolean>;
+interface Privacy {
+  classifiers(): readonly Item<Record<never, never>, PrivacyClassifier>[];
+  scope(path: string): Visibility;
+}
+
+export function classifier(context: Context, classifiers: Privacy["classifiers"], holds?: <T>(now: () => T, was: T) => void) {
+  return async function classify(key: Key, path?: string): Promise<boolean> {
+    const teamNote = !!path && context.workspace.kind === "team";
+    const rules = classifiers();
+    if (path && holds) holds(classifiers, rules);
+    if (teamNote && !rules.length) return true;
+    for (const item of rules) {
+      if (!item.code) {
+        try { await item.load(); }
+        catch { return true; }
+      }
+      const verdict = () => {
+        try {
+          const value = item.code?.classify(key, path) ?? "private";
+          return typeof value === "string" ? value : value.catch(() => "private" as const);
+        } catch {
+          return "private" as const;
+        }
+      };
+      const initial = verdict();
+      if (path && holds) {
+        if (typeof initial !== "string") return true;
+        holds(verdict, initial);
+      }
+      const visibility = await initial;
+      if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
+    }
+    return false;
+  };
+}
 
 export interface Moments {
   /** Says at once what a note is at this moment. */
@@ -40,10 +74,10 @@ export interface Moments {
   /** Lets the module anchor look at the note just as this reader gets it, with what isn't saved yet. */
   show(file: FileKey, path: string, as: Reader): Promise<void>;
 }
-type Checks = (() => boolean)[];
+type Checks = ((phase?: "publishing") => boolean)[];
 const TURNS = 20;
 const current = new WeakMap<ContextPacket, Checks>();
-export const isCurrent = (packet: ContextPacket): boolean => current.get(packet)?.every(check => check()) ?? false;
+export const isCurrent = (packet: ContextPacket, phase?: "publishing"): boolean => current.get(packet)?.every(check => check(phase)) ?? false;
 
 export async function pack(...given: Given): Promise<ContextPacket> {
   for (let turn = 0; turn < TURNS; turn++) {
@@ -54,8 +88,8 @@ export async function pack(...given: Given): Promise<ContextPacket> {
   throw new Refusal("changed", contextRefusals.changed);
 }
 
-type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, classify: Classify, notesNow: () => Promise<Moments>, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, classify, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
+type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes | undefined, beside?: readonly Item<unknown, Beside>[]];
+async function compose(checks: Checks, ...[context, as, ask, limit, { classifiers, scope }, notesNow, takes = () => () => true, beside = []]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -78,13 +112,21 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
+  const focus = new Map<FileKey, Place>();
   const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
+
+  const classify = classifier(context, classifiers, holds);
 
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
     const [mark] = await marks([key]);
     if (mark == null) throw new Refusal("missing", "Not found");
+    if (path && context.workspace.kind === "team") {
+      const live = scope(path);
+      holds(() => scope(path), live);
+      if (live === "unknown" || mark !== (live === "private")) throw denied();
+    }
     return mark || await classify(key, path);
   }
 
@@ -92,14 +134,19 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
     if (!context.isOn(documentModule)) throw denied();
     const { out } = await call(getFile, { file });
     if (out.is !== "here" || !out.key) throw new Refusal("missing", "Not found");
-    const hidden = await privacy(out.key, out.path);
+    const key = out.key, hidden = await privacy(key, out.path);
+    holds(() => {
+      const row = as.get(registeredFiles, key);
+      return row?.gone ? undefined : row?.path;
+    }, out.path);
     if (hidden && !own) throw denied();
     return { path: out.path, hidden };
   }
 
-  async function stays(path: string): Promise<Moments> {
-    const moments = await notesNow();
-    holds(() => moments.of(path), moments.of(path));
+  const destination = ask.answer === "reply" ? undefined : read(picked(ask.about[0]).address as Place)?.file;
+  async function stays(file: FileKey, path: string): Promise<Moments> {
+    const moments = await notesNow(), before = moments.of(path);
+    checks.push(phase => phase === "publishing" && file === destination || moments.of(path) === before);
     return moments;
   }
 
@@ -114,10 +161,10 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    await stays(path);
+    await stays(file, path);
     const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
-    value.add(packet, pick);
+    value.add(packet, pick, focus.get(file));
   }
 
   /** What a thread stands on: each passage as it was chosen and as it stands today, with the rights and the privacy of its own note. */
@@ -128,8 +175,9 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
       holds(() => as.get(passages, anchor)?.$.revision, row?.$.revision);
       try {
         if (!file) throw new Refusal("missing", "Not found");
+        if (row.$.private && !own) throw denied();
         if (!opened.has(file)) {
-          const at = await open(file), moments = await stays(at.path);
+          const at = await open(file), moments = await stays(file, at.path);
           mayStays(getBlocks, { file });
           await moments.show(file, at.path, as);
           opened.set(file, at);
@@ -145,6 +193,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
       for (const { anchor, was, now } of out.passages) {
         const { row, file } = found.get(anchor)!, { path, hidden } = opened.get(file)!, words = row.chosen ?? row.read ?? was;
         if (!words || !quoteOf(words)) continue;
+        if (now.is === "here" && now.target && !focus.has(file)) focus.set(file, now.target.at as Place);
         const text = passageText(words, now, anchors.indexOf(anchor) + 1, anchors.length);
         packet.add({
           address: anchor, why, seen: null, kind: "passage", title: titleOf(path), private: hidden || row.$.private,
@@ -315,6 +364,15 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
   for (const why of ["here", "chosen"]) for (const h of ask.about) if (h.why === why) await include(picked(h));
   for (const note of notes.values()) note.headings(packet);
   for (const parent of parents) await include(parent);
+  if (own && !packet.full && beside.length) {
+    const near = [...new Set([...packet.addresses, ...ask.names.flatMap(({ target }) => "person" in target ? ["person:" + target.person] : [])])];
+    for (const one of beside) {
+      const extra = await (one.code ?? await one.load()).find(as, ask, near);
+      checks.push(extra.current);
+      for (const { text, ...source } of extra.sources) packet.add(source, [text]);
+      if (extra.left) packet.omit("memory", "", "too-long", "more memories: " + extra.left);
+    }
+  }
   for (const note of notes.values()) note.around(packet);
   for (const on of discussions) {
     try {

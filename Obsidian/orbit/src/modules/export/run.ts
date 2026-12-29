@@ -4,10 +4,9 @@ import type { ExportOmission } from "./note.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
-import type { WordExportWarning } from "./word/index.ts";
-import { defaultPaperForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, type WordExportWarning } from "../../shared/word-export.ts";
 
-export { describeWarnings, inspectNotesForWord, type WordInspectionResult } from "./prepare-word.ts";
+export { describeWarnings, inspectNotesForWord, type Drawings, type WordInspectionResult } from "./prepare-word.ts";
 
 export type ExportFormat = "pdf" | "docx" | "markdown";
 export type ExportRefusalCode = "no-printing" | "no-note" | "bad-range" | "unsupported-format" | "word-in-use" | "cancelled";
@@ -51,6 +50,7 @@ export interface ExportRunOutput {
 }
 
 export interface ExportRunDeps {
+  readonly language: "zh" | "en";
   readonly adapter: ExportHostAdapter;
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings">;
@@ -85,14 +85,10 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   },
   cancelled: {
     zh: "导出已取消。",
-    en: "Export was cancelled.",
+    en: "Export was canceled.",
   },
 };
 
-function isZhLang(lang: string): boolean {
-  const n = lang.trim().toLowerCase();
-  return n === "zh" || n.startsWith("zh-");
-}
 
 function checkAborted(signal: AbortSignal | undefined, zh: boolean): void {
   if (signal?.aborted) {
@@ -126,10 +122,12 @@ async function writeWord(
   deps: ExportRunDeps,
   interactive: boolean,
   zh: boolean,
+  checkSources: () => void,
 ): Promise<string | null> {
   const attempt = async (path: string) => {
     checkAborted(deps.signal, zh);
     try {
+      checkSources();
       await desktop.writeFile(path, bytes);
       return true;
     } catch (error) {
@@ -155,7 +153,7 @@ export async function runExportOperation(
   deps: ExportRunDeps,
 ): Promise<ExportRunOutput> {
   const { adapter, wordAdapter, pdf, onProgress, signal } = deps;
-  const zh = isZhLang(adapter.getLanguage());
+  const zh = deps.language === "zh";
   checkAborted(signal, zh);
 
   const notes = resolveInputNotes(input.files, adapter, zh);
@@ -236,15 +234,22 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.getLanguage()));
+    const exported = await renderStillToWordBytes(
+      inspected.doc,
+      deps.fonts,
+      defaultPaperForLanguage(adapter.paperLocale()),
+      wordAdapter.renderWord,
+      signal,
+    );
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);
 
     if (folder) target = folder.reserve(name, "docx");
+    inspected.check();
     const saved = desktop && target
-      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh)
-      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination);
+      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh, inspected.check)
+      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination, inspected.check);
     if (!saved) {
       if (separate) throw new ExportRefusalError("cancelled", REFUSALS.cancelled, zh);
       return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };

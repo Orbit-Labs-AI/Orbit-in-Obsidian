@@ -1,4 +1,15 @@
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import type { HostDevice } from "./platform.ts";
+import { service, signal, type Gesture, type Json, type Key, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+
+export const deviceAccess = {
+  auth: { net: "key" },
+  model: { net: "key" },
+  forge: { net: "connection", processes: "forge.auth-source" },
+  card: { web: "card.fetch-online" },
+  cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
+  export: { net: "never" },
+  agent: { processes: "agent.programs" },
+} as const;
 
 export interface NetRequest {
   readonly url: string;
@@ -11,7 +22,13 @@ export interface NetRequest {
 
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
 export interface NetOpening extends Omit<NetRequest, "body"> {
-  readonly body?: string | Uint8Array | (() => string);
+  readonly body?: string | Uint8Array | (() => string | undefined);
+  readonly modelServer?: {
+    readonly id: Key<"server">;
+    readonly revision: number;
+    readonly account?: Key<"account">;
+    readonly consent?: { readonly model: string; readonly work: string; readonly notice: string };
+  };
 }
 
 export interface NetResponse {
@@ -35,14 +52,11 @@ export interface Net {
 
 export const net: Service<Net> = service<Net>("net", {
   en: "Network access is not available on this device.",
-  zh: "此设备当前无法访问网络。",
+  zh: "这台设备当前无法访问网络。",
 }, "named");
-
-type OperationCheckedPress = Gesture;
 
 export interface WebRequest {
   readonly url: string;
-  readonly press?: OperationCheckedPress | undefined;
   readonly kind: "head" | "page" | "picture";
   readonly most: number;
 }
@@ -62,7 +76,7 @@ export interface Web {
 
 export const web: Service<Web> = service<Web>("web", {
   en: "Public web pages are unavailable on this device.",
-  zh: "此设备无法访问公开网页。",
+  zh: "这台设备无法访问公开网页。",
 }, "named");
 
 export interface Secrets {
@@ -72,7 +86,7 @@ export interface Secrets {
 
 export const secrets: Service<Secrets> = service<Secrets>("secrets", {
   en: "Secure key storage is not available on this device.",
-  zh: "此设备不支持安全密钥存储。",
+  zh: "这台设备不支持安全密钥存储。",
 }, "named");
 
 export interface ProcessCommand {
@@ -83,26 +97,34 @@ export interface ProcessCommand {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+/** `program`: where it was found, by the name that stays through its updates. */
 export interface ProcessResult {
+  readonly program?: string;
   readonly code: number;
   readonly out: Uint8Array;
   readonly err: string;
 }
 
+/** Without `cwd` a program starts in an empty folder of its own outside the vault, which goes when it has ended. `files` lie in that folder, for nobody else to read. */
 export interface ProcessOpenCommand {
   readonly program: string;
   readonly args: readonly string[];
   readonly cwd?: string;
+  readonly files?: Readonly<Record<string, string>>;
   readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
+  closeInput?(): Promise<void>;
+  readonly folder?: Promise<string>;
   readonly out: AsyncIterable<Uint8Array>;
+  readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }
 
 export interface Processes {
+  readonly windows?: boolean;
   run(command: ProcessCommand, signal: AbortSignal): Promise<ProcessResult>;
   open(command: ProcessOpenCommand, signal: AbortSignal): ProcessHandle;
 }
@@ -123,11 +145,10 @@ export interface Workers {
 
 export const workers: Service<Workers> = service<Workers>("workers", {
   en: "Background workers are not available on this device.",
-  zh: "此设备不支持后台工作线程。",
+  zh: "这台设备不支持后台工作线程。",
 }, "named", ["start"]);
 
-export interface Surroundings {
-  readonly form: "computer" | "tablet" | "phone";
+export interface Surroundings extends HostDevice {
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
@@ -198,16 +219,45 @@ export interface Clipboard {
 
 export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
   en: "Clipboard access is not available on this device.",
-  zh: "此设备不支持写入剪贴板。",
+  zh: "这台设备不支持写入剪贴板。",
 }, "named");
 
+export type BannerState = "allowed" | "undecided" | "blocked";
+
+export interface Banner {
+  readonly title: string;
+  readonly body: string;
+  /** A newer one with the same tag takes the place of the older one. */
+  readonly tag: string;
+  /** Somebody pressed it. A window of this vault is in front by then. */
+  pressed(): void;
+}
+
+export interface Banners {
+  readonly os: "mac" | "windows" | "linux";
+  changed?(tell: () => void, signal: AbortSignal): void;
+  readonly state: BannerState;
+  /** A window of this vault has the keyboard, so what Orbit says in it is seen. */
+  readonly inFront: boolean;
+  ask(): Promise<BannerState>;
+  /** True once the system has taken it, which does not say that anybody saw it. It is closed when the signal ends. */
+  show(banner: Banner, signal: AbortSignal): Promise<boolean>;
+  /** Opens the page of the system where Obsidian is allowed to send notifications. Not there on systems without such a page. */
+  openSettings?(): Promise<void>;
+}
+
+export const banners: Service<Banners> = service<Banners>("banners", {
+  en: "This device has no banners of the system. Orbit tells you inside Obsidian instead.",
+  zh: "这台设备没有系统横幅，Orbit 会在 Obsidian 里告诉你。",
+}, ["notify"]);
+
 export interface SaveAs {
-  save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
+  save(name: string, data: Uint8Array): Promise<string | null>;
 }
 
 export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   en: "Saving a file to another folder is not available on this device.",
-  zh: "此设备不支持将文件另存到其他位置。",
+  zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
 export interface Printing {
@@ -219,11 +269,24 @@ export const printing: Service<Printing> = service<Printing>("printing", {
   zh: "仅桌面端支持 PDF 打印。",
 }, "named");
 
+/** Where the links of notes lead, by Obsidian's own rules. */
+export interface NoteLinks {
+  /** `link` as it stands in the note `from`, such as `Harbour#Tides`, `Harbour#^k3f9` or `assets/map.png`. Null: there is no such file. `found` is false if the file is there, and the heading or block isn't. */
+  follow(link: string, from: string): { readonly path: string; readonly found: boolean } | null;
+  /** How Obsidian would write a link to this file in the note `from`, by the person's own choice of short names or paths. */
+  write(path: string, from: string): string;
+}
+
+export const noteLinks: Service<NoteLinks> = service<NoteLinks>("host.links", {
+  en: "Links between notes cannot be followed here.",
+  zh: "当前无法查找笔记之间的链接。",
+});
+
 export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */
   readonly at: number;
-  readonly author: { readonly name: string; readonly email: string };
+  readonly author: { readonly name: string; readonly email: string; readonly local?: boolean; readonly person?: string };
   readonly message: string;
   /** What it changed. Empty for a merge, which only repeats what its parents say. */
   readonly changes: readonly {
@@ -249,7 +312,7 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
-}, "named");
+}, "named", ["commits", "contents"]);
 
 /** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
 export interface PrivateFiles {

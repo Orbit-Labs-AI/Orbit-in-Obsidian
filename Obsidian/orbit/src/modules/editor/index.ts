@@ -33,6 +33,7 @@ import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { asWritten, state, toast, type Words } from "../../ui/index.ts";
 import { fallbackPlaceOf, openDraftsDialog, type DraftSnapshot } from "./drafts-dialog.ts";
+import { createEditorEraseCopy } from "./erase-copy.ts";
 import { createKernelDraftPort, draftAt, draftPartsOf, idleAfter, oldestClosed, sweepDrafts, uncounted } from "./drafts.ts";
 
 const draftWords = {
@@ -74,7 +75,7 @@ export default implement(editorModule, context => {
 
   let identityNow: IdentityReads | undefined;
   watchPoint(context, identityReads, code => { identityNow = code; });
-  const language = (): "zh" | "en" => (context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh");
+  const language = (): "zh" | "en" => (context.say({ zh: "中文", en: "English" }) === "English" ? "en" : "zh");
   const actor = () => {
     const label = authorLabel(nameAuthor({ person: context.me, device: context.device }, {
       me: context.me,
@@ -195,12 +196,16 @@ export default implement(editorModule, context => {
     sortByOrder(liveDraftPlaces.values()).filter(entry => entry.data.module === module);
 
   return {
+    gives: {
+      "editor.erase-copies": createEditorEraseCopy(context),
+    },
     alarms() {
       context.work.once("tidy-drafts", "idle", () => sweepDrafts(context, isOpen));
     },
     operations: {
       setDraft(tx, input) {
         const existing = tx.get(drafts, input.draft);
+        if (input.onlyNew && existing) throw new Refusal("exists", { zh: "已有草稿，未覆盖。", en: "An existing draft was left unchanged." });
         const oldest = existing ? undefined : oldestClosed(tx, isOpen);
         if (oldest?.key !== input.replace) throw new Refusal("full", setDraft.refuses.full);
         const lapsed = input.lapsed ?? existing?.lapsed;

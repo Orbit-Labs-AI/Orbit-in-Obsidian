@@ -65,7 +65,7 @@ function bounded(profile: TaskProfile) {
 }
 
 function guidance(row: Task, waits: boolean, may: (action: TaskAction, remove?: readonly Assignee[]) => boolean, own: readonly Assignee[], work: Work) {
-  const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
+  const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "当前状态下无法执行这项操作", en: "Not available in this state or role" });
   const allowed = new Set<string>(), mayNot: Record<string, string> = {};
   for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
     if (action === "policy" || action === "create" || action === "attach") continue;
@@ -180,12 +180,28 @@ export function reads(work: Work): Reads {
     deletedPlaces(_, eye) {
       let all = 0;
       for (const _row of eye.deletedOf(tasks)) all++;
-      const index = work.index(eye);
-      const seesTask = (key: TaskKey | null) => key && (index.rows.has(key) || !!work.deleted(eye, key)) ? key : null;
+      const rows = eye.all(tasks);
+      if (!all) {
+        for (const _row of rows) break;
+        return { all, places: [] };
+      }
+      const live = new Set<TaskKey>(), named = new Set<TaskKey>(), gone: Task[] = [];
+      for (const row of rows) {
+        live.add(row.key);
+        if (row.parent) named.add(row.parent);
+        for (const key of row.prerequisites) if (key.startsWith("task:")) named.add(key as TaskKey);
+      }
+      for (const key of named) {
+        const row = live.has(key) ? undefined : work.deleted(eye, key);
+        if (!row) continue;
+        gone.push(row);
+        if (row.parent) named.add(row.parent);
+      }
+      const seesTask = (key: TaskKey | null) => key && (live.has(key) || !!work.deleted(eye, key)) ? key : null;
       const seesProject = (key: ProjectKey | null) => key && eye.get(projects, key) ? key : null;
       return {
         all,
-        places: index.gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({
+        places: gone.slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({
           key, title, parent: seesTask(parent), project: seesProject(project), beforeMove: seesProject(beforeMove),
         })),
       };

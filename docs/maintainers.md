@@ -2,10 +2,23 @@
 
 English | [简体中文](maintainers.zh-CN.md)
 
-Guides for maintainers who set up, protect and look after a team vault. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
+Guides for maintainers who set up, protect, and look after a shared vault, plus links to developer and governance documentation. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
 
 <!-- guide:start -->
-Guide pages for maintainers of the unified plugin will appear here as their modules land.
+## Start here
+
+| Page | Question |
+| --- | --- |
+| [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
+| [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
+
+## For maintainers
+
+| Page | Question |
+| --- | --- |
+| [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
+| [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
+| [Set something for everybody](guide/lead-settings.md) | How do I share settings, looks and plugins with the team, or lock them? |
 
 ## Team guide pages
 
@@ -13,65 +26,69 @@ Guide pages for maintainers of the unified plugin will appear here as their modu
 
 | Page | Question |
 | --- | --- |
+| [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
+| [Talk with the others](guide/talk.md) | How do I reach somebody, and where do I read the answer? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
+| [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
+| [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
+| [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
 <!-- guide:end -->
 
-## For maintainers of a team's vault
-
-Pages for the ten-plugin Team edition (`orbit-collab`), kept while those plugins remain in the repository.
+## Governance and project rules
 
 | Page | What it tells you |
 | --- | --- |
-| [For maintainers](human/en-US/orbit-collab/maintainers.md) | How to set up a team vault, share settings, protect files, release a plugin and sign |
-| [Team files](agent/orbit-collab/contract/team-files.md) | The exact rules behind it: whose version of a team file counts, and what happens to the others |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | Ten-minute setup, change standards, agent attribution, and review flow |
+| [Architecture](architecture.md) | Source layers, module isolation diagram, and bundle budgets |
+| [Checks, hooks, and CI](contributing-checks.md) | Verification commands, local hooks, CI jobs, labels, and documentation policy |
+| [GOVERNANCE.md](../GOVERNANCE.md) | Roles, decision making, protected areas, becoming a maintainer, and pre-public gates |
+| [MAINTAINERS.md](../MAINTAINERS.md) | Active maintainers, repository zones, and contact channels |
+| [SUPPORT.md](../SUPPORT.md) | Help channels, bug reports, and platform status |
+| [Releases](releases.md) | Version numbering, changelogs, release checks, and publishing |
+| [AGENTS.md](../AGENTS.md) | Rules for coding agents working in this repository |
+| [Module authoring guide](../Obsidian/orbit/src/kernel/README.md) | Declaring records, operations, guards, and followers on the kernel |
 
-## For agents
+## Legacy multi-plugin reference
+
+Reference pages for the legacy multi-plugin line (`orbit-collab`), retained while those folders remain in the repository.
 
 | Page | What it tells you |
 | --- | --- |
-| [Bridge reference](agent/orbit-collab/agent-bridge-reference.md) | Every request that `agent.mjs` takes, with its parameters, its answer and its refusals |
-| [AGENTS.md](../AGENTS.md) | The rules for coding agents that work in this repository |
+| [For maintainers](human/en-US/orbit-collab/maintainers.md) | Setting up a legacy shared vault, shared settings, protected files, releases, and signatures |
+| [Team files](agent/orbit-collab/contract/team-files.md) | Whose version of a team file counts and how conflicting versions are handled |
+| [Bridge reference](agent/orbit-collab/agent-bridge-reference.md) | Requests accepted by `agent.mjs`, with parameters, responses, and refusals |
+| [Legacy architecture](agent/orbit-collab/architecture.md) | Multi-plugin package layout, startup, and bundling |
+| [Development](../Obsidian/orbit-collab-core/docs/development.md) | Compatibility rules, budgets, and build workflow of the legacy plugins |
+| [Testing](../Obsidian/orbit-collab-core/docs/testing.md) | Offline and isolated Obsidian tests for the legacy plugins |
+| [Test kit](../Obsidian/orbit-testkit/README.md) | Stand-ins for Obsidian, disks, clocks, Git, and GitHub |
+| [UI kit](agent/orbit-collab/ui-kit.md) | Legacy UI components and usage requirements |
+| [Platform notes](agent/orbit-collab/platform-notes.md) | Observed Obsidian, Electron, Git, and GitHub behaviors |
+| [Legacy changelog](../Obsidian/orbit-collab-core/CHANGELOG.md) | Version history of the legacy multi-plugin suite |
 
-## For developers
+### Legacy contract pages
 
-| Page | What it tells you |
-| --- | --- |
-| [CONTRIBUTING.md](../CONTRIBUTING.md) | How to report a problem and propose a change, and which page changes with what |
-| [Architecture](agent/orbit-collab/architecture.md) | The packages, how the plugins reach each other, start, changes, bundles, and why it is so |
-| [Development](../Obsidian/orbit-collab-core/docs/development.md) | The way from a report to a change: compatibility, structure of the code, rules and budgets, build |
-| [Testing](../Obsidian/orbit-collab-core/docs/testing.md) | How to choose, write and read tests, offline and in isolated Obsidian instances |
-| [Test kit](../Obsidian/orbit-testkit/README.md) | The stand-ins for Obsidian, disks, clocks, Git and GitHub, with examples |
-| [UI kit](agent/orbit-collab/ui-kit.md) | The parts of the interface, and what the code that uses them has to do |
-| [Platform notes](agent/orbit-collab/platform-notes.md) | How Obsidian, Electron, Git and GitHub behave, where the code relies on it |
-| [Releases](releases.md) | Version numbers, changelogs, release checks, publishing, and the day on which a team gets a build |
-| [Changelog](../Obsidian/orbit-collab-core/CHANGELOG.md) | What each version changed. The changelogs of the single plugins list their own version numbers |
-
-### The contract
-
-A contract page says what must stay true between devices, plugins and versions: the records, the rules, the errors and what a plugin offers the others. Change the page together with the code.
+These pages describe the record formats and rules of the legacy multi-plugin line.
 
 | Page | What it settles |
 | --- | --- |
-| [Store](agent/orbit-collab/contract/store.md) | Every place where Orbit keeps something, who writes it, and when it goes |
-| [Journal](agent/orbit-collab/contract/journal.md) | How a change of a shared record is written, which changes count, how old ones are packed |
-| [People and pages](agent/orbit-collab/contract/people-and-pages.md) | Who a member is, the properties of a page, and what the team records about a page |
-| [Rights](agent/orbit-collab/contract/rights.md) | Who may do what in every plugin, and what an undo takes back |
-| [Document lifecycle](agent/orbit-collab/contract/lifecycle.md) | What renaming, archiving, deleting and restoring do to a page and to what belongs to it |
-| [Tasks and mentions](agent/orbit-collab/contract/tasks.md) | What counts as a task or a mention, and how a task page is written |
-| [Decisions and votes](agent/orbit-collab/contract/decisions.md) | Which votes count, when a vote ends, and who breaks a tie |
-| [Page reviews](agent/orbit-collab/contract/reviews.md) | The states and steps of a review, and to which page it belongs |
-| [Comments](agent/orbit-collab/contract/comments.md) | How a comment follows its text, unsent drafts, and the edit history |
-| [Notifications](agent/orbit-collab/contract/notifications.md) | What reaches the inbox, what raises a banner, reminders, notices and releases |
-| [Team activity and statistics](agent/orbit-collab/contract/activity.md) | What is read from the Git history, and how it is counted |
-| [Sync](agent/orbit-collab/contract/sync.md) | When sync commits, pulls and pushes, how it merges, and whose turn it is |
-| [Team files](agent/orbit-collab/contract/team-files.md) | Trust in the maintainers, shared settings, protected files, held changes |
-| [Split View](agent/orbit-collab/contract/split-view.md) | How a file gets its section, what a move does, and what Undo takes back |
-| [Projects](agent/orbit-collab/contract/projects.md) | Bindings, accounts, requests to GitHub, and publishing |
-| [Cards and diagrams](agent/orbit-collab/contract/cards-and-diagrams.md) | What a card asks the network, what stays on the device, heatmaps and folder maps |
+| [Store](agent/orbit-collab/contract/store.md) | Every storage location, writer, and retention rule |
+| [Journal](agent/orbit-collab/contract/journal.md) | Record format, conflict precedence, and compaction |
+| [People and pages](agent/orbit-collab/contract/people-and-pages.md) | Member identity, note properties, and recorded metadata |
+| [Rights](agent/orbit-collab/contract/rights.md) | Permissions and undo boundaries |
+| [Document lifecycle](agent/orbit-collab/contract/lifecycle.md) | Rename, archive, delete, and restore semantics |
+| [Tasks and mentions](agent/orbit-collab/contract/tasks.md) | Task and mention formats and parsing |
+| [Decisions and votes](agent/orbit-collab/contract/decisions.md) | Vote counting, closing rules, and tie-breaking |
+| [Page reviews](agent/orbit-collab/contract/reviews.md) | Review states, steps, and note binding |
+| [Comments](agent/orbit-collab/contract/comments.md) | Anchoring, unsent drafts, and edit history |
+| [Notifications](agent/orbit-collab/contract/notifications.md) | Inbox entries, banners, reminders, notices, and releases |
+| [Team activity and statistics](agent/orbit-collab/contract/activity.md) | Git history reading and activity counts |
+| [Sync](agent/orbit-collab/contract/sync.md) | Commit, pull, push, merge, and turn rules |
+| [Team files](agent/orbit-collab/contract/team-files.md) | Maintainer trust, shared settings, protected files, and held changes |
+| [Split View](agent/orbit-collab/contract/split-view.md) | File sections, moves, and undo |
+| [Projects](agent/orbit-collab/contract/projects.md) | Bindings, accounts, GitHub requests, and publishing |
+| [Cards and diagrams](agent/orbit-collab/contract/cards-and-diagrams.md) | Network calls, local storage, heatmaps, and folder maps |
 
-### Packages
+### Legacy plugin packages
 
-The README of a package says what the package does, where its code is, and how to build and test it.
-
-- The plugins: [Orbit Identity](../Obsidian/orbit-identity/README.md), [Orbit Sync](../Obsidian/orbit-sync/README.md), [Orbit Split View](../Obsidian/split-explorer/README.md), [Orbit Board](../Obsidian/orbit-board/README.md), [Orbit Comments](../Obsidian/orbit-comments/README.md), [Orbit Decisions](../Obsidian/orbit-decisions/README.md), [Orbit Notify](../Obsidian/orbit-notify/README.md), [Orbit Projects](../Obsidian/orbit-projects/README.md), [Orbit Cards](../Obsidian/tweet-card/README.md), [Diagrams](../Obsidian/diagrams/README.md).
-- Shared code: [Orbit Core](../Obsidian/orbit-core/README.md) for both editions, [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md) for the Team edition.
+- Plugins: [Orbit Identity](../Obsidian/orbit-identity/README.md), [Orbit Sync](../Obsidian/orbit-sync/README.md), [Orbit Split View](../Obsidian/split-explorer/README.md), [Orbit Board](../Obsidian/orbit-board/README.md), [Orbit Comments](../Obsidian/orbit-comments/README.md), [Orbit Decisions](../Obsidian/orbit-decisions/README.md), [Orbit Notify](../Obsidian/orbit-notify/README.md), [Orbit Projects](../Obsidian/orbit-projects/README.md), [Orbit Cards](../Obsidian/tweet-card/README.md), [Diagrams](../Obsidian/diagrams/README.md).
+- Shared packages: [Orbit Core](../Obsidian/orbit-core/README.md) and [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md).

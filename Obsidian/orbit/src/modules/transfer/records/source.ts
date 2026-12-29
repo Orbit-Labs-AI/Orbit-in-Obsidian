@@ -1,18 +1,28 @@
+import { lifecyclePath } from "../../../contracts/old-lifecycle.ts";
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
-import { canonical, plain } from "../../../shared/old.ts";
+import { Refusal } from "../../../kernel/index.ts";
+import { canonical, oldTeamConfig, plain } from "../../../shared/old.ts";
+import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 
 const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
 const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
+const unreadable = { en: "This event pack could not be read.", zh: "无法读取这个事件包。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
 const unknown = { en: "No reader claims this kind of old record.", zh: "尚无模块接管此类旧记录。" };
 const conflict = { en: "Two events use this ID with different words.", zh: "两个事件共用编号，内容不同。" };
+const incomplete = { en: "Part of this decision is missing. Wait for the event pack before importing it.", zh: "这项决策的记录不完整，请等事件包到达后再导入。" };
 type Entry = { path: string; event?: string; text?: string };
+type Scanned = { entry: OldFile; words: string; decision: OldEvent | undefined };
 type Note = (remark: OldRemark, waiting?: boolean) => void;
 
+function parse(path: string, text: string, note: Note): unknown {
+  try { return JSON.parse(text); } catch { note({ is: "damaged", says: damaged, path, words: text }); return undefined; }
+}
+
 function *events(path: string, text: string, pack: boolean, note: Note) {
-  let body: unknown;
-  try { body = JSON.parse(text); } catch { note({ is: "damaged", says: damaged, path, words: text }); return; }
+  const body = parse(path, text, note);
+  if (body === undefined) return;
   if (pack && (!plain(body) || body.schema !== 1 || !Array.isArray(body.events) || !body.events.length)) {
     note({ is: "damaged", says: damaged, path, words: text });
     return;
@@ -22,19 +32,31 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
     if (!plain(event) || event.schema !== 1 || typeof event.id !== "string" || !event.id || typeof event.entity !== "string" ||
       typeof event.entityId !== "string" || !plain(event.patch) || !Array.isArray(event.parents)) {
       note({ is: "damaged", says: damaged, path, words });
-    } else yield { id: event.id, words: canonical(event), entry: { path, text: words, event: event.entity } };
+    } else {
+      const decision: OldEvent | undefined = event.entity === "decision" ? {
+        id: event.id, entityId: event.entityId, parents: event.parents, patch: event.patch,
+        at: typeof event.at === "string" ? event.at : "", path, text: words,
+      } : undefined;
+      yield { id: event.id, words: canonical(event), entry: { path, text: words, event: event.entity }, decision };
+    }
   }
 }
 
-async function scan(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
-  const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, { entry: OldFile; words: string }>();
-  for await (const path of host.paths()) {
-    await pause();
-    if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
-  }
-  const load = async (path: string) => {
-    const text = await host.read(path);
-    if (text === undefined) note({ is: "waiting", says: lost, path }, true);
+async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
+  const files: Entry[] = [], seen = new Map<string, Scanned>();
+  const failedPacks = new Set<string>();
+  const packProblem: Note = (remark, waiting) => {
+    if (remark.path) failedPacks.add(remark.path);
+    note(remark, waiting);
+  };
+  const load = async (path: string, pack = false) => {
+    let text: string | undefined;
+    try { text = await host.read(path); } catch (error) {
+      if (!pack || error instanceof Refusal || error instanceof Error && error.name === "AbortError") throw error;
+      packProblem({ is: "waiting", says: unreadable, path }, true);
+      return undefined;
+    }
+    if (text === undefined) (pack ? packProblem : note)({ is: "waiting", says: lost, path }, true);
     return text;
   };
   const add = async (entry: Entry, inStore: boolean) => {
@@ -46,7 +68,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (path === "Tools/obsidian/projects.json" || path === "Tools/obsidian/sync.json")))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && oldTeamConfig.test(path)))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       const text = personalNotes.get(path);
       if (text !== undefined) files.push({ path, text });
@@ -56,8 +78,8 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
     if (rel && admin.test(rel)) {
       const text = await load(path);
       if (text === undefined) continue;
-      let body: unknown;
-      try { body = JSON.parse(text); } catch { note({ is: "damaged", says: damaged, path, words: text }); continue; }
+      const body = parse(path, text, note);
+      if (body === undefined) continue;
       const event = plain(body) && typeof body.entity === "string" ? "admin:" + body.entity : undefined;
       await add({ path, text, ...(event && { event }) }, true);
       continue;
@@ -69,18 +91,47 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
     }
     if (packed[1] && path.endsWith(".index.json")) {
       const body = path.replace(/\.index\.json$/, ".json");
-      if (!paths.has(body)) note({ is: "waiting", says: lost, path: body }, true);
+      if (!paths.has(body)) packProblem({ is: "waiting", says: lost, path: body }, true);
       continue;
     }
-    const text = await load(path);
+    const pack = !!packed[1];
+    const text = await load(path, pack);
     if (text === undefined) continue;
-    for (const { id, words, entry } of events(path, text, !!packed[1], note)) {
+    for (const { id, words, entry, decision } of events(path, text, pack, pack ? packProblem : note)) {
       await pause();
       const had = seen.get(id);
-      if (!had || words < had.words || words === had.words && path < had.entry.path) seen.set(id, { entry, words });
+      if (!had || words < had.words || words === had.words && path < had.entry.path) seen.set(id, { entry, words, decision });
       if (had && words !== had.words) {
         const other = words < had.words ? had.entry : entry;
         note({ is: "version", says: conflict, id, path: other.path, words: other.text });
+      }
+    }
+  }
+  const pendingResults = new Set<string>();
+  for (const body of failedPacks) {
+    await pause();
+    const path = body.replace(/\.json$/, ".index.json");
+    if (!paths.has(path)) continue;
+    const text = await load(path);
+    if (text === undefined) continue;
+    const index = parse(path, text, note);
+    if (plain(index) && index.schema === 1 && Array.isArray(index.topics)) for (const topic of index.topics) {
+      if (plain(topic) && topic.kind === "decision" && topic.status === "closed" && typeof topic.id === "string") pendingResults.add(topic.id);
+    }
+  }
+  const histories = new Map<string, OldEvent[]>();
+  for (const { decision } of seen.values()) if (decision) {
+    await pause();
+    if (!histories.has(decision.entityId)) histories.set(decision.entityId, []);
+    histories.get(decision.entityId)!.push(decision);
+  }
+  for (const [id, history] of histories) {
+    await pause();
+    const state = oldVersions(history);
+    if (!state || state.roots.length !== 1 || pendingResults.has(id) && state.values.status !== "closed") {
+      for (const event of history) {
+        seen.delete(event.id);
+        note({ is: "missing-pack", says: incomplete, field: "decision", id, path: event.path, words: event.text }, true);
       }
     }
   }
@@ -89,7 +140,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   const checked = new Set<string>();
   const source = (kind?: OldKind, project: OldSource["project"] = () => null): OldSource => ({
-    edition, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
+    edition, device: host.device ?? null, movedAt: host.movedAt ?? null, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
     private(path) {
       if (host.private(path)) return true;
       if (!checked.has(path) && /\.md$/i.test(path)) {
@@ -99,19 +150,20 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
       }
       return privatePaths.has(path);
     },
-    project, person: login => host.person(login),
+    project, person: login => host.person(login, edition),
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
-        let id = host.file(path, at);
-        if (!id) {
+        let file = host.file(path, at);
+        if (!file || host.hasMoves?.(path)) {
           const moved = host.moved(path, at);
           if (moved) {
             if (host.private(moved)) privatePaths.add(path);
-            id = host.file(moved, at);
+            file = host.file(moved, at) ?? file;
           }
         }
-        resolved.set(key, id);
+        if (!file) return null;
+        resolved.set(key, file);
       }
       return resolved.get(key)!;
     },
@@ -122,6 +174,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
         if (text === undefined) continue;
+        if (lifecyclePath(entry.path)) entry.text = text;
         if (personalNotes && edition === "team" && !team.test(entry.path) && /\.md$/i.test(entry.path) && kinds.some(one => one.personalNote?.(text))) {
           personalNotes.set(entry.path, text);
         } else yield { ...entry, text };
@@ -134,11 +187,16 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
 export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>) {
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
+  const paths = new Set<string>();
+  for await (const path of host.paths()) {
+    await pause();
+    if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
+  }
   const texts = new Set<string>();
   const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];
   const notes = edition === "mixed" ? new Map<string, string>() : undefined;
   for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition]) {
-    const source = await scan(host, store, kinds, note, pause, notes);
+    const source = await scan(host, paths, store, kinds, note, pause, notes);
     const ready = new Map<OldKind, OldKind["read"]>();
     for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
     stores.push({ store, source, ready });

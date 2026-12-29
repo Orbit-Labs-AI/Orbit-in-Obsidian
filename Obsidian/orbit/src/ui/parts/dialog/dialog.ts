@@ -13,7 +13,7 @@ import { Button } from "../button/button.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-const WIDTH_PX = { small: 420, medium: 640, large: 920 }, LEAST = { width: 300, height: 180 };
+const WIDTH_PX = { small: 420, medium: 640, large: 920, full: 9999 }, LEAST = { width: 300, height: 180 };
 /** Below this width a second dialog cannot stand beside the first. */
 export const PAGE_BELOW_PX = 600;
 /** With less room than this for the content, everything scrolls together and only Close and the foot stay. */
@@ -55,6 +55,10 @@ export function sideBySide(first: Box, wanted: number, room: Box): readonly [Box
   return [{ ...first, left, width: one }, { left: left + one + EDGE_PX, width: second }];
 }
 
+/** The control one left from. The head is drawn anew for each page, so there it is the one that looks and reads the same. */
+const standing = (left: HTMLElement, within: Element) => left.isConnected ? left
+  : [...within.querySelectorAll<HTMLElement>(left.localName)].find(one => one.className === left.className && one.textContent === left.textContent && one.getAttribute("aria-labelledby") === left.getAttribute("aria-labelledby"));
+
 const isKept = (value: unknown): value is Kept => typeof value === "object" && value !== null
   && ["dx", "top"].every(name => Number.isFinite((value as Record<string, unknown>)[name])) && ["width", "height"].every(name => { const size = (value as Record<string, unknown>)[name]; return size === null || Number.isFinite(size); });
 
@@ -67,7 +71,8 @@ export const Dialog = component({
     title: s.words(),
     /** The name under which place and size are remembered. */
     place: s.text(),
-    width: s.preset(s.choice("small", "medium", "large"), "medium"),
+    /** "full" takes the window, for a picture that one looks at closely. */
+    width: s.preset(s.choice("small", "medium", "large", "full"), "medium"),
     layer: s.own<Layer>(),
     news: s.preset(s.own<readonly News[]>(), []),
     foot: s.optional(s.slot()),
@@ -149,6 +154,7 @@ export const Dialog = component({
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
+    if (ownHeight.value > box.peek().height + 24) look();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
   let short = false, carried: number | null = null, reason = 0, about = "";
@@ -208,7 +214,7 @@ export const Dialog = component({
     const { pages } = ui.props.peek(), last = pages.at(-1)!;
     if (last.key !== shown) {
       shown = last.key;
-      (last.returns?.isConnected ? last.returns : heading.current!).focus({ preventScroll: true });
+      (last.returns && standing(last.returns, layer.element) || heading.current!).focus({ preventScroll: true });
     }
     const { activeElement, body } = layer.element.ownerDocument;
     if (focused && layer.open && activeElement === body) layer.element.focus({ preventScroll: true });

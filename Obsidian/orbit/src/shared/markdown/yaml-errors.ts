@@ -1,4 +1,7 @@
 import { Lexer, type LineCounter, type YAMLError } from "yaml";
+import { DEFAULT_YAML_LIMITS } from "./yaml-core.ts";
+
+export { DEFAULT_YAML_LIMITS };
 
 export type PropertiesLineNumber = number;
 
@@ -11,16 +14,6 @@ export interface YamlLimits {
   readonly maxOperations: number;
   readonly maxValueNodes: number;
 }
-
-export const DEFAULT_YAML_LIMITS: Readonly<YamlLimits> = Object.freeze({
-  maxChars: 256 * 1024,
-  maxLines: 2000,
-  maxDepth: 32,
-  maxKeys: 2000,
-  maxAliases: 50,
-  maxOperations: 1000,
-  maxValueNodes: 10000,
-});
 
 export interface KnownObsidianDifference {
   readonly id: string;
@@ -365,7 +358,7 @@ export function aliasConflictError(detail?: string): YamlError {
     null,
     null,
     "Cannot apply this change because another property depends on its value through a YAML alias.",
-    "无法应用此更改，因为其他属性通过 YAML 别名引用了受影响的值。",
+    "无法应用这项修改，因为其他属性通过 YAML 别名引用了受影响的值。",
     detail,
   );
 }
@@ -373,13 +366,13 @@ export function aliasConflictError(detail?: string): YamlError {
 export function commentUnsafeError(): YamlError {
   return makeError("comment-unsafe", null, null,
     "This change would remove a comment or move it to another item. Edit the comment in the note first.",
-    "此更改会删除注释或把它移到其他项目旁边。请先在笔记中手动处理该注释。");
+    "这项修改会删除注释或把它移到其他项目旁边。请先在笔记中手动处理该注释。");
 }
 
 export function verificationFailedError(): YamlError {
   return makeError("verification-failed", null, null,
     "This change could affect other text or property values. The note was left unchanged.",
-    "此更改可能影响其他文本或属性值。笔记已保持原样。");
+    "这项修改可能影响其他文本或属性值。笔记已保持原样。");
 }
 
 export function renameConflictError(from: string, to: string, line: PropertiesLineNumber | null): YamlError {

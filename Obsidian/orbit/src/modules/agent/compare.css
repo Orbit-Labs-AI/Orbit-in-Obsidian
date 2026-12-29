@@ -3,11 +3,7 @@
     max-inline-size: 47em;
     margin-block: 2px 8px;
     padding: 8px 12px;
-    border: 1px solid var(--orbit-line);
-    border-radius: var(--orbit-round);
-    background: var(--orbit-near);
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .orbit-agent-text > :is(del, ins) {

@@ -4,13 +4,14 @@ import {
 import type { Handoff, Why } from "./agent.ts";
 import type { ContextPacket } from "./context.ts";
 import { noteEdit } from "./docmodel.ts";
-import type { RequestKey } from "./mention.ts";
+import type { RequestKey } from "./ask.ts";
 
 export const ANSWER_LIMIT = 1_000_000;
 const item = text<Key>(400);
 const passage = text(ANSWER_LIMIT);
 
 export const placement = either(
+  shape({ how: one(["turn"]), turn: key("turn") }),
   shape({ how: one(["reply"]), thread: key("thread"), after: orNull(key("comment")) }),
   shape({ how: one(["comment"]), on: either(shape({ item }), shape({ at: text(4_000), since: text(80) })) }),
   shape({
@@ -27,11 +28,11 @@ export type Placement = Of<typeof placement>;
 export type NotePlacement = Extract<Placement, { how: "below" | "instead" }>;
 
 export const keptWhys = {
-  close: { zh: "末尾已补上结束行。请先核对将写入笔记的文字。", en: "Orbit added the closing line shown below. Review the text before inserting it." },
+  close: { zh: "末尾已补上结束行。请先核对将写入笔记的文字。", en: "Orbit added the closing line shown below. Check the text before inserting it." },
   unsafe: { zh: "无法安全地补全这段文字。请复制回答后手动编辑。", en: "Orbit can’t safely complete this text. Copy the answer and edit it by hand." },
   asks: { zh: "由你决定是否用它替换原文", en: "You decide whether it replaces the passage" },
   changed: { zh: "提问之后这段原文已有修改，回答没有写入", en: "The passage has changed since the question, so the answer was not written" },
-  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is not certain any more which passage the question was about, so the answer was not written" },
+  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is no longer certain which passage the question was about, so the answer was not written" },
   gone: { zh: "找不到提问时的那段原文，回答没有写入", en: "The passage of the question can’t be found, so the answer was not written" },
   private: { zh: "回答用到了私密内容，这里别人可能看到，所以没有自动写入；是否写入由你决定", en: "It draws on something private, and others may be able to read this place, so it was not written by itself; you decide" },
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
@@ -83,7 +84,7 @@ export const answerRefusals = {
   "being-written": { zh: "这个回答正在写入", en: "This answer is being written" },
   "being-undone": { zh: "这个回答正在撤销", en: "This answer is being taken back" },
   "undo-uncertain": { zh: "回答可能仍在笔记中。请查看原处再确认，也可以复制回答。", en: "The answer may still be in the note. Check the original place or copy the answer." },
-  moved: { zh: "你看过之后原文或回答又有变化，请看过现在的内容再决定", en: "The passage or the answer has changed since you looked; look at what stands there now and decide again" },
+  moved: { zh: "你查看后原文或回答已有修改，请查看当前内容后重新决定", en: "The passage or the answer has changed since you looked; look at what stands there now and decide again" },
   "no-place": { zh: "找不到可以写入的位置；你可以复制这段回答", en: "There is no certain place for it; you can copy the answer" },
   unplaced: { zh: "没有写入，回答仍为你保留", en: "It was not written; the answer is still kept for you" },
   uncertain: { zh: "回答可能已在原处。请查看后再确认，也可以复制回答。", en: "The answer may already be there. Check the original place or copy the answer." },
@@ -105,7 +106,7 @@ export const viewAnswer = operation({
     whole: flag(),
     why: orNull(one(keptWhys)),
     says: orNull(says),
-    how: orNull(one(["reply", "comment", "below", "instead"])),
+    how: orNull(one(["reply", "comment", "below", "instead", "turn"])),
     was: orNull(passage),
     now: orNull(passage),
     over: orNull(passage),
@@ -120,7 +121,7 @@ export const placeAnswer = operation({
   does: "reach",
   agent: "never",
   name: { zh: "写入回答", en: "Put the answer in its place" },
-  what: { zh: "本人看过之后，把保留的回答写到原处一次；原文又有变化就不写入。", en: "Writes a kept answer into its place once, after the person has seen both; if the passage has changed again, nothing is written." },
+  what: { zh: "本人查看后，将保留的回答写回原处一次；如果原文已有修改则不写入。", en: "Writes a kept answer into its place once, after the person has seen both; if the passage has changed again, nothing is written." },
   input: shape({ request, seen: text(80, { zh: "agent.view-answer 给出的 seen", en: "`seen` of agent.view-answer" }) }),
   output: shape({ answer: orNull(item) }),
   says: (_, language) => language === "zh" ? "把保留的回答写到原处" : "Put the kept answer in its place",
@@ -133,7 +134,7 @@ export const confirmAnswer = operation({
   does: "reach",
   agent: "never",
   name: { zh: "确认回答是否在笔记里", en: "Confirm whether the answer is in the note" },
-  what: { zh: "只有本人查看笔记后才能确认写入或撤销的结果。不会改动笔记。", en: "Only the person who checked the note can settle an uncertain write or removal. This does not edit the note." },
+  what: { zh: "只有本人查看笔记后才能确认写入或撤销的结果。不会修改笔记。", en: "Only the person who checked the note can settle an uncertain write or removal. This does not edit the note." },
   input: shape({ request, seen: text(80, { zh: "查看时的回答和笔记版本", en: "The answer and note versions that were checked" }), present: flag({ zh: "回答是否在笔记里", en: "Is the answer in the note?" }) }),
   says: ({ present }, language) => language === "zh" ? present ? "确认回答已在笔记里" : "确认笔记里没有回答" : present ? "Confirm the answer is there" : "Confirm the answer is absent",
   refuses: answerRefusals,
@@ -169,7 +170,7 @@ export interface Draft {
   readonly text: string;
   read(packet: ContextPacket): void;
   say(whole: string): void;
-  finish(): Promise<Why | null>;
+  finish(stillShared?: () => boolean): Promise<Why | null>;
 }
 const temporary = new Set(["busy", "no-note", "off", "not-saved", "not-allowed", "stale", "failed", "cancelled", "being-undone"]);
 export const canRetryUndo = (code: string): boolean => temporary.has(code);

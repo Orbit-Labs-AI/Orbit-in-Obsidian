@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { buildPlugin } from "../../../scripts/build.ts";
 import { createObsidianNet, createWorkersController } from "../../../src/platform/services/index.ts";
-import { fixture, linkDependencies, pluginManifest } from "../../build/fixture.ts";
+import { fixture, linkDependencies } from "../../build/fixture.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeSecrets } from "../../kit/services/secrets.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
@@ -104,7 +104,7 @@ test("net enforces global concurrency, response size limit, abort and the off sw
   life.abort();
 });
 
-test("secrets stores values without leaking them in IDs or errors, with or without deleteSecret", async () => {
+test("secrets stores values without leaking them in IDs or errors, with or without deleteSecret", { tags: ["config.no-secrets"] }, async () => {
   for (const withDelete of [true, false]) {
     const fake = createFakeSecrets({ withDelete });
     const secretValue = "ghp_SUPER_SECRET_TOKEN_999999";
@@ -138,7 +138,20 @@ test("secrets stores values without leaking them in IDs or errors, with or witho
   }
 });
 
-test("workers wraps worker.ts behind the contract and terminates every worker on abort or unload", async () => {
+for (const desktop of [false, true]) test("workers stop at the device limit on " + (desktop ? "desktop" : "mobile"), { tags: ["agent.limits"] }, () => {
+  const life = new AbortController();
+  const pool = createWorkersController({ desktop, signal: life.signal, create: () => ({
+    postMessage() {}, terminate() {}, addEventListener() {}, removeEventListener() {},
+  }) });
+  const limit = desktop ? 4 : 2;
+  for (let i = 0; i < limit; i++) pool.service.start("echo", life.signal);
+  assert.throws(() => pool.service.start("echo", life.signal), { code: "too-large" });
+  assert.equal(pool.activeCount, limit);
+  life.abort();
+  assert.equal(pool.activeCount, 0);
+});
+
+test("workers wraps worker.ts behind the contract and terminates every worker on abort or unload", { tags: ["agent.limits"] }, async () => {
   const life = new AbortController();
   const fake = createFakeWorkers({ signal: life.signal, maxActive: 2 });
   fake.register("echo", api => {
@@ -179,9 +192,10 @@ test("workers wraps worker.ts behind the contract and terminates every worker on
 
 test("bundled startWorker integrates with createWorkersController cleanly", async t => {
   const root = fixture(t, {
-    "manifest.json": pluginManifest,
+    "manifest.json": "{}",
     "src/main.ts": 'export { startWorker } from "./platform/worker.ts";',
     "src/platform/worker.ts": readFileSync(new URL("../../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/shared/compressed-bytes.ts": readFileSync(new URL("../../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
     "src/workers/double.ts": "self.onmessage = e => postMessage(e.data * 2);",
   });
   linkDependencies(root);

@@ -55,3 +55,21 @@ test("plain tag lists combine both additions and retain a following comment", ()
     assert.deepEqual(result.clashes, [])
   }
 })
+
+test("a quoted Reviewer property still lets a request for changes beat a concurrent approval", () => {
+  for (const [reviewers, waiting] of [
+    ['["Ada"]', "待 Ada 审阅"],
+    ['["Ada", "Bob"]', "待 Ada、Bob 审阅"],
+    ["['Ada', 'Bob']", "待 Ada、Bob 审阅"],
+    ['\n  - "Ada"\n  - "Bob"', "待 Ada、Bob 审阅"],
+  ] as const) {
+    const note = (type: string, words: string) =>
+      `---\nReviewer: ${reviewers}\n---\n> [!${type}|orbit-review-12345678-1234-4321-8321-123456789abc] Agent 撰写 · ${words}\n\nBody\n`
+    const req = note("danger", waiting)
+    const yes = note("success", "Ada 已审阅通过")
+    const no = note("warning", "Ada 要求修改")
+    const result = join(req, yes, no)
+    assert.equal(result.text, no)
+    assert.deepEqual(result.clashes, [])
+  }
+})

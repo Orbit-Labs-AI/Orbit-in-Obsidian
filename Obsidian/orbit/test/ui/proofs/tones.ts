@@ -22,9 +22,9 @@ const measure = (screen: Screen, old: boolean) => screen.run(async (TEXT: string
     document.body.style.cssText = Object.entries(values).map(([key, value]) => `${key}:${value}`).join(";");
     for (const { kind, probe } of surfaces) {
       const of = (value: string) => { probe.style.color = ""; probe.style.color = value; return getComputedStyle(probe).color; };
-      const page = of("var(--background-primary)"), ground = paint(page, of("var(--orbit-ground)")), near = paint(page, of("var(--orbit-ground)"), of("var(--orbit-near)"));
+      const page = of("var(--background-primary)"), ground = paint(page, of("var(--orbit-ground)")), near = paint(page, of("var(--orbit-ground)"), of("var(--orbit-near)")), touched = paint(page, of("var(--orbit-ground)"), of("var(--orbit-touched)")), chosen = paint(page, of("var(--orbit-ground)"), of("var(--orbit-chosen)"));
       const told = (name: string, value: number, need: number) => { least[name] = Math.min(least[name] ?? 99, value); if (value < need) low.push(`${theme} ${kind} ${name} ${value.toFixed(2)}`); };
-      for (const name of TEXT) { const tone = paint(of(`var(--orbit-${name})`)); told(name, contrast(tone, ground), 4.5); told(`${name} below a pointer`, contrast(tone, near), 4.5); }
+      for (const name of TEXT) { const tone = paint(of(`var(--orbit-${name})`)); told(name, contrast(tone, ground), 4.5); told(`${name} below a pointer`, contrast(tone, near), 4.5); told(`${name} on a flat button below a pointer`, contrast(tone, touched), 4.5); if (["ink", "soft", "here"].includes(name)) told(`${name} on what is chosen`, contrast(tone, chosen), 4.5); }
       told("the line below a word", contrast(paint(of("var(--orbit-pen)")), ground), 3);
       told("focus", contrast(paint(page, of("var(--orbit-focus)")), ground), 3);
     }
@@ -123,6 +123,25 @@ const blockedContrast = async (screen: Screen, state: "rest" | "hover" | "active
 };
 
 export const tones: readonly Proof[] = [
+  { name: "picker names and quoted passages use their own text direction inside a left-to-right view", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state(""), query = orbit.state("");
+      orbit.stand("bidi", () => [
+        orbit.h(orbit.Picker, {
+          label: ["负责人", "Assignee"], kind: "people", workspace: "team", value, inline: true, inlineQuery: query, onPick() {},
+          options: [{ id: "one", label: ["أمل", "أمل"], person: { name: "أمل", kind: "person" } }],
+        }),
+        orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"],
+          entries: [{ id: "one", anchor: { passage: "مرحبا!" }, body: { key: "one", draw(el: HTMLElement) { el.textContent = "Reply"; } } }],
+        }),
+      ], "width:420px;height:480px;overflow:auto");
+    });
+    await screen.rest();
+    for (const selector of [".orbit-picker-list-title .orbit-person-mark-name", ".orbit-thread-quote-text"]) {
+      assert.equal(await screen.run((s: string) => getComputedStyle(document.querySelector(`#bidi ${s}`)!).unicodeBidi, selector), "plaintext", selector);
+    }
+  } },
   { name: "every tone can be read on every ground of all recorded themes, also below a pointer", async run({ screen }) {
     const { low, themes } = await measure(screen, false);
     assert.deepEqual(low, []);
@@ -215,7 +234,19 @@ export const tones: readonly Proof[] = [
     });
     assert.deepEqual(problems, []);
   } },
-  { name: "a rich field draws one frame that becomes the focus ring, never a frame inside a frame", async run({ screen }) {
+  { name: "in the drawer of a phone our ground is the one of the drawer, in every recorded theme", async run({ screen }) {
+    assert.deepEqual(await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>, before = document.body.style.cssText, out: string[] = [], drawer = document.body.appendChild(Object.assign(document.createElement("div"), { className: "workspace-drawer", innerHTML: '<div class="orbit orbit-root"><i class="orbit" style="background:var(--orbit-ground)"></i><i class="orbit" style="background:var(--mobile-sidebar-background)"></i></div>' })), [ours, theirs] = drawer.querySelectorAll("i");
+      for (const [theme, values] of Object.entries(themes)) {
+        document.body.style.cssText = Object.entries(values).map(([key, value]) => `${key}:${value}`).join(";");
+        if (getComputedStyle(ours!).backgroundColor !== getComputedStyle(theirs!).backgroundColor) out.push(theme);
+      }
+      drawer.remove();
+      document.body.style.cssText = before;
+      return out;
+    }), []);
+  } },
+  { name: "a rich field has one underline that takes the accent while writing; a composer has no frame or fill", async run({ screen }) {
     const problems = await screen.run(async () => {
       const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
       const before = [document.body.className, document.body.style.cssText];
@@ -241,10 +272,23 @@ export const tones: readonly Proof[] = [
         ] as const) {
           const field = stage.querySelector<HTMLElement>(sel)!;
           const inner = field.querySelector<HTMLElement>(innerSel)!;
+          (document.activeElement as HTMLElement | null)?.blur();
+          const fs = getComputedStyle(field), clear = "rgba(0, 0, 0, 0)";
+          const underline = (focused: boolean) => {
+            if (fs.boxShadow !== "none") out.push(`${theme} ${label}: outer shadow ${fs.boxShadow}`);
+            if (field.matches(".orbit-composer > .orbit-field")) {
+              if (fs.backgroundColor !== clear || fs.backgroundImage !== "none") out.push(`${theme} ${label}: composer fill`);
+              if ([fs.borderBlockStartWidth, fs.borderInlineStartWidth, fs.borderInlineEndWidth].some(w => w !== "0px")) out.push(`${theme} ${label}: composer frame`);
+              if (fs.borderBlockEndWidth !== "1px" || fs.borderBlockEndColor === clear) out.push(`${theme} ${label}: missing composer underline`);
+              return fs.borderBlockEndColor;
+            }
+            if (fs.borderTopColor !== clear) out.push(`${theme} ${label}: frame ${fs.borderTopColor}`);
+            if (!fs.backgroundImage.startsWith("linear-gradient") || !fs.backgroundSize.includes(focused ? "2px" : "1px")) out.push(`${theme} ${label}: missing field underline`);
+            return fs.backgroundImage;
+          };
+          const rest = underline(false);
           inner.focus();
-          const fs = getComputedStyle(field);
-          if (parseFloat(fs.borderTopWidth) < 1) out.push(`${theme} ${label}: field lacks frame border`);
-          if (fs.boxShadow === "none") out.push(`${theme} ${label}: focused field lacks focus ring`);
+          if (underline(true) === rest) out.push(`${theme} ${label}: the line does not show where one writes`);
           for (const child of [field.querySelector<HTMLElement>(".cm-editor"), inner].filter(Boolean) as HTMLElement[]) {
             const cs = getComputedStyle(child);
             if (parseFloat(cs.borderTopWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner border ${cs.borderTopWidth}`);
@@ -254,7 +298,7 @@ export const tones: readonly Proof[] = [
         }
         const titleField = stage.querySelector<HTMLElement>(".orbit-dialog-title .orbit-field")!;
         titleField.querySelector<HTMLElement>(".cm-content")!.focus();
-        if (getComputedStyle(titleField).boxShadow !== "none") out.push(`${theme} title field should stay frameless`);
+        if (getComputedStyle(titleField).backgroundImage !== "none") out.push(`${theme} title field should stay bare`);
       }
       stage.remove();
       [document.body.className, document.body.style.cssText] = before as [string, string];

@@ -1,0 +1,45 @@
+@layer orbit.parts {
+  .orbit-logs-opened {
+    gap: 14px;
+  }
+
+  .orbit-logs-opened-head {
+    display: flex;
+    align-items: first baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .orbit-logs-excerpt {
+    max-block-size: 320px;
+    margin: 0;
+    padding: 12px 14px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    font-family: var(--font-monospace);
+    font-size: var(--orbit-small);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+
+  @container orbit (inline-size >= 900px) {
+    .orbit-logs-beside[data-open] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+      column-gap: 40px;
+    }
+
+    .orbit-logs-beside-opened {
+      position: sticky;
+      inset-block-start: 0;
+      align-self: start;
+    }
+  }
+
+  @container orbit (inline-size < 900px) {
+    .orbit-logs-beside[data-open] > .orbit-logs-beside-list {
+      display: none;
+    }
+  }
+}

@@ -23,16 +23,6 @@ export type DiagramCheckReport = Of<typeof diagramCheckReport>;
 
 export const DEFAULT_DIAGRAM_SETTINGS: DiagramSettings = Object.freeze({ orbitTheme: true, fitWidth: true, fullSizeButton: true });
 
-export function sanitizeLegacyDiagramSettings(raw: unknown): DiagramSettings {
-  const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
-  const pick = (a: string, b: string, fb: boolean) => (typeof rec?.[a] === "boolean" ? rec[a] : typeof rec?.[b] === "boolean" ? rec[b] : fb);
-  return {
-    orbitTheme: pick("orbitTheme", "theme", DEFAULT_DIAGRAM_SETTINGS.orbitTheme),
-    fitWidth: pick("fitWidth", "fit", DEFAULT_DIAGRAM_SETTINGS.fitWidth),
-    fullSizeButton: pick("fullSizeButton", "fullView", DEFAULT_DIAGRAM_SETTINGS.fullSizeButton),
-  };
-}
-
 export type DiagramNoteRead = { readonly path: string; readonly text: string } | "folder" | "not-found" | null;
 
 export interface DiagramFolderSections {
@@ -139,7 +129,7 @@ export const redrawDiagrams = operation({
 });
 
 export const heatmapFence = fence({
-  id: "diagram.heatmap-fence", feature: "diagram.heatmap", fence: "heatmap", icon: "grid-2x2",
+  id: "diagram.heatmap-fence", feature: "diagram.heatmap", fence: "heatmap", icon: "grid-2x-2",
   name: { zh: "热力图", en: "Heatmap" },
   replaces: ["team/orbit-diagrams/fence/heatmap", "personal/orbit-diagrams/fence/heatmap"],
 });
@@ -153,7 +143,6 @@ export const foldersFence = fence({
 export const retired = [
   { key: "team/orbit-diagrams/command/redraw", why: "Diagrams redraw automatically on theme and setting changes; diagram.redraw stays available as an operation." },
   { key: "personal/orbit-diagrams/command/redraw", why: "Diagrams redraw automatically on theme and setting changes; diagram.redraw stays available as an operation." },
-  { key: "team/orbit-diagrams/setting/language", why: "All modules share Orbit's single language setting." },
   { key: "team/orbit-diagrams/view/settings:orbit-diagrams", why: "Diagrams settings live in Settings under Writing and export -> Advanced." },
   { key: "personal/orbit-diagrams/view/settings:orbit-diagrams", why: "Diagrams settings live in Settings under Writing and export -> Advanced." },
   { key: "team/orbit-diagrams/event/orbit-split-view:changed", why: "Folder maps follow vault folder and Split View updates through the host adapter." },

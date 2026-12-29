@@ -1,7 +1,7 @@
 import { localRights, type Actor as GuardActor, type Known, type RecordChange } from "../../contracts/access.ts";
 import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
-import { Refusal, type By, type Context, type Look, type May } from "../../kernel/index.ts";
+import { Refusal, type By, type Context, type Look, type May, type Name } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { accepted, acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
@@ -67,6 +67,44 @@ function eligibleByRole(action: TaskAction, actor: Actor, editing: Held["editing
 }
 export const unknownPerson = () => new Refusal("unknown-person", noPerson);
 export const denied = () => new Refusal("not-allowed", { en: "You cannot change this task.", zh: "没有权限修改这个任务。" });
+
+/** Explains why a field or action on a task is locked, who may change it, and how to ask; never speaks of a team when alone. */
+export function whyNotTask(
+  action: TaskAction,
+  row: Task,
+  held: Held,
+  solo: boolean,
+  namePerson: (id: string) => string,
+): Name {
+  const state = row.archived ? "archived" : row.status;
+  if (!taskRights[action].from.includes(state)) {
+    if (row.archived) return { zh: "已归档的任务不能修改，请先取消归档。", en: "An archived task can’t be changed. Take it out of the archive first." };
+    if (closed(row)) return { zh: "已关闭的任务不能修改，请先重新打开。", en: "A closed task can’t be changed. Reopen it first." };
+    return solo ? soloWords.unavailable : { zh: "当前状态下不能修改这一项。", en: "This can’t be changed in its current state." };
+  }
+  if (solo) return soloWords.unavailable;
+  const askerId = held.askedBy ?? held.madeBy;
+  const asker = askerId ? namePerson(askerId) : null;
+  if (action === "permission" || action === "acceptor") {
+    return asker
+      ? { zh: `只有${asker}或维护者可以修改，可以在评论里请对方调整。`, en: `Only ${asker} or a maintainer may change this. Ask them in a comment.` }
+      : { zh: "只有提出人或维护者可以修改，可以在评论里请对方调整。", en: "Only the asker or a maintainer may change this. Ask them in a comment." };
+  }
+  const policy = row.editing ?? "team";
+  if (policy === "asker") {
+    const editors = held.editors.map(namePerson);
+    const who = [...(asker ? [asker] : []), ...editors];
+    if (who.length) {
+      const zh = who.join("、"), en = who.join(", ");
+      return { zh: `只有${zh}或维护者可以修改，可以在评论里请对方调整。`, en: `Only ${en} or a maintainer may change this. Ask them in a comment.` };
+    }
+    return { zh: "只有提出人、指定编辑者或维护者可以修改，可以在评论里请对方调整。", en: "Only the asker, listed editors, or a maintainer may change this. Ask them in a comment." };
+  }
+  if (policy === "participants") {
+    return { zh: "只有提出人、负责人、验收人、编辑者或维护者可以修改，可以在评论里请对方调整。", en: "Only participants, listed editors, or a maintainer may change this. Ask them in a comment." };
+  }
+  return { zh: "没有权限修改这一项，可以在评论里请有权限的人调整。", en: "You can’t change this field. Ask someone with permission in a comment." };
+}
 
 export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && { agent: by.agent.id }) });
 export const ownAssignees = (assignees: readonly Assignee[], by: By): readonly Assignee[] =>

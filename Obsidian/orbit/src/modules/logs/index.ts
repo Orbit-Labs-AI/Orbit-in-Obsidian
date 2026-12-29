@@ -1,21 +1,28 @@
-import { incidentDays, logsModule, recordIncident, recordRun, runs } from "../../contracts/logs.ts";
-import { implement, type AnyCollection, type Asked, type By, type May } from "../../kernel/index.ts";
+import { incidentDays, logsModule, logsPage, runs, stateChanged } from "../../contracts/logs.ts";
+import { implement } from "../../kernel/index.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { logsView } from "./page/index.ts";
+import { journal } from "./read.ts";
+import { reporter } from "./report.ts";
+import { createLogsEraseCopy } from "./erase-copy.ts";
+import { createStateHandlers } from "./state.ts";
+import { journalSources } from "./wire.ts";
 import { createStoreHandlers } from "./store.ts";
 
 export default implement(logsModule, context => {
-  const may = (asked: Asked): May => {
-    if (asked.operation !== recordIncident && asked.operation !== recordRun) return { yes: true };
-    if (asked.by.agent || asked.via !== "automatic" || asked.by.person !== context.me) {
-      return { yes: false, code: "not-allowed", says: recordIncident.refuses["not-allowed"] };
-    }
-    return { yes: true };
-  };
-
-  const sees = (by: By, of: AnyCollection): boolean =>
-    (of !== incidentDays && of !== runs) || by.person === context.me;
-
+  const log = journal(context), state = createStateHandlers(context);
   return {
-    guard: { may, sees },
-    operations: createStoreHandlers(context),
+    operations: {
+      ...state, ...createStoreHandlers(context), ...log, exportReport: reporter(context, log, state),
+      async openLogs(input, { by }) {
+        const ui = context.use(screens), open = async () => { await ui.open(logsPage, input); context.emit(stateChanged, null); };
+        if (!by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, {
+          key: "logs.open", text: ["Agent 想给你看看日志与状态", "Your agent wants to show you Logs and state"], action: { label: ["打开", "Open"], onPress: open }, lasting: true,
+        });
+        return { shown: "offered" };
+      },
+    },
+    gives: { ...journalSources(context), "logs.erase-copies": createLogsEraseCopy(context), "logs.page": logsView(context, of => [...context.own.all(of === "incidents" ? incidentDays : runs)].map(({ $ }) => $.revision)) },
   };
 });

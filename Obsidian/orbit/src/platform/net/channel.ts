@@ -1,5 +1,5 @@
 import type { NetAnswer, Web, WebRequest, WebResponse, WebRoute } from "../../contracts/services.ts";
-import { Refusal, type Gesture } from "../../kernel/index.ts";
+import { Refusal } from "../../kernel/index.ts";
 import { bomEncoding, headScanner } from "../../shared/web-head.ts";
 import { REDIRECT_CODES } from "../services/net.ts";
 import { blocked, proxyOf, range, redirected, target } from "./policy.ts";
@@ -133,12 +133,11 @@ export function createWeb(options: {
   const { ports, later } = options;
   const acquire = slots(options.maxConcurrent ?? 6);
   const phone = "requestUrl" in ports;
-  const used = new WeakSet<Gesture>();
   const online = () => !options.signal.aborted && options.online();
   return {
     needsPress: phone,
     get online() { return online(); },
-    async fetch({ kind, url, most, press }: WebRequest, stop): Promise<WebResponse> {
+    async fetch({ kind, url, most }: WebRequest, stop): Promise<WebResponse> {
       if (!Number.isSafeInteger(most) || most < 1 || !Object.hasOwn(maximum, kind)) throw large();
       most = Math.min(most, maximum[kind]);
       const deadline = new AbortController(), route: WebRoute[] = [];
@@ -148,15 +147,6 @@ export function createWeb(options: {
       const cancel = later(15000, expire);
       try {
         let to = target(url);
-        if (phone) {
-          if (!press || typeof press !== "object" || !Object.isFrozen(press) || used.has(press)) {
-            throw new Refusal("person-only", {
-              en: "Tap the link to load this preview on your phone.",
-              zh: "在手机上，请点按链接加载预览。",
-            });
-          }
-          used.add(press);
-        }
         for (;;) {
           if (!online()) throw offline();
           signal.throwIfAborted();
@@ -195,7 +185,7 @@ export function createWeb(options: {
           : stop.aborted ? new Refusal("stopped", { en: "The request was stopped.", zh: "请求已停止。" })
           : deadline.signal.aborted ? timeout()
           : error instanceof Refusal ? error
-          : new Refusal("failed", { en: "The website could not be reached.", zh: "无法访问此网站。" });
+          : new Refusal("failed", { en: "The website could not be reached.", zh: "无法访问这个网站。" });
         throw new Refusal(problem.code, problem.says, { route, ...(phone ? { unchecked } : {}) });
       } finally { cancel(); }
     },

@@ -1,3 +1,4 @@
+import { oldFiles } from "./old.ts";
 import {
   checkNote,
   documentModule,
@@ -7,7 +8,7 @@ import {
   getFile,
   pagePrivacy,
   registerChanged,
-  registeredFiles,
+  registeredFiles, oldFileWriter,
   saveSnapshot,
   updateRegister,
   vaultIgnores,
@@ -60,7 +61,7 @@ type PrivateMove = { readonly file: FileKey; readonly to: string | null };
 const RECONCILE = "document:reconcile";
 
 function requireHost(tx: Tx): void {
-  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有笔记库可以报告文件变更。" });
+  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有仓库可以报告文件修改。" });
 }
 
 function makeKey(tx: Tx, device: string, path: string): FileKey {
@@ -79,9 +80,24 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
-export default implement(documentModule, context => {
+export default implement(documentModule, async context => {
   const guarded = context.isOn(guardModule);
   let guard: Guard | undefined;
+  let onGuardChange: (() => void) | undefined;
+  if (guarded) {
+    let initial: { readonly code: Guard | undefined; load(): Promise<Guard> } | undefined;
+    context.items(transferGuard, items => {
+      const item = items.find(one => one.module === guardModule.id);
+      initial ??= item;
+      guard = item?.code;
+      onGuardChange?.();
+    });
+    if (!guard && initial) {
+      await initial.load().catch(() => undefined);
+      if (!context.signal.aborted && !guard && initial.code) guard = initial.code;
+    }
+    if (context.signal.aborted) throw new Refusal("off", '"document" was switched off', { module: documentModule.id });
+  }
   const privacy = (path: string) => guarded && !guard ? "unknown" : pagePrivacy(context.workspace, path, guard);
   const noteScope = createScopeController(context, context.has(vaultIgnores) ? context.use(vaultIgnores) : undefined);
   let lifecycleRunning = false;
@@ -445,10 +461,7 @@ export default implement(documentModule, context => {
       }));
   };
   if (guarded) {
-    context.items(transferGuard, items => {
-      guard = items.find(item => item.module === guardModule.id)?.code;
-      recheck();
-    });
+    onGuardChange = recheck;
     context.hear(policyChanged, recheck);
   }
 
@@ -481,7 +494,7 @@ export default implement(documentModule, context => {
     scheduleSnapshot();
   }
 
-  if (!guarded) adoptPrivatePaths();
+  if (!guarded || guard) adoptPrivatePaths();
 
   context.defer(() => {
     watchers.clear();
@@ -543,7 +556,7 @@ export default implement(documentModule, context => {
     }
   };
 
-  const creation = newNotes(context, noteScope, register);
+  const creation = newNotes(context, noteScope, register, path => privacy(path) === "shared" && !guard?.excluded(path));
   return {
     guard: {
       may: () => ({ yes: true }),
@@ -551,6 +564,7 @@ export default implement(documentModule, context => {
     },
     operations: {
       ...creation.operations,
+      importFiles: oldFileWriter.take, importSoloFiles: oldFileWriter.take,
       ensureFile(tx, { path }) {
         const clean = assertValidPath(path), mine = requireScope(clean);
         if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -852,7 +866,9 @@ export default implement(documentModule, context => {
       },
     },
     gives: {
+      "document.old": oldFiles,
       "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
+      "document.birth": creation.birth,
       "document.notes": creation.receive,
       "document.privacy": {
         classify(target, path) {

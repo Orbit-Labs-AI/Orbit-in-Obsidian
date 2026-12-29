@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cannot, requestsView, stopRequest } from "../../../src/contracts/agent.ts";
+import { settingUp } from "../../../src/contracts/model.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
@@ -11,8 +12,9 @@ import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/in
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { fakeFrame } from "../../ui/fakes.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
-import { Desk, TEXT } from "../agent/desk.ts";
+import { Desk, no, TEXT } from "../agent/desk.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { documentEntry, sharedRegister } from "../document/harness.ts";
 
@@ -29,7 +31,7 @@ class Open extends Desk {
   pressed = 0;
   list!: TriggerCode<Row>;
   seat!: Screens;
-  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }, register = documentEntry) {
+  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { ...fakeFrame(), language: state("en" as const) }, register = documentEntry) {
     const notes = new MemoryPages();
     notes.files.set(NOTE, text);
     super({ notes, more: [
@@ -96,13 +98,21 @@ class Open extends Desk {
     this.follow();
     await this.pass();
   }
+  async stopAndKeep(index = 0) {
+    const { request } = this.rows()[index]!;
+    this.gate.may = no;
+    await this.soon(this.orbit.me.call(stopRequest, { request }));
+    await this.pass();
+    this.gate.may = () => ({ yes: true });
+    assert.equal(this.orbit.me.get(answers, request)?.state, "kept");
+  }
   get asked() { return this.program.runs.map(({ ask }) => ask); }
   stored(): number { return [...this.orbit.me.all(sendings)].length; }
 }
 
 test("a name that was picked waits and starts nothing, whatever is typed, left, undone or restarted", { tags: ["mention.ask-here"] }, async () => {
   const note = await new Open().open(), pick = await note.pick();
-  assert.equal(note.shows(pick)?.label, "Ask");
+  assert.deepEqual(note.shows(pick), { label: "" }, "Mod+Enter finds it, and nothing of it stands in the text");
   note.type("pay?", "pay? \n\nAnother paragraph");
   await note.pass(60_000);
   assert.deepEqual(note.waiting, ["a"]);
@@ -278,16 +288,16 @@ test("a name that is refused at the press shows the very sentence of whoever ref
   dispose();
 });
 
-test("while another request runs the name is not asked, says so, and can be asked afterwards", { tags: ["mention.ask-here"] }, async () => {
+test("a confirmed second name waits in the queue and runs once when the first finishes", { tags: ["mention.ask-here"] }, async () => {
   const note = await new Open(around(`${ASK}\n\n${NAME} and who?`)).open(), end = Promise.withResolvers<null>();
   await note.pick("a"); await note.pick("b", 1);
   note.program.work = () => end.promise;
   await note.press(note.picks[0]!.from);
   await note.press(note.picks[1]!.from);
-  assert.deepEqual([note.asked.length, note.waiting, note.panels.map(({ pickId }) => pickId)], [1, ["b"], ["a", "b"]]);
+  assert.deepEqual([note.asked.length, note.waiting, note.panels.map(({ pickId }) => pickId)], [1, [], ["a", "b"]]);
+  assert.deepEqual(note.rows().map(row => row.state), ["working", "waiting"]);
   end.resolve(null);
   await note.pass();
-  await note.press(note.picks[1]!.from);
   assert.deepEqual([note.asked.length, note.waiting, note.stored()], [2, [], 0]);
 });
 
@@ -431,8 +441,10 @@ test("after an interruption only a saved preview reattaches to the paragraph; ne
     note.unwatch();
     note.picks = [];
     await note.device.close();
+    note.gate.may = no;
     await note.open();
     await note.pass(60_000);
+    note.gate.may = () => ({ yes: true });
     assert.deepEqual(note.rows().map(({ why }) => why), ["interrupted"]);
     assert.deepEqual([...note.orbit.me.all(answers)].map(({ text }) => text), preview ? [TEXT] : []);
     if (preview) assert.deepEqual(boxes(note).map(([, line]) => line), [ASK]);
@@ -649,8 +661,7 @@ test("after a restart, a kept answer reattaches beside its proven paragraph with
       const hold = Promise.withResolvers<void>(), { from } = await note.pick();
       note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Three more boats"); await hold.promise; return null; };
       await note.press(from);
-      const request = note.rows()[0]!.request;
-      await note.soon(note.orbit.me.call(stopRequest, { request }));
+      await note.stopAndKeep();
       hold.resolve();
       await note.pass();
       assert.deepEqual(note.rows().map(({ state }) => state), ["stopped"]);
@@ -703,8 +714,7 @@ test("when requestsView arrives after a kept-answer panel mounts on startup, Pla
     const hold = Promise.withResolvers<void>(), { from } = await note.pick();
     note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Three more boats"); await hold.promise; return null; };
     await note.press(from);
-    const request = note.rows()[0]!.request;
-    await note.soon(note.orbit.me.call(stopRequest, { request }));
+    await note.stopAndKeep();
     hold.resolve();
     await note.pass();
 
@@ -716,6 +726,7 @@ test("when requestsView arrives after a kept-answer panel mounts on startup, Pla
     const base = note.orbit.me, deferred: (() => void)[] = [], timers = new Map<string, () => void>();
     const wrapped = {
       me: base.me, workspace: base.workspace, signal: base.signal,
+      get: base.get, live: base.live,
       now: () => Date.now(),
       has: (s: unknown) => s === screens,
       use: () => note.seat,
@@ -767,7 +778,7 @@ test("after a restart, uncertain or deleted passages wait in one kept-answer lis
     await note.pick("a", 0);
     note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("First kept"); await hold1.promise; return null; };
     await note.press(note.picks[0]!.from);
-    await note.soon(note.orbit.me.call(stopRequest, { request: note.rows()[0]!.request }));
+    await note.stopAndKeep();
     hold1.resolve();
     await note.pass();
 
@@ -775,7 +786,7 @@ test("after a restart, uncertain or deleted passages wait in one kept-answer lis
     await note.pick("b", 1);
     note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Second kept"); await hold2.promise; return null; };
     await note.press(note.picks[1]!.from);
-    await note.soon(note.orbit.me.call(stopRequest, { request: note.rows()[1]!.request }));
+    await note.stopAndKeep(1);
     hold2.resolve();
     await note.pass();
 
@@ -811,3 +822,48 @@ test("after a restart, uncertain or deleted passages wait in one kept-answer lis
     dispose();
   }
 });
+
+test("once the answer stands, only a sign is left at the end of the question, and after Undo the question waits as if it had never been asked", { tags: ["mention.ask-here", "agent.answer-in-note", "agent.progress"] }, async () => {
+  const { host, win, dispose } = domHost(), note = await new Open(undefined, undefined, host).open(), el = win.document.createElement("span");
+  try {
+    const { from } = await note.pick(), beside = () => note.panels.map(({ beside }) => Boolean(beside));
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); return note.end(draft); };
+    assert.deepEqual([beside(), note.waiting.length], [[false], 1]);
+    await note.press(from);
+    await note.pass();
+    assert.deepEqual([note.text, beside(), note.waiting], [around(`${ASK}\n\n${TEXT}`), [true], []]);
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const [undo, ...others] = [...el.querySelectorAll("button")];
+      assert.deepEqual([undo?.textContent?.trim(), others.length], ["Undo the answer", 0]);
+      undo!.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await note.pass(1_000);
+      assert.deepEqual([note.text, beside(), note.waiting.length], [around(ASK), [false], 1]);
+      await note.press(from);
+      await note.pass();
+      assert.deepEqual([note.text, note.asked.length, new Set(note.asked.map(({ request }) => request)).size], [around(`${ASK}\n\n${TEXT}`), 2, 2]);
+    } finally { end(); }
+  } finally { dispose(); }
+});
+
+for (const [code, zh, en, leads] of [["unavailable", "还没有选择模型。", "No model has been chosen yet.", true], ["rule", "有规则不允许。", "A rule doesn’t allow it.", false]] as const)
+  test(`Ask ${leads ? "leads to a model or an account that is missing" : "only gives the reason of a rule"}, and nothing is sent`, { tags: ["mention.ask-here", "model.why-not"] }, async () => {
+    const { host, win, dispose } = domHost(), note = await new Open(undefined, undefined, host).open(), end = new AbortController(), el = win.document.createElement("div");
+    let led = 0;
+    note.orbit.stay(note.orbit.me, end.signal).on(settingUp, () => { led += 1; });
+    note.program.terms = async () => { throw cannot(code, { zh, en }); };
+    try {
+      const { from } = await note.pick();
+      await note.press(from);
+      await note.pass();
+      assert.deepEqual([note.asked.length, led], [0, leads ? 1 : 0]);
+      const stop = note.panels[0]!.render(el as never, {} as never) as () => void;
+      await note.pass();
+      assert.ok(el.textContent?.includes(leads ? "No model account is connected yet" : en), el.textContent ?? "");
+      const buttons = [...el.querySelectorAll("button")];
+      assert.equal(buttons.some(one => one.textContent?.trim() === "Connect an account"), leads);
+      assert.equal(buttons.some(one => one.textContent?.startsWith("Ask") && one.getAttribute("aria-disabled") === "true"), !leads, "Ask stands in its place and is off");
+      stop();
+    } finally { end.abort(); dispose(); }
+  });

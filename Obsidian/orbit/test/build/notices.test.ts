@@ -9,12 +9,15 @@ import { APPROVED_LICENSES } from "../../scripts/licenses.ts";
 import { buildPlugin, checkPlugin, compileBundle } from "../../scripts/build.ts";
 import {
   collectBundledPackages,
+  collectLockfilePackages,
   formatBanner,
   generateNotices,
   renderNotices,
+  renderNoticesMarkdown,
   verifyNotices,
+  verifyNoticesMarkdown,
 } from "../../scripts/notices.ts";
-import { fixture, pluginManifest } from "./fixture.ts";
+import { fixture } from "./fixture.ts";
 
 const mitBody = [
   "Permission is hereby granted, free of charge, to any person obtaining a copy",
@@ -57,7 +60,7 @@ const apacheLicense = readFileSync(
 
 test("bundled main, worker, scoped, and nested packages are detected while external, type-only, tree-shaken, and unused packages are excluded", async t => {
   const root = fixture(t, {
-    "manifest.json": pluginManifest,
+    "manifest.json": "{}",
     "src/main.ts": [
       'import "obsidian";',
       'import "@codemirror/view";',
@@ -130,7 +133,7 @@ test("bundled main, worker, scoped, and nested packages are detected while exter
 
 test("missing or stale THIRD_PARTY_NOTICES.txt fails verification with actionable diagnostics while matching file passes", async t => {
   const root = fixture(t, {
-    "manifest.json": pluginManifest,
+    "manifest.json": "{}",
     "src/main.ts": 'import { greet } from "alpha"; export const out = greet();',
     "node_modules/alpha/package.json": JSON.stringify({ name: "alpha", version: "1.0.0", license: "MIT" }),
     "node_modules/alpha/LICENSE": `MIT License\n\nCopyright (c) 2025 Alpha\n\n${mitBody}\n`,
@@ -191,7 +194,7 @@ test("Apache-2.0 NOTICE inclusion, copyright preservation, SPDX deduplication, c
   ].join("\n");
 
   const root = fixture(t, {
-    "manifest.json": pluginManifest,
+    "manifest.json": "{}",
     "src/main.ts": [
       'import { a } from "apache-sdk";',
       'import { b } from "mit-one";',
@@ -265,7 +268,7 @@ test("missing or unapproved bundled package licenses fail clearly and stay align
     const pkg: Record<string, unknown> = { name: "bad-pkg", version: "1.0.0" };
     if (license !== undefined) pkg.license = license;
     const root = fixture(t, {
-      "manifest.json": pluginManifest,
+      "manifest.json": "{}",
       "src/main.ts": 'import { x } from "bad-pkg"; export const y = (n: number) => x(n);',
       "node_modules/bad-pkg/package.json": JSON.stringify(pkg),
       "node_modules/bad-pkg/index.js": "export function x(n) { return n + 1; }",
@@ -281,7 +284,7 @@ test("missing or unapproved bundled package licenses fail clearly and stay align
 
 test("notice generation is byte-identical across repeated runs and distinct working directories without leaking paths", async t => {
   const makeFiles = () => ({
-    "manifest.json": pluginManifest,
+    "manifest.json": "{}",
     "src/main.ts": 'import { b } from "zeta"; import { a } from "alpha"; export const out = [a(), b()];',
     "node_modules/zeta/package.json": JSON.stringify({ name: "zeta", version: "2.0.0", license: "MIT", author: "Zeta Dev" }),
     "node_modules/zeta/index.js": "export const b = () => 2;",
@@ -323,4 +326,33 @@ test("the real Obsidian/orbit bundle notices match THIRD_PARTY_NOTICES.txt and i
   assert.match(text, /opencc-data/);
   assert.equal([...text.matchAll(/=== Apache-2\.0 ===/g)].length, 1);
   assert.equal([...text.matchAll(/=== MIT ===/g)].length, 1);
+
+  const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
+  const mdResult = verifyNoticesMarkdown(repoRoot, orbitRoot, metafiles);
+  assert.ok(mdResult.lockfileEntries >= mdResult.uniquePackages);
+  assert.ok(mdResult.uniquePackages >= packages.length);
+});
+
+test("markdown third-party notices detect missing or stale generated files and match lockfile metadata", t => {
+  const repoRoot = fixture(t, {
+    "package-lock.json": JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "sample" },
+        "node_modules/alpha": { version: "1.0.0", license: "MIT" },
+        "node_modules/beta": { version: "2.0.0", license: "Apache-2.0", dev: true },
+        "node_modules/alpha/node_modules/beta": { version: "2.0.0", license: "Apache-2.0", dev: false },
+      },
+    }),
+  });
+  const bundled = [{ name: "alpha", version: "1.0.0", license: "MIT", source: "https://example.invalid/alpha", copyright: ["Copyright 2026 Example"] }];
+  const lockfile = collectLockfilePackages(repoRoot, bundled);
+  assert.equal(lockfile.totalEntries, 3);
+  assert.equal(lockfile.packages.length, 2);
+  assert.equal(lockfile.packages.find(pkg => pkg.name === "beta")?.dev, false);
+  const en = renderNoticesMarkdown([], bundled, lockfile, "en");
+  const zh = renderNoticesMarkdown([], bundled, lockfile, "zh");
+  assert.match(en, /Resolved entries in `package-lock\.json` \| 3/);
+  assert.match(zh, /解析条目总数 \| 3/);
+  assert.match(en, /\`beta\` \| \`2\.0\.0\` \| \`Apache-2\.0\` \| unbundled runtime/);
 });

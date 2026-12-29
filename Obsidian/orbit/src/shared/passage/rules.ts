@@ -80,10 +80,37 @@ export function createPassageEngine<
     return tree.text.slice(from, to);
   };
 
+  const rowRestTag = "r";
+
+  function rowOfCellSpot(tree: TTree, spot: Spot<TBlock>): TBlock | null {
+    if (spot.blocks.length !== 1 || spot.blocks[0].kind !== "cell") return null;
+    const row = tree.locate(spot.blocks[0]).parent;
+    return row?.kind === "row" ? row : null;
+  }
+
+  function restDigest(tree: TTree, outer: PassageSpan, inner: PassageSpan): string {
+    return digest.short(`${tree.text.slice(outer.from, inner.from)}\0${tree.text.slice(inner.to, outer.to)}`);
+  }
+
+  function rowRest(tree: TTree, spot: Spot<TBlock>, row: TBlock): string {
+    const inner = spot.words ?? spanOf(tree, blocksOf(spot));
+    return rowRestTag + restDigest(tree, spanOf(tree, spotOf([row], false)), inner).slice(0, 15);
+  }
+
   function restAt(tree: TTree, spot: Spot<TBlock>): string {
+    const row = rowOfCellSpot(tree, spot);
+    if (row) return rowRest(tree, spot, row);
     if (!spot.words) return "";
-    const span = spanOf(tree, blocksOf(spot));
-    return digest.short(`${tree.text.slice(span.from, spot.words.from)}\0${tree.text.slice(spot.words.to, span.to)}`);
+    return restDigest(tree, spanOf(tree, blocksOf(spot)), spot.words);
+  }
+
+  function sameRest(tree: TTree, spot: Spot<TBlock>, expected: string): boolean {
+    if (expected.startsWith(rowRestTag)) {
+      const row = rowOfCellSpot(tree, spot);
+      return row !== null && rowRest(tree, spot, row) === expected;
+    }
+    if (!spot.words) return expected === "";
+    return restDigest(tree, spanOf(tree, blocksOf(spot)), spot.words) === expected;
   }
 
   function headingsAt(tree: TTree, at: number): string[] {
@@ -154,6 +181,10 @@ export function createPassageEngine<
     spot: Spot<TBlock>,
     sure: boolean,
   ): Step<TPlace, TVersion> {
+    if (spot.words && spot.blocks.length > 1) {
+      const owner = spotAt(tree, spot.words);
+      if (owner?.blocks.length === 1) spot = spotOf(owner.blocks, false, spot.words);
+    }
     const span = spanOf(tree, spot);
     return {
       of: nameOf(basis),
@@ -230,7 +261,7 @@ export function createPassageEngine<
     proof: (words: "same" | "changed", around: "same" | "changed") => boolean,
   ): Standing<TBlock> {
     const words = digest.short(wordsAt(tree, at)) === basis.sum ? "same" : "changed";
-    const around = restAt(tree, at) === basis.rest ? "same" : "changed";
+    const around = sameRest(tree, at, basis.rest) ? "same" : "changed";
     return { is: "here", at, words, around, proven: proof(words, around) };
   }
 
@@ -243,7 +274,7 @@ export function createPassageEngine<
     if ("sure" in from) {
       return digest.short(wordsAt(tree, blocksOf(at))) === from.blocks;
     }
-    return digest.short(wordsAt(tree, at)) === basis.sum && restAt(tree, at) === basis.rest;
+    return digest.short(wordsAt(tree, at)) === basis.sum && sameRest(tree, at, basis.rest);
   }
 
   function recoverSameVersionSpan<TVersion extends string>(
@@ -299,7 +330,7 @@ export function createPassageEngine<
       const exactCandidates = found.candidates.filter(
         candidate => candidate.words !== null
           && digest.short(wordsAt(tree, candidate)) === basis.sum
-          && restAt(tree, candidate) === basis.rest,
+          && sameRest(tree, candidate, basis.rest),
       );
       if (exactCandidates.length === 1) {
         return { is: "here", at: exactCandidates[0]!, words: "same", around: "same", proven: false };
@@ -389,9 +420,23 @@ export function createPassageEngine<
     const basis = kept.chosen ?? kept.read;
     if (!basis) return kept.old ? standOld(tree, kept.old) : { is: "gone", near: null };
     const basisName = nameOf(basis);
-    const stepStandings = [kept.seen, kept.step]
-      .filter((step): step is Step<TPlace, TVersion> => step !== null && step.of === basisName)
-      .map(step => ({ step, standing: locate(tree, version, step, basis, sameFile) }));
+    const stepStandings: { step: Step<TPlace, TVersion>; standing: Standing<TBlock> }[] = [];
+    for (const [source, step] of [["local", kept.seen], ["shared", kept.step]] as const) {
+      if (!step || step.of !== basisName) continue;
+      const shared = source === "shared";
+      if (shared && step.version !== version && basis.version === version) continue;
+      let standing = locate(tree, version, step, basis, sameFile);
+      if (shared && standing.is === "here") {
+        const { at } = standing;
+        if (!at || !step.span || !verifySameVersionSpot(tree, at, step, basis)) continue;
+        if (step.version === version) {
+          if (!sameRawSpan(tree, at, step.span) || placeOf(tree, fileOfPlace(step.place), at) !== step.place) continue;
+        } else {
+          standing = { ...standing, proven: false };
+        }
+      }
+      stepStandings.push({ step, standing });
+    }
     const hereSteps = stepStandings.filter(
       (one): one is { readonly step: Step<TPlace, TVersion>; readonly standing: Extract<Standing<TBlock>, { readonly is: "here" }> } =>
         one.standing.is === "here",
@@ -411,7 +456,7 @@ export function createPassageEngine<
     }
 
     const start = locate(tree, version, basis, basis, sameFile);
-    if (start.is === "here") return stepStandings.length > 0 ? { ...start, proven: false } : start;
+    if (start.is === "here") return stepStandings.length > 0 || kept.step?.of === basisName ? { ...start, proven: false } : start;
     const all = [...stepStandings.map(one => one.standing), start];
     return all.find(one => one.is === "rewritten") ?? all.find(one => one.is === "unsure") ?? all[0]!;
   }

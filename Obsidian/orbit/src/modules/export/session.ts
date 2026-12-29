@@ -9,10 +9,10 @@ import { parsePageRange } from "./pdf/layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./pdf/preview.ts";
 import { settingsKey } from "./pdf/settings.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
-import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
 export type Format = "pdf" | "docx";
-type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
+type Printed = { readonly check: () => void; readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
@@ -22,9 +22,10 @@ const words = {
   saved: ["已保存到 {path}", "Saved as {path}"],
   savedAll: ["已在 {path} 保存 {files}", "Saved {files} in {path}"],
   notExported: ["没有导出{notes}：{why}", "Not exported: {notes}. {why}"],
-  notMade: ["无法生成文件：{why}", "The file could not be made: {why}"],
-  lookAt: ["请留意 Word 文件中的这些地方：{list}", "Look at this in the Word file: {list}"],
+  notMade: ["无法生成文件：{why}", "Could not create the file: {why}"],
+  lookAt: ["请留意 Word 文件中的以下内容：{list}", "Check these items in the Word file: {list}"],
 } satisfies Record<string, Words>;
+const holds = (ranges: readonly (readonly [number, number])[]) => (page: number) => !ranges.length || ranges.some(([from, to]) => page >= from && page <= to);
 const filesOf = (count: number) => counted(count, "个文件", "file", "files");
 const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "") || path;
 const listed = (all: readonly Words[]): Words => [all.map(([zh]) => zh).join("；"), all.map(([, en]) => en).join("; ")];
@@ -48,6 +49,8 @@ export class ExportSession {
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
   readonly #module: ExportModule;
   readonly #life: Life;
+  /** The page whose number was pressed last. */
+  #last = 1;
   #preview: PdfPreview | null = null;
   #filled: PdfPreview | null = null;
   #job: { readonly theme: string; readonly print: PrintDocument } | null = null;
@@ -64,7 +67,7 @@ export class ExportSession {
     life.own(() => { this.#drop(); });
     const key = derived(() => settingsKey(this.options.now.value));
     life.effect(() => { if (key.value !== this.printed.peek()?.key && this.#filled) return life.after(SETTLES_MS, () => { this.draw(); }); });
-    life.effect(() => { const { ok, ranges } = this.chosen.value; this.#preview?.choose(ok && ranges.length ? page => ranges.some(([from, to]) => page >= from && page <= to) : null); });
+    life.effect(() => { this.#choose(); });
     life.effect(() => { const { isWord } = this; this.failed.value = null; if (isWord && !this.look.peek()) this.draw(); });
   }
 
@@ -73,23 +76,30 @@ export class ExportSession {
 
   /** The place of the pages has come, or has come again after a look at Word. */
   show(place: HTMLElement, life: Life) {
-    const preview = this.#preview = new PdfPreview(place, life, () => this.#module.adapter.loadPdfJs(), (page, toEnd) => { this.pick(page, toEnd); });
+    const preview = this.#preview = new PdfPreview(place, life, () => this.#module.adapter.loadPdfJs(), (page, through) => { this.pick(page, through); });
     life.own(() => { if (this.#preview === preview) this.#preview = null; });
+    this.#choose();
     this.draw();
   }
 
   /** Brings the look up to date, now or again after a failure. */
   draw() { void this.#settle().catch(() => {}); }
 
-  /** From here, or with Shift up to here. */
-  pick(page: number, toEnd: boolean) {
-    const all = this.printed.peek()?.info.pages ?? 0, { ranges } = this.chosen.peek();
+  /** Takes this page out of the file or back into it, with Shift all from the last one to this. After the last page has gone, all are back. */
+  pick(page: number, through: boolean) {
+    const all = this.printed.peek()?.info.pages ?? 0;
     if (!all || this.separate) return;
-    let from = toEnd ? ranges[0]?.[0] ?? 1 : page, to = toEnd ? page : ranges.at(-1)?.[1] ?? all;
-    if (from > to) { if (toEnd) from = 1; else to = all; }
-    const whole = from === 1 && to === all;
-    this.pages.value = whole ? "all" : "some";
-    this.range.value = whole ? "" : from === to ? String(from) : `${from}-${to}`;
+    const { ranges } = this.chosen.peek(), had = holds(ranges), from = through ? Math.min(this.#last, page) : page, to = through ? Math.max(this.#last, page) : page;
+    const kept = Array.from({ length: all }, (_, index) => index + 1).filter(one => one >= from && one <= to ? !had(page) : had(one)), { text } = parsePageRange(kept.join(","), all);
+    this.#last = page;
+    this.pages.value = text ? "some" : "all";
+    this.range.value = text;
+  }
+
+  /** Every page is marked as going or staying as soon as somebody has begun to choose. */
+  #choose() {
+    const { ok, ranges } = this.chosen.value, some = this.pages.value === "some" && !this.separate;
+    this.#preview?.choose(ok && some ? holds(ranges) : null);
   }
 
   refuse(): Words | null { return !this.isWord && !this.chosen.value.ok ? words.outside : null; }
@@ -129,7 +139,7 @@ export class ExportSession {
 
   async #inspect() {
     const [found, formula] = await Promise.all([this.#module.inspect(this.files, this.title), this.#module.adapter.formulas()]);
-    const theme = mergeTheme(themeForLanguage(found.doc.meta.language), { paper: { size: defaultPaperForLanguage(this.#module.adapter.getLanguage()) } });
+    const theme = mergeTheme(themeForLanguage(found.doc.meta.language), { paper: { size: defaultPaperForLanguage(this.#module.adapter.paperLocale()) } });
     this.look.value = { found, formula, theme };
   }
 
@@ -138,7 +148,11 @@ export class ExportSession {
       const now = this.options.now.peek(), key = settingsKey(now), preview = this.#preview, isCurrent = () => key === settingsKey(this.options.now.peek());
       const kept = this.printed.peek();
       if (this.#life.ended || !preview || kept?.key === key && this.#filled === preview) return;
-      if (kept?.key === key) { if (await preview.show(kept.bytes)) this.#filled = preview; continue; }
+      if (kept?.key === key) {
+        kept.check?.();
+        if (await preview.show(kept.bytes)) this.#filled = preview;
+        continue;
+      }
       try {
         if (this.#job?.theme !== now.theme || !this.#job.print.ready) {
           this.#drop();
@@ -150,7 +164,7 @@ export class ExportSession {
         const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
         this.vaultLinks.value = print.vaultLinks(this.separate);
-        if (info) { this.#filled = preview; this.printed.value = { key, bytes, info }; }
+        if (info) { this.#filled = preview; this.printed.value = { key, check: print.checkSources, bytes, info }; }
       } catch (error) {
         this.#drop();
         if (this.#life.ended || isCurrent()) throw error;
@@ -207,6 +221,7 @@ export class ExportSession {
     let { bytes } = printed;
     if (range.text) await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
     if (this.#life.ended) return true;
+    printed.check?.();
     await desktop.writeFile(path, bytes);
     this.#told(1, path);
     if (now.openAfterExport) desktop.openPath(path);

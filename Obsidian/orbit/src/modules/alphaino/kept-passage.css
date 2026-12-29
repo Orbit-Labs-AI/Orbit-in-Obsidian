@@ -1,0 +1,24 @@
+@layer orbit.parts {
+  .orbit-note-mark.orbit-asked-passage {
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--orbit-here) 16%, transparent);
+    text-decoration-line: underline;
+    text-decoration-style: solid;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 2px;
+    text-decoration-color: var(--orbit-here);
+  }
+
+  ::highlight(orbit-asked-passage) {
+    background-color: color-mix(in srgb, var(--orbit-here) 16%, transparent);
+    text-decoration-line: underline;
+    text-decoration-style: solid;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 2px;
+    text-decoration-color: var(--orbit-here);
+  }
+
+  .orbit-note-top:has(> orbit-root .orbit-kept-passage-watch) {
+    display: none;
+  }
+}

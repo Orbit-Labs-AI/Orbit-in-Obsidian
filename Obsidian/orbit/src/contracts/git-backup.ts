@@ -45,7 +45,7 @@ export const gitPlatforms = {
 } as const;
 
 export const gitBackup = setting({
-  id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: computer,
+  id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: { ...computer, workspace: "solo" },
   at: "sync/method", order: 30,
   name: { en: "Back up with Git", zh: "用 Git 备份" },
   what: {
@@ -75,14 +75,14 @@ export const askGitHubFirst = setting({
 export const gitTeamDestination = setting({
   ...advanced, id: "git.team-destination", agent: "asks", feature: "git.live-backup", type: text(64), normal: "", for: "team", order: 25,
   when: { ...computer, workspace: "team", role: "maintainer" },
-  name: { en: "Team Git destination", zh: "团队 Git 备份位置" },
+  name: { en: "Approved Git destination", zh: "已批准的 Git 备份位置" },
   says: {
-    none: { en: "The team has not yet {approved a backup repository}.", zh: "团队尚未{批准备份仓库}。" },
-    some: { en: "The team backup repository fingerprint is {<text>}.", zh: "团队备份仓库的指纹是 {<text>}。" },
+    none: { en: "This workspace has not yet {approved a backup repository}.", zh: "此工作区尚未{批准备份仓库}。" },
+    some: { en: "The approved backup repository fingerprint is {<text>}.", zh: "已批准备份仓库的指纹是 {<text>}。" },
   },
   what: {
-    en: "Approving the repository in Git setup shares only its fingerprint; clearing it stops team backups.",
-    zh: "在 Git 设置中批准团队仓库后只会共享仓库指纹，清空指纹将暂停团队备份。",
+    en: "Approving the repository in Git setup shares only its fingerprint; clearing it pauses shared backups.",
+    zh: "在 Git 设置中批准备份仓库后只会共享仓库指纹，清空指纹将暂停共享备份。",
   },
 });
 
@@ -333,8 +333,11 @@ export const gitParts = {
   },
   events: [receiptRecorded], signals: [backupChanged],
   gives: [
+    command(backUpNow, { when: computer }),
+    backupsPage,
     give(startsWithOrbit, { id: "git.boot", feature: "git.live-backup", data: null, when: computer }),
-    command(backUpNow, { when: computer }), backupsPage, command(openBackups), backupSummary,
+    command(openBackups),
+    backupSummary,
   ],
   skill: {
     en: "Read git.backup-status before git.backup-now. A backup receipt is not proof of sync. Only the person confirms a destination or changes local Git setup.",

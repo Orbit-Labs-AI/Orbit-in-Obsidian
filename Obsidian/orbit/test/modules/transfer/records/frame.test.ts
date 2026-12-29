@@ -56,6 +56,105 @@ test("pack without index, or beside loose copies, gives each root once and names
   }
 });
 
+const baseline = "90000000-0000-4000-8000-000000000001", orphan = "90000000-0000-4000-8000-000000000002", unresolved = "90000000-0000-4000-8000-000000000003";
+
+async function decisions(only?: string) {
+  const states = new Map<string, unknown>();
+  const store = await setup("accident-pack-deletions-first", {
+    ...roots, accepts: (_, event) => event === "decision",
+    async *read(source) {
+      const byId = new Map<string, OldEvent[]>();
+      for await (const file of source.files()) {
+        const event = JSON.parse(file.text);
+        if (!byId.has(event.entityId)) byId.set(event.entityId, []);
+        byId.get(event.entityId)!.push({ ...event, ...file });
+      }
+      states.clear();
+      for (const [id, history] of byId) states.set(id, oldVersions(history)?.values.outcome);
+    },
+  });
+  if (only) for (const [path, words] of store.files) {
+    if (!path.includes("/events/") || JSON.parse(words.toString()).entityId !== only) store.files.delete(path);
+  }
+  const gaps = () => store.reports.at(-1)!.remarks.filter(row => row.field === "decision" && row.is === "missing-pack").map(row => row.id).sort();
+  return { ...store, states, gaps };
+}
+
+test("when deletions outrun a pack, report the missing result and hold the orphan until the history arrives", { tags: ["transfer.import-records"] }, async t => {
+  const { run, files, reads, device, states, gaps } = await decisions();
+  t.after(() => device.close());
+  await run();
+  assert.deepEqual(gaps(), [orphan]);
+  assert.equal(states.has(orphan), false);
+  assert.equal(states.get(baseline), "");
+  assert.equal(states.get(unresolved), "");
+  const next = oldStore("accident-pack-deletions-first-stage2").files;
+  const index = [...next.keys()].find(path => path.endsWith(".index.json"))!;
+  files.set(index, next.get(index)!);
+  await run();
+  assert.deepEqual(gaps(), [orphan, unresolved]);
+  assert.equal(states.has(unresolved), false);
+  assert.equal(states.get(baseline), "");
+  const body = index.replace(/\.index\.json$/, ".json");
+  files.set(body, next.get(body)!);
+  await run();
+  assert.equal(reads.filter(path => path === index).length, 1);
+  assert.deepEqual(gaps(), []);
+  assert.equal(states.get(orphan), "a");
+  assert.equal(states.get(unresolved), "x");
+  assert.equal(states.get(baseline), "");
+});
+
+test("a damaged or unreadable pack holds an indexed early closure", { tags: ["transfer.import-records"] }, async t => {
+  const { run, host, files, device, states, gaps } = await decisions(baseline);
+  t.after(() => device.close());
+  const pack = "Collaboration/log/packs/events/closed", body = pack + ".json";
+  files.set(pack + ".index.json", Buffer.from(JSON.stringify({ schema: 1, topics: [{ kind: "decision", status: "closed", id: baseline }] })));
+  const held = async (problem: "damaged" | "waiting") => {
+    const result = await run();
+    assert.equal(result.status, "partial");
+    assert.ok(result.warnings.includes(problem));
+    assert.deepEqual(gaps(), [baseline]);
+    assert.equal(states.has(baseline), false);
+  };
+  files.set(body, Buffer.from('{"schema":1,"events":['));
+  await held("damaged");
+  host.paths = () => [...files.keys()].reverse();
+  files.set(body, Buffer.from(JSON.stringify({ schema: 1, events: [null] })));
+  await held("damaged");
+  const read = host.read;
+  host.read = path => path === body ? Promise.resolve(undefined) : read(path);
+  await held("waiting");
+  host.read = async path => {
+    if (path === body) throw new Error("Cannot read pack");
+    return read(path);
+  };
+  await held("waiting");
+});
+
+test("multiple decision roots are held together", { tags: ["transfer.import-records"] }, async t => {
+  const { run, files, device, states, gaps } = await decisions(baseline);
+  t.after(() => device.close());
+  const root = JSON.parse([...files.values()][0]!.toString());
+  const other = "Collaboration/log/events/other.json";
+  files.set(other, Buffer.from(JSON.stringify({ ...root, id: "other" })));
+  await run();
+  assert.deepEqual(gaps(), [baseline, baseline]);
+  assert.equal(states.has(baseline), false);
+  files.delete(other);
+  assert.equal((await run()).status, "done");
+  assert.equal(states.get(baseline), "");
+});
+
+test("an intact open decision past its deadline imports without a warning", { tags: ["transfer.import-records"] }, async t => {
+  const { run, device, states, gaps } = await decisions(unresolved);
+  t.after(() => device.close());
+  const result = await run();
+  assert.deepEqual(gaps(), []);
+  assert.equal(result.status, "done");
+  assert.equal(states.get(unresolved), "");
+});
+
 test("a torn loose event is shown verbatim; removing it does not change its neighbour", { tags: ["transfer.import-records"] }, async () => {
   const { run, files, expected, device, reports } = await setup("accident-cut-file");
   const path = expected.expectedWarnings.find(one => one.path.includes("/events/"))!.path;

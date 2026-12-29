@@ -43,8 +43,25 @@
   .orbit-diff-row[data-changed] .orbit-diff-no,
   .orbit-diff-mark { color: var(--orbit-diff-ink); font-weight: 600; }
   .orbit-diff-mark { background: var(--orbit-ground); text-decoration: underline; }
-  .orbit-diff-line[data-side="before"] .orbit-diff-mark { text-decoration: line-through; }
+  .orbit-diff[data-alone] .orbit-diff-line {
+    display: block;
+    padding-block: 0;
+  }
 
+  .orbit-diff[data-alone] .orbit-diff-row {
+    background: none;
+  }
+
+  .orbit-diff[data-alone] .orbit-diff-mark {
+    border-radius: 3px;
+    background: var(--orbit-chosen);
+    color: var(--orbit-ink);
+    font-weight: inherit;
+    text-decoration: underline 1px var(--orbit-here);
+    text-underline-offset: 3px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
   .orbit-diff-hunk {
     grid-column: 1 / -1;
     display: flex;
@@ -55,9 +72,6 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-diff-refused, .orbit-diff-reopened { color: var(--orbit-crit); }
-  .orbit-diff-chosen { color: var(--orbit-soft); font-size: var(--orbit-side); }
-
   .orbit-diff-fold {
     display: list-item;
     min-block-size: var(--orbit-target);
@@ -65,8 +79,6 @@
     cursor: pointer;
     color: var(--orbit-here);
   }
-
-  .orbit-diff-fold:hover { background: var(--orbit-near); }
 
   .orbit-diff:not([data-split]) .orbit-diff-line { grid-template-columns: 4em minmax(0, 1fr); }
   .orbit-diff[data-split][data-select-side="before"] .orbit-diff-line[data-side="after"],

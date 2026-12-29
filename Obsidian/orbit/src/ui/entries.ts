@@ -1,7 +1,7 @@
 import type { Child } from "./component.ts";
 import type { ToolbarAction } from "./parts/toolbar/toolbar.ts";
 import { s } from "./schema.ts";
-import type { Words } from "./words.ts";
+import { assertWords, type Words } from "./words.ts";
 
 /** What a place in a row may hold: components, words of ours, or data as it was written. */
 export type Cell = Child | Words | string | number;
@@ -17,7 +17,7 @@ export const isNothing = (cell: Cell) => cell === null || cell === undefined || 
 export type Fact<T> = {
   readonly id: string;
   readonly name: Words;
-  /** In pixels at a text size of 16; it grows with the text. */
+  /** In pixels at the size of text that Obsidian begins with; it grows with the text. */
   readonly width: number;
   /** Down to this it can still be read, cut off at the end. Without it, numbers and dates never get narrower and the rest down to 104. */
   readonly least?: number;
@@ -25,9 +25,22 @@ export type Fact<T> = {
   readonly draw: (row: T) => Cell;
   /** Numbers and dates stand at the end of their column. */
   readonly end?: boolean;
+  /** Only in a column of its own: below a name it is left out, because the sign of the row says it already. */
+  readonly beside?: boolean;
   /** Below a title the name stands before the value, for what does not explain itself. */
   readonly named?: boolean;
 };
+
+export function assertFacts<T>(facts: readonly Fact<T>[], where: string): void {
+  for (const fact of facts) {
+    if (!fact.id) throw new Error(`${where}: a fact needs an ID of its own`);
+    const at = `${where}.${fact.id}`;
+    assertWords(fact.name, at);
+    for (const [what, width] of [["width", fact.width], ["least", fact.least]] as const) {
+      if (width !== undefined && (!Number.isFinite(width) || width <= 0)) throw new Error(`${at}: ${what} must be a number above zero, got ${width}`);
+    }
+  }
+}
 
 export type Group = {
   readonly id: string;

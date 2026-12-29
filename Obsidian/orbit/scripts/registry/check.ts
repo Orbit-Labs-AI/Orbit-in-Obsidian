@@ -322,7 +322,7 @@ export function projectContract(
   const contractFile = options?.contractFile ?? `src/contracts/${contract.id}.ts`;
   const implFile = options?.implFile ?? `src/modules/${contract.id}/index.ts`;
   const collected = collectContractItems(contract, contractFile, implFile, { checkOrder: true });
-  const title = contract.name ?? contract.words ?? { zh: "", en: "" };
+  const title = contract.name ?? { zh: "", en: "" };
   const needs = [...new Set((contract.needs ?? []).map(n => n.id))];
   return {
     module: {
@@ -415,7 +415,7 @@ export function formatFeature(row: FeatureView): string {
 }
 
 export function check(input: RegistryInput, release = false) {
-  const { modules, words, released, awaited, live, rows: frozenRows, old, tests, partial = false } = input;
+  const { modules, words, released, awaited, live, rows: frozenRows, old, tools = [], tests, partial = false } = input;
   const errors: string[] = [];
   const names = new Map<string, string>();
   const labels: (Name & { at: string })[] = [];
@@ -606,6 +606,11 @@ export function check(input: RegistryInput, release = false) {
     else if (!soft && targetMod !== moduleId && !needs.includes(targetMod)) {
       errors.push(`${at}: uses ${target} in ${targetMod}, which ${moduleId} does not need`);
     }
+  }
+
+  for (const tool of tools) {
+    const ref = `tool:${tool.id}`;
+    for (const from of tool.replaces ?? []) claim(from, ref, { from, to: `feature:${tool.feature}` });
   }
 
   const went = new Map<string, readonly FeatureId[]>();

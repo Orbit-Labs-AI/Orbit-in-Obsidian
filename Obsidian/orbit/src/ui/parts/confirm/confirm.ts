@@ -3,7 +3,7 @@ import { component, h, state, type Child, type State } from "../../component.ts"
 import { claimKeys, focusDialog, inFront, openLayer, type Layer } from "../../layers.ts";
 import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
-import { fill, type Words } from "../../words.ts";
+import { assertWords, fill, type NonEmptyWords, type Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
 import { toast } from "../toast/toast.ts";
@@ -26,12 +26,18 @@ export type ConfirmSpec = {
   readonly tone?: "danger" | "main" | undefined;
 };
 
+type CheckedSpec<T extends Words, C extends Words, L extends Words> = Omit<ConfirmSpec, "title" | "says" | "act"> & {
+  readonly title: T & NonEmptyWords<T>;
+  readonly says: C & NonEmptyWords<C>;
+  readonly act: Omit<ConfirmSpec["act"], "label"> & { readonly label: L & NonEmptyWords<L> };
+};
+
 export const Confirm = component({
   id: "confirm",
   name: ["确认", "Confirm"],
   purpose: ["做撤销不能完全收回的事之前问一次：说清会发生什么，按钮就是那个动作。能撤销的直接做，再用短提示给出“撤销”。", "Asks once before something that Undo cannot bring back in full: it says what happens, and its button is that act. What can be undone is done at once, with a Toast that has the Undo."],
   props: { spec: s.own<() => ConfirmSpec>(), layer: s.own<Layer>(), from: s.own<From>(), busy: s.own<State<boolean>>() },
-  words: { cancel: ["取消", "Cancel"], doing: ["正在进行，不能取消", "Under way, too late to cancel"], more: ["还有 {count} 项", "{count} more"], failed: ["没有完成：{reason}。", "It did not work: {reason}."] },
+  words: { cancel: ["取消", "Cancel"], doing: ["正在执行，无法取消", "In progress; cannot cancel"], more: ["还有 {count} 项", "{count} more"], failed: ["操作未完成：{reason}。", "Could not complete: {reason}."] },
   role: "alertdialog",
   keys: [{ press: "Escape", does: ["取消", "Cancels"] }, { press: "Tab", does: ["在按钮之间移动", "Moves between the buttons"] }],
   states: {
@@ -69,21 +75,21 @@ export const Confirm = component({
     return [
       createElement("div", { ...ui.at("cover"), onClick: () => { if (!busy.peek()) layer.close("outside"); } }),
       createElement("section", { ...ui.at(undefined, { "pull-surface": true }), ref: slip },
-        createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-        createElement("p", { ...ui.at("says"), id: ui.id("says") }, ui.say(says)),
+        createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(assertWords(title, "confirm.title"))),
+        createElement("p", { ...ui.at("says"), id: ui.id("says") }, ui.say(assertWords(says, "confirm.says"))),
         items.length > 0 && createElement("ul", ui.at("items"), shown.map((name, index) => createElement("li", { ...ui.at("item"), key: index }, name)),
           rest > 0 && createElement("li", { ...ui.at("item"), key: "more" }, h(Button, { label: fill(ui.words("more"), { count: rest }), onPress: () => { all.value = true; } }))),
         also,
         failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
         createElement("footer", ui.at("foot"),
           h(Button, { label: ui.words("cancel"), blocked: busy.value ? ui.words("doing") : undefined, onPress: () => layer.close("closed") }),
-          h(Button, { label, tone, blocked, onPress: act }))),
+          h(Button, { label: assertWords(label, "confirm.act.label"), tone, blocked, onPress: act }))),
     ];
   };
 });
 
 /** What an action or a line of a menu does that needs a yes first. A function is asked again when a signal that it read has changed, for a question whose matter may change while it stands. */
-export function confirm(spec: ConfirmSpec | (() => ConfirmSpec)): Opens {
+export function confirm<const T extends Words, const C extends Words, const L extends Words>(spec: CheckedSpec<T, C, L> | (() => CheckedSpec<T, C, L>)): Opens {
   const now = typeof spec === "function" ? spec : () => spec, open = (from: From) => {
     const busy = state(false);
     return openLayer(from.ground, from.ground.view, { kind: "dialog", holds: () => busy.peek(), draw: layer => createElement(Confirm, { spec: now, layer, from, busy }) });

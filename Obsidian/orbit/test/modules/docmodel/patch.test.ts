@@ -170,6 +170,19 @@ test("the last thing inside an item goes alone, an empty list goes with its last
   }
 })
 
+test("inserting and undoing the first row preserves the table separator and its alignment", { tags: ["docmodel.patch", "docmodel.insert"] }, () => {
+  for (const prefix of ["", "> "]) {
+    const head = `${prefix}| Name | Count |\n${prefix}| :--- | ---: |`, rest = "\n\nOutside.\n"
+    const tree = parse(head + rest), table = [...tree.blocks()].find(block => block.kind === "table")!, at = placeOf(tree, FILE, spotOf([table]))
+    const add = plan(tree, [{ do: "insert", at, where: "end", text: "| Knot | 7 |" }], place => proveInSource(tree, place))
+    assert.ok(!("refused" in add))
+    assert.equal(add.after.text, head + "\n" + prefix + "| Knot | 7 |" + rest)
+    const back = plan(add.after, add.back, place => proveInSource(add.after, place))
+    assert.ok(!("refused" in back))
+    assert.equal(back.after.text, tree.text)
+  }
+})
+
 test("tables: row insertion, whole-table words, cell edits by column name, column shift tracking, and duplicate column refusal", { tags: ["docmodel.patch"] }, async () => {
   const qt = parse("Before.\n\n> | Name | What | State |\n> | --- | --- | --- |\n> | Anna | a \\| b | open |\n\nAfter.\n")
   const tbl0 = [...qt.blocks()].find(({ kind }) => kind === "table")!, now0 = tableOf(qt, tbl0)!

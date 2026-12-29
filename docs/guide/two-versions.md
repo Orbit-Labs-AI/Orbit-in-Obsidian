@@ -1,0 +1,37 @@
+# When two devices changed the same thing
+
+English | [简体中文](two-versions.zh-CN.md)
+
+> [!CAUTION]
+> An agent drafted this page. A person has not checked it yet.
+
+You changed the title on one computer and finished a paragraph on another. When Git brings the two copies together, you usually get both changes. If you wrote two different titles, that passage waits for your choice.
+
+## What is joined by itself
+
+Orbit compares each copy with their common starting point. It can join changes in different passages, add items to the same numbered list and put the numbers in order again. In the properties at the top of a note, it compares each name separately. If you added a tag on each computer, both can stay.
+
+## Choose between two versions
+
+For two-version conflicts from Git or Obsidian Sync, run **Review sync conflicts** from the command palette or the file or editor menu, or press the conflict button on the sync page.
+
+When a note, its properties or a canvas has a common base (up to 100 conflicts per file and 20 KiB per passage), Orbit joins the non-conflicting passages automatically, keeps the replaced file on this device for 30 days, and lets you decide each conflicting passage separately—pick one version or **Keep both**.
+
+When Orbit cannot join by passage (for example, no common base, too many or too large conflicts, or a binary file), it keeps separate copies of both versions so you can **Open side by side** and choose which version to keep, or **Keep both** for binary copies. If the file changes while you decide, look again before choosing.
+
+Run **Show the state of sync** and check **Files for you to decide** for held files such as an emptied file, a local branch checkout or a file changed during installation. There, the file on this computer stays as you left it until you choose:
+
+- **Send this version** sends the file from this computer.
+- **Use the other version** brings in the file from the server. Orbit keeps the previous contents on this computer for 30 days.
+
+## When a picture, PDF or canvas was changed twice
+
+On a canvas with a common base, Orbit joins changes to different cards and can let you resolve conflicting cards individually; otherwise it falls back to whole-file copies. Close an open canvas before applying changes so you do not lose its undo history.
+
+For a picture or PDF, Orbit saves separate copies of both versions beside the file so you can use **Open side by side** or **Keep both** (other whole-file conflicts also save copies you can open side by side), and keeps replaced contents on this device for 30 days.
+
+## When many files are gone, or a note is empty
+
+If Git holds a batch of deletions, check where the files were deleted and open the list of paths. Choose **Restore the files** to bring them back or **Confirm the deletion** to let the deletion go through. If the batch includes a return to an earlier version, the choices are **Use the server's version** and **Send these changes**.
+
+If Orbit says a file is empty and the server still has the text, choose **Use the other version** to get it back.

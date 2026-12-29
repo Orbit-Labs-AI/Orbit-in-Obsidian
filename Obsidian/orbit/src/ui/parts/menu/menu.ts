@@ -33,7 +33,7 @@ export const Menu = component({
     layer: s.own<Layer>(),
     from: s.own<Nested>(),
   },
-  words: { search: ["搜索", "Search"], nothing: ["没有匹配的选项", "No matching commands"] },
+  words: { search: ["搜索", "Search"], nothing: ["没有匹配的命令", "No matching commands"] },
   role: "menu",
   keys: [
     { press: "ArrowDown", does: ["到下一行", "Goes to the next line"] }, { press: "ArrowUp", does: ["到上一行", "Goes to the line before"] },
@@ -134,7 +134,7 @@ export const Menu = component({
       return createElement("div", {
         ...ui.at("line", { line: one.id, on: current === one && (keyed.value ? "keys" : "pointer"), blocked: Boolean(one.blocked), danger: one.section === "danger" }),
         key: one.id, id, role: searched ? "option" : one.checked === undefined ? "menuitem" : "menuitemcheckbox",
-        "aria-labelledby": `${id}-name`, "aria-describedby": more ? `${id}-more` : undefined, "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-selected": searched ? current === one : undefined,
+        "aria-labelledby": `${id}-name`, "aria-describedby": more ? `${id}-more` : undefined, "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-current": one.current ? "page" : undefined, "aria-selected": searched ? current === one : undefined,
         "aria-haspopup": opens ? "menu" : undefined, "aria-expanded": opens ? beside.value === one.id : undefined,
         onPointerMove: cross(one), onClick: (event: MouseEvent) => choose(one.id, false, event),
       },
@@ -152,7 +152,7 @@ export const Menu = component({
         onInput: (event: InputEvent) => { inner?.close("closed"); asked.value = (event.currentTarget as HTMLInputElement).value; on.value = null; },
       }),
       createElement("div", { ...ui.at("list"), ref: list, id: ui.id("list"), role: searched ? "listbox" : "menu", tabIndex: -1, "data-first": searched && !touch ? undefined : "", "aria-labelledby": ui.id("label"), "aria-activedescendant": searched ? undefined : active },
-        sections.map(lines => createElement("div", { ...ui.at("section", { last: lines[0]!.section === "danger" }), key: lines[0]!.section ?? "other", role: "none" }, lines.map(line))),
+        sections.map(lines => createElement("div", { ...ui.at("section", { last: lines[0]!.section === "danger" || lines[0]!.section === "places" }), key: lines[0]!.section ?? "other", role: "none" }, lines.map(line))),
         !sections.length && createElement("p", { ...ui.at("nothing"), role: "status" }, ui.say("nothing"))));
   };
 });

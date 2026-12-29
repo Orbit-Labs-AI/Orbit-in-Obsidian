@@ -1,12 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Refusal, type Gesture } from "../../../src/kernel/index.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
+import { requirePdf } from "../../../src/platform/services/printing.ts";
+import { platformException } from "../../../src/contracts/platform.ts";
 import { createBrowserSaveAs, createClipboard, detectImageMime, sanitizeSaveName } from "../../../src/platform/services/index.ts";
 import { createFakeClipboard, createFakePrinting, createFakeSaveAs } from "../../kit/services/capabilities.ts";
 
-const gesture = {} as Gesture;
 
-test("clipboard detects image types, falls back cleanly, and can be absent alone", async () => {
+test("a tablet has the phone's routes, while Windows runs Git but cannot promise a directory flush", () => {
+  for (const device of ["tablet", "phone"] as const) {
+    assert.equal(platformException("cli", device)?.kind, "no");
+    assert.equal(platformException("banners", device)?.kind, "another way");
+    assert.equal(platformException("link", device), undefined);
+    assert.equal(platformException("themes", device), undefined);
+    assert.match(platformException("git", device)!.says.en, /Obsidian Sync/);
+    assert.match(platformException("git", device)!.says.zh, /共享文件夹/);
+    assert.equal(platformException("vaultHistory", device)?.kind, "another way");
+    assert.match(platformException("vaultHistory", device)!.says.zh, /电脑/);
+    assert.equal(platformException("disk", device)?.kind, "another way");
+  }
+  for (const device of ["windows", "mac", "linux"] as const) {
+    assert.equal(platformException("git", device), undefined);
+    assert.equal(platformException("themes", device), undefined);
+    assert.equal(platformException("vaultHistory", device), undefined);
+    assert.equal(platformException("cli", device), undefined);
+    assert.equal(platformException("banners", device), undefined);
+    assert.equal(platformException("disk", device)?.kind, device === "windows" ? "another way" : undefined);
+  }
+});
+
+test("clipboard keeps a text alternative but never claims to have copied a missing image", { tags: ["comment.copy"] }, async () => {
   assert.equal(detectImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), "image/png");
   assert.equal(detectImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
   assert.equal(detectImageMime(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])), "image/gif");
@@ -22,7 +45,9 @@ test("clipboard detects image types, falls back cleanly, and can be absent alone
   });
   assert.ok(clip);
   await clip.write({ text: "plain", html: "<b>plain</b>" });
-  assert.deepEqual(written, ["plain"]);
+  await clip.write({ text: "whole comment" });
+  await assert.rejects(clip.write({ text: "", picture: new Uint8Array([1]) }), { code: "off" });
+  assert.deepEqual(written, ["plain", "whole comment"]);
 
   const fake = createFakeClipboard();
   await fake.service.write({ text: "hello", html: "<p>hello</p>", picture: new Uint8Array([1, 2, 3]) });
@@ -32,7 +57,7 @@ test("clipboard detects image types, falls back cleanly, and can be absent alone
   assert.deepEqual([...fake.written[0]!.picture!], [1, 2, 3]);
 });
 
-test("saveAs requires a user gesture, sanitizes file names, supports cancel, and can be absent alone", async () => {
+test("saveAs sanitizes file names, supports cancel, and can be absent alone", async () => {
   assert.equal(sanitizeSaveName("  ../bad:name*?.pdf  "), "_bad_name__.pdf");
   assert.equal(sanitizeSaveName("   "), "export");
   assert.equal(createBrowserSaveAs({}), undefined);
@@ -53,26 +78,25 @@ test("saveAs requires a user gesture, sanitizes file names, supports cancel, and
     },
   });
   assert.ok(browserSave);
-  await assert.rejects(
-    browserSave.save("a.pdf", new Uint8Array([1]), undefined as unknown as Gesture),
-    err => err instanceof Refusal && err.code === "not-allowed",
-  );
-  assert.equal(await browserSave.save("cancel.pdf", new Uint8Array([1]), gesture), null);
-  assert.equal(await browserSave.save("report.pdf", new Uint8Array([9, 8]), gesture), "report.pdf");
+  assert.equal(await browserSave.save("cancel.pdf", new Uint8Array([1])), null);
+  assert.equal(await browserSave.save("report.pdf", new Uint8Array([9, 8])), "report.pdf");
   assert.deepEqual([...chunks[0]!], [9, 8]);
 
   const fake = createFakeSaveAs();
   fake.setNextPath(null);
-  assert.equal(await fake.service.save("x.pdf", new Uint8Array([1]), gesture), null);
+  assert.equal(await fake.service.save("x.pdf", new Uint8Array([1])), null);
   fake.setNextPath("/tmp/custom.pdf");
-  assert.equal(await fake.service.save("x.pdf", new Uint8Array([7]), gesture), "/tmp/custom.pdf");
+  assert.equal(await fake.service.save("x.pdf", new Uint8Array([7])), "/tmp/custom.pdf");
   assert.equal(fake.saved.length, 1);
 });
 
-test("printing returns PDF bytes and honors AbortSignal", async () => {
+test("printing returns PDF bytes and honors AbortSignal", { tags: ["export.pdf-engine"] }, async () => {
   const fake = createFakePrinting();
   const pdf = await fake.service.pdf("<h1>Title</h1>", { landscape: false }, new AbortController().signal);
-  assert.match(new TextDecoder().decode(pdf), /^%PDF-1.4/);
+  assert.match(new TextDecoder().decode(requirePdf(pdf)), /^%PDF-1.4/);
+  for (const raw of ["", "/path/report.pdf", "<html>link</html>", "%PDF-1.7\ntruncated"]) {
+    assert.throws(() => requirePdf(new TextEncoder().encode(raw)), { code: "failed" });
+  }
 
   const stopped = new AbortController();
   stopped.abort();

@@ -9,8 +9,9 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
+import { answerOf, chats, createQuestion, deleteChat, getChat, readingOf, readings } from "../../../src/contracts/alphaino.ts";
 import { piece } from "./door.ts";
-import { about, aboutLine, harbour, here, LINE, NOTE, taskIn, type Harbour } from "./harbour.ts";
+import { about, aboutLine, harbour, here, LINE, NOTE, NOW, taskIn, type Harbour } from "./harbour.ts";
 
 const WORDS = "@AlphainO Which paint?", OLD = "The old paint peels.", DRY = "It has to dry for a day.", LATE = "LATE: take the green one", REST = "The rest is typed later.", PRIVATE = "Private/Offers.md";
 const SAYS = { zh: "这个 Agent 不能联系模型", en: "This agent may not reach a model" };
@@ -20,7 +21,7 @@ class Rules {
   denies: (asked: Parameters<Guard["may"]>[0]) => boolean = () => false;
   readonly part: Module;
   constructor() {
-    const of = contract({ id: "access", guards: true });
+    const of = contract({ id: "test-access", guards: true });
     this.part = { of, load: async () => ({ default: implement(of, () => ({ guard: { may: asked => this.denies(asked) ? { yes: false, code: "not-allowed", says: SAYS } : { yes: true }, sees: () => true } })) }) };
   }
 }
@@ -358,8 +359,7 @@ for (const [what, why, meanwhile] of [
 
 /** Has the model ask for a tool that isn't there, so that the worker sends a second time. `beside`: a private note that is chosen along with the question. */
 async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnType<typeof aboutLine>>["type"]) => void, beside?: string) {
-  const judge = contract({ id: "judge", gives: [give(privacy, { id: "judge.privacy", feature: "context.privacy", data: {} })] }), judges: PrivacyClassifier = { classify: (_, path) => path === PRIVATE ? "private" : "shared" };
-  const lab = await harbour([rules.part, { of: judge, load: async () => ({ default: implement(judge, () => ({ gives: { "judge.privacy": judges } })) }) }]), { request: { ask }, type } = await aboutLine(lab, "twice"), more: Handle[] = [];
+  const lab = await harbour([rules.part]), { request: { ask }, type } = await aboutLine(lab, "twice"), more: Handle[] = [];
   if (beside) {
     lab.notes.files.set(PRIVATE, beside);
     more.push({ ...here({ to: "file", file: (await lab.soon(lab.orbit.me.call(ensureFile, { path: PRIVATE }))).out.file }), why: "chosen" });
@@ -453,3 +453,58 @@ for (const who of ["agent", "person"] as const) test(`a rule against the ${who} 
   await lab.ends(next, 9_000);
   deepStrictEqual([lab.state(next), lab.door.sent.length], [["answered", null], 1]);
 });
+
+test("a private note can answer its owner's chat, never a comment, and Undo removes just that turn", { tags: ["alphaino.live-answer", "context.privacy"] }, async t => {
+  const lab = await harbour(), { me } = lab.orbit;
+  t.after(() => lab.device.close());
+  lab.notes.files.set(PRIVATE, NOW);
+  const { handle } = await wholeNote(lab, PRIVATE), chosen = { ...handle, why: "chosen" as const };
+  const { turn, chat } = (await lab.soon(me.call(createQuestion, { words: WORDS, about: [chosen] }))).out;
+  const sent = await lab.send(lab.request({ key: turn, words: WORDS, about: [about(turn), chosen] }));
+  await lab.ends(sent);
+  await lab.pass();
+  const read = async () => (await lab.soon(me.call(getChat, { chat }))).out.turns.map(item => item.turn);
+  match(lab.door.sent[0]!.event.body, /Nine of the boats pay/);
+  deepStrictEqual(await read(), [turn, answerOf(sent.ask.request)]);
+  deepStrictEqual(lab.said(), []);
+  const undo = await lab.soon(lab.answering.undoing(sent.ask.request, me));
+  await lab.soon(undo!(lab.orbit.press()));
+  deepStrictEqual(await read(), [turn]);
+});
+
+for (const reason of ["changed source", "withdrawn permission", "deleted chat", "cited source"]) {
+  test(`a chat at the last moment: ${reason}`, { tags: ["alphaino.program", "alphaino.answer-sources"] }, async t => {
+    const rules = new Rules(), lab = await harbour([rules.part]), { me } = lab.orbit, { handle, pane } = await wholeNote(lab);
+    t.after(() => lab.device.close());
+    me.live(readings, {}, () => undefined);
+    const chosen = { ...handle, why: "chosen" as const };
+    const { turn, chat } = (await lab.soon(me.call(createQuestion, { words: WORDS, about: [chosen] }))).out;
+    const request = lab.request({ key: turn, words: WORDS, about: [about(turn), chosen] });
+    if (reason === "deleted chat") {
+      const seal = await lab.sealed(request);
+      await lab.soon(me.call(deleteChat, { chat }, { expect: me.get(chats, chat)!.$.revision }));
+      await create(lab, request, seal);
+      await lab.pass();
+      strictEqual(lab.door.sent.length, 0);
+      return;
+    }
+    const seen: (string | null)[] = [];
+    lab.answering.follow(request.ask.request, text => seen.push(text));
+    lab.door.play = sent => { sent.say("Nine ⟦", "1⟧."); sent.end(); };
+    lab.door.between = () => {
+      if (reason === "changed source") pane.type({ from: 0, to: 0, insert: "NEW\n" });
+      if (reason === "withdrawn permission") rules.denies = forbids(getChat, "agent");
+    };
+    await lab.send(request);
+    await lab.ends(request);
+    strictEqual(lab.door.sent.length, reason === "cited source" ? 1 : 0, String(lab.state(request)));
+    if (reason === "cited source") {
+      match(sent(lab), /Nine of the boats pay/);
+      const row = me.get(readings, readingOf(request.ask.request));
+      strictEqual(row?.left, 0);
+      strictEqual(row?.sources[0]?.cited, true);
+      strictEqual(seen.some(text => text?.includes("⟦")), false);
+      strictEqual(seen.some(text => text?.includes("Harbour")), true);
+    }
+  });
+}

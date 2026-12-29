@@ -670,8 +670,14 @@ test("when one of two steps is lost, the surviving step proves only for the vers
   const onlyOlderStep = engine.stand(t3, v3, { ...kept, step: olderStep });
   assert.equal(onlyOlderStep.is, "here");
   assert.equal(textOf(t3, onlyOlderStep.at), copy);
-  assert.equal(onlyOlderStep.proven, true);
-  assert.ok(engine.targetOf(t3, v3, FILE, onlyOlderStep));
+  assert.equal(onlyOlderStep.proven, false);
+  assert.equal(engine.targetOf(t3, v3, FILE, onlyOlderStep), null);
+
+  const onlyOlderLocal = engine.stand(t3, v3, { ...kept, seen: olderStep });
+  assert.equal(onlyOlderLocal.is, "here");
+  assert.equal(textOf(t3, onlyOlderLocal.at), copy);
+  assert.equal(onlyOlderLocal.proven, true);
+  assert.ok(engine.targetOf(t3, v3, FILE, onlyOlderLocal));
 });
 
 test("disagreeing steps become unsure, agreeing proven step upgrades unproven seen, and fallback to older basis never writes", () => {
@@ -925,6 +931,106 @@ test("spotAt promotes lead paragraphs of list items and footnotes to their ownin
 
   const multiCell = nestedEngine.spotAt(nestedTree, { from: 38, to: 43 });
   assert.equal(multiCell?.blocks[0], row);
+});
+
+test("a comment on a value in a table cell notices when another cell in its row changes, without breaking legacy cell rest", () => {
+  type CellBlock = { readonly kind: string; readonly tag: string; readonly from: number; readonly to: number; readonly children: readonly CellBlock[] };
+  const buildTable = (owner: string, fee: string, other = "70") => {
+    const rawLines = ["| Boat | Fee |", "| --- | --- |", `| ${owner} | ${fee} |`, `| Anna | ${other} |`];
+    const text = rawLines.join("\n") + "\n";
+    const starts: number[] = [];
+    let cursor = 0;
+    for (const line of rawLines) { starts.push(cursor); cursor += line.length + 1; }
+    const rows: CellBlock[] = [], cells: CellBlock[] = [];
+    const locs = new Map<CellBlock, { from: number; to: number; parent: CellBlock | null; index: number }>();
+    rawLines.forEach((line, rowIndex) => {
+      if (rowIndex === 1) return;
+      const base = starts[rowIndex]!;
+      const cellBlocks: CellBlock[] = [];
+      let searchFrom = 0;
+      for (const part of line.split("|").slice(1, -1)) {
+        const trimmed = part.trim(), at = line.indexOf(trimmed, searchFrom);
+        searchFrom = at + trimmed.length;
+        const cell: CellBlock = { kind: "cell", tag: `r${rowIndex}c${cellBlocks.length}`, from: base + at, to: base + at + trimmed.length, children: [] };
+        cellBlocks.push(cell);
+        cells.push(cell);
+      }
+      const row: CellBlock = { kind: "row", tag: `r${rowIndex}`, from: base, to: base + line.length, children: cellBlocks };
+      rows.push(row);
+      locs.set(row, { from: row.from, to: row.to, parent: null, index: rows.length - 1 });
+      cellBlocks.forEach((cell, index) => locs.set(cell, { from: cell.from, to: cell.to, parent: row, index }));
+    });
+    const table: CellBlock = { kind: "table", tag: "table", from: 0, to: text.length - 1, children: rows };
+    locs.set(table, { from: 0, to: text.length - 1, parent: null, index: 0 });
+    const tree: PassageTree<CellBlock> = {
+      text,
+      locate: block => locs.get(block)!,
+      *blocks(from = 0, to = text.length) {
+        for (const cell of cells) if (cell.to > from && cell.from < to) yield cell;
+      },
+    };
+    return { text, tree, cells };
+  };
+  const engine = createPassageEngine<CellBlock, PassageTree<CellBlock>, string>({
+    digest,
+    placeOf: (tree, file, spot) => {
+      if (!spot) return file;
+      const first = spot.blocks[0], loc = tree.locate(first);
+      return `${first.tag}:${spot.words ? encodeURIComponent(tree.text.slice(spot.words.from, spot.words.to)) : "all"}`;
+    },
+    find: (tree, place) => {
+      const [tag, rel] = place.split(":") as [string, string];
+      const all: CellBlock[] = [];
+      for (const cell of tree.blocks()) all.push(cell);
+      const block = all.find(one => one.tag === tag);
+      if (!block) return { state: "gone", near: null };
+      const loc = tree.locate(block);
+      let words: { from: number; to: number } | null = null;
+      if (rel !== "all") {
+        const wanted = decodeURIComponent(rel!), at = tree.text.indexOf(wanted, loc.from);
+        if (at < loc.from || at + wanted.length > loc.to) return { state: "gone", near: block };
+        words = { from: at, to: at + wanted.length };
+      }
+      return { state: "same", at: { blocks: [block], section: false, words }, by: "text" };
+    },
+    follow: () => ({ state: "gone", near: null }),
+    spanOf: (tree, spot) => spot.words ?? { from: tree.locate(spot.blocks[0]).from, to: tree.locate(spot.blocks[spot.blocks.length - 1]!).to },
+    spotOf: (blocks, section = false, words = null) => ({ blocks: blocks as unknown as readonly [CellBlock, ...CellBlock[]], section, words }),
+  });
+  const FILE = "file:fees" as FileKey;
+  const keptOf = (read: ReturnType<typeof engine.evidenceOf>) => ({ read, old: null, chosen: null, others: [], step: null, seen: null });
+
+  const one = buildTable("Berta", "55"), two = buildTable("Berta not Anna", "55"), far = buildTable("Berta", "55", "71");
+  const fromOne = one.text.indexOf("55");
+  const wholeSpot = engine.spotAt(one.tree, { from: fromOne, to: fromOne + 2 })!;
+  assert.equal(wholeSpot.blocks[0]!.kind, "cell");
+  const wholeEv = engine.evidenceOf(one.tree, FILE, wholeSpot, "v1");
+  assert.ok(wholeEv.rest.length > 0 && wholeEv.rest.length <= 16);
+  const unchangedWhole = engine.stand(one.tree, "v1", keptOf(wholeEv));
+  assert.ok(unchangedWhole.is === "here" && unchangedWhole.words === "same" && unchangedWhole.around === "same");
+  const changedWhole = engine.stand(two.tree, "v2", keptOf(wholeEv));
+  assert.ok(changedWhole.is === "here" && changedWhole.words === "same" && changedWhole.around === "changed", "another cell in the row changed");
+  const farWhole = engine.stand(far.tree, "v2", keptOf(wholeEv));
+  assert.ok(farWhole.is === "here" && farWhole.around === "same", "a different row changing leaves around the same");
+
+  const pOne = buildTable("Berta", "pay 55 now"), pTwo = buildTable("Berta not Anna", "pay 55 now"), pOwn = buildTable("Berta", "pay only 55 now");
+  const pAt = pOne.text.indexOf("55");
+  const partSpot = engine.spotAt(pOne.tree, { from: pAt, to: pAt + 2 })!;
+  assert.ok(partSpot.words);
+  const partEv = engine.evidenceOf(pOne.tree, FILE, partSpot, "v1");
+  assert.ok(partEv.rest.length <= 16);
+  assert.ok((() => { const s = engine.stand(pTwo.tree, "v2", keptOf(partEv)); return s.is === "here" && s.words === "same" && s.around === "changed"; })());
+  assert.ok((() => { const s = engine.stand(pOwn.tree, "v2", keptOf(partEv)); return s.is === "here" && s.words === "same" && s.around === "changed"; })());
+
+  const legacyRest = digest.short("pay \0 now");
+  assert.equal(legacyRest.length, 16);
+  const legacyEv = { ...partEv, rest: legacyRest };
+  const legacySame = engine.stand(pOne.tree, "v1", keptOf(legacyEv));
+  assert.ok(legacySame.is === "here" && legacySame.around === "same", "legacy cell rest still matches unchanged cell");
+  const legacyOther = engine.stand(pTwo.tree, "v2", keptOf(legacyEv));
+  assert.ok(legacyOther.is === "here" && legacyOther.around === "same", "legacy cell rest is not compared against row rest");
+  const legacyOwn = engine.stand(pOwn.tree, "v2", keptOf(legacyEv));
+  assert.ok(legacyOwn.is === "here" && legacyOwn.around === "changed", "legacy cell rest still notices cell edits");
 });
 
 test("worthSharing shares only edit-by-edit steps in the current version when others cannot already reach the same span", () => {

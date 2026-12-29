@@ -37,7 +37,7 @@ function parseAllowedUrl(raw: string): URL {
     throw new Refusal("invalid", { en: "Invalid web address.", zh: "无效的网址。" });
   }
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
-    throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 http 和 https 地址。" });
+    throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 HTTP 和 HTTPS 地址。" });
   }
   return url;
 }
@@ -63,16 +63,16 @@ function stoppedRefusal(): Refusal {
 const failedRefusal = () => new Refusal("failed", { en: "The network request failed.", zh: "网络请求失败。" });
 const silentRefusal = () => new Refusal("too-long", {
   en: "The server sent nothing for 5 minutes, so Orbit ended the request.",
-  zh: "服务器 5 分钟没有发来任何内容，Orbit 已结束此请求。",
+  zh: "服务器 5 分钟没有发来任何内容，Orbit 已结束这个请求。",
 });
 const endlessRefusal = () => new Refusal("too-long", {
   en: "The answer took longer than 30 minutes, so Orbit ended the request.",
-  zh: "响应超过 30 分钟仍未结束，Orbit 已结束此请求。",
+  zh: "响应超过 30 分钟仍未结束，Orbit 已结束这个请求。",
 });
 export const elsewhereRefusal = () => new Refusal("failed", {
   en: "This address leads to another address. Orbit sends this request only to the address that was named.",
-  zh: "此网址会跳转到另一个网址。Orbit 只把此请求发给指定的网址。",
-});
+  zh: "这个网址会跳转到另一个网址。Orbit 只把这个请求发给指定的网址。",
+}, { redirect: true });
 
 export const unsent = <E extends Error>(error: E): E & { readonly sent: false } => Object.assign(error, { sent: false as const });
 
@@ -183,6 +183,7 @@ export function createNetController(options: {
       entered = true;
       scope.throwIfAborted();
       const body = typeof given === "function" ? given() : given;
+      scope.throwIfAborted();
       scope.addEventListener("abort", end, { once: true });
       stats.starts++;
       if (typeof body === "string") stats.bytesOut += new TextEncoder().encode(body).byteLength;
@@ -268,7 +269,7 @@ const phoneTransport: NetTransport = async (request, signal, follow) => {
     || typeof Response !== "function" || !("body" in Response.prototype) || typeof ReadableStream !== "function") {
     throw unsent(new Refusal("off", {
       en: "This phone cannot stop a download or check its size while receiving it.",
-      zh: "此手机不支持在下载过程中停止传输或检查响应大小。",
+      zh: "这台手机不支持在下载过程中停止传输或检查响应大小。",
     }));
   }
   const sent = { ...request.headers };
@@ -286,7 +287,7 @@ const phoneTransport: NetTransport = async (request, signal, follow) => {
     if (!follow) throw elsewhereRefusal();
     throw new Refusal("failed", {
       en: "This address leads to another address. On a phone, Orbit does not follow it with a key or other private headers.",
-      zh: "此网址会跳转到另一个网址。在手机上，如果请求带有密钥或其他私密标头，Orbit 不会跟随跳转。",
+      zh: "这个网址会跳转到另一个网址。在手机上，如果请求带有密钥或其他私密标头，Orbit 不会跟随跳转。",
     });
   }
   const headers: Record<string, string> = {};

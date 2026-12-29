@@ -1,5 +1,5 @@
 import {
-  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, proposals, standing, updateDecision, wordingOf,
+  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
@@ -11,7 +11,7 @@ import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
-type Writes = Omit<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions" | "openDecisions">;
+type Writes = Omit<Implementation<typeof decisionModule>["operations"], "decisionHistory" | "discardDecisionDraft" | "getDecision" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "listDecisions" | "openDecisions" | "purgeDecisionDraft" | "restoreDecisionDraft">;
 const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refusal(code, decisionRefusals[code]); };
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
@@ -204,8 +204,8 @@ function checkSteps(tx: Tx, row: Decision, { start = [], cancel = [], assign = [
     if (field) {
       const status = statuses[task.status];
       throw new Refusal("task-changed", {
-        zh: `任务的${field[0]}已变更，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
-        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Review it before deciding.`,
+        zh: `任务的${field[0]}已修改，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
+        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Check it before deciding.`,
       });
     }
     return now;
@@ -238,6 +238,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
     return row;
   };
   return {
+    importTeam: oldDecisionWriter.take, importSolo: oldDecisionWriter.take,
     vote(tx, { decision, wording, options, words }) {
       if (!options.length && !words?.trim()) refuse("nothing-chosen");
       return cast(tx, decision, wording, options, words?.trim());

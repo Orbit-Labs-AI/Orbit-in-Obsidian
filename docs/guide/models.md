@@ -1,0 +1,51 @@
+# Choose models and limit the cost
+
+English | [简体中文](models.zh-CN.md)
+
+Orbit works with your notes before any model is connected. When you want AlphainO to answer questions, choose a provider account, a model, and how much this device may spend. Open **Find in settings** from the command palette and go to **Agents** to find **Model and accounts** at the top.
+
+## Connect an account
+
+Use this section when adding a model account for the first time or replacing a key.
+
+Press **Connect an account**, choose a **Provider** (Anthropic, OpenAI, or Google), enter an **Account name**, paste your **API key**, and press **Connect**. Subscriptions are shown in the same window but cannot be used: Claude subscription is blocked by Anthropic's terms, and ChatGPT subscription and Google AI Ultra subscription are not registered for Orbit.
+
+Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. When you replace a key, Orbit stops using the old one and asks for permission again before sending content with the new one.
+
+## Choose model and thinking level
+
+Set the model this device uses for answers, and how long it thinks before replying.
+
+Press **Choose a model** on **Agents** (or the model name in the summary sentence). Search by name or ID, select a model, and press the Use button (**Use this model** until one is chosen). Models that only lack an account can still be selected; models that cannot be used show the reason beside them. An agent can change the model choice and return the previous value for undo, but only you can choose the paying account or give permission to send content.
+
+If the model offers more than one **Thinking level**, pick one in that window or directly in the summary sentence on **Agents**. Higher levels think longer and write more tokens, which cost more. A level the model does not offer is never silently replaced.
+
+To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
+
+## Know what leaves this device
+
+Review what leaves your notes before any question is sent.
+
+On a computer, you can use a configured local server without a cloud subscription or API key if the server accepts requests without a key. Only you can check its model list. That check sends no notes and does not give permission to send content. Choose a model and agree separately for each use, such as answering questions or searching.
+
+Press **Read and decide** on **Agents** to open **Who receives what you ask**. It names the provider, model, address, paying account, price per million tokens (or notes when the price is unknown), and your limits. For Google, it also notes that on the free tier Google may use sent content to improve its products, because Orbit cannot tell which tier your key uses. Press **Agree** to allow sending.
+
+Any change to the address, model, account, key, price, or notice wording ends the old permission and asks again, showing **What you read last time**. Open the provider link in the summary sentence and press **Stop sending** to withdraw permission at any time; an agent can withdraw permission, too, while only you can grant it again.
+
+## Limit the cost
+
+Keep spending on this device predictable with an estimate and an explicit paying account.
+
+Under **Answers** on **Agents**, set **Most per month, by estimate** (20 US dollars by default; `0` removes the limit). Before a request leaves, Orbit reserves the most it can cost from published prices; a request that could go past the limit is not sent. A question stopped after sending, or without a complete count, stays at its highest estimate. These figures are estimates for this device, separate from the provider's bill.
+
+When you have several accounts at one provider, press Pay with on the row you want (or pick it from the summary sentence when there are up to six). Another account never steps in by itself. Once this device has spent tokens this month, click the cost in the summary sentence to open **What models used this month**, grouped by model and account, including how many requests stand at their highest estimate.
+
+## When a model can't be used
+
+Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change limit**, **Choose a model**, or Pay with.
+
+## Remove an account and its key
+
+Remove an account when you no longer want this device to keep its key.
+
+Press **Remove** on the account row, read the warning, and confirm with the Remove button naming that account. The account stops immediately, ongoing requests stop, and the key is deleted from this device's keychain. No other account steps in by itself. If the keychain refuses to delete the key, the row stays **Being removed** and offers **Try removing again** until it is gone. An agent can finish removal only after the key is gone. The key remains valid at the provider, so delete it on the provider's website if you no longer need it.

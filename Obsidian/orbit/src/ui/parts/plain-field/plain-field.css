@@ -1,8 +1,4 @@
 @layer orbit.parts {
-  .orbit-plain-field {
-    min-inline-size: 0;
-  }
-
   .orbit-plain-field-row {
     display: flex;
     align-items: center;
@@ -13,12 +9,6 @@
   .orbit-plain-field-row[data-kind="slider"] {
     flex-wrap: wrap;
     gap: 4px 10px;
-  }
-
-  .orbit-plain-field-lead {
-    flex: none;
-    display: inline-flex;
-    color: var(--orbit-soft);
   }
 
   .orbit-plain-field-input {
@@ -35,19 +25,9 @@
     outline: none;
   }
 
-  .orbit-plain-field-input::placeholder,
-  .orbit-plain-field-area::placeholder {
-    color: var(--orbit-soft);
-    opacity: 1;
-  }
-
   .orbit-plain-field-row[data-mono] > .orbit-plain-field-input {
     font-family: var(--font-monospace);
     font-size: max(16px, calc(var(--orbit-text) * 0.9375));
-  }
-
-  .orbit-plain-field-row[data-numeric] > .orbit-plain-field-input {
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-plain-field-row[data-kind="slider"] > .orbit-plain-field-input {
@@ -58,7 +38,66 @@
 
   .orbit-plain-field-row[data-kind="slider"] > .orbit-plain-field-input:focus-visible {
     border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    border-radius: 0;
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
+  }
+
+  /* A number that goes up and down by a press: flat signs at both sides of its value, and a line only while one types. */
+  .orbit-plain-field-row[data-steps] {
+    justify-content: flex-end;
+    gap: 2px;
+  }
+
+  .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
+    flex: 0 1 auto;
+    inline-size: 5ch;
+    min-inline-size: 2ch;
+    max-inline-size: 9ch;
+    border-block-end: 1px solid transparent;
+    text-align: end;
+  }
+
+  @supports (field-sizing: content) {
+    .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
+      inline-size: auto;
+      field-sizing: content;
+    }
+  }
+
+  .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type]:focus-visible {
+    border-block-end-color: var(--orbit-here);
+  }
+
+  .orbit-plain-field-row[data-steps][data-wrong] > .orbit-plain-field-input[type] {
+    border-block-end-color: var(--orbit-crit);
+  }
+
+  .orbit-plain-field-row[data-steps] > .orbit-plain-field-unit {
+    margin-inline: 2px 4px;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    cursor: text;
+  }
+
+  .orbit-plain-field-step {
+    flex: none;
+    display: grid;
+    place-items: center;
+    inline-size: var(--orbit-target);
+    block-size: var(--orbit-target);
+    border-radius: var(--orbit-round);
+    color: var(--orbit-here);
+    cursor: pointer;
+  }
+
+  .orbit-plain-field-step:last-child {
+    margin-inline-end: calc((1em - var(--orbit-target)) / 2);
+  }
+
+  .orbit-plain-field-step:disabled {
+    color: var(--orbit-soft);
+    cursor: default;
+    opacity: 0.5;
   }
 
   .orbit-plain-field-range-wrap {
@@ -106,13 +145,13 @@
   .orbit-plain-field-code-wrap {
     display: grid;
     gap: 4px;
-    border: 1px solid var(--orbit-edge);
     border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
+    background: linear-gradient(var(--orbit-edge), var(--orbit-edge)) 0 100% / 100% 1px no-repeat, var(--orbit-near);
+    overflow: clip;
   }
 
   .orbit-plain-field-code-wrap:focus-within {
-    border-color: var(--orbit-here);
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat, var(--orbit-near);
   }
 
   .orbit-plain-field-code-bar {
@@ -120,7 +159,6 @@
     justify-content: flex-end;
     gap: 2px;
     padding: 2px 6px 0;
-    border-block-end: 1px solid var(--orbit-line);
   }
 
   .orbit-plain-field-area {
@@ -132,10 +170,6 @@
     font-size: max(16px, calc(var(--orbit-text) * 0.9));
     line-height: 1.5;
     resize: vertical;
-  }
-
-  .orbit-plain-field-area:focus-visible {
-    outline: none;
   }
 
   .orbit-plain-field-code-wrap:not([data-wrap]) > .orbit-plain-field-area {

@@ -81,7 +81,10 @@ export class FileText {
   with(changes: readonly Change[], ends: "local" | "original" = "local"): string {
     let out = "", done = 0
     /** A lone CR that comes to stand before a LF would become one line end with it. */
-    const add = (piece: string) => { out = (out.endsWith("\r") && piece.startsWith("\n") ? out.slice(0, -1) + "\n" : out) + piece }
+    const add = (piece: string, inserted = false) => {
+      if (out.endsWith("\r") && piece.startsWith("\n")) out = inserted ? out + "\r" : out.slice(0, -1) + "\n"
+      out += piece
+    }
     for (const { from, to, insert } of changes) {
       this.#check(from)
       this.#check(to)
@@ -89,7 +92,7 @@ export class FileText {
       if (!isWellFormed(insert)) throw new RangeError("Inserted text contains a lone surrogate.")
       const end = ends === "local" && insert.includes("\n") ? this.#lineEndAt(from) : "\n"
       add(this.raw.slice(done, this.#raw(from)))
-      add(end === "\n" ? insert : insert.replaceAll("\n", end))
+      add(end === "\n" ? insert : insert.replaceAll("\n", end), true)
       done = this.#raw(to)
     }
     add(this.raw.slice(done))

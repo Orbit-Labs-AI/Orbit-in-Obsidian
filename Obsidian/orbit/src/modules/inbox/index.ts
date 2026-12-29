@@ -1,19 +1,39 @@
 import { clock, countForBoard, inboxModule, inboxView, kinds, limits, SNAPSHOT_VERSION, snapshotOf, snapshots } from "../../contracts/inbox.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
-import { Entries, inOrder, searched, theClock } from "./entries.ts";
-import { applyMarkUpdates } from "./marks.ts";
+import { Entries, inOrder, inProgressOrder, readSettledSnapshots, searched, theClock } from "./entries.ts";
+import { applyMarkUpdates, type MarkBatch } from "./marks.ts";
+import { takeOverMarks } from "./old.ts";
 import { page } from "./page.ts";
+import { createReport, waitingReports } from "./reports.ts";
 
 export default implement(inboxModule, context => {
   const entries = new Entries(context);
   return {
     operations: {
       async listWaiting({ of = "waiting", search, limit = limits.page }, eye) {
-        const { here, away, missing } = await entries.read(eye), rows = searched(of === "away" ? away : here, search ?? "");
+        const { here, away, progress, missing } = await entries.read(eye, true);
+        const counts = { waiting: here.length, unread: here.reduce((sum, one) => sum + Number(!one.read), 0), away: away.length };
+        if (of === "progress") {
+          const rows = searched(progress, search ?? "");
+          return {
+            entries: [...rows].sort(inProgressOrder).slice(0, limit),
+            all: rows.length,
+            missing,
+            counts,
+          };
+        }
+        const rows = searched(of === "away" ? away : here, search ?? "");
+        const activeKeys = new Set([...here, ...away].map(one => one.entry));
+        const recent = of === "away"
+          ? readSettledSnapshots(eye, context.workspace.kind).filter(one => !activeKeys.has(one.entry))
+          : undefined;
         return {
-          entries: [...rows].sort(inOrder).slice(0, limit), all: rows.length, missing,
-          counts: { waiting: here.length, unread: here.reduce((sum, one) => sum + Number(!one.read), 0), away: away.length },
+          entries: [...rows].sort(inOrder).slice(0, limit),
+          all: rows.length,
+          missing,
+          counts,
+          ...(recent?.length ? { settled: recent } : {}),
         };
       },
       async countWaiting(_, eye) {
@@ -24,19 +44,22 @@ export default implement(inboxModule, context => {
         const { here } = await entries.read(eye);
         return countForBoard(here);
       },
-      updateEntries(tx, { entries: which, set, private: personal }) {
-        applyMarkUpdates(tx, which, set, {
-          alone: context.workspace.kind === "solo",
-          personal: Boolean(personal),
-          now: context.now(),
-          maxLaterDays: limits.laterDays,
-        });
+      updateEntries: {
+        look: (input, eye) => entries.resolveMarks(eye, input),
+        do(tx, input, batch: MarkBatch) {
+          applyMarkUpdates(tx, batch, input, context.workspace.kind === "solo", context.now());
+        },
       },
-      saveSnapshot(tx, { of, entries: rows, all, counts }) {
+      reportWork(tx, input) {
+        return createReport(tx, input, context.now());
+      },
+      takeOver: takeOverMarks(context, entries),
+      saveSnapshot(tx, { of, entries: rows, all, counts, settled: settledRows }) {
         const workspace = context.workspace.kind, person = workspace === "solo" ? "" : tx.by.person;
         const key = snapshotOf(workspace, tx.by.person, of);
-        const values = { version: SNAPSHOT_VERSION, person, workspace, savedAt: tx.now, entries: rows, all, counts };
-        if (tx.get(snapshots, key)) tx.change(snapshots, key, values);
+        const existing = tx.get(snapshots, key);
+        const values = { version: SNAPSHOT_VERSION, person, workspace, savedAt: tx.now, entries: rows, all, counts, ...(settledRows !== undefined ? { settled: settledRows } : existing?.settled ? { settled: existing.settled } : {}) };
+        if (existing) tx.change(snapshots, key, values);
         else tx.create(snapshots, values, { key });
       },
       ring(tx, { at }) {
@@ -50,6 +73,9 @@ export default implement(inboxModule, context => {
         return { shown: "offered" };
       },
     },
-    gives: { "inbox.main": page(context) },
+    gives: {
+      "inbox.main": page(context),
+      "inbox.reports": waitingReports(context),
+    },
   };
 });

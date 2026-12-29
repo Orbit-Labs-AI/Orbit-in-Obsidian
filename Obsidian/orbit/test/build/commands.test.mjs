@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
-import { fixture, pluginManifest } from "./fixture.ts";
+import { fixture } from "./fixture.ts";
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
   const root = fixture(t, {
@@ -38,6 +38,7 @@ test("the npm commands fail on broken inputs and only a successful default build
   });
   const dir = join(root, "Obsidian/orbit");
   cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !path.endsWith("check-web.ts") });
+  cpSync(new URL("../../../orbit-testkit/process-guard.mjs", import.meta.url), join(root, "Obsidian/orbit-testkit/process-guard.mjs"));
   symlinkSync(fileURLToPath(new URL("../../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
   const options = { cwd: root, env: gitEnvironment(), encoding: "utf8", timeout: 20_000 };
   const git = (...args) => execFileSync("git", args, options);
@@ -71,12 +72,11 @@ test("the npm commands fail on broken inputs and only a successful default build
   writeFileSync(join(dir, "test/untracked.test.js"), 'throw new Error("untracked test failed")');
   const changed = npm("test:changed", /untracked test failed/, "--base", "HEAD");
   assert.doesNotMatch(changed, /first batch failed/);
-  writeFileSync(join(dir, "test/untracked.test.js"), 'console.log("second batch ran")');
-  for (let i = 0; i < 63; i++) writeFileSync(join(dir, `test/middle-${i}.test.js`), "");
+  writeFileSync(join(dir, "test/untracked.test.js"), 'import { test } from "node:test"; test("is good again", () => {})');
   const all = npm("test", /first batch failed/);
-  assert.match(all, /second batch ran/);
+  assert.match(all, /ℹ tests 1\n[^]*ℹ 2 files in \d+ s: 1 red, 0 slow, 0 not judged/);
 
-  writeFileSync(join(dir, "manifest.json"), pluginManifest);
+  writeFileSync(join(dir, "manifest.json"), "{}");
   npm("build");
   const css = join(dir, "dist/styles.css");
   assert.match(readFileSync(css, "utf8"), /\.orbit/);

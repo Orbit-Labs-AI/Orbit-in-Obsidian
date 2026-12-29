@@ -24,8 +24,6 @@ function walkSourceFiles(dir: string): string[] {
 function moduleOfSource(relPosix: string): string {
   const mod = /^modules\/([a-z0-9-]+)\//.exec(relPosix);
   if (mod) return mod[1]!;
-  const contract = /^contracts\/([a-z0-9-]+)\.ts$/.exec(relPosix);
-  if (contract) return contract[1]!;
   if (relPosix === "platform/word-adapter.ts" || relPosix.startsWith("platform/desktop/pdf-") || relPosix.startsWith("platform/desktop/word-")) {
     return "export";
   }
@@ -61,6 +59,9 @@ export function extractLabelsFromSource(code: string, module: string): LabelPair
   for (const m of code.matchAll(/\["([^"\r\n]+)",\s*"([^"\r\n]*\p{Script=Han}[^"\r\n]*)"\]/gu)) {
     if (!/\p{Script=Han}/u.test(m[1]!)) add(m[2]!, m[1]!);
   }
+  for (const m of code.matchAll(/\bsaid\("([^"\r\n]*\p{Script=Han}[^"\r\n]*)",\s*"([^"\r\n]+)"\)/gu)) {
+    add(m[1]!, m[2]!);
+  }
   const split = /"?(zh|en)"?\s*:\s*\{([^{}]*)\}\s*,\s*"?(zh|en)"?\s*:\s*\{([^{}]*)\}/g;
   const rest = code.replace(split, (match, first, left, second, right) => {
     if (first === second) return match;
@@ -79,29 +80,87 @@ export function extractLabelsFromSource(code: string, module: string): LabelPair
   return out;
 }
 
+function declaredModuleId(code: string): string | null {
+  const match = /\b(?:contract|declare)\(\s*\{\s*id:\s*"([a-z0-9-]+)"/.exec(code);
+  return match ? match[1]! : null;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function resolveContractOwners(
+  contracts: ReadonlyMap<string, string>,
+  orbitSrcDir: string,
+): Map<string, string> {
+  const declared = new Map<string, string>();
+  for (const [stem, code] of contracts) {
+    const id = declaredModuleId(code);
+    if (id) declared.set(stem, id);
+    else if (existsSync(join(orbitSrcDir, "modules", stem))) declared.set(stem, stem);
+  }
+  const owners = new Map<string, string>();
+  for (const [stem, code] of contracts) {
+    const own = declared.get(stem);
+    if (own) {
+      owners.set(stem, own);
+      continue;
+    }
+    const prefixes = new Set<string>();
+    for (const m of code.matchAll(/\b(?:id|feature):\s*"([a-z0-9-]+)\.[^"]+"/g)) {
+      prefixes.add(m[1]!);
+    }
+    if (prefixes.size === 1) {
+      owners.set(stem, [...prefixes][0]!);
+      continue;
+    }
+    if (prefixes.size === 0) {
+      const imp = new RegExp(`\\bfrom\\s*["']\\./${escapeRegExp(stem)}\\.ts["']`);
+      const importers = new Set<string>();
+      for (const [otherStem, otherOwner] of declared) {
+        if (otherOwner === stem) continue;
+        const otherCode = contracts.get(otherStem);
+        if (otherCode && imp.test(otherCode)) importers.add(otherOwner);
+      }
+      if (importers.size === 1) {
+        owners.set(stem, [...importers][0]!);
+        continue;
+      }
+    }
+    owners.set(stem, stem);
+  }
+  return owners;
+}
+
 export function collectInterfaceLabels(orbitSrcDir: string): {
   readonly labels: readonly LabelPair[];
   readonly needsByModule: ReadonlyMap<string, readonly string[]>;
 } {
   const labels: LabelPair[] = [];
   const needsByModule = new Map<string, string[]>();
+  const contracts = new Map<string, string>();
   for (const absPath of walkSourceFiles(orbitSrcDir)) {
     const rel = relative(orbitSrcDir, absPath).split(sep).join("/");
-    const module = moduleOfSource(rel);
     const code = readFileSync(absPath, "utf8");
-    labels.push(...extractLabelsFromSource(code, module));
     const contract = /^contracts\/([a-z0-9-]+)\.ts$/.exec(rel);
     if (contract) {
-      const modId = contract[1]!;
-      const deps: string[] = [];
-      for (const needsMatch of code.matchAll(/\bneeds:\s*\[([^\]]*)\]/g)) {
-        for (const dep of needsMatch[1]!.matchAll(/\b([a-zA-Z0-9]+?)Module\b|\b(config)\b/g)) {
-          const id = dep[2] ?? camelToKebab(dep[1]!);
-          if (id && id !== modId && !deps.includes(id)) deps.push(id);
-        }
-      }
-      if (deps.length) needsByModule.set(modId, deps);
+      contracts.set(contract[1]!, code);
+      continue;
     }
+    labels.push(...extractLabelsFromSource(code, moduleOfSource(rel)));
+  }
+  const owners = resolveContractOwners(contracts, orbitSrcDir);
+  for (const [stem, code] of contracts) {
+    const modId = owners.get(stem) ?? stem;
+    labels.push(...extractLabelsFromSource(code, modId));
+    const deps = needsByModule.get(modId) ?? [];
+    for (const needsMatch of code.matchAll(/\bneeds:\s*\[([^\]]*)\]/g)) {
+      for (const dep of needsMatch[1]!.matchAll(/\b([a-zA-Z0-9]+?)Module\b|\b(config)\b/g)) {
+        const id = dep[2] ?? camelToKebab(dep[1]!);
+        if (id && id !== modId && !deps.includes(id)) deps.push(id);
+      }
+    }
+    if (deps.length) needsByModule.set(modId, deps);
   }
   return { labels, needsByModule };
 }

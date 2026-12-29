@@ -1,7 +1,7 @@
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
-import { defaultPaperForLanguage } from "../word/themes.ts";
+import { defaultPaperForLanguage } from "../../../shared/word-themes.ts";
 import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, settingsFrom } from "./settings.ts";
 
 export interface ExportFileResult {
@@ -28,18 +28,20 @@ export class ExportPdfModule {
   cssVersion = 0;
   unloaded = false;
   readonly #memory: ExportMemory;
+  readonly #language: () => "zh" | "en";
   #choices: ExportChoices = { replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss };
   #documentFactory: ((files: readonly ExportNoteRef[], title: string) => PrintDocument) | null = null;
 
-  constructor(adapter: ExportHostAdapter, memory: ExportMemory) {
+  constructor(adapter: ExportHostAdapter, memory: ExportMemory, language: () => "zh" | "en") {
+    this.#language = language;
     this.adapter = adapter;
     this.#memory = memory;
-    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.getLanguage()) };
+    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.paperLocale()) };
     this.engineHost = {
       ...adapter,
       cssCache: this.cssCache,
       getCssVersion: () => this.cssVersion,
-      t: createTranslator(() => adapter.getLanguage().startsWith("zh")),
+      t: createTranslator(language),
     };
   }
 
@@ -59,11 +61,17 @@ export class ExportPdfModule {
 
   #check(job?: PrintDocument): void {
     const can = this.adapter.availability();
-    if (!can.available) throw new Error(this.adapter.getLanguage().startsWith("zh") ? can.reason.zh : can.reason.en);
+    if (!can.available) throw new Error(can.reason[this.#language()]);
     if (this.unloaded || job?.destroyed) throw new Error(CLOSED);
   }
 
   async exportToBytes(input: ExportNoteInput | readonly ExportNoteInput[], overrides?: Partial<PdfPrintOptions>, title?: string): Promise<Uint8Array> {
+    const { bytes, check } = await this.#render(input, overrides, title);
+    check?.();
+    return bytes;
+  }
+
+  async #render(input: ExportNoteInput | readonly ExportNoteInput[], overrides?: Partial<PdfPrintOptions>, title?: string) {
     this.#check();
     const files = [input].flat().flatMap(one => this.adapter.getNoteByPath(typeof one === "string" ? one : (one as { readonly path: string }).path) ?? []);
     if (!files.length) throw new Error("There are no notes to export.");
@@ -77,7 +85,7 @@ export class ExportPdfModule {
       this.#check(job);
       const bytes = await job.printToBytes(options);
       this.#check(job);
-      return bytes;
+      return { bytes, check: job.checkSources };
     } finally {
       this.activeJobs.delete(job);
       job.destroy();
@@ -88,8 +96,9 @@ export class ExportPdfModule {
     this.#check();
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error(CLOSED);
-    const bytes = await this.exportToBytes(input, overrides, title);
+    const { bytes, check } = await this.#render(input, overrides, title);
     this.#check();
+    check?.();
     await desktop.writeFile(target, bytes);
     return { path: target, size: bytes.byteLength };
   }
@@ -121,7 +130,7 @@ export class ExportPdfModule {
   }
 
   async load(): Promise<void> {
-    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.getLanguage()));
+    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
     this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
   }
 

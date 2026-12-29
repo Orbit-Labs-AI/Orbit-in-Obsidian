@@ -6,10 +6,74 @@ import { test } from "node:test";
 import { shared, type Side } from "./two.ts";
 
 const file = join(import.meta.dirname, "killed.ts");
-const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1) => new Promise<string | null>((resolve, reject) => {
-  const child = spawn(process.execPath, [file, side.root, side.device, step, String(nth)], { stdio: ["ignore", "ignore", "inherit"] });
+const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1, pane = "") => new Promise<string | null>((resolve, reject) => {
+  const child = spawn(process.execPath, [file, side.root, side.device, step, String(nth), pane], { stdio: ["ignore", "ignore", "inherit"] });
   child.once("error", reject);
   child.once("exit", (_, signal) => resolve(signal));
+});
+
+for (const [pane, step] of [["closed", "displaced"], ["open", "installed"], ["typing", "written"], ["composing", "brought"]] as const) {
+  test("Pages survives a kill at " + step + " with the note " + pane, { tags: ["sync.delivery-status"], skip: process.platform === "win32" }, async t => {
+    const old = "one\n\ntwo\n", next = "one\n\ntwo from Ann\n";
+    const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
+    await Promise.all([a.now(), b.now()]);
+    await b.stop();
+    await a.write("Plan.md", next);
+    await a.now();
+    assert.equal(await killed(b, step, 1, pane), "SIGKILL");
+    assert.equal(await b.read("Plan.md"), step === "installed" ? next : step === "displaced" ? null : old);
+    const again = await s.open("B");
+    assert.equal((await again.now()).phase, "settled");
+    assert.equal(await again.read("Plan.md"), next);
+    assert.equal(await s.there("Plan.md"), next.trimEnd());
+    assert.equal(await again.git("status", "--porcelain"), "");
+  });
+}
+
+test("after a kill between installing a comparison and writing its record the original three versions still reach review", {
+  tags: ["sync.conflict-records", "sync.merge-text"], skip: process.platform === "win32",
+}, async t => {
+  const { add, open, there } = await shared(t);
+  const [ann, ben] = await Promise.all([add("Ann"), add("Ben")]);
+  await Promise.all([ann.now(), ben.now()]);
+  await ben.stop();
+  await ann.write("Plan.md", "Ann\n");
+  await ann.now();
+  await ben.write("Plan.md", "Ben\n");
+  assert.equal(await killed(ben, "installed", 1, "comparison"), "SIGKILL");
+  assert.equal(await ben.read("Plan.md"), "Provisional\n");
+  assert.equal(await there("Plan.md"), "Ann");
+  const before: string[] = [];
+  const next = await open("Ben", {
+    async join([one], _, turn) {
+      assert.ok(one && turn);
+      for (const version of [one.base, one.ours.bytes, one.theirs.bytes]) before.push(Buffer.from(version!).toString());
+      const bytes = Buffer.from("Provisional\n");
+      assert.ok(await turn.land(one.path, bytes));
+      return [{ path: one.path, bytes, records: ["conflict:meeting"] }];
+    },
+  });
+  await next.now();
+  assert.deepEqual(before, ["one\n", "Ben\n", "Ann\n"]);
+  assert.equal(await there("Plan.md"), "Provisional");
+});
+
+test("a kill after moving a note and before receiving its changed text resumes at the new name", { tags: ["document.pulled-renames"], skip: process.platform === "win32" }, async t => {
+  const old = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n", next = old + "six\n";
+  const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.stop();
+  await a.remove("Plan.md");
+  await a.write("Moved.md", next);
+  await a.now();
+  assert.equal(await killed(b, "renamed"), "SIGKILL");
+  assert.equal(await b.read("Moved.md"), old);
+  const again = await s.open("B", { async carriedMoves() { return assert.fail("move already landed"); } });
+  assert.equal((await again.now()).phase, "settled");
+  assert.equal(await again.read("Plan.md"), null);
+  assert.equal(await again.read("Moved.md"), next);
+  assert.equal(await s.there("Moved.md"), next.trimEnd());
+  assert.equal(await again.git("status", "--porcelain"), "");
 });
 
 for (const boundary of ["planned", "displaced", "installed", "indexed"]) {
@@ -61,7 +125,7 @@ for (const [step, nth] of [["fetched", 1], ["written", 1], ["landed", 1], ["land
     await Promise.all([ann.now(), ben.now()]);
     await ben.stop();
     await ann.write("Plan.md", "Ann's\n");
-    await ann.write("Orbit/log/a/one.jsonl", "act\n");
+    await ann.write("Orbit-Ob/log/a/one.jsonl", "act\n");
     await ann.remove("Old.md");
     await ann.now();
     await ben.write("Mine.md", "Ben's\n");
@@ -71,10 +135,10 @@ for (const [step, nth] of [["fetched", 1], ["written", 1], ["landed", 1], ["land
     assert.equal((await again.now()).phase, "settled");
     await ann.now();
     for (const side of [ann, again]) {
-      assert.deepEqual(await Promise.all(["Plan.md", "Orbit/log/a/one.jsonl", "Old.md", "Mine.md", "Ben.md"].map(side.read)), ["Ann's\n", "act\n", null, "Ben's\n", "new\n"]);
+      assert.deepEqual(await Promise.all(["Plan.md", "Orbit-Ob/log/a/one.jsonl", "Old.md", "Mine.md", "Ben.md"].map(side.read)), ["Ann's\n", "act\n", null, "Ben's\n", "new\n"]);
       assert.deepEqual([side.clashes, side.carrier.state.waiting], [[], 0]);
     }
-    assert.deepEqual((await readdir(again.root)).sort(), [".git", "Ben.md", "Mine.md", "Orbit", "Plan.md"]);
+    assert.deepEqual((await readdir(again.root)).sort(), [".git", "Ben.md", "Mine.md", "Orbit-Ob", "Plan.md"]);
     assert.equal(await there("Ben.md"), "new");
     assert.deepEqual((await readdir(join(again.root, ".git"))).filter(name => name.startsWith("orbit")), []);
   });

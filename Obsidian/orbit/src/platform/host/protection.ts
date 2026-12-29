@@ -1,38 +1,48 @@
 import type { App } from "obsidian";
-import { keptVersions, type KeptVersions } from "../../contracts/guard.ts";
-import { Refusal } from "../../kernel/index.ts";
+import type { ErasableKeptVersions } from "../../contracts/erase.ts";
+import { keptVersions } from "../../contracts/guard.ts";
+import { Refusal, type Origin } from "../../kernel/index.ts";
+import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "./names.ts";
 import type { Local } from "./local.ts";
-import { keepVersion, listVersions, readVersion } from "./versions.ts";
+import { keepVersion, listVersions, purgeVersions, readVersion } from "./versions.ts";
 
-export interface Protection extends KeptVersions {
-  excluded(path: string): boolean;
-  check(path: string): void;
+export interface Protection extends ErasableKeptVersions {
+  excluded(path: string, origin?: Origin): boolean;
+  check(path: string, origin?: Origin): void;
+  verify?(path: string): Promise<void>;
 }
 
 const note = /\.(?:md|markdown)[. ]*$/i;
-const changed = () => new Refusal("changed", { en: "The file changed. Check it and try again.", zh: "文件已变化，请检查后重试。" });
+const changed = () => new Refusal("changed", { en: "The file changed. Check it and try again.", zh: "文件已修改，请检查后重试。" });
 
-export function protection(app: App, storage: () => Local | undefined, now: () => number, outside: (path: string) => boolean): Protection {
+export function protection(app: App, storage: () => Local | undefined, now: () => number, outside: (path: string) => boolean, desktop?: boolean): Protection {
   const { vault } = app;
   const local = () => {
     const open = storage();
     if (!open) throw new Refusal("off", keptVersions.missing);
     return open;
   };
-  const excluded = (path: string) => {
+  const configDir = vault.configDir || ".obsidian";
+  const physical = physicalVaultCheck(vault.adapter, configDir, desktop);
+  const excluded = (path: string, origin?: Origin) => {
+    if (isProtectedVaultPath(path, configDir)) return true;
+    if (origin?.is === "typed") return false;
+    if (origin?.is === "orbit" && (origin.by.agent ? origin.via === "agent" : origin.via === "window" || origin.via === "note")) return false;
     const cache = app.metadataCache as { isUserIgnored?(path: string): boolean };
-    return note.test(path) && (outside(path) || cache?.isUserIgnored?.(path) !== false);
+    return outside(path) || (cache?.isUserIgnored?.(path) ?? note.test(path));
   };
-  const check = (path: string) => {
-    if (excluded(path)) throw new Refusal("forbidden", {
-      en: "Orbit cannot write notes in this folder. You can still read and comment.",
-      zh: "Orbit 无法写入此文件夹中的笔记。你仍可阅读和评论。",
+  const check = (path: string, origin?: Origin) => {
+    if (excluded(assertVaultPath(path, { configDir }), origin)) throw new Refusal("forbidden", {
+      en: "Orbit leaves this folder alone unless you ask for a change.",
+      zh: "除非你明确要求，否则 Orbit 不会修改这个文件夹。",
     });
   };
   return {
     excluded, check,
+    verify: path => physical(assertVaultPath(path, { configDir })),
     keep: (path, bytes, reason) => keepVersion(local(), path, bytes, reason, now()),
     list: offset => listVersions(local(), now(), offset),
+    purge: ({ paths }) => purgeVersions(local(), paths),
     async show(id, offset) {
       const { info, bytes: part } = await readVersion(local(), id, now(), offset);
       let raw = "";
@@ -48,7 +58,7 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
         throw new Refusal("invalid", { en: "This path cannot be restored safely.", zh: "无法安全地恢复到这个路径。" });
       const ready = () => {
         signal.throwIfAborted();
-        check(path);
+        if (!config) check(path);
         if (note.test(path) && app.workspace.getLeavesOfType("markdown").some(leaf => leaf.view.getState().file === path))
           throw new Refusal("conflict", { en: "Save and close this note before restoring it.", zh: "请先保存并关闭这篇笔记，再恢复。" });
       };

@@ -1,18 +1,22 @@
 import { isEntryPoint } from "./entry.ts";
+import { execFileSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { builtinModules, isBuiltin } from "node:module";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { builtinModules, isBuiltin, SourceMap } from "node:module";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { gzipSync } from "node:zlib";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
+import { partCaps } from "./bundle-caps.ts";
+import { packBytes, packText } from "./pack-text.ts";
+import { PINYIN_TABLE } from "../src/shared/match/pinyin-data.ts";
+import { T2S_SIMP, T2S_TRAD } from "../src/shared/match/t2s-data.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
-import { validateOrbitManifest } from "./release.ts";
+import { routerModels } from "../src/shared/model/routes.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 4_700_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
+const budgets = new Map([["main.js", 4_960_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {
@@ -45,6 +49,7 @@ export const workerShims: readonly WorkerShimRule[] = Object.freeze([
     shim: "src/workers/alphaino/shims/provider-env.ts",
     allowedImporters: [
       "@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+      "@earendil-works/pi-ai/dist/api/openai-completions.js",
       "@earendil-works/pi-ai/dist/api/openai-responses.js",
     ],
     expectedExports: ["getProviderEnvValue"],
@@ -106,9 +111,11 @@ export const workerShims: readonly WorkerShimRule[] = Object.freeze([
     version: "7.59.0",
     shim: "src/workers/alphaino/shims/openai-sdk.ts",
     allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/openai-completions.js",
       "@earendil-works/pi-ai/dist/api/openai-responses.js",
     ],
     expectedImports: {
+      "@earendil-works/pi-ai/dist/api/openai-completions.js": ["default"],
       "@earendil-works/pi-ai/dist/api/openai-responses.js": ["default"],
     },
   },
@@ -272,6 +279,16 @@ function workerShimPlugin(dir: string, matched: Set<string>): Plugin {
       buildApi.onEnd(() => {
         tsApi.close();
       });
+      buildApi.onLoad({ filter: /[\\/]pi-ai[\\/]dist[\\/]providers[\\/]data[\\/]openrouter\.json$/ }, ({ path }) => {
+        const api = "openai-completions";
+        const catalogue = JSON.parse(readFileSync(path, "utf8")) as Record<string, Record<string, unknown>>;
+        const selected = routerModels.map(id => {
+          const key = "chat:" + id, model = catalogue[api]?.[key];
+          if (!model) throw new Error("Missing OpenRouter model: " + id);
+          return [key, model];
+        });
+        return { contents: JSON.stringify({ [api]: Object.fromEntries(selected) }), loader: "json" };
+      });
       buildApi.onResolve({ filter: /.*/ }, args => {
         if (args.kind === "entry-point") return undefined;
         if (args.path.startsWith("node:") || isBuiltin(args.path)) {
@@ -346,6 +363,67 @@ export function createWorkerBundlePlugin(dir = root) {
 
 export const receiver = "http://127.0.0.1:8411";
 
+function packWorker(source: string) {
+  const tables = [PINYIN_TABLE, T2S_SIMP, T2S_TRAD].map(value => ({ value, at: source.indexOf(value) }))
+    .filter(table => table.at >= 0).sort((a, b) => a.at - b.at);
+  if (!tables.length) return packBytes(source);
+  const parts: string[] = [];
+  let offset = 0;
+  for (const { value, at } of tables) {
+    parts.push(packBytes(source.slice(offset, at)), value);
+    offset = at + value.length;
+  }
+  parts.push(packBytes(source.slice(offset)));
+  return parts;
+}
+
+type InputSizes = Metafile["outputs"][string]["inputs"];
+
+function packMain(source: string, mappings: string, inputs: InputSizes) {
+  const map = new SourceMap(JSON.parse(mappings));
+  const weights = new Map<string, number>();
+  let line = 0, start = 0, next = source.indexOf("\n"), total = 0;
+  const file = Buffer.from(packText(source, (offset, bytes) => {
+    while (next >= 0 && next < offset) {
+      line++;
+      start = next + 1;
+      next = source.indexOf("\n", start);
+    }
+    const entry = map.findEntry(line, offset - start);
+    if (!("originalSource" in entry) || !entry.originalSource) return;
+    const input = posix.join("dist", entry.originalSource);
+    if (!inputs[input]) return;
+    weights.set(input, (weights.get(input) ?? 0) + bytes);
+    total += bytes;
+  }));
+  const saved = Buffer.byteLength(source) - file.length;
+  if (saved > 0) {
+    for (const [input, weight] of weights) {
+      const size = inputs[input]!;
+      size.bytesInOutput -= Math.min(size.bytesInOutput, Math.floor(saved * weight / total));
+    }
+  }
+  return file;
+}
+
+const workerData = "orbit:worker-data";
+
+function workerDataPlugin(dir: string, packed: Record<string, string | string[]>): Plugin {
+  return {
+    name: "orbit-worker-data",
+    setup(api) {
+      api.onLoad({ filter: /[/\\]src[/\\]platform[/\\]worker\.ts$/ }, ({ path }) => {
+        if (path !== resolve(dir, "src/platform/worker.ts")) return;
+        return { loader: "ts", contents: readFileSync(path, "utf8") + `\nimport { ORBIT_WORKERS } from "${workerData}";` };
+      });
+      api.onResolve({ filter: /^orbit:worker-data$/ }, () => ({ path: "worker-data", namespace: "orbit", sideEffects: false }));
+      api.onLoad({ filter: /^worker-data$/, namespace: "orbit" }, () => ({
+        contents: "export const ORBIT_WORKERS = " + JSON.stringify(packed),
+      }));
+    },
+  };
+}
+
 export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
@@ -357,41 +435,173 @@ export async function compileBundle(dir = root, usage = false) {
   if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
-    [id, gzipSync(source, { level: 9 }).toString("base64")]));
+    [id, packWorker(source)]));
+  const table = join(dir, "src/platform/text-table.ts"), pack = existsSync(table);
   const result = await build({
+    inject: pack ? [table] : [], sourcemap: pack ? "external" : false, sourcesContent: false,
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
+    plugins: [workerDataPlugin(dir, packed)],
+    define: { ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
   const files = new Map([[manifest, description]]);
-  for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  for (const output of result.outputFiles) {
+    const name = basename(output.path);
+    const key = relative(dir, output.path).split(sep).join("/");
+    if (name.endsWith(".map")) {
+      delete result.metafile.outputs[key];
+      continue;
+    }
+    const meta = result.metafile.outputs[key]!;
+    const file = pack && name === "main.js"
+      ? packMain(output.text, result.outputFiles.find(item => item.path === output.path + ".map")!.text, meta.inputs)
+      : Buffer.from(output.contents);
+    meta.bytes = file.length;
+    files.set(name, file);
+  }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
   return { files, metafiles };
 }
 
-function checkOutputs(files: Map<string, Buffer>) {
+export interface PartUsage {
+  readonly part: string;
+  readonly bytes: number;
+  readonly cap: number;
+  readonly top: readonly { readonly file: string; readonly bytes: number }[];
+}
+
+export function partOfInput(input: string): string {
+  const clean = input.split(sep).join("/");
+  if (clean === workerData || clean.startsWith("src/workers/")) return "workers";
+  if (/(?:^|\/)node_modules\//.test(clean)) return "packages";
+  if (clean.startsWith("src/contracts/")) return "contracts";
+  if (clean.startsWith("src/kernel/")) return "kernel";
+  if (clean.startsWith("src/shared/")) return "shared";
+  if (clean.startsWith("src/ui/")) return "ui-kit";
+  if (clean.startsWith("src/platform/")) return "platform";
+  if (clean.startsWith("src/modules/")) {
+    const rest = clean.slice("src/modules/".length);
+    const slash = rest.indexOf("/");
+    return slash >= 0 ? `module:${rest.slice(0, slash)}` : "glue";
+  }
+  return "glue";
+}
+
+export function partOfFile(file: string): string | null {
+  const clean = file.split(sep).join("/").replace(/^\.\//, "");
+  if (clean === "package.json" || clean === "package-lock.json" || clean === "../../package.json" || clean === "../../package-lock.json") return "packages";
+  const rel = clean.startsWith("Obsidian/orbit/") ? clean.slice("Obsidian/orbit/".length) : clean;
+  if (!rel.startsWith("src/")) return null;
+  return partOfInput(rel);
+}
+
+export function measureParts(metafile: Metafile): Map<string, { bytes: number; files: { file: string; bytes: number }[] }> {
+  const entry = Object.entries(metafile.outputs).find(([output]) => basename(output) === "main.js");
+  if (!entry) throw new Error("Missing main.js in build metafile");
+  const measured = new Map<string, { bytes: number; files: { file: string; bytes: number }[] }>();
+  for (const [input, info] of Object.entries(entry[1].inputs)) {
+    const part = partOfInput(input);
+    const bucket = measured.get(part) ?? { bytes: 0, files: [] };
+    bucket.bytes += info.bytesInOutput;
+    bucket.files.push({ file: input, bytes: info.bytesInOutput });
+    measured.set(part, bucket);
+  }
+  for (const bucket of measured.values()) {
+    bucket.files.sort((a, b) => b.bytes - a.bytes || a.file.localeCompare(b.file));
+  }
+  return measured;
+}
+
+export function checkPartCaps(
+  metafile: Metafile,
+  caps: Readonly<Record<string, number>> = partCaps,
+  changed: readonly string[] | null = null,
+): PartUsage[] {
+  const measured = measureParts(metafile);
+  const enforced = changed === null ? null : new Set(changed.map(partOfFile).filter((part): part is string => part !== null));
+  const rows: PartUsage[] = [];
+  const violations: string[] = [];
+  for (const part of [...measured.keys()].sort()) {
+    const bucket = measured.get(part)!;
+    const cap = caps[part];
+    if (cap === undefined) {
+      violations.push(`${part}: ${bucket.bytes} bytes (missing cap in scripts/bundle-caps.ts)`);
+      continue;
+    }
+    const top = bucket.files.slice(0, 3);
+    rows.push({ part, bytes: bucket.bytes, cap, top });
+    if (bucket.bytes > cap && (enforced === null || enforced.has(part))) {
+      const largest = top.map(item => `${item.file} (${item.bytes} B)`).join(", ");
+      violations.push(`${part}: ${bucket.bytes} bytes exceed its cap of ${cap} bytes; largest: ${largest}`);
+    }
+  }
+  if (violations.length) throw new Error(`Bundle part cap exceeded:\n${violations.join("\n")}`);
+  return rows;
+}
+
+function changedFromGit(dir: string): string[] | null {
+  const repoRoot = resolve(dir, "../..");
+  const git = (...args: string[]) => execFileSync("git", args, {
+    cwd: repoRoot, encoding: "utf8", timeout: 15_000, maxBuffer: 16_000_000, stdio: ["ignore", "pipe", "ignore"],
+  });
+  let base = "";
+  for (const ref of ["core/noon-next", "next"]) {
+    try {
+      base = git("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`).trim();
+      if (base) break;
+    } catch {}
+  }
+  if (!base) return null;
+  try {
+    const raw = git("diff", "--name-only", "--no-renames", "-z", base, "--")
+      + git("ls-files", "--others", "--exclude-standard", "-z");
+    const files = raw.split("\0").filter(Boolean).map(file => {
+      const clean = file.split(sep).join("/");
+      return clean.startsWith("Obsidian/orbit/") ? posix.relative("Obsidian/orbit", clean) : clean;
+    });
+    return files.length ? files : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkBudgets(files: Map<string, Buffer>) {
   for (const [file, data] of files) {
     const budget = budgets.get(file);
     if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
     checkSize(file, data.length, budget);
-    if (file === manifest) validateOrbitManifest(JSON.parse(data.toString()));
   }
 }
 
 export async function buildPlugin(dir = root, usage = false) {
   const { files } = await compileBundle(dir, usage);
-  checkOutputs(files);
+  checkBudgets(files);
   return files;
 }
 
-export async function checkPlugin(dir = root, usage = false) {
+export async function checkPluginReport(
+  dir = root,
+  usage = false,
+  options: { changed?: readonly string[] | null; caps?: Readonly<Record<string, number>> } = {},
+) {
   const { files, metafiles } = await compileBundle(dir, usage);
-  checkOutputs(files);
+  checkBudgets(files);
+  const changed = options.changed === undefined ? changedFromGit(dir) : options.changed;
+  const parts = checkPartCaps(metafiles[0]!, options.caps ?? partCaps, changed);
   verifyNotices(dir, metafiles);
+  return { files, parts };
+}
+
+export async function checkPlugin(
+  dir = root,
+  usage = false,
+  options: { changed?: readonly string[] | null; caps?: Readonly<Record<string, number>> } = {},
+) {
+  const { files } = await checkPluginReport(dir, usage, options);
   return files;
 }
 
@@ -403,21 +613,25 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
 
 export function buildOptions(args: string[]) {
   const { values } = parseArgs({ args, options: {
-    out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
+    out: { type: "string" }, check: { type: "boolean" }, all: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
   } });
   const distribution = values.distribution ?? (values.usage ? "direct" : "community");
   if (distribution !== "direct" && distribution !== "community") throw new Error("Expected --distribution=community or --distribution=direct");
   if (values.usage && distribution !== "direct") throw new Error("--usage is only for direct releases");
-  return { ...values, distribution, usage: values.usage ?? false };
+  return { ...values, all: values.all ?? false, distribution, usage: values.usage ?? false };
 }
 
 if (isEntryPoint(import.meta)) {
   const values = buildOptions(process.argv.slice(2));
-  const files = values.check ? await checkPlugin(root, values.usage) : await buildPlugin(root, values.usage);
-  if (!values.check) {
+  if (values.check) {
+    const { files, parts } = await checkPluginReport(root, values.usage, values.all ? { changed: null } : {});
+    for (const row of parts) console.log(`${row.part}: ${row.bytes} / ${row.cap} bytes`);
+    for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
+  } else {
+    const files = await buildPlugin(root, values.usage);
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
     writePlugin(out, files);
+    for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
   }
-  for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
 }

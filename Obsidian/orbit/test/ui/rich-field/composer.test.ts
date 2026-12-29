@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
@@ -349,7 +350,7 @@ class HeadlessField extends Component {
 
 class HeadlessComposer extends OrbitComposer {
   override open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
+
     const field = new HeadlessField(
       parent as unknown as FakeDomElement,
       options,
@@ -423,7 +424,7 @@ function makeHost() {
   const owner = new Component();
   owner.load();
   const app = { vault: { getFileByPath: () => null } } as unknown as App;
-  return { app, owner };
+  return { app, owner, language: signal<"zh" | "en">("en") };
 }
 
 function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
@@ -904,6 +905,38 @@ test("withdrawal via discard() during asking wins over a late before() resolutio
   composer.unload();
 });
 
+test("editor.composer: reopening the empty field finishes a sent draft deletion even after close failed too", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), draft = ["comment", "sent"] as const;
+  const writings = new Writings(store, clock);
+  const open = async (writings: Shared["writings"]) => {
+    const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
+      label: "Comment", draft, send: async () => ({ done: true }),
+    }, { clock, writings, triggers: [] });
+    box.load();
+    await box.ready;
+    return box;
+  };
+  const first = await open(writings);
+  first.headlessField.append("Sent once");
+  await clock.flushMicrotasks();
+  store.failDeletes("full");
+  await first.send();
+  first.unload();
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(draft))?.text, "Sent once");
+  store.failDeletes(null);
+  const reads = () => store.events.filter(event => event.startsWith("get:start:")).length, before = reads();
+  const reopened = await open(writings);
+  assert.equal(reads(), before);
+  assert.equal(reopened.headlessField.text, "");
+  assert.equal(await store.get(draft), null);
+  assert.equal(reopened.barText, "");
+  const restarted = await open(new Writings(store, clock));
+  assert.equal(restarted.headlessField.text, "");
+  reopened.unload();
+  restarted.unload();
+});
+
 test("editor.composer: failed send after close does not promise recovery of a refused merge", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), gate = deferred<Sent>();
   const notices: string[] = [];
@@ -1105,8 +1138,10 @@ test("BannerHost, ButtonHost, RenderPreview, bilingual zh/en copy, IME-deferred 
     clock,
   };
 
+  const host = makeHost();
+  host.language.value = "zh";
   const composer = new HeadlessComposer(
-    makeHost(),
+    host,
     new FakeDomElement("div", "zh") as unknown as HTMLElement,
     {
       label: "说明",
@@ -1128,6 +1163,11 @@ test("BannerHost, ButtonHost, RenderPreview, bilingual zh/en copy, IME-deferred 
 
   composer.headlessField.composing = true;
   composer.headlessField.typeAt(0, 5, "我的第一段");
+  const draft = composer.field.text;
+  host.language.value = "en";
+  assert.equal(composer.sendButton.textContent, say(FIELD_WORDS.send, "en"));
+  assert.equal(composer.field.text, draft);
+  host.language.value = "zh";
   composer.changed({ text: "冲突第一段\n\nThird", revision: "99" });
   assert.equal(composer.state, "draft");
   composer.headlessField.endComposition();
@@ -1402,6 +1442,39 @@ test("Send without asking (question=skipped) sends empty lapsed alongside empty 
   assert.equal(dragSent[0]?.lapsed.length, 1);
   assert.equal(dragSent[0]?.lapsed[0]?.id, "p3");
   reopened.unload();
+});
+
+test("while what was sent is at work the button of the empty field ends it, words written meanwhile go out, and a second press for Send ends nothing", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), sent: string[] = [];
+  let stopped = 0;
+  const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
+    label: "Chat", draft: ["alphaino", "ada", "new"], send: async text => { sent.push(text); return { done: true }; },
+  }, { triggers: new Set<Trigger>(), writings: new Writings(store, clock), merge: standInMergeThree, clock });
+  const write = (words: string) => { box.headlessField.view.dispatch({ changes: { from: 0, insert: words }, userEvent: "input.type" }); };
+  const press = async () => { box.sendButton.click(); await box.settle(); };
+  box.load();
+  await box.ready;
+  assert.deepEqual([box.sendButton.textContent, box.sendButton.disabled], ["Send", true]);
+
+  write("How much is the fee?");
+  await press();
+  box.atWork({ label: "Stop", stop: () => { stopped += 1; } });
+  assert.deepEqual([box.sendButton.textContent, box.sendButton.disabled], ["Stop", false]);
+  await press();
+  assert.equal(stopped, 0, "the second half of a double click was meant for Send");
+
+  await clock.advance(600);
+  write("And at night?");
+  assert.equal(box.sendButton.textContent, "Send");
+  await press();
+  assert.deepEqual([sent, stopped], [["How much is the fee?", "And at night?"], 0]);
+
+  await clock.advance(600);
+  await press();
+  assert.equal(stopped, 1);
+  box.atWork(null);
+  assert.deepEqual([box.sendButton.textContent, box.sendButton.disabled], ["Send", true]);
+  box.unload();
 });
 
 test("a key reads the whole text only for a trigger that looks at it, and then once", { tags: ["editor.composer"] }, async () => {

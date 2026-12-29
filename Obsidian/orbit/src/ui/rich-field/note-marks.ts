@@ -1,4 +1,4 @@
-import { EditorSelection, StateEffect, StateField, type Extension, type Range, type Text as CMText } from "@codemirror/state";
+import { EditorSelection, StateEffect, StateField, Transaction, type Extension, type Range, type Text as CMText } from "@codemirror/state";
 import { BlockType, Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type {
   ContributedNoteMarks,
@@ -182,6 +182,7 @@ export class MarkBadgeWidget extends WidgetType {
       && other.#badge.icon === this.#badge.icon
       && other.#badge.label === this.#badge.label
       && other.#badge.tone === this.#badge.tone
+      && other.#badge.still === this.#badge.still
     );
   }
 
@@ -190,17 +191,19 @@ export class MarkBadgeWidget extends WidgetType {
   }
 
   render(doc: Document): HTMLElement {
-    const button = doc.createElement("button");
-    button.type = "button";
-    button.className = "orbit-note-mark-badge";
+    const { still } = this.#badge, button = doc.createElement(still ? "span" : "button");
+    button.className = "orbit orbit-note-mark-badge";
     button.contentEditable = "false";
-    button.tabIndex = 0;
+    if (!still) {
+      button.setAttribute("type", "button");
+      button.tabIndex = 0;
+    }
     button.setAttribute("data-orbit-mark-owner", this.#ownerId);
     button.setAttribute("data-orbit-mark-id", this.#markId);
     if (this.#badge.tone) button.setAttribute("data-orbit-tone", this.#badge.tone);
     if (this.#badge.icon) {
       const iconHost = doc.createElement("span");
-      iconHost.className = "orbit-note-mark-badge-icon";
+      iconHost.className = "orbit orbit-note-mark-badge-icon";
       setIcon(iconHost, this.#badge.icon);
       button.appendChild(iconHost);
     }
@@ -682,12 +685,17 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         if (!this.#watchers.size) return;
         if (update.docChanged) {
           this.#effects.map(update.changes);
-          const fromDisk = update.transactions.length > 0 && update.transactions.every(tr => tr.isUserEvent("orbit.sync"));
-          if (!fromDisk) {
-            const changed: NoteSpan[] = [];
-            update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
-            this.#watchers.changed(changed, update.changes.desc);
-          }
+          const changed: NoteSpan[] = [];
+          update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
+          const desc = update.changes.desc;
+          const written = update.transactions.filter(tr => tr.docChanged);
+          const disk = written.some(tr => tr.isUserEvent("orbit.sync") || tr.annotation(Transaction.remote));
+          const editor = written.length > 0 && written.every(tr => ["input", "delete", "move", "undo", "redo"].some(kind => tr.isUserEvent(kind)));
+          this.#watchers.changed(changed, disk || editor ? {
+            origin: disk ? "disk" : "editor",
+            mapPos: (at, side) => desc.mapPos(at, side),
+            get invertedDesc() { return desc.invertedDesc; },
+          } : desc);
         }
         if (update.viewportChanged || update.geometryChanged) this.#watchers.viewport();
       }
