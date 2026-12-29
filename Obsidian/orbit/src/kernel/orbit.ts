@@ -101,7 +101,7 @@ export type ActProver = (key: string, act: Act) => ProofAnswer;
 export interface Unconfirmed { readonly act: Act; readonly reason: "signature" | "device"; readonly signer: string | null }
 export interface KernelProof {
   /** The identity module answers whether a truly signed act counts; the returned function judges waiting acts again. */
-  share(judge: ActProver, signal: AbortSignal): () => void;
+  share(judge: ActProver, signal: AbortSignal): (force?: boolean) => void;
   /** Acts on the proven collections that have no effect, each with why. */
   unconfirmed(): readonly Unconfirmed[];
   watch(hear: () => void, signal: AbortSignal): () => void;

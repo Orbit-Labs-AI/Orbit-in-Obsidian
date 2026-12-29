@@ -195,9 +195,9 @@ export class Store {
   #proofForce = false;
   #team = false;
 
-  shareProof(judge: ActProver, signal: AbortSignal): () => void {
+  shareProof(judge: ActProver, signal: AbortSignal): (force?: boolean) => void {
     this.#prover = judge;
-    const again = () => { if (!signal.aborted && this.#prover === judge) this.#proofChanged(true); };
+    const again = (force = true) => { if (!signal.aborted && this.#prover === judge) this.#proofChanged(force); };
     signal.addEventListener("abort", () => { if (this.#prover === judge) { this.#prover = undefined; this.#proofChanged(false); } }, { once: true });
     this.#proofChanged(true);
     return again;
