@@ -213,7 +213,7 @@ export default implement(guardModule, context => {
     for (const { path, device } of missing.values()) hold(path, why, device);
   }
 
-  const check = (direction: Direction): Guard["going"] => async (files, signal, logs) => {
+  const check = (direction: Direction): Guard["going"] => async (files, signal, logs, scope) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     const before = generation, last = lists.get(direction), old = reviews.get(direction);
@@ -251,6 +251,7 @@ export default implement(guardModule, context => {
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
 
+    if (scope === "history") return held;
     const losses = moves.matchMoves(covered, reverse, rules.limit, hold);
     reviewLosses(direction, since, losses, hold);
     lists.set(direction, { index, rows, counts });
@@ -265,7 +266,7 @@ export default implement(guardModule, context => {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||
           clean.split("/").some(part => ambiguousPart(part) || /^(?:archive|archived|archives|归档)$/.test(part)) ||
-          rules.excluded.some(folder => clean.startsWith(folder + "/"));
+          rules.excluded.some(folder => clean === folder || clean.startsWith(folder + "/"));
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
       ignoresChanged(read) { lookup = read; changed(); },
