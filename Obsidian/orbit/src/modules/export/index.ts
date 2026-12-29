@@ -1,4 +1,4 @@
-import { exportHost, exportMemory, exportModule, noNotes, rememberExport } from "../../contracts/export.ts";
+import { exportHost, exportMemory, exportModule, exportNotes, type ExportNotes, noNotes, rememberExport } from "../../contracts/export.ts";
 import { implement, Refusal, type Json } from "../../kernel/index.ts";
 import type { ExportHostAdapter } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
@@ -11,8 +11,12 @@ const words = { offered: ["有笔记可以导出", "Something is ready to be exp
 
 export default implement(exportModule, async context => {
   const host = context.use(exportHost), ui = context.use(screens), me = ui.stay(context.signal), row = "last";
-  const { adapter, word } = await host.open() as { readonly adapter: Omit<ExportHostAdapter, "getLanguage">; readonly word: WordHostAdapter };
-  const module = new ExportModule(adapter, word, ui, {
+  const { adapter, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
+  let prepare: readonly ExportNotes[] = [];
+  context.defer(context.items(exportNotes, items => { prepare = items.flatMap(item => item.code ?? []); }));
+  const module = new ExportModule({ ...adapter, async readNoteMarkdown(note) {
+    return prepare.reduce((text, draw) => draw(note.path, text), await adapter.readNoteMarkdown(note));
+  } }, word, ui, {
     read: () => (context.get(exportMemory, row)?.options ?? null) as Record<string, unknown> | null,
     write: async options => {
       try { await me.call(rememberExport, { options: options as unknown as Json }); } catch (error) { ui.host.report(error, ui.here); }

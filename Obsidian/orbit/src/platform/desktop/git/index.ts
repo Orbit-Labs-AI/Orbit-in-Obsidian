@@ -1,12 +1,16 @@
-import { access, link, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, mkdir, mkdtemp, open, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
+import { provePrivateFolder } from "./private.ts";
+import { IndexLock } from "./index-lock.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
-import { converted, settings } from "./settings.ts";
+import { converted, hooksConfigured, settings } from "./settings.ts";
+import { GitSigning } from "./signing.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
 export type { Worktree } from "./worktrees.ts";
@@ -25,6 +29,27 @@ async function twins(a: string, b: string) {
   return !!left && !!right && left.ino !== 0n && left.ino === right.ino && left.dev === right.dev;
 }
 
+const standardGit = (file: string) => {
+  const path = file.replaceAll("\\", "/");
+  if (/^(?:\/\/|.*\/\.\.\/)|[\0\r\n]/.test(path)) return false;
+  return process.platform === "win32"
+    ? /^[a-z]:\/(?:Program Files(?: \(x86\))?\/Git|ProgramData\/chocolatey\/bin|Windows\/System32)\//i.test(path)
+    : /^\/(?:usr\/(?:local\/)?bin|bin|(?:opt\/homebrew|usr\/local)\/(?:bin|Cellar\/git)|opt\/local\/bin|Library\/Developer\/CommandLineTools|Applications\/Xcode\.app|run\/current-system\/sw\/bin|nix\/store|home\/linuxbrew\/\.linuxbrew)\//.test(path);
+};
+
+async function nativeProgram(path: string) {
+  if (!(await stat(path)).isFile()) return false;
+  const handle = await open(path, "r");
+  try {
+    const bytes = Buffer.alloc(4);
+    if ((await handle.read(bytes, 0, 4, 0)).bytesRead !== 4) return false;
+    if (process.platform === "win32") return bytes.readUInt16BE() === 0x4d5a;
+    if (process.platform === "linux") return bytes.readUInt32BE() === 0x7f454c46;
+    const formats = [0xfeedface, 0xfeedfacf, 0xcafebabe, 0xcafebabf];
+    return formats.includes(bytes.readUInt32BE()) || formats.includes(bytes.readUInt32LE());
+  } finally { await handle.close(); }
+}
+
 async function binary(root: string, preferred?: string, signal?: AbortSignal) {
   const name = process.platform === "win32" ? "git.exe" : "git";
   const folders = process.platform === "win32" ? ["C:\\Program Files\\Git\\cmd", "C:\\Program Files (x86)\\Git\\cmd", "C:\\ProgramData\\chocolatey\\bin"]
@@ -32,15 +57,26 @@ async function binary(root: string, preferred?: string, signal?: AbortSignal) {
       "/Applications/Xcode.app/Contents/Developer/usr/bin"]
     : ["/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin", "/home/linuxbrew/.linuxbrew/bin"];
   folders.unshift(...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute));
-  if (preferred && basename(preferred) === name && folders.includes(dirname(preferred))) folders.unshift(dirname(preferred));
+  const path = new Set(folders), selected = preferred?.trim();
+  const explicit = !!selected && selected !== name && selected !== "git";
+  if (explicit) {
+    if (!isAbsolute(selected) || basename(selected).toLowerCase() !== name || /[\0\r\n]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(selected)) throw new GitError("no-git");
+    folders.splice(0, folders.length, dirname(selected));
+  }
+  const outside = (file: string) => {
+    const rel = relative(root.toLowerCase(), file.toLowerCase());
+    return isAbsolute(rel) || rel.startsWith(".." + sep);
+  };
   const seen = new Set<string>();
   let old = 0;
   for (const dir of new Set(folders)) {
     if (process.platform === "darwin" && dir === "/usr/bin") continue;
     try {
-      const file = await realpath(join(dir, name));
-      const rel = relative(root, file);
-      if (seen.has(file) || (!isAbsolute(rel) && !rel.startsWith(".." + sep))) continue;
+      const candidate = explicit ? selected : join(dir, name);
+      if (!outside(candidate) || /^(?:\\\\|\/\/)/.test(candidate)) continue;
+      const file = await realpath(candidate);
+      if (seen.has(file) || !outside(file) || process.platform === "darwin" && file === "/usr/bin/git") continue;
+      if (explicit && ((!path.has(dirname(file)) && !standardGit(file)) || !await nativeProgram(file))) continue;
       seen.add(file);
       await access(file, constants.X_OK);
       const git = new GitProcess(root, { binary: file });
@@ -62,7 +98,7 @@ export function requireVersion(version: string) {
   if (!match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 46)) throw new GitError("too-old");
 }
 
-export async function openGit(folder: string, signal?: AbortSignal, options: { deviceDir?: string; gitPath?: string } = {}) {
+export async function openGit(folder: string, signal?: AbortSignal, options: { deviceDir?: string; gitPath?: string; historyOnly?: boolean } = {}) {
   if (signal?.aborted) throw new GitError("cancelled");
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
   const git = await binary(root, options.gitPath, signal);
@@ -71,16 +107,17 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
   const [format, storage, shallow, inside, prefix, gitDir, commonDir, extra] = info.split("\n");
   if (inside !== "true") throw new GitError("not-repository");
   if (prefix) throw new GitError("subfolder");
-  if (shallow === "true") throw new GitError("shallow");
+  if (shallow === "true" && !options.historyOnly) throw new GitError("shallow");
   if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
-    || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
-  await git.bind(gitDir, commonDir, format, storage);
+    || shallow !== "false" && shallow !== "true" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
+  await git.bind(gitDir, commonDir, format, storage, shallow === "true");
   return new Repository(git, format, storage, gitDir, commonDir, options.deviceDir);
 }
 
 export type GitRepository = Awaited<ReturnType<typeof openGit>>;
 
 class Repository extends Recorder {
+  readonly signing: GitSigning;
   readonly refFormat: "files" | "reftable";
   readonly #git: GitProcess;
   readonly #gitDir: string;
@@ -89,12 +126,15 @@ class Repository extends Recorder {
   constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string, deviceDir?: string) {
     super(git, format, commonDir, deviceDir);
     this.#git = git;
+    this.signing = new GitSigning(git, format);
     this.refFormat = storage;
     this.#gitDir = gitDir;
     this.#commonDir = commonDir;
   }
 
   get stats() { return { ...this.#git.stats }; }
+  privateFolderProof(signal: AbortSignal) { return provePrivateFolder(this.#git, signal); }
+  get shallow() { return this.#git.shallow; }
 
   async head(signal?: AbortSignal) {
     const value = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal, ok: [0, 1] });
@@ -128,39 +168,74 @@ class Repository extends Recorder {
   get folder() { return this.#gitDir; }
   get common() { return this.#commonDir; }
 
+  staleLock(signal: AbortSignal) {
+    this.#git.requireFull();
+    return new IndexLock(this.folder).offer(this.#git.lifetime(signal));
+  }
+
+  clearStaleLock(version: string, signal: AbortSignal) {
+    this.#git.requireFull();
+    return new IndexLock(this.folder).clear(version, this.#git.lifetime(signal));
+  }
+
   async clearIndexLock() {
+    this.#git.requireFull();
     const lock = join(this.folder, "index.lock");
     if (await twins(lock, join(this.folder, ".orbit-index"))) await rm(lock);
   }
 
-  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal) {
-    if (from === to || await this.mergeBase(from, to, signal) !== from) return;
+  async requireSingleCheckout(branch: string, signal: AbortSignal) {
+    const linked = await stat(join(this.#commonDir, "worktrees")).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (!linked) return;
+    const ref = refName("refs/heads/" + branch);
+    let count = 0;
+    for await (const tree of this.worktrees(signal)) if (tree.branch === ref && !tree.bare) count++;
+    if (count !== 1) throw new GitError("checked-out");
+  }
+
+  async staged(commit: string | null, signal: AbortSignal) {
+    if (commit === null) return !!await this.#git.text(["ls-files", "--cached", "-z"], { signal });
+    return !!await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", oid(commit, this.objectFormat), "--"], { signal });
+  }
+
+  async follow(branch: string, from: string | null, to: string, verify: () => Promise<void>, signal: AbortSignal, preserve?: "save" | "resume") {
+    this.#git.requireFull();
+    if (from !== null) oid(from, this.objectFormat);
+    else if (preserve) throw new GitError("invalid-input");
+    oid(to, this.objectFormat);
+    if (from === to || from && !preserve && await this.mergeBase(from, to, signal) !== from) return;
     const ref = refName("refs/heads/" + branch), index = join(this.folder, "index"), lock = index + ".lock";
     const next = join(this.folder, ".orbit-index"), staged = next + ".new";
     const installed = await twins(next, index);
+    if (preserve === "resume" && !installed) return;
     let moved = false;
     if (!installed) await this.#git.read(["read-tree", to], { env: { GIT_INDEX_FILE: next }, signal });
     await link(next, lock).catch(error => { if (error.code === "EEXIST") throw new GitError("locked"); throw error; });
     try {
-      const differs = (commit: string) => this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", commit, "--"], { signal });
-      if (await differs(installed ? to : from)) {
-        if (!installed) return;
+      if (await this.staged(installed ? to : from, signal)) {
+        if (!installed || preserve || !from) return;
         const history = await this.#git.text(["rev-list", "--ancestry-path", from + ".." + to], { signal });
         let match;
         for (const candidate of history.split("\n").slice(1)) {
-          if (!await differs(oid(candidate, this.objectFormat))) { match = candidate; break; }
+          if (!await this.staged(candidate, signal)) { match = candidate; break; }
         }
         if (!match) return;
         to = match;
       }
       await verify();
+      await this.requireSingleCheckout(branch, signal);
       if (await this.head(signal) !== from || await this.#git.text(["symbolic-ref", "HEAD"], { signal }) !== ref) return;
       if (!installed) {
         if (await twins(staged, next)) await rm(staged);
         await link(next, staged);
         await rename(staged, index);
       }
-      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", ref, to, from], { signal });
+      const keep = preserve && from ? "create refs/heads/orbit-kept-" + from.slice(0, 12) + "-" + randomUUID() + " " + from + "\n" : "";
+      const input = keep + "update " + ref + " " + to + " " + (from ?? "0".repeat(to.length)) + "\n";
+      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", "--stdin"], { signal, input });
       moved = true;
       return to;
     } finally {
@@ -174,6 +249,7 @@ class Repository extends Recorder {
   }
 
   async checkpoint(changes: readonly { ref: string; value: string; expected: string | null }[], signal?: AbortSignal) {
+    this.#git.requireFull();
     const input = changes.map(({ ref, value, expected }) => {
       if (!refName(ref).startsWith("refs/orbit/")) throw new GitError("invalid-input");
       const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
@@ -229,6 +305,7 @@ class Repository extends Recorder {
   }
 
   lineAuthors(head: string, wanted: ReadonlyMap<string, readonly number[]>, signal?: AbortSignal) {
+    this.#git.requireFull();
     return lineAuthors(this.#git, oid(head, this.objectFormat), wanted, signal);
   }
 
@@ -251,16 +328,27 @@ class Repository extends Recorder {
   worktrees(signal?: AbortSignal) { return worktrees(this.#git, this.#commonDir, signal); }
 
   addWorktree(path: string, commit: string, signal?: AbortSignal) {
+    this.#git.requireFull();
     return addWorktree(this.#git, this.#commonDir, path, oid(commit, this.objectFormat), signal);
   }
 
   async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {
+    this.#git.requireFull();
     refName(ref);
     if (ref.startsWith("refs/heads/")) {
       for await (const worktree of this.worktrees(signal)) if (worktree.branch === ref) throw new GitError("checked-out");
     }
     const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
     await this.#git.read(["update-ref", "--no-deref", ref, oid(value, this.objectFormat), old], { signal });
+  }
+
+  hooksConfigured(signal: AbortSignal) { return hooksConfigured(this.#git, this.#gitDir, signal); }
+
+  async strayFiles(skip: string[], folder: string, signal: AbortSignal) {
+    const omit = skip.map(name => ":(exclude,icase,glob)**/" + name + "/**");
+    const output = await this.#git.read(["-c", "core.excludesFile=", "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
+      "--", ":(exclude,icase,literal)" + pathOf(folder, true), ...omit], { signal });
+    return output.toString().split("\0").filter(Boolean);
   }
 
   async ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2], rules?: ReadonlyMap<string, string>) {

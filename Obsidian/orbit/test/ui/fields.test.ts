@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fakeFrame } from "./fakes.ts";
 import { Refusal } from "../../src/kernel/index.ts";
 import { NoteList } from "../../src/ui/parts/notes/notes.ts";
 import { choices } from "../../src/ui/parts/people/people.ts";
@@ -42,7 +43,7 @@ test("Only unpublished months with Chinese holidays enabled warn by the month ti
       };
       const win = Object.assign(new EventTarget(), { document: Object.assign(new EventTarget(), { querySelector: () => null, body: { classList: { contains: () => false } } }), matchMedia: () => ({ matches: false }) });
       const slip = new DateSlip({ spec }, {
-        win: { value: win, peek: () => win }, host: { language: { value: language }, keys: () => () => {} },
+        win: { value: win, peek: () => win }, host: { ...fakeFrame(), language: { value: language }, keys: () => () => {} },
         report(error: unknown) { throw error; },
       });
       const words: string[] = [];
@@ -83,6 +84,8 @@ test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat 
   assert.equal(formatRepeat("biweekly", "zh"), "每两周");
   assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日 周四");
   assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
+  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-01-05", language, { base: "2026-12-29" })), ["1月5日 周二", "Tue, Jan 5"], "a day soon after New Year needs no year");
+  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-08-05", language, { base: "2026-12-29" })), ["2027年8月5日 周四", "Thu, Aug 5, 2027"]);
 });
 
 test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", { tags: ["ui.solo-copy-guard"] }, () => {
@@ -156,6 +159,7 @@ test("notes are read in bounded batches, searched beyond the first 150 and check
   let read = 0;
   const latest = { path: "Shore/候鸟手册.md", changed: 8000, also: ["East flyway"] };
   function *files() {
+    yield { path: "Archive/Last spring.md", changed: 9000 };
     for (; read < 1024; read++) yield { path: "Log/" + read + ".md", changed: read };
     yield latest;
   }

@@ -3,27 +3,44 @@
     max-inline-size: 47em;
   }
 
-  .orbit-sentence-pattern:has(.orbit-editable-word) {
-    line-height: 1.85;
+  .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
+    line-height: max(25px, var(--orbit-lead));
   }
 
-  .orbit-sentence-pattern[data-size="side"] {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+  .orbit-sentence-pattern:has(.orbit-editable-word) {
+    line-height: max(25px, 1.85em);
+  }
+
+  /* What takes a value away waits at its corner until one points at it. A finger finds the same where the value is chosen. */
+
+  .orbit-sentence-pattern-place > .orbit-unfolding-action {
+    --orbit-target: 24px;
+    position: absolute;
+    inset-block-start: calc(100% - 4px);
+    inset-inline-end: -12px;
+    z-index: 1;
+    justify-content: center;
+    padding: 0;
+    background: var(--orbit-ground);
+    transition: opacity var(--orbit-quick);
+  }
+
+  .orbit-sentence-pattern-place:not(:hover, :focus-within) > .orbit-unfolding-action {
+    opacity: 0;
+  }
+
+  @media (hover: none) {
+    .orbit-sentence-pattern-place > .orbit-unfolding-action {
+      display: none;
+    }
   }
 
   .orbit-sentence-pattern-place[data-after] { margin-inline-start: 0.125em; }
   .orbit-sentence-pattern-place[data-before] { margin-inline-end: 0.125em; }
 
-  @supports (text-wrap: pretty) {
-    .orbit-sentence-pattern {
-      text-wrap: pretty;
-    }
-  }
-
   @media (hover: none) {
     .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
-      line-height: max(44px, 1.85em);
+      line-height: 2.1;
     }
   }
 }

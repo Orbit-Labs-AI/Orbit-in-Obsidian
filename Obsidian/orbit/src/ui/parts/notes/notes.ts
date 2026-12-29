@@ -1,5 +1,6 @@
 import { createElement } from "preact";
 import { canRegisterPath } from "../../../contracts/document.ts";
+import { archiveFolder, inArchive } from "../../../contracts/lifecycle.ts";
 import { uiWords, type NoteChoice, type NotesSpec } from "../../../contracts/ui.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { createMatchIndex, type MatchIndex } from "../../../shared/match/index.ts";
@@ -15,7 +16,7 @@ type Row = { readonly option: PickerOption; readonly file: NoteChoice };
 type Page = { readonly rows: Row[]; index?: MatchIndex<Row> };
 
 function allowed(path: string, spec: NotesSpec, linked: ReadonlySet<string>) {
-  return /\.md$/i.test(path) && canRegisterPath(path) && !linked.has(path) && !spec.archived?.(path);
+  return /\.md$/i.test(path) && canRegisterPath(path) && !linked.has(path) && !(spec.archived?.(path) ?? inArchive(path, archiveFolder.normal));
 }
 
 function row(file: NoteChoice): Row {
@@ -80,7 +81,7 @@ export class NoteList {
     for (const id of ids) {
       const path = this.#known.get(id)!.path;
       if (!allowed(path, this.#spec, linked)) throw new Refusal("stale", {
-        zh: "所选笔记已变动，请重新选择。", en: "A selected note has changed. Choose again.",
+        zh: "所选笔记已被修改，请重新选择。", en: "A selected note has changed. Choose again.",
       });
       paths.push(path);
       linked.add(path);

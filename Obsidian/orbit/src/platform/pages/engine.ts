@@ -1,9 +1,10 @@
 import type { Guard } from "../../contracts/guard.ts";
 import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
-import { normalizeVaultPath } from "../services/files.ts";
+import { assertVaultPath } from "../host/names.ts";
+import { normalizeVaultPath } from "../../shared/path.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
-import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
+import { isRenameTurn, type Origin, type PageChange, type PageNow, type Pages, type PageWork, type Pane } from "./contract.ts";
 import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
@@ -42,7 +43,7 @@ export interface PagesHostAdapter {
   readonly signal: AbortSignal;
   readonly clashes: ClashStore;
   readonly journal?: WriteJournal;
-  readonly protection?: Pick<Protection, "excluded" | "check" | "keep">;
+  readonly protection?: Pick<Protection, "excluded" | "check" | "keep" | "verify">;
   readonly requiresLanding?: boolean;
   readonly join?: JoinFn;
   readonly restMs?: number;
@@ -86,12 +87,13 @@ interface Page {
   composed: { readonly pane: Pane; readonly typed: boolean } | undefined;
   base: string | undefined;
   joined?: boolean;
+  superseded?: boolean;
   closing: LooseWords[];
   torn: TornWrite | undefined;
   waiting: Origin | undefined;
   turning: boolean;
   told: boolean;
-  readonly kept: Map<string, { readonly id: string; readonly other: string }>;
+  readonly kept: Map<string, { readonly id: string; readonly other: string; readonly draft?: boolean }>;
   readonly settled: Set<string>;
   readonly outlived: Set<string>;
   users: number;
@@ -115,12 +117,8 @@ const TYPED: Origin = { is: "typed" };
 const CARRIER: Origin = { is: "carrier" };
 
 function isValidPagePath(path: string): string | null {
-  const clean = normalizeVaultPath(path);
-  if (!clean) return null;
-  for (const part of clean.split("/")) {
-    if (!part || part === "." || part === ".." || /\0/.test(part)) return null;
-  }
-  return clean;
+  try { return assertVaultPath(path); }
+  catch { return null; }
 }
 
 function isTorn(found: string, cut: TornWrite): boolean {
@@ -253,7 +251,10 @@ export class PagesEngine {
     this.#paneTick.set(pane, ++this.#tick);
     this.#pushHistory(pane, text);
     page.composed = isComposing ? { pane, typed: isTyped } : undefined;
-    if (!isComposing) this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+    if (!isComposing) {
+      this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+      this.#clearDrafts(page);
+    }
   }
 
   onCompositionEnd(path: string): void {
@@ -262,6 +263,7 @@ export class PagesEngine {
     const { composed } = page;
     page.composed = undefined;
     if (composed) this.#rest.schedule(page.path, this.#paneKnown.get(composed.pane)!, composed.typed ? TYPED : OTHER, false);
+    this.#clearDrafts(page);
     for (const wake of [...page.wakes]) wake();
     const origin = page.waiting;
     page.waiting = undefined;
@@ -322,6 +324,8 @@ export class PagesEngine {
     const page = this.#pages.get(cleanFrom);
     if (page) {
       this.#pages.delete(cleanFrom);
+      const replaced = this.#pages.get(cleanTo);
+      if (replaced && replaced !== page) replaced.superseded = true;
       page.path = cleanTo;
       this.#pages.set(cleanTo, page);
     }
@@ -337,10 +341,11 @@ export class PagesEngine {
 
   async recover(): Promise<RecoveryReport> {
     const journal = this.#adapter.journal;
-    if (!journal || this.#adapter.signal.aborted) return { recovered: [], cleared: 0, skipped: [] };
+    if (!journal || this.#adapter.signal.aborted) return { recovered: [], kept: [], cleared: 0, skipped: [] };
     const entries = await journal.all();
-    if (!entries.length) return { recovered: [], cleared: 0, skipped: [] };
     const recovered: string[] = [];
+    const kept: RecoveryReport["kept"][number][] = [];
+    const offers = new Map<string, { bytes: Uint8Array; records: string[] }>();
     const skipped: string[] = [];
     let cleared = 0;
     for (const entry of entries) {
@@ -356,26 +361,50 @@ export class PagesEngine {
           const { path } = page;
           if (page.gone || this.#adapter.signal.aborted) return;
           const stamp = await this.#adapter.stamp?.(path);
-          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) {
-            await journal.clear(entry.id);
-            cleared++;
-            return;
-          }
           const disk = await this.#adapter.readBytes(path);
           const decode = entry.kind === "bytes" ? decodeBytes : encodeUtf8;
           const was = decode(entry.was), wanted = entry.confirmed ? was : decode(entry.wanted);
-          if (disk ? !isTruncatedBytes(disk, was, wanted) : !was.byteLength) {
+          if (disk ? bytesEqual(disk, was) || bytesEqual(disk, wanted) : !was.byteLength) {
             await journal.clear(entry.id);
             cleared++;
-            return;
-          }
-          if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
-            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) {
-            skipped.push(path);
             return;
           }
           if (page.gone || page.path !== path || this.#adapter.signal.aborted) return;
           this.#adapter.protection?.check(path);
+          const keep = async (notify = true) => {
+            const previous = offers.get(path);
+            if (previous && bytesEqual(previous.bytes, was)) {
+              previous.records.push(entry.id);
+              return;
+            }
+            const id = await this.#adapter.protection?.keep(path, was, "restore");
+            if (!notify && this.#adapter.protection) {
+              await journal.clear(entry.id);
+              cleared++;
+              return;
+            }
+            if (!id) {
+              skipped.push(path);
+              return;
+            }
+            const records = [entry.id];
+            offers.set(path, { bytes: was, records });
+            kept.push({ path, id, async told() {
+              for (const record of records) await journal.clear(record);
+            } });
+          };
+          const empty = disk !== null && disk.every(byte => byte === 0);
+          const cut = !disk || empty || isTruncatedBytes(disk, was, wanted);
+          if (!cut) {
+            if (!entry.confirmed && was.length) return keep(false);
+            await journal.clear(entry.id);
+            cleared++;
+            return;
+          }
+          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) return keep(empty);
+          if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
+            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) return keep();
+          if (empty && disk.length > 0) return keep();
           let restored: boolean;
           if (entry.kind === "text" && this.#adapter.restoreText) {
             restored = await this.#adapter.restoreText(path, entry.was, entry.wanted, stamp, disk ? decodeUtf8(disk) : undefined);
@@ -387,7 +416,8 @@ export class PagesEngine {
           }
           const after = await this.#adapter.stamp?.(path);
           const verify = await this.#adapter.readBytes(path);
-          if (!verify || (restored ? !bytesEqual(verify, was) : isTruncatedBytes(verify, was, wanted))) {
+          if (!restored && verify && isTruncatedBytes(verify, was, wanted)) return keep();
+          if (!verify || restored && !bytesEqual(verify, was)) {
             skipped.push(path);
             return;
           }
@@ -403,7 +433,7 @@ export class PagesEngine {
         skipped.push(clean);
       }
     }
-    return { recovered, cleared, skipped };
+    return { recovered, kept, cleared, skipped };
   }
 
   flushChanges(path?: string): void {
@@ -434,6 +464,7 @@ export class PagesEngine {
     if (!clean || signal.aborted || this.#adapter.signal.aborted) return null;
     return await this.#on(clean, async page => {
       const ended = () => page.gone || signal.aborted || this.#adapter.signal.aborted;
+      await this.#adapter.protection?.verify?.(page.path);
       for (let round = 0; round < MAX_ROUNDS && !ended(); round++) {
         if (!this.#adapter.panesOf(page.path).length) {
           if (this.#wordsOf(page).length && !await this.#save(page)) return null;
@@ -443,10 +474,10 @@ export class PagesEngine {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         if (panes.some(item => item.isComposing())) continue;
-        if (this.#adapter.protection?.excluded(page.path)) {
+        if (this.#adapter.protection?.excluded(page.path, origin) && !isRenameTurn(page.path, origin)) {
           const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
           const step = work({ raw, panes: [] });
-          if (step.write !== null) this.#adapter.protection.check(page.path);
+          if (step.write !== null) this.#adapter.protection.check(page.path, origin);
           return step.then(false);
         }
         const done = panes.length
@@ -485,6 +516,7 @@ export class PagesEngine {
         outcome.is = "changed";
         return null;
       }
+      step.check?.();
       outcome.is = "written";
       return write;
     }, expected, () => { outcome.is = "changed"; });
@@ -518,6 +550,7 @@ export class PagesEngine {
       }
       const write = step.write === null ? null : bare(step.write);
       target = write === null ? panes[0]!.text() : plain(write);
+      if (write !== null) step.check?.();
       if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
         await this.#undo(page, before, own, written, origin);
         return { answer: () => null };
@@ -547,6 +580,7 @@ export class PagesEngine {
             outcome.is = "changed";
             return null;
           }
+          step.check?.();
           outcome.is = "written";
           return write;
         }, expected, () => { outcome.is = "changed"; });
@@ -621,6 +655,48 @@ export class PagesEngine {
     else this.#settle(page, disk, panes, plan, origin);
   }
 
+  async moving(paths: readonly string[], move: (ready: () => boolean) => Promise<void>): Promise<void> {
+    const names = [...new Set(paths)].sort();
+    const checks: (() => boolean)[] = [];
+    const reserve = async (at: number): Promise<void> => {
+      if (at === names.length) return move(() => checks.every(check => check()));
+      const path = names[at]!;
+      if (isValidPagePath(path) !== path) return;
+      await this.#on(path, async page => {
+        if (page.gone || page.path !== path || this.#adapter.signal.aborted || this.#adapter.panesOf(path).some(item => item.isComposing())) return;
+        const drafts = this.#unsaved(page);
+        checks.push(() => page.superseded ? !drafts.length && !this.#adapter.signal.aborted : this.#ready(page, drafts));
+        await this.#keepDrafts(page, drafts);
+        await reserve(at + 1);
+      });
+    };
+    await reserve(0);
+  }
+
+  #ready(page: Page, drafts: readonly LooseWords[]): boolean {
+    if (page.gone || this.#adapter.signal.aborted || this.#adapter.panesOf(page.path).some(item => item.isComposing())) return false;
+    const latest = this.#unsaved(page);
+    return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
+  }
+
+  async #keepDrafts(page: Page, drafts: readonly LooseWords[]): Promise<void> {
+    for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text, true);
+  }
+
+  #clearDrafts(page: Page): void {
+    if (this.#unsaved(page).length) return;
+    for (const [key, entry] of [...page.kept]) {
+      if (!entry.draft) continue;
+      page.kept.delete(key);
+      void this.#adapter.clashes.remove(entry.id).catch(() => {});
+    }
+  }
+
+  async matches(path: string, isSeen: (bytes: Uint8Array | null) => boolean) {
+    const clean = isValidPagePath(path);
+    return !!clean && clean === path && !this.#adapter.signal.aborted && isSeen(await this.#adapter.readBytes(clean));
+  }
+
   async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
     const { signal, protection } = this.#adapter;
@@ -638,19 +714,15 @@ export class PagesEngine {
       const plan = this.#plan(page, next ?? now ?? "", current);
       const drafts = this.#unsaved(page);
       if (plan.clashes.length || next === null && (page.leaving.size || drafts.length || plan.text !== plain(now ?? ""))) return false;
-      const ready = () => {
-        if (page.gone || page.path !== clean || signal.aborted || this.#adapter.panesOf(clean).some(item => item.isComposing())) return false;
-        const latest = this.#unsaved(page);
-        return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
-      };
+      const ready = () => page.path === clean && this.#ready(page, drafts);
       if (found && landing) await landing.guard.beforeWrite(clean, found, "carrier");
       else if (found && protection) await protection.keep(clean, found, "carrier");
       if (landing && drafts.length) {
         if (!ready()) return false;
-        for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text);
+        await this.#keepDrafts(page, drafts);
       }
       if (found && (landing || protection) || landing && drafts.length) {
-        if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
+        if (!await this.matches(clean, isSeen) || !ready()) return false;
       }
       if (now !== null) this.#rest.seedKnown(clean, plain(now));
       if (found && bytes && next !== null && bytesEqual(found, bytes)) {
@@ -725,7 +797,7 @@ export class PagesEngine {
       let open: [string, Clash][] = [];
       let text = "";
       let retry = false;
-      const isThere = await this.#process(page, OTHER, found => {
+      const isThere = await this.#process(page, TYPED, found => {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         const plan = this.#plan(page, disk, panes);
@@ -751,12 +823,12 @@ export class PagesEngine {
     return false;
   }
 
-  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string): Promise<void> {
+  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string, draft = false): Promise<void> {
     for (const [key, clash] of open) {
       if (whole === undefined) await this.#adapter.protection?.keep(page.path, new TextEncoder().encode(clash.ours), "merge");
       const id = page.kept.get(key)?.id ?? crypto.randomUUID();
       await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, whole ?? clash.ours, this.#adapter.clock.now()));
-      page.kept.set(key, { id, other: clash.theirs });
+      page.kept.set(key, { id, other: clash.theirs, ...(draft ? { draft: true } : {}) });
     }
   }
 
@@ -945,7 +1017,7 @@ export class PagesEngine {
     let wrote = false;
     try {
       if (journal && expected && expected.was !== expected.wanted) {
-        this.#adapter.protection?.check(page.path);
+        this.#adapter.protection?.check(page.path, origin);
         journalWas = expected.was;
         journalWanted = expected.wanted;
         entryId = await journal.begin({
@@ -979,7 +1051,7 @@ export class PagesEngine {
         wrote = true;
         page.torn = { bom, was: trueWas, wanted };
         return rawWanted;
-      }, origin === OTHER && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
+      }, origin === TYPED && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
       if (entryId) {
         if (!wrote || page.gone) {
           await journal!.clear(entryId);
@@ -1119,6 +1191,7 @@ export class PagesEngine {
 
   #release(page: Page): void {
     if (this.#adapter.panesOf(page.path).length) return;
+    if (!page.closing.length) this.#clearDrafts(page);
     page.base = undefined;
     if (!page.users && !page.closing.length && !page.torn && this.#pages.get(page.path) === page) {
       this.#pages.delete(page.path);

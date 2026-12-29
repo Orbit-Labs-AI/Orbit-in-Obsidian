@@ -8,7 +8,7 @@ import { trustDevice, listDevices } from "../../../src/contracts/identity.ts";
 import { Life, type Host } from "../../../src/ui/index.ts";
 import type { Win } from "../../../src/ui/life.ts";
 import type { Ground } from "../../../src/ui/component.ts";
-import { fakeKeep } from "../../ui/fakes.ts";
+import { fakeKeep, fakeFrame } from "../../ui/fakes.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 import { meet, Seat } from "./seats.ts";
 
@@ -80,6 +80,7 @@ function mountIdentityDom(
   const around = { win: signal(win as unknown as Win), clock, report: (e: unknown) => { errors.push(e); } };
   const life = new Life(around);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language: signal<"zh" | "en">("en"),
@@ -208,7 +209,7 @@ test("identity page offers cleanup only for trusted devices silent for 180+ days
   const recentSeenIso = new Date(nowAfter200Days - 30 * 86_400_000).toISOString();
   const unreadablePath = [...mac.disk.data.keys()].find(p => p.includes("log/"));
   assert.ok(unreadablePath);
-  mac.disk.data.set("Orbit/log/corrupt-device/000001.jsonl", "{not valid json\n");
+  mac.disk.data.set("Orbit-Ob/log/corrupt-device/000001.jsonl", "{not valid json\n");
   mac.disk.notify();
   await mac.rest();
 

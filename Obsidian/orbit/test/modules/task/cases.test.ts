@@ -82,7 +82,7 @@ test("an agent takes a link off the task it has read and names the end that stil
   assert.deepEqual([both.out.stillRelated, alice.get(key).related, alice.get(other).related], [undefined, [], []]);
 });
 
-test("a rank that isn't ours stops nobody from making a task, stays as it is and is refused when it is written new", async () => {
+test("a rank that isn't ours stops nobody from making a task, stays as it is and is refused when it is written new", { tags: ["task.record", "task.create"] }, async () => {
   const { alice, key, world } = await two();
   const project = (await alice.me(createProject, { name: "Guide" })).out.project;
   const { out: { tasks: [bad] } } = await alice.me(createTask, { title: "Old", project });
@@ -95,7 +95,7 @@ test("a rank that isn't ours stops nobody from making a task, stays as it is and
   await assert.rejects(alice.me(createTask, { title: "Bad", rank: "z-1" }), only("invalid"));
 });
 
-test("every identity is stored as who it means, so all devices read the same; an empty one is refused and nothing is written", async () => {
+test("every identity is stored as who it means, so all devices read the same; an empty one is refused and nothing is written", { tags: ["task.record", "task.people"] }, async () => {
   const { all: [alice, bob, phone], meet } = await people("gh-alice", "gh-bob", "gh-alice");
   const mine = { title: "Print", editing: "participants", editors: ["me", "gh-alice"] };
   const { out: { tasks: [key] } } = await alice!.me(createTask, mine);
@@ -146,7 +146,7 @@ test("a wrong state is called one, and a missing right is called one", async () 
   await assert.rejects(bob.me(updateTask, { ...one(key), set: { title: "New" } }), only("not-allowed"));
 });
 
-test("a second report while the task awaits acceptance is kept with new files, and else refused rather than lost", async () => {
+test("a second report while the task awaits acceptance is kept with new files, and else refused rather than lost", { tags: ["task.acceptance"] }, async () => {
   const { alice, key } = await two();
   const names = () => alice.device.disk.names().map((name: string) => alice.device.disk.peek(name)).join("");
   await alice.agent(submitTask, { ...one(key), report: "First" }, saw(alice, key));
@@ -185,7 +185,7 @@ test("a newly named task or project that isn't there is missing, in the same wor
   assert.deepEqual(alice.get(key).related, [gone]);
 });
 
-test("a description that changes between the look and the split is reviewed again: no line is lost and no step stands twice", async () => {
+test("a description that changes between the look and the split is reviewed again: no line is lost and no step stands twice", { tags: ["task.description"] }, async () => {
   const answers = new Set<string>();
   for (const mode of ["between-look-and-do", "while-write-held", "after-write"] as const) {
     const { alice: { device }, key, world } = await two({ description: "- [ ] cover" });
@@ -245,7 +245,7 @@ test("a description that changes between the look and the split is reviewed agai
   assert.deepEqual([...answers].toSorted(), ["changed", "done"]);
 });
 
-test("2a.6 2b.3: no privilege escalation through a status change, and an agent removes only itself", async () => {
+test("2a.6 2b.3: no privilege escalation through a status change, and an agent removes only itself", { tags: ["task.status"] }, async () => {
   const member = { to: "person", person: "gh-bob" }, other = { ...helper("gh-alice"), agent: "other" };
   const { alice, bob, key } = await two({ editing: "asker", assignees: [member, helper("gh-alice"), other] });
   for (const who of [member, other]) await assert.rejects(alice.agent(assignTask, { ...one(key), remove: [who] }, saw(alice, key)), only("not-allowed"));
@@ -348,7 +348,7 @@ test("a batch cannot silently restore an open child below a closed parent in eit
   }
 });
 
-test("splitting a checklist step preserves the rest of a Windows description", async () => {
+test("splitting a checklist step preserves the rest of a Windows description", { tags: ["task.description"] }, async () => {
   const step = "- [ ] Proof", { alice, key, world } = await two({ description: `Intro\r\n${step}\r\nEnd\r\n` });
   await alice.me(splitTask, { task: key, into: [{ title: "Proof", step }] });
   const text = await world.finish(alice.orbit.me.text(tasks, key, "description")) as { text: string };

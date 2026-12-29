@@ -303,7 +303,10 @@
           ],
           "owns": [
             "transfer.plugin-takeover",
-            "system.install-legacy-single-archive"
+            "system.install-legacy-single-archive",
+            "git.live-backup",
+            "git.saved-states",
+            "git.worktrees"
           ],
           "says": "Which versions can come over, what to look at first, and that all devices of one vault change on the same day."
         },
@@ -315,7 +318,13 @@
           "from": [
             "transfer"
           ],
-          "owns": ["transfer.legacy-task-fields","component.old-blocks","config.project-root","task.legacy-records","project.legacy-records"],
+          "owns": [
+            "transfer.legacy-task-fields",
+            "component.old-blocks",
+            "config.project-root",
+            "task.legacy-records",
+            "project.legacy-records"
+          ],
           "says": "What one finds again and where; that notes and old blocks are not rewritten."
         },
         {
@@ -630,8 +639,8 @@
       "en": "Put live parts into a note",
       "zh": "在笔记里放交互块",
       "question": {
-        "en": "How do I get buttons, forms and charts into a note?",
-        "zh": "怎样在笔记里放按钮、表单和统计图？"
+        "en": "How do I add a row to a table from a form in my note?",
+        "zh": "怎样用笔记里的表单给表格加一行？"
       },
       "lines": 60,
       "old": [],
@@ -927,7 +936,7 @@
             "cite.set",
             "cite.look-up"
           ],
-          "says": "What leaves this device when a number is looked up."
+          "says": "A lookup needs explicit device consent and a press. Explain which identifier or title is sent."
         },
         {
           "id": "check",
@@ -1236,7 +1245,12 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": ["export.word"],
+          "owns": [
+            "export.word",
+            "export.markdown",
+            "export.markdown-copy",
+            "export.markdown-look"
+          ],
           "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
           "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
         },
@@ -1334,7 +1348,14 @@
           "zh": "写下一项任务",
           "for": "everybody",
           "from": [],
-          "owns": ["board.open","task.create","task.description","detail.new","detail.draft","task.default-due"],
+          "owns": [
+            "board.open",
+            "task.create",
+            "task.description",
+            "detail.new",
+            "detail.draft",
+            "task.default-due"
+          ],
           "says": "Say each press that creates something: typed words alone create nothing."
         },
         {
@@ -1450,7 +1471,9 @@
           "en": "Group, sort and order by hand",
           "zh": "分组、排序和手动排列",
           "for": "everybody",
-          "from": [],
+          "from": [
+            "project"
+          ],
           "owns": [
             "board.group-by",
             "board.fold-groups",
@@ -1997,7 +2020,8 @@
           "from": [
             "alphaino",
             "mention",
-            "agent"
+            "agent",
+            "comment"
           ],
           "owns": [
             "mention.ask-here",
@@ -2014,7 +2038,13 @@
           "from": [
             "mention"
           ],
-          "owns": ["mention.choose","mention.reference","mention.tool","mention.wish","alphaino.kept-passage"],
+          "owns": [
+            "mention.choose",
+            "mention.reference",
+            "mention.tool",
+            "mention.wish",
+            "alphaino.kept-passage"
+          ],
           "says": "A passage, a note, a tool; model and thinking level for this request."
         },
         {
@@ -2031,6 +2061,7 @@
             "mention.recipients",
             "mention.question",
             "context.pack",
+            "context.freshness",
             "context.privacy"
           ]
         },
@@ -2104,7 +2135,8 @@
           "for": "everybody",
           "from": [
             "agent",
-            "mention"
+            "mention",
+            "comment"
           ],
           "owns": [
             "agent.go-on",
@@ -2172,7 +2204,8 @@
           "zh": "中途纠正，保留没写完的回答",
           "for": "everybody",
           "from": [
-            "alphaino"
+            "alphaino",
+            "agent"
           ],
           "owns": [
             "alphaino.correct",
@@ -2214,7 +2247,9 @@
           "en": "Find what waits for your review",
           "zh": "找到等你审阅的笔记",
           "for": "everybody",
-          "from": ["inbox"],
+          "from": [
+            "inbox"
+          ],
           "owns": [
             "review.explorer-list",
             "review.agent-notice",
@@ -2279,6 +2314,7 @@
           "owns": [
             "message.board",
             "message.report",
+            "message.from-orbit",
             "message.waiting",
             "message.find",
             "message.archive"
@@ -2444,9 +2480,10 @@
           ],
           "owns": [
             "identity.agents",
-            "alphaino.program"
+            "alphaino.program",
+            "agent.rules"
           ],
-          "says": "On which device each one runs, and which answers your other devices."
+          "says": "On which device each agent runs, which of your other devices may ask it to reply, and how to withdraw permission."
         },
         {
           "id": "may",
@@ -2527,8 +2564,17 @@
           "from": [
             "memory"
           ],
-          "owns": [],
-          "says": "By person, project, time and further dimensions."
+          "owns": [
+            "memory.along",
+            "memory.browse",
+            "memory.by-itself",
+            "memory.in-item",
+            "memory.look-up",
+            "memory.sources",
+            "memory.sum-up",
+            "memory.write"
+          ],
+          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
         },
         {
           "id": "correct",
@@ -2538,8 +2584,13 @@
           "from": [
             "memory"
           ],
-          "owns": [],
-          "says": "What happens to what was drawn from it."
+          "owns": [
+            "memory.correct",
+            "memory.forget",
+            "memory.merge",
+            "memory.now"
+          ],
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -2549,7 +2600,9 @@
           "from": [
             "memory"
           ],
-          "owns": []
+          "owns": [
+            "memory.dimensions"
+          ]
         }
       ]
     },
@@ -2698,16 +2751,33 @@
           "en": "What stands there, and when it goes",
           "zh": "里面有什么，什么时候消失",
           "for": "everybody",
-          "from": ["review"],
-          "owns": ["inbox.task-card","inbox.comment-relevance","inbox.agent-report","inbox.mentions-view","inbox.auto-settle","inbox.progress","inbox.board-counts"]
+          "from": [
+            "review"
+          ],
+          "owns": [
+            "inbox.task-card",
+            "inbox.comment-relevance",
+            "inbox.agent-report",
+            "inbox.mentions-view",
+            "inbox.auto-settle",
+            "inbox.progress",
+            "inbox.board-counts"
+          ]
         },
         {
           "id": "act",
           "en": "Do it right there",
           "zh": "直接在那里处理",
           "for": "everybody",
-          "from": ["task", "review"],
-          "owns": ["inbox.reply","inbox.review-actions","inbox.task-deadline"],
+          "from": [
+            "task",
+            "review"
+          ],
+          "owns": [
+            "inbox.reply",
+            "inbox.review-actions",
+            "inbox.task-deadline"
+          ],
           "see": [
             "tasks#next",
             "agent-notes#answer",
@@ -2797,6 +2867,7 @@
           ],
           "owns": [
             "notify.kind-settings",
+            "notify.news",
             "notify.banner-preview"
           ],
           "says": "What it shows on a locked screen."
@@ -2969,8 +3040,8 @@
       "en": "Keep files in order",
       "zh": "整理文件",
       "question": {
-        "en": "How do I move, archive or delete notes without breaking anything?",
-        "zh": "怎样移动、归档或删除笔记，又不弄坏别的内容？"
+        "en": "How do I archive, delete or restore a note and its tasks?",
+        "zh": "怎样归档、删除或恢复一篇笔记和它的任务？"
       },
       "lines": 45,
       "old": [
@@ -3095,7 +3166,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -3162,7 +3235,8 @@
             "history"
           ],
           "owns": [
-            "history.highlight-diff"
+            "history.highlight-diff",
+            "history.restore"
           ],
           "says": "One passage or all of it; what was written since stays findable."
         },
@@ -3456,9 +3530,18 @@
           "zh": "连接账号",
           "for": "everybody",
           "from": [
+            "auth",
             "forge"
           ],
           "owns": [
+            "auth.github-auto",
+            "auth.github-connect",
+            "auth.github-consumers",
+            "auth.github-disconnect",
+            "auth.github-match",
+            "auth.github-retry",
+            "auth.github-secret",
+            "auth.wait-identity",
             "forge.settings"
           ],
           "says": "Where the token lies, how one knows which account is used, and how to end it."
@@ -3577,7 +3660,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-guard",
+            "forge.publish-guard",
             "export.redact"
           ],
           "says": "The list of what is taken out; read the preview.",
@@ -3595,7 +3678,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-pr"
+            "forge.publish-pr"
           ]
         },
         {
@@ -3607,7 +3690,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-issue"
+            "forge.publish-issue"
           ]
         },
         {
@@ -3619,8 +3702,8 @@
             "forge"
           ],
           "owns": [
-            "export.published-list",
-            "export.publish-resume"
+            "forge.published-list",
+            "forge.publish-resume"
           ]
         }
       ]
@@ -3881,6 +3964,7 @@
           "for": "team",
           "from": [],
           "owns": [
+            "auth.per-member",
             "config.explain",
             "config.own-appearance"
           ]
@@ -4174,6 +4258,14 @@
           "says": "What each may have changed, and how often."
         },
         {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
+        },
+        {
           "id": "ask",
           "en": "Ask, and see who pays",
           "zh": "发出请求，看清由谁付费",
@@ -4187,7 +4279,7 @@
             "agent.offer",
             "mention.question"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",
@@ -4646,7 +4738,7 @@
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
-        "export.publish-record",
+        "forge.publish-record",
         "forge.cards",
         "forge.lazy-start",
         "forge.snapshots",
@@ -4779,6 +4871,7 @@
         "comment.agent-read",
         "comment.agent-write",
         "editor.find-drafts",
+        "embed.read",
         "genui.skill",
         "logs.agent-read",
         "mention.places",
@@ -4794,6 +4887,20 @@
       "features": [
         "diagram.old-crop",
         "sync.merge-tasks"
+      ]
+    },
+    {
+      "why": "Shown inline in a note with its title, state and menu; commands and the card speak for themselves.",
+      "features": [
+        "embed.act",
+        "embed.block",
+        "embed.card",
+        "embed.form",
+        "embed.insert",
+        "embed.link",
+        "embed.paper",
+        "embed.places",
+        "embed.titles"
       ]
     }
   ]

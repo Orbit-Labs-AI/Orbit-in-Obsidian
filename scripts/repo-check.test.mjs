@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkFile, checkMessage, checkTitle, checkTracked } from "./repo-check.mjs";
-import { apply, rulesets } from "./rulesets.mjs";
+import { apply, rulesets, validateRulesets } from "./rulesets.mjs";
 
 const checker = fileURLToPath(new URL("repo-check.mjs", import.meta.url));
 const credential = "ghp_" + "A".repeat(36);
@@ -29,8 +29,18 @@ test("subjects are conventional, including the original subject of a revert, but
   assert.throws(() => checkMessage(credential, true), /credential/);
 });
 
-test("scan the tracked tree and tolerate example URLs, not credentials or new generated output", () => {
-  checkTracked();
+test("tracked scans use the selected repository's index and blobs, not its working files", t => {
+  const { cwd, git, write } = fixture(t);
+  checkTracked(cwd);
+  write(credential);
+  git("add", "note");
+  write("safe again\n");
+  assert.throws(() => checkTracked(cwd), { message: "Possible credential: note" });
+});
+
+if (existsSync(".git")) test("scan the full checkout index", () => checkTracked());
+
+test("tolerate example URLs, not credentials or new generated output", () => {
   checkFile(".env.example", true, "TOKEN=");
   checkFile("plugin/main.js", false, "bundle");
   checkFile("test.js", false, "https://user:pass@example.invalid");
@@ -83,7 +93,7 @@ function fixture(t) {
   write("safe\n");
   git("add", "note");
   commit("chore(repo): initial files");
-  return { cwd, run, git, write, commit, check, warnings };
+  return { cwd, env, run, git, write, commit, check, warnings };
 }
 
 test("a trusted hook copy covers old branches with no scripts and permits real merges", t => {
@@ -195,6 +205,53 @@ test("hooks read the index, strip verbose editor comments and name whitespace er
   check(["message", "message"]);
 });
 
+test("a growing range reads the history once and checks blobs in bounded batches", t => {
+  const { cwd, env, git } = fixture(t);
+  const commits = Array.from({ length: 32 }, (_, i) => {
+    const message = `test(repo): change ${i}\n\n:100644 100644 a b M\n${"f".repeat(40)}`;
+    return [
+      "commit refs/heads/series",
+      `committer Test <test@example.invalid> ${1700000000 + i} +0000`,
+      `data ${Buffer.byteLength(message)}`, message,
+      ...(i ? [] : ["from refs/heads/main"]),
+      "M 100644 inline note", `data ${String(i).length}`, String(i), ""
+    ].join("\n");
+  });
+  const imported = spawnSync("git", ["fast-import", "--quiet"], {
+    cwd, env, input: commits.join("\n") + "\n", encoding: "utf8", timeout: 20000
+  });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(git("rev-list", "--count", "main..series"), "32");
+  const commands = base => {
+    const trace = join(cwd, "trace-" + base);
+    const result = spawnSync(process.execPath, [checker, "range", base, "series"], {
+      cwd, env: { ...env, GIT_TRACE2_EVENT: trace }, encoding: "utf8", timeout: 20000
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(trace, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line))
+      .filter(event => event.event === "start").map(event => event.argv[1]);
+  };
+  const one = commands("series~1");
+  const many = commands("main");
+  assert.equal(many.filter(name => name === "log").length, 1);
+  assert.deepEqual(many, one);
+  assert.ok(many.length <= 8, many.join(", "));
+});
+
+test("raw path and message delimiters cannot disguise a refusal or change its commit attribution", t => {
+  const { git, write, commit, check } = fixture(t);
+  const base = git("rev-parse", "HEAD");
+  const name = process.platform === "win32" ? "a note with spaces" : ":header\nwith\ttabs";
+  write(credential, name);
+  git("--literal-pathspecs", "add", "--", name);
+  commit("test(repo): include a path with separators\n\n:100644 100644 a b M");
+  const introduced = git("rev-parse", "--short=12", "HEAD");
+  git("--literal-pathspecs", "rm", "-q", "--", name);
+  commit("test(repo): remove the path");
+  commit("test(repo): leave an empty last commit");
+  check(["range", base, "HEAD"], new RegExp(introduced + ": Possible credential: " + name));
+});
+
 test("range checks inspect intermediate commits and a merge's own files", t => {
   const { git, write, commit, check } = fixture(t);
   const base = git("rev-parse", "HEAD");
@@ -278,6 +335,34 @@ test("a range judges whitespace and conflict markers by what is left at its head
     git("add", "note");
     commit("fix(core): repair the note");
     assert.equal(warnings("HEAD~2", "HEAD"), "");
+  }
+});
+
+test("offline ruleset validation rejects missing fields, incomplete branch coverage and a weakened Verify check", () => {
+  const reversed = [...rulesets].reverse();
+  assert.deepEqual(validateRulesets(structuredClone(reversed)), reversed);
+  for (const bad of [null, [], [null], [rulesets[0]], [...rulesets, rulesets[0]]]) {
+    assert.throws(() => validateRulesets(bad), /ruleset|review|Verify/i);
+  }
+  for (const mutate of [
+    review => { delete review.name; },
+    review => { review.target = "tag"; },
+    review => { review.enforcement = "disabled"; },
+    review => { review.bypass_actors.push({ actor_type: "Team" }); },
+    review => { review.conditions.ref_name.include.pop(); },
+    review => { review.conditions.ref_name.include.push("refs/heads/wrong"); },
+    review => { review.conditions.ref_name.exclude.push("refs/heads/next"); },
+    review => { review.rules = []; },
+    review => { review.rules.find(rule => rule.type === "pull_request").parameters.required_approving_review_count = 0; },
+    (_, next) => { next.conditions.ref_name.include = ["refs/heads/main"]; },
+    (_, next) => { next.rules[0].parameters.required_status_checks[0].context = "Verify (no-op)"; },
+    (_, next) => { next.rules[0].parameters.required_status_checks[0].integration_id = 1; },
+    (_, next) => { next.rules[0].parameters.strict_required_status_checks_policy = false; }
+  ]) {
+    const copy = structuredClone(rulesets);
+    const review = copy.find(row => row.rules.some(rule => rule.type === "pull_request"));
+    mutate(review, copy.find(row => row !== review));
+    assert.throws(() => validateRulesets(copy), /ruleset|review|Verify/i, String(mutate));
   }
 });
 

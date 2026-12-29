@@ -19,7 +19,7 @@ const REPEAT_PRESETS: readonly { readonly id: string; readonly label: Words }[] 
   { id: "daily", label: ["每天", "Daily"] },
   { id: "weekdays", label: ["工作日", "Working days"] },
   { id: "weekly", label: ["每周", "Weekly"] },
-  { id: "biweekly", label: ["每两周", "Every 2 wks"] },
+  { id: "biweekly", label: ["每两周", "Every 2 weeks"] },
   { id: "monthly", label: ["每月", "Monthly"] },
   { id: "every", label: ["自定义", "Custom"] },
 ];
@@ -48,7 +48,7 @@ export const DateSlip = component({
   purpose: ["输入自然语言日期或从单月日历选择，可附带时间和重复规则。", "Natural-language date input and single-month calendar with optional time and repeat."],
   props: { spec: s.own<DateSlipSpec>() },
   words: {
-    placeholder: ["明天、下周五、3 天后、next fri", "tomorrow, next fri, in 3 days"],
+    placeholder: ["明天、下周五、3 天后", "tomorrow, next fri, in 3 days"],
     prevMonth: ["上个月", "Previous month"],
     nextMonth: ["下个月", "Next month"],
     rangeError: ["请选择 2000 至 2100 年间的日期。", "Choose a date between 2000 and 2100."],
@@ -86,7 +86,7 @@ export const DateSlip = component({
   const activeDay = state<Day>(initialDay);
   const slipRef = createRef<HTMLDivElement>(), inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
-  const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const touch = ui.host.hands.peek().keyboard === "screen";
   let dayTouched = false, timeTouched = false, repeatTouched = false;
   let lastSavedDate = start.savedDate, lastSavedTime = start.savedTime, lastSavedRepeat = start.savedRepeat;
 
@@ -553,7 +553,7 @@ export const DateField = component({
     return createElement("div", ui.at(undefined, { open: open.value }),
       createElement(Field, {
         label, place, note, problem, locked, scope, onReset, changed,
-        framed: true,
+        framed: false,
         invalid: Boolean(problem),
         controlId: ids.control,
         labelId: ids.label,

@@ -1,4 +1,4 @@
-import { cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
 import {
   answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type AnswerSource, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
@@ -7,7 +7,7 @@ import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contr
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
+import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
 import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
@@ -17,7 +17,7 @@ type Kept = Of<typeof keepAnswer.input>["as"];
 type Seen = Of<typeof viewAnswer.output>;
 type Show = Parameters<Answering["follow"]>[1];
 type Confirmation = Of<typeof confirmAnswer.input> & { readonly from: Speaker; readonly row: KeptAnswer };
-interface Turn { readonly signal: AbortSignal; readonly isLive: () => boolean; readonly from: Speaker; readonly press?: Gesture | undefined; readonly expect?: Revision }
+interface Turn { readonly signal: AbortSignal; readonly isLive: () => boolean; readonly stillShared?: (() => boolean) | undefined; readonly from: Speaker; readonly press?: Gesture | undefined; readonly expect?: Revision }
 
 const TRIES = 3;
 const PREVIEW_INTERVAL = 250;
@@ -28,7 +28,7 @@ const pending = ({ state, why }: Pick<KeptAnswer, "state" | "why">): boolean => 
 const joined = (a: Words, b: Words): Words => ({ zh: `${a.zh.replace(/[。.]$/, "")}。${b.zh}`, en: `${a.en.replace(/\.$/, "")}. ${b.en}` });
 function worded({ why, says, drew }: Pick<Kept, "why" | "says" | "drew">): Kept["says"] {
   const first = says ?? (why && keptWhys[why]);
-  return !drew || why === "private" ? says : first ? joined(first, drawsOnPrivate) : { ...drawsOnPrivate };
+  return !drew || why === "private" ? first : first ? joined(first, drawsOnPrivate) : { ...drawsOnPrivate };
 }
 
 interface Growing {
@@ -72,7 +72,10 @@ export class Answers implements Answering {
     context.hear(filesChanged, changed);
     context.defer(onNoteEditor(changed, changed));
     context.work.once("answers", "soon", async () => {
-      for (const row of context.all(answers)) if (row.session !== runs.session && pending(row)) await this.#ready(row.request);
+      for (const row of context.all(answers)) if (row.session !== runs.session) {
+        if (pending(row)) await this.#ready(row.request);
+        else if (row.why === "broken") this.resumePlacement(row.request);
+      }
     });
   }
 
@@ -119,6 +122,7 @@ export class Answers implements Answering {
       finally {
         this.#drafts.delete(request);
         this.#tell(request, null);
+        if (!draft.finishing) this.resumePlacement(request);
         if (this.#changed.has(request) && !this.#context.signal.aborted) this.#retry();
       }
     }).catch(error => this.#report(error));
@@ -130,7 +134,7 @@ export class Answers implements Answering {
         draft.text = whole;
         this.#queuePreview(draft);
       },
-      finish: () => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft),
+      finish: stillShared => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft, stillShared),
     };
   }
 
@@ -173,6 +177,7 @@ export class Answers implements Answering {
       case "file": return isNote ? { how: answer, place: on.file, since: null, ...unread } : { how: "comment", on: { item: on.file } };
       case "item": {
         const { item } = on;
+        if (item.startsWith("turn:")) return { how: "turn", turn: item as Key<"turn"> };
         if (item.startsWith("thread:")) {
           const row = visibleThread(this.#context, item as ThreadKey);
           return row ? { how: "reply", thread: row.thread, after: null } : null;
@@ -219,7 +224,29 @@ export class Answers implements Answering {
     if (draft.text !== text) this.#queuePreview(draft);
   }
 
-  async #finish(draft: Growing): Promise<Why | null> {
+  resumePlacement(request: RequestKey): void {
+    if (this.#context.signal.aborted || this.#drafts.has(request) || this.#context.get(answers, request)?.why !== "broken") return;
+    this.#context.work.once(`partial:${request}`, "now", async from => {
+      const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
+      if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
+        asked.from || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
+      let ready = await this.#fresh({ ...this.#plain(row), state: "writing", why: null, says: null });
+      if (ready.state === "kept") return this.#keep(request, ready, row.$.revision);
+      if (isNote(ready.to)) {
+        const to = await previewNote(from, ready.to, ready.text);
+        if (!to || to.closing) return this.#keep(request, { ...ready, state: "kept", why: to ? "close" : "unsafe" }, row.$.revision);
+        ready = { ...ready, to };
+      }
+      try {
+        await this.#settle(request, ready, { signal: from.signal, from, isLive: () => !from.signal.aborted, expect: row.$.revision });
+      } catch (error) {
+        if (!(error instanceof Refusal) || !["unplaced", "moved", "uncertain", "no-place", "stale"].includes(error.code)) throw error;
+      }
+    });
+  }
+
+  async #finish(draft: Growing, stillShared?: () => boolean): Promise<Why | null> {
+    if (draft.handoff.crew) draft.text = await draft.handoff.crew.join(draft.text);
     if (!draft.text.trim()) return "no-answer";
     const { handoff } = draft, { request } = handoff;
     this.#context.work.forget(`preview:${request}`);
@@ -240,7 +267,7 @@ export class Answers implements Answering {
       await handoff.publish(async signal => {
         if (row.why === "asks") return null;
         if (row.why) throw refusal("unplaced");
-        return this.#settle(request, row, { signal, isLive: () => this.#isLive(handoff, true), from: draft.outer });
+        return this.#settle(request, row, { signal, isLive: () => this.#isLive(handoff, true), stillShared, from: draft.outer });
       });
       return null;
     } catch (error) {
@@ -276,7 +303,7 @@ export class Answers implements Answering {
     this.#recording.set(request, value);
     try {
       for (let tries = 1; ; tries++) try {
-        return await this.#context.work.run({ lane: "now" }, async caller => {
+        return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
           if (value && typeof value === "object") await caller.call(keepAnswer, { request, as: value }, expect ? { expect } : {});
           else await caller.call(settleRequest, { request, answer: value });
         });
@@ -284,13 +311,15 @@ export class Answers implements Answering {
     } finally { this.#recording.delete(request); }
   }
   #keep(request: RequestKey, as: Kept, expect?: Revision): Promise<void> { return this.#record(request, { ...as, says: as.state === "kept" ? worded(as) : null }, expect); }
-  #as({ id, model, session }: Kept["agent"], way: Way, { signal, isLive, from }: Turn): Speaker {
+  #as({ id, model, session }: Kept["agent"], way: Way, { signal, isLive, stillShared, from }: Turn): Speaker {
     return this.#context.use(agentEntry).open({
       agent: { id, ...(model !== null && { model }), ...(session !== null && { session }) }, from, signal,
-      bounds: ({ operation }) => isLive() && way.allows.includes(operation) ? { yes: true } : { yes: false, code: "over", says: answerRefusals.unplaced },
+      ...way.chat && { answer: { at: "own-chat" as const } },
+      bounds: ({ operation }) => isLive() && way.allows.includes(operation) && stillShared?.() !== false ? { yes: true } : { yes: false, code: "over", says: answerRefusals.unplaced },
     });
   }
   async #private(run: Speaker, to: Kept["to"]): Promise<boolean> {
+    if (to?.how === "turn") return true;
     if (!isNote(to) || !this.#classifiers.length) return false;
     const file = fileOf(to.place) as Key, { out: { path } } = await run.call(getBlocks, { file, budget: 200 });
     for (const item of this.#classifiers) if (await (item.code ?? await item.load()).classify(file, path) !== "private") return false;
@@ -313,7 +342,7 @@ export class Answers implements Answering {
           const run = byPerson ? turn.from : this.#as(row.agent, way, turn);
           if (!undo && !row.press && row.drew && !await this.#private(run, row.to)) throw new Refusal("private", keptWhys.private);
           if (!undo && this.#gone(row.to)) fate = { is: "gone" };
-          else if (!undo && !row.press && this.#removed(row.sources)) {
+          else if (!undo && !row.press && (this.#removed(row.sources) || turn.stillShared?.() === false)) {
             failure = new Refusal("removed", keptWhys.removed);
             fate = { is: "never" };
           } else fate = await way.put(run, turn.press);
@@ -322,6 +351,7 @@ export class Answers implements Answering {
           else this.#report(error);
         }
       }
+      if (!fate && row.to?.how === "turn" && ["missing", "deleted"].includes(failure?.code ?? "")) fate = { is: "gone" };
       if (!fate && failure?.code === "private" && !undo && row.drew) fate = { is: "never" };
       if (!fate) {
         const sure = failure && !IN_DOUBT.has(failure.code);
@@ -422,12 +452,15 @@ export class Answers implements Answering {
       },
     },
     dropAnswer: (tx: Tx, { request }: Of<typeof dropAnswer.input>): void => {
+      if (!tx.readPrivate()) throw refusal("not-allowed");
       this.#kept(request, tx.get(answers, request));
       tx.change(answers, request, { text: "", sources: [], to: null, why: null, says: null, press: null, state: "dropped" });
     },
-    viewAnswer: async ({ request }: Of<typeof viewAnswer.input>): Promise<Seen> => {
-      const row = this.#context.get(answers, request);
-      if (!row || !pending(row)) return (await this.#seen(this.#kept(request, row))).seen;
+    viewAnswer: async ({ request }: Of<typeof viewAnswer.input>, eye: Eye): Promise<Seen> => {
+      if (!eye.readPrivate()) throw refusal("not-allowed");
+      const row = eye.get(answers, request);
+      if (!row) throw refusal("no-answer");
+      if (!pending(row)) return (await this.#seen(this.#kept(request, row))).seen;
       return { text: row.text, whole: row.whole, why: row.why ?? null, says: row.why === "unclear" ? answerRefusals[row.state === "undoing" ? "undo-uncertain" : "uncertain"] : null,
         how: row.to?.how ?? null, was: null, now: null, over: null, seen: null };
     },

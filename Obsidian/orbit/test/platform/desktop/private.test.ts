@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { GitCarrier } from "../../../src/platform/desktop/git-carrier/index.ts";
+import { clock } from "./git-carrier/two.ts";
 import { provePrivateFolder } from "../../../src/platform/desktop/git/private.ts";
 
 for (const folder of [".", "Vault"]) test(`Git excludes all private files from the index and history for vault at ${folder}`, async t => {
@@ -22,24 +24,30 @@ for (const folder of [".", "Vault"]) test(`Git excludes all private files from t
   };
   await git.text(["init", "-b", "work", root]);
   const ignore = (pattern: string) => writeFile(join(cwd, ".gitignore"), pattern + "\n");
-  const check = () => provePrivateFolder(git);
-  await ignore("/Orbit/private/log/");
+  const carrier = new GitCarrier({ root: cwd, clock: clock(), configDir: ".obsidian", deviceDir: async () => assert.fail("no device files needed") });
+  const check = () => folder === "." ? carrier.privateFolderProof(new AbortController().signal) : provePrivateFolder(git);
+  await ignore("/Orbit/private/");
   assert.equal(await check(), "missing");
-  await ignore("/Orbit/private/\n!/Orbit/private/");
+  await ignore("/Orbit-Ob/private/");
   assert.equal(await check(), "missing");
-  await ignore("/Orbit/private/*\n!/Orbit/private/files/");
+  await ignore("/Orbit-Ob/private/\n/Orbit/private/log/");
+  assert.equal(await check(), "missing");
+  await ignore("/Orbit-Ob/private/\n/Orbit/private/\n!/Orbit/private/");
+  assert.equal(await check(), "missing");
+  await ignore("/Orbit-Ob/private/\n/Orbit/private/*\n!/Orbit/private/files/");
   assert.equal(await check(), "missing");
   if (folder !== ".") {
-    await writeFile(join(root, ".gitignore"), "/Vault/Orbit/private/\n");
+    await writeFile(join(root, ".gitignore"), "/Vault/Orbit/private/\n/Vault/Orbit-Ob/private/\n");
     assert.equal(await check(), "excluded");
   }
-  await ignore("/Orbit/private/");
+  await ignore("/Orbit/private/\n/Orbit-Ob/private/");
   assert.equal(await check(), "excluded");
   await git.text(["add", ".gitignore"]);
   await git.text(["commit", "-m", "Exclude private work"]);
   await git.text(["switch", "-c", "backup"]);
-  await mkdir(join(cwd, "Orbit/private/files"), { recursive: true });
-  const photo = "Orbit/private/files/image.jpg";
+  const rootName = folder === "." ? "Orbit-Ob" : "Orbit";
+  await mkdir(join(cwd, rootName, "private/files"), { recursive: true });
+  const photo = rootName + "/private/files/image.jpg";
   await writeFile(join(cwd, photo), "photo");
   await git.text(["add", "-f", photo]);
   assert.equal(await check(), "tracked");

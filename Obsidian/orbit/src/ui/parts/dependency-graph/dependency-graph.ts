@@ -11,6 +11,7 @@ import { long } from "../../long.ts";
 import type { Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
+import { attachTies } from "../../ties.ts";
 import { walk } from "../../walk.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { menu } from "../menu/menu.ts";
@@ -54,10 +55,10 @@ export const DependencyGraph = component({
     loop: ["互相等待的任务说在标题下面", "Tasks that wait for each other are told below the title"], narrow: ["窄处改成一行行的步骤", "Rows in a narrow place"], empty: ["还没有终点", "No goal yet"],
   },
 }, ui => {
-  const { life, ground, props, at } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), wide = state(0);
+  const { life, ground, props, at } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), bodyWidth = state(0), wide = state(0);
   const map = derived(() => props.value.map ?? NONE), chosen = derived(() => props.value.chosen.value), byId = derived(() => { const { rows, id } = props.value; return new Map(rows.map(row => [id(row), row])); });
   /** What was asked for besides a task. */
-  const asks = state<Telling | null>(null);
+  const asks = state<Telling | null>(null), markNow = state(false);
 
   /** What somebody looks at stands open, with it always now and the goal, and as many columns around it as have room. */
   const asked = state<readonly number[]>([0]), last = derived(() => columnsOf(map.value.items) - 1);
@@ -100,6 +101,7 @@ export const DependencyGraph = component({
     const id = chosen.value;
     if (id !== null) untracked(() => {
       asks.value = null;
+      markNow.value = false;
       const stop = stopOf(id);
       if (!stop) return;
       const { key, column } = stop.item, joined = new Set(map.peek().lines.flatMap(({ source, target }) => source === key ? [target] : target === key ? [source] : [])), beside = map.peek().items.filter(item => joined.has(item.key)).map(item => item.column);
@@ -110,7 +112,7 @@ export const DependencyGraph = component({
   const goal = derived(() => map.value.goal.task);
   let was = goal.peek();
   /** Whoever goes on to another goal begins at what can be done now, also with the focus. */
-  life.effect(() => { const now = goal.value; if (now !== was) untracked(() => { was = now; asked.value = [0]; asks.value = null; const first = firstNow(); if (first && steps.inside()) steps.to(places.peek().get(first.id)!); else steps.current.value = null; }); });
+  life.effect(() => { const now = goal.value; if (now !== was) untracked(() => { was = now; asked.value = [0]; asks.value = null; markNow.value = false; const first = firstNow(); if (first && steps.inside()) steps.to(places.peek().get(first.id)!); else steps.current.value = null; }); });
 
   /** What is told beside the way, as long as there is something to tell. */
   const telling = derived((): Telling | null => {
@@ -185,7 +187,16 @@ export const DependencyGraph = component({
       let went = 0;
       return { move(dx, dy) { went = Math.abs(dx) > 2 * Math.abs(dy) ? dx : 0; }, drop() { if (Math.abs(went) > SWIPE_PX) turn(went < 0 ? 1 : -1); }, cancel() {} };
     });
+    life.own(attachTies({ ground, life, root: element, scroller: element, getTies: () => props.peek().ties }));
   };
+  life.effect(() => {
+    const width = bodyWidth.value, size = em.value;
+    if (!width || !size) return;
+    const next = Math.floor(width / size * 20 - 0.5) / 20;
+    if (next === wide.peek()) return;
+    wide.value = next;
+    untracked(() => look(stopOf(chosen.peek())));
+  });
   let begun = false, handled: HTMLElement | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null, body: HTMLElement | null = null, sizes: ReturnType<typeof life.child> | null = null;
   ui.drawn(() => {
     if (root.current && !begun) { begun = true; watch(); }
@@ -194,7 +205,7 @@ export const DependencyGraph = component({
       body = rows.body.current;
       sizes?.end();
       sizes = body && life.child();
-      sizes?.size(body!, ({ width }) => { const next = Math.floor(width / em.peek() * 20 - 0.5) / 20; if (next === wide.peek()) return; wide.value = next; look(stopOf(chosen.peek())); });
+      sizes?.size(body!, ({ width }) => { bodyWidth.value = width; });
     }
     if (scroller.current && scroller.current !== handled) { handled = scroller.current; handle(handled); }
     if (!body) return;
@@ -205,7 +216,13 @@ export const DependencyGraph = component({
   const nameOf = (id: string) => { const { name, other } = props.peek(), row = byId.peek().get(id); return row === undefined ? other(id).name : name(row); };
   /** What lies on the way of the chosen task, by the names of the cards. */
   const beside = derived(() => { const id = chosen.value; return id === null ? null : new Set([...props.value.near.value, id, goal.value]); });
-  const near = derived(() => { const all = beside.value; return all && new Set(map.value.items.filter(item => item.is === "more" ? item.tasks.some(task => all.has(task)) : all.has(item.task)).map(idOf)); });
+  const near = derived(() => {
+    const all = beside.value;
+    if (all) return new Set(map.value.items.filter(item => item.is === "more" ? item.tasks.some(task => all.has(task)) : all.has(item.task)).map(idOf));
+    if (!markNow.value) return null;
+    const ready = map.value.items.filter(item => item.column === 0 && item.is !== "goal" && byId.value.has(idOf(item))).map(idOf);
+    return ready.length ? new Set(ready) : null;
+  });
   const doing: Doing = { at, here, chosen: current, widths: derived(() => tracks.value.css), near }, how = steady<How>(() => { const { name, title, sign, after, belongs, facts, unread, done, day } = props.value; return { name, title, sign, after, belongs, facts, unread, done, day }; });
   const isOn = (way: Way) => { const all = beside.value; return all && way.lines.some(({ from, to }) => all.has(from) && all.has(to)); };
 
@@ -223,7 +240,18 @@ export const DependencyGraph = component({
   const wrongs = derived(() => map.value.items.filter(item => item.late).sort((a, b) => a.column - b.column || a.row - b.row).map(idOf)), nextWrong = () => { const all = wrongs.peek(); choose(all[(all.indexOf(current.peek() ?? "") + 1) % all.length]!); };
   /** Red is what is late already and, of all that contradicts, only what has to be settled first; a loop comes before any day. */
   const alone = derived(() => unsaid(map.value.items, map.value.lines)), first = derived(() => map.value.faults.length ? null : stopOf(wrongs.value[0] ?? null)?.item.key ?? null);
-  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say: words => ui.say(words) }, props, id => nameOf(id)), back: () => { props.peek().onBack(); }, wrong: nextWrong, faults: () => tell({ is: "faults" }) }, faulty = derived(() => faultWords(map.value.faults));
+  const firstAsk = derived(() => {
+    if (map.value.goal.now > 0 || !(map.value.goal.asks ?? 0)) return null;
+    const item = map.value.items.find(one => one.is === "task" && !byId.value.has(one.task));
+    return item && item.is === "task" ? { id: item.task, name: nameOf(item.task) } : null;
+  });
+  const toggleNow = () => {
+    const next = !markNow.peek();
+    if (next) { props.peek().chosen.value = null; asks.value = null; }
+    markNow.value = next;
+  };
+  const openAsk = () => { const item = firstAsk.peek(); if (item) openIt(item.id, false); };
+  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say: words => ui.say(words) }, props, id => nameOf(id)), back: () => { props.peek().onBack(); }, now: toggleNow, ask: openAsk, wrong: nextWrong, faults: () => tell({ is: "faults" }) }, faulty = derived(() => faultWords(map.value.faults));
   const tells: Tells = { at, rowOf: id => byId.value.get(id), nameOf, openIt, menuOf, close };
   const ended = () => { const count = map.value.closed.length; return count > 0 && createElement("div", { ...at("ended"), key: "ended" }, leads({ at, say: words => ui.say(words) }, "ended", endedWords(count), () => tell({ is: "ended" }), { expanded: telling.value?.is === "ended" })); };
 
@@ -263,7 +291,7 @@ export const DependencyGraph = component({
     const small = room.value > 0 && room.value < NARROW, what = given ? telling.value : null, { back, goals, loose } = props.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
     return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? ui.id("label") : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
       !given ? createElement("div", at("empty"), drawCell(ui.say, empty)) : [
-        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: ui.id("label"), ...back !== undefined && { back: nameOf(back) }, others: goals.length > 1 || loose !== undefined && loose.count > 0, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
+        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: ui.id("label"), ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
         small ? createElement("div", { ...at("rows"), key: "rows" }, ended(), narrow()) : createElement("div", {
           ...at("map"), key: "map", "data-map": "", role: "grid", "aria-labelledby": ui.id("label"), "aria-colcount": last.value + 1, onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut, onClick,
           onContextMenu: (event: MouseEvent) => { const at = (event.target as Element).closest<HTMLElement>("[data-id]"); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); openMenu(at.dataset.id!, at, event); } },

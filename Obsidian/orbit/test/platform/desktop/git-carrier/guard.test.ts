@@ -71,13 +71,13 @@ test("an older changed file and a restored deletion go to one review; additions 
 });
 
 test("the guard is asked in every round, and sees what Orbit itself removed and which version goes", async t => {
-  const { add, open, there } = await shared(t, { "Orbit/log/a/1.jsonl": "act\n", "Plan.md": "one\n", ".gitignore": "*.tmp\n" });
+  const { add, open, there } = await shared(t, { "Orbit-Ob/log/a/1.jsonl": "act\n", "Plan.md": "one\n", ".gitignore": "*.tmp\n" });
   const { seen, guard } = asked(({ path }) => path.startsWith("Later") ? "unknown" : undefined);
   const ann = await add("Ann", { guard });
   await ann.now();
   assert.ok(seen.going.length && seen.coming.length);
-  await ann.remove("Orbit/log/a/1.jsonl");
-  ann.carrier.touched("Orbit/log/a/1.jsonl", { byOrbit: true });
+  await ann.remove("Orbit-Ob/log/a/1.jsonl");
+  ann.carrier.touched("Orbit-Ob/log/a/1.jsonl", { byOrbit: true });
   await ann.stop();
   await ann.remove("Plan.md");
   await ann.write("Later.tmp", "x\n");
@@ -86,7 +86,7 @@ test("the guard is asked in every round, and sees what Orbit itself removed and 
   const [first] = seen.going.slice(from) as [Moving[]];
   assert.deepEqual(first.map(({ version, ...file }) => [file, version?.length]), [
     [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40],
-    [{ path: "Orbit/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true }, 40],
+    [{ path: "Orbit-Ob/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true, topLevelChange: true }, 40],
     [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40],
   ]);
   assert.deepEqual([await there("Plan.md"), await there("Later.tmp")], [null, null]);
@@ -129,7 +129,7 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
 });
 
 test("a script can remove a file first published by this copy; log losses still need approval", { tags: ["sync.skipped-files"] }, async t => {
-  const s = await shared(t), record = "Orbit/log/a/later.jsonl";
+  const s = await shared(t), record = "Orbit-Ob/log/a/later.jsonl";
   const { seen, guard } = asked(({ path, gone }) => path === record && gone ? "unexpected" : undefined);
   const a = await s.add("A", { guard });
   await a.now();
@@ -147,8 +147,8 @@ test("a script can remove a file first published by this copy; log losses still 
 });
 
 test("a lost log piece is judged against the exact surviving records of its device", { tags: ["sync.skipped-files"] }, async t => {
-  const lost = "Orbit/log/d/loose.jsonl", kept = "Orbit/log/d/joined.jsonl";
-  const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit/log/other/joined.jsonl": "three\n" });
+  const lost = "Orbit-Ob/log/d/loose.jsonl", kept = "Orbit-Ob/log/d/joined.jsonl";
+  const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit-Ob/log/other/joined.jsonl": "three\n" });
   const seen: string[] = [];
   const check = (where: string): Guard["going"] => async (files, signal, logs) => {
     if (files.some(file => file.gone && file.path === lost)) {
@@ -168,7 +168,7 @@ test("a lost log piece is judged against the exact surviving records of its devi
   assert.equal(await b!.read(lost), null);
 });
 
-test("status subscribers see holds, and only a current choice can take or send the displayed bytes", { tags: ["sync.skipped-files"] }, async t => {
+test("status subscribers see holds, a clash cannot be sent over another version, and a stale empty-file choice is refused", { tags: ["sync.skipped-files"] }, async t => {
   const s = await shared(t, { "note.txt": "base" }), kept: string[] = [], updates: number[] = [];
   const a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite(path, bytes) { kept.push(path + ":" + Buffer.from(bytes)); } } });
   const b = await s.add("B");
@@ -178,14 +178,19 @@ test("status subscribers see holds, and only a current choice can take or send t
   await b.write("note.txt", "remote");
   await b.now(); await a.now();
   const pick = () => a.carrier.choices("note.txt")!;
+  assert.equal(pick(), null);
+  assert.ok(updates.includes(1));
+  await a.write("note.txt", "remote");
+  await a.now();
+  await a.write("note.txt", "");
+  await a.now();
   const old = pick().version;
   assert.deepEqual(pick().actions, ["send", "take"]);
-  assert.ok(updates.includes(1));
-  await a.write("note.txt", "newer");
+  await a.write("note.txt", "\u0000");
   assert.equal(await a.carrier.choose("note.txt", old, "take", t.signal), false);
   await a.now();
   assert.equal(await a.carrier.choose("note.txt", pick().version, "take", t.signal), true);
-  assert.deepEqual(kept, ["note.txt:newer"]);
+  assert.deepEqual(kept, ["note.txt:\u0000"]);
   assert.equal(await a.read("note.txt"), "remote");
   await a.write("note.txt", "");
   await a.now();
@@ -198,19 +203,19 @@ test("a private folder stays here even if the guard says nothing about it", asyn
   const { add, there } = await shared(t);
   const ann = await add("Ann", { guard: asked(() => undefined).guard });
   await ann.now();
-  for (const path of ["Orbit/private/a.json", "Work/私有/b.md"]) await ann.write(path, "secret\n");
+  for (const path of ["Orbit-Ob/private/a.json", "Work/私有/b.md"]) await ann.write(path, "secret\n");
   await ann.now();
-  assert.deepEqual([await there("Orbit/private/a.json"), await there("Work/私有/b.md")], [null, null]);
-  assert.deepEqual(ann.carrier.place("Orbit/private/a.json"), { at: "held-back", why: "private" });
+  assert.deepEqual([await there("Orbit-Ob/private/a.json"), await there("Work/私有/b.md")], [null, null]);
+  assert.deepEqual(ann.carrier.place("Orbit-Ob/private/a.json"), { at: "held-back", why: "private" });
 });
 
 test("a fetched log must land and be read before anything leaves on older rules", { tags: ["sync.exact-commit"] }, async t => {
-  const s = await shared(t), log = "Orbit/log/team/policy.jsonl", secret = "Restricted/salary.txt";
+  const s = await shared(t), record = "log/team/policy.jsonl", log = "Orbit-Ob/" + record, secret = "Restricted/salary.txt";
   let busy = true, received = false, attempts = 0;
   const guard: Guard = { ...simpleGuard, privacy: path => received && path === secret ? "private" : "shared" };
   const a = await s.add("A", { guard, waits: path => busy && path === log ? "busy" : null }), b = await s.add("B");
   const readLog = async (paths: readonly string[]) => {
-    if (!paths.includes(log.slice(6)) || await a.read(log) !== "restrict") return;
+    if (!paths.includes(record) || await a.read(log) !== "restrict") return;
     if (++attempts === 1) throw new Error("store not ready");
     received = true;
   };
@@ -225,7 +230,7 @@ test("a fetched log must land and be read before anything leaves on older rules"
   assert.equal(await s.there(secret), null);
   assert.equal(await s.there("public.txt"), null);
   assert.equal(await a.read("arrives.txt"), "from peer");
-  assert.match(first.says?.en ?? "", /log.*nothing|nothing.*log/i);
+  assert.match(first.says?.en ?? "", /(?:log|record).*nothing|nothing.*(?:log|record)/i);
   busy = false;
   await a.now();
   assert.equal(await s.there(secret), null);
@@ -249,4 +254,108 @@ test("nonportable names get live Git ignore answers without being sent", { tags:
   assert.deepEqual([lookup?.("Why?.md"), lookup?.("Why?.secret")], [false, true]);
   assert.equal(await s.at(s.server, "ls-tree", "-r", "--name-only", "main"), ".gitignore");
   assert.equal(a.carrier.place("Why?.md")?.why, "name");
+});
+
+test("whoever hears that the rules have changed may set the carrier again at once, also while it is switched off", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
+  let told = 0, again = () => {};
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged() { told += 1; again(); } } });
+  await a.now();
+  told = 0;
+  again = () => a.carrier.use(false, null);
+  a.carrier.use(false, null);
+  assert.equal(told, 1);
+  assert.equal(a.carrier.state.phase, "not-set-up");
+});
+
+for (const path of ["rules", "policy"]) {
+  test("guard refresh failure stops Git and permits a clean restart: " + path, { tags: ["sync.skipped-files"] }, async t => {
+    const s = await shared(t, { "File.md": "before", ".gitignore": "*.secret\n" });
+    let fail = false, change = false, generation = 0;
+    let lookup: Parameters<Guard["ignoresChanged"]>[0];
+    const guard: Guard = {
+      ...simpleGuard, get generation() { return generation; },
+      ignoresChanged(read) {
+        if (fail && read) throw new Error("lookup failed");
+        lookup = read;
+        generation++;
+      },
+    };
+    const a = await s.add("A", { guard, passed(step) {
+      if (step === "built" && change) { fail = true; change = false; generation++; }
+    } });
+    await a.now();
+    const prior = lookup;
+    if (path === "rules") {
+      fail = true;
+      assert.throws(() => a.carrier.touched(".gitignore"), /lookup failed/);
+    } else {
+      await a.write("File.md", "after");
+      change = true;
+      await a.now();
+    }
+    assert.equal(a.carrier.kind, "folder");
+    assert.equal(prior?.("File.md"), null);
+    assert.equal(await s.there("File.md"), "before");
+    fail = false;
+    a.carrier.use(true, guard);
+    await a.now();
+    assert.equal(a.carrier.state.phase, "settled");
+    assert.equal(prior?.("File.md"), null);
+  });
+}
+
+test("a guard that disables Git during a replacement cannot leave a live ignore lookup behind", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" });
+  let stop = () => {};
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged: () => stop() } });
+  await a.now();
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  stop = () => a.carrier.use(false, null);
+  a.carrier.use(true, { ...simpleGuard, ignoresChanged(read) { lookup = read; } });
+  assert.equal(a.carrier.kind, "folder");
+  assert.equal(lookup, undefined);
+});
+
+test("a failing old guard still stops or hands over its ignore lookup", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { ".gitignore": "*.secret\n" });
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const bad: Guard = { ...simpleGuard, ignoresChanged(read) { if (!read) throw new Error("old guard failed"); } };
+  const a = await s.add("A", { guard: bad });
+  await a.now();
+  assert.throws(() => a.carrier.use(true, { ...simpleGuard, ignoresChanged(read) { lookup = read; } }), /old guard failed/);
+  assert.equal(typeof lookup, "function");
+  a.carrier.use(true, bad);
+  assert.throws(() => a.carrier.use(false, null), /old guard failed/);
+  assert.equal(a.carrier.kind, "folder");
+  assert.doesNotThrow(() => a.carrier.touched(".gitignore"));
+});
+
+test("a guard that cancels or throws while enabling Git cannot leave a half-started carrier", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  a.carrier.use(false, null);
+  const cancel: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) a.carrier.use(false, null); } };
+  assert.doesNotThrow(() => a.carrier.use(true, cancel));
+  assert.equal(a.carrier.kind, "folder");
+  assert.throws(() => a.carrier.use(true, { ...simpleGuard, ignoresChanged(read) { if (read) throw new Error("bad lookup"); } }), /bad lookup/);
+  assert.equal(a.carrier.kind, "folder");
+  a.carrier.use(true, simpleGuard);
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
+});
+
+test("a guard re-entering configure cannot restart before the previous loop has drained", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" });
+  let wired = false;
+  const guard: Guard = { ...simpleGuard, ignoresChanged() { if (wired) { a.carrier.use(true, guard); a.carrier.nudge(); } } };
+  const a = await s.add("A", { guard });
+  const choice = { backup: false, sync: true, runner: "orbit" as const, interval: 30, branch: "", program: "", probe: null };
+  await a.carrier.configure(choice);
+  await a.now();
+  wired = true;
+  await a.carrier.configure({ ...choice, interval: 60 });
+  assert.notEqual(a.carrier.state.phase, "not-set-up");
+  wired = false;
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
 });

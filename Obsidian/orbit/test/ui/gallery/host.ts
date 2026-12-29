@@ -1,4 +1,5 @@
 import { signal } from "@preact/signals";
+import { fakeFrame } from "../fakes.ts";
 import { Life, type End, type Win } from "../../../src/ui/life.ts";
 import type { Clock } from "../../../src/ui/draft.ts";
 import type { Host } from "../../../src/ui/host.ts";
@@ -28,7 +29,11 @@ export function pageHost(language: Language = "zh"): Watched {
   const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
   const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
+  const frame = fakeFrame(), touch = window.matchMedia("(hover: none)");
+  const refresh = () => { frame.hands.value = touch.matches ? { form: window.innerWidth > 640 ? "tablet" : "phone", keyboard: "screen" } : { form: "computer", keyboard: "keys" }; };
+  refresh();
   const host: Host = {
+    ...frame,
     get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
@@ -41,7 +46,7 @@ export function pageHost(language: Language = "zh"): Watched {
     clock,
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
     icon(name) {
-      const drawn = shapes[name], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
+      const drawn = shapes[name.replace(/^lucide-/, "")], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
       if (!drawn) { errors.push(`no icon ${name}`); return null; }
       picture.setAttribute("viewBox", "0 0 24 24");
       for (const [tag, values] of drawn) { const part = document.createElementNS(svg, tag); for (const [key, value] of Object.entries(values)) part.setAttribute(key, String(value)); picture.append(part); }
@@ -56,5 +61,6 @@ export function pageHost(language: Language = "zh"): Watched {
     above: target => target.closest(".above-ours") !== null,
     report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
   };
+  host.life.on(touch, "change", refresh);
   return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
 }

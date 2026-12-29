@@ -1,8 +1,10 @@
+import { noteTitle as nameOf } from "../../../shared/path.ts";
 import { statuses, type Status } from "../../../contracts/task.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
-import { canonical, compare, oneLine, sha256, shorten, uninterrupted, UUID, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, oneLine, shorten, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
+import { sha256, uuidOf } from "../../../kernel/index.ts";
 import { readField, readFields, says as fieldSays, type Edition, type Given, type OldTask } from "./fields.ts";
 import { linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
 import { boxStatus, pageSteps, type Damaged, type Region } from "./page.ts";
@@ -52,7 +54,7 @@ const says = {
   property: { zh: "无法完整读取笔记属性，未导入这篇笔记中的任务和复选框。原文附在这里。", en: "Some note properties could not be read. No tasks or checkboxes were imported from this note. The original text is attached." },
   id: { zh: "这篇笔记里的任务编号已损坏，任务未导入；笔记保持原样。", en: "The ID of the task in this note is damaged, so the task wasn't taken over. The note stays as it is." },
   name: { zh: "这篇笔记里的任务编号已损坏，已改用旧版 Orbit 会给它的编号。原编号附在这里。", en: "The ID of the task in this note is damaged. It has the ID that the old Orbit would give it; the damaged one stands here." },
-  conflict: { zh: "这一页留有未解决的 Git 冲突。两边的内容都已读取，笔记保持原样。", en: "This note holds an unsettled Git conflict. Both sides were read, and the note stays as it is." },
+  conflict: { zh: "这篇笔记留有未解决的 Git 冲突。两边的内容都已读取，笔记保持原样。", en: "This note holds an unsettled Git conflict. Both sides were read, and the note stays as it is." },
   rights: { zh: "两个版本的任务归属或编辑权限不一致，未导入这篇笔记中的任务和复选框。两个版本的原文附在这里。", en: "The versions disagree on who asked or who may edit. No tasks or checkboxes were imported from this note. Both versions are attached." },
   people: { zh: "无法确定这里指的是谁，没有交给任何人。原文附在这里。", en: "It isn't clear who is meant here, so nobody was given the task or a right to it. The words stand here as they were." },
 } as const;
@@ -122,7 +124,6 @@ function propertiesOf(lines: readonly Line[]) {
   return { found, body: end + 1 };
 }
 
-const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 const former = (seed: string) => sha256(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const given = (value: unknown) => value === null ? undefined : typeof value === "number" ? String(value) : value;
 
@@ -307,7 +308,7 @@ function rightsOf(found: Given, roster: Roster, declared: People | null) {
 }
 export const readNote = uninterrupted(noteSteps);
 export function *noteSteps(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): Generator<void, OldPage> {
-  const lines = linesOf(text), versions = versionsOf(lines), place = { path, line: 0, endLine: lines.length - 1 };
+  const lines = linesOf(text), versions = versionsOf(text, lines), place = { path, line: 0, endLine: lines.length - 1 };
   const note = { path, edition, copyOf: copyOf(path, isHere) }, rest = text.trim() ? [{ from: 0, to: text.length }] : [];
   const withhold = (why: "property" | "rights"): OldPage => ({
     ...note, tasks: [], boxes: [], project: "", rest, remarks: [{ is: "damaged", says: says[why], words: text, field: why === "rights" ? "permission" : "properties", ...place }],

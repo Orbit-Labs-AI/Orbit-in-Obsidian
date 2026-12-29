@@ -14,7 +14,7 @@ import { remarksOn, type Remark } from "./threads.ts";
 type Answer = ReviewCheckOutput["people"][number];
 const marks = { waiting: "todo", approved: "done", changed: "in-review", "sent-back": "waiting", left: "canceled" } as const satisfies Record<PersonState, string>;
 const words = {
-  people: ["审阅人", "Reviewers"], nobody: ["没有请人审阅", "Nobody is asked"], when: ["时间", "When"], who: ["谁", "Who"],
+  people: ["审阅人", "Reviewers"], nobody: ["尚未指定审阅人", "No reviewers assigned"], when: ["时间", "When"], who: ["谁", "Who"],
   comments: ["评论", "Comments"], quiet: ["还没有评论", "No comments yet"], open: ["未解决", "Open"], settled: ["已解决", "Resolved"],
 } as const satisfies Record<string, Words>;
 const when = <T extends { readonly at: string | null }>() => ({ id: "when", name: words.when, width: 104, end: true, draw: ({ at }: T) => at && h(Time, { at }) });
@@ -79,7 +79,11 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
   };
   return {
     changes: { draw: changes, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(!out || out.fileState !== "here" || !comparedWith(out) ? null : out.answered ? { zh: "自你上次审阅", en: "since you reviewed it" } : { zh: "自通过之后", en: "since it was approved" }); }).end },
-    people: { draw: people, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(out?.people.length ? answersOf(out) : null); }).end },
-    comments: { draw: talk, says: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length ? talkOf(all) : null); }) },
+    people: { draw: people, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => {
+      if (!out?.people.length) { show(null, null); return; }
+      const approved = out.people.filter(one => one.is === "approved").length;
+      show(answersOf(out), `${approved}/${out.people.length}`);
+    }).end },
+    comments: { draw: talk, says: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length ? talkOf(all) : null, all.length || null); }) },
   };
 }

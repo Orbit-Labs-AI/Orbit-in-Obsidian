@@ -80,6 +80,7 @@ export const stepRowsProofs: readonly Proof[] = [
         range.selectNodeContents(openEl);
         const lineTops = new Set([...range.getClientRects()].filter(r => r.width > 1).map(r => Math.round(r.top / 4)));
         return {
+          step: box.querySelector('[data-step="2"] .orbit-step-rows-number')!.textContent,
           overflow: box.scrollWidth > box.clientWidth + 1,
           stacked: u15.top >= u7.bottom - 1,
           u15Lines: lineTops.size,
@@ -87,9 +88,36 @@ export const stepRowsProofs: readonly Proof[] = [
         };
       });
       assert.equal(narrow.overflow, false);
+      assert.equal(narrow.step, "第 2 步");
       assert.equal(narrow.stacked, true);
       assert.ok(narrow.u15Lines >= 2, `expected >= 2 wrapped lines at 360px/20px, got ${narrow.u15Lines}`);
       assert.equal(narrow.clipped, false);
+    },
+  },
+  {
+    name: "adjacent one-digit editable step facts have separate 44 px touch targets",
+    async run({ screen }) {
+      await screen.size(375, 800, true);
+      await screen.run(() => {
+        const chosen = orbit.state<string | null>("U-006");
+        orbit.stand("short-facts", () => orbit.stepRows<Task>({
+          ...orbit.uglyEntries("short-facts"),
+          steps: [{ step: 1, tasks: ["U-006"], side: "here", meets: false }],
+          other: id => ({ name: id }), chosen,
+          facts: ["1", "2"].map(id => ({
+            id, name: [id, id], width: 44,
+            draw: () => orbit.h(orbit.EditableWord, { name: [id, id], value: [id, id], change: { turn() {} } }),
+          })),
+        }), "width:100%");
+      });
+      await screen.rest();
+      const boxes = await screen.run(() => [...document.querySelectorAll("#short-facts .orbit-step-rows-fact > .orbit-editable-word")].map(el => {
+        const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+        return { left, top, right, bottom, width, height };
+      }));
+      assert.equal(boxes.length, 2);
+      assert.ok(boxes.every(box => box.width >= 44 && box.height >= 44), JSON.stringify(boxes));
+      assert.ok(boxes[0]!.right <= boxes[1]!.left || boxes[0]!.bottom <= boxes[1]!.top);
     },
   },
   {

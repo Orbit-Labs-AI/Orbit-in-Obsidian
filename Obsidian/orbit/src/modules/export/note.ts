@@ -1,4 +1,5 @@
 import type { Block, Heading, Inline, MarkdownTree, Mark, Span } from "../../shared/markdown/tree.ts";
+import { readYaml } from "../../shared/markdown/yaml.ts";
 import {
   stillTextToPlain,
   type Still,
@@ -29,14 +30,13 @@ import {
   computeLinePrefixSkips,
   computeTitleBase,
   decodeUriSafe,
-  detectLanguage,
+  noteLanguage,
   flowToRuns,
   formulaBlockBody,
   formulaSpanContent,
   markRuns,
   normalizeAnchorKey,
   parsePictureAlias,
-  parseSimpleProperties,
   splitFlow,
   splitTitle,
   stripVaultPath,
@@ -58,19 +58,20 @@ import {
   type FromNoteResult,
   type NoteEmbedTarget,
   type NoteExportWays,
-  type ResolvedMermaid,
+  type ResolvedDiagram,
   type ResolvedNoteEmbed,
   type ResolvedPicture,
 } from "./note/inline.ts";
 
 export {
   describeOmission,
+  noteLanguage,
   type ExportOmission,
   type ExportOmissionKind,
   type FromNoteResult,
   type NoteEmbedTarget,
   type NoteExportWays,
-  type ResolvedMermaid,
+  type ResolvedDiagram,
   type ResolvedNoteEmbed,
   type ResolvedPicture,
 };
@@ -134,11 +135,27 @@ async function resolveNoteEmbed(
       state.omissions.add("embed-missing", 1, stripVaultPath(ref.target) + "#" + ref.heading);
       return [];
     }
-    const sec = resolved.tree.section(found);
-    targetBlocks = resolved.tree.roots.filter(r => {
-      const loc = resolved.tree.locate(r);
-      return loc.from >= sec.from && loc.to <= sec.to;
-    });
+    const foundLoc = resolved.tree.locate(found);
+    if (foundLoc.parent) {
+      const siblings = foundLoc.parent.children;
+      const collected: Block[] = [found];
+      for (let i = foundLoc.index + 1; i < siblings.length; i++) {
+        const sibling = siblings[i]!;
+        if (sibling.kind === "heading" && sibling.level <= found.level) break;
+        collected.push(sibling);
+      }
+      targetBlocks = collected;
+    } else {
+      const sec = resolved.tree.section(found);
+      targetBlocks = resolved.tree.roots.filter(r => {
+        const loc = resolved.tree.locate(r);
+        return loc.from >= sec.from && loc.to <= sec.to;
+      });
+    }
+    if (targetBlocks.length === 0) {
+      state.omissions.add("embed-missing", 1, stripVaultPath(ref.target) + "#" + ref.heading);
+      return [];
+    }
   } else if (ref.block) {
     const matched = resolved.tree.named(ref.block);
     if (matched.length === 0) {
@@ -454,26 +471,20 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
       const info = block.info.trim();
       const lang = info.split(/\s+/)[0]?.toLowerCase() ?? "";
 
-      if (lang === "mermaid") {
-        if (state.ways.mermaid) {
+      if (lang === "mermaid" || lang === "heatmap") {
+        const draw = async (): Promise<Still> => {
+          const source: Still = { is: "code", code: body, language: lang };
           try {
-            const drawn = await state.ways.mermaid(body);
-            if (drawn) {
-              return [
-                {
-                  is: "picture",
-                  data: drawn.data,
-                  widthPx: drawn.width,
-                  heightPx: drawn.height,
-                  says: drawn.says ?? "Mermaid diagram",
-                },
-              ];
-            }
+            const drawn = await state.ways.diagram?.(lang, body);
+            return drawn ? { is: "picture", data: drawn.data, widthPx: drawn.width, heightPx: drawn.height, says: drawn.says } : source;
           } catch {
+            return source;
           }
-        }
-        state.omissions.add("mermaid-fallback");
-        return [{ is: "code", code: body, language: "mermaid" }];
+        };
+        if (state.ways.later) return [state.ways.later(draw)];
+        const block = await draw();
+        if (block.is === "code") state.omissions.add("diagram-fallback");
+        return [block];
       }
 
       if (lang === "orbit" || lang.startsWith("orbit-")) {
@@ -518,8 +529,8 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
 
   if (tree.properties) {
     const yamlBody = tree.text.slice(tree.properties.body.from, tree.properties.body.to);
-    const custom = ways.parseProperties ? ways.parseProperties(yamlBody) : null;
-    propMap = custom ?? parseSimpleProperties(tree);
+    const parsed = readYaml(yamlBody);
+    propMap = parsed.ok ? parsed.values : {};
     omissions.add("properties", Math.max(1, tree.properties.keys.length));
   }
 
@@ -557,19 +568,18 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
       ancestors: rootAncestors,
     };
     const fnBlocks = await convertAll(fnCtx, state, ref.block.children);
-    state.footnotes.push({
+    state.footnotes[ref.index] = {
       id: ref.id,
       blocks: fnBlocks.length > 0 ? fnBlocks : [{ is: "paragraph", content: "" }],
-    });
+    };
   }
 
   let bodySample = "";
   walkStill(blocks, { run: run => { if (run.is === "text") bodySample += run.text + " "; } });
 
-  const propLang = asString(propMap["language"] ?? propMap["lang"]);
   const titleFromProp = asString(propMap["title"]);
   const title = titleFromProp ?? ways.title;
-  const language: StillLanguage = ways.language ?? propLang ?? detectLanguage((title ?? "") + " " + bodySample);
+  const language: StillLanguage = ways.language ?? noteLanguage((title ?? "") + " " + bodySample, propMap["language"] ?? propMap["lang"]);
   const isZh = language.toLowerCase().startsWith("zh");
 
   const authorList = asStringList(propMap["author"] ?? propMap["authors"]);

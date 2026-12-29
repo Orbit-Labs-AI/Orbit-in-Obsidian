@@ -12,15 +12,15 @@ You can search by name in English or Chinese, by pinyin, by a former name or a t
 
 ## Change a setting
 
-Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once.
+Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
 
-Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Options that few people need sit folded under **Advanced** on the same page. To go back to Orbit's normal value, press **Remove my choice**.
+Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. A single setting appears there directly. To go back to Orbit's normal value, press **Remove my choice**.
 
 ## Switch a feature off
 
 Turn off features you do not use so they leave nothing running on this device while keeping all of your notes and records intact.
 
-Open Features in Orbit's settings and toggle the feature off. If another feature relies on it, Orbit lists what stops along with it and asks you to confirm with **Switch off**. Turn it back on at any time; if a feature it needs is off, Orbit offers to enable that one first. Agents cannot switch features on or off.
+Open Features in Orbit's settings and turn the feature off. The notice names the features that stopped with it. Press Undo in the notice to turn it back on. You can also turn it on later in Features. If a feature it needs is off, enable that one first. An agent can switch ordinary features on or off. Only you can switch protected features.
 
 ## Your name and your devices
 
@@ -28,14 +28,16 @@ Use **Open identity and devices** to see **My devices** and **Agents here**, and
 
 When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: it is out for good, and what it wrote stays. Press it on your other devices too if they haven't synced since. **Start this device anew** under **Advanced** gives this device a new code.
 
+If Orbit asks who is using this device after local storage was cleared, choose your earlier identity or **Somebody new**, then press **Continue**. You can read shared records while you decide. Local drafts may be missing. In a personal vault, choose your own identity to reopen your private records. Compare the new code before trusting the device again.
+
 ## What opens at the start, and what stands around
 
-Use **Places** at the top of each Orbit page to switch between Orbit views in the same tab; when the window is narrow, extra places fold into **More**.
+Press the title of an Orbit page to switch places in the same tab or open settings. The views of a page stand below its title, search and the tools of the page at the right. What is rarely needed, and what has no room, is under **More**.
 
-On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under Window. A phone has no status bar; there the same views are in the **Places** menu.
+On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under Window. A phone has no status bar; there the same views are under the page title.
 
 ## Language, look and text width
 
-Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian.
+Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. The row **Workspace** on the same page says whom this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
 
 For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust the active note with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own width overrides the device default.

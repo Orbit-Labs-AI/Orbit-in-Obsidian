@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PrintDocument, printRenderedPageToBytes } from "../../../src/modules/export/pdf/engine.ts";
+import { noteLanguage } from "../../../src/modules/export/note.ts";
 import { DEFAULT_SETTINGS } from "../../../src/modules/export/pdf/settings.ts";
 import { createGate, createMockPdfWorld } from "./helpers/pdf-host.ts";
 
@@ -30,6 +31,12 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  it("keeps the language named in the note or reads the body, not the interface", () => {
+    assert.equal(noteLanguage("Pages", "ja-JP"), "ja-JP");
+    assert.equal(noteLanguage("标题 正文"), "zh-CN");
+    assert.equal(noteLanguage("Notes of the meeting"), "en-US");
+  });
+
   it("puts the installed CJK family before generic fonts on headings, body and cells", { tags: ["export.pdf-fonts"] }, async () => {
     const markup = '<h1 style="font-family:serif">标题</h1><p style="font-family:sans-serif">正文</p>'
       + '<table><tr><td style="font-family:system-ui">单元格</td></tr></table>';
@@ -49,6 +56,19 @@ describe("the standalone PDF print engine", () => {
       }
       await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, cjkFont: "Other Font" }));
       assert.match(page.querySelector("td")!.style.fontFamily, /^"Other Font",\s*"Noto Sans CJK SC",\s*system-ui$/);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
+  it("prints light pages on white paper unless the ground of the theme is asked for, and dark pages always on theirs", { tags: ["export.pdf-paper", "export.pdf-dialog"] }, async () => {
+    const { world, job } = await mountedNote("<p>正文</p>"), page = job.pageS = world.dom.document.createElement("style");
+    const hasGround = async (more: Partial<typeof DEFAULT_SETTINGS>) => {
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, ...more }));
+      return /^@page\{size:[^}]*;background:/.test(page.textContent);
+    };
+    try {
+      job.prepare();
+      assert.deepEqual([await hasGround({}), await hasGround({ pageBackground: true })], [false, true]);
+      assert.equal(await hasGround({ theme: "dark" }), true);
     } finally { job.destroy(); world.dispose(); }
   });
 

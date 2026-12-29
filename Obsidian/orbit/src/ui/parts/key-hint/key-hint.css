@@ -1,14 +1,6 @@
 @layer orbit.parts {
   .orbit-key-hint {
-    color: var(--orbit-soft);
     font-family: var(--font-interface);
-    font-size: var(--orbit-small);
     white-space: nowrap;
-  }
-
-  @media (hover: none) {
-    .orbit-key-hint {
-      display: none;
-    }
   }
 }

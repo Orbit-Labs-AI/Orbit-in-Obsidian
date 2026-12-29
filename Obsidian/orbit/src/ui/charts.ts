@@ -14,7 +14,6 @@ export const clamp = (value: number, low: number, high: number): number => Math.
 export const round1 = (value: number): number => Math.round(value * 10) / 10;
 
 const MINUS = "−";
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
 function getFormat(language: Language, compact: boolean, digits: number): Intl.NumberFormat {
@@ -68,6 +67,11 @@ export function formatValue(
   let text = getFormat(language, useCompact, frac).format(abs);
   if (useCompact && language === "zh") text = text.replace(/(\d)(?=[^\d\s.,])/u, "$1 ");
   return clean < 0 && /[1-9]/.test(text) ? `${MINUS}${text}` : text;
+}
+
+export function valueFormatter(language: Language, format: ValueFormat | undefined) {
+  const options = format ? { format } : {};
+  return (value: number | null | undefined, compact = false) => formatValue(value, language, { compact, ...options });
 }
 
 export function formatTicks(
@@ -391,156 +395,6 @@ export function heatScale(values: readonly number[]): HeatScale {
       return 4;
     },
   };
-}
-
-export function parseIsoDate(date: string): Date | null {
-  const m = ISO_DATE.exec(date);
-  if (!m) return null;
-  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
-  return dt;
-}
-
-export type CalendarInstead = { readonly value: number; readonly unit: Words };
-export type CalendarCell = {
-  readonly date: string;
-  readonly value: number | null;
-  readonly instead?: CalendarInstead;
-  readonly inInput: boolean;
-  readonly week: number;
-  readonly day: number;
-  readonly month: number;
-};
-
-export function buildCalendar(days: readonly { readonly date: string; readonly value: number | null; readonly instead?: CalendarInstead }[]): {
-  readonly weeks: number;
-  readonly cells: readonly CalendarCell[];
-  readonly monthStarts: readonly { readonly week: number; readonly month: number }[];
-  readonly invalidCount: number;
-} {
-  let invalidCount = 0;
-  const parsed: { date: string; value: number | null; instead?: CalendarInstead; time: number; dow: number; month: number }[] = [];
-  for (const item of days) {
-    const dt = parseIsoDate(item.date);
-    if (!dt) { invalidCount += 1; continue; }
-    const value = item.value === null ? null : Number.isFinite(item.value) ? item.value : null;
-    parsed.push({ date: item.date, value, ...(item.instead ? { instead: item.instead } : {}), time: dt.getTime(), dow: (dt.getUTCDay() + 6) % 7, month: dt.getUTCMonth() });
-  }
-  parsed.sort((a, b) => a.time - b.time);
-  if (!parsed.length) return { weeks: 0, cells: [], monthStarts: [], invalidCount };
-  const byDate = new Map(parsed.map(p => [p.date, p]));
-  const first = parsed[0]!, last = parsed.at(-1)!;
-  const startMs = first.time - first.dow * 86_400_000;
-  const endMs = last.time + (6 - last.dow) * 86_400_000;
-  const totalDays = Math.round((endMs - startMs) / 86_400_000) + 1;
-  const weeks = Math.max(1, Math.ceil(totalDays / 7));
-  const cells: CalendarCell[] = [];
-  const monthStarts: { week: number; month: number }[] = [];
-  let prevMonth = -1;
-  for (let i = 0; i < weeks * 7; i += 1) {
-    const dt = new Date(startMs + i * 86_400_000);
-    const iso = dt.toISOString().slice(0, 10);
-    const week = Math.floor(i / 7);
-    const day = i % 7;
-    const month = dt.getUTCMonth();
-    if (day === 0 && month !== prevMonth) {
-      monthStarts.push({ week, month });
-      prevMonth = month;
-    }
-    const found = byDate.get(iso);
-    cells.push({
-      date: iso,
-      value: found ? found.value : 0,
-      ...(found?.instead ? { instead: found.instead } : {}),
-      inInput: Boolean(found),
-      week,
-      day,
-      month,
-    });
-  }
-  return { weeks, cells, monthStarts, invalidCount };
-}
-
-export type DatedBarLike = {
-  readonly id: string;
-  readonly label: Words;
-  readonly short?: Words;
-  readonly value: number;
-  readonly share?: number;
-  readonly tone?: ChartTone;
-  readonly date?: string;
-  readonly parts?: readonly { readonly id: string; readonly name: Words; readonly value: number; readonly tone?: ChartTone }[];
-};
-
-const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-export function binDateBars(items: readonly DatedBarLike[], period: "week" | "month"): readonly DatedBarLike[] | null {
-  const dated = items.map(item => {
-    const iso = item.date ?? (ISO_DATE.test(item.id) ? item.id : undefined);
-    const dt = iso ? parseIsoDate(iso) : null;
-    return dt && iso ? { item, dt, iso } : null;
-  });
-  if (dated.some(d => d === null) || dated.length === 0) return null;
-  const groups = new Map<string, {
-    key: string;
-    startIso: string;
-    endIso: string;
-    startDt: Date;
-    endDt: Date;
-    value: number;
-    tone?: ChartTone;
-    parts: Map<string, { id: string; name: Words; value: number; tone?: ChartTone }>;
-  }>();
-  for (const entry of dated as { item: DatedBarLike; dt: Date; iso: string }[]) {
-    const { item, dt, iso } = entry;
-    let key: string;
-    let startDt: Date;
-    if (period === "week") {
-      const dow = (dt.getUTCDay() + 6) % 7;
-      startDt = new Date(dt.getTime() - dow * 86_400_000);
-      key = startDt.toISOString().slice(0, 10);
-    } else {
-      startDt = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), 1));
-      key = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
-    }
-    let g = groups.get(key);
-    if (!g) {
-      g = { key, startIso: iso, endIso: iso, startDt, endDt: dt, value: 0, ...(item.tone ? { tone: item.tone } : {}), parts: new Map() };
-      groups.set(key, g);
-    }
-    if (iso < g.startIso) { g.startIso = iso; }
-    if (iso > g.endIso) { g.endIso = iso; g.endDt = dt; }
-    g.value += Number.isFinite(item.value) ? item.value : 0;
-    if (item.parts) {
-      for (const p of item.parts) {
-        const cur = g.parts.get(p.id);
-        const pv = Number.isFinite(p.value) ? p.value : 0;
-        if (cur) cur.value += pv;
-        else g.parts.set(p.id, { id: p.id, name: p.name, value: pv, ...(p.tone ? { tone: p.tone } : {}) });
-      }
-    }
-  }
-  return [...groups.values()].map(g => {
-    const sm = g.startDt.getUTCMonth() + 1, sd = g.startDt.getUTCDate();
-    const em = g.endDt.getUTCMonth() + 1, ed = g.endDt.getUTCDate();
-    const label: Words = period === "week"
-      ? [`${sm}月${sd}日–${em === sm ? `${ed}日` : `${em}月${ed}日`}`, `${EN_MONTHS[sm - 1]} ${sd}–${em === sm ? ed : `${EN_MONTHS[em - 1]} ${ed}`}`]
-      : [`${g.startDt.getUTCFullYear()}年${sm}月`, `${EN_MONTHS[sm - 1]} ${g.startDt.getUTCFullYear()}`];
-    const short: Words = period === "week"
-      ? [`${sm}/${sd}`, `${sm}/${sd}`]
-      : [`${sm}月`, EN_MONTHS[sm - 1]!];
-    const parts = g.parts.size > 0 ? [...g.parts.values()] : undefined;
-    return {
-      id: g.key,
-      date: g.startIso,
-      label,
-      short,
-      value: Math.round(g.value * 1e9) / 1e9,
-      ...(g.tone ? { tone: g.tone } : {}),
-      ...(parts ? { parts } : {}),
-    };
-  });
 }
 
 const URL_REF = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;

@@ -70,6 +70,40 @@ test("what arrives while records are being read from the log is in the records",
   assert.deepEqual([titles(c), titles(restarted)], [titles(fresh), titles(fresh)]);
 });
 
+test("an unlisted local log stays named while unreadable and clears on recovery", { tags: ["store.late-files"] }, async () => {
+  const a = await open(1);
+  await a.create("one");
+  const two = await a.create("two");
+  await a.save();
+  const disk = a.disk.fork(), list = disk.list.bind(disk), path = a.file(two.act!)[0]!;
+  disk.list = async folder => (await list(folder)).filter(name => name !== path);
+  disk.hook = (kind, file) => { if (kind === "read" && file === path) throw new Error("EACCES"); };
+  const b = await open(3, { disk, local: a.local.fork() });
+  assert.deepEqual(titles(b), ["one", "two"]);
+  assert.ok(b.store.log.unread.has(path));
+  delete disk.hook;
+  await b.status();
+  assert.ok(!b.store.log.unread.has(path));
+});
+
+test("opening more collections cannot postpone the first retry of a locked file", { tags: ["store.busy-retry"] }, async () => {
+  const source = await open(1);
+  await source.create("locked");
+  const target = await open(2, { disk: source.disk.fork() }, false);
+  const until = target.clock.now() + 500;
+  target.disk.hook = (kind, path) => {
+    if (kind === "read" && path.startsWith(logRoot) && target.clock.now() < until) throw new Error("EBUSY");
+  };
+  await target.store.load(note);
+  await target.load();
+  assert.deepEqual(titles(target), []);
+  target.clock.wakes.clear();
+  target.clock.advance(1000);
+  await turn();
+  await target.still();
+  assert.deepEqual(titles(target), ["locked"]);
+});
+
 test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");

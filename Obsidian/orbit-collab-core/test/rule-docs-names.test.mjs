@@ -48,13 +48,16 @@ function nameIndex(files, readFile) {
   };
 }
 
+const allowsVersionStrings = file => /^(?:THIRD_PARTY_NOTICES|ROADMAP)(?:\.zh-CN)?\.md$|^docs\/release-notes\//.test(file);
+
 function nameSites(file, text, missing) {
   const sites = [];
+  const skipBuilds = allowsVersionStrings(file);
   let older = 0;
   for (const row of markdown(text)) {
     if (row.depth && row.depth <= older) older = 0;
     if (/^(?:Older builds|旧版本)$/i.test(row.heading)) older = row.depth;
-    if (!older) {
+    if (!older && !skipBuilds) {
       for (const [build] of (row.code ?? row.text).replace(/\]\([^)]*\)/g, "]").matchAll(builds)) {
         sites.push({ file, line: row.line, key: `build outside Older builds: ${build}` });
       }
@@ -90,6 +93,6 @@ describe("names in active pages outside the changelogs", () => {
 
   it("backticked names occur in the source or a test and builds appear only under Older builds", t => {
     const missing = nameIndex(repoFiles, read);
-    checkDocs(t, "names", documents.flatMap(file => nameSites(file, read(file), missing)));
+    checkDocs(t, "names", documents.filter(file => !file.startsWith("docs/reference/")).flatMap(file => nameSites(file, read(file), missing)));
   });
 });

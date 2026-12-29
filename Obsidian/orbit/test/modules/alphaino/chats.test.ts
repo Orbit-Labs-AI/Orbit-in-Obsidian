@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  addAnswer, alphainoModule, answerOf, chatOf, chats, createQuestion, deleteChat, getChat,
+  addAnswer, alphainoModule, answerOf, chatOf, chats, clearNext, createQuestion, deleteChat, getChat,
   keepReading, listChats, NEW, nextOf, nexts, readingOf, readings, restoreChat, saveNext, setNext, turnOf, turns, updateChat,
 } from "../../../src/contracts/alphaino.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { BUILT_IN, drivers, requests } from "../../../src/contracts/agent.ts";
-import { contract, flag, implement, key, operation, Orbit, shape, text, undo, writes } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, key, operation, Orbit, shape, text, undo, settings, updateSettings, writes } from "../../../src/kernel/index.ts";
 import { keepSources } from "../../../src/modules/alphaino/chats.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
@@ -34,7 +34,7 @@ const staged = implement(agent, () => ({ operations: {
   },
 } }));
 
-async function open(t: TestContext, { team = false, disk = new Disk(), local = new Disk(), seed = 1 } = {}) {
+async function open(t: TestContext, { team = false, disk = new Disk(), local = new Disk(), seed = 1, person = "ann" } = {}) {
   const clock = new Time(), pick = random(seed);
   const orbit = await Orbit.open({
     disk, local, clock, hash: async s => hash(s), random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""),
@@ -43,7 +43,7 @@ async function open(t: TestContext, { team = false, disk = new Disk(), local = n
   }, [
     { of: agent, load: async () => ({ default: staged }) },
     { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
-  ], { person: "ann", workspace: { kind: team ? "team" : "solo", name: "" } });
+  ], { person, workspace: { kind: team ? "team" : "solo", name: "" } });
   t.after(() => orbit.close());
   await orbit.caughtUp();
   await orbit.part("alphaino").start();
@@ -55,6 +55,49 @@ const about = [{ on: { to: "item", item: "file:harbour" }, words: "One boat", se
 const files = [{ name: "keel", title: "Keel.jpg", type: "image/jpeg" }];
 const first = { turn, words: "\n## **一个** [[河.md|港口]] [Harbour](boat.md)\nSecond line", about, files, model: "test/boat", thinking: "low" };
 const read = { chat };
+
+test("an agent can write, rename, hide and restore a private chat without a prompt; the owner can undo each change", { tags: ["alphaino.chat", "alphaino.model-choice", "alphaino.chat-list"] }, async t => {
+  const { orbit, me } = await open(t), agent = orbit.as({ person: "ann", agent: { id: BUILT_IN } }, "agent");
+  const made = await agent.call(createQuestion, first);
+  const before = me.get(chats, chat)!.title;
+  const renamed = await agent.call(updateChat, { chat, title: "New title" });
+  assert.equal(me.get(chats, chat)?.title, "New title");
+  await me.call(undo, { act: renamed.act! });
+  assert.equal(me.get(chats, chat)?.title, before);
+  const hidden = await agent.call(deleteChat, read, { expect: me.get(chats, chat)!.$.revision });
+  assert.equal(me.get(chats, chat), undefined);
+  const restored = await agent.call(restoreChat, read, { expect: orbit.store.lookUp.deleted(chats, chat)!.$.revision });
+  assert.equal(me.get(chats, chat)?.title, before);
+  await me.call(undo, { act: restored.act! });
+  assert.equal(me.get(chats, chat), undefined);
+  assert.ok(made.act && hidden.act);
+});
+
+test("undoing an agent's first question removes only that chat and its turn", { tags: ["alphaino.chat"] }, async t => {
+  const { orbit, me } = await open(t);
+  const made = await orbit.as({ person: "ann", agent: { id: BUILT_IN } }, "agent").call(createQuestion, first);
+  await me.call(undo, { act: made.act! });
+  assert.equal(me.get(chats, chat), undefined);
+  assert.equal(me.get(turns, turn), undefined);
+});
+
+test("next-question Undo restores the previous attachments and model, including no draft", { tags: ["alphaino.attach"] }, async t => {
+  const { orbit, me } = await open(t), agent = orbit.as({ person: "ann", agent: { id: BUILT_IN } }, "agent");
+  const draft = () => me.get(nexts, nextOf(NEW));
+  const first = await agent.call(setNext, { chat: NEW, about, files, model: "test/boat", thinking: "low" });
+  await saveNext(me, first.out.back);
+  assert.equal(draft(), undefined);
+  await agent.call(setNext, { chat: NEW, about, files, model: "test/boat", thinking: "low" });
+  const change = await agent.call(setNext, { chat: NEW, about: [], files: [], model: "test/sail" });
+  await assert.rejects(saveNext(me, first.out.back), { code: "changed" });
+  await saveNext(me, change.out.back);
+  assert.deepEqual([draft()?.about, draft()?.files, draft()?.model, draft()?.thinking], [about, files, "test/boat", "low"]);
+  const cleared = await me.call(clearNext, { chat: NEW }, { expect: draft()!.$.revision });
+  await saveNext(me, cleared.out.back);
+  await assert.rejects(saveNext(me, cleared.out.back), { code: "changed" });
+  await assert.rejects(async () => agent.call(setNext, { chat: NEW, about: [], files: [] }, { expect: draft()!.$.revision }), { code: "not-allowed" });
+  assert.deepEqual([draft()?.about, draft()?.files, draft()?.model, draft()?.thinking], [about, files, "test/boat", "low"]);
+});
 
 test("a persisted Send survives a kill before its result; the retry cannot replace any part of the question", { tags: ["alphaino.chat", "alphaino.follow-devices"] }, async t => {
   const a = await open(t);
@@ -73,6 +116,18 @@ test("a persisted Send survives a kill before its result; the retry cannot repla
   assert.deepEqual(out.about, about);
   assert.deepEqual(out.turns.map(q => [q.words, q.files, q.about, q.after]), [[first.words, files, about, null]]);
   assert.equal([...me.all(requests)].length, 0);
+});
+
+test("a teammate cannot read personal instructions through the shared settings log", { tags: ["alphaino.instructions"] }, async t => {
+  const { orbit, me, disk } = await open(t, { team: true });
+  const value = "Start by quoting the tide table.";
+  await me.call(updateSettings, { for: "person", set: { "alphaino.instructions": value } });
+  await orbit.still();
+  assert.equal(JSON.stringify([...disk.data]).includes(value), false);
+  assert.equal(me.get(settings, "alphaino@ann/private")?.values["alphaino.instructions"], value);
+  const { me: other } = await open(t, { team: true, person: "ben", disk, seed: 12 });
+  assert.equal(other.get(settings, "alphaino@ann/private"), undefined);
+  assert.equal(other.get(settings, "alphaino@ann")?.values["alphaino.instructions"], undefined);
 });
 
 test("a team chat, its long words, attachments, renamed title and receipts stay off the shared disk, even from a colleague who knows its key", { tags: ["alphaino.attach", "alphaino.chat", "alphaino.follow-devices", "alphaino.model-choice"] }, async t => {

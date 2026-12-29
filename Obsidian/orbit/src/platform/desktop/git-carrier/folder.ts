@@ -1,16 +1,23 @@
+import { orbitFolder } from "../../../shared/orbit-root.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat as targetStat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { blobId } from "../git/index.ts";
+import { inspectWindows } from "../windows-job.ts";
+import type { MoveJournal, MoveStep } from "../../pages/carried-moves.ts";
 import { most, neverMoves } from "./left-out.ts";
+import type { Rename } from "./renames.ts";
+import { isKeptCopy, keptName } from "./aside.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
 interface Read { readonly seen: Seen; readonly bytes?: Buffer }
+interface PendingJoin { readonly base: string | null; readonly peer: string | null }
+interface Joined extends PendingJoin { readonly dir: string; readonly seen: string | null; readonly result: string | null }
 const absent = (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; };
 const stat = (file: string) => lstat(file, { bigint: true }).catch(absent);
 const stamp = (s: BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
@@ -19,7 +26,8 @@ const clone = (from: string, to: string) => copyFile(from, to, constants.COPYFIL
 export function fileIssue(error: unknown): HeldWhy {
   const code = (error as NodeJS.ErrnoException).code;
   if (["EBUSY", "EPERM", "EACCES", "ENOENT", "EMFILE", "ENFILE", "EAGAIN"].includes(code ?? "")) return "busy";
-  if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")) return "full";
+  if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")
+    || (error as { name?: unknown } | null)?.name === "QuotaExceededError") return "full";
   if (code === "EEXIST") return "uncertain";
   if (["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP"].includes(code ?? "")) return "name";
   throw error;
@@ -34,9 +42,11 @@ async function flush(path: string) {
 
 export class Folder {
   readonly files = new Map<string, Seen>();
+  readonly copies = new Set<string>();
   readonly blocked = new Map<string, HeldWhy>();
   readonly #clean = new Map<string, { path: string; stamp: string } | null>();
   readonly #questions = new Map<string, string>();
+  readonly joining = new Map<string, Joined>();
   readonly #root: string;
   readonly #format: string;
   readonly #landing: string;
@@ -46,6 +56,7 @@ export class Folder {
   policy = "";
   readonly #frozen = new Map<string, Buffer>();
   #staged = false;
+  #movePending = false;
 
   constructor(root: string, format: string, gitDir: string, common: string, excludes?: string) {
     this.#root = root;
@@ -56,11 +67,59 @@ export class Folder {
       excludes ? resolve(root, excludes.replace(/^~(?=[/\\])/, homedir())) : join(git, "ignore")];
   }
 
-  get pending() { return this.#staged; }
+  get pending() { return this.#staged || this.#movePending; }
+
+  get #moveFile() { return join(this.#landing, "move.json"); }
+
+  readonly moveJournal: MoveJournal = {
+    begin: async (temporary, steps) => {
+      await mkdir(this.#landing, { recursive: true });
+      this.#movePending = true;
+      const part = join(this.#landing, "move-" + randomUUID() + ".tmp");
+      const handle = await open(part, "wx");
+      try {
+        await handle.writeFile(JSON.stringify({ temporary, steps }));
+        await handle.sync();
+      } finally { await handle.close(); }
+      await rename(part, this.#moveFile);
+      await flush(this.#landing);
+    },
+    end: async () => {
+      await rm(this.#moveFile, { force: true });
+      await flush(this.#landing).catch(() => {});
+      this.#movePending = false;
+    },
+  };
+
+  #entries(dir: string, cache?: Map<string, Promise<Set<string> | null>>): Promise<Set<string> | null> {
+    const cached = cache?.get(dir);
+    if (cached) return cached;
+    const promise = readdir(dir).then(
+      list => new Set(process.platform === "darwin" ? list.map(name => name.normalize("NFC")) : list),
+      error => {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        throw error;
+      },
+    );
+    cache?.set(dir, promise);
+    return promise;
+  }
+
+  async #exactPath(path: string, cache?: Map<string, Promise<Set<string> | null>>): Promise<boolean> {
+    let dir = this.#root;
+    for (const part of path.split("/")) {
+      const entries = await this.#entries(dir, cache);
+      if (!entries?.has(part)) return false;
+      dir = join(dir, part);
+    }
+    return true;
+  }
 
   async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void, shared?: ReadonlyMap<string, string>): Promise<string[]> {
     const all = paths === "all", found = all ? await this.#walk(signal) : new Set(paths);
     const pending = new Map<string, Seen | null>(), queue = found.values();
+    const dirCache = all ? undefined : new Map<string, Promise<Set<string> | null>>();
     this.#frozen.clear();
     let room = 64 * 1024 * 1024;
     const workers = await Promise.allSettled(Array.from({ length: 16 }, async () => {
@@ -70,7 +129,13 @@ export class Folder {
         if (neverMoves(path)) continue;
         if (!all) this.blocked.delete(path);
         let read;
-        try { read = all || await this.eligible(path) ? await this.#read(join(this.#root, path), path, old) : null; }
+        try {
+          read = all
+            ? await this.#read(join(this.#root, path), path, old)
+            : await this.#exactPath(path, dirCache) && await this.eligible(path)
+              ? await this.#read(join(this.#root, path), path, old)
+              : null;
+        }
         catch (error) { this.blocked.set(path, fileIssue(error)); failed?.(path); continue; }
         if (read?.bytes && read.seen.oid !== shared?.get(path) && read.bytes.length <= room) {
           room -= read.bytes.length;
@@ -110,7 +175,7 @@ export class Folder {
 
   async unchanged(path: string) {
     if (!await this.eligible(path)) return false;
-    const now = await stat(join(this.#root, path)), seen = this.files.get(path);
+    const now = await this.#exactPath(path) ? await stat(join(this.#root, path)) : null, seen = this.files.get(path);
     return now ? seen?.stamp === stamp(now) : !seen;
   }
 
@@ -118,7 +183,7 @@ export class Folder {
     const bytes = this.#frozen.get(path);
     if (bytes) return bytes;
     if (!this.files.has(path)) return null;
-    if (!await this.eligible(path)) throw busy();
+    if (!await this.#exactPath(path) || !await this.eligible(path)) throw busy();
     const read = await this.#read(join(this.#root, path), path);
     if (!read?.bytes || read.seen.oid !== this.files.get(path)?.oid) throw busy();
     return read.bytes;
@@ -141,13 +206,14 @@ export class Folder {
     } finally { await handle.close(); }
     const after = await stat(file);
     if (!after || stamp(after) !== id || BigInt(bytes.length) !== after.size) throw busy();
-    const sum = path.startsWith("Orbit/") ? createHash("sha256").update(bytes).digest("hex").slice(0, 20) : "";
+    const sum = path.startsWith(orbitFolder) ? createHash("sha256").update(bytes).digest("hex").slice(0, 20) : "";
     return { bytes, seen: { oid: blobId(this.#format, bytes), bytes: bytes.length, sum, stamp: id } };
   }
 
   async #walk(signal: AbortSignal) {
     const found = new Set<string>(), folders = [""], rules = [...this.#rules];
     this.blocked.clear();
+    this.copies.clear();
     for (let folder; (folder = folders.pop()) !== undefined;) {
       signal.throwIfAborted();
       const entries = await readdir(join(this.#root, folder), { withFileTypes: true });
@@ -157,6 +223,7 @@ export class Folder {
         const path = (folder && folder + "/") + name;
         if (name === ".gitignore" || name === ".gitattributes") rules.push(join(this.#root, path));
         const why = neverMoves(path);
+        if (entry.isFile() && isKeptCopy(path)) this.copies.add(path);
         if (why === "hidden" || why === "excluded") continue;
         if (why || !entry.isFile() && !entry.isDirectory()) this.blocked.set(path, "name");
         else if (entry.isDirectory()) folders.push(path);
@@ -185,50 +252,78 @@ export class Folder {
     return true;
   }
 
-  async unchangedRules(paths: string[]) {
+  #ruleFiles(paths: string[]) {
     const files = new Set(this.#rules);
     for (const path of paths) for (let dir = dirname(join(this.#root, path)); ; dir = dirname(dir)) {
       files.add(join(dir, ".gitignore")).add(join(dir, ".gitattributes"));
       if (dir === this.#root || dir === dirname(dir)) break;
     }
-    for (const path of files) {
+    return files;
+  }
+
+  async rememberRules(paths: string[]) {
+    this.#marks.clear();
+    for (const path of this.#ruleFiles(paths)) {
+      const info = await stat(path);
+      if (info) this.#marks.set(path, stamp(info));
+    }
+  }
+
+  async unchangedRules(paths: string[]) {
+    for (const path of this.#ruleFiles(paths)) {
       const now = await stat(path);
       if ((now && stamp(now)) !== (this.#marks.get(path) ?? null)) return false;
     }
     return true;
   }
 
-  async inUse(paths: string[], displaced = false) {
+  async inUse(paths: string[], displaced = false, inodes?: ReadonlyMap<string, number>) {
     const held = new Set<string>();
     for (let i = 0; i < paths.length; i += 96) {
       const batch = paths.slice(i, i + 96), files = batch.map(path => displaced ? join(path, "prior") : join(this.#root, path));
-      const windows = process.platform === "win32";
-      const program = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
-        : process.platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
-      const args = windows ? ["-NoProfile", "-NonInteractive", "-Command",
-        "$i=0; foreach ($f in (ConvertFrom-Json $env:ORBIT_PATHS)) { try { [IO.File]::Open($f,'Open','Read','None').Dispose() } catch { $i }; $i++ }"]
-        : ["-nP", "-Fi", "--", ...files];
-      const result = await promisify(execFile)(program, args, { windowsHide: true, timeout: 5000,
-        env: windows ? { ...process.env, ORBIT_PATHS: JSON.stringify(files) } : process.env,
-      }).catch(error => {
-        if (!windows && error.code === 1 && (!error.stderr || /WARNING:|No such file or directory/.test(error.stderr))) return { stdout: String(error.stdout) };
+      if (process.platform === "win32") {
+        const indexes = await inspectWindows("--files", files);
+        for (const index of indexes.split(/\s+/)) if (index) held.add(batch[Number(index)]!);
+        continue;
+      }
+      const program = process.platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
+      const result = await promisify(execFile)(program, ["-nP", "-Fi", "--", ...files], { timeout: 5000 }).catch(error => {
+        if (error.code === 1 && (!error.stderr || /WARNING:|No such file or directory/.test(error.stderr))) return { stdout: String(error.stdout) };
         if (process.platform === "linux" && error.code === "ENOENT") return null;
-        return { stdout: "*" };
+        throw error;
       });
       const ids = new Set(result?.stdout.split(/\s+/));
       if (!result) for (const fd of await readdir("/proc/self/fd")) {
         const info = await targetStat("/proc/self/fd/" + fd).catch(absent);
         if (info) ids.add("i" + info.ino);
       }
-      batch.forEach((path, n) => {
+      batch.forEach(path => {
         const key = displaced ? this.#clean.get(path) : this.files.get(path);
-        if (ids.has("*") || ids.has(windows ? String(n) : "i" + key?.stamp.split(":")[1])) held.add(path);
+        if (ids.has("i" + (inodes?.get(path) ?? key?.stamp.split(":")[1]))) held.add(path);
       });
     }
     return held;
   }
 
-  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean) {
+  async prior(path: string) {
+    const pending = this.joining.get(path);
+    if (!pending) return this.frozen(path);
+    if (!pending.seen) return null;
+    const found = await this.#read(join(pending.dir, "prior"), path);
+    if (!found?.bytes || found.seen.oid !== pending.seen) throw busy();
+    return found.bytes;
+  }
+
+  async confirmJoin(path: string) {
+    const pending = this.joining.get(path);
+    if (!pending) return;
+    if ((this.files.get(path)?.oid ?? null) !== pending.result || !await this.unchanged(path)) throw busy();
+    await rename(join(pending.dir, "done"), join(pending.dir, "confirmed"));
+    await flush(pending.dir);
+    this.joining.delete(path);
+  }
+
+  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean, review?: PendingJoin, aside = false) {
     if (!await this.eligible(path, !!bytes)) throw busy();
     const file = join(this.#root, path), dir = join(this.#landing, randomUUID());
     await mkdir(dir, { recursive: true });
@@ -242,7 +337,12 @@ export class Folder {
       await clone(part, install);
     }
     const plan = await open(intent, "wx");
-    try { await plan.writeFile(JSON.stringify({ path, seen, next: bytes && inode((await stat(install))!) })); await plan.sync(); }
+    try {
+      await plan.writeFile(JSON.stringify({ path, seen, next: bytes && inode((await stat(install))!),
+        ...review && { review: { ...review, result: bytes && blobId(this.#format, bytes) } },
+      }));
+      await plan.sync();
+    }
     finally { await plan.close(); }
     await flush(dir);
     await written();
@@ -251,6 +351,12 @@ export class Folder {
     if (seen) {
       await rename(file, prior);
       if ((await this.#read(prior, path))?.seen.oid !== seen) throw busy();
+      if (aside) {
+        const copy = keptName(path, basename(dir));
+        await link(prior, join(this.#root, copy));
+        this.copies.add(copy);
+        await flush(dirname(file));
+      }
     }
     if (bytes) await link(install, file);
     await rename(intent, join(dir, "done"));
@@ -259,19 +365,127 @@ export class Folder {
     return true;
   }
 
+  async respell(pairs: readonly Rename[], verify: () => Promise<void>) {
+    const result = new Map<string, HeldWhy | null>();
+    const active = pairs.map(pair => ({ ...pair, current: pair.from }));
+    for (const pair of active) {
+      if (result.has(pair.from)) continue;
+      const parts = pair.to.split("/");
+      for (let i = 0; i < parts.length; i++) {
+        const before = pair.current.split("/").slice(0, i + 1).join("/"), after = parts.slice(0, i + 1).join("/");
+        if (before === after) continue;
+        const dir = i < parts.length - 1, group = dir ? active.filter(item => item.current.startsWith(before + "/")) : [pair];
+        const old = join(this.#root, before), next = join(this.#root, after);
+        const temporary = before + " (Orbit kept " + randomUUID() + ")", temp = join(this.#root, temporary);
+        try {
+          if (this.#movePending || await this.#exactPath(after) || !await this.#exactPath(before) || await stat(temp)) throw busy();
+          if (dir) {
+            const expected = new Set(group.map(item => item.current));
+            const todo = [before];
+            for (let path; (path = todo.pop());) {
+              for (const entry of await readdir(join(this.#root, path), { withFileTypes: true })) {
+                const name = path + "/" + entry.name.normalize("NFC");
+                if (entry.isDirectory() && !neverMoves(name)) todo.push(name);
+                else if (!entry.isFile() || !expected.delete(name)) throw busy();
+              }
+            }
+            if (expected.size) throw busy();
+          }
+          for (const item of group) {
+            if (!await this.eligible(item.current) || (await this.#read(join(this.#root, item.current), item.current))?.seen.oid !== item.seen) throw busy();
+          }
+          await verify();
+          await this.moveJournal.begin(temporary, [{ from: before, to: temporary }, { from: temporary, to: after }]);
+          await rename(old, temp);
+          await verify();
+          if (await stat(next)) throw busy();
+          if (dir) await rename(temp, next);
+          else {
+            if ((await this.#read(temp, pair.from))?.seen.oid !== pair.seen) throw busy();
+            await link(temp, next);
+            await rm(temp);
+          }
+          await flush(dirname(next));
+          await this.moveJournal.end();
+          for (const item of group) item.current = after + item.current.slice(before.length);
+        } catch (error) {
+          if (this.#movePending) await this.#recoverMove(new Set());
+          for (const item of group) result.set(item.from, fileIssue(error));
+          break;
+        }
+      }
+      if (!result.has(pair.from)) result.set(pair.from, null);
+    }
+    return result;
+  }
+
+  async #recoverMove(doubtful: Set<string>) {
+    const raw = await readFile(this.#moveFile, "utf8").catch(absent);
+    if (raw === null) { this.#movePending = false; return; }
+    this.#movePending = true;
+    let intent: { temporary?: unknown; steps?: unknown };
+    try { intent = JSON.parse(raw); } catch { await rm(this.#moveFile, { force: true }); this.#movePending = false; return; }
+    if (typeof intent.temporary !== "string" || !Array.isArray(intent.steps)) {
+      await rm(this.#moveFile, { force: true });
+      this.#movePending = false;
+      return;
+    }
+    const steps = intent.steps.filter((s): s is MoveStep =>
+      !!s && typeof (s as MoveStep).from === "string" && typeof (s as MoveStep).to === "string");
+    if (!await this.#exactPath(intent.temporary)) {
+      await rm(this.#moveFile, { force: true });
+      await flush(this.#landing).catch(() => {});
+      this.#movePending = false;
+      return;
+    }
+    const dirs = new Set<string>();
+    let blocked = false;
+    for (let i = steps.length - 2; i >= 0; i--) {
+      const { from, to } = steps[i]!;
+      if (!await this.#exactPath(to)) continue;
+      if (await stat(join(this.#root, from))) {
+        blocked = true;
+        doubtful.add(from);
+        continue;
+      }
+      try {
+        await rename(join(this.#root, to), join(this.#root, from));
+        dirs.add(dirname(join(this.#root, from)));
+        dirs.add(dirname(join(this.#root, to)));
+      } catch (error) {
+        blocked = true;
+        this.blocked.set(from, fileIssue(error));
+        doubtful.add(from);
+      }
+    }
+    for (const dir of dirs) await flush(dir).catch(() => {});
+    if (!blocked && !await this.#exactPath(intent.temporary)) {
+      await rm(this.#moveFile, { force: true });
+      await flush(this.#landing).catch(() => {});
+      this.#movePending = false;
+    } else {
+      for (const { from, to } of steps) {
+        if (from !== intent.temporary) doubtful.add(from);
+        if (to !== intent.temporary) doubtful.add(to);
+      }
+    }
+  }
+
   async recover() {
     const landed: string[] = [], doubtful = new Set<string>();
     const stage = await stat(this.#landing);
     if (!stage?.isDirectory()) return { landed, doubtful };
+    await this.#recoverMove(doubtful);
     this.#staged = true;
     for (const id of await readdir(this.#landing)) {
       const dir = join(this.#landing, id), prior = join(dir, "prior");
       if (!/^[a-f0-9-]{36}$/.test(id) || !(await stat(dir))?.isDirectory()) continue;
-      const done = await readFile(join(dir, "done"), "utf8").catch(absent);
+      const confirmed = await readFile(join(dir, "confirmed"), "utf8").catch(absent);
+      const done = confirmed ?? await readFile(join(dir, "done"), "utf8").catch(absent);
       const plan = done ?? await readFile(join(dir, "intent"), "utf8").catch(absent);
       const moved = await stat(prior);
       if (!plan?.endsWith("}")) { if (!moved) this.#clean.set(dir, null); continue; }
-      const { path, seen, next } = JSON.parse(plan);
+      const { path, seen, next, review } = JSON.parse(plan);
       if (this.#clean.has(dir)) continue;
       if (!await this.eligible(path)) { doubtful.add(path); continue; }
       const file = join(this.#root, path), current = await stat(file);
@@ -283,6 +497,11 @@ export class Folder {
         if (changed || third || await stat(join(dir, "question"))) {
           await this.#keep(path, dir);
           doubtful.add(path);
+          continue;
+        }
+        if (installed && review && !confirmed) {
+          if (!done) await rename(join(dir, "intent"), join(dir, "done"));
+          this.joining.set(path, { dir, seen, base: review.base, peer: review.peer, result: review.result });
           continue;
         }
         if (installed) landed.push(path);
@@ -297,9 +516,9 @@ export class Folder {
     const marker = join(dir, "question"), prior = join(dir, "prior");
     if (!await stat(marker)) await writeFile(marker, "", { flag: "wx" });
     if (!await stat(prior)) return;
-    const file = join(this.#root, path), ext = extname(file);
-    const copy = file.slice(0, file.length - ext.length) + " (Orbit kept " + basename(dir) + ")" + ext;
-    if (!await stat(copy) && await this.eligible(path)) await link(prior, copy);
+    const copy = keptName(path, basename(dir)), target = join(this.#root, copy);
+    if (!await stat(target) && await this.eligible(path)) await link(prior, target);
+    this.copies.add(copy);
   }
 
   doubtful(path: string) { return this.#questions.has(path); }

@@ -61,12 +61,12 @@ test("two computers keep independent roots and never move the staged index, chec
   const index = await a.read(".git/index"), head = await a.git("rev-parse", "HEAD");
   await a.write("Plan.md", "mine");
   await a.write("local.md", "ignored");
-  await a.write("Orbit/private/draft.md", "secret");
+  await a.write("Orbit-Ob/private/draft.md", "secret");
   await a.write("Forbidden.md", "remote policy");
   await b.write("Plan.md", "yours");
   await writeFile(join(seed, ".gitignore"), "Forbidden.md\n");
   await at(seed, "commit", "-am", "more exclusions");
-  await at(seed, "push");
+  await at(seed, "push", "origin", "main");
   const upstream = await tip("main"), first = a.start(), second = b.start();
   await first.run(t.signal);
   const saved = await tip();
@@ -220,7 +220,7 @@ for (const what of ["binding", "hold", "guard", "owner", "bytes", "rules"] as co
       if (what === "rules") {
         await writeFile(join(seed, ".gitignore"), "Plan.md\n");
         await at(seed, "commit", "-am", "do not publish");
-        await at(seed, "push");
+        await at(seed, "push", "origin", "main");
       }
     });
     await assert.rejects(one.run(t.signal));

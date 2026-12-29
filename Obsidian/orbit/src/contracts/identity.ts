@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
 
@@ -21,15 +21,26 @@ export interface Signed {
   readonly signature: string;
 }
 
+export interface FormerDevice {
+  readonly id: DeviceId;
+  readonly key: KeyText;
+  readonly person?: PersonId | undefined;
+  readonly retired?: true | undefined;
+}
+
+export type RenewWhy = "removed" | "person" | { readonly person: PersonId };
+
 export interface ThisDevice {
   readonly id: DeviceId;
   readonly previous?: KeyText | undefined;
+  readonly former?: readonly FormerDevice[] | undefined;
+  readonly others?: readonly KnownPerson[] | undefined;
   readonly key: KeyText | null;
   readonly name?: string;
   readonly form?: "computer" | "phone" | "tablet";
   readonly called?: string;
   sign(purpose: SigningPurpose, line: string): Promise<Signed>;
-  renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
+  renew(why: RenewWhy): Promise<void>;
 }
 
 const person = text(80), deviceId = text(64), keyText = text(60), agentId = text(40);
@@ -94,7 +105,6 @@ const source = text<Source>(200, {
 });
 const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" });
 
-export const personChangeUnavailable = { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" };
 
 export const identityRefusals = {
   unknown: { zh: "这台设备的记录还没有到，或者签名对不上", en: "The record of this device hasn’t arrived, or its signature doesn’t fit" },
@@ -104,6 +114,13 @@ export const identityRefusals = {
   over: { zh: "Orbit 正要在这台设备上重新开始，请稍后再试", en: "Orbit is about to start anew on this device. Try again in a moment" },
   "look-again": { zh: "你的另一台设备说它已经不是你的了，请先看一看", en: "Another device of yours says that it isn’t yours any more. Look at that first" },
 } as const;
+
+export const knownPerson = shape({
+  id: person,
+  name: orNull(text(80)),
+  lastDay: text(20),
+});
+export type KnownPerson = Of<typeof knownPerson>;
 
 export const here = shape({
   device: deviceId,
@@ -117,6 +134,7 @@ export const here = shape({
   stoppedKeys: list(keyText, 100),
   restoredConflict: flag(),
   waiting: whole(0, 1000),
+  others: list(knownPerson, 50),
 });
 export type Here = Of<typeof here>;
 
@@ -178,7 +196,7 @@ export const getIdentity = operation({
   does: "read",
   agent: "may",
   name: { zh: "我在这里是谁", en: "Who I am here" },
-  what: { zh: "这台设备、使用它的人、本机 Agent，以及有没有设备在等回答。", en: "This device, who uses it, local agents, and whether a device waits for an answer." },
+  what: { zh: "这台设备、使用它的人、这台设备上的 Agent，以及有没有设备在等回答。", en: "This device, who uses it, agents on this device, and whether any device is waiting for a reply." },
   input: shape({}),
   output: here,
   replaces: ["team/orbit-identity/operation/identity.get"],
@@ -249,15 +267,16 @@ export const renewDevice = operation({
   does: "write",
   agent: "never",
   name: { zh: "这台设备重新开始", en: "Start this device anew" },
-  what: { zh: "为同一个人换一把签名密钥和核对码，其他设备需要重新确认。", en: "Get a new signing key and comparison code for the same person. Other devices must confirm again." },
+  what: { zh: "得到新的签名密钥和核对码，其他设备要重新确认。用于被移除之后，或这台设备换人使用时。", en: "It gets a new signing key and comparison code, and other devices have to say yes again. For after a removal, or when somebody else uses this device from now on." },
   input: shape({
     before: one({
       me: { zh: "以前在这里写的是我", en: "I wrote here until now" },
       other: { zh: "以前在这里写的是别人", en: "Somebody else wrote here until now" },
     }),
+    person: maybe(person),
   }),
   writes: [editList],
-  refuses: { over: identityRefusals.over, forbidden: personChangeUnavailable },
+  refuses: { over: identityRefusals.over, unknown: { zh: "这台设备上找不到这位作者。", en: "That person is not in this device’s list." } },
   says: (_, language) => language === "zh" ? "让这台设备重新开始" : "Start this device anew",
 });
 
@@ -427,9 +446,11 @@ export const identityChanged = signal<null>({
 export interface IdentityHost {
   readonly id: DeviceId;
   readonly previous?: KeyText | undefined;
+  readonly former?: readonly FormerDevice[] | undefined;
+  readonly others?: readonly KnownPerson[] | undefined;
   readonly key: KeyText | null;
   sign(purpose: "identity", line: string): Promise<Signed>;
-  renew(why: "removed" | "person"): Promise<void>;
+  renew(why: RenewWhy): Promise<void>;
 }
 
 export type FirstCard = Pick<Card, "name" | "form" | "called">;
@@ -481,6 +502,16 @@ export const overview = settingsPart({
   icon: "user-round",
 });
 
+export const workspacePart = settingsPart({
+  id: "identity.workspace",
+  feature: "identity.overview",
+  name: { zh: "工作空间", en: "Workspace" },
+  icon: "user-round",
+  at: "general/basics",
+  order: 30,
+  tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
+});
+
 export const statusItem = give(statusItems, {
   id: "identity.status",
   feature: "identity.status",
@@ -493,12 +524,47 @@ export const statusItem = give(statusItems, {
   },
 });
 
+const pathText = text(200);
+const teamFolder = {
+  feature: "identity.member-folders", for: "team", level: "advanced", agent: "may",
+  at: "team/team-ways", when: { workspace: "team" },
+} as const;
+const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
+  const value = pathText.check(raw, path);
+  if (/[\\:*?"<>|\u0000-\u001f]/.test(value) || value.split("/").some(part => !part || part !== part.trim() || part.startsWith("."))) {
+    throw new InvalidFolder("invalid", { en: "Enter a folder path inside the vault, without hidden folders.", zh: "请填写仓库内的文件夹路径，不含隐藏文件夹。" });
+  }
+  if (weekly && (!/\{(?:name|member)\}/.test(value) || value === "{member}")) {
+    throw new InvalidFolder("invalid", { en: "Use {name} or a subfolder of {member} for weekly reports.", zh: "请用 {name} 或 {member} 下的子文件夹存放周报。" });
+  }
+  return value;
+});
+
+export const memberFolder = setting({
+  ...teamFolder, id: "identity.member-folder", type: folderPath(false), normal: "团队/成员与分工", order: 20,
+  name: { zh: "成员文件夹位置", en: "Member folders location" },
+  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has their own folder here." },
+  says: { some: { zh: "成员各自的文件夹放在{<text>}。", en: "The folders of the members are in {<text>}." } },
+  words: [{ zh: "成员 文件夹 目录 分工 个人目录", en: "member folder root directory people team" }],
+  replaces: [{ key: "team/orbit-identity/setting/memberRoot" }, { key: "team/orbit-split-explorer/setting/memberRoot" }],
+});
+
+export const weeklyFolder = setting({
+  ...teamFolder, id: "identity.weekly-folder", type: folderPath(true), normal: "团队/进展汇报/周报/{name}", order: 30,
+  name: { zh: "周报文件夹模板", en: "Weekly report folder" },
+  what: { zh: "路径里的 {name} 会换成成员的名字。", en: "{name} in the path becomes the name of the member." },
+  says: { some: { zh: "成员的周报放在{<text>}。", en: "The weekly reports of the members are in {<text>}." } },
+  words: [{ zh: "周报 汇报 模板 文件夹 路径", en: "weekly report folder template path member" }],
+  replaces: [{ key: "team/orbit-identity/setting/weeklyFolder" }],
+});
+
 export const identityModule = contract({
   id: "identity",
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
   collections: [devices, known],
+  settings: [memberFolder, weeklyFolder],
   points: [identityReads],
   signals: [identityChanged],
   operations: {
@@ -523,6 +589,7 @@ export const identityModule = contract({
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
+    workspacePart,
   ],
 });
 

@@ -7,7 +7,7 @@ import type { Trigger } from "../../../src/ui/rich-field/types.ts";
 
 installObsidianStub();
 
-const { opened, openedAll, registeredTriggers, Triggers } = await import(
+const { opened, openedAll, registeredTriggers, textCommands, Triggers } = await import(
   "../../../src/ui/rich-field/triggers.ts"
 );
 const {
@@ -442,4 +442,61 @@ test("Triggers aborts in-flight Asking.signal on close and on field unload, and 
 
   suggests.length = 0;
   assert.deepEqual([...registeredTriggers(app)], []);
+});
+
+test("textCommands ranks most likely command first: exact > prefix > word-start > fuzzy, preferring recent and common", { tags: ["editor.insert-menu"] }, () => {
+  const executed: string[] = [];
+  const mk = (id: string, name: string): EditorCommand => ({
+    id,
+    name,
+    editorCallback: () => {},
+  });
+  const app = {
+    commands: {
+      editorCommands: {
+        "editor:insert-wikilink": mk("editor:insert-wikilink", "Insert wikilink"),
+        "editor:set-heading-2": mk("editor:set-heading-2", "Set heading 2"),
+        "editor:set-heading-3": mk("editor:set-heading-3", "Set heading 3"),
+        "editor:set-heading-6": mk("editor:set-heading-6", "Set heading 6"),
+        "editor:insert-table": mk("editor:insert-table", "Insert table"),
+        "editor:table-delete": mk("editor:table-delete", "Delete table"),
+        "editor:insert-callout": mk("editor:insert-callout", "Insert callout"),
+        "editor:toggle-bold": mk("editor:toggle-bold", "Toggle bold"),
+        "editor:clear-formatting": mk("editor:clear-formatting", "Clear formatting"),
+      },
+      executeCommandById(id: string) {
+        executed.push(id);
+        return true;
+      },
+    },
+  } as unknown as InternalApp;
+
+  const slash = textCommands(app);
+  const ask = (query: string, trigger = slash) =>
+    trigger.find({
+      query,
+      note: "Note.md",
+      where: "short",
+      sends: false,
+      inside: [],
+      signal: new AbortController().signal,
+    }) as readonly EditorCommand[];
+
+  assert.equal(ask("table")[0]?.id, "editor:insert-table");
+  assert.equal(ask("heading")[0]?.id, "editor:set-heading-2");
+  assert.equal(ask("set heading 6")[0]?.id, "editor:set-heading-6");
+  assert.equal(ask("delete")[0]?.id, "editor:table-delete");
+
+  assert.equal(ask("")[0]?.id, "editor:insert-wikilink");
+  const callout = ask("callout")[0]!;
+  slash.chosen!(callout, {
+    asking: { query: "callout", note: "Note.md", where: "short", sends: false, inside: [], signal: new AbortController().signal },
+    view: {} as never,
+    at: 0,
+    now: false,
+  });
+  assert.deepEqual(executed, ["editor:insert-callout"]);
+  assert.equal(ask("")[0]?.id, "editor:insert-callout");
+  assert.equal(ask("insert")[0]?.id, "editor:insert-callout");
+  assert.equal(ask("", textCommands(app))[0]?.id, "editor:insert-wikilink");
 });

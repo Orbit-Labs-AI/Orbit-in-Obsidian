@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +9,23 @@ import { APPROVED_LICENSES } from "./licenses.ts";
 const orbitRoot = resolve(import.meta.dirname, "..");
 const noticesDataDir = fileURLToPath(new URL("./notices", import.meta.url));
 const noticeFileName = "THIRD_PARTY_NOTICES.txt";
+const markdownNoticeEn = "THIRD_PARTY_NOTICES.md";
+const markdownNoticeZh = "THIRD_PARTY_NOTICES.zh-CN.md";
 const divider = "----------------------------------------------------------------";
+
+export type LockfilePackageNotice = {
+  readonly name: string;
+  readonly version: string;
+  readonly license: string;
+  readonly dev: boolean;
+  readonly optional: boolean;
+  readonly bundled: boolean;
+};
+
+export type LockfileNoticeSummary = {
+  readonly totalEntries: number;
+  readonly packages: readonly LockfilePackageNotice[];
+};
 
 export type StaticNoticeEntry = {
   readonly name: string;
@@ -416,18 +433,236 @@ export async function writeNotices(dir = orbitRoot, options: NoticeOptions = {})
   return { bundledCount: result.bundledCount, staticCount: result.staticCount, bytes: result.bytes };
 }
 
+function cell(text: string): string {
+  return text.replaceAll("|", "\\|").replaceAll("\n", " ");
+}
+
+export function collectLockfilePackages(
+  repoRoot: string,
+  bundledPackages: readonly BundledPackageNotice[],
+): LockfileNoticeSummary {
+  const lockPath = join(repoRoot, "package-lock.json");
+  if (!existsSync(lockPath)) throw new Error(`package-lock.json is missing at ${lockPath}`);
+  const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as {
+    packages?: Record<string, { version?: unknown; license?: unknown; dev?: unknown; optional?: unknown }>;
+  };
+  const bundledIds = new Set(bundledPackages.map(pkg => `${pkg.name}@${pkg.version}`));
+  const byId = new Map<string, { name: string; version: string; license: string; dev: boolean; optional: boolean; bundled: boolean }>();
+  let totalEntries = 0;
+
+  for (const [pkgPath, entry] of Object.entries(parsed.packages ?? {})) {
+    if (!pkgPath) continue;
+    totalEntries += 1;
+    const marker = "node_modules/";
+    const idx = pkgPath.lastIndexOf(marker);
+    const name = idx === -1 ? pkgPath : pkgPath.slice(idx + marker.length);
+    const version = typeof entry.version === "string" && entry.version.trim() ? entry.version.trim() : "unknown";
+    const license = typeof entry.license === "string" && entry.license.trim() ? entry.license.trim() : "UNKNOWN";
+    const dev = entry.dev === true;
+    const optional = entry.optional === true;
+    const id = `${name}@${version}`;
+    const existing = byId.get(id);
+    if (existing) {
+      existing.dev = existing.dev && dev;
+      existing.optional = existing.optional && optional;
+      if (existing.license === "UNKNOWN" && license !== "UNKNOWN") existing.license = license;
+    } else {
+      byId.set(id, { name, version, license, dev, optional, bundled: bundledIds.has(id) });
+    }
+  }
+
+  const packages = [...byId.values()].sort((a, b) => compareAscii(a.name, b.name) || compareAscii(a.version, b.version));
+  return { totalEntries, packages };
+}
+
+function licenseCounts(packages: readonly LockfilePackageNotice[]): readonly (readonly [string, number])[] {
+  const counts = new Map<string, number>();
+  for (const pkg of packages) counts.set(pkg.license, (counts.get(pkg.license) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || compareAscii(a[0], b[0]));
+}
+
+function scopeLabel(pkg: LockfilePackageNotice, lang: "en" | "zh"): string {
+  if (pkg.bundled) return lang === "en" ? "bundled" : "已打包";
+  if (pkg.dev && pkg.optional) return lang === "en" ? "dev, optional" : "开发、可选";
+  if (pkg.dev) return lang === "en" ? "dev" : "开发";
+  if (pkg.optional) return lang === "en" ? "runtime, optional" : "未打包运行时、可选";
+  return lang === "en" ? "unbundled runtime" : "未打包运行时";
+}
+
+export function renderNoticesMarkdown(
+  staticEntries: readonly StaticNoticeEntry[],
+  bundledPackages: readonly BundledPackageNotice[],
+  lockfile: LockfileNoticeSummary,
+  lang: "en" | "zh",
+): string {
+  const isZh = lang === "zh";
+  const counts = licenseCounts(lockfile.packages);
+  const bundledCount = bundledPackages.length;
+  const devCount = lockfile.packages.filter(pkg => !pkg.bundled && pkg.dev).length;
+  const otherCount = lockfile.packages.length - bundledCount - devCount;
+
+  const lines: string[] = isZh
+    ? [
+      "# 第三方声明",
+      "",
+      "[English](THIRD_PARTY_NOTICES.md) | 简体中文",
+      "",
+      "本文件由 `npm run notices`（`Obsidian/orbit/scripts/notices.ts`）根据 `package-lock.json`、`Obsidian/orbit/scripts/notices/static.json` 以及 `main.js` 和内嵌 Worker 的 esbuild 构建元数据自动生成，并由 `npm run check:notices` 校验是否最新。所有已打包依赖与内置数据表的完整许可原文见 `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`。",
+      "",
+      "## 摘要",
+      "",
+      "| 项目 | 数量 |",
+      "| --- | ---: |",
+      `| 内置静态数据表 | ${staticEntries.length} |`,
+      `| 打包进插件的 npm 包 | ${bundledCount} |`,
+      `| ` + "`package-lock.json`" + ` 解析条目总数 | ${lockfile.totalEntries} |`,
+      `| 去重后的 npm 包（` + "`name@version`" + `） | ${lockfile.packages.length} |`,
+      `| 未打包的开发与构建依赖 | ${devCount} |`,
+      `| 其他未打包依赖 | ${otherCount} |`,
+      "",
+      "## 内置静态数据",
+      "",
+      "| 名称 | 版本 | 使用位置 | 许可证 | 来源 |",
+      "| --- | --- | --- | --- | --- |",
+      ...staticEntries.map(entry =>
+        `| ${cell(entry.name)} | ${cell(entry.version)} | ` + "`" + entry.usedIn + "`" + ` | ` + "`" + entry.license + "`" + ` | ${cell(entry.sources.join(", "))} |`,
+      ),
+      "",
+      "## 打包进插件的 npm 包",
+      "",
+      "| 包名 | 版本 | 许可证 | 作者或版权 | 来源 |",
+      "| --- | --- | --- | --- | --- |",
+      ...bundledPackages.map(pkg => {
+        const owner = pkg.copyright.length ? pkg.copyright.join("; ") : (pkg.author ?? "—");
+        return `| ` + "`" + pkg.name + "`" + ` | ` + "`" + pkg.version + "`" + ` | ` + "`" + pkg.license + "`" + ` | ${cell(owner)} | ${cell(pkg.source)} |`;
+      }),
+      "",
+      "## 锁文件许可证分布",
+      "",
+      "| 许可证 | 包数量 |",
+      "| --- | ---: |",
+      ...counts.map(([lic, count]) => `| ` + "`" + lic + "`" + ` | ${count} |`),
+      "",
+      "## `package-lock.json` 完整清单",
+      "",
+      "| 包名 | 版本 | 许可证 | 用途范围 |",
+      "| --- | --- | --- | --- |",
+      ...lockfile.packages.map(pkg =>
+        `| ` + "`" + pkg.name + "`" + ` | ` + "`" + pkg.version + "`" + ` | ` + "`" + pkg.license + "`" + ` | ${scopeLabel(pkg, "zh")} |`,
+      ),
+    ]
+    : [
+      "# Third-Party Notices",
+      "",
+      "English | [简体中文](THIRD_PARTY_NOTICES.zh-CN.md)",
+      "",
+      "This file is generated by `npm run notices` (`Obsidian/orbit/scripts/notices.ts`) from `package-lock.json`, `Obsidian/orbit/scripts/notices/static.json`, and the esbuild metafiles of `main.js` and its embedded workers, and verified by `npm run check:notices`. Full verbatim license texts for all bundled dependencies and static data tables live in `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`.",
+      "",
+      "## Summary",
+      "",
+      "| Metric | Count |",
+      "| --- | ---: |",
+      `| Static data tables | ${staticEntries.length} |`,
+      `| Bundled npm packages | ${bundledCount} |`,
+      `| Resolved entries in ` + "`package-lock.json`" + ` | ${lockfile.totalEntries} |`,
+      `| Unique npm packages (` + "`name@version`" + `) | ${lockfile.packages.length} |`,
+      `| Unbundled dev and build packages | ${devCount} |`,
+      `| Other unbundled packages | ${otherCount} |`,
+      "",
+      "## Static data attributions",
+      "",
+      "| Name | Version | Used in | License | Source |",
+      "| --- | --- | --- | --- | --- |",
+      ...staticEntries.map(entry =>
+        `| ${cell(entry.name)} | ${cell(entry.version)} | ` + "`" + entry.usedIn + "`" + ` | ` + "`" + entry.license + "`" + ` | ${cell(entry.sources.join(", "))} |`,
+      ),
+      "",
+      "## Bundled npm packages",
+      "",
+      "| Package | Version | License | Author or copyright | Source |",
+      "| --- | --- | --- | --- | --- |",
+      ...bundledPackages.map(pkg => {
+        const owner = pkg.copyright.length ? pkg.copyright.join("; ") : (pkg.author ?? "—");
+        return `| ` + "`" + pkg.name + "`" + ` | ` + "`" + pkg.version + "`" + ` | ` + "`" + pkg.license + "`" + ` | ${cell(owner)} | ${cell(pkg.source)} |`;
+      }),
+      "",
+      "## Lockfile license breakdown",
+      "",
+      "| License | Packages |",
+      "| --- | ---: |",
+      ...counts.map(([lic, count]) => `| ` + "`" + lic + "`" + ` | ${count} |`),
+      "",
+      "## Complete `package-lock.json` inventory",
+      "",
+      "| Package | Version | License | Scope |",
+      "| --- | --- | --- | --- |",
+      ...lockfile.packages.map(pkg =>
+        `| ` + "`" + pkg.name + "`" + ` | ` + "`" + pkg.version + "`" + ` | ` + "`" + pkg.license + "`" + ` | ${scopeLabel(pkg, "en")} |`,
+      ),
+    ];
+
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+export function verifyNoticesMarkdown(
+  repoRoot: string,
+  dir: string,
+  metafiles: readonly Metafile[],
+  options: NoticeOptions = {},
+) {
+  const staticEntries = options.staticEntries ?? staticNotices();
+  const bundled = collectBundledPackages(dir, metafiles);
+  const lockfile = collectLockfilePackages(repoRoot, bundled);
+  const targets = [
+    { file: markdownNoticeEn, expected: renderNoticesMarkdown(staticEntries, bundled, lockfile, "en") },
+    { file: markdownNoticeZh, expected: renderNoticesMarkdown(staticEntries, bundled, lockfile, "zh") },
+  ];
+  for (const { file, expected } of targets) {
+    const absPath = join(repoRoot, file);
+    if (!existsSync(absPath)) throw new Error(`${file} is missing. Run "npm run notices" to generate it.`);
+    const actual = readFileSync(absPath, "utf8").replace(/\r\n?/g, "\n");
+    if (actual !== expected) {
+      throw new Error(`${file} is out of date (differs at line ${firstDiffLine(actual, expected)}). Run "npm run notices" to update it.`);
+    }
+  }
+  return { lockfileEntries: lockfile.totalEntries, uniquePackages: lockfile.packages.length };
+}
+
+export async function writeNoticesMarkdown(repoRoot: string, dir: string, options: NoticeOptions = {}) {
+  const { compileBundle } = await import("./build.ts");
+  const { metafiles } = await compileBundle(dir);
+  const staticEntries = options.staticEntries ?? staticNotices();
+  const bundled = collectBundledPackages(dir, metafiles);
+  const lockfile = collectLockfilePackages(repoRoot, bundled);
+  writeFileSync(join(repoRoot, markdownNoticeEn), renderNoticesMarkdown(staticEntries, bundled, lockfile, "en"), "utf8");
+  writeFileSync(join(repoRoot, markdownNoticeZh), renderNoticesMarkdown(staticEntries, bundled, lockfile, "zh"), "utf8");
+  return { lockfileEntries: lockfile.totalEntries, uniquePackages: lockfile.packages.length };
+}
+
 async function runCli() {
   try {
     const { values } = parseArgs({ options: { check: { type: "boolean" }, dir: { type: "string" } } });
     const targetDir = values.dir ? resolve(values.dir) : orbitRoot;
+    const updateRootMarkdown = !values.dir;
+    const repoRoot = resolve(orbitRoot, "../..");
     if (values.check) {
       const { compileBundle } = await import("./build.ts");
       const { metafiles } = await compileBundle(targetDir);
       const result = verifyNotices(targetDir, metafiles);
-      console.log(`${noticeFileName} is up to date (${result.staticCount} static data notices, ${result.bundledCount} bundled packages, ${result.bytes} bytes)`);
+      if (updateRootMarkdown) {
+        const md = verifyNoticesMarkdown(repoRoot, targetDir, metafiles);
+        console.log(`${noticeFileName}, ${markdownNoticeEn}, and ${markdownNoticeZh} are up to date (${result.staticCount} static data notices, ${result.bundledCount} bundled packages, ${md.lockfileEntries} lockfile entries, ${result.bytes} bytes)`);
+      } else {
+        console.log(`${noticeFileName} is up to date (${result.staticCount} static data notices, ${result.bundledCount} bundled packages, ${result.bytes} bytes)`);
+      }
     } else {
       const result = await writeNotices(targetDir);
-      console.log(`Wrote ${noticeFileName} (${result.staticCount} static data notices, ${result.bundledCount} bundled packages, ${result.bytes} bytes)`);
+      if (updateRootMarkdown) {
+        const md = await writeNoticesMarkdown(repoRoot, targetDir);
+        console.log(`Wrote ${noticeFileName}, ${markdownNoticeEn}, and ${markdownNoticeZh} (${result.staticCount} static data notices, ${result.bundledCount} bundled packages, ${md.lockfileEntries} lockfile entries, ${result.bytes} bytes)`);
+      } else {
+        console.log(`Wrote ${noticeFileName} (${result.staticCount} static data notices, ${result.bundledCount} bundled packages, ${result.bytes} bytes)`);
+      }
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
@@ -435,4 +670,4 @@ async function runCli() {
   }
 }
 
-if (import.meta.main) void runCli();
+if (isEntryPoint(import.meta)) void runCli();

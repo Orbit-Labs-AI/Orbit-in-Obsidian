@@ -1,10 +1,11 @@
-import { choose, consents, createConsent, deleteConsent, listModels, listUsage, status, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, status, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
-  AlertBar, asWritten, Button, component, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
+  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { money } from "./words.ts";
+import { onlyPayer } from "./next.ts";
+import { money, pays } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
 type Usage = Of<typeof listUsage.output>;
@@ -27,49 +28,69 @@ const trying = (ui: { readonly ground: { report(error: unknown): void } }) => {
   return { act, trouble };
 };
 
+/** The first paragraph says it, the others give the facts. */
+const paragraphs = ({ zh, en }: Words): Child => { const other = en.split("\n"); return zh.split("\n").map((one, at) => h(SettingIntro, { key: at, lead: at === 0, text: [one, other[at] ?? ""] })); };
+
 /** What only an account is missing for may be chosen: the page then asks for the account. */
 const lacksAccount = (blocked: Blocked) => /^(no-account|which-account|account-|accounts-)/.test(blocked.why);
-const rank = ({ blocked }: Option) => !blocked ? 0 : lacksAccount(blocked) ? 1 : 2;
+/** First what can answer, then the models of a provider at which he has an account, then those that need one, and last what can't be chosen. */
+const rank = ({ blocked, provider }: Option, mine: ReadonlySet<string>) => !blocked ? 0 : !lacksAccount(blocked) ? 3 : mine.has(provider) ? 1 : 2;
 const priceOf = ({ price, dearest }: Pick<Option, "price" | "dearest">): Words => !dearest.read && !dearest.written ? { zh: "价格未知", en: "price unknown" }
   : { zh: `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元`, en: `about $${price.read} to read and $${price.written} to write a million tokens` };
 
 const PickModel = component({
-  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: parts, ...quiet,
+  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<() => Promise<void>>() }, ...quiet,
 }, ui => {
-  const { screen, stay } = ui.props.peek(), all = state<readonly Option[]>([]), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
+  const { screen, stay, goOn } = ui.props.peek(), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
   const levelFor = ({ levels }: Option) => levels.find(one => one === level.peek()) ?? levels.find(one => one === "medium") ?? levels[0] ?? "";
+  const pick = (one: Option) => { level.value = levelFor(one); picked.value = one.model; };
+  const mine = derived(() => accounts.value && new Set(accounts.value.filter(one => one.state === "ready").map(one => one.provider)));
+  const all = derived(() => { const own = mine.value; return own ? listed.value.toSorted((a, b) => rank(a, own) - rank(b, own)) : []; });
+  /** The account that this choice takes along: the dialog names it above the button. */
+  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => [...stay.all(consents)].some(row => row.account === account && row.notice)));
   let begun = false;
-  ui.life.own(stay.answer(listModels, {}, ({ models, blocked }) => {
-    all.value = [...models].sort((a, b) => rank(a) - rank(b));
-    closed.value = blocked?.says ?? null;
-  }, () => { closed.value = failed; }));
+  /** Who chooses for the first time finds the usual model of his own account marked. */
+  const offer = () => { const [first] = all.peek(); if (begun && !picked.peek() && first && rank(first, mine.peek()!) < 2) pick(first); };
+  ui.life.own(stay.answer(listModels, {}, ({ models, blocked }) => { listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
+  ui.life.own(stay.answer(listAccounts, {}, answer => { accounts.value = answer.accounts; offer(); }, () => { closed.value = failed; }));
   ui.life.own(stay.answer(status, {}, ({ choice }) => {
     if (begun) return;
     begun = true;
     if (choice && !picked.peek()) { picked.value = choice.model; level.value = choice.level ?? ""; }
+    offer();
   }));
+  const use = (one: Option, event: Event) => act(async () => {
+    const press = screen.pressed(event), payer = payerOf(one);
+    await stay.call(choose, { model: one.model, level: level.peek() });
+    if (payer) await stay.call(chooseAccount, { account: payer.account }, { press });
+    screen.close();
+    await goOn();
+  });
   const optionOf = (one: Option): PickerOption => {
-    const { model, name, providerName, blocked } = one, refused = blocked && rank(one) === 2 ? pair(blocked.says) : undefined;
+    const { model, name, providerName, blocked } = one, refused = blocked && !lacksAccount(blocked) ? pair(blocked.says) : undefined;
     return { id: model, label: asWritten(name), group: asWritten(providerName), keywords: [model, providerName], ...(refused ? { refused } : { note: pair(priceOf(one)) }) };
   };
   const spec = {
     label: ["模型", "Model"], options: () => all.value.map(optionOf), kind: "models", workspace: "personal", wakeableOnly: false, multiple: false, selectedIds: () => picked.value ? [picked.value] : [],
     query, showSearch: true, inline: false, onClose() {},
-    onSelect: ({ id }: PickerOption) => { const one = all.peek().find(({ model }) => model === id)!; level.value = levelFor(one); picked.value = id; },
+    onSelect: ({ id }: PickerOption) => pick(all.peek().find(({ model }) => model === id)!),
   } as const;
   return () => {
-    const one = all.value.find(({ model }) => model === picked.value);
+    const one = all.value.find(({ model }) => model === picked.value), payer = one && payerOf(one);
     if (closed.value) return h(AlertBar, { tone: "crit", text: pair(closed.value) });
     if (!all.value.length) return h(LoadingState, { kind: "line" });
     return h(SettingSheet, { act: h(Button, {
       label: one ? [`用 ${one.name}`, `Use ${one.name}`] : ["使用这个模型", "Use this model"], tone: "main", blocked: one ? undefined : ["先选一个模型", "Choose a model first"],
-      onPress: ({ event }) => act(async () => { await stay.call(choose, { model: picked.peek(), level: level.peek() }, { press: screen.pressed(event) }); screen.close(); }),
+      onPress: ({ event }) => one && use(one, event),
     }) },
     h(PickerList, { spec }),
-    one && one.levels.length > 1 && [
-      h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
-      h(Segmented, { label: ["思考档位", "Thinking level"], value: level, options: one.levels.map(id => ({ id, label: pair(levelName(id)) })) }),
-    ],
+    one && one.levels.length > 1 && h(Disclosure, { label: ["思考档位", "Thinking level"], place: "model.level", folds: [{
+      id: "level", says: [`思考档位：${levelName(level.value).zh}`, `Thinking level: ${levelName(level.value).en}`], draw: () => [
+        h(Segmented, { label: ["思考档位", "Thinking level"], value: level, options: one.levels.map(id => ({ id, label: pair(levelName(id)) })) }),
+        h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
+      ],
+    }] }),
+    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label === one.providerName ? "" : `“${payer.label}”`)) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });
@@ -77,9 +98,9 @@ const PickModel = component({
 function limitsOf({ answer, month: { limit } }: Terms): Words {
   const tokens = answer && count(answer);
   if (tokens && limit) return { zh: `一次回答最多 ${tokens} 个 Token，这台设备每月最多约 ${limit} 美元，都可以在设置里改。`, en: `An answer has at most ${tokens} tokens, and this device spends at most about $${limit} a month. Both can be changed in the settings.` };
-  if (tokens) return { zh: `一次回答最多 ${tokens} 个 Token。每月费用没有设上限。`, en: `An answer has at most ${tokens} tokens. No limit is set for a month.` };
-  if (limit) return { zh: `这台设备每月最多约 ${limit} 美元。一次回答多长，由模型决定。`, en: `This device spends at most about $${limit} a month. How long an answer gets is up to the model.` };
-  return { zh: "每月费用和一次回答的长度都没有设上限。", en: "No limit is set for a month or for the length of an answer." };
+  if (tokens) return { zh: `单次回答最多 ${tokens} 个 Token，每月费用未设限额。`, en: `An answer has at most ${tokens} tokens. No monthly limit is set.` };
+  if (limit) return { zh: `这台设备每月最多约 ${limit} 美元，单次回答长度由模型决定。`, en: `This device spends at most about $${limit} a month. Answer length is up to the model.` };
+  return { zh: "每月费用和单次回答长度均未设限额。", en: "No monthly spending limit or answer length limit is set." };
 }
 
 const ReadTerms = component({
@@ -119,10 +140,10 @@ const ReadTerms = component({
       ? h(Button, { label: ["同意发送", "Agree"], tone: "main", blocked: ready ? undefined : ["正在准备…", "Getting ready…"], onPress: ({ event }) => agree(terms, event) })
       : h(Button, { label: ["不再发送", "Stop sending"], onPress: ({ event }) => act(async () => { await stay.call(deleteConsent, { account: terms.account }, { press: screen.pressed(event) }); screen.close(); }) }) },
     open && before.value !== null && h(AlertBar, { tone: "warn", text: pair(blocked.says) }),
-    h(SettingIntro, { text: pair(terms.disclosure) }),
+    paragraphs(terms.disclosure),
     h(SettingIntro, { text: pair(limitsOf(terms)) }),
     !open && h(SettingIntro, { text: [`你已经同意。选“不再发送”后，经“${terms.accountLabel}”不会再发出任何内容，直到你重新同意。`, `You have agreed. After “Stop sending”, nothing more goes out through “${terms.accountLabel}” until you agree again.`] }),
-    open && before.value && h(Disclosure, { label: ["上次同意时读到的", "What you read last time"], place: "model.before", folds: [{ id: "before", says: ["上次同意时读到的", "What you read last time"], draw: () => before.value && h(SettingIntro, { text: pair(before.value) }) }] }),
+    open && before.value && h(Disclosure, { label: ["上次同意时读到的", "What you read last time"], place: "model.before", folds: [{ id: "before", says: ["上次同意时读到的", "What you read last time"], draw: () => before.value && paragraphs(before.value) }] }),
     said);
   };
 });
@@ -135,19 +156,19 @@ function useOf({ cost, requests, read, written, atMost }: Spent) {
 }
 
 const MonthUse = component({
-  id: "model-month", name: ["本月用量", "Use of this month"], purpose: ["按模型和账号列出本月估算的费用。", "Lists what this month has cost by estimate, by model and account."], props: parts, ...quiet,
+  id: "model-month", name: ["本月用量", "This month’s usage"], purpose: ["按模型和账号列出本月估算的费用。", "Lists estimated cost this month by model and account."], props: parts, ...quiet,
 }, ui => {
   const { stay } = ui.props.peek(), usage = state<Usage | null>(null), trouble = state<Words | null>(null);
   ui.life.own(stay.answer(listUsage, {}, answer => { usage.value = answer; }, () => { trouble.value = failed; }));
   return (): Child => {
     if (trouble.value) return h(AlertBar, { tone: "crit", text: pair(trouble.value) });
     if (!usage.value) return h(LoadingState, { kind: "line" });
-    const { month, cost, limit, lines } = usage.value, spent = money(cost);
-    if (!lines.length) return h(SettingIntro, { text: [`${month}：这台设备还没有向模型提问。`, `${month}: this device has not asked a model yet.`] });
+    const { cost, limit, lines } = usage.value, spent = money(cost);
+    if (!lines.length) return h(SettingIntro, { lead: true, text: ["这台设备本月还没有向模型提问。", "This device has not asked a model this month."] });
     return [
-      h(SettingIntro, { text: limit
-        ? [`${month}：这台设备到现在${spent.zh}，每月上限 ${limit} 美元。`, `${month}: this device has spent ${spent.en} so far. The limit for a month is $${limit}.`]
-        : [`${month}：这台设备到现在${spent.zh}，没有设每月上限。`, `${month}: this device has spent ${spent.en} so far. No limit is set for a month.`] }),
+      h(SettingIntro, { lead: true, text: limit
+        ? [`这台设备本月目前${spent.zh}，每月限额 ${limit} 美元。`, `This device has spent ${spent.en} so far this month. The monthly limit is $${limit}.`]
+        : [`这台设备本月目前${spent.zh}，未设每月限额。`, `This device has spent ${spent.en} so far this month. No monthly limit is set.`] }),
       ...lines.map(one => h(SettingItemRow, {
         key: `${one.model} ${one.account}`, icon: "sparkles", beside: useOf(one),
         name: one.label ? [`${one.name}，${one.label}`, `${one.name}, ${one.label}`] : [`${one.name}，已移除的账号`, `${one.name}, removed account`],
@@ -157,6 +178,6 @@ const MonthUse = component({
   };
 });
 
-export const picker: Draw = (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay })); };
+export const picker = (goOn: () => Promise<void>): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn })); };
 export const reader: Draw = (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay })); };
 export const spendingView: Draw = (screen, stay) => { mount(screen, stay, () => h(MonthUse, { screen, stay })); };

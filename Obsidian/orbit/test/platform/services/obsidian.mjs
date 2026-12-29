@@ -25,6 +25,7 @@ async function enableOrbit(host) {
       throw new Error("Orbit services failed to start: " + document.querySelector(".notice")?.textContent);
     }
     const { services, running } = plugin;
+    if (running.host.clock !== services.clock) throw new Error("The kernel did not share the host clock");
     return {
       desktop: services.desktop,
       form: running.host.form,
@@ -70,6 +71,21 @@ async function disableOrbit(host) {
     };
   });
   assert.deepEqual(result, { locks: 0, closed: true, timers: 0, workers: 0, processes: 0, printing: 0, leaving: 0 });
+}
+
+async function testClosedServices(host, url) {
+  const before = arrivals.length;
+  const result = await host.eval(async base => {
+    const { entries, processes, net } = window.app.plugins.plugins.orbit.services;
+    const signal = new AbortController().signal;
+    const provider = (id, module) => entries.find(([token]) => token.id === id)[1].for({ module, by: { person: "me" }, signal });
+    let blocked = false;
+    try { await provider("net", "model").fetch({ url: base + "/ok", why: "test", most: 100 }, signal); }
+    catch (error) { blocked = error.code === "off"; }
+    return { blocked, sent: net.stats.starts, started: processes?.stats.starts ?? 0, manual: provider("web", "card").needsPress };
+  }, url);
+  assert.deepEqual(result, { blocked: true, sent: 0, started: 0, manual: true });
+  assert.equal(arrivals.length, before);
 }
 
 async function testFiles(host, vaultPath, tag) {
@@ -195,14 +211,22 @@ async function testSurroundings(host, desktop) {
       }
       window.app.changeTheme(beforeDark ? "obsidian" : "moonstone");
       await new Promise(r => setTimeout(r, 100));
-      return { beforeDark, afterDark, changesCount: changes.length, popoutChecked };
+      const { form, platform, macKeys } = surroundings.service;
+      return { beforeDark, afterDark, changesCount: changes.length, popoutChecked, form, platform, macKeys };
     } finally {
       plugin.services.bridge.emit = orig;
     }
   }, desktop);
   assert.notEqual(result.beforeDark, result.afterDark);
   assert.ok(result.changesCount >= 1);
-  if (desktop) assert.equal(result.popoutChecked, true);
+  if (desktop) {
+    assert.equal(result.popoutChecked, true);
+    assert.equal(result.form, "computer");
+    assert.equal(result.macKeys, result.platform === "mac");
+  } else {
+    assert.ok(["tablet", "phone"].includes(result.form));
+    assert.equal(result.platform, result.form);
+  }
 }
 
 async function testOpenAnswer(host, serverBase, desktop) {
@@ -336,7 +360,7 @@ async function testNetSecretsClipboardLeaving(host, serverBase, desktop) {
 }
 
 async function testDesktopProcessesAndPrinting(host) {
-  const result = await host.eval(async () => {
+  const result = await host.eval(async ({ program, fixture }) => {
     const plugin = window.app.plugins.plugins.orbit;
     const { processes, printing } = plugin.services;
     const runRes = await processes.service.run({
@@ -346,8 +370,7 @@ async function testDesktopProcessesAndPrinting(host) {
     const outText = new TextDecoder().decode(runRes.out).trim();
 
     const sleeper = processes.service.open({
-      program: "/bin/sh",
-      args: ["-c", "echo $$; exec sleep 60"],
+      program, args: [fixture, "stubborn"],
     }, new AbortController().signal);
     const first = await sleeper.out[Symbol.asyncIterator]().next();
     const spawnedPid = Number(new TextDecoder().decode(first.value).trim());
@@ -371,7 +394,7 @@ async function testDesktopProcessesAndPrinting(host) {
       pdfHeader,
       printingActive: printing?.activeCount ?? 0,
     };
-  });
+  }, { program: process.execPath, fixture: join(import.meta.dirname, "../desktop/program.mjs") });
 
   assert.equal(result.code, 0);
   assert.equal(result.outText, "orbit-process-ok");
@@ -379,7 +402,7 @@ async function testDesktopProcessesAndPrinting(host) {
   assert.equal(result.activeBeforeUnload, 1);
   assert.ok(result.spawnedPid > 0);
   assert.equal(isAlive(result.spawnedPid), true);
-  if (result.pdfHeader) assert.equal(result.pdfHeader, "%PDF-");
+  assert.equal(result.pdfHeader, "%PDF-");
   assert.equal(result.printingActive, 0);
 
   await disableOrbit(host);
@@ -480,12 +503,14 @@ try {
 
     console.log("Desktop borrowed internals:", JSON.stringify(desktopState.borrowed));
     await host.cdp.send("Performance.enable");
+    await testClosedServices(host, serverBase);
     await testFiles(host, device.vault, "desktop");
     await testSurroundings(host, true);
     await testNetSecretsClipboardLeaving(host, serverBase, true);
     await testOpenAnswer(host, serverBase, true);
     await testWorkerInObsidian(host);
     await testDesktopProcessesAndPrinting(host);
+    console.log("Desktop device, shared clock and program unload verified");
     await host.cdp.send("HeapProfiler.collectGarbage");
     const { metrics: mBefore } = await host.cdp.send("Performance.getMetrics");
     const listenersBefore = mBefore.find(m => m.name === "JSEventListeners").value;
@@ -519,6 +544,7 @@ try {
     assert.ok(!phoneState.borrowed.checked.includes("electronPrint"));
 
     console.log("Phone borrowed internals:", JSON.stringify(phoneState.borrowed));
+    await testClosedServices(host, serverBase);
     await testFiles(host, device.vault, "phone");
     await testSurroundings(host, false);
     await testNetSecretsClipboardLeaving(host, serverBase, false);
@@ -538,8 +564,8 @@ try {
     const report = await host.quit();
     assert.ok(report.gone && report.portClosed, JSON.stringify(report));
     console.log("Quit:", report.how);
-    assert.deepEqual(host.consoleErrors, []);
   }
+  assert.deepEqual(host.consoleErrors, []);
   assert.equal(await readFile(join(device.vault, "unsaved-words.txt"), "utf8"), "kept on quit");
 } finally {
   await new Promise(resolve => server.close(() => resolve()));

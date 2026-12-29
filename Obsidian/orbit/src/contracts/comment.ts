@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
@@ -6,9 +7,12 @@ import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop }
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
+import { versionMarks } from "./history.ts";
 import { waiting } from "./inbox.ts";
+import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
+import { decisions } from "./decision.ts";
 import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -251,7 +255,7 @@ export const replyTo = operation({
   name: { zh: "回复", en: "Reply" },
   what: {
     zh: "在讨论中作答；已解决的讨论会重新打开。要避免漏看新回复，把 comment.get 给出的 revision 作为 expect 传入。",
-    en: "Answers in a thread; a resolved one is open again. To answer nothing that you haven’t read, give the revision of comment.get back as expect.",
+    en: "Answers in a thread; a resolved one is open again. To answer nothing that you haven’t read, give the revision of comment.get back as `expect`.",
   },
   input: shape({
     thread: threadKey,
@@ -638,7 +642,7 @@ export const listThreads = operation({
       comments: whole(0, 100_000),
       first: orNull(remark),
       last: orNull(remark),
-      revision: text(400, { zh: "写入时作为 expect 传回", en: "Give it back as expect when you write" }),
+      revision: text(400, { zh: "写入时作为 expect 传回", en: "Give it back as `expect` when you write" }),
     }), 100),
     all: whole(0, 10_000_000, { zh: "一共多少段", en: "How many there are in all" }),
     more,
@@ -669,7 +673,7 @@ export const getThread = operation({
     ...where,
     resolved: orNull(shape({ by: writer, at: orNull(moment()) })),
     passages: list(passageReport, mostPassages, { zh: "所指的原文；整篇笔记或条目没有", en: "The passages it points at; none for a whole note or an item" }),
-    revision: text(400, { zh: "写入时作为 expect 传回", en: "Give it back as expect when you write" }),
+    revision: text(400, { zh: "写入时作为 expect 传回", en: "Give it back as `expect` when you write" }),
     comments: list(shape({
       comment: commentKey,
       after: orNull(commentKey),
@@ -705,7 +709,7 @@ export const updateComment = operation({
   name: { zh: "修改评论", en: "Change a comment" },
   what: {
     zh: "换掉自己评论的文字，以前的每一版仍可查看。把读到的 revision 作为 expect 传入。Agent 只能改自己写的、之后没有人改过的评论。",
-    en: "Replaces the words of one’s own comment; every earlier wording can still be read. Give the revision that you read back as expect. An agent changes only what it wrote itself and nobody has changed since.",
+    en: "Replaces the words of one’s own comment; every earlier wording can still be read. Give the revision that you read back as `expect`. An agent changes only what it wrote itself and nobody has changed since.",
   },
   input: shape({ comment: commentKey, ...words }),
   writes: [writes(comments, { fields: ["said"] })],
@@ -880,7 +884,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, registeredFiles, seen, tasks],
+  reads: [passages, registeredFiles, seen, tasks, decisions],
   operations: {
     addPassage,
     createComment,
@@ -907,6 +911,7 @@ export const commentModule = contract({
   settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
     give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
@@ -924,9 +929,11 @@ export const commentModule = contract({
       ],
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
+    give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
+    give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },
@@ -996,7 +1003,7 @@ export const commentModule = contract({
   },
   skill: {
     zh: "用 comment.list 按笔记、条目、状态、参与者或关键词列出讨论（翻页位置失效时去掉 after 从头重查），再用 comment.get 读完整段讨论及其所指原文。回答写进原来的讨论：comment.reply，并把读到的 revision 作为 expect；被拒绝为 changed 时先读新回复。回答请求时用 <请求>/reply 作为键，重试也用同一个键；提示 reused 或 taken 说明已经答过，不要换键再写。comment.resolve 必须带 expect，只在事情确实说清楚时用。",
-    en: "Find threads by note, item, state, participant or words with comment.list (if after is stale, request again from the start without it), then read the whole thread and its passages with comment.get first. Answer in the same thread with comment.reply and give the revision that you read as expect; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; reused or taken means that it was answered already, so never write it under another key. comment.resolve needs expect; use it only when the matter is settled.",
+    en: "Find threads by note, item, state, participant or words with comment.list (if after is stale, request again from the start without it), then read the whole thread and its passages with comment.get first. Answer in the same thread with comment.reply and give the revision that you read as `expect`; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; `reused` or taken means that it was answered already, so never write it under another key. comment.resolve needs `expect`; use it only when the matter is settled.",
   },
 });
 

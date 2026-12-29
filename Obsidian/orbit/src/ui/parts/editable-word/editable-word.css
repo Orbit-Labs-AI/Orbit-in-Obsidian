@@ -1,47 +1,47 @@
 @layer orbit.parts {
   .orbit-editable-word {
-    --orbit-below: 5px;
+    --orbit-below: max(1px, calc((24.5px - 1.2em) / 2));
+    --orbit-air: 3px;
     margin-inline: 0;
-    padding: var(--orbit-below) 3px;
+    padding: var(--orbit-below) var(--orbit-air);
     border-radius: var(--radius-s);
-    background: linear-gradient(var(--orbit-pen), var(--orbit-pen)) 0 calc(100% + 3px) / 100% 1px no-repeat;
-    background-origin: content-box;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
     overflow-wrap: anywhere;
     cursor: pointer;
   }
 
+  /* Among running words a line says which of them can be changed. */
+  .orbit-sentence-pattern .orbit-editable-word:not([data-state="locked"], [data-state="wrong"]) {
+    background: linear-gradient(var(--orbit-pen), var(--orbit-pen)) 0 calc(100% + 3px) / 100% 1px no-repeat;
+    background-origin: content-box;
+  }
+
+  .orbit-sentence-pattern .orbit-editable-word[data-missing]:not([data-state="locked"], [data-state="wrong"]) {
+    background-image: repeating-linear-gradient(90deg, var(--orbit-pen) 0 5px, transparent 5px 9px);
+  }
+
   /* In a sentence the next sign follows the word directly: its air hangs over the edge. */
   .orbit-sentence-pattern .orbit-editable-word { --orbit-air: 3px; margin-inline: calc(-1 * var(--orbit-air)); }
   .orbit-sentence-pattern .orbit-editable-word[data-tiny] { --orbit-air: 5px; margin-inline: calc(-1 * var(--orbit-air)); }
   .orbit-sentence-pattern .orbit-editable-word[data-tiny="1"] { --orbit-air: 8px; margin-inline: calc(-1 * var(--orbit-air)); }
+  .orbit-sentence-pattern .orbit-editable-word:has(+ .orbit-unfolding-action) { margin-inline-end: 0; }
+  .orbit-sentence-pattern .orbit-editable-word + .orbit-unfolding-action { margin-inline-start: 2px; }
 
   .orbit-editable-word:focus-visible {
     outline-offset: -2px;
   }
 
-  .orbit-editable-word[data-short] {
-    white-space: nowrap;
-  }
-
   .orbit-editable-word[data-tiny] {
-    margin-inline: 0;
-    padding-inline: 5px;
+    --orbit-air: 5px;
   }
 
   .orbit-editable-word[data-tiny="1"] {
-    margin-inline: 0;
-    padding-inline: 8px;
+    --orbit-air: 8px;
   }
 
-  .orbit-editable-word:is(:hover, [aria-expanded="true"]) {
-    background-color: var(--orbit-near);
-  }
-
-  .orbit-editable-word[data-missing] {
-    background-image: repeating-linear-gradient(90deg, var(--orbit-pen) 0 5px, transparent 5px 9px);
-    color: var(--orbit-soft);
+  .orbit-editable-word:not([data-state="locked"]):is(:hover, [aria-expanded="true"]) {
+    background-color: var(--orbit-touched);
   }
 
   .orbit-editable-word[data-tone="crit"] { color: var(--orbit-crit); }
@@ -49,24 +49,13 @@
   .orbit-editable-word[data-tone="ai"] { color: var(--orbit-ai); }
 
   .orbit-editable-word[data-state="locked"] {
-    background-image: none;
     color: var(--orbit-soft);
     cursor: default;
   }
 
-  .orbit-editable-word[data-state="wrong"] {
-    background-image: none;
-    text-decoration: underline wavy 1.5px var(--orbit-crit);
-    text-decoration-skip-ink: none;
-    text-underline-offset: 0.3em;
-  }
-
-  .orbit-editable-word[data-state="changing"] {
-    background-color: var(--orbit-near);
-  }
-
   .orbit-editable-word[data-state="changed"] {
-    background-color: color-mix(in oklab, var(--orbit-here) 13%, var(--orbit-ground));
+    background-color: var(--orbit-chosen);
+    color: var(--orbit-ink);
   }
 
   .orbit-editable-word-sign {
@@ -138,7 +127,7 @@
   @media (hover: none) {
     .orbit-editable-word {
       --orbit-below: calc((45px - 1.2em) / 2);
-      padding-inline: 5px;
+      --orbit-air: 5px;
     }
 
     .orbit-editable-word:not(.orbit-sentence-pattern *) {
@@ -155,12 +144,11 @@
     }
 
     .orbit-editable-word[data-tiny] {
-      padding-inline: 7px;
+      --orbit-air: 7px;
     }
 
     .orbit-editable-word[data-tiny="1"] {
-      margin-inline: 0;
-      padding-inline: 14px;
+      --orbit-air: 14px;
     }
   }
 

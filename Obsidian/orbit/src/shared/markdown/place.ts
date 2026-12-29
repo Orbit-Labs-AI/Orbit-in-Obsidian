@@ -27,17 +27,6 @@ export type Found =
 export interface Shift { mapPos(at: number, side?: number): number; readonly invertedDesc: Shift }
 export interface Step extends Shift { iterChanges(each: (from: number, to: number, start: number, end: number, insert: { toString(): string }) => void, individual?: boolean): void }
 
-export interface Places {
-  placeOf(tree: MarkdownTree, file: FileKey, spot: Spot | null): Place
-  nameOf(tree: MarkdownTree, block: Block): Place
-  find(tree: MarkdownTree, place: Place, isSource?: boolean): Found
-  follow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves | null): Found
-  spanOf(tree: MarkdownTree, spot: Spot): Span
-  versionOf(tree: MarkdownTree): Version
-  linkTo(place: Place): string
-  fromLink(link: string, file: (path: string) => FileKey | null): { readonly place: Place; readonly heading?: string } | null
-}
-
 export const spotOf = (blocks: readonly Block[], section = false, words: Span | null = null): Spot => ({ blocks: blocks as [Block, ...Block[]], section, words })
 type PlainFound =
   | { readonly state: "same" | "changed"; readonly at: Spot; readonly by: How }
@@ -204,6 +193,20 @@ export function read(place: Place): Written | null {
 
 type Hit = { state: "same" | "changed"; block: Block; by: How } | { state: "unsure"; among: readonly Block[] } | { state: "gone"; near: Block | null }
 
+function landmarks(units: Units, prefix: string): readonly Unit[] {
+  let byPrefix = units.near
+  if (!byPrefix) {
+    byPrefix = new Map()
+    for (const unit of units.all) {
+      const key = unit.key.slice(0, NEAR), group = byPrefix.get(key)
+      if (group) group.push(unit)
+      else byPrefix.set(key, [unit])
+    }
+    units.near = byPrefix
+  }
+  return byPrefix.get(prefix)?.filter(unit => isLandmark(units, unit)) ?? []
+}
+
 function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | null = null): Hit {
   if (point.id !== undefined) {
     const named = tree.named(point.id)
@@ -215,7 +218,7 @@ function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | nul
 
   const seat = (at: Side, step: 1 | -1): number => {
     if (at.key === EDGE) return step > 0 ? at.steps - 1 : all.length - at.steps
-    const marks = at.key === NOBODY ? [] : all.filter(unit => unit.key.startsWith(at.key) && isLandmark(units, unit))
+    const marks = at.key === NOBODY ? [] : landmarks(units, at.key)
     return marks.length === 1 ? marks[0]!.index + step * at.steps : -1
   }
   const left = seat(proof.before, 1), right = seat(proof.after, -1), seated = left === right ? all[left] : undefined

@@ -15,7 +15,7 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import { derived, modOf, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
+import { derived, modOf, state, type Host, type Language, type Line } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import { featureRows, switchable, switchOn } from "./switches.ts";
@@ -68,13 +68,6 @@ function envOf(stay: SettingsStay, modules: readonly ModuleState[]): SettingEnv 
     carrier: stay.carrier,
     activeModules: new Set(modules.filter(m => m.state !== "off").map(m => m.id)),
   };
-}
-
-function advancedIntro(page: Page): Words {
-  return [
-    `“${page.name.zh}”里少数人会改的设置。不确定时保持原样即可。`,
-    `What few people change in “${page.name.en}”. When in doubt, leave it as it is.`,
-  ];
 }
 
 function changedSummary(count: number, language: Language): string {
@@ -294,9 +287,8 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     const what = lineOf(page.what, here);
 
     const groups: TabGroup[] = [
-      {
+      ...page.id === "general" ? [] : [{
         id: `${page.id}.intro`,
-        plain: true,
         rows: [
           {
             id: `${page.id}.what`,
@@ -308,7 +300,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             draw: drawn.draw(`${page.id}.what`, [what.zh], () => drawIntroRow(options.host, toWords(what))),
           },
         ],
-      },
+      }],
       ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts }] : []),
       ...mainGroups,
     ];
@@ -330,22 +322,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
         },
         warns: () => false,
         shown: () => true,
-        groups: [
-          {
-            id: `${page.id}.advanced.intro`,
-            plain: true,
-            rows: [{
-              id: `${page.id}.advanced.what`,
-              name: "",
-              desc: "",
-              aliases: [],
-              searchable: false,
-              shown: () => true,
-              draw: drawn.draw(`${page.id}.advanced.what`, [], () => drawIntroRow(options.host, advancedIntro(page))),
-            }],
-          },
-          ...advancedGroups,
-        ],
+        groups: advancedGroups,
       };
       groups.push({
         id: `${page.id}.advanced-entry`,
@@ -354,8 +331,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     }
 
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
-    const tellsSetting = (page.tells ? settingsById.get(page.tells) : undefined)
-      ?? (page.id === "general" && !tellsPart ? settingsById.get("ui.language") : undefined);
+    const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
     pageEntries.push({
       id: page.id,
       name: sayName(page.name, language),
@@ -372,7 +348,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             : shortValueOf(tellsSetting, val, mod);
           return words[language === "zh" ? 0 : 1];
         }
-        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(), language);
+        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(options.stay.workspace), language);
         return "";
       },
       warns: () => partsHere.some(p => Boolean(p.data.warns?.())),
@@ -397,14 +373,14 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
-  const catalog = state({ modules: latestModules, pages: new Map<string, string>() });
+  const catalog = state({ modules: latestModules, parts: latestParts, pages: new Map<string, string>() });
   const { finds, stay, tab, host, mod = modOf(host) } = options;
-  const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, catalog.value.modules), modules: () => catalog.value.modules, pages: () => catalog.value.pages });
+  const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, catalog.value.modules), modules: () => catalog.value.modules, parts: () => catalog.value.parts, pages: () => catalog.value.pages });
 
   /** The list of pages makes room for the results. */
   const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
     const pages = new Map(groups.flatMap(({ rows }) => rows.map(({ id, desc }) => [id, desc] as const)));
-    catalog.value = { modules: latestModules, pages };
+    catalog.value = { modules: latestModules, parts: latestParts, pages };
     if (!searches || !pages.size) return groups;
     const idle = () => !finds.now.query.peek().trim();
     return [
@@ -443,7 +419,6 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     const watched = new Map<string, Setting>();
     for (const page of PAGES) {
       if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
-      else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
       for (const group of page.groups) {
         if (group.level !== "advanced") continue;
         for (const s of byId.values()) {

@@ -99,28 +99,28 @@ test("changing destination, route api, cached read price or tier step invalidate
   notStrictEqual(otherHost.notice, base.notice);
   strictEqual(withheld(otherHost, yes(base))?.why, "consent");
 
-  const otherApi = termsOf({ ...basePlan, handle: { ...basePlan.handle, api: "openai-responses" } }, month);
+  const otherApi = termsOf({ ...basePlan, model: { ...basePlan.model, api: "openai-responses" } }, month);
   strictEqual(otherApi.disclosure.en, base.disclosure.en);
   notStrictEqual(otherApi.notice, base.notice);
   strictEqual(withheld(otherApi, yes(base))?.why, "consent");
 
-  const otherCacheRead = termsOf({ ...basePlan, handle: { ...basePlan.handle, cost: { ...basePlan.handle.cost, cacheRead: basePlan.handle.cost.cacheRead + 0.5 } } }, month);
+  const otherCacheRead = termsOf({ ...basePlan, model: { ...basePlan.model, cost: { ...basePlan.model.cost, cacheRead: basePlan.model.cost.cacheRead + 0.5 } } }, month);
   strictEqual(otherCacheRead.disclosure.en, base.disclosure.en);
   notStrictEqual(otherCacheRead.notice, base.notice);
   strictEqual(withheld(otherCacheRead, yes(base))?.why, "consent");
 
-  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.type === "chat" && m.cost.tiers?.length)!;
+  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.cost.tiers?.length)!;
   const tieredAccount = { ...work, provider: tieredModel.p.id };
-  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.type === "chat" ? tieredModel.m.supportedThinkingLevels[0] : undefined });
+  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.supportedThinkingLevels[0] });
   if ("why" in tieredPlan) throw new Error(tieredPlan.says.en);
   const tieredBase = termsOf(tieredPlan, month);
   const movedStep = termsOf({
     ...tieredPlan,
-    handle: {
-      ...tieredPlan.handle,
+    model: {
+      ...tieredPlan.model,
       cost: {
-        ...tieredPlan.handle.cost,
-        tiers: tieredPlan.handle.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
+        ...tieredPlan.model.cost,
+        tiers: tieredPlan.model.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
       },
     },
   }, month);
@@ -142,7 +142,7 @@ test("the words name recipient, address, payer and the highest price in both lan
 test("changed and unreadable usage messages give plain next steps in both languages", { tags: ["model.disclosure", "model.cost-limit"] }, () => {
   const changed = withheld(terms(), yes(), "old-seal");
   strictEqual(changed?.why, "changed");
-  match(changed!.says.en, /review the new terms/i);
+  match(changed!.says.en, /check the new terms/i);
   strictEqual(/look at what holds now/i.test(changed!.says.en), false);
   match(changed!.says.zh, /查看新的条件/);
 
@@ -162,10 +162,10 @@ test("changed and unreadable usage messages give plain next steps in both langua
 
 test("whoever agreed before and is asked again reads what has changed since", { tags: ["model.disclosure"] }, () => {
   const had = terms(), given = [{ ...yes()[0]!, read: readOf(had) }], asks = (now: typeof had, before = given) => withheld(now, before)!.says.en;
-  match(asks(terms(priced({ output: 999 }))), /You agreed before, but since then the price is another one/);
-  match(asks(terms({ accounts: [{ ...work, revision: 2 }] })), /has another key/);
+  match(asks(terms(priced({ output: 999 }))), /You agreed before, but since then the price has changed/);
+  match(asks(terms({ accounts: [{ ...work, revision: 2 }] })), /uses a different key/);
   match(asks({ ...had, notice: "other", disclosure: { zh: "新", en: "New" } }), /the wording has changed/);
   match(asks({ ...had, notice: "other", destination: "https://example.org/v1" }), /text now goes to example\.org/);
-  match(asks({ ...had, notice: "other" }, [yes()[0]!] as never), /the address, the price, the key or the wording is another one/);
+  match(asks({ ...had, notice: "other" }, [yes()[0]!] as never), /the address, price, key, or wording has changed/);
   match(asks(had, [{ ...given[0]!, notice: "" }]), /You have to agree first/);
 });

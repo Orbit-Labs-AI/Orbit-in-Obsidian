@@ -1,9 +1,31 @@
-declare const ORBIT_WORKERS: Record<string, string>;
+import { gunzipSync } from "fflate";
+import { compressedBytes } from "../shared/compressed-bytes.ts";
+
+declare const ORBIT_WORKERS: Record<string, string | readonly string[]>;
+
+export function unpack(packed: string) {
+  return gunzipSync(compressedBytes(packed, atob));
+}
+
+class WorkerSources {
+  readonly #sources = new Map<string, Blob>();
+
+  get(id: string): Blob {
+    const cached = this.#sources.get(id);
+    if (cached) return cached;
+    const packed = ORBIT_WORKERS[id];
+    if (typeof packed !== "string" && !Array.isArray(packed)) throw new Error(`Unknown worker: ${id}`);
+    const parts = typeof packed === "string" ? [unpack(packed)] : packed.map((part, index) => index % 2 ? part : unpack(part));
+    const source = new Blob(parts, { type: "text/javascript" });
+    this.#sources.set(id, source);
+    return source;
+  }
+}
+
+const sources = new WorkerSources();
 
 export function startWorker(id: string): Worker {
-  const source = ORBIT_WORKERS[id];
-  if (typeof source !== "string") throw new Error(`Unknown worker: ${id}`);
-  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  const url = URL.createObjectURL(sources.get(id));
   try {
     return new Worker(url, { name: id, type: "module" });
   } finally {

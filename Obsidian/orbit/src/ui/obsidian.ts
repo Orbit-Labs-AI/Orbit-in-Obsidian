@@ -1,16 +1,18 @@
 import { signal } from "@preact/signals";
-import { Platform, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
+import { Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
 import { canRegisterPath } from "../contracts/document.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
-import { watchInput } from "./layers.ts";
+import { keyboardPx, watchInput } from "./layers.ts";
+import { px } from "./place.ts";
+import { deviceHands, joinBack } from "./program.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
-const BARS = ".mobile-navbar, .mobile-toolbar", DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
+const NAVBAR = ".mobile-navbar", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
 /**
@@ -21,7 +23,26 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
 export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
+  const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
+  const mobile = Platform.isMobile || Platform.isPhone || Platform.isTablet;
+  if (mobile && !life.ended) watchNavbar(win, life);
+  let typed = false;
+  const update = (pressed: boolean) => {
+    if (!mobile) return;
+    const height = keyboardPx(win);
+    if (height > 0) typed = Platform.isIosApp && height <= 100;
+    else if (pressed) typed = true;
+    const next = deviceHands(Platform, typed, height);
+    if (hands.peek().form !== next.form || hands.peek().keyboard !== next.keyboard) hands.value = next;
+  };
+  const steps = new WeakMap<Window, () => void>();
   const host: Host = {
+    hands,
+    back(win, step) {
+      steps.set(win, step);
+      const end = whenActive(app, around.clock, win, () => joinBack(app, win, PopoverSuggest, () => steps.get(activeWindow)?.()));
+      return () => { steps.delete(win); end(); };
+    },
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
@@ -81,8 +102,30 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
   };
-  watchInput(host, first.win.peek());
+  watchInput(host, win, () => update(true));
+  for (const type of ["resize", "keyboardDidShow", "keyboardDidHide", "focus"]) life.on(win as EventTarget, type, () => update(false));
   return host;
+}
+
+function watchNavbar(win: Win, life: Life) {
+  const { body, documentElement } = win.document, style = documentElement.style;
+  const clear = () => style.removeProperty("--orbit-navbar");
+  let bar: Element | null = null, stop: End | undefined;
+  const attach = () => {
+    const next = win.document.querySelector(NAVBAR);
+    if (next === bar) return;
+    stop?.();
+    bar = next;
+    if (!next) { clear(); return; }
+    const measure = () => style.setProperty("--orbit-navbar", px(next.getBoundingClientRect().height));
+    measure();
+    stop = life.size(next, measure);
+  };
+  life.own(clear);
+  life.observe(body, { childList: true }, attach);
+  const container = win.document.querySelector(".app-container");
+  if (container) life.observe(container, { childList: true }, attach);
+  attach();
 }
 
 /**
@@ -90,12 +133,12 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
  * that comes forward because another one was closed gets no focus event, and Obsidian names it only after it has told of the closing.
  * The window of its settings closes without telling: until the scope stands, a key pressed in our window goes to `take` directly.
  */
-function whenActive(app: App, clock: Clock, win: Win, start: () => End, take: (event: KeyboardEvent) => boolean): End {
+function whenActive(app: App, clock: Clock, win: Win, start: () => End, take?: (event: KeyboardEvent) => boolean): End {
   if (activeWindow === win) return start();
   let end: End | null = null, waits: End | null = null;
   const key = (event: KeyboardEvent) => {
     if (activeWindow === win) begin();
-    if (!take(event)) return;
+    if (!take?.(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   };

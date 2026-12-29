@@ -5,21 +5,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 
-import { BUILD_FILES, CHECKSUMS_FILE, CRLF_FILES, DEFAULT_EDITION, EDITIONS, EXECUTABLE_FILES, INSTALLER_BUNDLES, INSTALLER_FILES, RELEASE_DESCRIPTOR_FILE } from "./editions.mjs";
+import { BUILD_FILES, CHECKSUMS_FILE, CRLF_FILES, DEFAULT_EDITION, EDITIONS, EXECUTABLE_FILES, INSTALLER_FILES, LEGACY_INSTALLER_BUNDLES, NOTICES_FILE, OFFLINE_INSTALLER, RELEASE_DESCRIPTOR_FILE } from "./editions.mjs";
 
 const installerDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(installerDir, "..");
-const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team|personal|orbit]";
+const USAGE = `Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition ${Object.keys(EDITIONS).join("|")}]\nDefault: ${DEFAULT_EDITION} (one plugin with PDF export). Use team or personal only for legacy releases.`;
 const LABEL = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1;
 const DEFAULT_LINES = Object.freeze({
   "install.sh": [
     [/^EDITION_DEFAULT="[a-z]+"$/m, ({ edition }) => `EDITION_DEFAULT="${edition}"`],
     [/^PINNED_RELEASE=""$/m, ({ pinned }) => `PINNED_RELEASE="${pinned}"`],
+    [/^BUNDLED=0$/m, ({ bundled }) => `BUNDLED=${bundled ? 1 : 0}`],
   ],
   "install.ps1": [
     [/^  \[string\]\$Edition = '[a-z]+',$/m, ({ edition }) => `  [string]$Edition = '${edition}',`],
     [/^\$PinnedRelease = ''$/m, ({ pinned }) => `$PinnedRelease = '${pinned}'`],
+    [/^\$Bundled = \$false$/m, ({ bundled }) => `$Bundled = $${bundled}`],
   ],
 });
 
@@ -69,19 +71,63 @@ function insideWorkTree(folder) {
   }
 }
 
-export function installerText(name, edition = DEFAULT_EDITION, pinned = "") {
+export function installerText(name, edition = DEFAULT_EDITION, pinned = "", bundled = false) {
   let text = readFileSync(path.join(installerDir, name), "utf8").replace(/\r\n/g, "\n");
   for (const [line, written] of DEFAULT_LINES[name] ?? []) {
     if ((text.match(new RegExp(line.source, "gm")) || []).length !== 1) throw new Error(`${name} must hold a line ${line.source} exactly once`);
-    text = text.replace(line, () => written({ edition, pinned }));
+    text = text.replace(line, () => written({ edition, pinned, bundled }));
   }
   return CRLF_FILES.includes(name) ? text.replace(/\n/g, "\r\n") : text;
+}
+
+export function pluginArchive(id, built) {
+  return zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: built[n] }))]);
+}
+
+function fileRecords(entries) {
+  return Object.fromEntries([...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, data]) => [name, { size: data.length, sha256: sha256Hex(data) }]));
+}
+
+function addMetadata(assets, unified) {
+  const records = fileRecords(assets);
+  if (unified) {
+    const { manifest, archive, pluginFiles } = unified;
+    const descriptor = {
+      schema: 1,
+      id: manifest.id,
+      name: manifest.name,
+      version: manifest.version,
+      tag: EDITIONS.orbit.tagPrefix + manifest.version,
+      minAppVersion: manifest.minAppVersion,
+      prerelease: manifest.version.includes("-"),
+      archive,
+      pluginFiles,
+      assets: records,
+    };
+    assets.set(RELEASE_DESCRIPTOR_FILE, Buffer.from(`${JSON.stringify(descriptor, null, 2)}\n`));
+  }
+  const sums = [...assets.keys()].sort().map(name => `${records[name]?.sha256 ?? sha256Hex(assets.get(name))}  ${name}\n`);
+  assets.set(CHECKSUMS_FILE, Buffer.from(sums.join("")));
+}
+
+function installerZip(files) {
+  return zipArchive([...files].map(([name, data]) => ({ name, data, mode: EXECUTABLE_FILES.includes(name) ? 0o100755 : 0o100644 })));
+}
+
+export function offlineInstaller(unified, archive, notices) {
+  const tag = EDITIONS.orbit.tagPrefix + unified.manifest.version;
+  const files = new Map(INSTALLER_FILES.map(name => [name, Buffer.from(installerText(name, "orbit", tag, true))]));
+  files.set(unified.archive, archive);
+  files.set(NOTICES_FILE, notices);
+  addMetadata(files, unified);
+  return installerZip(files);
 }
 
 export function packageRelease({ out, label, from = "", edition: editionName = DEFAULT_EDITION, log = () => {} }) {
   const edition = EDITIONS[editionName];
   if (!edition) throw new Error(`unknown edition ${editionName}`);
-  if (!LABEL.test(label)) throw new Error(`the label must look like 0.1.0 or 0.1.0-dev.18, not ${label}`);
+  if (!LABEL.test(label)) throw new Error(`the label must look like 0.1.0 or 0.1.0-dev.24, not ${label}`);
   const target = path.resolve(out);
   const workTree = insideWorkTree(target);
   if (workTree) throw new Error(`${target} is inside the Git work tree ${workTree}; write release files outside any repository`);
@@ -103,49 +149,35 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
       for (const n of BUILD_FILES) if (!built[n].length) throw new Error(`${folder} has an empty ${n}`);
     }
     const name = id === "orbit-personal" ? `${id}-${label}-plugin.zip` : `${id}-${label}.zip`;
-    assets.set(name, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: built[n] }))]));
+    assets.set(name, pluginArchive(id, built));
     if (editionName === "orbit") {
       for (const n of BUILD_FILES) assets.set(n, built[n]);
       unified = {
         manifest,
         archive: name,
-        pluginFiles: Object.fromEntries(BUILD_FILES.map(n => [n, { size: built[n].length, sha256: sha256Hex(built[n]) }])),
+        pluginFiles: fileRecords(Object.entries(built)),
       };
     }
   }
   const tag = `${edition.tagPrefix}${label}`, pinned = label.includes("-") ? tag : "";
   for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName, pinned), "utf8"));
-  for (const [bundle, names] of Object.entries(INSTALLER_BUNDLES)) {
-    assets.set(bundle, zipArchive(names.map(n => ({ name: n, data: assets.get(n), mode: EXECUTABLE_FILES.includes(n) ? 0o100755 : 0o100644 }))));
-  }
   if (unified) {
-    const assetEntries = Object.fromEntries(
-      [...assets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([name, data]) => [name, { size: data.length, sha256: sha256Hex(data) }]),
-    );
-    const descriptor = {
-      schema: 1,
-      id: unified.manifest.id,
-      name: unified.manifest.name,
-      version: label,
-      tag,
-      minAppVersion: unified.manifest.minAppVersion,
-      prerelease: label.includes("-"),
-      archive: unified.archive,
-      pluginFiles: unified.pluginFiles,
-      assets: assetEntries,
-    };
-    assets.set(RELEASE_DESCRIPTOR_FILE, Buffer.from(`${JSON.stringify(descriptor, null, 2)}\n`, "utf8"));
+    const notices = readFileSync(path.join(obsidianRoot, "orbit", NOTICES_FILE));
+    if (!notices.length) throw new Error(`Empty ${NOTICES_FILE}`);
+    assets.set(NOTICES_FILE, notices);
+    assets.set(OFFLINE_INSTALLER, offlineInstaller(unified, assets.get(unified.archive), notices));
+  } else {
+    for (const [bundle, names] of Object.entries(LEGACY_INSTALLER_BUNDLES)) {
+      assets.set(bundle, installerZip(names.map(name => [name, assets.get(name)])));
+    }
   }
+  addMetadata(assets, unified);
   mkdirSync(target, { recursive: true });
-  const sums = [];
-  for (const [name, data] of [...assets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    writeFileSync(path.join(target, name), data, { mode: EXECUTABLE_FILES.includes(name) ? 0o755 : 0o644 });
-    sums.push(`${sha256Hex(data)}  ${name}`);
+  for (const [name, data] of assets) {
+    writeFileSync(path.join(target, name), data, { flag: "wx", mode: EXECUTABLE_FILES.includes(name) ? 0o755 : 0o644 });
     log(`${name}  ${data.length} bytes`);
   }
-  writeFileSync(path.join(target, CHECKSUMS_FILE), `${sums.join("\n")}\n`);
-  return { out: target, tag, files: [...[...assets.keys()].sort(), CHECKSUMS_FILE] };
+  return { out: target, tag, files: [...assets.keys()].sort() };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

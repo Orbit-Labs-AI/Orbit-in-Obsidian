@@ -43,7 +43,7 @@ const small = async (name: string) => {
   await look(true, "zh");
   await new Promise(done => setTimeout(done, 400));
   await hand.picture(name + "-360-dark-zh");
-  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel'); return box ? box.scrollWidth - box.clientWidth : 0; });
+  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel:not([data-beside])'); return box ? box.scrollWidth - box.clientWidth : 0; });
   await look(false, "en");
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await new Promise(done => setTimeout(done, 200));
@@ -74,24 +74,19 @@ const begin: Steps = [
     });
     await pressBelow("connect", "Connect an account");
     await pressBelow("the provider", "Google");
-    await into('.orbit-dialog input[type="text"]', "My key");
+    await hand.until("the provider is selected", () => document.querySelector('.orbit-dialog [role=radio][aria-checked=true]')?.textContent?.trim() === "Google");
     await into('.orbit-dialog input[type="password"]', sampleKeys.google);
     await pressBelow("save", "Connect");
-    await closed();
-    await hand.until("the account", shows, "Google, ready");
-    await pressBelow("choose", "Choose a model");
+    await hand.until("the models", () => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes("Choose a model"));
     await into('.orbit-dialog input[role="combobox"]', MODEL);
     await hand.until("the model", model => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model), MODEL);
     await hand.key("Enter", "Enter", 13);
     await pressBelow("use it", "Use " + MODEL);
-    await closed();
-    await pressBelow("pay", "Pay with “My key”");
-    await pressBelow("read", "Read and decide");
     await hand.until("where the words go", shows, "go to Google");
     await hand.picture("0-terms");
     await pressBelow("agree", "Agree");
     await closed();
-    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Google, in use"));
+    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Your Google account pays."));
     await hand.picture("0-ready");
     await hand.run(() => { (window as any).app.setting.close(); });
   }],
@@ -106,7 +101,7 @@ const comment: Steps = [
     });
     await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
     await mention("how many boats pay?");
-    await hand.until("the line", shows, " · on ");
+    await hand.until("the line", shows, ", on your ");
     await hand.press("send", "Comment");
     asking = await next();
     assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
@@ -127,7 +122,7 @@ const comment: Steps = [
     await hand.picture("3-answer");
     await small("3-answer");
   }],
-  ["Stop ends the call at the provider and writes nothing", async () => {
+  ["Stop ends the call at the provider and places the partial reply once", async () => {
     await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
     await mention("and at night?");
     await hand.press("reply", "Reply");
@@ -138,10 +133,12 @@ const comment: Steps = [
     await hand.until("stopped", shows, "AlphainO · Stopped");
     for (const end = Date.now() + 3000; !asking.left && Date.now() < end; await new Promise(done => setTimeout(done, 50)));
     assert.ok(asking.left, "the call goes on at the provider");
-    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 3);
+    await hand.until("the partial answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && document.body.innerText.includes("Twice as"));
     await hand.picture("4-stopped");
   }],
   ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo the partial reply", "Undo the answer");
+    await hand.until("the partial answer is gone", () => !document.body.innerText.includes("Twice as"));
     await hand.press("undo", "Undo the answer");
     await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
     assert.ok(await hand.run(shows, "how many boats pay?"));
@@ -157,7 +154,7 @@ const questionIn = (body: string): string => {
 };
 const inOrder = (text: string, parts: readonly string[]): void => {
   let at = -1;
-  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text}`); at = next; }
+  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text.slice(Math.max(0, at), at + 650)}`); at = next; }
 };
 const MARKED = "nine of them pay", passage: Steps = [
   ["a question on marked words sends exactly these words as its subject, behind the question and before the note", async () => {
@@ -171,7 +168,7 @@ const MARKED = "nine of them pay", passage: Steps = [
     }, MARKED);
     await hand.until("the box with the marked words", (words: string) => document.querySelector<HTMLElement>('[role="dialog"] .orbit-thread-passage-text')?.innerText === words && !!document.activeElement?.classList.contains("cm-content"), MARKED);
     await mention("is this right?");
-    await hand.until("the line", shows, " · on ");
+    await hand.until("the line", shows, ", on your ");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();
@@ -217,6 +214,7 @@ const reads = async (wanted: string) => {
   assert.equal(is, wanted);
 };
 const QUESTION = NOTE + "\n@AlphainO how many boats pay?";
+const ASK = '.orbit-note-panel .orbit-action-row-end > .orbit-button[data-tone="main"]';
 const askBelow = async (words: string) => {
   await hand.run(() => {
     const { editor } = (window as any).app.workspace.activeEditor;
@@ -226,8 +224,12 @@ const askBelow = async (words: string) => {
   await hand.key("Enter", "Enter", 13);
   await hand.key("Enter", "Enter", 13);
   await mention(words);
-  await hand.until("Ask", () => !!document.querySelector(".orbit-note-pick-action"));
-  await hand.clickOn(".orbit-note-pick-action");
+  await hand.until("Ask", (ask: string) => {
+    const all = [...document.querySelectorAll<HTMLElement>(ask)];
+    all.forEach((one, at) => { one.toggleAttribute("data-last", at === all.length - 1); });
+    return all.length > 0;
+  }, ASK);
+  await hand.clickOn(ASK + "[data-last]");
   return next();
 };
 const note: Steps = [
@@ -243,10 +245,10 @@ const note: Steps = [
     });
     await mention("how many boats pay?");
     await reads(QUESTION);
-    await hand.until("Ask", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")].some(one => one.getClientRects().length));
+    await hand.until("Ask", (ask: string) => [...document.querySelectorAll<HTMLElement>(ask)].some(one => one.getClientRects().length), ASK);
     await hand.picture("1-waits");
     assert.equal(providers.answers.length, 0, "a picked name asks by itself");
-    await hand.clickOn(".orbit-note-pick-action");
+    await hand.clickOn(ASK);
     asking = await next();
     await hand.until("at work", shows, "Working");
     await hand.picture("2-at-work");
@@ -262,6 +264,7 @@ const note: Steps = [
     asking.say("the twelve boats pay.");
     asking.end();
     await reads(QUESTION + "\n\nNine of the twelve boats pay.");
+    await hand.until("nothing but the sign for Undo is left", () => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")]; return all.length === 1 && all[0]!.hasAttribute("data-beside"); });
     await hand.picture("4-answer");
     await small("4-answer");
   }],
@@ -275,6 +278,7 @@ const note: Steps = [
     await reads(QUESTION.replace("Twelve", "Two") + "\n\nNine of the twelve boats pay.");
     await hand.press("undo", "Undo the answer");
     await reads(QUESTION.replace("Twelve", "Two"));
+    await hand.until("the question waits again", (ask: string) => document.querySelectorAll(ask).length === 1, ASK);
     await hand.picture("5-undone");
   }],
   ["an untracked change above a final answer gives a reason and leaves both texts", async () => {
@@ -317,12 +321,13 @@ const task: Steps = [
   ["a question in the thread of a task reaches the provider with the task", async () => {
     const [item] = done(await call("task.create", { title: "Count the boats in the harbour", description: "Nine of the twelve pay." })).tasks;
     done(await call("detail.open", { item }));
+    await hand.press("the comments", "Comments");
     await hand.until("the field of the thread", selector => !!document.querySelector(selector), BOX);
     await hand.run(selector => { document.querySelector(selector)!.scrollIntoView({ block: "center" }); }, BOX);
     await hand.clickOn(BOX);
     await hand.until("the caret", selector => !!document.activeElement?.closest(selector), BOX);
     await mention("how many boats pay?");
-    await hand.until("the line", shows, " · on ");
+    await hand.until("the line", shows, ", on your ");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();
@@ -354,6 +359,10 @@ const ready = async () => {
   if (!await hand.run(() => (window as any).app.isMobile)) {
     await session.host.cdp!.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${routeWebToStandIn})(${server.port}, ${JSON.stringify(Object.values(hosts))})` });
     await phone.emulate("phone");
+  }
+  if (await hand.run(shows, "Keep as copy")) {
+    await hand.press("the seeded vault is a copy", "Keep as copy");
+    await hand.until("the move notice has closed", () => !document.body.innerText.includes("Keep as copy"));
   }
   assert.deepEqual(await hand.run(() => {
     const { services } = (window as any).app.plugins.plugins.orbit;

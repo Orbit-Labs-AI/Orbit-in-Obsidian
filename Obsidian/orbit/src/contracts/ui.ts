@@ -1,9 +1,13 @@
-import { collection, command, contract, give, list, maybe, one, operation, settingsPart, shape, text, writes, type Name } from "../kernel/index.ts";
+import { collection, command, contract, give, list, maybe, one, operation, setting, settingsPart, shape, text, writes, type Name } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { surroundings, themeFiles, themes } from "./services.ts";
 
 /** What Orbit's own look is called among the themes of Obsidian. */
 export const orbitTheme = "Orbit";
+
+export function physicalKeyboard(platform: object): boolean | undefined {
+  if ("hasPhysicalKeyboard" in platform && typeof platform.hasPhysicalKeyboard === "boolean") return platform.hasPhysicalKeyboard;
+}
 
 const looksOf = {
   orbit: { zh: "Orbit 的外观，有浅色和深色", en: "Orbit's own look, light and dark" },
@@ -49,6 +53,41 @@ export const updateLook = operation({
   what: { zh: "在这台设备上记下使用 Orbit 的外观之前的主题，以便换回。", en: "Notes on this device which theme was there before Orbit's look, for the way back." },
   input: shape({ own: maybe(looks.fields.own), told: maybe(text(40)) }),
   writes: [writes(looks, { create: true, fields: ["own", "told"] })],
+});
+
+const languages = {
+  obsidian: { zh: "与 Obsidian 相同", en: "Same as Obsidian" },
+  "zh-CN": { zh: "简体中文", en: "Simplified Chinese" },
+  en: { zh: "英文", en: "English" },
+};
+export type LanguageChoice = keyof typeof languages;
+function oldLanguage(value: unknown): LanguageChoice {
+  if (value === "zh" || value === "zh-CN") return "zh-CN";
+  return value === "en" ? "en" : "obsidian";
+}
+
+export const uiLanguage = setting({
+  id: "ui.language", feature: "ui.language", type: one(languages), normal: "obsidian",
+  for: "person", level: "main", agent: "may", at: "general/basics", order: 10,
+  name: { zh: "界面语言", en: "Interface language" },
+  what: { zh: "决定 Orbit 的按钮、菜单和提示用哪种语言。", en: "Sets the language of Orbit's buttons, menus and messages." },
+  says: {
+    obsidian: { zh: "Orbit 的界面使用{与 Obsidian 相同的语言}，笔记内容不会被翻译。", en: "Orbit speaks {the same language as Obsidian}; notes are never translated." },
+    "zh-CN": { zh: "Orbit 的界面使用{简体中文}，笔记内容不会被翻译。", en: "Orbit speaks {Simplified Chinese}; notes are never translated." },
+    en: { zh: "Orbit 的界面使用{英文}，笔记内容不会被翻译。", en: "Orbit speaks {English}; notes are never translated." },
+  },
+  words: [
+    { zh: "中文 英文 切换语言 翻译 菜单乱码", en: "chinese english locale translation switch language" },
+    { zh: "界面还是英文 怎么改成中文", en: "interface is in wrong language" },
+  ],
+  replaces: [
+    { key: "team/orbit-identity/setting/language", read: oldLanguage },
+    { key: "personal/orbit-personal/setting/language", read: oldLanguage },
+    { key: "team/orbit-split-explorer/setting/language", read: oldLanguage },
+    { key: "personal/orbit-split-explorer/setting/language", read: oldLanguage },
+    { key: "team/orbit-diagrams/setting/language", read: oldLanguage },
+    { key: "team/orbit-tweet-card/setting/language", read: oldLanguage },
+  ],
 });
 
 export const lookPart = settingsPart({
@@ -166,6 +205,7 @@ export const uiModule = contract({
   fixed: true,
   labels: uiWords,
   collections: [looks],
+  settings: [uiLanguage],
   operations: { setLook, updateLook },
   gives: [
     lookPart,

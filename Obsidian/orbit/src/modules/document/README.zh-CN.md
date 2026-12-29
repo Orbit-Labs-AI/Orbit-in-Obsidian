@@ -4,6 +4,8 @@
 
 文件共享范围已知时，登记模块会为其分配持久编号（`file:<10 base36>`）。编号保存在对应的 [Orbit 日志](../../kernel/store/README.zh-CN.md)中，不写入笔记。Markdown 笔记、白板、PDF、图片及其他附件均适用。
 
+查询仓库时，正斜杠和反斜杠等价，连续的分隔符合并为一个。写入时仍拒绝空路径段；隐私检查将含义不明的路径视为未知。笔记标题省略末尾的 `.md`，不区分大小写。
+
 ## 契约
 
 声明位于 `Obsidian/orbit/src/contracts/document.ts`：
@@ -13,7 +15,7 @@
 - `fileRegister`：预热贡献点，提供同步内存查询接口 `FileRegister`（`keyOf`、`about`、`canonical`、`keysOf`、`same`、`watch`）。
 - `ensureFile`（`document.ensure-key`）：同步写操作，可通过 `with` 组合调用（`tx.do(ensureFile, { path })`），让评论、任务或锚点与其笔记编号在同一次操作中落盘。
 - `getFile`（`document.get-key`）：供命令行、MCP 与 Agent 使用的读操作，返回 `here`（含按 `lifecycle.archive-folder` 判定的 `archived`）、`on-its-way`、`deleted`（含来自登记表或 `lifecycle.moves`/`lifecycle.outcomes` 的 `at` 与 `by`）或 `unknown`。
-- `noteScope`（`document.scope`）：预热贡献点，提供 `NoteScope`（`why`、`watch`）作为 Orbit 是否读取一篇笔记的唯一依据，统一判定隐藏目录、归档目录、排除与扫描目录、`Orbit/` 存储目录以及 Obsidian 自身已排除文件（`vaultIgnores`）。
+- `noteScope`（`document.scope`）：预热贡献点，提供 `NoteScope`（`why`、`watch`）作为 Orbit 是否读取一篇笔记的唯一依据，统一判定隐藏目录、归档目录、排除与扫描目录、`Orbit-Ob/` 和旧版的 `Orbit/` 存储目录以及 Obsidian 自身已排除文件（`vaultIgnores`）。
 - `checkNote`（`document.check`）：读操作，说明 Orbit 是否读取某篇笔记，以及不读取时的原因和对应设置。
 - `watchedFolders`（`document.watched-folders`）与 `excludedFolders`（`document.excluded-folders`）：位于“文件”页的高级目录范围设置；无效目录值会在保存时拒绝，绝不阻塞工作区运行。
 - `updateRegister`（`document.update-register`）：按日志分别批量记录改名、文件夹移动、删除、恢复与重复编号合并。
@@ -24,10 +26,14 @@
 
 运行 **新建笔记** 命令，或从文件或文件夹菜单中选择它。输入标题时即可预览保存路径。选择已有的文件夹；如果在团队中工作，还可添加合著者。按回车键创建并打开笔记。按 Esc 键可将草稿保留在本机，重启 Obsidian 后仍可继续填写。
 
+首次通过 `document.create` 创建笔记成功，或 Obsidian 自带的新建笔记操作返回空白 Markdown 文件时，Orbit 才会签发短时有效的创建凭据（`document.birth`）。仅收到仓库的文件创建事件不会触发署名。署名调用结束后凭据失效；文件、扫描范围或设置发生变化时，Orbit 会重新检查凭据。属性模块负责写入，写入前还须再次比对原文。模板、已有署名的笔记、绘图、私密或排除的笔记以及归档文件夹均保持原样。
+
+团队通过**自动记录笔记作者**和**共享笔记的属性**控制初始署名。采用七项属性时，创建者是所有者；Agent 可以署名，但不能成为所有者。四项属性只保留日期、Agent 和类型。个人工作区的**笔记的属性**可选四项或不写。原有的 `document.author`、`document.authors` 和 `document.reviewers` 请求改用 `property.update-people`，`document.owner` 改用 `property.hand-over`。这两项操作都只适用于团队。
+
 ## 行为
 
 - 在操作内，请将该操作的 `eye` 传给登记模块，例如 `register.about(key, eye)`、`register.keyOf(path, eye)` 和 `register.keysOf(path, eye)`。每次查询都要指明调用者。本人的窗口或监听器应显式传入本人的视图。查询永远不会修改索引。
-- 关联记录前，请先调用 `register.privacy(path, eye)`。登记模块采用[同步保护](../guard/README.zh-CN.md)的判断，包括 Git 忽略规则和团队选择的额外私有文件夹。团队明确选择没有额外的私有文件夹后，普通页面可以获得共享编号；尚未决定时则不能。隐藏路径和仓库根目录下的 `Orbit/` 文件夹不分配编号。若移动前后的路径有一处共享范围未知，登记模块会在本机记下这次移动，并在规则变化后重新检查。
+- 关联记录前，请先调用 `register.privacy(path, eye)`。登记模块采用[同步保护](../guard/README.zh-CN.md)的判断，包括 Git 忽略规则和团队选择的额外私有文件夹。团队明确选择没有额外的私有文件夹后，普通页面可以获得共享编号；尚未决定时则不能。隐藏路径和仓库根目录下的 `Orbit-Ob/` 和旧版的 `Orbit/` 文件夹不分配编号。若移动前后的路径有一处共享范围未知，登记模块会在本机记下这次移动，并在规则变化后重新检查。
 - 同一个文件可以同时有私密编号和共享编号。写入前调用 `ensureFile`，读取时使用 `keysOf(path, eye)` 或 `about(key, eye).keys` 返回的所有编号。对本人而言，当前写入用的编号排在首位。旧编号也能查到当前路径，`about(key, eye).private` 表示该路径是否私密。已有评论保留原编号，仍在原来的日志中。
 - 只有私密记录保存编号之间的关联。文件移入私密文件夹后，共享日志只记下文件已离开。移动整个文件夹时，新增的私密路径会成批登记。启动时或文件夹改为私密时，Orbit 会为本机上已有共享编号的文件成批添加私密编号，不会改写共享日志。对本机不存在的文件（例如尚未同步到本机的同事的文件），不会创建私密编号。只能读取共享记录的人无法沿着关联查到私密记录。
 - 如果首次查询触发了登记模块的启动，`document.get-key` 可以立即告诉使用本机的本人，该私密文件就在本机。私密编号准备好之前，私密运行与本人拥有相同的访问权限。共享回复和同事无法凭旧编号查到路径。登记期间，`about` 返回 `unknown`。查询文件前先检查私密路径的访问权限，预览也不例外。写入时始终用 `ensureFile` 获取编号。
@@ -37,6 +43,7 @@
 - Agent 可以请求编号，但不能报告移动、删除、合并或本机快照。每批变更都按处理前的路径查找文件，互换名称也一样。上一批写入后才处理下一批。
 - 编辑时只在内存中更新本机快照。停止编辑两秒后或 Obsidian 发出 `leaving` 时才保存快照。
 - 运行中跟随来自 Obsidian、外部程序或 Orbit 模块的改名与整目录移动，并以单次操作写入；由其他设备经同步带来的改名（`origin.is === "carrier"`）不会重复写入。
+- Git 收到改名时，[Pages](../../platform/pages/README.zh-CN.md) 先在 Obsidian 中移动原文件，再写入随改名一起到达的文字。打开的标签页、光标和撤销记录会随文件移动。正在组字或新名称已被占用时，移动暂缓。交换文件名或只改大小写时，会先借用一个空闲名称。
 - 启动时若文件不见了，或大小、修改时间有变，Orbit 都会查找它是否移到了别处。即使路径原本已有文件，也能识别唯一匹配，包括互换名称。若没有其他匹配，原地编辑的文件保留编号。整个过程不读取笔记内容。
 - 根据文件缺失作出的判断（`missingAt`）仅对检查过的路径有效。若同时发生移动，以移动为准。文件回来后，Orbit 无需重启就能恢复它。设备运行期间，不会仅因本地副本尚未移除就撤销明确的删除。启动时若该路径上仍有文件，则视为文件已恢复。
 - 由其他设备同步来但尚未落到本机磁盘的文件报告为 `on-its-way`，不会误判为 `deleted`。

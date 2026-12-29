@@ -1,15 +1,19 @@
+import { logFolder } from "../../../shared/orbit-root.ts";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
 import type { Guard } from "../../../contracts/guard.ts";
+import { automation, preferredGit, type RunningGit } from "../git-backup/automation.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
+import { isKeptCopy } from "./aside.ts";
 import { EditWindow, recordDelay, RemoteChecks } from "./timing.ts";
 import { explained, Trouble } from "./trouble.ts";
 
@@ -18,6 +22,10 @@ export type { Step } from "./exchange.ts";
 export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
+  readonly runningGit?: () => RunningGit | null;
+  readonly reloadGit?: () => Promise<void>;
+  readonly openPaths?: () => readonly string[];
+  readonly branch?: string;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -26,11 +34,13 @@ export interface GitCarrierOptions extends NoteHost {
   readonly passed?: (step: Step) => void | Promise<void>;
 }
 
-export async function withoutOldSync({ root, configDir }: GitCarrierOptions) {
+export async function withoutOldSync(options: GitCarrierOptions) {
+  const { root, configDir } = options;
   const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
     .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
   if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
   if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+  if (plugins.includes("obsidian-git") && (await automation(options)).active) throw new Trouble("plugins");
 }
 
 export async function ownWorktree({ root, clock }: GitCarrierOptions, repo: GitRepository, signal: AbortSignal) {
@@ -57,6 +67,8 @@ export interface BackupLoop {
 const pauses = { retry: 30_000, retries: 600_000, hold: 120_000 } as const;
 interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
 
+type Decision = { head: string; follow: boolean; signal: AbortSignal; accepted: boolean; done(accepted: boolean): void };
+
 export class GitCarrier implements Carrier, Transport {
   readonly most = most;
   readonly #is: GitCarrierOptions;
@@ -69,9 +81,11 @@ export class GitCarrier implements Carrier, Transport {
   #state: CarrierState;
   #guard: Guard | null = null;
   #receive?: ((paths: readonly string[]) => Promise<void>) | undefined;
-  readonly #ignored = (path: string) => this.#opened?.exchange.ignored(path) ?? null;
+  #lookup: Parameters<Guard["ignoresChanged"]>[0];
   #wasOff = false;
-  #requested = false;
+  #requested: Guard | null | false = false;
+  #changing = false;
+  #restart = false;
   #choice: GitChoice | null | undefined;
   #look = false;
   readonly #edits = new EditWindow();
@@ -80,16 +94,28 @@ export class GitCarrier implements Carrier, Transport {
   #bell = new AbortController();
   #waiters: (() => void)[] = [];
   #touched = new Set<string>();
+  readonly #moves: { from: string; to: string; folder: boolean }[] = [];
   #failures = 0;
   #busy = 0;
   #holds = 0;
+  #suspended = false;
   #round: Promise<void> = Promise.resolve();
+  #decision: Decision | undefined;
   #backup: BackupLoop | undefined;
   #recording = false;
 
+  readonly team: DesktopGuard;
+
   constructor(options: GitCarrierOptions) {
+    this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo, options.openPaths);
     this.#is = options;
     this.#state = this.#says(new Trouble("off"));
+  }
+
+  async privateFolderProof(signal: AbortSignal) {
+    const repo = await openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program) });
+    try { return await repo.privateFolderProof(signal); }
+    finally { await repo.dispose(); }
   }
 
   get kind(): "git" | "folder" { return this.#run ? "git" : "folder"; }
@@ -108,49 +134,89 @@ export class GitCarrier implements Carrier, Transport {
     this.#is.clock.woke(() => this.#arm(0, { all: true }), signal);
     if (this.#run) this.#begin(this.#run);
     await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
-    this.#stop();
-    await this.#ended;
+    try { this.#apply(); }
+    finally { await this.#ended; }
   }
 
   configure(choice: GitChoice | null): Promise<void> {
-    const was = this.#choice;
-    this.#choice = choice ?? null;
-    if (this.#run && (was?.program !== choice?.program || was?.branch !== choice?.branch
-        || was?.interval !== choice?.interval || was?.probe !== choice?.probe)) this.#stop();
-    const previous = this.#run, drained = this.#ended;
+    const was = this.#choice, before = this.#run, drained = this.#ended;
+    this.#choice = choice;
+    const restart = !!before && (was?.program !== choice?.program || was?.branch !== choice?.branch ||
+      was?.interval !== choice?.interval || was?.probe !== choice?.probe);
+    this.#restart ||= restart;
     this.#apply();
-    return previous && this.#run === previous ? Promise.resolve() : drained;
+    return !restart && before && this.#run === before ? Promise.resolve() : drained;
   }
 
   use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
-    this.#requested = on;
+    this.#requested = on ? guard : false;
     this.#receive = receive;
-    if (this.#guard !== guard && this.#run) {
-      this.#guard?.ignoresChanged();
-      if (on) guard?.ignoresChanged(this.#ignored);
-      this.#arm(0, { all: true });
-    }
-    this.#guard = guard;
     this.#apply();
   }
 
-  #apply() {
-    const choice = this.#choice;
-    const permitted = choice === undefined || !!choice && accepts(choice, "sync");
-    if (this.#backup) return;
-    if (!this.#requested || !permitted || this.#life?.aborted) return this.#stop();
-    if (this.#run) return;
-    this.#run = new AbortController();
-    this.#guard?.ignoresChanged(this.#ignored);
-    if (this.#life) this.#begin(this.#run);
+  #apply(refresh = false) {
+    if (this.#changing || this.#backup) return;
+    this.#changing = true;
+    const errors: unknown[] = [];
+    const detach = (guard: Guard) => {
+      try { guard.ignoresChanged(); }
+      catch (error) { errors.push(error); }
+    };
+    try {
+      for (;;) {
+        const choice = this.#choice, previous = this.#guard;
+        const allowed = choice === undefined || !!choice && accepts(choice, "sync");
+        const target = allowed && !this.#life?.aborted ? this.#requested : false;
+        if (!target || this.#restart) {
+          this.#restart = false;
+          this.#guard = null;
+          this.#lookup = undefined;
+          try { this.#stop(); }
+          finally { if (previous) detach(previous); }
+          if (previous) continue;
+          if (!target) {
+            const cause = target === null ? "unguarded" : "off";
+            if (this.#state.cause === cause) break;
+            this.#show(this.#says(new Trouble(cause)));
+            continue;
+          }
+        }
+        if (refresh || target !== this.#guard) {
+          refresh = false;
+          this.#guard = target;
+          const lookup = (path: string): boolean | null => this.#guard === target && this.#lookup === lookup
+            ? this.#opened?.exchange.ignored(path) ?? null : null;
+          this.#lookup = lookup;
+          try { target.ignoresChanged(lookup); }
+          catch (error) {
+            errors.push(error);
+            this.#lookup = undefined;
+            this.#guard = previous;
+            if (previous !== target) detach(target);
+            this.#requested = false;
+            continue;
+          }
+          if (previous && previous !== target) detach(previous);
+          if (this.#run && previous !== target) this.#arm(0, { all: true });
+          continue;
+        }
+        if (!this.#run) {
+          this.#run = new AbortController();
+          if (this.#life) this.#begin(this.#run);
+        }
+        break;
+      }
+    } finally { this.#changing = false; }
+    if (errors.length > 1) throw new AggregateError(errors, "Git guard change failed");
+    if (errors.length) throw errors[0];
   }
 
   #stop() {
     if (!this.#run) return;
     this.#wasOff = true;
-    this.#run.abort();
+    const run = this.#run;
     this.#run = undefined;
-    this.#guard?.ignoresChanged();
+    run.abort();
     this.#edits.reset();
     this.#look = false;
     this.#failures = this.#busy = 0;
@@ -170,6 +236,16 @@ export class GitCarrier implements Carrier, Transport {
 
   get onHold() { return this.#holds > 0; }
 
+  suspend(on: boolean): void {
+    if (this.#suspended === on) return;
+    this.#suspended = on;
+    this.#holds += on ? 1 : -1;
+    if (on) for (const finish of this.#waiters.splice(0)) finish();
+    this.#arm(0, { all: true });
+  }
+
+  async drained(): Promise<void> { await this.#round; }
+
   async recordNow(signal: AbortSignal): Promise<void> {
     if (!this.#backup || this.#holds) return;
     if (this.#recording) await this.#round;
@@ -178,7 +254,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async now(signal: AbortSignal): Promise<void> {
-    if (this.#run) await this.#request(signal);
+    if (this.#run && !this.#holds) await this.#request(signal);
   }
 
   async #request(signal: AbortSignal) {
@@ -193,7 +269,7 @@ export class GitCarrier implements Carrier, Transport {
     signal.throwIfAborted();
   }
 
-  nudge(): void { this.#touch("Orbit/log/"); }
+  nudge(): void { this.#touch(logFolder); }
 
   #touch(path: string) {
     if (!this.#run && !this.#backup) return;
@@ -202,10 +278,22 @@ export class GitCarrier implements Carrier, Transport {
     this.#bell.abort();
   }
 
+  renamed(from: string, to: string, folder = false) {
+    if (this.#run) {
+      if (this.#opened) this.#opened.exchange.renamed(from, to, folder);
+      else this.#moves.push({ from, to, folder });
+    }
+    this.touched(from, { folder, deleted: true });
+    this.touched(to, { folder });
+  }
+
   touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
     if (!this.#run && !this.#backup) return;
     const reason = neverMoves(path);
-    if (reason === "excluded") return;
+    if (reason === "excluded") {
+      if (this.#run && deleted && isKeptCopy(path)) this.#arm(recordDelay, { all: true });
+      return;
+    }
     if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(recordDelay, { all: true });
@@ -273,8 +361,22 @@ export class GitCarrier implements Carrier, Transport {
     return !!this.#run && !!exchange && exchange.choose(path, version, action, () => this.now(signal));
   }
 
+  keepBranch(head: string, signal: AbortSignal) { return this.#decide(head, false, signal); }
+  followAgain(head: string, signal: AbortSignal) { return this.#decide(head, true, signal); }
+
+  async #decide(head: string, follow: boolean, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (!this.#run || this.#holds || this.#decision || this.#opened?.exchange.ownCommits?.head !== head) return false;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.#decision = { head, follow, signal, accepted: false, done: resolve };
+    this.#bell.abort();
+    return promise;
+  }
+
   *held(): Generator<readonly [string, HeldWhy]> {
-    if (this.#run && this.#opened) yield* this.#opened.exchange.held;
+    if (!this.#run || !this.#opened) return;
+    yield* this.#opened.exchange.held;
+    for (const path of this.#opened.exchange.copies) yield [path, "kept-copy"];
   }
 
   #arm(ms: number, { all = false } = {}): void {
@@ -295,6 +397,17 @@ export class GitCarrier implements Carrier, Transport {
     const { clock } = this.#is;
     try {
       while (!signal.aborted) {
+        const decision = this.#decision;
+        if (decision) {
+          this.#decision = undefined;
+          try {
+            if (!backup && !this.#holds && !decision.signal.aborted) {
+              this.#round = this.#once(false, AbortSignal.any([signal, decision.signal]), decision);
+              await this.#round;
+            }
+          } finally { decision.done(decision.accepted); }
+          continue;
+        }
         const ms = Math.min(this.#soon, this.#edits.due) - clock.now();
         if (ms > 0 || this.#holds) {
           this.#bell = new AbortController();
@@ -326,6 +439,8 @@ export class GitCarrier implements Carrier, Transport {
         }
       }
     } finally {
+      this.#decision?.done(false);
+      this.#decision = undefined;
       if (backup) {
         this.#backup = undefined;
         this.#edits.reset();
@@ -335,7 +450,7 @@ export class GitCarrier implements Carrier, Transport {
     }
   }
 
-  async #once(all: boolean, signal: AbortSignal): Promise<void> {
+  async #once(all: boolean, signal: AbortSignal, decision?: Decision): Promise<void> {
     const { clock } = this.#is;
     let unlock: (() => Promise<void>) | null = null, state: CarrierState;
     this.#show({ ...this.#state, phase: "working", says: null, cause: null });
@@ -344,6 +459,12 @@ export class GitCarrier implements Carrier, Transport {
       const { repo, exchange, checks } = this.#opened ??= await this.#open(signal);
       unlock = await takeLock(repo.folder, clock, signal);
       if (!unlock) throw new Trouble("locked");
+      if (decision) {
+        decision.accepted = await exchange.decide(decision.head, decision.follow, signal);
+        this.#show(this.#says(null));
+        return;
+      }
+      if (all) await this.team.beforePass(signal);
       const before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       if (signal.aborted) return;
@@ -362,7 +483,13 @@ export class GitCarrier implements Carrier, Transport {
       this.#opened?.checks.checked(false);
       if (error instanceof Trouble && error.kind === "policy") {
         await this.#close();
-        this.#guard?.ignoresChanged(this.#ignored);
+        if (signal.aborted) return;
+        try { this.#apply(true); }
+        catch (failure) {
+          this.#show(this.#says(this.#run ? failure : new Trouble("unguarded")));
+          return;
+        }
+        if (signal.aborted) return;
         this.#all = true;
       }
       if (all) this.#all = true;
@@ -377,20 +504,22 @@ export class GitCarrier implements Carrier, Transport {
 
   async #open(signal: AbortSignal): Promise<Opened> {
     const { root, clock, waits = () => null, passed = () => {} } = this.#is;
-    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
+    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir, gitPath: await preferredGit(this.#is, this.#choice?.program) });
     let release;
     try {
       release = await ownWorktree(this.#is, repo, signal);
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
-      const settings = await copy.bind(this.#wasOff, signal);
+      const settings = await copy.bind(this.#wasOff, signal, this.#choice?.branch ?? this.#is.branch);
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
-        get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
+        repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
+        ignoresChanged: () => { if (owner.#opened?.exchange === exchange) owner.#apply(true); },
+        get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
+      for (const { from, to, folder } of this.#moves.splice(0)) exchange.renamed(from, to, folder);
       this.#touched.clear();
       const checks = new RemoteChecks(clock, settings.remote, this.#choice ?? undefined);
       return { repo, exchange, checks, release };
@@ -417,21 +546,29 @@ export class GitCarrier implements Carrier, Transport {
 
   #says(error: unknown): CarrierState {
     const waiting = this.#opened?.exchange.waiting ?? 0;
+    const ownCommits = this.#run && this.#opened?.exchange.ownCommits;
     const at = (phase: CarrierState["phase"], says: Name | null): CarrierState => {
       const since = this.#state?.phase === phase && this.#state.since ? this.#state.since : new Date(this.#is.clock.now()).toISOString();
       const kind = error instanceof Trouble || error instanceof GitError ? error.kind : null;
-      return { phase, waiting, since, says, cause: error ? stopCauses.find(value => value === kind) ?? "unknown" : null };
+      return { phase, waiting, since, says, ...ownCommits && { ownCommits }, cause: error ? stopCauses.find(value => value === kind) ?? "unknown" : null };
     };
     if (error) return at(...explained(error));
     if (waiting) return at("working", null);
     const exchange = this.#opened?.exchange;
+    if (ownCommits && !ownCommits.kept) {
+      const reason = heldReasons[ownCommits.reason];
+      return at("settled", {
+        zh: "这个分支有无法共享的本地提交。" + reason.zh,
+        en: "This branch has commits of its own that can't be shared. " + reason.en,
+      });
+    }
     if (exchange?.apart && exchange.pendingIncoming) return at("settled", {
-      zh: "有收到的修改尚待处理，本地分支还没跟上远端。丢弃修改前请先核对，以免撤销他人的工作",
-      en: "The local branch is behind because incoming changes are pending. Review before discarding changes to avoid undoing someone else’s work",
+      zh: "有收到的修改尚待处理，本地分支尚未跟上远端。丢弃修改前请先核对，以免撤销他人的工作。",
+      en: "The local branch is behind because incoming changes are pending. Check before discarding changes to avoid undoing someone else’s work.",
     });
-    if (exchange?.apart) return at("settled", {
-      zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
-      en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
+    if (exchange?.apart && !ownCommits) return at("settled", {
+      zh: "本地分支有独立提交或暂存修改，尚未跟进远端。请先核对再丢弃修改。",
+      en: "The local branch has separate commits or staged edits and did not follow the server. Check before discarding changes.",
     });
     const held = [...this.held()], first = held[0];
     if (!first) return at("settled", null);

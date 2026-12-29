@@ -1,12 +1,14 @@
+import type { FormerDevice, KnownPerson, RenewWhy } from "../../contracts/identity.ts";
 import { readReceipt } from "../../contracts/git-backup.ts";
-import { profilePrefix, type Keys } from "../../kernel/index.ts";
+import type { Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
+import { changePerson, generateDevice, randomHex, type DeviceRecord, type Roster } from "./people.ts";
 
 const utf8 = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 const base64 = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 
-export const random = (length: number) => hex(crypto.getRandomValues(new Uint8Array(Math.ceil(length / 2)))).slice(0, length);
+export const random = randomHex;
 export const hash = async (text: string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(text))));
 
 export async function person(local: Local, name: unknown, language: "en" | "zh") {
@@ -17,19 +19,16 @@ export async function person(local: Local, name: unknown, language: "en" | "zh")
   return { id, name: (typeof name === "string" && name.trim()) || (language === "zh" ? "我" : "Me") };
 }
 
-interface Identity {
-  readonly id: string;
-  readonly key: string | null;
-  readonly privateKey?: CryptoKey;
-  readonly previous?: string;
-}
+export type HostRenewal = "team" | "copied" | RenewWhy;
 
 export interface ThisDevice {
   readonly id: string;
   readonly key: string | null;
   readonly previous?: string | undefined;
+  readonly former?: readonly FormerDevice[] | undefined;
+  readonly others?: readonly KnownPerson[] | undefined;
   sign(purpose: string, line: string): Promise<{ line: string; key: string; signature: string }>;
-  renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
+  renew(why: HostRenewal): Promise<void>;
 }
 
 export function backupProof(remote: () => string | null, device: ThisDevice) {
@@ -65,52 +64,98 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
   };
 }
 
-type Renewal = Parameters<ThisDevice["renew"]>[0];
+export interface DeviceArea {
+  readonly root: Local;
+  readonly others?: readonly KnownPerson[];
+  readonly now?: () => number;
+  readonly outgoingName?: () => string | undefined;
+  readonly beforeChange?: (why: HostRenewal) => Promise<void>;
+  readonly onRoster?: (roster: Roster) => void;
+}
 
-interface Area { readonly root: Local; readonly account: { readonly prefix: string } }
+export function canResumeDevice(value: unknown, signed = false): boolean {
+  const record = value as Partial<DeviceRecord> | undefined;
+  if (!record?.id || record.retired) return false;
+  const key = record.privateKey;
+  if (record.key === null) return !signed;
+  return !!record.key && key?.type === "private" && !key.extractable && key.algorithm?.name === "Ed25519" && key.usages?.includes("sign");
+}
 
-export async function device(local: Local, renewed?: (id: string, why: Renewal) => Promise<void>, area?: Area): Promise<ThisDevice> {
-  async function create(why?: Renewal, old?: Identity): Promise<Identity> {
-    const id = random(32), put = new Map<string, unknown>();
-    const previous = why === "removed" ? old?.key : undefined;
-    const next = why === "person" ? random(32) : undefined;
-    if (next) put.set("person", next);
-    async function keep(identity: Identity) {
-      if (area && next) {
-        put.set(area.account.prefix + "device", null);
-        await area.root.write(put.set(profilePrefix(next) + "device", identity));
-      } else await local.write(put.set("device", identity));
-      return identity;
-    }
-    try {
-      const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-      const key = base64(await crypto.subtle.exportKey("raw", pair.publicKey));
-      return await keep({ id, key, privateKey: pair.privateKey, ...(previous && { previous }) });
-    } catch (error) {
-      if (old?.key || !(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
-      return keep({ id, key: null });
-    }
+export function ephemeralDevice(): ThisDevice {
+  const id = random(32);
+  return {
+    id,
+    key: null,
+    async sign() { throw new Error("This device cannot sign"); },
+    async renew() { throw new Error("Choose who you are on this device first"); },
+  };
+}
+
+export async function device(local: Local, renewed?: (id: string, why: HostRenewal) => Promise<void>, area?: DeviceArea): Promise<ThisDevice> {
+  async function createSamePerson(why?: "team" | "removed" | "copied", old?: DeviceRecord): Promise<DeviceRecord> {
+    const previous = why === "removed" ? old?.key ?? undefined : undefined;
+    const identity = await generateDevice({ previous, allowUnsigned: !old?.key });
+    await local.write(new Map([["device", identity]]));
+    return identity;
   }
 
-  let current = (await local.read(["device"])).get("device") as Identity | undefined ?? await create();
-  let state: "ready" | "changing" | "blocked" = "ready";
+  async function createStandalonePerson(old?: DeviceRecord): Promise<DeviceRecord> {
+    const next = random(32);
+    const identity = await generateDevice({ allowUnsigned: !old?.key });
+    await local.write(new Map<string, unknown>([["person", next], ["device", identity]]));
+    return identity;
+  }
+
+  const stored = (await local.read(["device"])).get("device") as DeviceRecord | undefined;
+  let current: DeviceRecord;
+  if (!stored || !canResumeDevice(stored)) {
+    const former = stored?.key ? [{ id: stored.id, key: stored.key }] : stored?.former;
+    const fresh = await generateDevice({ former, allowUnsigned: !stored?.key });
+    await local.write(new Map([["device", fresh]]));
+    current = fresh;
+  } else {
+    current = stored;
+  }
+
+  let state: "ready" | "leaving" | "changing" | "blocked" = "ready";
   return {
     get id() { return current.id; },
     get key() { return current.key; },
     get previous() { return current.previous; },
+    get former() { return current.former; },
+    get others() { return area?.others; },
     async sign(purpose, line) {
       if (!purpose || /[\r\n]/.test(purpose)) throw new Error("Invalid signing purpose");
       const { key, privateKey } = current;
-      if (state !== "ready" || !key || !privateKey) throw new Error("This device cannot sign");
+      const allowed = state === "ready" || (state === "leaving" && purpose === "log");
+      if (!allowed || !key || !privateKey) throw new Error("This device cannot sign");
       const signature = await crypto.subtle.sign("Ed25519", privateKey, utf8.encode("orbit/" + purpose + "/1\n" + line));
-      if (state !== "ready" || current.key !== key) throw new Error("This device has changed");
+      const stillAllowed = state === "ready" || (state === "leaving" && purpose === "log");
+      if (!stillAllowed || current.key !== key) throw new Error("This device has changed");
       return { key, line, signature: base64(signature) };
     },
     async renew(why) {
-      if (state === "changing") throw new Error("This device is already changing");
-      state = "changing";
+      if (state === "leaving" || state === "changing") throw new Error("This device is already changing");
+      state = "leaving";
       try {
-        current = await create(why, current);
+        if (why !== "copied" && why !== "team") await area?.beforeChange?.(why);
+        state = "changing";
+        if (why === "person" || typeof why === "object") {
+          if (area) {
+            const target = why === "person" ? { kind: "new" as const } : { kind: "existing" as const, id: why.person };
+            const changed = await changePerson(area.root, target, {
+              now: area.now?.(),
+              outgoingName: area.outgoingName?.(),
+            });
+            current = changed.device;
+            area.onRoster?.(changed.roster);
+          } else {
+            if (typeof why === "object") throw new Error("This device has no person list");
+            current = await createStandalonePerson(current);
+          }
+        } else {
+          current = await createSamePerson(why, current);
+        }
         await renewed?.(current.id, why);
         state = "ready";
       } catch (error) {

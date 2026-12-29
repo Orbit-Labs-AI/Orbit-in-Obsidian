@@ -14,14 +14,14 @@ import { carrier } from "../../kit/world/carriers.ts";
 import type { Host } from "../../../src/kernel/store/host.ts";
 import { Disk, hash, random, Time, type File } from "./disk.ts";
 
-const privateProof = process.env.ORBIT_STORE_LOG === "private";
+export const privateProof = process.env.ORBIT_STORE_LOG === "private";
 export const logRoot = privateProof ? "private/log/" : "log/";
 const mounted = (path: string) => path.replace(/^log\//, logRoot);
 
 type Hooks = { follow: (act: Act) => Promise<void> };
 function probe(h: Hooks, id: string): Module {
   return {
-    of: { id, words: { en: id, zh: id }, follows: { notify: { fact: created, from: "everywhere" } } },
+    of: { id, name: { en: id, zh: id }, follows: { notify: { event: created, runs: "everywhere", feature: "task.create" } } },
     load: async () => ({ default: () => ({ follows: { notify: ({ act }) => h.follow(act) } }) }),
   };
 }
@@ -95,6 +95,8 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     return match;
   };
   const speaker = (name?: string): Speaker => name ? orbit.as({ person, agent: { id: name } }, "tool") : me;
+  const revised = (id: string): Options => { const row = all().get(id); return row ? { expect: row.$.revision } : {}; };
+  const pressed = (agent?: string): Options => agent ? {} : { press: orbit.press() };
   const all = () => store.table(tasks);
   const discussion = () => store.table(comments);
   return {
@@ -117,15 +119,15 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     edit: (id: string, patch: Partial<Pick<Task, "status" | "title" | "people" | "waitsFor" | "body">>, opt?: Options, agent?: string) =>
       speaker(agent).call(changeTask, { id, ...patch }, opt),
     move: (id: string, parent: string) => me.call(moveBranch, { id, parent }),
-    erase: (id: string) => me.call(deleteTask, { id }),
-    accept: (id: string, agent?: string) => speaker(agent).call(acceptTask, { id }),
-    undo: (act: string, agent?: string) => speaker(agent).call(undo, { act }),
+    erase: (id: string) => me.call(deleteTask, { id }, revised(id)),
+    accept: (id: string, agent?: string) => speaker(agent).call(acceptTask, { id }, pressed(agent)),
+    undo: (act: string, agent?: string) => speaker(agent).call(undo, { act }, pressed(agent)),
     post: (text: string, answers?: string, opt?: Options, agent?: string) =>
       speaker(agent).call(postComment, { on: "note", text, ...(privateProof && { private: true }), ...(answers && { answers }) }, opt),
     react: (id: string, mood: string) => me.call(reactToComment, { id, mood }),
     convert: (id: string) => me.call(commentToTask, { id }),
     via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title, ...(privateProof && { private: true }) }),
-    importTasks: (page: string) => takeOver(me, page),
+    importTasks: (page: string) => takeOver(me, page, undefined, privateProof),
     search: (words: string) => me.call(findTasks, { words, most: 1 }),
     toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "person" }, { press: orbit.press() }),
     observeReads() {

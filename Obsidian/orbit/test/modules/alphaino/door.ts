@@ -29,7 +29,7 @@ export class StandInDoor implements ModelDoor {
   terms: ModelDoor["terms"] = async () => {
     if (this.refuses.terms) throw this.refuses.terms;
     return {
-      model: MODEL, name: "Gemini 4 Neon", level: "high", provider: "google", providerName: "Google", account: "account:work", accountLabel: "Work key", destination: "https://models.example/v1",
+      work: "answers", here: false, window: 1_000_000, model: MODEL, name: "Gemini 4 Neon", level: "high", provider: "google", providerName: "Google", account: "account:work", accountLabel: "Work key", destination: "https://models.example/v1",
       price: { read: 1, written: 4 }, dearest: { read: 1, written: 4 }, answer: null, month: { limit: 20, used: 0 }, disclosure: { zh: "发给 Google", en: "Goes to Google" }, notice: "notice-1", seal: "seal-1",
     };
   };
@@ -38,7 +38,7 @@ export class StandInDoor implements ModelDoor {
     const opened: Opened = { input, took: [], closed: 0 };
     this.opened.push(opened);
     const answer: ModelAnswer = {
-      route: { handle: "handle:1", model: MODEL, level: "high", longest: 2_000, method: "api-key" },
+      route: { handle: "handle:1", model: input.model ?? MODEL, level: "high", longest: 2_000, method: "api-key" },
       take: (event, last) => {
         opened.took.push(event.kind);
         if (event.kind !== "send" || input.signal.aborted) return;

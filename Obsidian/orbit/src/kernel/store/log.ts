@@ -1,13 +1,29 @@
+import { privateFolder } from "../../shared/orbit-root.ts";
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
-import { anonymous, writeWhole, type Host } from "./host.ts";
+import type { PendingEraseDeviceInfo, RedactResult } from "./erase.ts";
+import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
-async function discard(disk: Host["disk"], name: string): Promise<void> {
-  if (await disk.read(name) !== undefined) await disk.remove(name);
+async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
+  try { await writeWhole(disk, name, text); }
+  catch (error) {
+    if (error instanceof Refusal || wasUnpublished(error)) throw error;
+    let saved;
+    try { saved = await disk.read(name); }
+    catch {
+      throw new Refusal("uncertain", {
+        en: "Orbit could not check whether the change was saved. Check the record before trying again.",
+        zh: "Orbit 无法确认修改是否已保存。请先核对记录，再决定是否重试。",
+      });
+    }
+    if (saved === text) return;
+    if (saved !== undefined && text.startsWith(saved)) await disk.remove(name);
+    throw error;
+  }
 }
 const HIDDEN = "not-allowed: another person’s private work";
 const MANY = 16;
@@ -21,6 +37,36 @@ interface File { readonly holds: Seen; readonly length: number; readonly joined?
 type Pending = Omit<Act, "act" | "after">;
 const PURPOSE = "orbit/log/1\n";
 interface Content { readonly acts: Act[]; readonly warning: string; readonly text: string }
+
+export const logChecksum = (path: string) => NAME.exec(path)?.[5];
+
+export async function decodeLog(name: string, raw: string, hash: Host["hash"], accept?: (act: Act, seal: Seal, previous: string) => string | undefined): Promise<Content> {
+  const shortHash = async (text: string) => (await hash(text)).slice(0, 20);
+  const text = raw.replaceAll("\r\n", "\n"), sum = logChecksum(name);
+  const damaged = !sum || await shortHash(text) !== sum;
+  const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
+  let newer = 0, start = 0, foreign = "";
+  const decoded = lines.map(readLine);
+  for (const [i, seal] of decoded.entries()) {
+    if (seal === "newer") newer++;
+    if (typeof seal === "string" || !("seal" in seal)) continue;
+    const begin = i - seal.of;
+    if (begin < start || await shortHash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
+    for (let j = start; j < begin; j++) broken.add(j + 1);
+    for (let j = begin; j < i; j++) {
+      const entry = decoded[j]!;
+      if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
+      const denied = accept?.(entry, seal, foreign);
+      if (denied) { foreign = denied; continue; }
+      acts.push(entry);
+    }
+    start = i + 1;
+  }
+  for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
+  const warning = [foreign, damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
+    newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
+  return { acts, warning, text };
+}
 
 class Writer {
   readonly folder: string;
@@ -51,7 +97,16 @@ export class Log {
     return this.groups.values().next().value!;
   }
 
+  #otherOnDevice(act: Act): boolean {
+    const blocked = this.#host.profile?.others;
+    if (!blocked) return false;
+    return blocked.persons.includes(act.by.person)
+      || (!!act.solo && blocked.groups.includes(act.solo))
+      || !!act.link?.groups?.some(group => blocked.groups.includes(group));
+  }
+
   #belongs(act: Act): boolean {
+    if (this.#otherOnDevice(act)) return false;
     const owner = this.privacy.owner;
     if (owner === undefined || act.by.person === owner || act.by.person === this.linked) {
       if (act.solo) this.groups.add(act.solo);
@@ -67,13 +122,16 @@ export class Log {
   readonly unread = new Map<string, string>();
   get reported() { return [...this.unread].filter(([, reason]) => !reason.startsWith(HIDDEN)); }
   readonly #joined = new Set<string>();
+  readonly pendingRemovals = new Set<string>();
   readonly changed = new Set<string>();
   copied = false;
   origins = new Seen();
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
 
-  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined) {
+  readonly #view: (act: Act, mine: boolean) => Act | undefined;
+  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
+    this.#view = view;
     this.#host = host;
     this.#device = device;
     this.#stop = stop;
@@ -150,10 +208,10 @@ export class Log {
             await local.remove(ORIGIN + sum);
             continue;
           }
-          await writeWhole(disk, name, text);
+          await publish(disk, name, text);
         } catch (error) {
-          if (disk) await discard(disk, name);
-          await local.remove(ORIGIN + sum);
+          if (error instanceof Refusal && error.code === "uncertain") this.#markers.add(sum);
+          else await local.remove(ORIGIN + sum);
           throw error;
         }
         const holds = new Seen();
@@ -168,7 +226,7 @@ export class Log {
         writer.queue.splice(0, batch.length).forEach((item, i) => item.done(batch[i]!));
         if (this.#carried(writer)) void Promise.resolve().then(this.#nudge);
       } catch (error) {
-        if (!(error instanceof Refusal)) { writer.name = this.#host.random(12); writer.stored = 0; }
+        if (!(error instanceof Refusal) || error.code === "uncertain") { writer.name = this.#host.random(12); writer.stored = 0; }
         for (const item of writer.queue.splice(0, Math.max(1, batch.length))) item.fail(error instanceof Refusal ? error : new Refusal("failed", writer === this.personal ? "the private change could not be saved" : String(error)));
       } finally { writer.staging = ""; }
     }
@@ -189,39 +247,24 @@ export class Log {
   }
   async decode(name: string, raw: string, learn = false): Promise<Content> {
     const writer = this.#writer(name);
-    const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
-    const damaged = !sum || await this.#hash(text) !== sum;
-    const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
-    let newer = 0, start = 0, foreign = "";
-    const decoded = lines.map(readLine);
-    for (const [i, seal] of decoded.entries()) {
-      if (seal === "newer") newer++;
-      if (typeof seal === "string" || !("seal" in seal)) continue;
-      const begin = i - seal.of;
-      if (begin < start || await this.#hash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
-      for (let j = start; j < begin; j++) broken.add(j + 1);
-      for (let j = begin; j < i; j++) {
-        const entry = decoded[j]!;
-        if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-        if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
-        acts.push(entry);
-        if (learn && seal.sum && this.#markers.has(seal.sum)) {
-          if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
-          this.origins.add(...splitId(entry.act));
-          this.captured.add(seal.sum);
-        }
+    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous) => {
+      if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
+      if (learn && seal.sum && this.#markers.has(seal.sum)) {
+        if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
+        this.origins.add(...splitId(entry.act));
+        this.captured.add(seal.sum);
       }
-      start = i + 1;
-    }
-    for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
-    const warning = [foreign, damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
-      newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
-    return { acts, warning, text };
+      return undefined;
+    });
+  }
+
+  #report(name: string, content: Content | string): void {
+    const warning = typeof content === "string" ? content : content.warning;
+    if (warning) this.unread.set(name, warning); else this.unread.delete(name);
   }
 
   #keep(name: string, content: Content | string): void {
-    const warning = typeof content === "string" ? content : content.warning;
-    if (warning) this.unread.set(name, warning); else this.unread.delete(name);
+    this.#report(name, content);
     if (typeof content === "string") { if (this.files.delete(name)) this.changed.add(name); return; }
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
@@ -230,29 +273,35 @@ export class Log {
     this.files.set(name, { holds, length, ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
 
-  async #list(): Promise<string[]> {
+  async #list(skipped?: (path: string) => void): Promise<string[]> {
     const { disk, local } = this.#host;
-    const vault = disk.logs ? [disk.logs()] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
+    const vault = disk.logs ? [disk.logs(skipped)] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
     const [here, ...folders] = await Promise.all([local.list(this.personal.folder), ...vault]);
     this.#local = new Set(here);
     return [here, ...folders].flat();
   }
 
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
-    const before = this.groups.size, names = new Set(changed ?? await this.#list());
+    const skipped: string[] = [];
+    const before = this.groups.size, names = new Set(changed ?? await this.#list(path => skipped.push(path)));
+    const omitted = (name: string) => skipped.some(prefix => !prefix || name === prefix || name.startsWith(prefix + "/"));
     if (!changed) {
       for (const name of this.files.keys()) if (!names.has(name)) {
+        if (omitted(name)) {
+          if (!this.unread.has(name)) this.unread.set(name, "cannot be read");
+          continue;
+        }
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
           const found = await this.#read(name);
           if (found !== "missing file") {
-            if (typeof found === "string") this.unread.set(name, found);
+            this.#report(name, found);
             continue;
           }
         }
         this.files.delete(name);
         this.changed.add(name);
       }
-      for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
+      for (const name of this.unread.keys()) if (!names.has(name) && !this.files.has(name) && !omitted(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
     for (const name of names) {
@@ -282,8 +331,8 @@ export class Log {
     else if (!this.#warned && unknown.some(path => !this.unread.get(path)!.startsWith(HIDDEN))) {
       this.#warned = true;
       this.#host.privacy?.tell?.({
-        en: "Some work in Orbit/private/ is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.",
-        zh: "Orbit 无法确认 Orbit/private/ 中的部分内容归你所有，已将其隐藏。文件未作更改。",
+        en: `Some work in ${privateFolder} is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.`,
+        zh: `Orbit 无法确认 ${privateFolder} 中的部分内容归你所有，已将其隐藏。文件未作更改。`,
       });
     }
   }
@@ -292,7 +341,10 @@ export class Log {
     for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);
       if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
-      else { if (!content.warning) this.unread.delete(name); yield content.acts; }
+      else {
+        if (!content.warning) this.unread.delete(name);
+        yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
+      }
     }
   }
 
@@ -304,7 +356,10 @@ export class Log {
       if (found.size === ids.size) break;
       if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
       const content = await this.#read(name);
-      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) found.set(act.act, act);
+      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
+        const seen = this.#view(act, this.#writer(name) === this.personal);
+        if (seen) found.set(act.act, seen);
+      }
     }
     return found;
   }
@@ -328,7 +383,7 @@ export class Log {
   }
 
   #arrived(path: string, file: File): boolean {
-    const sum = NAME.exec(path)?.[5];
+    const sum = logChecksum(path);
     return !!sum && this.#carried(this.#writer(path)) && this.#host.carrier?.arrived({ path, bytes: file.length, sum }) === "yes";
   }
 
@@ -342,7 +397,7 @@ export class Log {
 
   travel(id: ActId): Awaited<ReturnType<Archive["travel"]>> {
     const here = [...this.files].filter(([, file]) => file.holds.has(id));
-    if (here.some(([name]) => this.#local.has(name) || !this.#carried(this.#writer(name)))) return { is: "only-here", says: { en: "Private on this device", zh: "仅保存在本机" } };
+    if (here.some(([name]) => this.#local.has(name) || !this.#carried(this.#writer(name)))) return { is: "only-here", says: { en: "Private on this device", zh: "仅保存在这台设备上" } };
     if (this.#host.carrier?.kind === "none") return { is: "only-here", says: { en: "No sync service is connected", zh: "尚未连接同步服务" } };
     if (here.some(([name, file]) => this.#arrived(name, file))) return { is: "elsewhere", says: { en: "Delivery confirmed", zh: "已确认送达" } };
     const held = this.held().find(item => here.some(([path]) => path === item.path));
@@ -350,7 +405,232 @@ export class Log {
     return here.length && this.#host.carrier ? { is: "on-its-way", says: { en: "Awaiting confirmation", zh: "等待确认" } } : { is: "only-here", says: { en: "No delivery confirmed", zh: "尚未确认送达" } };
   }
 
-  #own(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name) && !this.#local.has(name)); }
+  #own(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name) && !this.#local.has(name) && !this.pendingRemovals.has(name)); }
+  #ownAll(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name)); }
+
+  otherDevices(): boolean {
+    for (const name of this.files.keys()) {
+      const device = NAME.exec(name)?.[1];
+      if (device && device !== this.#device) return true;
+    }
+    return false;
+  }
+
+  #replacementName(oldName: string, hash20: string): string | undefined {
+    const match = NAME.exec(oldName);
+    if (!match) return;
+    const prefix = oldName.slice(0, oldName.length - (match[5]!.length + ".jsonl".length));
+    return `${prefix}${hash20}.jsonl`;
+  }
+
+  async #findReplacement(
+    oldName: string,
+    preferredName: string,
+    preferredText: string,
+    sourceActs: readonly Act[],
+    isLocal: boolean,
+    redactAct: (act: Act) => Act,
+  ): Promise<string | undefined> {
+    const targetDisk = isLocal ? this.#host.local : this.#host.disk;
+    const direct = await targetDisk.read(preferredName);
+    if (direct !== undefined) {
+      const decoded = await this.decode(preferredName, direct, true);
+      if (!decoded.warning && decoded.text === preferredText) {
+        if (isLocal) this.#local.add(preferredName);
+        this.#keep(preferredName, decoded);
+        return preferredName;
+      }
+    }
+    const wanted = new Set(sourceActs.map(act => act.act));
+    for (const [name, file] of this.#ownAll(this.personal)) {
+      if (name === oldName || this.#local.has(name) !== isLocal) continue;
+      if (!sourceActs.every(act => file.holds.has(act.act))) continue;
+      const content = await this.#read(name);
+      if (typeof content === "string" || content.warning || content.acts.length !== wanted.size) continue;
+      if (content.acts.every(act => wanted.has(act.act) && redactAct(act) === act)) return name;
+    }
+    return undefined;
+  }
+
+  async redactOwn(redactAct: (act: Act) => Act, signal?: AbortSignal): Promise<RedactResult> {
+    for (const pending of [...this.pendingRemovals]) if (!this.files.has(pending)) this.pendingRemovals.delete(pending);
+    if (this.copied) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: this.pendingRemovals.size };
+    let rewrittenFiles = 0, removedFiles = 0;
+    for (const [oldName] of this.#ownAll(this.personal)) {
+      if (signal?.aborted || this.#stop.aborted) break;
+      const content = await this.#read(oldName);
+      if (typeof content === "string" || content.warning) { this.#keep(oldName, content); continue; }
+      if (!content.acts.length || !content.acts.every(act => this.owns(act))) continue;
+      const lines = content.text.split("\n");
+      const parsed = lines.map(readLine);
+      const outGroups: string[] = [];
+      const newOriginSums: string[] = [];
+      let start = 0, fileChanged = false, invalid = false;
+      for (let i = 0; i < parsed.length; i++) {
+        const seal = parsed[i];
+        if (typeof seal !== "object" || !("seal" in seal)) continue;
+        const begin = i - seal.of;
+        if (begin !== start) { invalid = true; break; }
+        const rawBody = lines.slice(begin, i).join("\n") + "\n";
+        if (await this.#hash(rawBody) !== seal.sum) { invalid = true; break; }
+        const groupActs: Act[] = [];
+        for (let j = begin; j < i; j++) {
+          const entry = parsed[j];
+          if (typeof entry !== "object" || !("act" in entry)) { invalid = true; break; }
+          groupActs.push(entry);
+        }
+        if (invalid) break;
+        let groupChanged = false;
+        const nextActs = groupActs.map(act => {
+          const next = redactAct(act);
+          if (next !== act) groupChanged = true;
+          return next;
+        });
+        if (!groupChanged) {
+          outGroups.push(lines.slice(begin, i + 1).join("\n") + "\n");
+        } else {
+          fileChanged = true;
+          const rawLines: string[] = [];
+          for (const next of nextActs) {
+            const line = JSON.stringify(next) + "\n";
+            if (typeof readLine(line) === "string") { invalid = true; break; }
+            rawLines.push(line);
+          }
+          if (invalid) break;
+          const body = rawLines.join("");
+          const sum = await this.#hash(body);
+          const { keys } = this.#host;
+          const nextSeal: Seal = {
+            seal: keys?.id ?? "",
+            of: nextActs.length,
+            sum,
+            ...(keys && { sig: await keys.sign(PURPOSE + body) }),
+          };
+          outGroups.push(body + JSON.stringify(nextSeal) + "\n");
+          newOriginSums.push(sum);
+        }
+        start = i + 1;
+      }
+      if (invalid || !fileChanged || start !== lines.length - Number(content.text.endsWith("\n"))) {
+        if (!fileChanged) this.pendingRemovals.delete(oldName);
+        continue;
+      }
+      const newText = outGroups.join("");
+      const newHash = await this.#hash(newText);
+      const newName = this.#replacementName(oldName, newHash);
+      if (!newName || newName === oldName) continue;
+      const isLocal = this.#local.has(oldName);
+      const targetDisk = isLocal ? this.#host.local : this.#host.disk;
+      let replacement = await this.#findReplacement(oldName, newName, newText, content.acts, isLocal, redactAct);
+      if (!replacement) {
+        if (signal?.aborted || this.#stop.aborted) break;
+        const writtenMarkers: string[] = [];
+        const prevStaging = this.personal.staging;
+        this.personal.staging = newName;
+        try {
+          for (const sum of newOriginSums) {
+            if (!this.#markers.has(sum) && !this.captured.has(sum)) {
+              await writeWhole(this.#host.local, ORIGIN + sum, this.#device);
+              writtenMarkers.push(sum);
+            }
+          }
+          if (signal?.aborted || this.#stop.aborted) {
+            for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
+            break;
+          }
+          await publish(targetDisk, newName, newText);
+        } catch (error) {
+          for (const sum of writtenMarkers) {
+            if (error instanceof Refusal && error.code === "uncertain") this.#markers.add(sum);
+            else await this.#host.local.remove(ORIGIN + sum);
+          }
+          throw error;
+        } finally {
+          this.personal.staging = prevStaging;
+        }
+        const readBack = await targetDisk.read(newName);
+        const verified = readBack !== undefined ? await this.decode(newName, readBack, true) : undefined;
+        if (!verified || verified.warning || verified.text !== newText) {
+          if (readBack !== undefined && newText.startsWith(readBack)) await targetDisk.remove(newName);
+          for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
+          throw new Refusal("failed", "redacted log file verification failed");
+        }
+        if (isLocal) this.#local.add(newName);
+        this.#keep(newName, verified);
+        for (const sum of writtenMarkers) this.captured.add(sum);
+        rewrittenFiles++;
+        replacement = newName;
+        if (!isLocal && this.#carried(this.personal)) void Promise.resolve().then(this.#nudge);
+      }
+      const carrier = this.#host.carrier;
+      const carried = !isLocal && this.#carried(this.personal) && !!carrier && carrier.kind !== "none";
+      const replacementFile = this.files.get(replacement);
+      const canRemove = !!replacementFile && (!carried || this.#arrived(replacement, replacementFile));
+      if (canRemove) {
+        await targetDisk.remove(oldName);
+        this.files.delete(oldName);
+        this.#local.delete(oldName);
+        this.pendingRemovals.delete(oldName);
+        this.changed.add(oldName);
+        removedFiles++;
+      } else {
+        this.pendingRemovals.add(oldName);
+      }
+    }
+    return { rewrittenFiles, removedFiles, pendingRemovals: this.pendingRemovals.size };
+  }
+
+  async eraseStatus(
+    needsRedact: (act: Act) => boolean,
+    eraseAtOf: (act: Act) => string,
+  ): Promise<{ readonly pendingOwnRemovals: number; readonly pendingDevices: readonly PendingEraseDeviceInfo[]; readonly restoredBackupFiles: number }> {
+    let pendingOwnRemovals = 0;
+    let restoredBackupFiles = 0;
+    const peerClean = new Map<string, Set<ActId>>();
+    const peerDirty = new Map<string, { readonly dirtyActs: ActId[]; readonly since: string }[]>();
+    for (const name of this.files.keys()) {
+      if (!name.startsWith("private/log/")) continue;
+      const device = NAME.exec(name)?.[1];
+      if (!device) continue;
+      const content = await this.#read(name);
+      if (typeof content === "string" || content.warning) continue;
+      const dirty = content.acts.filter(needsRedact);
+      if (device === this.#device) {
+        if (dirty.length) pendingOwnRemovals++;
+        continue;
+      }
+      if (!dirty.length) {
+        const clean = peerClean.get(device) ?? new Set<ActId>();
+        for (const act of content.acts) clean.add(act.act);
+        peerClean.set(device, clean);
+      } else {
+        let since = "";
+        for (const act of dirty) {
+          const at = eraseAtOf(act);
+          if (!since || at < since) since = at;
+        }
+        const list = peerDirty.get(device) ?? [];
+        list.push({ dirtyActs: dirty.map(a => a.act), since });
+        peerDirty.set(device, list);
+      }
+    }
+    const pendingDevices: PendingEraseDeviceInfo[] = [];
+    for (const [device, entries] of peerDirty) {
+      const clean = peerClean.get(device);
+      let files = 0, since = "";
+      for (const entry of entries) {
+        if (clean && entry.dirtyActs.every(id => clean.has(id))) {
+          restoredBackupFiles++;
+        } else {
+          files++;
+          if (!since || entry.since < since) since = entry.since;
+        }
+      }
+      if (files > 0) pendingDevices.push({ device, scope: "private", files, since });
+    }
+    pendingDevices.sort((a, b) => a.device < b.device ? -1 : a.device > b.device ? 1 : 0);
+    return { pendingOwnRemovals, pendingDevices, restoredBackupFiles };
+  }
 
   async tidy(): Promise<void> {
     for (const writer of [this.shared, this.personal]) await this.#tidy(writer);
@@ -362,7 +642,7 @@ export class Log {
     const loose = own.filter(([, file]) => !joined.some(([, whole]) => whole.length > file.length && file.holds.within(whole.holds)));
     for (const [kind, files] of Map.groupBy(loose, ([, file]) => size(file.length))) {
       if (kind === 3 || files.length < MANY || (carrier.kind !== "none" && files.every(([path, file]) =>
-        carrier.arrived({ path, bytes: file.length, sum: NAME.exec(path)![5]! }) === "never"))) continue;
+        carrier.arrived({ path, bytes: file.length, sum: logChecksum(path)! }) === "never"))) continue;
       const parts: string[] = [];
       let length = 0;
       for (const [name, file] of files.sort(([a], [b]) => a < b ? -1 : 1)) {
@@ -378,8 +658,7 @@ export class Log {
       if (this.files.has(name) || this.unread.has(name)) continue;
       if (carrier.kind !== "none" && !carrier.carries(name, length).yes) continue;
       this.#joined.add(name);
-      try { await writeWhole(disk, name, text); }
-      catch (error) { await discard(disk, name); throw error; }
+      await publish(disk, name, text);
       this.#keep(name, await this.#read(name));
       if (!this.unread.has(name)) void Promise.resolve().then(this.#nudge);
     }

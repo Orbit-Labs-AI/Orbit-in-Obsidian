@@ -2,7 +2,8 @@ import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual, thro
 import { test } from "node:test";
 import type { ContextPacket, ContextSource } from "../../../src/contracts/context.ts";
 import type { Ask } from "../../../src/contracts/mention.ts";
-import { isConfirmed, questionFor, withQuestion } from "../../../src/modules/alphaino/question.ts";
+import { questionFor, withQuestion } from "../../../src/modules/alphaino/question.ts";
+import { isConfirmed } from "../../../src/shared/agent/question.ts";
 import type { FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Lab } from "./lab.ts";
 
@@ -28,8 +29,24 @@ test("what is private is read only for an answer that stays in a private place",
   const shared = questionFor({ answer: "reply" }, packet([source({}), secret]), plain);
   match(shared, /Nine boats pay\./);
   doesNotMatch(shared, /Ada earns|salaries/);
-  match(shared, /1 part is missing/);
+  match(shared, /note because it is private/);
   match(questionFor({ answer: "reply" }, packet([source({ private: true }), secret]), plain), /Ada earns 12\./);
+});
+
+test("every part says what it is and why it is read, and what is left out says why", { tags: ["alphaino.answer-sources"] }, () => {
+  const left = (kind: "task" | "note", address: string, why: "gone" | "too-long") => ({ kind, address, title: "Left out", why, seen: null, private: false, detail: "" });
+  const asked = questionFor({ answer: "reply" }, packet([
+    source({ id: "S1", kind: "passage", why: "here" }),
+    source({ id: "S2", kind: "task", why: "parent" }),
+    source({ id: "S3", kind: "around", why: "around" }),
+    source({ id: "S4", kind: "note", why: "chosen" }),
+  ], [left("task", "task:old", "gone"), left("note", "file:long", "too-long"), left("note", "file:other", "too-long")]), plain);
+  match(asked, /id="S1" kind="passage" why="what the question is about"/);
+  match(asked, /id="S2" kind="task" why="the task or project it belongs to"/);
+  match(asked, /id="S3" kind="around" why="the text around what the question is about"/);
+  match(asked, /id="S4" kind="note" why="the person chose it"/);
+  match(asked, /Missing here: task because it is gone; 2 × note because it is too long\./);
+  doesNotMatch(asked, /Left out|task:old|file:long|file:other/);
 });
 
 test("text that was read can't close its own frame, and the frame differs with what stands in it", { tags: ["alphaino.answer-sources"] }, () => {

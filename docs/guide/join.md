@@ -12,13 +12,15 @@ When Orbit opens a vault that already contains team records, it treats the vault
 
 For renaming this device, trusting your own devices, and removing a lost one, see [Your name and your devices](settings.md#your-name-and-your-devices). Each device keeps its list of confirmed and removed devices outside the vault and signs a record inside it. Until a device is confirmed, writing goes on as usual and what you wrote stays, while requests to agents wait.
 
-Open **Open identity and devices** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the prompt in the status bar on a computer. A phone has no status bar, so open **Identity and devices** from Orbit's settings or **Places** (see [What opens at the start, and what stands around](settings.md#what-opens-at-the-start-and-what-stands-around)).
+Open **Open identity and devices** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the prompt in the status bar on a computer. A phone has no status bar, so open **Identity and devices** from Orbit's settings or the menu under an Orbit page title (see [What opens at the start, and what stands around](settings.md#what-opens-at-the-start-and-what-stands-around)).
 
 1. Check the comparison code shown on both devices under **My devices**.
 2. On a waiting device that belongs to you, press **It’s mine**. When **Confirm as their device** is offered for another person's device, press it; otherwise press **Not mine**. A device can ask agents on another device only after both sides confirm each other.
 3. To let confirmed devices ask an agent listed under **Agents here**, press **Allow requests** on its row. Press **Stop answering** to pause it again.
 
 If this device was removed elsewhere, or if a restored backup leaves older device records, it accepts no requests from other devices and agents show **Paused for other devices**. Press **Confirm this device** to clear the pause; removed devices stay removed, and an agent that was switched off stays off until you allow it again. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; if a peer device has not confirmed this one, it will not stop the removed device by itself, so remove it there too. **Start this device anew** under **Advanced** (**Start anew…**, then **Start anew**) gives this device a new code while keeping what you wrote and your device list, and other devices must confirm it again.
+
+If this device loses its key, choosing your earlier name links only the bylines on your past work. It doesn’t restore access, private records or drafts. Ask a teammate to compare the new device code before trusting this device again.
 
 ## What the others see of you
 

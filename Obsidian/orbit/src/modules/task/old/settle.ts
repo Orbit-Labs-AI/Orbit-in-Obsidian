@@ -1,4 +1,5 @@
-import { canonical, compare, isZoneDeciding, timeOf, uninterrupted, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, isZoneDeciding, timeOf, uninterrupted, type Remark } from "../../../shared/old.ts";
+import { uuidOf } from "../../../kernel/index.ts";
 import { zoneSays, type Gone, type OldTasks } from "./events.ts";
 import { oldFields, type OldTask } from "./fields.ts";
 import { lineTask, sortPages, type OldBox, type OldPage } from "./note.ts";
@@ -6,14 +7,14 @@ import { lineTask, sortPages, type OldBox, type OldPage } from "./note.ts";
 const says = {
   other: { zh: "这项任务有几个版本，已采用较晚的一个。另一个版本中不同的内容附在这里。", en: "There were several versions of this task. The later one counts; what another said differently stands here." },
   copy: { zh: "这项任务只在同步软件留下的冲突副本里找到，请核对。", en: "This task was found only in a conflict copy left by a sync program. Check it." },
-  twice: { zh: "两个人的任务用了同一个编号。两项都已保留，这一项换了新编号。", en: "Tasks of two makers had the same ID. Both are kept, and this one has a new ID." },
+  twice: { zh: "两个人的任务用了同一个编号。两项都已保留，这一项换了新编号。", en: "Tasks created by two people had the same ID. Both are kept, and this one has a new ID." },
   deleted: { zh: "这项任务已在任务记录中删除，笔记里仍有内容。任务仍为已删除，内容附在这里。", en: "This task was deleted in the task log, but a note still shows it. It stays deleted; its content stands here." },
   nothing: { zh: "这项任务已删除，但它的内容还没有到达这台设备。内容到达后，任务仍为已删除。", en: "This task was deleted, but its content hasn't reached this device. When it arrives, the task stays deleted." },
   link: { zh: "这项任务指向的另一项任务不在旧数据中，编号已保留。", en: "This task names another one that isn't in the old data. The ID is kept." },
-  unclear: { zh: "有几处内容可能是这项任务所指的，无法确定是哪一处，所以仍算作未完成。这些位置附在这里。", en: "Several places may be the one that this task names. It isn't clear which, so it counts as not done. The places stand here." },
-  both: { zh: "这项任务指向的编号属于几项任务，已全部保留，请选择。", en: "The ID that this task names belongs to several tasks. All of them are kept; choose." },
+  unclear: { zh: "有几处内容可能是这项任务所指的，无法确定是哪一处，因此仍保留为未完成。这些位置附在这里。", en: "Several places could match what this task refers to. Because it is unclear which one applies, the task remains open. The candidate locations are listed below." },
+  both: { zh: "这项任务指向的编号属于几项任务，已全部保留，请选择。", en: "The ID that this task names belongs to several tasks. All of them are kept; choose which one to keep." },
   self: { zh: "这项任务把自己写成了父任务、前置或相关任务，这条关系已略去。", en: "This task named itself as its parent, prerequisite or related task, so that link was left out." },
-  circle: { zh: "几项任务互为父任务，关系按原样保留，请选择谁在上面。", en: "These tasks stand below one another in a circle. The links are kept as they are; choose which one is on top." },
+  circle: { zh: "几项任务互为父任务，关系按原样保留，请选择谁在上面。", en: "These tasks form a parent-child cycle. The links are kept as they are; choose which task should be on top." },
 } as const;
 
 export interface Earlier {

@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { device, hash, random, person, logKeys } from "../../../src/platform/host/device.ts";
-import { profile } from "../../../src/kernel/index.ts";
-import { localDisk } from "../../../src/platform/host/kernel.ts";
+import { changePerson, currentOf, loadRoster, profileFor } from "../../../src/platform/host/people.ts";
 import { register } from "../../../src/platform/host/location.ts";
+import { createSecrets } from "../../../src/platform/services/secrets.ts";
 import { memoryProfile } from "./profile.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
@@ -18,6 +18,42 @@ test("the vault's local author survives restarts and name changes, never coming 
   assert.equal(other.name, "Me");
   assert.notEqual(first.id, other.id);
   assert.equal((await person(projection(), undefined, "zh")).name, "我");
+});
+
+test("Windows, Mac, iPhone and iPad storage paths keep the author, key and secret across a restart; clearing secrets leaves the key intact", { tags: ["store.device-id", "identity.devices", "config.no-secrets"] }, async () => {
+  for (const place of [
+    { folder: "C:\\Users\\Me\\Notes", number: "1:2:3" },
+    { folder: "/Users/me/Notes", number: "4:5:6" },
+    { folder: "iphone-vault" },
+    { folder: "ipad-vault" },
+  ]) {
+    const profile = memoryProfile(), signal = new AbortController().signal;
+    const secure = new Map<string, string>();
+    const secrets = () => createSecrets({
+      getSecret: id => secure.get(id) ?? null,
+      setSecret: (id, value) => secure.set(id, value),
+    });
+    const open = async (devices: string[]) => register(profile("folders"), place, devices, signal, async () => "saved");
+    const start = await open([]);
+    const first = await changePerson(profile(start.image), { kind: "fresh" });
+    await start.remember(first.device.id);
+    await start.written("log/" + first.device.id + "/entry.jsonl", "saved");
+    const name = "account/" + first.device.id;
+    await secrets().set(name, "local test value");
+    const reopened = await open([first.device.id]);
+    const local = profile(reopened.image), me = await loadRoster(local);
+    assert.equal(me?.roster.present, first.roster.present);
+    assert.equal(me?.roster.list.length, 1);
+    const again = await device(local);
+    assert.equal(again.id, first.device.id);
+    assert.equal(again.key, first.device.key);
+    assert.ok(again.key);
+    assert.equal((await again.sign("identity", "restart")).key, first.device.key);
+    assert.equal(await secrets().get("account/" + again.id), "local test value");
+    secure.clear();
+    assert.equal(await secrets().get(name), undefined);
+    assert.equal((await device(local)).key, again.key);
+  }
 });
 
 test("desktop moves on one volume keep the image; a new path and inode require confirmation", { tags: ["store.device-id"] }, async () => {
@@ -127,6 +163,33 @@ test("a new session can answer a pending move but an empty phone vault is never 
   assert.equal((await open("copy", ["old"])).offer, undefined);
 });
 
+test("a pending restore warns in both languages about drafts written since the move", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["original", "recent"], signal);
+  await (await open("vol:1")).remember("original");
+  const pending = await open("vol:2");
+  await pending.remember("recent");
+  const again = await open("vol:2");
+  assert.equal(again.image, pending.image);
+  assert.equal(again.offer?.device, "original");
+  assert.match(again.offer!.question.en, /drafts and device settings.*since.*unavailable/i);
+  assert.match(again.offer!.question.zh, /草稿和设备设置.*无法/);
+});
+
+test("a new vault can itself be restored without reviving the earlier declined device", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["first", "second"], signal);
+  await (await open("vol:1")).remember("first");
+  const next = await open("vol:2");
+  await next.remember("second");
+  await next.offer!.decline();
+  assert.equal((await open("vol:2")).offer, undefined);
+  const restored = await open("vol:3");
+  assert.equal(restored.offer?.device, "second");
+  assert.equal(await restored.offer!.accept(), true);
+  assert.equal((await open("vol:3")).image, next.image);
+});
+
 test("a second vault cannot take over a running device or use a stale confirmation", async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
@@ -196,16 +259,19 @@ test("only an explicit same-author renewal links to exactly one prior public key
 
 test("a crash on either side of a change of author keeps each profile's keys and drafts separate, including on return", { tags: ["identity.devices", "identity.trust"] }, async () => {
   const area = memoryProfile(), root = area("vault");
-  const view = async (as?: string) => {
-    const active = (await person(root, "", "en")).id, id = as ?? active;
-    const account = await profile(localDisk(root), id, true, true, (await root.read(["device"])).has("device"));
+  const init = await changePerson(root, { kind: "fresh" });
+  const firstId = init.roster.present;
+  const view = async () => {
+    const roster = (await loadRoster(root))!.roster;
+    const current = currentOf(roster);
+    const account = await profileFor(root, roster);
     const local = account.prefix ? area("vault/" + account.prefix.slice(0, -1)) : root;
-    return { id, account, local };
+    return { id: current.id, account, local, roster };
   };
   const a = await view(), first = await device(a.local);
   await a.local.write(new Map([["draft", "A"]]));
   for (const words of ["A", "B"]) {
-    const { local, account, id } = await view(), old = await device(local);
+    const { local, id } = await view(), old = await device(local);
     await local.write(new Map([["draft", words]]));
     for (const exit of ["before", "after"]) {
       const cut: Local = {
@@ -215,7 +281,7 @@ test("a crash on either side of a change of author keeps each profile's keys and
           throw new Error("exit");
         },
       };
-      const changing = await device(local, undefined, { root: cut, account });
+      const changing = await device(local, undefined, { root: cut });
       await assert.rejects(changing.renew("person"), /exit/);
       const fresh = await view(), record = await fresh.local.read(["device", "draft"]);
       assert.ok(record.has("device"), "the selected profile already has its key before it reopens");
@@ -224,16 +290,28 @@ test("a crash on either side of a change of author keeps each profile's keys and
       assert.equal(current.previous, undefined);
       assert.equal(fresh.id === id, exit === "before");
       assert.equal(record.get("draft"), exit === "before" ? words : undefined);
-      const retired = (await local.read(["device"])).get("device");
-      assert.equal(retired === null, exit === "after");
+      const retired = (await local.read(["device"])).get("device") as { id?: string; key?: string; privateKey?: unknown; retired?: boolean } | undefined;
+      if (exit === "after") {
+        assert.equal(retired?.retired, true);
+        assert.equal(retired?.key, old.key);
+        assert.equal(retired?.privateKey, undefined);
+      } else {
+        assert.equal(retired?.retired, undefined);
+      }
     }
   }
-  const back = await view(a.id), replacement = await device(back.local);
+  await changePerson(root, { kind: "existing", id: firstId });
+  const back = await view(), replacement = await device(back.local);
   assert.equal((await back.local.read(["draft"])).get("draft"), "A");
   assert.notEqual(replacement.key, first.key);
   assert.equal(replacement.previous, undefined);
+  assert.ok(replacement.former?.some(f => f.key === first.key && f.id === first.id));
   assert.equal((await replacement.sign("identity", "back")).key, replacement.key);
-  const stranger = await view("someone-else");
+  await changePerson(root, { kind: "signIn", name: "alice" });
+  const claimed = await view();
+  assert.equal((await claimed.local.read(["draft"])).get("draft"), "A");
+  await changePerson(root, { kind: "signIn", name: "someone-else" });
+  const stranger = await view();
   assert.equal((await stranger.local.read(["draft"])).has("draft"), false);
 });
 

@@ -110,7 +110,7 @@ function byNumber(all: readonly Location[], number: string): Location | undefine
   return born ? all.find(item => item.number === inode) : undefined;
 }
 
-export async function register(index: Local, here: Place, devices: readonly string[], signal: AbortSignal, readFile?: Storage["read"]) {
+export async function register(index: Local, here: Place, devices: readonly string[], signal: AbortSignal, readFile?: (path: string, image: string) => ReturnType<Storage["read"]>) {
   const read = async () => (await index.read(["locations"])).get("locations") as Location[] | undefined ?? [];
   const save = (all: Location[]) => index.write(new Map([["locations", all]]));
   const lock = <T>(run: () => Promise<T>) => navigator.locks.request("orbit:folders", { signal }, run);
@@ -119,7 +119,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
   const proof = previous?.proof;
   let verified = false;
   if (proof && (!here.number || !previous.number) && readFile) {
-    const text = await readFile(proof.path).catch(() => undefined);
+    const text = await readFile(proof.path, previous.image).catch(() => undefined);
     verified = text !== undefined && await hash(text) === proof.sum;
   }
   const { entry, from, movedTo } = await lock(async () => {
@@ -138,7 +138,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
     }
     const moved = all.find(item => item.retired?.includes(here.folder));
     if (moved) moved.retired = moved.retired!.filter(path => path !== here.folder);
-    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.find(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.findLast(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
     const from = moved || candidate?.image === atPath?.declined ? undefined : candidate;
     const entry: Location = { ...here, image: random(32), ...(from && { pending: from.image }), ...(atPath?.declined && { declined: atPath.declined }) };
     await save([...all, entry]);
@@ -170,6 +170,12 @@ export async function register(index: Local, here: Place, devices: readonly stri
     },
     offer: from && {
       from: from.folder, samePath: samePath(from), device: from.device!,
+      question: {
+        en: (samePath(from) ? "Did you restore the vault that was here?" : `Did this vault move here from ${from.folder}?`)
+          + " Using the previous device brings back its drafts and key. Drafts and device settings saved here since then will be unavailable.",
+        zh: (samePath(from) ? "你恢复了原来位于这里的仓库吗？" : `这个仓库是从 ${from.folder} 移来的吗？`)
+          + "接续原设备会恢复原来的草稿和密钥。此后在这里保存的草稿和设备设置将无法使用。",
+      },
       decline: () => update(current => { delete current.pending; current.declined = from.image; }),
       accept: () => navigator.locks.request("orbit:image:" + from.image, { ifAvailable: true }, held => !held ? false : lock(async () => {
         const all = await read(), old = all.find(item => item.image === from.image);

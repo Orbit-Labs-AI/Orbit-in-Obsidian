@@ -1,6 +1,10 @@
+import { normalizeVaultPath } from "../../shared/path.ts";
 import type { Protection } from "../host/protection.ts";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
-import { Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
+import { digest, Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
+import { assertVaultPath, isProtectedVaultPath, nameKey, physicalVaultCheck } from "../host/names.ts";
+
+export { normalizeVaultPath };
 
 export type RawFileEvent =
   | { readonly kind: "created"; readonly path: string; readonly folder: boolean; readonly bytes: number; readonly changed: number; readonly origin: Origin }
@@ -8,24 +12,17 @@ export type RawFileEvent =
   | { readonly kind: "deleted"; readonly path: string; readonly folder: boolean; readonly bytes: number; readonly origin: Origin }
   | { readonly kind: "moved"; readonly from: string; readonly to: string; readonly folder: boolean; readonly origin: Origin };
 
-export function normalizeVaultPath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+export async function readVaultBytes(vault: App["vault"], source: string | TFile) {
+  const path = typeof source === "string" ? source : source.path;
+  if (assertVaultPath(path) !== path) throw new Refusal("invalid", { en: "Use a path within the vault.", zh: "请使用仓库内的路径。" });
+  const bytes = typeof source === "string" ? await vault.adapter.readBinary(path) : await vault.readBinary(source);
+  return new Uint8Array(bytes);
 }
 
-function validPath(path: string): string {
-  const clean = normalizeVaultPath(path);
-  if (!clean) throw new Refusal("invalid", { en: "File path cannot be empty.", zh: "文件路径不能为空。" });
-  for (const part of clean.split("/")) {
-    if (!part || part === "." || part === ".." || /\0/.test(part)) {
-      throw new Refusal("invalid", { en: `Invalid file path: ${path}`, zh: `无效的文件路径：${path}` });
-    }
-  }
-  return clean;
-}
-
-function writableFile(path: string): string {
-  const clean = validPath(path);
-  if (/\.(?:md|markdown)[. ]*$/i.test(clean)) {
+function writableFile(path: string, configDir?: string): string {
+  const clean = assertVaultPath(path, configDir !== undefined ? { configDir } : {});
+  const leaf = clean.slice(clean.lastIndexOf("/") + 1);
+  if (/\.(?:md|markdown)$/i.test(nameKey(leaf))) {
     throw new Refusal("forbidden", { en: "Edit notes through the page editor.", zh: "请通过页面编辑器修改笔记。" });
   }
   return clean;
@@ -250,46 +247,71 @@ interface Writer {
   check(): void;
 }
 
-interface FileBackend extends Pick<Files, "all" | "get" | "read" | "bytes"> {
+interface FileBackend extends Pick<Files, "all" | "get" | "read" | "bytes" | "trashDestination"> {
   write(path: string, seen: string | null, text: string, writer: Writer): Promise<boolean>;
-  move(from: string, to: string, writer: Writer): Promise<boolean>;
-  trash(path: string, writer: Writer): Promise<void>;
+  move(from: string, to: string, writer: Writer, links?: "stay", evidence?: string): Promise<boolean>;
+  trash(path: string, writer: Writer, review?: Parameters<Files["trash"]>[1]): Promise<void>;
 }
 
-export function fileAccess(options: { readonly signal: AbortSignal; readonly person?: string }, backend: FileBackend) {
+export function fileAccess(
+  options: { readonly signal: AbortSignal; readonly person?: string; readonly configDir?: string },
+  backend: FileBackend,
+) {
   const locks = new PathLocks();
+  const pathOptions = options.configDir !== undefined ? { configDir: options.configDir } : {};
+  function* visible(): Iterable<FileInfo> {
+    for (const item of backend.all()) {
+      if (!isProtectedVaultPath(item.path, options.configDir)) yield item;
+    }
+  }
   const provider: FileProvider = {
-    for({ by, module, signal }) {
+    for({ by, module, signal, via, localOperation }) {
       const writer: Writer = {
-        origin: { is: "orbit", by, module },
+        origin: { is: "orbit", by, module, ...(via && { via }) },
         check() {
           if (signal.aborted || options.signal.aborted) {
             throw new Refusal("stopped", { en: "This file operation was stopped.", zh: "文件操作已停止。" });
           }
         },
       };
+      const effect = (operation: string): Writer => module === "lifecycle" && (localOperation === operation || localOperation === "lifecycle.retry")
+        ? { ...writer, origin: { ...writer.origin, via: "window" } } : writer;
       const change = <T>(paths: string[], work: () => Promise<T>) => locks.run(paths, () => {
         writer.check();
         return work();
       });
       return {
-        all: backend.all,
-        get: backend.get,
-        read: backend.read,
-        bytes: backend.bytes,
+        all: () => visible(),
+        get(path) {
+          let clean: string;
+          try { clean = assertVaultPath(path, pathOptions); }
+          catch { return undefined; }
+          return backend.get(clean);
+        },
+        async read(path) {
+          const clean = assertVaultPath(path, pathOptions);
+          return backend.read(clean);
+        },
+        async bytes(path) {
+          const clean = assertVaultPath(path, pathOptions);
+          return backend.bytes(clean);
+        },
         async write(path, seen, text) {
-          const clean = module === "docmodel" && seen === null ? validPath(path) : writableFile(path);
+          const clean = module === "docmodel" && seen === null
+            ? assertVaultPath(path, pathOptions) : writableFile(path, options.configDir);
           return change([clean], () => backend.write(clean, seen, text, writer));
         },
-        async move(from, to) {
-          const source = validPath(from);
-          const target = validPath(to);
+        async move(from, to, options) {
+          const source = assertVaultPath(from, pathOptions);
+          const target = assertVaultPath(to, pathOptions);
           if (source === target) return false;
-          return change([source, target], () => backend.move(source, target, writer));
+          const links = options?.links;
+          return change([source, target], () => backend.move(source, target, effect("lifecycle.archive"), links, options?.evidence));
         },
-        async trash(path) {
-          const clean = validPath(path);
-          await change([clean], () => backend.trash(clean, writer));
+        trashDestination: () => backend.trashDestination?.(),
+        async trash(path, review) {
+          const clean = assertVaultPath(path, pathOptions);
+          await change([clean], () => backend.trash(clean, effect("lifecycle.delete"), module === "lifecycle" ? review : undefined));
         },
       };
     },
@@ -315,7 +337,8 @@ function toFileInfo(file: TAbstractFile): FileInfo | undefined {
     return { path, bytes: 0, changed: 0, folder: true };
   }
   if (isVaultFile(file)) {
-    return { path, bytes: file.stat.size, changed: file.stat.mtime, folder: false };
+    const { ctime, mtime, size } = file.stat;
+    return { path, bytes: size, changed: mtime, folder: false, ...(Number.isFinite(ctime) ? { created: ctime } : {}) };
   }
   const stat = (file as { stat?: { size: number; mtime: number } }).stat;
   return { path, bytes: stat?.size ?? 0, changed: stat?.mtime ?? 0, folder: false };
@@ -333,6 +356,8 @@ export interface ObsidianFilesController {
 
 export function createObsidianFiles(options: {
   readonly protection: Pick<Protection, "check" | "keep">;
+  readonly trashOption?: () => unknown;
+  readonly readDeletion?: (id: string, path: string) => Promise<Uint8Array>;
   readonly app: App;
   readonly clock: Clock;
   readonly emit: (signal: typeof filesChanged, change: FileChange) => void;
@@ -340,6 +365,7 @@ export function createObsidianFiles(options: {
   readonly signal: AbortSignal;
   readonly coalesceMs?: number;
   readonly maxBatchMs?: number;
+  readonly desktop?: boolean;
 }): ObsidianFilesController {
   const { app, clock, emit, signal } = options;
   const index = new Map<string, FileInfo>();
@@ -443,12 +469,18 @@ export function createObsidianFiles(options: {
     return origins.markOrbit(path, writer.origin.by, writer.origin.module, kind);
   };
 
+  const configDir = app.vault?.configDir || ".obsidian";
+  const checkPhysical = physicalVaultCheck(app.vault?.adapter, configDir, options.desktop);
+
+  const occupied = (path: string) => app.vault.getAbstractFileByPath(path) || app.vault.adapter.exists(path);
+
   const ensureParent = async (path: string, writer: Writer) => {
     const parts = path.split("/");
     parts.pop();
     let current = "";
     for (const part of parts) {
       current = current ? current + "/" + part : part;
+      await checkPhysical(path);
       if (index.has(current)) continue;
       if (await app.vault.adapter.exists(current)) continue;
       const retire = mark(writer, current, "created");
@@ -463,35 +495,47 @@ export function createObsidianFiles(options: {
   };
 
   const { protection } = options;
-  const save = async (file: TFile, path: string) => {
-    protection.check(path);
+  const save = async (file: TFile, path: string, writer: Writer) => {
+    protection.check(path, writer.origin);
     const before = new Uint8Array(await app.vault.readBinary(file));
     await protection.keep(path, before, "module");
-    protection.check(path);
+    protection.check(path, writer.origin);
     return before;
   };
-  const access = fileAccess(options, {
+  const changed = () => new Refusal("changed", { en: "The file or trash setting changed. Check it and try again.", zh: "文件或回收站设置已变化，请检查后重试。" });
+  const trashDestination: NonNullable<Files["trashDestination"]> = () => {
+    const value = options.trashOption?.();
+    return value === "local" ? "vault" : value === "system" ? "system" : value === "none" ? "gone" : undefined;
+  };
+  const verify = (file: TFile, bytes: Uint8Array, expected: string) => {
+    const value = /\.md$/i.test(file.path) ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) : bytes;
+    if (`${digest(value)}:${bytes.length}:${file.stat.mtime}` !== expected) throw changed();
+  };
+  const access = fileAccess({ ...options, configDir }, {
+    trashDestination,
     all: () => index.values(),
     get: path => index.get(normalizeVaultPath(path)),
-    async read(path) {
-      const clean = validPath(path);
+    async read(clean) {
+      await checkPhysical(clean);
       const found = app.vault.getAbstractFileByPath(clean);
       if (isVaultFile(found)) return await app.vault.read(found);
       return await app.vault.adapter.read(clean);
     },
-    async bytes(path) {
-      const clean = validPath(path);
+    async bytes(clean) {
+      await checkPhysical(clean);
       const found = app.vault.getAbstractFileByPath(clean);
-      const buffer = isVaultFile(found)
-        ? await app.vault.readBinary(found)
-        : await app.vault.adapter.readBinary(clean);
-      return new Uint8Array(buffer);
+      return readVaultBytes(app.vault, isVaultFile(found) ? found : clean);
     },
     async write(clean, seen, text, writer) {
+      await checkPhysical(clean);
+      protection.check(clean, writer.origin);
       const existing = app.vault.getAbstractFileByPath(clean);
       if (seen === null) {
         if (existing || await app.vault.adapter.exists(clean)) return false;
         await ensureParent(clean, writer);
+        await checkPhysical(clean);
+        if (await occupied(clean)) return false;
+        protection.check(clean, writer.origin);
         const retire = mark(writer, clean, "created");
         try {
           const created = await app.vault.create(clean, text);
@@ -507,10 +551,11 @@ export function createObsidianFiles(options: {
       }
       if (!isVaultFile(existing)) return false;
       if (typeof app.vault.process !== "function") {
-        throw new Refusal("off", { en: "This device cannot safely replace files.", zh: "此设备无法安全替换文件。" });
+        throw new Refusal("off", { en: "This device cannot safely replace files.", zh: "这台设备无法安全替换文件。" });
       }
-      const previous = await save(existing, clean);
+      const previous = await save(existing, clean, writer);
       const saved = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(previous);
+      await checkPhysical(clean);
       const changed = new Error("File changed");
       let retire: (() => void) | undefined;
       try {
@@ -529,32 +574,61 @@ export function createObsidianFiles(options: {
         retire?.();
       }
     },
-    async move(cleanFrom, cleanTo, writer) {
+    async move(cleanFrom, cleanTo, writer, links, evidence) {
+      await checkPhysical(cleanFrom);
+      await checkPhysical(cleanTo);
       const source = app.vault.getAbstractFileByPath(cleanFrom);
       if (!source) return false;
-      if (app.vault.getAbstractFileByPath(cleanTo) || await app.vault.adapter.exists(cleanTo)) return false;
-      protection.check(cleanFrom);
-      protection.check(cleanTo);
+      if (await occupied(cleanTo)) return false;
+      protection.check(cleanFrom, writer.origin);
+      protection.check(cleanTo, writer.origin);
       await ensureParent(cleanTo, writer);
-      protection.check(cleanFrom);
-      protection.check(cleanTo);
+      await checkPhysical(cleanFrom);
+      await checkPhysical(cleanTo);
+      if (await occupied(cleanTo)) return false;
+      protection.check(cleanFrom, writer.origin);
+      protection.check(cleanTo, writer.origin);
+      if (evidence) {
+        if (!isVaultFile(source)) return false;
+        verify(source, await readVaultBytes(app.vault, source), evidence);
+        writer.check();
+        protection.check(cleanFrom, writer.origin);
+        protection.check(cleanTo, writer.origin);
+        if (app.vault.getAbstractFileByPath(cleanFrom) !== source || app.vault.getAbstractFileByPath(cleanTo)) return false;
+      }
       if (source.path !== cleanFrom) return false;
       const retire = mark(writer, cleanTo, "moved");
-      try { await app.fileManager.renameFile(source, cleanTo); }
-      finally { retire(); }
+      try {
+        if (links === "stay") await app.vault.rename(source, cleanTo);
+        else await app.fileManager.renameFile(source, cleanTo);
+      } catch (error) {
+        if ((error as { code?: string })?.code === "EEXIST") return false;
+        throw error;
+      } finally { retire(); }
       const info = toFileInfo(source);
       if (info) updateRenameIndex(cleanFrom, info.path, info.folder, info);
       return true;
     },
-    async trash(clean, writer) {
+    async trash(clean, writer, review) {
+      await checkPhysical(clean);
+      protection.check(clean, writer.origin);
       const target = app.vault.getAbstractFileByPath(clean);
+      if (review && !isVaultFile(target)) throw changed();
       if (!target) return;
       if (isVaultFile(target)) {
-        const before = await save(target, clean);
-        const found = new Uint8Array(await app.vault.readBinary(target));
-        protection.check(clean);
-        if (target.path !== clean || found.length !== before.length || !found.every((value, i) => value === before[i]))
-          throw new Refusal("changed", { en: "The file changed. Check it and try again.", zh: "文件已变化，请检查后重试。" });
+        const expected = review?.copy;
+        const previous = expected && options.readDeletion
+          ? await options.readDeletion(expected, clean)
+          : review?.copy === null ? undefined : await save(target, clean, writer);
+        const found = await readVaultBytes(app.vault, target);
+        writer.check();
+        protection.check(clean, writer.origin);
+        if (target.path !== clean || app.vault.getAbstractFileByPath(clean) !== target) throw changed();
+        if (previous && (found.length !== previous.length || !found.every((value, i) => value === previous[i]))) throw changed();
+        if (review) {
+          verify(target, found, review.evidence);
+          if ((trashDestination() ?? "unknown") !== review.goes) throw changed();
+        }
       } else if (!isVaultFolder(target) || target.children.length) {
         throw new Refusal("forbidden", { en: "Move files to the trash individually first.", zh: "请先将文件逐一移入回收站。" });
       }

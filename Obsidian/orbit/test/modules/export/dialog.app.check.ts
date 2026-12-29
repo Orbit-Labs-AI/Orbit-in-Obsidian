@@ -7,7 +7,7 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { collectText, validateDocxPackage } from "./word/ooxml-validator.ts";
 
 const [shots] = process.argv.slice(2);
-const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
+const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n\`\`\`mermaid\nflowchart LR\n  A[查潮位] --> B[进港]:::ok\n\`\`\`\n\n\`\`\`heatmap\ntitle: 一周的船\ncolumns [周一, 周二]\nrow 东侧 [2, 9]\n\`\`\`\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
 const session = await openOrbitApp({ name: "export-dialog", deadlineMs: 170_000, seedFiles: { "Harbour.md": guide, "Rules.md": "# Rules\n", "Set/One.md": "# One\n", "Set/Two.md": "# Two\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "")), out = join(session.vault, "..", "exported");
 const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportModule && (window as any).app.commands.commands["orbit:export.run-word"]);
@@ -42,22 +42,26 @@ await walk(session, hand, "export-dialog", ready, [
     before = await windows();
     await command("workspace:export-pdf");
     await drawn();
-    await says("the paths of the linked notes");
+    await says("the paths of notes");
+    assert.deepEqual(await hand.run(async () => {
+      const { exportModule: module } = (window as any).app.plugins.plugins.orbit, job = module.pdf.createDocument(module.notesIn(["Harbour.md"]), "Harbour");
+      try { await job.build(module.pdf.settings); return [...job.root.querySelectorAll(".mermaid")].map(one => (one as HTMLElement).querySelectorAll(":scope > svg").length); } finally { job.destroy(); }
+    }), [1], "a diagram is in the file, although nobody has scrolled to it");
     assert.deepEqual(await hand.run(() => document.querySelectorAll(".modal-container .modal").length), 0);
     await hand.picture("1-pdf-en");
   }],
   ["paper and pages are chosen by clicks, and the file has them", async () => {
     await answer(join(out, "Harbour.pdf"));
-    await hand.press("paper", "US Letter");
+    await hand.press("paper", "A4");
     await hand.press("A5", "A5");
-    await says("148 × 210");
-    await hand.press("pages", "All pages");
-    await hand.press("some of them", "Some pages");
-    await hand.clickOn(".orbit-dialog [role=switch]");
-    await hand.until("nothing is opened on this computer", () => document.querySelector(".orbit-dialog [role=switch]")!.getAttribute("aria-checked") === "false");
-    await hand.run(() => { document.querySelector('.orbit-dialog [data-page="2"]')!.scrollIntoView({ block: "center" }); });
-    await hand.clickOn('.orbit-dialog [data-page="2"]');
-    await says("Exports 2-");
+    await says("A5");
+    await hand.press("what follows the saving", "Links and saving");
+    await hand.reach("open when saved", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1));
+    await hand.until("nothing is opened on this computer", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1)!.getAttribute("aria-checked") === "false");
+    await hand.press("what follows the saving", "Links and saving");
+    await drawn();
+    await hand.reach("the number below the first page", () => document.querySelector('.orbit-dialog [data-page="1"] .orbit-export-number'));
+    await says("Pages 2-");
     await hand.picture("2-pages-en");
     await hand.press("export", "Export");
     await gone();
@@ -72,12 +76,21 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
     await says("differences in Word");
     await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
+    assert.ok(await hand.run(async () => {
+      const { plugins } = (window as any).app;
+      await plugins.disablePlugin("orbit");
+      await plugins.enablePlugin("orbit");
+      for (const end = Date.now() + 9000; !plugins.plugins.orbit?.exportModule && Date.now() < end;) await new Promise(done => setTimeout(done, 50));
+      return Boolean(await plugins.plugins.orbit.exportModule.wordAdapter.drawDiagram("heatmap", "columns [a]\nrow b [1]", "Harbour.md"));
+    }), "the first heatmap after a start is drawn, although what draws it is still being loaded");
+    await hand.until("both diagrams stand in the sheet", () => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].filter(one => one.naturalWidth > 200).length === 2);
     await hand.picture("3-word-en");
     await hand.key("Enter", "Enter", 13, 4);
     await gone();
     const { errors, xml } = validateDocxPackage(new Uint8Array(await readFile(join(out, "Harbour.docx")))), text = collectText(xml.get("word/document.xml")!);
     assert.deepEqual(errors, []);
     assert.ok(text.includes("小型帆船每晚停泊费为") && !text.includes("只给自己看"));
+    assert.ok(!/flowchart|columns/.test(text), "diagrams are pictures in the file, not their source");
   }],
   ["the menu of a folder exports each note into a file of its own, with the paper of the last time", async () => {
     await fresh();
@@ -85,7 +98,8 @@ await walk(session, hand, "export-dialog", ready, [
     await menuOf("Set");
     await hand.press("the entry", "Export…");
     await drawn();
-    await says("148 × 210");
+    await says("A5");
+    await hand.press("several notes", "One file");
     await hand.press("one for each", "One file for each note");
     await hand.press("export", "Export");
     await gone();
@@ -108,8 +122,19 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await drawn();
-    await says("148 × 210 毫米");
+    await says("A5");
     await hand.picture("4-pdf-zh-dark");
+    const [light, green] = await hand.run(async () => {
+      const { exportModule } = (window as any).app.plugins.plugins.orbit;
+      const { png } = await exportModule.wordAdapter.drawDiagram("mermaid", "flowchart LR\n  A[查潮位] --> B[进港]:::ok", "Harbour.md");
+      const bitmap = await createImageBitmap(new Blob([png])), on = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+      on.drawImage(bitmap, 0, 0);
+      const { data } = on.getImageData(0, 0, bitmap.width, bitmap.height), all = data.length / 4;
+      let light = 0, green = 0;
+      for (let at = 0; at < data.length; at += 4) { const [r, g, b] = data.subarray(at, at + 3) as unknown as [number, number, number]; if (Math.min(r, g, b) > 200) light += 1; if (g > r + 12 && g > b + 12) green += 1; }
+      return [light / all, green / all];
+    }) as [number, number];
+    assert.ok(light > 0.8 && green > 0.05, `a diagram goes into Word on white and with its colours, although the app is dark: ${light}, ${green}`);
     await hand.press("close", "取消");
     await gone();
   }],
@@ -130,4 +155,4 @@ await walk(session, hand, "export-dialog", ready, [
     await gone();
     await hand.until("the file is in the vault", () => (window as any).app.vault.getFiles().some(({ extension }: { extension: string }) => extension === "docx"));
   }],
-]);
+], /** Obsidian's own rail of the iPhone, on the frame after the emulated phone has loaded anew. */ /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js:\S+\s*$/);

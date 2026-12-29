@@ -1,11 +1,12 @@
-import { deepStrictEqual, doesNotMatch, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, isActive } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { readDiscussion } from "../../../src/contracts/context.ts";
 import { TRIGGER, noWish, type Sending } from "../../../src/contracts/mention.ts";
 import { contract, implement, type Key } from "../../../src/kernel/index.ts";
-import { replyIn, startOn } from "../../../src/modules/comment/window/sending.ts";
+import { sendFrom } from "../../../src/modules/mention/box.ts";
+import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
 import { Offers } from "../../../src/modules/mention/offers.ts";
 import { Asking } from "../../../src/modules/mention/ask.ts";
 import { harbour, taskIn } from "./harbour.ts";
@@ -38,11 +39,14 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
     }
     return terms(...input);
   };
-  const asks = { asker, fileOf: async () => { throw new Error("no notes here"); }, now: () => lab.world.now, press: () => ({ press: lab.orbit.press(), terms: offers.now() }) };
+  const fileOf = async (): Promise<never> => { throw new Error("no notes here"); };
+  const asks: Asks = { fileOf, bind: field => sendFrom(me, field, {
+    asker, fileOf, signal: me.signal, now: () => lab.world.now, press: () => ({ press: lab.orbit.press(), terms: offers.now() }),
+  }) };
   const pick = { id: "p", trigger: TRIGGER, text: "@AlphainO", from: 0, to: 9, value: JSON.stringify({ target: { to: "agent", person: me.me, agent: BUILT_IN }, wish: { model: null, thinking: null }, ask: true }) };
   const out = await lab.soon((thread ? replyIn(me, thread, asks) : startOn(me, task, () => {}, asks)).send(WORDS, { key: KEY, picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
-  deepStrictEqual([out, looks, (await lab.soon(asker.unfinished())).length], [{ done: true, made: SOURCE }, 2, 0]);
-  await lab.until("the end", () => lab.rows().every(({ state }) => state !== "working" && state !== "publishing"));
+  deepStrictEqual([out, looks, (await lab.soon(asker.unfinished())).length], [{ done: true, made: SOURCE }, 3, 0]);
+  await lab.until("the end", () => lab.rows().every(({ state }) => !isActive(state)));
   await lab.pass();
   const [row] = lab.rows();
   return { lab, is: [row!.state, row!.why ?? null, row!.unread ?? 0] };
@@ -50,8 +54,12 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
 
 for (const meanwhile of ["a reply in the same thread", "a reply in another thread"] as const) test(`with ${meanwhile} between Send and the request, one press asks once and the reply is counted`, { tags: ["agent.offer", "mention.ask"] }, async () => {
   const { lab, is } = await sendWhile(meanwhile, false);
-  deepStrictEqual([is, lab.door.sent.length], [["answered", null, 1], 1]);
-  doesNotMatch(lab.door.sent[0]!.event.body, /LATE/);
+  strictEqual(lab.door.sent.length, 1);
+  const body = lab.door.sent[0]!.event.body;
+  match(body, /Which paint\?/);
+  match(body, /Old paint/);
+  doesNotMatch(body, /LATE/);
+  deepStrictEqual(is, ["answered", null, 1]);
 });
 for (const meanwhile of ["the question deleted", "the right to read withdrawn"] as const) for (const isFirst of [true, false]) test(`with ${meanwhile} between Send and the request, a ${isFirst ? "first comment" : "reply"} isn't sent`, { tags: ["agent.offer", "agent.once"] }, async () => {
   const { lab, is } = await sendWhile(meanwhile, isFirst);

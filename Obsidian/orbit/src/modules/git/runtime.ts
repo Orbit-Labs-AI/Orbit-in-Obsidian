@@ -1,5 +1,5 @@
 import {
-  askGitHubFirst, backupChanged, gitBackup, gitBranch, gitDesk, gitInterval, gitProgram, gitRunner, recordReceipt, type GitChoice,
+  askGitHubFirst, backupChanged, gitBackup, gitBranch, gitDesk, gitInterval, gitProgram, gitRunner, gitTeamDestination, recordReceipt, type GitChoice,
 } from "../../contracts/git-backup.ts";
 import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { gitCarries } from "../../contracts/sync.ts";
@@ -9,7 +9,8 @@ import { gitHint } from "./hints.ts";
 function choice(context: Context, probe: GitChoice["probe"]): GitChoice {
   try {
     return {
-      backup: context.setting(gitBackup), sync: context.setting(gitCarries),
+      backup: context.workspace.kind === "solo" && context.setting(gitBackup), sync: context.setting(gitCarries),
+      ...(context.workspace.kind === "team" && { team: context.setting(gitTeamDestination) }),
       branch: context.setting(gitBranch), program: context.setting(gitProgram), runner: context.setting(gitRunner),
       interval: context.setting(gitInterval), probe: context.setting(askGitHubFirst) ? probe : null,
     };
@@ -36,7 +37,7 @@ export function gitRuntime(context: Context, getHead?: Parameters<typeof gitHint
       });
     };
     const use = () => desk.use(choice(context, probe), guard, changed, context.signal);
-    context.settings([gitBackup, gitCarries, gitBranch, gitProgram, gitRunner, gitInterval, askGitHubFirst], use);
+    context.settings([gitBackup, gitCarries, gitBranch, gitProgram, gitRunner, gitInterval, askGitHubFirst, gitTeamDestination], use);
     context.items(transferGuard, items => {
       const next = items.find(item => item.module === "guard")?.code ?? null;
       if (next !== guard) { guard = next; use(); }

@@ -16,7 +16,7 @@ import {
   isSafeSlashCommand,
   prependScopeHandler,
 } from "./commands.ts";
-import { isComposingKey } from "./core.ts";
+import { isComposingKey, orbitFenceAt } from "./core.ts";
 import { EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import {
@@ -33,12 +33,12 @@ import { fieldLife } from "./ports.ts";
 import type { Life } from "../life.ts";
 import { addPicks, picksOf } from "./picks.ts";
 import type { Asking, Picked, Shape, Trigger, TriggerFound } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { FIELD_WORDS, say } from "./words.ts";
 
 type WithView = Editor & { readonly cm?: EditorView; readonly inTableCell?: boolean };
 
 interface Place {
-  readonly at: Pick<Asking, "where" | "note" | "sends">;
+  readonly at: Pick<Asking, "where" | "note" | "sends" | "asksAgents">;
   readonly main: EditorView;
   readonly signal?: AbortSignal;
 }
@@ -141,8 +141,15 @@ export function readTriggerPrefix(doc: Text, head: number, maxBack = LONGEST + 2
 }
 
 const LITERAL = /codeblock|inline-code|math|comment|frontmatter/;
-export const literalAt = (state: EditorState, at: number): boolean =>
-  LITERAL.test(syntaxTree(state).resolveInner(at, -1).type.name);
+function triggerContext(state: EditorState, head: number, where: Asking["where"]) {
+  const token = syntaxTree(state).resolveInner(head, -1).type.name;
+  if ((where === "note" || where === "orbit-fence") && token.includes("codeblock")) {
+    const block = orbitFenceAt(state.doc, head);
+    return block && { where: "orbit-fence" as const, ...block };
+  }
+  if (LITERAL.test(token) || where === "orbit-fence") return null;
+  return { where, prefix: readTriggerPrefix(state.doc, head), fence: undefined };
+}
 
 const LONGEST = 60;
 const FREE = /[\s([{（【「『《〈“‘"'，。；：、！？]/;
@@ -150,8 +157,13 @@ const FREE = /[\s([{（【「『《〈“‘"'，。；：、！？]/;
 export function openedAll(
   triggers: Iterable<Trigger>,
   before: string,
-  where: "note" | Shape,
+  where: Asking["where"],
 ): readonly Opened[] {
+  if (where === "orbit-fence") {
+    return Array.from(triggers)
+      .filter(trigger => trigger.opens === "" && trigger.where?.includes(where))
+      .map(trigger => ({ trigger, query: before, from: 0 }));
+  }
   if (/\[\[[^\]]*$/.test(before)) return [];
   const matches: { readonly opened: Opened; readonly order: number }[] = [];
   let order = 0;
@@ -186,7 +198,7 @@ export function openedAll(
 export function opened(
   triggers: Iterable<Trigger>,
   before: string,
-  where: "note" | Shape,
+  where: Asking["where"],
 ): Opened | null {
   return openedAll(triggers, before, where)[0] ?? null;
 }
@@ -261,7 +273,7 @@ export class Triggers extends EditorSuggest<Row> {
         const now = Boolean(row?.trigger.now && !open?.asking.sends);
         if (now && row) this.#take(row, true);
         else this.close();
-        if (!now && open?.asking.where === "note") return false;
+        if (!now && (open?.asking.where === "note" || open?.asking.where === "orbit-fence")) return false;
         return !now;
       },
       ["Mod"],
@@ -328,6 +340,7 @@ export class Triggers extends EditorSuggest<Row> {
         orbitField?: true;
         shape?: Shape;
         sends?: boolean;
+        asksAgents?: boolean;
         signal?: AbortSignal;
       } | null;
     }).activeEditor;
@@ -337,7 +350,7 @@ export class Triggers extends EditorSuggest<Row> {
         main,
         ...(owner.signal ? { signal: owner.signal } : {}),
         at: owner.orbitField
-          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false }
+          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false, ...owner.asksAgents && { asksAgents: true } }
           : { where: "note", note: owner.file?.path ?? "", sends: false },
       };
     }
@@ -374,15 +387,16 @@ export class Triggers extends EditorSuggest<Row> {
     const { cm: view } = editor as WithView;
     if (!place || !view) return null;
     const head = view.state.selection.main.head;
-    if (literalAt(view.state, head)) return null;
-    const linePrefix = readTriggerPrefix(view.state.doc, head);
-    const candidates = openedAll(this.all, linePrefix, place.at.where);
+    const context = triggerContext(view.state, head, place.at.where);
+    if (!context) return null;
+    const candidates = openedAll(this.all, context.prefix, context.where);
     if (!candidates.length) return null;
     const { main, at } = place;
     const mainHead = main.state.selection.main.head;
     const activePicks = picksOf(main.state);
 
     const noteBody = at.note && main === view && !(editor as WithView).inTableCell;
+    if (context.where === "orbit-fence" && !noteBody) return null;
     for (const { trigger, query } of candidates) {
       if (at.where === "note" && trigger.waiting && !noteBody) continue;
       const length = query.length + trigger.opens.length;
@@ -402,7 +416,10 @@ export class Triggers extends EditorSuggest<Row> {
           this.close();
         }, { once: true });
       }
-      const asking: Asking = { query, ...at, inside, signal: asked.signal };
+      const asking: Asking = {
+        ...at, query, where: context.where, inside, signal: asked.signal,
+        ...(context.fence !== undefined && { fence: context.fence }),
+      };
       const found = this.#calls.run(trigger.id, "find", () => trigger.find(asking));
       if (!found) continue;
       if (isProgressiveFound(found)) {
@@ -410,7 +427,7 @@ export class Triggers extends EditorSuggest<Row> {
           this.#abortAsked();
           continue;
         }
-      } else if (found instanceof Promise ? /\s/.test(query) : !found.length && !inside.length) {
+      } else if (found instanceof Promise ? context.where !== "orbit-fence" && /\s/.test(query) : !found.length && !inside.length) {
         this.#abortAsked();
         continue;
       }
@@ -562,7 +579,7 @@ export class Triggers extends EditorSuggest<Row> {
       button(trigger.now, null, () => this.#take(row, true, "click"));
     }
     if (this.#list.suggestEl && this.#calls.run(trigger.id, "into", () => trigger.into?.(item))) {
-      const lang = detectLanguage(el.ownerDocument.defaultView);
+      const lang = this.#calls.language.peek();
       button(say(FIELD_WORDS.lookInside, lang), "chevron-right", () => {
         this.#into(row);
       });
@@ -588,7 +605,10 @@ export class Triggers extends EditorSuggest<Row> {
     const { state } = open.view;
     const { head, empty } = state.selection.main;
     if (!empty || state.doc.length - head !== open.tail) return null;
-    const match = opened([open.trigger], readTriggerPrefix(state.doc, head), open.asking.where);
+    const context = triggerContext(state, head, open.asking.where);
+    if (!context || context.where !== open.asking.where || context.fence !== open.asking.fence) return null;
+    if (context.where === "orbit-fence" && context.prefix !== open.asking.query) return null;
+    const match = opened([open.trigger], context.prefix, context.where);
     if (!match || open.from + open.trigger.opens.length + match.query.length !== head) return null;
     return { ...open, asking: { ...open.asking, query: match.query } };
   }
@@ -642,7 +662,26 @@ export class Triggers extends EditorSuggest<Row> {
   }
 }
 
+const MAX_RECENT_SLASH = 8;
+const WORD_BREAK = /[\s:/\-([{"'（【「]/;
+
+function slashQueryTier(name: string, query: string): number {
+  const lowerName = name.toLowerCase();
+  const lowerQuery = query.toLowerCase();
+  if (lowerName === lowerQuery) return 3;
+  if (lowerName.startsWith(lowerQuery)) return 2;
+  let from = 0;
+  while (from <= lowerName.length - lowerQuery.length) {
+    const idx = lowerName.indexOf(lowerQuery, from);
+    if (idx < 0) break;
+    if (idx === 0 || WORD_BREAK.test(lowerName[idx - 1]!)) return 1;
+    from = idx + 1;
+  }
+  return 0;
+}
+
 export function textCommands(app: App): Trigger<EditorCommand> {
+  let recent: string[] = [];
   const commands = (app as InternalApp).commands;
   const usable = (command: EditorCommand | undefined, where: Shape): command is EditorCommand =>
     isSafeSlashCommand(command, where, app) && canRunCommand(command);
@@ -652,20 +691,47 @@ export function textCommands(app: App): Trigger<EditorCommand> {
     opens: "/",
     where: ["note", "line", "short", "long"],
     find({ query, where }) {
-      const shape: Shape = where === "note" ? "short" : where;
+      const shape: Shape = where === "note" || where === "orbit-fence" ? "short" : where;
       const all = commands?.editorCommands ?? {};
+      const base = shape === "line" ? INLINE_TEXT_COMMANDS : FIRST_TEXT_COMMANDS;
       if (!query) {
-        const list = shape === "line" ? INLINE_TEXT_COMMANDS : FIRST_TEXT_COMMANDS;
-        return list.map(id => all[id]).filter(cmd => usable(cmd, shape));
+        const seen = new Set<string>();
+        const ordered: EditorCommand[] = [];
+        for (const id of [...recent, ...base]) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const cmd = all[id];
+          if (usable(cmd, shape)) ordered.push(cmd);
+        }
+        return ordered;
       }
+      const recentRank = new Map(recent.map((id, idx) => [id, idx]));
+      const baseRank = new Map(base.map((id, idx) => [id, idx]));
       const matches = prepareFuzzySearch(query);
       return Object.values(all)
         .filter(command => isSafeSlashCommand(command, shape, app))
-        .map(command => ({ command, score: matches(command.name)?.score }))
-        .filter((found): found is { command: EditorCommand; score: number } =>
-          found.score !== undefined && canRunCommand(found.command),
+        .map(command => ({
+          command,
+          score: matches(command.name)?.score,
+          tier: slashQueryTier(command.name, query),
+          recent: recentRank.get(command.id) ?? Number.MAX_SAFE_INTEGER,
+          common: baseRank.get(command.id) ?? Number.MAX_SAFE_INTEGER,
+        }))
+        .filter((found): found is {
+          command: EditorCommand;
+          score: number;
+          tier: number;
+          recent: number;
+          common: number;
+        } => found.score !== undefined && canRunCommand(found.command))
+        .sort((a, b) =>
+          b.tier - a.tier
+          || a.recent - b.recent
+          || a.common - b.common
+          || b.score - a.score
+          || a.command.name.length - b.command.name.length
+          || a.command.name.localeCompare(b.command.name),
         )
-        .sort((a, b) => b.score - a.score)
         .slice(0, 30)
         .map(found => found.command);
     },
@@ -676,6 +742,7 @@ export function textCommands(app: App): Trigger<EditorCommand> {
     },
     text: () => undefined,
     chosen: command => {
+      recent = [command.id, ...recent.filter(id => id !== command.id)].slice(0, MAX_RECENT_SLASH);
       commands?.executeCommandById?.(command.id);
     },
   };

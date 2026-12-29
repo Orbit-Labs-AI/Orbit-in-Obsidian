@@ -2,12 +2,14 @@ import { signal } from "@preact/signals";
 import { createElement, render, type ComponentChildren } from "preact";
 import { Standing, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
+import { sheetIn, standsAs, type Steps } from "./frame.ts";
+import { pullDown } from "./pull.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
 import { place, px, type Align, type Box, type Side } from "./place.ts";
 
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
-export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
+export type Reason = "done" | "closed" | "escape" | "back" | "outside" | "anchor" | "replaced" | "owner" | "window";
 
 export type Spot = { readonly x: number; readonly y: number };
 
@@ -24,7 +26,7 @@ export type LayerOptions = {
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
   /** A press outside applies the ticks, Escape and Cancel do not, and a refusal keeps the slip open with its reason until `go`. */
-  readonly holds?: ((go: () => void, reason: "closed" | "escape" | "outside", event?: PointerEvent) => boolean) | undefined;
+  readonly holds?: ((go: () => void, reason: "closed" | "escape" | "back" | "outside", event?: PointerEvent) => boolean) | undefined;
   /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
@@ -41,7 +43,7 @@ const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || 
 
 const modalities = new WeakMap<Host, WeakMap<Win, { byKey: boolean }>>();
 /** Tracks whether the most recent user act in this window was by keyboard or pointer, ending its listeners with the window. */
-export function watchInput(host: Host, win: Win): { byKey: boolean } {
+export function watchInput(host: Host, win: Win, typed?: () => void): { byKey: boolean } {
   let perHost = modalities.get(host);
   if (!perHost) modalities.set(host, perHost = new WeakMap());
   let entry = perHost.get(win);
@@ -51,7 +53,10 @@ export function watchInput(host: Host, win: Win): { byKey: boolean } {
   const life = host.life.child();
   life.own(() => { perHost!.delete(win); });
   life.on(win, "keydown", event => {
-    if (!MODIFIERS.has((event as KeyboardEvent).key)) entry!.byKey = true;
+    if (!MODIFIERS.has((event as KeyboardEvent).key)) {
+      entry!.byKey = true;
+      if (!composing(event as KeyboardEvent)) typed?.();
+    }
   }, { capture: true, passive: true });
   life.on(win, "pointerdown", () => { entry!.byKey = false; }, { capture: true, passive: true });
   life.on(win, "pagehide", () => { life.end(); });
@@ -145,8 +150,13 @@ function mobileToolbarTop(win: Win, baseBottom: number, vBottom: number, winH: n
   return Math.min(baseBottom, Math.min(vBottom, winH - keyboard) - height);
 }
 
-function keyboardPx(win: Win): number {
+export function keyboardPx(win: Win): number {
   return insetPx(win, "--keyboard-height", "marginBottom", false);
+}
+
+export function keyboardRaised(win: Win): boolean {
+  const view = win.visualViewport;
+  return keyboardPx(win) > 0 || Boolean(view && view.offsetTop + view.height < win.innerHeight - 2);
 }
 
 /** What can be seen of a window: safe areas on all four sides, the keyboard, and Obsidian's mobile toolbar. */
@@ -233,7 +243,7 @@ function applyRoomVars(element: HTMLElement, win: Win, room: Box) {
   element.style.setProperty("--orbit-room-left", px(room.left));
 }
 
-function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
+export function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
   if (active.isContentEditable) {
     const sel = win.getSelection?.();
     if (sel && sel.rangeCount > 0) {
@@ -271,7 +281,7 @@ function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; rea
   return { top: r.top, bottom: r.bottom };
 }
 
-function isScrollableY(win: Win, el: HTMLElement): boolean {
+export function isScrollableY(win: Win, el: HTMLElement): boolean {
   if (el.scrollHeight <= el.clientHeight + 1) return false;
   try {
     const cs = win.getComputedStyle(el);
@@ -283,7 +293,7 @@ function isScrollableY(win: Win, el: HTMLElement): boolean {
   }
 }
 
-function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
+export function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (let el: Element | null = from.parentElement; el; el = el.parentElement) {
     const html = el as HTMLElement;
@@ -334,6 +344,7 @@ class Stack {
   readonly win: Win;
   readonly #life: Life;
   #keys: { alone: boolean; end: End } | null = null;
+  #back: End | null = null;
   #lift: HTMLElement | null = null;
   #held = 0;
   #room: Box;
@@ -379,6 +390,17 @@ class Stack {
     } else if (!needsLift && this.#lift) {
       this.#lift.remove();
       this.#lift = null;
+    }
+    const takesBack = this.#top("hint", "message");
+    if (takesBack && !this.#back) {
+      this.#back = this.host.back(this.win, () => {
+        const top = this.#top("hint", "message");
+        if (top?.step) top.step();
+        else top?.close("back");
+      });
+    } else if (!takesBack && this.#back) {
+      this.#back();
+      this.#back = null;
     }
     if (!this.layers.length && !this.claims.length) {
       this.#keys?.end();
@@ -451,11 +473,8 @@ class Stack {
     this.#keepFocus(target);
     const holder = [...this.layers].reverse().find(layer => coversChrome(layer.kind) && layer.element.contains(target));
     if (!holder || !target.matches?.(FIELD)) return;
+    if (!keyboardRaised(this.win) && !this.win.document.querySelector(".mobile-toolbar")) return;
     const room = roomOf(this.win);
-    const kb = keyboardPx(this.win);
-    const vv = this.win.visualViewport;
-    const reduced = kb > 0 || Boolean(vv && vv.offsetTop + vv.height < this.win.innerHeight - 2) || Boolean(this.win.document.querySelector(".mobile-toolbar"));
-    if (!reduced) return;
     if (!this.#saved.has(holder)) {
       const scroller = primaryScrollerOf(this.win, holder, target);
       if (scroller) {
@@ -539,6 +558,7 @@ class Stack {
   }
 
   #press(event: PointerEvent) {
+    if (event.button === 3) return;
     const target = event.target as Element, top = this.#top();
     if (top && !this.host.above(target, top.element)) this.#outside(target, event);
   }
@@ -567,7 +587,9 @@ function stackOf(host: Host, win: Win) {
   return stack;
 }
 
-export class Layer {
+export class Layer implements Steps {
+  step: Steps["step"] = null;
+  get hands() { return this.#stack.host.hands; }
   readonly kind: Kind;
   /** Whether it was there before its partner. */
   readonly first: boolean;
@@ -585,6 +607,7 @@ export class Layer {
   #release: End = () => {};
   /** How far the spot lies within the anchor. */
   readonly #spot: Spot | null;
+  readonly #width = signal(Infinity);
   #waits: End | null = null;
   #moved: { rearm(): void; readonly end: End } | null = null;
   #remove: End | null = null;
@@ -621,7 +644,7 @@ export class Layer {
       }
       applyRoomVars(this.element, win, roomOf(win));
       stack.layers.push(this);
-      view.body.append(this.element);
+      (this.anchor?.closest(".modal.mod-settings") ?? view.body).append(this.element);
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
       this.life.effect(() => {
@@ -631,12 +654,32 @@ export class Layer {
       });
       const Content = () => options.draw(this);
       render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, createElement(Content, null))), this.element);
+      this.life.effect(() => {
+        this.element.lang = stack.host.language.value === "zh" ? "zh-CN" : "en";
+        const content = this.element.querySelector("[data-slip-body]") ?? this.element;
+        const stance = standsAs({
+          kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside), width: this.#width.value,
+          works: this.kind === "menu" || !!content.querySelector(TABBABLE),
+        });
+        this.element.dataset.stands = stance;
+        this.lay();
+        if (stance === "sheet") return pullDown(this.life, this.element, () => this.close("closed"));
+      });
     });
     if (!this.open || !this.anchor) return;
     const sizes = this.life.sizes(() => this.lay());
     sizes.add(this.element);
     sizes.add(this.anchor);
-    this.life.seen(this.anchor, seen => { if (!seen) this.close("anchor"); });
+    let untilBlur: End | undefined;
+    this.life.seen(this.anchor, seen => {
+      untilBlur?.();
+      if (seen) return;
+      const active = this.element.ownerDocument.activeElement;
+      if (!active?.matches(FIELD) || !this.element.contains(active) || !this.anchor || !visible(this.anchor) || !keyboardRaised(this.#stack.win)) return this.close("anchor");
+      untilBlur = this.life.on(this.element, "focusout", event => {
+        if (!this.element.contains(event.relatedTarget as Node | null)) this.close("anchor");
+      });
+    });
     this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
     if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
@@ -685,7 +728,7 @@ export class Layer {
   close(reason: Reason = "done", event?: PointerEvent) {
     const stack = this.#stack, { layers } = stack;
     if (!this.open) return;
-    if ((reason === "closed" || reason === "escape" || reason === "outside") && this.#options.holds?.(() => { this.close(reason); }, reason, event)) return;
+    if ((reason === "closed" || reason === "escape" || reason === "back" || reason === "outside") && this.#options.holds?.(() => { this.close(reason); }, reason, event)) return;
     for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
@@ -715,7 +758,7 @@ export class Layer {
     const at = prev.layers.indexOf(this);
     if (at >= 0) prev.layers.splice(at, 1);
     prev.settle();
-    next.document.body.append(this.element);
+    (this.anchor?.closest(".modal.mod-settings") ?? next.document.body).append(this.element);
     prev.forgetScroll(this);
     applyRoomVars(this.element, next, roomOf(next));
     const target = stackOf(prev.host, next);
@@ -742,16 +785,42 @@ export class Layer {
     if (!anchor || !this.open) return;
     if (!visible(anchor)) return this.close("anchor");
     const room = roomOf(this.#stack.win);
-    const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
-    element.style.maxWidth = "";
-    const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
+    this.#width.value = room.width;
+    const maxH = Math.max(0, room.height - 2 * EDGE_PX);
+    if (element.dataset.stands === "sheet") {
+      const box = sheetIn(room, room.height, false);
+      delete element.dataset.side;
+      Object.assign(element.style, {
+        left: px(box.left), top: "auto", bottom: px(this.#stack.win.innerHeight - room.top - room.height),
+        width: px(box.width), maxWidth: px(box.width), maxBlockSize: px(box.height),
+      });
+      this.#moved?.rearm();
+      return;
+    }
+    Object.assign(element.style, { bottom: "", width: "", maxWidth: "" });
+    const { beside, side = "below", align = "start" } = this.#options;
+    if (beside) applyRoomVars(element, this.#stack.win, room);
+    const border = element.offsetHeight - element.clientHeight;
+    const size = { width: element.offsetWidth, height: element.scrollHeight + border };
     const box = anchor.getBoundingClientRect();
-    const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
+    let target: Box = box;
+    if (this.#spot) target = { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 };
+    else if (beside && anchor.matches(FIELD)) {
+      const caret = caretRectOf(this.#stack.win, anchor as HTMLElement);
+      target = { left: box.left, width: box.width, top: caret.top, height: caret.bottom - caret.top };
+    }
+    const at = place({ anchor: target, size, room, side, align, gap: GAP_PX, edge: EDGE_PX });
+    if (beside && at.height < size.height) {
+      const style = this.#stack.win.getComputedStyle(element);
+      const start = parseFloat(style.paddingTop) + element.clientTop;
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      applyRoomVars(element, this.#stack.win, { ...room, top: at.top + start, height: Math.max(0, at.height - border - padding) });
+    }
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
       maxWidth: at.width < size.width ? px(at.width) : "",
-      maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
+      maxBlockSize: px(at.height < size.height ? at.height : maxH),
     });
     this.#moved?.rearm();
   }
@@ -813,7 +882,7 @@ function firstIn(scopes: readonly (Element | null | undefined)[], pick: (scope: 
 /** Places initial dialog focus by one rule: named first target, else explicit fallback target, else first field, else filled main button, else first tabbable control. */
 export function focusDialog(layer: Layer, scopes: readonly (Element | null | undefined)[], options?: { readonly target?: HTMLElement | null | undefined; readonly skipOnTouch?: boolean | undefined }): void {
   const win = layer.element.ownerDocument.defaultView as Win | null;
-  const touch = Boolean(win?.matchMedia("(hover: none)").matches);
+  const touch = layer.hands.peek().keyboard === "screen";
   const chosen = firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
     ?? (options?.target && canFocus(options.target) ? options.target : null)
     ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))

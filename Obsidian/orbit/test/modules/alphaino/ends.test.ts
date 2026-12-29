@@ -24,13 +24,13 @@ for (const [when, arrange] of Object.entries({
   "before the worker is up": lab => { lab.fault.open = () => new Promise(nothing); return () => lab.locks.size === 1; },
   "before the first word": lab => { lab.door.play = nothing; return () => lab.door.sent.length === 1; },
   "while the words grow": lab => { lab.door.play = sent => sent.say("Twelve "); return () => lab.heard.includes("draft"); },
-} satisfies Record<string, (lab: Lab) => () => boolean>)) test(`Stop ${when} writes nothing, ends the exchange and leaves the way free`, { tags: ["agent.stop"] }, async () => {
+} satisfies Record<string, (lab: Lab) => () => boolean>)) test(`Stop ${when} places only what grew, ends the exchange and leaves the way free`, { tags: ["agent.stop"] }, async () => {
   const lab = await new Lab().open(), isThere = arrange(lab), request = await lab.ask();
   await lab.until(when, isThere);
   await stop(lab, request);
   await idle(lab, when === "before the worker is up" ? 8_000 : 1_000);
   deepStrictEqual(lab.state(request), ["stopped", null]);
-  deepStrictEqual(lab.said(), []);
+  deepStrictEqual(lab.said().map(one => one.text), when === "while the words grow" ? ["Twelve "] : []);
   const [opened] = lab.door.opened;
   strictEqual(opened!.input.signal.aborted, true);
   strictEqual(opened!.closed, 1);
@@ -39,6 +39,19 @@ for (const [when, arrange] of Object.entries({
   lab.fault.open = undefined;
   await works(lab);
   strictEqual(lab.door.opened[1]!.input.request === request.ask.request, false);
+});
+
+test("if unpacking throws before the worker exists, the question and the failure survive reopening without a send", { tags: ["runtime.staged-startup", "agent.progress"] }, async () => {
+  const lab = await new Lab({ worker: () => { throw new Error("invalid gzip data"); } }).open();
+  const item = await lab.question("Is 第一站 open?", "unpack"), request = await lab.ask(item);
+  await lab.ends(request);
+  deepStrictEqual(lab.workers.started, ["alphaino"]);
+  strictEqual(lab.workers.activeCount, 0);
+  strictEqual(lab.door.opened[0]!.closed, 1);
+  await lab.again();
+  deepStrictEqual(lab.state(request), ["failed", "unavailable"]);
+  strictEqual(lab.on(item).ask.words, request.ask.words);
+  strictEqual(lab.door.sent.length, 0);
 });
 
 test("a storage that can't be opened once fails that request, and asking again takes a new worker", { tags: ["alphaino.program", "agent.ask-again"] }, async () => {
@@ -89,7 +102,7 @@ for (const [crashAt, went] of [["accepted", 0], ["send", 0], ["read", 1], ["draf
   await works(lab);
   const { run } = lab.rows().find(({ state }) => state === "answered")!;
   deepStrictEqual(lab.door.sent.slice(went).map(({ event }) => event.callId), [run]);
-  strictEqual(lab.said().length, 1);
+  deepStrictEqual(lab.said().map(one => one.text), crashAt === "used" ? ["Twelve labels.", "Yes."] : ["Yes."]);
   strictEqual(lab.workers.started.length, 2);
 });
 
@@ -103,16 +116,16 @@ test("a worker that dies at work ends the request in words", { tags: ["agent.pro
   deepStrictEqual(lab.state(request), ["failed", "unavailable"]);
 });
 
-test("an answer that is cut at its longest length is kept, not published, and the reason says so", { tags: ["model.longest-answer", "alphaino.keep-unfinished"] }, async () => {
+test("an answer cut at its longest length is placed once and marked incomplete", { tags: ["model.longest-answer", "alphaino.keep-unfinished"] }, async () => {
   const lab = await new Lab().open();
   lab.door.play = sent => { sent.say("Twelve labels, of which"); sent.end("MAX_TOKENS"); };
   const request = await lab.ask();
   await lab.ends(request);
   await lab.pass();
   deepStrictEqual(lab.state(request), ["failed", "cut"]);
-  deepStrictEqual(lab.said(), []);
+  deepStrictEqual(lab.said().map(one => one.text), ["Twelve labels, of which"]);
   const kept = lab.kept(request);
-  deepStrictEqual([kept?.text, kept?.whole], ["Twelve labels, of which", false]);
+  deepStrictEqual([kept?.state, kept?.whole], ["placed", false]);
   match(reasons.cut.en, /length limit/);
 });
 
@@ -238,7 +251,9 @@ test("nobody but the run itself can send a question", { tags: ["agent.once"] }, 
   lab.door.play = nothing;
   const request = await lab.ask(), run = lab.row(request.ask.request)!.run!;
   await lab.until("it is sent", () => lab.door.sent.length === 1);
-  for (const key of ["mine", undefined]) await rejects(lab.soon(lab.orbit.me.call(sendQuestion, { request: request.ask.request, run }, { ...(key && { key }) })), refused("over"));
+  const agent = lab.orbit.as({ person: lab.orbit.me.by.person, agent: { id: "other" } }, "tool");
+  for (const caller of [lab.orbit.me, agent]) for (const key of ["mine", undefined])
+    await rejects(lab.soon(caller.call(sendQuestion, { request: request.ask.request, run }, { ...(key && { key }) })), refused("over"));
   strictEqual(lab.workers.started.length, 1);
   await stop(lab, request);
 });

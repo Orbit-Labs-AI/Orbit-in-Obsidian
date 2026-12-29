@@ -1,10 +1,10 @@
+import { isEntryPoint } from "./entry.ts";
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import * as ts from "typescript/ast";
 import { API, type Checker, type Symbol } from "typescript/sync";
-import { deadCodeErrors } from "./dead-exports.ts";
 import { imports, paths } from "./imports.ts";
-import { forbiddenRead, layer, violation } from "./policy.ts";
+import { forbiddenRead, layer, lifetimeSubscriptions, violation } from "./policy.ts";
 
 type ReferenceSource = {
   libReferenceDirectives: readonly { fileName: string }[];
@@ -55,6 +55,7 @@ function vaultReads(checker: Checker, file: string, source: ts.SourceFile, error
     for (let next = node.parent; next; next = next.parent) {
       if (!ts.isFunctionLike(next)) continue;
       if (ts.isFunctionDeclaration(next)) return next.name?.text;
+      if (ts.isMethodDeclaration(next) && ts.isPrivateIdentifier(next.name)) return next.name.text;
       if (ts.isArrowFunction(next) && next.parent && ts.isVariableDeclaration(next.parent)
         && ts.isIdentifier(next.parent.name)) return next.parent.name.text;
       break;
@@ -74,6 +75,39 @@ function vaultReads(checker: Checker, file: string, source: ts.SourceFile, error
   visit(source);
 }
 
+function discardedStops(checker: Checker, file: string, source: ts.SourceFile, errors: string[]) {
+  const owned = lifetimeSubscriptions(file);
+  function discarded(node: ts.Node): boolean {
+    const parent = node.parent;
+    if (!parent) return false;
+    if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isNonNullExpression(parent))
+      return discarded(parent);
+    return ts.isExpressionStatement(parent) || ts.isVoidExpression(parent);
+  }
+  function check(call: ts.CallExpression) {
+    const access = call.expression;
+    if (!ts.isPropertyAccessExpression(access) || !discarded(call)) return;
+    const method = access.name.text;
+    if (method !== "live" && method !== "on") return;
+    const declaration = checker.getResolvedSignature(call).declaration?.resolve();
+    if (!declaration || !ts.isMethodSignatureDeclaration(declaration) || !declaration.parent
+      || !ts.isInterfaceDeclaration(declaration.parent) || !declaration.type || !ts.isTypeReferenceNode(declaration.type)
+      || !ts.isIdentifier(declaration.type.typeName) || declaration.type.typeName.text !== "Stop") return;
+    const owner = declaration.parent.name?.text;
+    if (owner !== "Stay" && owner !== "Watch") return;
+    if (checker.typeToString(checker.getTypeAtLocation(access.expression)) === "Context") return;
+    const first = call.arguments[0];
+    const target = first && ts.isIdentifier(first) ? first.text : "";
+    if (method === "live" && owned.delete(target)) return;
+    errors.push(`${file}: ${owner}.${method}(${target}): discarded Stop; return it or give it to the cleanup owner`);
+  }
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node)) check(node);
+    node.forEachChild(visit);
+  }
+  visit(source);
+}
+
 function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
   const program = api.createProgram(files.map(file => resolve(dir, file)), {
     types: [], allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true,
@@ -81,6 +115,7 @@ function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
   for (const file of files) {
     const source = program.getSourceFile(resolve(dir, file));
     if (!source) throw new Error(`Missing boundary input: ${file}`);
+    if (/\b(?:live|on)\b/.test(source.text)) discardedStops(program.getProject().checker, file, source, errors);
     if ((file.startsWith("src/modules/") || file.startsWith("src/platform/")) && source.text.includes("vault"))
       vaultReads(program.getProject().checker, file, source, errors);
   }
@@ -112,7 +147,10 @@ export function boundaryErrors(dir: string) {
           shared.push(full);
         }
       }
-      for (const edge of imports(api, dir, file)) {
+      const sources = new Set<string>();
+      const edges = imports(api, dir, file, false, file === "src/platform/language.ts" ? undefined : name => sources.add(name));
+      for (const name of sources) errors.push(`${file}: ${name}: only platform/language.ts reads the host language`);
+      for (const edge of edges) {
         const problem = violation(file, source, edge);
         if (problem) errors.push(`${file}: ${edge.name || "import"}: ${problem}`);
       }
@@ -131,14 +169,13 @@ export function boundaryErrors(dir: string) {
         errors.push(`${relative(dir, issue.fileName!)}: shared requires plain ECMAScript: ${issue.text}`);
       }
     }
-    errors.push(...deadCodeErrors(dir, api));
     return errors;
   } finally {
     api.close();
   }
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const errors = boundaryErrors(resolve(import.meta.dirname, ".."));
   if (errors.length) {
     console.error(errors.join("\n"));

@@ -1,0 +1,79 @@
+@layer orbit.parts {
+  .orbit-margin {
+    min-block-size: 100%;
+    z-index: 1;
+    user-select: none;
+    overflow-anchor: none;
+  }
+
+  .orbit-margin[data-as="marks"] { inline-size: var(--orbit-target); max-inline-size: 28px; }
+
+  .orbit-margin-head {
+    position: sticky;
+    z-index: 1;
+    padding-block: 6px;
+  }
+
+  .orbit-margin-card[data-open] {
+    z-index: 2;
+    padding: 12px;
+    box-shadow: inset 1px 0 var(--orbit-here);
+    user-select: text;
+    outline: none;
+  }
+
+  .orbit-margin-brief {
+    gap: 2px;
+    inline-size: 100%;
+    block-size: auto;
+    padding: 4px 12px 8px;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    box-shadow: none;
+    font-weight: inherit;
+    line-height: 1.5;
+    text-align: start;
+    white-space: normal;
+    cursor: pointer;
+  }
+  .orbit-margin-name {
+    color: var(--orbit-ink);
+    font-weight: 500;
+  }
+
+  .orbit-margin-mark {
+    inline-size: 100%;
+    block-size: 24px;
+    min-block-size: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    cursor: pointer;
+  }
+
+  .orbit-margin-pill {
+    min-inline-size: 20px;
+    padding-inline: 5px;
+    border-radius: 10px;
+    font-size: var(--font-ui-smaller);
+    line-height: 20px;
+    text-align: center;
+  }
+
+  .orbit-margin-mark:hover .orbit-margin-pill { background: var(--orbit-line); color: var(--orbit-ink); }
+  .orbit-margin-grip {
+    inset-inline-start: -10px;
+    inline-size: 8px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .orbit-margin-grip:hover { border-inline-end: 1px solid var(--orbit-edge); }
+
+  @media (pointer: coarse) {
+    .orbit-margin[data-as="marks"] { max-inline-size: none; }
+    .orbit-margin-mark { align-items: flex-start; block-size: 44px; }
+  }
+}

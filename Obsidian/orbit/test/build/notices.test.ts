@@ -9,10 +9,13 @@ import { APPROVED_LICENSES } from "../../scripts/licenses.ts";
 import { buildPlugin, checkPlugin, compileBundle } from "../../scripts/build.ts";
 import {
   collectBundledPackages,
+  collectLockfilePackages,
   formatBanner,
   generateNotices,
   renderNotices,
+  renderNoticesMarkdown,
   verifyNotices,
+  verifyNoticesMarkdown,
 } from "../../scripts/notices.ts";
 import { fixture } from "./fixture.ts";
 
@@ -323,4 +326,33 @@ test("the real Obsidian/orbit bundle notices match THIRD_PARTY_NOTICES.txt and i
   assert.match(text, /opencc-data/);
   assert.equal([...text.matchAll(/=== Apache-2\.0 ===/g)].length, 1);
   assert.equal([...text.matchAll(/=== MIT ===/g)].length, 1);
+
+  const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
+  const mdResult = verifyNoticesMarkdown(repoRoot, orbitRoot, metafiles);
+  assert.ok(mdResult.lockfileEntries >= mdResult.uniquePackages);
+  assert.ok(mdResult.uniquePackages >= packages.length);
+});
+
+test("markdown third-party notices detect missing or stale generated files and match lockfile metadata", t => {
+  const repoRoot = fixture(t, {
+    "package-lock.json": JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "sample" },
+        "node_modules/alpha": { version: "1.0.0", license: "MIT" },
+        "node_modules/beta": { version: "2.0.0", license: "Apache-2.0", dev: true },
+        "node_modules/alpha/node_modules/beta": { version: "2.0.0", license: "Apache-2.0", dev: false },
+      },
+    }),
+  });
+  const bundled = [{ name: "alpha", version: "1.0.0", license: "MIT", source: "https://example.invalid/alpha", copyright: ["Copyright 2026 Example"] }];
+  const lockfile = collectLockfilePackages(repoRoot, bundled);
+  assert.equal(lockfile.totalEntries, 3);
+  assert.equal(lockfile.packages.length, 2);
+  assert.equal(lockfile.packages.find(pkg => pkg.name === "beta")?.dev, false);
+  const en = renderNoticesMarkdown([], bundled, lockfile, "en");
+  const zh = renderNoticesMarkdown([], bundled, lockfile, "zh");
+  assert.match(en, /Resolved entries in `package-lock\.json` \| 3/);
+  assert.match(zh, /解析条目总数 \| 3/);
+  assert.match(en, /\`beta\` \| \`2\.0\.0\` \| \`Apache-2\.0\` \| unbundled runtime/);
 });

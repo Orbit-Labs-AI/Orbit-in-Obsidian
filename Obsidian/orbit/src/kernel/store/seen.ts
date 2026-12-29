@@ -1,4 +1,5 @@
-import { canonical, digest, parents, splitId, type Act, type ActId } from "./act.ts";
+import { jobOf } from "./erase.ts";
+import { parents, splitId, type Act, type ActId } from "./act.ts";
 import type { Stamp } from "../declare.ts";
 
 export class Seen {
@@ -79,6 +80,7 @@ export interface Receipt { act: ActId; sum: string; out: unknown; jobs: [string,
 export interface Ready { act: Act; past: boolean; twin: boolean }
 
 export class Order {
+  readonly erased = new Map<string, ActId>();
   seen = new Seen();
   personal = new Seen();
   privateIds = new Set<string>();
@@ -86,6 +88,7 @@ export class Order {
   readonly waiting = new Map<ActId, Set<ActId>>();
   readonly blocked = new Map<ActId, [Act, boolean]>();
   readonly keys = new Map<string, Receipt>();
+  readonly reused = new Map<ActId, Receipt>();
   readonly names = new Map<ActId, ActId>();
   readonly first = new Map<ActId, Stamp>();
   name = (id: ActId): ActId => this.names.get(id) ?? id;
@@ -100,18 +103,21 @@ export class Order {
     for (const change of act.do) this.privateIds.add(change.id);
   }
 
+  remember(key: string, receipt: Receipt): void {
+    this.keys.set(key, receipt);
+    if (!receipt.sum) for (const [, root] of receipt.jobs) this.reused.set(root, receipt);
+  }
+
   #request(act: Act): boolean {
     if (!act.req) return false;
-    const sort = (ids: readonly string[] = []) => [...new Set(ids.map(this.name))].sort();
-    const job = digest(canonical(act.do.map(c => [c.in, c.id, !!c.made, sort(c.seen), c.old ?? null,
-      Object.keys(c.set).sort().map(p => [p, c.set[p], sort(c.over?.[p]), Object.entries(c.for?.[p] ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([k, ids]) => [k, sort(ids)])])])));
+    const job = jobOf(act, this.name);
     const had = this.keys.get(act.req) ?? { act: act.act, sum: act.sum!, out: act.out, jobs: [] };
     const twin = had.jobs.find(([work]) => job === work)?.[1], root = twin ?? act.act;
     if (twin) this.names.set(act.act, root); else had.jobs.push([job, root]);
     if (!twin || this.compare(act, this.first.get(root)!) < 0) this.first.set(root, stampOf(act));
     if (had.sum !== act.sum) { had.sum = had.act = ""; had.out = null; }
     else if (had.act && this.compare(act, this.first.get(this.name(had.act))!) <= 0) { had.act = act.act; had.out = act.out; }
-    this.keys.set(act.req, had);
+    this.remember(act.req, had);
     return !!twin;
   }
 
@@ -145,6 +151,7 @@ export class Order {
 
   repair(acts: Iterable<Act>): void {
     this.keys.clear();
+    this.reused.clear();
     this.names.clear();
     this.first.clear();
     for (const act of this.replay(acts)) this.#request(act);

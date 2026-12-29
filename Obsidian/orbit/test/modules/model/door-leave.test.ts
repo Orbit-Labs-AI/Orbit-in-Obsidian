@@ -6,8 +6,8 @@ import { choose, chooseAccount, createConsent, exchanges, modelModule, status } 
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, switchModule, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { createLeavingController } from "../../../src/platform/services/leaving.ts";
-import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
+import { createLeavingController, LEAVING_BUDGET_MS } from "../../../src/platform/services/leaving.ts";
+import { exampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
 import { modelHost, listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
@@ -53,7 +53,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
   await begin();
   const press = <I, O>(operation: AnyOperation & { readonly input: { check(value: unknown, path?: string): I }; readonly output?: { check(value: unknown, path?: string): O } }, input: NoInfer<I>) =>
     world.finish(here.orbit.me.call(operation, input, { press: here.orbit.press() }));
-  const { account } = await world.finish(got.entry!.connect({ provider, label: "Own key", key: sampleKeys[provider] }, { caller: here.orbit.me, press: here.orbit.press() }));
+  const { account } = await world.finish(got.entry!.connect({ provider, label: "Own key", key: exampleKeys[provider] }, { caller: here.orbit.me, press: here.orbit.press() }));
   await press(choose, { model, level: NEON.level });
   await press(chooseAccount, { account });
   await press(updateSettings, { for: "device", set: { "model.month-limit": month } });
@@ -244,7 +244,7 @@ test("leaving blocks new opens while draining, respects the time limit on a hang
   await it.world.run(leaveStart + 10);
   await rejects(it.begun("request:during-leaving"), code("stopped"));
   await it.world.finish(leavingRun);
-  ok(it.world.now - leaveStart <= 2000, `leaving must finish within 2000ms budget (took ${it.world.now - leaveStart}ms)`);
+  ok(it.world.now - leaveStart <= LEAVING_BUDGET_MS, `leaving must finish within ${LEAVING_BUDGET_MS}ms (took ${it.world.now - leaveStart}ms)`);
   stuck.resolve();
   await it.settle();
   strictEqual(it.providers.answers.length, 0);

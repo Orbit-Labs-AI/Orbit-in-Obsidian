@@ -9,6 +9,7 @@ import { prove } from "./kit/prove.ts";
 import { Screen } from "./kit/screen.ts";
 import { serve, styles } from "./kit/serve.ts";
 import { actions } from "./proofs/actions.ts";
+import { nativeBack } from "./proofs/back.ts";
 import { columns } from "./proofs/columns.ts";
 import { dialog } from "./proofs/dialog.ts";
 import { diff } from "./proofs/diff.ts";
@@ -74,7 +75,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...dialog, ...diff, ...layers, ...fields, ...nativeNotes, ...notes, ...parts, ...patterns, ...people, ...facts, ...list, ...columns, ...table, ...treeTable, ...actions, ...words]) {
+  for (const proof of [...inside, ...nativeBack, ...dialog, ...diff, ...layers, ...fields, ...nativeNotes, ...notes, ...parts, ...patterns, ...people, ...facts, ...list, ...columns, ...table, ...treeTable, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     ran += 1;
@@ -83,7 +84,7 @@ try {
     await screen.run(() => { window.orbit.clear(); window.orbit.errors.length = 0; window.orbit.speak("zh"); if (window.other) { window.other.close(); delete window.other; } document.querySelector(".orbit-proof-stage")?.remove(); document.activeElement?.blur?.(); });
     await screen.rest(60);
   }
-  if (!ran) throw new Error(`no proof fits ${wanted}: a pattern is compared with the names alone, without the group that page.test.ts puts before them`);
+  if (!ran) throw new Error(`no proof fits ${wanted}: a pattern is compared with the names alone, without the group that page-*.test.ts puts before them`);
   console.log(failed ? `${failed} failed` : "all proofs hold in Obsidian");
 } finally {
   const report = await host.quit().catch(error => ({ gone: false, how: error.message }));

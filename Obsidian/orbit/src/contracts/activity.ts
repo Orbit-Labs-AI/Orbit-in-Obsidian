@@ -1,0 +1,200 @@
+import {
+  collection, command, contract, day, flag, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
+} from "../kernel/index.ts";
+import type { Act, ActId, Change, Event, Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
+import type { Act as Press } from "./detail.ts";
+
+export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, arrived: 1_000_000, sources: 50 } as const;
+
+// What has happened: the one place where it is read
+
+/** Where a change was made. An agent stands in `by`. An edit of a note is no act of Orbit, so only its way into the vault is known: in a team that is `away` for what came by sync. */
+export const origins = {
+  here: { zh: "这台设备", en: "This device" }, mine: { zh: "你的其他设备", en: "Your other devices" },
+  others: { zh: "其他人", en: "Other people" }, away: { zh: "另一台设备", en: "Another device" }, outside: { zh: "Orbit 之外", en: "Outside Orbit" },
+} as const satisfies Record<string, Name>;
+export type Origin = keyof typeof origins;
+
+const person = text(80), agent = orNull(text(80));
+const has = {
+  line: text(300, { zh: "这一条的编号", en: "The key of this line" }),
+  at: moment({ zh: "什么时候，按当时那台设备的时钟", en: "When, by the clock of the device where it was done" }),
+  by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空", en: "Who did it, an agent together with the person they work for; empty if unknown" }),
+  from: one(origins),
+  event: text(100, { zh: "哪一种事，如 task.finished、comment.created；点号前是模块", en: "What kind of thing it is, such as task.finished or comment.created; the part before the dot is the module" }),
+  says: shape({ zh: text(300), en: text(300) }, { zh: "发生了什么", en: "What happened" }),
+  item: orNull(text<Key>(400, { zh: "哪个条目", en: "The item" })), path: orNull(text(limits.path, { zh: "哪篇笔记或哪个文件", en: "The note or file" })),
+  title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目、笔记或文件夹", en: "The project, note or folder that it is in" })),
+  times: whole(1, 1_000_000, { zh: "这一条代表几次：同一天里对同一条目的连续几次，或同一人连续修改的五篇以上笔记，这时 path 是它们共同的文件夹", en: "How many this line stands for: several in a row on one item on the same day, or five or more notes that one person or agent changed in one go; `path` is then the folder they share" }),
+  first: orNull(moment({ zh: "其中的第一次", en: "The first of them" })),
+  concerns: flag({ zh: "别人或 Agent 修改了与使用者有关的内容：由本人新建，或写着本人的名字", en: "Somebody else or an agent touched something of the person's: they created it, or it names them" }),
+  fresh: flag({ zh: "上次查看之后才到这台设备", en: "It has come to this device since the last visit" }),
+  private: flag({ zh: "只有本人能看到", en: "Only the person can see it" }),
+};
+const happenedLine = shape(has);
+export type Happened = Of<typeof happenedLine>;
+
+export interface Ask {
+  /** Only what stands after this place in the order: later `at` first, then `line` from z to a. */
+  readonly before: { readonly at: string; readonly line: string } | null;
+  /** Nothing from before this moment. */
+  readonly until: string | null;
+  readonly record: Key | null;
+  /** The last visit of this person on this device. */
+  readonly visit: { readonly arrived: string; readonly at: string } | null;
+  readonly most: number;
+}
+export interface Found {
+  /** In that order, without a gap, at most `most`. */
+  readonly lines: readonly Happened[];
+  /** It has nothing older. */
+  readonly end: boolean;
+  /** Everything since this moment is here; null if nothing is missing. */
+  readonly since: string | null;
+}
+/** Whoever knows of something that has happened reads it here when somebody asks, and not before. It writes nothing. An agent gets no line that is private. */
+export interface HappenedSource {
+  read(look: Eye, ask: Ask): Found | Promise<Found>;
+  /** What a press does where it isn’t the item or the note that opens. */
+  opens?(one: Happened, stay: Stay): Press | null;
+}
+/** `tells`: the setting that decides whether notify tells of its lines that concern the person. Without it none of them is told. */
+export const happened = point<{ readonly tells?: Setting<boolean> }, HappenedSource>({ id: "activity.happened", feature: "activity.timeline", name: { zh: "发生过的事", en: "What has happened" } });
+
+/** What the kernel has to give: task-past (zone work, #6912) moves this into `Archive` (kernel/store/record.ts), so that every look has it. It gives only what the one who asks may see, and an answer that has used it is asked again after each new act. */
+export interface Past {
+  past(ask: {
+    readonly before?: string; readonly until?: string; readonly most: number;
+    /** Only acts on these records. */
+    readonly records?: readonly string[];
+    /** `arrived` of an earlier answer: `fresh` is then true for what has come since. */
+    readonly arrived?: string;
+  }): Promise<{
+    /** Newest first by the clock of whoever made them. `happened`: the events that modules have declared and that fit, by the rule of the followers. */
+    readonly acts: readonly { readonly act: Act; readonly fresh: boolean; readonly happened: readonly { readonly event: Event; readonly change: Change }[] }[];
+    readonly next: string | null;
+    readonly arrived: string;
+    /** Everything since this moment is here; null if nothing is known to be missing or unreadable. */
+    readonly since: string | null;
+  }>;
+}
+export type { ActId };
+
+// What this device keeps
+
+/** One record: what was here when the person last looked, and up to when changes of notes are noted. */
+export const here = collection({
+  id: "activity.here", feature: "activity.visit", name: { zh: "上次查看动态", en: "The last visit to Activity" }, place: "device",
+  key: { here: key("here") }, fields: { arrived: maybe(text(limits.arrived)), visited: maybe(moment()), noted: maybe(moment()) },
+});
+export const thisDevice = "here:activity" satisfies Key<"here">;
+
+export const noteChanges = {
+  created: { zh: "新建了笔记", en: "Created" }, changed: { zh: "修改了笔记", en: "Edited" }, moved: { zh: "移动或改名", en: "Moved or renamed" }, deleted: { zh: "删除了笔记", en: "Deleted" },
+  attached: { zh: "添加了附件", en: "Added a file" },
+} as const satisfies Record<string, Name>;
+/** Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and origin: `here Projects/Delta.md`. */
+export const noteDays = collection({
+  id: "activity.notes", feature: "activity.personal-log", name: { zh: "笔记修改日志", en: "Changes of notes" }, place: "device", most: limits.days,
+  key: { day: key("day") },
+  fields: {
+    date: maybe(day()),
+    notes: named(shape({
+      is: one(noteChanges), first: moment(), last: moment(), times: whole(1, 1_000_000), arrived: moment(),
+      was: maybe(text(limits.path, { zh: "原来的路径", en: "Its path before" })), by: maybe(shape({ person, agent })),
+    }), limits.notes, text(limits.path + 10)),
+  },
+});
+
+export const noteChanged = operation({
+  id: "activity.note-changes", feature: "activity.personal-log", does: "write", silent: true, agent: "never",
+  name: { zh: "记下笔记的修改", en: "Note which notes have changed" },
+  what: { zh: "在这台设备上按天记下哪些笔记修改过以及修改来源；不记录内容，保留 120 天。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and nothing for longer than 120 days." },
+  input: shape({
+    changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
+    noted: moment({ zh: "到什么时候为止都已记下", en: "Everything up to this moment is noted" }),
+  }),
+  writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["noted"] })],
+});
+export const markSeen = operation({
+  id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "may",
+  name: { zh: "全部标为已看", en: "Mark everything as seen" },
+  what: { zh: "记住这台设备上看到了哪里；之后到达的才算新的。", en: "Remembers on this device what has been seen. Only what comes later counts as new." },
+  input: shape({ arrived: text(limits.arrived, { zh: "activity.list 给出的位置", en: "The position that activity.list gave" }) }),
+  writes: [writes(here, { create: true, fields: ["arrived", "visited"] })],
+  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at themselves counts as seen" } },
+});
+
+// Reading it
+
+export const periods = {
+  fresh: { zh: "上次查看之后", en: "Since your last visit" }, today: { zh: "今天", en: "Today" }, week: { zh: "最近 7 天", en: "The last 7 days" }, month: { zh: "最近 30 天", en: "The last 30 days" }, all: { zh: "全部", en: "Everything" },
+} as const satisfies Record<string, Name>;
+export type Period = keyof typeof periods;
+export const groupings = { day: { zh: "按日期", en: "By day" }, who: { zh: "按来源", en: "By who did it" }, where: { zh: "按文件夹或项目", en: "By folder or project" } } as const satisfies Record<string, Name>;
+export type Grouping = keyof typeof groupings;
+
+const filters = {
+  period: maybe(one(periods, { zh: "哪段时间；不写就是全部", en: "Which time; everything without it" })),
+  who: maybe(list(text(170), limits.sources, { zh: "谁做的：me、agents、others、outside，或答案中 who 给出的 id", en: "Who did it: `me`, `agents`, `others`, `outside`, or an `id` from `who` in the answer" })),
+  what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如 task、task.finished、document", en: "Which modules or kinds, such as `task`, `task.finished` or `document`" })),
+  where: maybe(text(limits.path, { zh: "哪个文件夹，或哪个项目的编号", en: "A folder, or the key of a project" })),
+  search: maybe(text(200, { zh: "标题、位置或名字里的文字", en: "Words in the title, the place or the name" })),
+  concerns: maybe(flag({ zh: "只看与使用者有关的", en: "Only what concerns the person" })),
+};
+const listed = shape({ ...has, source: text(100, { zh: "由谁给出", en: "What gave it" }) });
+export type Listed = Of<typeof listed>;
+
+export const listActivity = operation({
+  id: "activity.list", feature: "activity.timeline", does: "read", agent: "may",
+  name: { zh: "查看动态", en: "List what has happened" },
+  what: { zh: "从新到旧列出笔记、任务、评论和决策上发生过的事：谁、什么时候、做了什么。想知道某一处怎么改的，用 history 读取那篇笔记的版本。", en: "Lists what has happened to notes, tasks, comments and decisions, newest first: who, when and what. To see how a text was changed, read the versions of that note with `history`." },
+  input: shape({
+    ...filters, record: maybe(text<Key>(400, { zh: "只看这个条目", en: "Only this item" })), since: maybe(moment({ zh: "只看这之后的", en: "Only what came after this" })),
+    before: maybe(text(400, { zh: "上一次答案的 next，接着往前读", en: "`next` of the last answer, to read on from there" })), limit: maybe(whole(1, limits.most, { zh: "最多几条，不写是 50", en: "How many at most, 50 without it" })),
+  }),
+  output: shape({
+    lines: list(listed, limits.most), next: orNull(text(400)),
+    who: list(shape({ id: text(170), person: orNull(person), agent }), 1_000, { zh: "这段时间里都有谁", en: "Everybody who did something in this time" }),
+    what: list(shape({ event: text(100), name: shape({ zh: text(300), en: text(300) }) }), 300, { zh: "这段时间里有哪几种事", en: "The kinds of things that happened in this time" }),
+    since: orNull(moment({ zh: "这之后的记录完整；为空时没有缺失", en: "Everything after this is here; empty if nothing is missing" })),
+    arrived: text(limits.arrived), missing: list(shape({ source: text(100), why: text(2_000) }), limits.sources, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
+  }),
+  example: { input: { period: "today", limit: 20 } },
+});
+
+export const openActivity = operation({
+  id: "activity.open", feature: "activity.timeline", does: "read", agent: "may",
+  name: { zh: "打开动态", en: "Open Activity" },
+  what: { zh: "打开动态页，可以指定时间、人、内容和位置；只影响这一次打开。", en: "Opens Activity, for a time, a person, a kind or a place if you like, for this visit only." },
+  input: shape(filters),
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  example: { input: { period: "fresh" }, output: { shown: "here" } },
+});
+export const activityMain = view({
+  id: "activity.main", feature: "activity.timeline", name: { zh: "动态", en: "Activity" }, icon: "activity", place: "main", type: "orbit-notify-bulletin", rank: 50, input: openActivity.input,
+  replaces: ["team/orbit-notify/view/orbit-notify-bulletin", "personal/orbit-notify/view/orbit-notify-activity"],
+});
+
+// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into activityModule; the last one removes this.
+
+export const toBuild = {
+  /** Notes change while nobody has opened Activity, so its alarms start the module. */
+  notes: { alarms: true, collections: [noteDays], operations: { noteChanged } },
+} as const;
+
+export const activityModule = contract({
+  id: "activity", name: { zh: "动态", en: "Activity" }, what: { zh: "按时间列出仓库里发生过的事，标出你上次查看之后的新变化。", en: "Shows what has happened in the vault, one thing after the other, and marks what is new since your last visit." },
+  collections: [here],
+  operations: { listActivity, markSeen, openActivity },
+  points: [happened],
+  gives: [
+    way("link", openActivity, { id: "activity.link" }),
+    activityMain,
+    command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
+  ],
+  skill: {
+    zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说明发生过什么；待处理的事项用 inbox.list，某天的安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告知记录从什么时候起完整以及缺少哪一部分。",
+    en: "Use activity.list when the person asks what has changed, what happened while they were away, or what an agent has done today. It says only what has happened: what waits for them is in inbox.list, what a day holds in calendar.list. If the answer has `since` or anything in `missing`, tell them from when the record is complete or which part of it is missing.",
+  },
+});

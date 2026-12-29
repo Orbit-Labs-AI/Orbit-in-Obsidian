@@ -56,6 +56,10 @@ export function createClipboard(options: {
           if (!hasWebText) throw new Refusal("failed", { en: "Could not write to the clipboard.", zh: "无法写入剪贴板。" });
         }
       }
+      if (wantsRich && (data.picture || !data.text)) throw new Refusal("off", {
+        en: "Only text can be copied on this device.",
+        zh: "这台设备只能复制文字。",
+      });
       if (hasWebText) {
         try {
           await web!.writeText!(data.text);
@@ -64,7 +68,7 @@ export function createClipboard(options: {
           throw new Refusal("failed", { en: "Could not write to the clipboard.", zh: "无法写入剪贴板。" });
         }
       }
-      throw new Refusal("off", { en: "Clipboard access is not available on this device.", zh: "此设备不支持写入剪贴板。" });
+      throw new Refusal("off", { en: "Clipboard access is not available on this device.", zh: "这台设备不支持写入剪贴板。" });
     },
   };
 }

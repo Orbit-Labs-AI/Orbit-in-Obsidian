@@ -1,4 +1,4 @@
-import { contract, implement, list, moment, operation, shape, text, type Module, type Of } from "../../kernel/index.ts";
+import { contract, implement, list, moment, operation, Refusal, shape, text, type Module, type Of } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import type { Clash } from "./join.ts";
@@ -20,43 +20,60 @@ export function deviceClashes(storage: () => Local | undefined): ClashStore {
     return open;
   };
   const at = (id: string) => FOLDER + id + ".json";
-  let known: Map<string, string> | undefined;
-  let loading: Promise<Map<string, string>> | undefined;
-  const load = () => loading ??= (async () => {
-    try {
-      const device = local();
-      const found = await device.read(await device.keys(FOLDER));
-      return known = new Map([...found].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-    } finally {
-      loading = undefined;
+  type Records = Map<string, string>;
+  const known = new WeakMap<Local, Records>();
+  const loading = new WeakMap<Local, Promise<Records>>();
+  const read = async (device: Local) => {
+    const found = await device.read(await device.keys(FOLDER));
+    const records = new Map([...found].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    known.set(device, records);
+    return records;
+  };
+  const load = (device: Local) => {
+    let pending = loading.get(device);
+    if (!pending) {
+      pending = read(device).finally(() => loading.delete(device));
+      loading.set(device, pending);
     }
-  })();
+    return pending;
+  };
   return {
     async write(id, record) {
-      const records = known ?? await load();
-      records.set(at(id), record);
+      const device = local();
+      const records = known.get(device) ?? await load(device);
       try {
-        await local().write(new Map([[at(id), record]]));
+        await device.write(new Map([[at(id), record]]));
       } catch (error) {
-        records.delete(at(id));
-        throw error;
+        if (error instanceof Refusal) throw error;
+        throw new Refusal("full", {
+          en: "Orbit could not keep a copy on this device. Check free space and retry. The file was not replaced.",
+          zh: "无法在这台设备上保留副本。请检查可用空间后重试。文件尚未替换。",
+        }, { id, cause: error instanceof Error ? error.name : "storage" });
       }
+      records.set(at(id), record);
     },
     async remove(id) {
-      (known ?? await load()).delete(at(id));
-      await local().write(new Map(), [at(id)]);
+      const device = local();
+      const records = known.get(device) ?? await load(device);
+      const previous = records.get(at(id));
+      await device.write(new Map(), [at(id)]);
+      if (records.get(at(id)) === previous) records.delete(at(id));
     },
     async move(from, to) {
-      const records = known ?? await load();
+      const device = local();
+      const records = known.get(device) ?? await load(device);
       const moved = new Map([...records].flatMap(([key, record]) => {
         const read = JSON.parse(record) as { path: string };
         return read.path === from ? [[key, JSON.stringify({ ...read, path: to })] as const] : [];
       }));
       if (!moved.size) return;
+      await device.write(moved);
       for (const [key, record] of moved) records.set(key, record);
-      await local().write(moved);
     },
-    all: async () => [...(known ?? await load()).values()],
+    async all() {
+      const device = local();
+      return [...(known.get(device) ?? await load(device)).values()];
+    },
   };
 }
 

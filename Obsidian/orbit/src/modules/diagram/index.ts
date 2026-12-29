@@ -1,7 +1,10 @@
-import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramFolderSections, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
+import { vaultPathInput } from "../../shared/path.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { saveAs, surroundingsChanged } from "../../contracts/services.ts";
-import { files, filesChanged, implement, Refusal, type Context, type Item, type Look, type Point } from "../../kernel/index.ts";
+import { files, filesChanged, implement, Refusal, type Context, type Look } from "../../kernel/index.ts";
+import { diagnostic, type Diagnostic } from "../../contracts/system.ts";
 import { createDiagramChecker } from "../../shared/diagram/check.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { createDiagramFullView, DIAGRAM_WORDS } from "./full-view.ts";
@@ -19,11 +22,44 @@ function cleanTarget(raw: string): { readonly path: string; readonly invalid: bo
   if (singleLine && trimmed.startsWith("file:")) {
     return { path: trimmed, invalid: false, looksLikeFile: true, isKey: true };
   }
-  const path = trimmed.replaceAll("\\", "/").replace(/^\.?\/+/, "").replace(/\/+$/, "").normalize("NFC");
+  const path = vaultPathInput(trimmed.replace(/^\.[\\/]+/, "")).normalize("NFC");
   const parts = path.split("/");
   const invalid = !path || parts.some(part => !part || part === "." || part === ".." || part.includes("\0"));
   const looksLikeFile = singleLine && /\.(md|canvas)$/i.test(path);
   return { path, invalid, looksLikeFile, isKey: false };
+}
+
+interface HookDiagnosticEntry { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
+interface DiagnosticDiagramHost extends DiagramHost { watchDiagnostics?(listener: (entry: HookDiagnosticEntry) => void): () => void }
+
+const boundWhole = (value: unknown, max: number): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(max, Math.round(value)) : undefined;
+
+function healthDiagnostic(entry: HookDiagnosticEntry): Diagnostic | null {
+  if (entry.level === "perf") {
+    const ms = boundWhole(entry.ms, 86_400_000);
+    const step = entry.event === "diagrams.mount" || entry.event === "diagrams.render" ? "diagram.render"
+      : entry.event === "diagrams.heatmap" ? "diagram.heatmap"
+      : entry.event === "diagrams.folder-map" ? "diagram.folder" : null;
+    if (!step || ms === undefined || ms < 100) return null;
+    const count = boundWhole(entry.data?.["rows"] ?? entry.data?.["lines"], 2_147_483_647);
+    return { step, level: "slow", ms, ...(count !== undefined ? { count } : {}) };
+  }
+  switch (entry.event) {
+    case "diagrams.render-refused":
+    case "diagrams.pele-capabilities":
+      return { step: "diagram.render", level: "refused" };
+    case "diagrams.mount-error":
+    case "diagrams.render-error":
+    case "diagrams.renderer-error":
+      return { step: "diagram.render", level: "error" };
+    case "diagrams.heatmap-error":
+      return { step: "diagram.heatmap", level: "error" };
+    case "diagrams.folder-map-error":
+      return { step: "diagram.folder", level: "error" };
+    default:
+      return null;
+  }
 }
 
 export default implement(diagramModule, context => {
@@ -56,29 +92,13 @@ export default implement(diagramModule, context => {
     }
   });
   let stopSectionsWatch: (() => void) | null = null;
-  let sectionGen = 0;
-  context.defer(() => { stopSectionsWatch?.(); stopSectionsWatch = null; optionalHost(context)?.setFolderSections?.(null); });
-  context.defer(context.items(diagramFolderSections, items => {
-    const gen = ++sectionGen;
+  context.defer(() => { stopSectionsWatch?.(); optionalHost(context)?.setFolderSections?.(null); });
+  watchPoint(context, diagramFolderSections, provider => {
     stopSectionsWatch?.();
-    stopSectionsWatch = null;
-    const first = items[0];
-    if (!first) { optionalHost(context)?.setFolderSections?.(null); return; }
-    const apply = (provider: DiagramFolderSections) => {
-      if (gen !== sectionGen || context.signal.aborted) return;
-      optionalHost(context)?.setFolderSections?.(provider);
-      stopSectionsWatch = provider.watch?.(() => { optionalHost(context)?.refreshFolderMaps?.(); }) ?? null;
-    };
-    if (first.code) apply(first.code);
-    else void first.load().then(apply, () => {});
-  }));
-  const listed = <Data, Code>(point: Point<Data, Code>) => {
-    let items: readonly Item<Data, Code>[] = [];
-    const { promise, resolve } = Promise.withResolvers<void>();
-    context.defer(context.items(point, now => { items = now; resolve(); }));
-    return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))); };
-  };
-  const registers = listed(fileRegister);
+    optionalHost(context)?.setFolderSections?.(provider ?? null);
+    stopSectionsWatch = provider?.watch?.(() => { optionalHost(context)?.refreshFolderMaps?.(); }) ?? null;
+  });
+  const registers = watchPoint(context, fileRegister);
   const fallback = createDiagramChecker({});
 
   function readerFor(eye: Look, register: FileRegister | undefined) {
@@ -134,10 +154,18 @@ export default implement(diagramModule, context => {
     return { readNote, canSeeFolder };
   }
 
+  const diagHost = optionalHost(context) as DiagnosticDiagramHost | null;
+  const stopDiagnostics = diagHost?.watchDiagnostics?.(entry => {
+    const next = healthDiagnostic(entry);
+    if (next) context.emit(diagnostic, next);
+  });
+  if (stopDiagnostics) context.defer(stopDiagnostics);
+
   return {
     operations: {
       async checkDiagrams({ target }, eye) {
-        const register = (await registers())[0]?.code;
+        await registers.ready;
+        const register = registers.now;
         const { readNote, canSeeFolder } = readerFor(eye, register);
         const host = optionalHost(context);
         return host ? host.check(target, readNote, canSeeFolder) : fallback.check(target, { readNote });
@@ -145,7 +173,7 @@ export default implement(diagramModule, context => {
       redrawDiagrams: {
         async run({ all }) {
           const host = optionalHost(context);
-          if (!host) throw new Refusal("off", { en: "Diagram host is not available on this device.", zh: "当前设备不支持重绘示意图。" });
+          if (!host) throw new Refusal("off", { en: "Diagram redrawing is not available on this device.", zh: "这台设备不支持重绘示意图。" });
           host.redrawAll(Boolean(all));
           return { ok: true };
         },
