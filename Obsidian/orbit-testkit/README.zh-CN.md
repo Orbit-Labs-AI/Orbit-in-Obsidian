@@ -34,7 +34,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-testkit
 | `crash.mjs` | `everyCrash()`：让程序在每一次写入处结束 |
 | `git.mjs`、`devices.mjs` | 真实的 Git，含远端和克隆；运行真实 Orbit Sync 引擎的多台设备 |
 | `dom.mjs` | 与浏览器一样严格的窗口和文档，会点击、打字、拖动的“人”，以及 Obsidian 的 DOM 辅助函数 |
-| `comparisons.mjs`、`print.mjs`、`process-guard.mjs` | 简短的失败信息与内存上限 |
+| `comparisons.mjs`、`print.mjs`、`process-guard.mjs` | 简短的失败信息、内存上限，以及自动结束停滞的测试进程 |
 | `old-stores/` | 由历史团队版和个人版代码写入的真实存储、损坏样本与纯 JSON 预期内容（[README](old-stores/README.zh-CN.md)） |
 
 ## 加载器与时钟
