@@ -6,7 +6,7 @@ Lin writes in a comment that she is away until Monday. The agent keeps that as o
 
 ## Contract
 
-The [memory contract](../../contracts/memory.ts) declares two collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. `toBuild` in the same file lists what the other pieces of the module still bring: each one moves its own block into `memoryModule` and adds one line to [index.ts](index.ts).
+The [memory contract](../../contracts/memory.ts) declares three collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. Only this device keeps `memory.looks`: a verdict and a file timestamp per quote, never the text. `toBuild` in the same file lists what the other pieces of the module still bring: each one moves its own block into `memoryModule` and adds one line to [index.ts](index.ts).
 
 - Every entry is created as a private record, also for somebody who works alone. Only `memory.share` writes one that everybody can read.
 - A source is an address together with the words that were quoted there. The same comment can be quoted twice in one entry.
@@ -24,6 +24,14 @@ The [memory contract](../../contracts/memory.ts) declares two collections. `memo
 - `memory.merge` keeps the first entry with all subjects, sources and details. It refuses with `too-much` instead of cutting anything, and one Undo brings every entry back.
 - Two versions of a field from two devices stay both until a person chooses one. Until then that field can’t be written, and the entry can’t be merged or replaced.
 
+## Checking a source
+
+[places.ts](places.ts) reads as the caller. A note follows its file key through a move or rename. A quote from a block must still be in that block, not just somewhere in the note. Comments, tasks, decisions, chat turns and other memories are read from Orbit. Web links count as unchanged without a network request. If the source module is unavailable, the quote stays unchecked.
+
+[looks.ts](looks.ts) checks the sources of entries being read. The count and the filter for changed sources check all candidates. Quotes from the same note share a read. File changes invalidate the result without reading the file; unsaved edits count, but never enter the disk cache. Orbit checks access even on a cache hit.
+
+`memory.confirm` replaces a changed quote with the words there now, up to 400 characters. If the place is gone, it keeps the original quote and clears the warning. A note still arriving on this device is left alone. Undo restores the earlier quotes without opening their sources again.
+
 ## Tests
 
-The cases are in [test/modules/memory](../../../test/modules/memory) and [secret.test.ts](../../../test/shared/secret.test.ts). [kernel.test.ts](../../../test/modules/memory/kernel.test.ts) runs 2,000 random acts on two devices of one person and searches the common log for every word of an entry. [read.test.ts](../../../test/modules/memory/read.test.ts) holds the budget: 30 ms for each list with 5,000 entries.
+The cases are in [test/modules/memory](../../../test/modules/memory) and [secret.test.ts](../../../test/shared/secret.test.ts). [kernel.test.ts](../../../test/modules/memory/kernel.test.ts) runs 2,000 random acts on two devices of one person and searches the common log for every word of an entry. [read.test.ts](../../../test/modules/memory/read.test.ts) holds the budget: 30 ms for each list with 5,000 entries. [sources.test.ts](../../../test/modules/memory/sources.test.ts) counts note reads for 1,000 entries from 300 notes, including after a restart.

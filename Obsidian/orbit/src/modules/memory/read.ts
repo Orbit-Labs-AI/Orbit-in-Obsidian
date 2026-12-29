@@ -1,6 +1,6 @@
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  dimensions, entries, getEntry, holdsOn, keysOf, restsOn, subjectOf, type EntryShown, type listEntries, type listSubjects, type Memory, type MemoryKey, type Source, type Standing, type Subject,
+  dimensions, entries, getEntry, holdsOn, keysOf, restsOn, subjectOf, type EntryShown, type listEntries, type listSubjects, type Memory, type MemoryKey, type Subject,
 } from "../../contracts/memory.ts";
 import { Refusal, type Context, type Day, type Eye, type Language, type Look, type Name, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
@@ -8,6 +8,7 @@ import { localDay } from "../../shared/day.ts";
 import { formatDay, formatMonthTitle } from "../../ui/index.ts";
 import { begins, bringing, fold, monthOf, spanOf, Subjects } from "./about.ts";
 import { missing } from "./entries.ts";
+import { needsLook, type Checked, type CheckSources } from "./looks.ts";
 
 type Shown = EntryShown["about"][number];
 type Counted = Of<typeof listSubjects.output>["subjects"][number];
@@ -41,7 +42,7 @@ function placeAfter(more: string): Place {
   throw new Refusal("invalid", { zh: "请从头再读一遍", en: "Read from the beginning again" });
 }
 
-export function entryReads(context: Context) {
+export function entryReads(context: Context, check: CheckSources) {
   let identity: IdentityReads | undefined;
   context.defer(context.items(identityReads, ([first]) => {
     identity = first?.code;
@@ -67,12 +68,10 @@ export function entryReads(context: Context) {
     const [zh, en] = authorLabel(nameAuthor(made, { me: context.me, workspace: context.workspace.kind, device: context.device, identity, nameOf: id => look.nameOf(id) }));
     return context.say({ zh, en }).slice(0, 80);
   };
-  const standing = ({ gone }: Source): Standing => gone ? "gone" : "unchecked";
-  const needsLook = (row: Memory): boolean => row.sources.some(one => !one.gone && ["changed", "gone"].includes(standing(one)));
-  const show = (row: Memory, look: Look, day: Day): EntryShown => ({
+  const show = (row: Memory, look: Look, day: Day, checked: Checked): EntryShown => ({
     entry: row.key, revision: row.$.revision, text: row.text, about: row.about.map(about => named(look, about)), since: row.since, until: row.until,
     holds: holdsOn(row, day), always: row.always, shared: !row.$.private, lent: row.lent, by: byline(row, look), agent: !!row.$.made.by?.agent, at: row.$.made.at ?? null,
-    sources: row.sources.map(one => ({ at: one.at, title: one.title, words: one.words ?? null, state: standing(one) })), look: needsLook(row), more: row.details.length > 0,
+    sources: row.sources.map(one => ({ at: one.at, title: one.title, words: one.words ?? null, state: checked(one).is })), look: needsLook(row, checked), more: row.details.length > 0,
   });
   /** Which of the entries that were merged stands for one that is asked for. */
   const standsFor = (look: Look, keys: readonly MemoryKey[]): MemoryKey[] => {
@@ -92,7 +91,7 @@ export function entryReads(context: Context) {
 
   const only = {
     holds: holdsOn, ended: (row: Memory, day: Day) => !!row.until && row.until < day, coming: (row: Memory, day: Day) => !!row.since && row.since > day,
-    look: needsLook, agents: (row: Memory, day: Day) => !!row.$.made.by?.agent && holdsOn(row, day), all: () => true,
+    look: () => true, agents: (row: Memory, day: Day) => !!row.$.made.by?.agent && holdsOn(row, day), all: () => true,
   } satisfies Record<NonNullable<Of<typeof listEntries.input>["only"]>, (row: Memory, day: Day) => boolean>;
 
   return {
@@ -109,19 +108,23 @@ export function entryReads(context: Context) {
         const details = await detailsOf(eye, left.flatMap(({ row, lacks }) => lacks.length && row.details.length ? [row] : []));
         rows = left.flatMap(({ row, lacks }) => lacks.every(word => details.get(row.details.digest)?.includes(word)) ? [row] : []);
       }
+      const inspected = which === "look" ? await check(eye, rows) : undefined;
+      if (inspected) rows = rows.filter(row => needsLook(row, inspected));
       const places = rows.map(row => ({ row, place: placeOf(row) })).sort((a, b) => compare(a.place, b.place)), past = after === undefined ? null : placeAfter(after);
       const rest = past ? places.filter(({ place }) => compare(place, past) > 0) : places, page = rest.slice(0, limit);
-      return { entries: page.map(({ row }) => show(row, eye, on)), more: rest.length > page.length ? JSON.stringify(page.at(-1)!.place) : null };
+      const checked = inspected ?? await check(eye, page.map(({ row }) => row));
+      return { entries: page.map(({ row }) => show(row, eye, on, checked)), more: rest.length > page.length ? JSON.stringify(page.at(-1)!.place) : null };
     },
 
-    listSubjects({ on = today() }: Of<typeof listSubjects.input>, eye: Eye): Of<typeof listSubjects.output> {
+    async listSubjects({ on = today() }: Of<typeof listSubjects.input>, eye: Eye): Promise<Of<typeof listSubjects.output>> {
       const counts = new Map<string, { holds: number; ended: number; coming: number }>(), total = { holds: 0, ended: 0, coming: 0, look: 0 };
-      for (const row of eye.all(entries)) {
+      const rows = [...eye.all(entries)], checked = await check(eye, rows);
+      for (const row of rows) {
         const is = only.ended(row, on) ? "ended" : only.coming(row, on) ? "coming" : "holds", subjects = new Set<string>();
         for (const about of row.about) { subjects.add(about); subjects.add(parse(about).in); }
         for (const day of [beginsOn(row), row.until]) if (day) subjects.add(monthOf(day)).add("time");
         total[is]++;
-        if (needsLook(row)) total.look++;
+        if (needsLook(row, checked)) total.look++;
         for (const about of subjects) {
           let count = counts.get(about);
           if (!count) counts.set(about, count = { holds: 0, ended: 0, coming: 0 });
@@ -135,9 +138,11 @@ export function entryReads(context: Context) {
       const row = eye.get(entries, entry);
       if (!row) throw missing();
       const { text: details } = await eye.text(entries, entry, "details"), own = new Set(keysOf(row)), all = [...eye.all(entries)];
+      const before = standsFor(eye, row.replaces).flatMap(key => { const old = eye.get(entries, key); return old && key !== entry ? [old] : []; });
+      const checked = await check(eye, [row, ...before]);
       return {
-        ...show(row, eye, on), details, detailsDigest: row.details.digest,
-        before: standsFor(eye, row.replaces).flatMap(key => { const old = eye.get(entries, key); return old && key !== entry ? [show(old, eye, on)] : []; }),
+        ...show(row, eye, on, checked), details, detailsDigest: row.details.digest,
+        before: before.map(old => show(old, eye, on, checked)),
         next: all.filter(one => one.key !== entry && one.replaces.some(key => own.has(key))).map(one => one.key),
         after: all.filter(one => restsOn(one).some(key => own.has(key))).map(one => one.key),
       };
