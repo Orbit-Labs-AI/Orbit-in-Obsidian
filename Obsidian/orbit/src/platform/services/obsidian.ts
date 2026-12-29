@@ -34,7 +34,7 @@ import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
-import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/index.ts";
+import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
   readonly desktop: boolean;
@@ -187,6 +187,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const obsidianSyncCtrl = createObsidianSyncAdapter({
     app,
     clock: time,
+    signal,
     isOnline: () => surroundingsCtrl.service.online,
   });
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };

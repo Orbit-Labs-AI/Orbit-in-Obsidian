@@ -7,6 +7,8 @@ import { kernel, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
+import { beforeFirstStore, forRecords } from "./records.ts";
+import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
 function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
@@ -35,7 +37,31 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly sync: ObsidianSyncRuntime;
   restart(): void;
+}
+
+async function askSync(app: App, { sync, language }: Options, signal: AbortSignal) {
+  const { Modal, ButtonComponent } = await import("obsidian");
+  signal.throwIfAborted();
+  const zh = language === "zh";
+  const state = sync.inspect(), modal = new Modal(app);
+  modal.setTitle("Obsidian Sync");
+  modal.contentEl.createEl("p", { text: zh
+    ? "等待一分钟后，Orbit 仍无法确认本机已完成首次下载，尚未创建记录库。请检查同步设置，或稍后再检查。"
+    : "After a minute, Orbit still cannot confirm the first download on this device. No store was created. Check Sync settings or try again." });
+  if (state.phase !== "unknown") modal.contentEl.createEl("p", { text: state.summary[language] });
+  const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
+  const close = () => modal.close();
+  if (state.canOpenSettings) new ButtonComponent(actions)
+    .setButtonText(zh ? "打开 Obsidian Sync 设置" : "Open Obsidian Sync settings")
+    .onClick(() => { close(); sync.openSettings(); });
+  new ButtonComponent(actions).setButtonText(zh ? "重新检查" : "Check again").setCta().onClick(close);
+  await new Promise<void>(resolve => {
+    modal.onClose = resolve;
+    signal.addEventListener("abort", close, { once: true });
+    modal.open();
+  }).finally(() => signal.removeEventListener("abort", close));
 }
 
 async function location(app: App, tell: Tell, desktop?: boolean) {
@@ -103,6 +129,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   }
   try {
     signal.throwIfAborted();
+    const { sync } = options;
+    if (!(await memory.local.read(["device"])).has("device")) {
+      await beforeFirstStore(sync, signal, () => askSync(app, options, signal));
+    }
+    signal.throwIfAborted();
     const time = clock(window, document, lifetime.signal, place.mobile);
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
@@ -141,9 +172,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     let userName: unknown;
     try { userName = vault.getConfig?.("userName"); }
     catch { userName = undefined; }
+    const { carrier } = offline(disk);
     const host: Running["host"] = {
       person: await person(memory.local, userName, options.language),
-      ...offline(disk),
+      disk, carrier: sync.inspect().phase === "not-set-up" ? carrier : forRecords({
+        ...carrier, kind: "obsidian-sync", carries: sync.carries, arrived: sync.arrived,
+      }),
       local: memory.local, device: identity, clock: time,
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };

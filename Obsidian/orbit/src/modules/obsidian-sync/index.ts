@@ -9,71 +9,27 @@ import {
 } from "../../contracts/obsidian-sync.ts";
 
 export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
-  const lines: Line[] = [];
-  if (report.warning) {
-    const act = report.canEnableOtherTypes
-      ? {
-          by: enableObsidianSyncOtherTypes,
-          input: {},
-          name: { zh: "开启“同步所有其他文件类型”", en: "Turn on “Sync all other types”" },
-        }
-      : report.canOpenSettings
-        ? {
-            by: openObsidianSyncSettings,
-            input: {},
-            name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
-          }
-        : undefined;
-    lines.push({
-      kind: "todo",
-      id: "obsidian-sync.warning",
-      says: report.warning,
-      ...(act ? { act } : {}),
-    });
-    if (report.canEnableOtherTypes && report.canOpenSettings) {
-      lines.push({
-        kind: "act",
-        id: "obsidian-sync.open-settings-action",
-        act: {
-          by: openObsidianSyncSettings,
-          input: {},
-          name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
-          icon: "settings",
-        },
-      });
-    }
-    return lines;
-  }
-
-  lines.push({
-    kind: "says",
-    id: "obsidian-sync.summary",
-    says: { zh: "{status}", en: "{status}" },
-    places: {
-      status: { words: report.summary },
-    },
+  const open = { by: openObsidianSyncSettings, input: {}, name: openObsidianSyncSettings.name, icon: "settings" };
+  if (report.phase === "settled") return [{
+    kind: "says", id: "obsidian-sync.summary",
+    says: { zh: "{status}", en: "{status}" }, places: { status: { words: report.summary } },
+  }];
+  const act = report.canEnableOtherTypes
+    ? { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name }
+    : report.canOpenSettings ? open : undefined;
+  const lines: Line[] = [{ kind: "todo", id: "obsidian-sync.warning", says: report.summary, ...(act && { act }) }];
+  if (report.canEnableOtherTypes && report.canOpenSettings) lines.push({
+    kind: "act", id: "obsidian-sync.open-settings-action", act: open,
   });
-  if (!report.vault.connected && report.canOpenSettings) {
-    lines.push({
-      kind: "act",
-      id: "obsidian-sync.setup-action",
-      act: {
-        by: openObsidianSyncSettings,
-        input: {},
-        name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
-        icon: "settings",
-      },
-    });
-  }
   return lines;
 }
 
 function drawSyncState(adapter: ObsidianSyncAdapter): Lines {
   return (_stay, show) => {
-    show(linesFromReport(adapter.inspect()));
-    return adapter.watch(report => {
-      show(linesFromReport(report));
-    });
+    const stop = adapter.watch(report => show(linesFromReport(report)));
+    try { show(linesFromReport(adapter.inspect())); }
+    catch (error) { stop(); throw error; }
+    return stop;
   };
 }
 

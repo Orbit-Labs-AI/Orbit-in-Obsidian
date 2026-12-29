@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { beforeFirstStore, forRecords } from "../../../src/platform/host/records.ts";
+import { createObsidianSyncAdapter } from "../../../src/platform/obsidian-sync/adapter.ts";
+import { createFakeClock, createFakeObsidianSyncApp, sha256Hex } from "../obsidian-sync/fake-app.ts";
+
+test("the store cannot open itself on timeout, and checking again observes the remaining queue", { tags: ["obsidian-sync.first-start-wait"] }, async () => {
+  const clock = createFakeClock();
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], initial: true, ready: false });
+  const sync = createObsidianSyncAdapter({ app: f.app, clock });
+  const choice = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  const life = new AbortController();
+  let opened = false;
+  const start = beforeFirstStore(sync, life.signal, () => {
+    asked.resolve();
+    return choice.promise;
+  }).then(() => { opened = true; });
+  await clock.advance(60_000);
+  await asked.promise;
+  assert.equal(clock.activeTimers + f.listenerCount(), 0);
+  assert.equal(opened, false);
+  f.instance.newServerFiles.push({ path: "Note.md" });
+  f.instance.initial = false;
+  f.instance.ready = true;
+  choice.resolve();
+  await Promise.resolve();
+  assert.ok(f.listenerCount() > 0);
+  assert.equal(opened, false);
+  f.instance.newServerFiles.length = 0;
+  f.emit("status-change");
+  await start;
+  assert.ok(opened);
+  assert.equal(clock.activeTimers + f.listenerCount(), 0);
+  sync.dispose();
+});
+
+test("aborting startup never grants permission to open a new store", { tags: ["obsidian-sync.first-start-wait"] }, async () => {
+  const clock = createFakeClock();
+  const f = createFakeObsidianSyncApp({ initial: true });
+  const sync = createObsidianSyncAdapter({ app: f.app, clock });
+  const life = new AbortController();
+  const start = beforeFirstStore(sync, life.signal, async () => assert.fail("no prompt after abort"));
+  life.abort();
+  await assert.rejects(start, { name: "AbortError" });
+  assert.equal(clock.activeTimers + f.listenerCount(), 0);
+  sync.dispose();
+});
+
+test("only the host translates a log name to the vault path used in Sync", { tags: ["obsidian-sync.adapter"] }, () => {
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"] });
+  const sync = createObsidianSyncAdapter({ app: f.app, clock: createFakeClock() });
+  const records = forRecords({ ...sync, kind: "obsidian-sync", most: 100, nudge() {} });
+  const sum = sha256Hex("{}\n").slice(0, 20);
+  const piece = { path: "log/dev1/abc123456789-1-1." + sum + ".jsonl", bytes: 3, sum };
+  f.pushServerFile("Orbit/" + piece.path, "{}\n", { folder: false });
+  assert.equal(records.arrived(piece), "yes");
+  f.instance.filter.ignoreFolders = ["Orbit/log"];
+  assert.equal(records.carries(piece.path, 3).yes, false);
+  assert.notEqual(records.arrived(piece), "yes");
+  sync.dispose();
+});

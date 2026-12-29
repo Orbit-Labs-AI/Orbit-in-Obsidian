@@ -33,41 +33,8 @@ export interface FakeLogEntry {
   type: string;
 }
 
-export interface FakeHistoryEntry {
-  uid: number;
-  ts: number;
-  size: number;
-  path: string;
-  relatedpath?: string;
-  deleted?: boolean;
-  folder?: boolean;
-  device?: string;
-  user?: number;
-}
-
-const IMAGE_EXTS = new Set(["bmp", "png", "jpg", "jpeg", "gif", "svg", "webp", "avif"]);
-const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "3gp", "flac", "ogg", "oga", "opus"]);
-const VIDEO_EXTS = new Set(["mp4", "webm", "ogv", "mov", "mkv"]);
-const PDF_EXTS = new Set(["pdf"]);
-const DEFAULT_TYPES = ["image", "audio", "pdf", "video"];
-const DEFAULT_SPECIAL = ["app", "appearance", "appearance-data", "hotkey", "core-plugin", "core-plugin-data"];
-
 export function sha256Hex(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
-}
-
-function extOf(path: string): string {
-  const base = path.split("/").pop() ?? "";
-  const dot = base.lastIndexOf(".");
-  return dot > 0 && dot < base.length - 1 ? base.slice(dot + 1).toLowerCase() : "";
-}
-
-function isHiddenPath(path: string): boolean {
-  return path.split("/").some(seg => seg.startsWith("."));
-}
-
-function isPluginFile(name: string): boolean {
-  return name === "manifest.json" || name === "main.js" || name === "styles.css" || name === "data.json";
 }
 
 export interface FakeClock extends Clock {
@@ -143,71 +110,30 @@ export interface FakeSyncOptions {
   readonly enabled?: boolean;
   readonly initialized?: boolean;
   readonly vaultId?: string | null;
-  readonly vaultName?: string | null;
-  readonly deviceName?: string;
-  readonly userId?: number;
-  readonly configDir?: string;
   readonly allowTypes?: readonly string[];
-  readonly allowSpecialFiles?: readonly string[];
   readonly ignoreFolders?: readonly string[];
   readonly perFileMax?: number;
-  readonly conflictAction?: "merge" | "conflict";
   readonly pause?: boolean;
   readonly syncing?: boolean;
   readonly error?: boolean;
   readonly ready?: boolean;
   readonly initial?: boolean;
   readonly version?: number;
-  readonly usernames?: Readonly<Record<string, string>>;
 }
 
 export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
-  const configDir = options.configDir ?? ".obsidian";
   const listeners = new Map<string, Set<() => void>>();
-  let requestSyncCount = 0;
   let openSettingsCount = 0;
   let settingTabOpened: string | null = null;
   let nextUid = options.version ?? 0;
 
-  const historyByPath = new Map<string, FakeHistoryEntry[]>();
-  const contentByUid = new Map<number, Uint8Array>();
-  const restoredCalls: Array<{ uid: number; path?: string }> = [];
-
   const filter = {
-    allowTypes: new Set<string>(options.allowTypes ?? DEFAULT_TYPES),
-    allowSpecialFiles: new Set<string>(options.allowSpecialFiles ?? DEFAULT_SPECIAL),
+    allowTypes: new Set<string>(options.allowTypes ?? []),
     ignoreFolders: [...(options.ignoreFolders ?? [])],
     allowSyncFile(path: string, isFolder = false): boolean {
       for (const dir of this.ignoreFolders) {
         if ((isFolder && path === dir) || path.startsWith(dir + "/")) return false;
       }
-      if (!isFolder && path.startsWith(configDir + "/")) {
-        const sub = path.slice(configDir.length + 1);
-        const parts = sub.split("/");
-        if (parts.some(p => p === "node_modules" || p.startsWith("."))) return false;
-        const base = parts[parts.length - 1] ?? "";
-        const ext = extOf(base);
-        if (sub === "workspace.json" || sub === "workspace-mobile.json") return false;
-        let special: string | null = null;
-        if (sub === "app.json" || sub === "types.json") special = "app";
-        else if (sub === "appearance.json") special = "appearance";
-        else if (sub === "hotkeys.json") special = "hotkey";
-        else if (sub === "core-plugins.json" || sub === "core-plugins-migration.json") special = "core-plugin";
-        else if (sub === "community-plugins.json") special = "community-plugin";
-        else if ((parts[0] === "themes" && parts.length === 3 && (base === "theme.css" || base === "manifest.json")) || (parts[0] === "snippets" && parts.length === 2 && ext === "css")) special = "appearance-data";
-        else if (parts.length === 1 && ext === "json") special = "core-plugin-data";
-        else if (parts[0] === "plugins" && parts.length === 3 && isPluginFile(base)) special = "community-plugin-data";
-        return Boolean(special && this.allowSpecialFiles.has(special));
-      }
-      if (isHiddenPath(path)) return false;
-      if (isFolder) return true;
-      const ext = extOf(path);
-      if (ext === "md" || ext === "canvas" || ext === "base") return true;
-      if (IMAGE_EXTS.has(ext)) return this.allowTypes.has("image");
-      if (ext === "webm") return this.allowTypes.has("audio") || this.allowTypes.has("video");
-      if (AUDIO_EXTS.has(ext)) return this.allowTypes.has("audio");
-      if (VIDEO_EXTS.has(ext)) return this.allowTypes.has("video");
-      if (PDF_EXTS.has(ext)) return this.allowTypes.has("pdf");
       return this.allowTypes.has("unsupported");
     },
   };
@@ -222,10 +148,6 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
     id: "sync",
     initialized: options.initialized ?? true,
     vaultId: options.vaultId === undefined ? "vault-remote-1" : options.vaultId,
-    vaultName: options.vaultName === undefined ? "Personal Vault" : options.vaultName,
-    deviceName: options.deviceName ?? "MacBook Pro",
-    userId: options.userId ?? 42,
-    conflictAction: options.conflictAction ?? "merge",
     version: options.version ?? 0,
     initial: options.initial ?? false,
     ready: options.ready ?? true,
@@ -245,7 +167,6 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
     },
     filter,
     getRemoteVaultId() { return this.vaultId; },
-    getRemoteVaultName() { return this.vaultName; },
     getStatus() {
       if (!this.initialized) return "uninitialized";
       if (!this.vaultId) return "disconnected";
@@ -254,26 +175,9 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
       if (this.syncing) return "syncing";
       return "synced";
     },
-    getPause() { return this.pause; },
-    setPause(paused: boolean) {
-      this.pause = paused;
-      this.syncStatus = paused ? "Paused" : "Resumed";
-      this.syncLog.push({ info: paused ? "Paused" : "Resumed. Detecting changes...", ts: Date.now(), error: false, type: "" });
-      emit("new-log");
-      emit("status-change");
-    },
-    requestSync() {
-      requestSyncCount++;
-      emit("status-change");
-    },
     setSyncType(type: string, allow: boolean) {
       if (allow) this.filter.allowTypes.add(type);
       else this.filter.allowTypes.delete(type);
-      emit("status-change");
-    },
-    setAllowSpecialFile(type: string, allow: boolean) {
-      if (allow) this.filter.allowSpecialFiles.add(type);
-      else this.filter.allowSpecialFiles.delete(type);
       emit("status-change");
     },
     openSettings() {
@@ -293,24 +197,6 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
     offref(ref: { event: string; cb: () => void }) {
       listeners.get(ref.event)?.delete(ref.cb);
     },
-    async getHistory(path: string, lastUid: number | null) {
-      const all = historyByPath.get(path) ?? [];
-      const filtered = lastUid == null ? all : all.filter(item => item.uid < lastUid);
-      const pageSize = 2;
-      const items = filtered.slice(0, pageSize);
-      return { items, more: filtered.length > pageSize };
-    },
-    async getContentForVersion(uid: number) {
-      const bytes = contentByUid.get(uid);
-      if (!bytes) throw new Error(`Version ${uid} not found`);
-      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    },
-    async restoreVersion(uid: number, path?: string) {
-      restoredCalls.push(path !== undefined ? { uid, path } : { uid });
-    },
-    async getUsernames() {
-      return { ...(options.usernames ?? { "42": "Alice" }) };
-    },
   };
 
   const syncPluginWrapper = {
@@ -319,10 +205,6 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
   };
 
   const app: Record<string, any> = {
-    vault: {
-      configDir,
-      getName: () => "TestVault",
-    },
     internalPlugins: {
       plugins: {
         sync: syncPluginWrapper,
@@ -356,6 +238,7 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
     const entry: FakeServerFile = {
       path,
       deleted: false,
+      folder: false,
       hash,
       size: bytes.byteLength,
       mtime: extra.mtime ?? Date.now(),
@@ -366,17 +249,6 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
       ...extra,
     };
     instance.serverFiles[path] = entry;
-    contentByUid.set(uid, bytes);
-    const list = historyByPath.get(path) ?? [];
-    list.unshift({
-      uid,
-      ts: entry.mtime!,
-      size: bytes.byteLength,
-      path,
-      ...(entry.device !== undefined ? { device: entry.device } : {}),
-      ...(entry.user !== undefined ? { user: entry.user } : {}),
-    });
-    historyByPath.set(path, list);
     return entry;
   };
 
@@ -392,15 +264,6 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
     };
     instance.localFiles[path] = entry;
     return entry;
-  };
-
-  const addHistoryEntry = (path: string, entry: FakeHistoryEntry, content?: string | Uint8Array) => {
-    const list = historyByPath.get(path) ?? [];
-    list.push(entry);
-    historyByPath.set(path, list);
-    if (content !== undefined) {
-      contentByUid.set(entry.uid, typeof content === "string" ? new TextEncoder().encode(content) : content);
-    }
   };
 
   const logEntry = (entry: Partial<FakeLogEntry> & { info: string }) => {
@@ -446,27 +309,8 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
       case "syncFilter":
         delete instance.filter;
         break;
-      case "syncPause":
-        delete instance.setPause;
-        break;
-      case "syncRequest":
-        delete instance.requestSync;
-        break;
       case "syncTypeToggle":
         delete instance.setSyncType;
-        break;
-      case "syncConflictAction":
-        delete instance.conflictAction;
-        break;
-      case "syncLog":
-        delete instance.syncLog;
-        break;
-      case "syncHistory":
-        delete instance.getHistory;
-        delete instance.getContentForVersion;
-        break;
-      case "syncUsernames":
-        delete instance.getUsernames;
         break;
       case "syncOpenSettings":
         delete instance.openSettings;
@@ -484,13 +328,10 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
     emit,
     pushServerFile,
     putLocalFile,
-    addHistoryEntry,
     logEntry,
     listenerCount,
     omitMember,
-    get requestSyncCount() { return requestSyncCount; },
     get openSettingsCount() { return openSettingsCount; },
     get settingTabOpened() { return settingTabOpened; },
-    get restoredCalls() { return restoredCalls; },
   };
 }

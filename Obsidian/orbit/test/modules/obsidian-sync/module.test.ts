@@ -8,7 +8,7 @@ import {
   openObsidianSyncSettings,
   type ObsidianSyncAdapter,
 } from "../../../src/contracts/obsidian-sync.ts";
-import { createObsidianSyncAdapter } from "../../../src/platform/obsidian-sync/index.ts";
+import { createObsidianSyncAdapter } from "../../../src/platform/obsidian-sync/adapter.ts";
 import { createFakeClock, createFakeObsidianSyncApp } from "../../platform/obsidian-sync/fake-app.ts";
 
 function memoryDisk(): Host["disk"] {
@@ -88,10 +88,18 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     assert.equal(firstAfter?.kind, "says");
     if (firstAfter?.kind === "says") {
       const statusPlace = firstAfter.places["status"];
-      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.en : "", /up to date/);
-      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.zh : "", /保持同步/);
+      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.en : "", /connected and idle on this device/);
+      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.zh : "", /本机.*已连接/);
     }
 
+    fake.instance.filter.ignoreFolders = ["Orbit/log"];
+    fake.instance.filter.allowTypes.clear();
+    fake.emit("status-change");
+    await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });
+    const excluded = partLines.slice()[0];
+    assert.ok(excluded?.kind === "todo");
+    assert.match(excluded.says.en, /excludes.*Orbit\/log/);
+    assert.match(excluded.says.zh, /排除.*Orbit\/log/);
     await orbit.me.call(openObsidianSyncSettings, {});
     assert.equal(fake.openSettingsCount, 1);
 
@@ -105,7 +113,7 @@ test("obsidian-sync module renders truthful settings line and updates live when 
 
 test("obsidian-sync module shows not-set-up truthfully and refuses actions when borrowed APIs are missing", { tags: ["obsidian-sync.settings-status"] }, async () => {
   const clock = createFakeClock();
-  const fake = createFakeObsidianSyncApp({ enabled: true, vaultId: null, vaultName: null });
+  const fake = createFakeObsidianSyncApp({ enabled: true, vaultId: null });
   fake.omitMember("syncOpenSettings");
   const adapter = createObsidianSyncAdapter({ app: fake.app, clock });
   const orbit = await Orbit.open(

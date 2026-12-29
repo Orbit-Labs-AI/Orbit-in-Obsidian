@@ -5,7 +5,7 @@ export const features = [
     id: "obsidian-sync.adapter",
     zh: "Obsidian Sync 状态与文件承载适配",
     en: "Obsidian Sync carrier and state adapter",
-    what: "Observe Obsidian Sync connection, state, file eligibility, delivery proof, vault and page versions, conflicts and crash-safe holds without polling or mutating settings.",
+    what: "Read local Sync status and native file eligibility without polling, and check a record against the current server entry.",
   },
   {
     id: "obsidian-sync.first-start-wait",
@@ -15,9 +15,9 @@ export const features = [
   },
   {
     id: "obsidian-sync.settings-status",
-    zh: "在设置中如实显示 Obsidian Sync 送达状态",
+    zh: "在设置中查看本机 Obsidian Sync 状态",
     en: "Show truthful Obsidian Sync status in settings",
-    what: "Show truthfully in Orbit settings whether work on this device reaches other devices via Obsidian Sync, warn when “Sync all other types” is off or Orbit is excluded, and offer a direct button to open Sync settings or turn on the missing switch with the user's confirmation.",
+    what: "Show what Sync reports on this device, name known record exclusions and size limits, and offer Sync settings or a button to enable other file types.",
   },
   {
     id: "obsidian-sync.versions",
