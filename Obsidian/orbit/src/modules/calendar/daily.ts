@@ -14,10 +14,10 @@ export function daily(context: Context, dates: Dates) {
   const told = new Set<string>();
   const watches = new Set<() => void>();
   function status(stay: Stay, render: (state: { words: string }) => void) {
-    const refresh = () => render({ words: unread.length && context.setting(reminderCount) ? String(unread.length) : "" });
+    const refresh = () => render({ words: unread.length && stay.setting(reminderCount) ? String(unread.length) : "" });
     watches.add(refresh);
-    stay.signal.addEventListener("abort", () => watches.delete(refresh), { once: true });
     refresh();
+    return () => { watches.delete(refresh); };
   }
   const count = () => { for (const refresh of watches) refresh(); };
   const withdraw = () => { notice?.close(); notice = undefined; visible = []; };
