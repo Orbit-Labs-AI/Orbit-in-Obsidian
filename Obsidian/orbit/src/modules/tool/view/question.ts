@@ -6,9 +6,8 @@ import {
   agree, type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount, PlainField,
-  screens, sentence, state, toast, UnfoldingAction,
-  type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
+  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount,   screens, sentence, state, toast, UnfoldingAction,
+  WritingField, type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
 import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, textNode, type StayedKey, type StayedReason } from "./shared.ts";
 import {
@@ -334,12 +333,10 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
         }),
       ]),
       declining.value && [
-        h(PlainField, {
+        h(WritingField, {
           key: `decline-field-${plan.plan}`,
           label: words.declineNoteLabel,
           placeholder: words.declineNoteHint,
-          kind: "words",
-          place: "dialog",
           value: declineNote,
           first: true,
         }),

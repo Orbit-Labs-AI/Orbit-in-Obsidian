@@ -23,9 +23,9 @@ Keeps the devices of one vault in step and says truthfully where each file has a
 
 ## Settings
 
-### Sync this vault with Git (`sync.git`)
+### Git sync (`sync.git`)
 
-On this computer, sends changes to the remote of the vault's Git repository and brings in those of others.
+Automatically commit, push and pull changes through Git on this device. Turning this off does not enable Obsidian Sync or turn off a separate live Git backup.
 
 | Property | Value |
 | --- | --- |
@@ -37,12 +37,12 @@ On this computer, sends changes to the remote of the vault's Git repository and 
 
 | Value | Sentence |
 | --- | --- |
-| `true` | This computer sends and receives changes through Git. |
-| `false` | This computer doesn't use Git to send or receive changes. |
+| `true` | Git sync is on for this device. |
+| `false` | Git sync is off for this device. |
 
 ### Sync method (`sync.method`)
 
-How this device syncs; on a computer, Git also keeps earlier versions.
+Choose how this device syncs notes and Orbit records. Use Obsidian Sync or Git alone, combine Obsidian Sync with live Git backup on a computer, or work locally without syncing.
 
 | Property | Value |
 | --- | --- |
@@ -242,6 +242,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -265,6 +266,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 

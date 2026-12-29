@@ -557,3 +557,255 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
   const mobileZip = readZipEntries(vaultWritten.get("Harbour.zip")!);
   assert.ok(mobileZip.has("Harbour.md"));
 });
+
+test("export.markdown: real export keeps the vault name, source-looking prose, kept frontmatter and code examples, and falls back from the vault root", { tags: ["export.markdown"] }, async () => {
+  const roadmap = [
+    "---",
+    "title: Orbit Roadmap",
+    "url: https://orbit.example.org/home/roadmap",
+    "---",
+    "",
+    "# Orbit Roadmap",
+    "",
+    "We use Orbit here. Please wait for the email.",
+    "",
+    "```text",
+    "file:///Users/demo/x",
+    "obsidian://open?vault=Elsewhere",
+    "```",
+    "",
+    "`file:///Users/demo/x` and `/Users/demo/notes`",
+  ].join("\n");
+  const notes = new Map([["Orbit Roadmap.md", roadmap]]);
+  const source: MarkdownSource = {
+    language: "en", vault: "Orbit", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const bundle = await makeBundle(source, realTools)([noteRef("Orbit Roadmap.md")], "Orbit Roadmap", {
+    reader: "github", as: "folder", several: "separate", properties: ["title", "url"],
+  }, watch);
+  assert.equal(bundle.name, "Orbit Roadmap");
+  assert.equal(bundle.texts[0]!.to, "Orbit Roadmap.md");
+  assert.match(bundle.texts[0]!.text, /title: Orbit Roadmap/);
+  assert.match(bundle.texts[0]!.text, /We use Orbit here\. Please wait for the email\./);
+  assert.match(bundle.texts[0]!.text, /file:\/\/\/Users\/demo\/x/);
+  assert.match(bundle.texts[0]!.text, /obsidian:\/\/open\?vault=Elsewhere/);
+  assert.match(bundle.texts[0]!.text, /`file:\/\/\/Users\/demo\/x`/);
+  const fallback = await makeBundle({ ...source, vault: "ForbiddenVault" }, realTools)([noteRef("Orbit Roadmap.md")], "ForbiddenVault", {
+    reader: "plain", as: "archive", several: "separate", properties: [],
+  }, watch);
+  assert.equal(fallback.name, "Notes");
+});
+
+test("export.markdown: a vault named AI keeps ordinary prose and filenames that contain it", { tags: ["export.markdown"] }, async () => {
+  const notes = new Map([["Daily.md", "# Daily\n\nPlease wait for the email about the details."]]);
+  const source: MarkdownSource = {
+    language: "en", vault: "AI", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const bundle = await makeBundle(source, realTools)([noteRef("Daily.md")], "Daily", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  assert.equal(bundle.name, "Daily");
+  assert.equal(bundle.texts[0]!.to, "Daily.md");
+  assert.match(bundle.texts[0]!.text, /Please wait for the email about the details\./);
+});
+
+test("export.markdown: real export accepts vault-named asset folders and note subfolders in planned destinations", { tags: ["export.markdown"] }, async () => {
+  const assetsNotes = new Map([
+    ["Guide.md", "# Guide\n\n![[photo.png]]\n\n```mermaid\ngraph TD; A-->B;\n```"],
+    ["Other.md", "# Other"],
+  ]);
+  const binaries = new Map([["photo.png", tinyPng]]);
+  const assetsSource: MarkdownSource = {
+    language: "en", vault: "assets", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: assetsNotes.get(path)!, version: "1" }; },
+    follow: target => target === "photo.png" ? "photo.png" : null,
+    asset(path) { const bytes = binaries.get(path); return bytes ? { bytes: bytes.length, read: async () => bytes } : null; },
+    async draw() { return tinyPng; },
+  };
+  const assets = await makeBundle(assetsSource, realTools)([noteRef("Guide.md"), noteRef("Other.md")], "Guide", {
+    reader: "plain", as: "folder", several: "separate", properties: [],
+  }, watch);
+  assert.deepEqual(assets.files.map(file => file.to).sort(), ["assets/Guide 1.png", "assets/photo.png"]);
+  assert.match(assets.texts[0]!.text, /assets\/photo\.png/);
+  assert.match(assets.texts[0]!.text, /assets\/Guide%201\.png/);
+
+  const orbitNotes = new Map([
+    ["Sub/Orbit/Guide.md", "# Guide\n\n[[Other]]"],
+    ["Sub/Other.md", "# Other\n\n[[Guide]]"],
+  ]);
+  const orbitSource: MarkdownSource = {
+    language: "en", vault: "Orbit", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: orbitNotes.get(path)!, version: "1" }; },
+    follow(target) {
+      if (target === "Other" || target === "Sub/Other") return "Sub/Other.md";
+      if (target === "Guide" || target === "Sub/Orbit/Guide") return "Sub/Orbit/Guide.md";
+      return null;
+    },
+    asset: () => null,
+  };
+  const orbit = await makeBundle(orbitSource, realTools)([noteRef("Sub/Orbit/Guide.md"), noteRef("Sub/Other.md")], "Guide", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  const orbitByTo = new Map(orbit.texts.map(entry => [entry.to, entry.text]));
+  assert.deepEqual([...orbitByTo.keys()].sort(), ["Orbit/Guide.md", "Other.md"]);
+  assert.match(orbitByTo.get("Orbit/Guide.md")!, /\[Other\]\(\.\.\/Other\.md\)/);
+  assert.match(orbitByTo.get("Other.md")!, /\[Guide\]\(Orbit\/Guide\.md\)/);
+
+  const deepNotes = new Map([
+    ["A/Orbit/Guide.md", "# Guide"],
+    ["B/Other.md", "# Other\n\n[[Guide]]"],
+  ]);
+  const deepSource: MarkdownSource = {
+    language: "en", vault: "Orbit", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: deepNotes.get(path)!, version: "1" }; },
+    follow: target => target === "Guide" || target === "A/Orbit/Guide" ? "A/Orbit/Guide.md" : null,
+    asset: () => null,
+  };
+  const deep = await makeBundle(deepSource, realTools)([noteRef("A/Orbit/Guide.md"), noteRef("B/Other.md")], "Everything", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  const deepOther = deep.texts.find(entry => entry.to === "B/Other.md")!;
+  assert.match(deepOther.text, /\[Guide\]\(\.\.\/A\/Orbit\/Guide\.md\)/);
+});
+
+test("export.markdown: real export avoids vault-root name collisions for Notes, 笔记 and Sub/Orbit titles", { tags: ["export.markdown"] }, async () => {
+  const make = (language: "en" | "zh", vault: string): MarkdownSource => ({
+    language, vault, breaks: false,
+    shared: () => true,
+    async read() { return { text: "# Note\n\nBody", version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  });
+  const choices = { reader: "github" as const, as: "folder" as const, several: "separate" as const, properties: [] as string[] };
+  const en = await makeBundle(make("en", "Notes"), realTools)([noteRef("Note.md")], "Notes", choices, watch);
+  assert.equal(en.name, "Export");
+  assert.equal(en.texts[0]!.to, "Export.md");
+  const zh = await makeBundle(make("zh", "笔记"), realTools)([noteRef("Note.md")], "笔记", choices, watch);
+  assert.equal(zh.name, "导出");
+  assert.equal(zh.texts[0]!.to, "导出.md");
+  const sub = await makeBundle(make("en", "Orbit"), realTools)([noteRef("Note.md")], "Sub/Orbit", choices, watch);
+  assert.equal(sub.name, "Notes");
+  assert.equal(sub.texts[0]!.to, "Notes.md");
+});
+
+test("export.markdown: unclosed HTML code tags never hide a leak and closed code/pre pairs stay literal", { tags: ["export.markdown"] }, async () => {
+  const sourceFor = (text: string): MarkdownSource => ({
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  });
+  const choices = { reader: "github" as const, as: "folder" as const, several: "separate" as const, properties: [] as string[] };
+  for (const text of ["<code> file:///Users/me/Work", "<pre> file:///Users/me/Work"]) {
+    const out = await makeBundle(sourceFor(text), realTools)([noteRef("Note.md")], "Note", choices, watch);
+    assert.doesNotMatch(out.texts[0]!.text, /file:|Users\/me/, text);
+  }
+  for (const safe of [
+    "<code>file:///Users/me/Work</code>",
+    "<pre><code><a href=\"file:///Users/me/Work\">x</a></code></pre>",
+  ]) {
+    const out = await makeBundle(sourceFor(safe), realTools)([noteRef("Note.md")], "Note", choices, watch);
+    assert.equal(out.texts[0]!.text, safe);
+  }
+});
+
+test("export.markdown: kept frontmatter refuses short local schemes and UNC paths while web URLs matching local paths stay", { tags: ["export.markdown"] }, async () => {
+  const choices = { reader: "github" as const, as: "folder" as const, several: "separate" as const, properties: ["link"] as string[] };
+  for (const value of ["obsidian:open?vault=ForbiddenVault", "file:Users/me/Work", "\\\\host\\share", "fi&#x09;le:///Users/me/Work"]) {
+    const text = ["---", "link: " + value, "---", "Body"].join("\n");
+    const source: MarkdownSource = {
+      language: "en", vault: "HiddenVault", breaks: false,
+      shared: () => true,
+      async read() { return { text, version: "1" }; },
+      follow: () => null,
+      asset: () => null,
+    };
+    await assert.rejects(makeBundle(source, realTools)([noteRef("Note.md")], "Note", choices, watch), { code: "unsafe" }, value);
+  }
+  const web = ["---", "url: https://example.com/docs/guide.md", "---", "Body"].join("\n");
+  const source: MarkdownSource = {
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text: web, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Docs/Guide.md")], "Guide", { ...choices, properties: ["url"] }, watch);
+  assert.match(out.texts[0]!.text, /url: https:\/\/example\.com\/docs\/guide\.md/);
+});
+
+test("export.markdown: slash-separated, adjacent and entity-encoded HTML URL attributes are cleaned end-to-end", { tags: ["export.markdown"] }, async () => {
+  const text = [
+    "<img/src=\"Port/Guide.md\">",
+    "",
+    "<a id=\"1\"href=\"Port/Guide.md\">x</a>",
+    "",
+    "<img/src=\"file&#58;///Users/me/Work\">",
+    "",
+    "<img/src=\"file&#x3a;///Users/me/Work\">",
+    "",
+    "<file:///Users/me/Work>",
+    "",
+    "<cursor://open>",
+    "",
+    "<zotero://select>",
+  ].join("\n");
+  const source: MarkdownSource = {
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Note.md")], "Note", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  assert.doesNotMatch(out.texts[0]!.text, /Port\/Guide\.md|Users\/me|file:|<a|<img|cursor:|zotero:/);
+});
+
+test("export.markdown: real export keeps prose and frontmatter that mention schemes, escapes and UNC-like text", { tags: ["export.markdown"] }, async () => {
+  const text = [
+    "---",
+    "app: Orbit",
+    "file: README.md",
+    "pattern: \"\\\\d+\"",
+    "---",
+    "",
+    "Edit the config file: add the flag.",
+    "Open the app: click the button.",
+    "Obsidian: a note about things.",
+    "Keep \\\\n as an escape.",
+    "See //todo later.",
+  ].join("\n");
+  const source: MarkdownSource = {
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Note.md")], "Note", {
+    reader: "github", as: "folder", several: "separate", properties: ["app", "file", "pattern"],
+  }, watch);
+  const body = out.texts[0]!.text;
+  assert.ok(body.includes("app: Orbit"));
+  assert.ok(body.includes("file: README.md"));
+  assert.ok(body.includes("pattern: \"\\\\d+\""));
+  assert.ok(body.includes("Edit the config file: add the flag."));
+  assert.ok(body.includes("Open the app: click the button."));
+  assert.ok(body.includes("Obsidian: a note about things."));
+  assert.ok(body.includes("Keep \\\\n as an escape."));
+  assert.ok(body.includes("See //todo later."));
+});

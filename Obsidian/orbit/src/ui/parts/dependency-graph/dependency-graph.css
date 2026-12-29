@@ -14,7 +14,26 @@
     grid-column: 1 / -1;
     display: grid;
     row-gap: 0.25em;
-    padding-block-end: 1.5em;
+    padding-block-end: 16px;
+  }
+
+  .orbit-dependency-graph-map {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .orbit-dependency-graph-ends {
+    display: grid;
+    padding-block-end: 8px;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-dependency-graph-ends > span {
+    font-size: var(--orbit-side);
+    white-space: nowrap;
+  }
+
+  .orbit-dependency-graph-fact:first-child > .orbit-editable-word {
+    margin-inline-start: calc(-1 * var(--orbit-air));
   }
 
   .orbit-dependency-graph-bar {
@@ -24,7 +43,7 @@
 
   .orbit-dependency-graph-heading {
     margin: 0;
-    font-size: var(--orbit-title);
+    font-size: var(--orbit-part);
     font-weight: 600;
     line-height: 1.35;
     overflow-wrap: anywhere;
@@ -52,7 +71,8 @@
   }
 
   .orbit-dependency-graph-day {
-    font-size: var(--orbit-part);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
     font-weight: 400;
     white-space: nowrap;
   }

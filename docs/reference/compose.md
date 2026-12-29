@@ -21,9 +21,9 @@ Moves, splits, joins and reuses text across notes; footnotes, links, threads and
 
 ## Settings
 
-### After taking text out, leave (`compose.leave`)
+### Leave in place after extract (`compose.leave`)
 
-What stays in the old place when text becomes a note of its own.
+Choose whether extracting text into another note leaves a link, embeds the moved text, or leaves nothing behind.
 
 | Property | Value |
 | --- | --- |

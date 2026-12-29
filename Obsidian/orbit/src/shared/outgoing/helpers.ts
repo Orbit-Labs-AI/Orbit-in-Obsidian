@@ -120,7 +120,7 @@ export function decodePct(raw: string): string {
 
 export function decodeEntities(raw: string): string {
   if (!raw.includes("&")) return raw;
-  return raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos|colon|tab|newline));/gi, (full, hex?: string, dec?: string, named?: string) => {
+  return raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos|colon|tab|newline|sol|bsol|period|num|quest|equals|percnt|excl|commat));/gi, (full, hex?: string, dec?: string, named?: string) => {
     if (hex || dec) {
       const n = Number.parseInt(hex ?? dec!, hex ? 16 : 10);
       return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : full;
@@ -134,6 +134,15 @@ export function decodeEntities(raw: string): string {
       case "colon": return ":";
       case "tab": return "\t";
       case "newline": return "\n";
+      case "sol": return "/";
+      case "bsol": return "\\";
+      case "period": return ".";
+      case "num": return "#";
+      case "quest": return "?";
+      case "equals": return "=";
+      case "percnt": return "%";
+      case "excl": return "!";
+      case "commat": return "@";
       default: return full;
     }
   });
@@ -292,20 +301,48 @@ export function htmlTagAt(text: string, i: number, limitEnd: number, limits: Htm
   while (j < limitEnd && isTagNameChar(text[j])) j++;
   const name = text.slice(i + 1, j).toLowerCase();
   const attrs: HtmlAttr[] = [];
+  let needSep = true;
   while (j < limitEnd) {
     const wsStart = j;
-    while (j < limitEnd && isWs(text[j])) j++;
-    if (j >= limitEnd) return null;
+    if (needSep) {
+      let separated = false;
+      while (j < limitEnd && isWs(text[j])) { j++; separated = true; }
+      if (j >= limitEnd) return null;
+      if (text[j] === ">") return { start: i, end: j + 1, name, close: false, selfClosing: false, attrs };
+      if (text[j] === "/" && j + 1 < limitEnd && text[j + 1] === ">") {
+        return { start: i, end: j + 2, name, close: false, selfClosing: true, attrs };
+      }
+      if (text[j] === "/") {
+        j++;
+        separated = true;
+        while (j < limitEnd && isWs(text[j])) j++;
+      }
+      if (j >= limitEnd) return null;
+      if (!separated) return null;
+    } else {
+      while (j < limitEnd && isWs(text[j])) j++;
+      if (j >= limitEnd) return null;
+      if (text[j] === ">") return { start: i, end: j + 1, name, close: false, selfClosing: false, attrs };
+      if (text[j] === "/" && j + 1 < limitEnd && text[j + 1] === ">") {
+        return { start: i, end: j + 2, name, close: false, selfClosing: true, attrs };
+      }
+      if (text[j] === "/") {
+        j++;
+        while (j < limitEnd && isWs(text[j])) j++;
+      }
+      if (j >= limitEnd) return null;
+    }
     const ch = text[j]!;
     if (ch === ">") return { start: i, end: j + 1, name, close: false, selfClosing: false, attrs };
     if (ch === "/" && j + 1 < limitEnd && text[j + 1] === ">") {
       return { start: i, end: j + 2, name, close: false, selfClosing: true, attrs };
     }
-    if (j === wsStart || !isAttrStart(ch)) return null;
+    if (!isAttrStart(ch)) return null;
     const attrStart = j++;
     while (j < limitEnd && isAttrChar(text[j])) j++;
     const attrName = text.slice(attrStart, j).toLowerCase();
     while (j < limitEnd && isWs(text[j])) j++;
+    let quoted = false;
     if (j < limitEnd && text[j] === "=") {
       j++;
       while (j < limitEnd && isWs(text[j])) j++;
@@ -323,6 +360,7 @@ export function htmlTagAt(text: string, i: number, limitEnd: number, limits: Htm
         }
         const rawValue = text.slice(j + 1, close);
         j = close + 1;
+        quoted = true;
         attrs.push({ name: attrName, rawValue, value: decodeEntities(rawValue), from: wsStart, to: j });
       } else {
         const valStart = j;
@@ -334,6 +372,7 @@ export function htmlTagAt(text: string, i: number, limitEnd: number, limits: Htm
     } else {
       attrs.push({ name: attrName, rawValue: "", value: "", from: wsStart, to: j });
     }
+    needSep = !quoted;
   }
   return null;
 }

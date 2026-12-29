@@ -84,6 +84,12 @@
     white-space: nowrap;
   }
 
+  /* A hidden search word is no child before the first count: the first count keeps the outset of the row. */
+  .orbit-page-top[data-fold="0"] .orbit-page-counts > .orbit-page-searched + .orbit-filter-chip:not([data-removable]),
+  .orbit-page-top[data-finding] .orbit-page-counts > .orbit-page-searched + .orbit-filter-chip:not([data-removable]) {
+    margin-inline-start: -8px;
+  }
+
   .orbit-page-actions {
     --orbit-page-search-width: 208px;
     gap: 4px;
