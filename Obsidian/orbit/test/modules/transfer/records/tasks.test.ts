@@ -155,6 +155,23 @@ test("the scan passes 5,000 notes, keeps cloud-copy words once and never writes 
   await device.close();
 });
 
+test("a lone Personal deletion waits for its predecessor or uses the one already imported", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, device, orbit, reports } = await setup("personal-0.0.12");
+  files.clear();
+  const key = keyOf(uuid(1)), path = "Orbit/data/tasks/2026-09/local--one.jsonl";
+  const create = { schema: 1, id: uuid(1), op: "create", at: "2026-09-01T00:00:00Z", rev: 1, values: { title: "First words" } };
+  const remove = { schema: 1, id: uuid(1), op: "delete", at: "2026-09-03T00:00:00Z", rev: 2 };
+  files.set(path, Buffer.from(JSON.stringify(create)));
+  await run();
+  assert.equal(orbit.me.get(tasks, key)?.title, "First words");
+  files.set(path, Buffer.from([remove, { ...remove, id: uuid(2) }].map(row => JSON.stringify(row)).join("\n")));
+  await run();
+  assert.equal(orbit.me.fate(tasks, key), "deleted");
+  assert.ok(reports.at(-1)!.remarks.some(row => row.is === "no-predecessor" && row.id === keyOf(uuid(2))));
+  assert.deepEqual((await run()).added, []);
+  await device.close();
+});
+
 test("a Personal edit after an imported deletion is shown with its new words but never restores the task", { tags: ["task.legacy-records"] }, async () => {
   const { run, files, reports, device, orbit } = await setup("personal-0.0.12");
   await run();

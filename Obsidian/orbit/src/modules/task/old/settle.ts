@@ -1,5 +1,5 @@
 import { canonical, compare, isZoneDeciding, timeOf, uninterrupted, uuidOf, type Remark } from "../../../shared/old.ts";
-import { zoneSays, type OldTasks } from "./events.ts";
+import { zoneSays, type Gone, type OldTasks } from "./events.ts";
 import { oldFields, type OldTask } from "./fields.ts";
 import { lineTask, sortPages, type OldBox, type OldPage } from "./note.ts";
 
@@ -17,6 +17,7 @@ const says = {
 } as const;
 
 export interface Earlier {
+  removed?(deletion: Gone): void;
   made(id: string): { readonly by?: { readonly person: string }; readonly at?: string } | undefined;
   person(login: string): string | null;
 }
@@ -65,7 +66,10 @@ export function *settleSteps(pages: readonly OldPage[], logs: OldTasks = { tasks
     const made = earlier?.made(id);
     return !made || !isSecond(task.sourceId !== "", [time(made.at ?? ""), time(task.createdAt)], [made.by?.person, task.createdBy && earlier!.person(task.createdBy)]);
   };
-  for (const [id, { at, place }] of gone) if (!versions.has(id)) remarks.push({ is: "link", says: says.nothing, words: at, ...place, id });
+  for (const [id, deletion] of gone) if (!versions.has(id)) {
+    if (earlier?.removed) earlier.removed(deletion);
+    else remarks.push({ is: "link", says: says.nothing, words: deletion.at, ...deletion.place, id });
+  }
 
   for (const id of [...versions.keys()].sort()) {
     yield;

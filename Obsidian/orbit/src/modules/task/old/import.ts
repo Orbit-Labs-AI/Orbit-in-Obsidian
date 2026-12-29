@@ -4,13 +4,13 @@ import type { Look } from "../../../kernel/index.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 import { compare, inTurns, plain, sha256, timeOf, UUID, type Remark } from "../../../shared/old.ts";
 import { readJournalTask, rosterOf, type OldPage, type OldTask } from "./index.ts";
-import { logSteps } from "./events.ts";
+import { logSteps, type Gone } from "./events.ts";
 import { settleSteps } from "./settle.ts";
 import { readField } from "./fields.ts";
 import { linesOf } from "./lines.ts";
 import { loginOf } from "./people.ts";
 import { noteSteps, personalNote } from "./note.ts";
-import { prepareRecords, taskKey } from "./record.ts";
+import { prepareRecords, sourceOf, taskKey } from "./record.ts";
 
 const pages = /^(?:collaboration|agent\/collaboration)\/(?:(?:records\/)?tasks\/|(?:records\/)?tasks-db\/)/i;
 const db = /\/tasks-db\/.*\.jsonl$/;
@@ -135,9 +135,10 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
       logs.length = 0;
       const history = await inTurns(journalTasks(journal, remarks), source.pause);
       journal.length = 0;
+      const pending: Gone[] = [];
       const all = await inTurns(settleSteps(notes.map(page => ({ ...page, tasks: page.tasks.map(join) })),
         { ...events, tasks: [...events.tasks, ...history], remarks: [...remarks, ...events.remarks] },
-        { person: source.person, made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made }), source.pause);
+        { person: source.person, removed: deletion => pending.push(deletion), made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made }), source.pause);
       notes.length = history.length = remarks.length = 0;
       const counted = new Set(all.tasks.map(task => task.id));
       function *report(rows: readonly Remark[]) {
@@ -149,6 +150,9 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         }
       }
       yield* report(all.remarks);
+      for (const { id, at, place } of pending) {
+        yield { key: taskKey(id), record: { from: sourceOf[source.edition], place: place.path, at, values: null } };
+      }
       const convert = await inTurns(prepareRecords(all.tasks, source, remarks), source.pause);
       yield* report(remarks);
       for (const old of all.tasks) {
