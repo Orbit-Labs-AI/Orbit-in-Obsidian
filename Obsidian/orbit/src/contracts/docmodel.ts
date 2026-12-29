@@ -284,8 +284,8 @@ export interface NoteText {
 }
 export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
 /** For what a module writes: its own operation that is running, what it was asked for, and the caller that it got. */
-export interface ManagedWork<Input = any> {
-  readonly operation: Operation<Input, any, any>;
+export interface ManagedWork<Input = unknown> {
+  readonly operation: Operation<Input, unknown, unknown>;
   readonly input: Input;
   readonly turn: Caller;
 }
