@@ -343,37 +343,6 @@ export function createWorkerBundlePlugin(dir = root) {
   return workerShimPlugin(dir, new Set());
 }
 
-const runtimeComponents: Plugin = {
-  name: "orbit-runtime-components",
-  setup(buildApi) {
-    const api = new API();
-    buildApi.onEnd(() => api.close());
-    buildApi.onLoad({ filter: /[\\/]src[\\/]ui[\\/].*\.ts$/ }, ({ path }) => {
-      const source = readFileSync(path, "utf8");
-      if (!source.includes("component(")) return;
-      const lease = api.createSourceFile(path, source);
-      try {
-        const tree = lease.sourceFile;
-        let contents = source;
-        for (const statement of tree.statements.toReversed()) {
-          if (!ts.isVariableStatement(statement)) continue;
-          for (const entry of statement.declarationList.declarations.toReversed()) {
-            const call = entry.initializer;
-            if (!call || !ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.expression.text !== "component") continue;
-            const data = call.arguments[0];
-            if (!data || !ts.isObjectLiteralExpression(data)) continue;
-            const fields = data.properties.filter(field => !ts.isPropertyAssignment(field) || !ts.isIdentifier(field.name) || !["purpose", "keys", "states"].includes(field.name.text));
-            contents = contents.slice(0, data.getStart(tree)) + "{" + fields.map(field => source.slice(field.getStart(tree), field.end)).join(",") + "}" + contents.slice(data.end);
-          }
-        }
-        return { contents, loader: "ts" };
-      } finally {
-        lease.dispose();
-      }
-    });
-  },
-};
-
 export const receiver = "http://127.0.0.1:8411";
 
 export async function compileBundle(dir = root, usage = false) {
@@ -391,7 +360,6 @@ export async function compileBundle(dir = root, usage = false) {
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
-    plugins: [runtimeComponents],
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
     define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
