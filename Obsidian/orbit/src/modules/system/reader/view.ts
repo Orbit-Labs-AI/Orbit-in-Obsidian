@@ -199,11 +199,11 @@ const GuidePageBody = component({
         void renderFn(adapted, el, life).then(() => {
           if (cancelled || life.ended) return;
           inlineGuideDrawings(el, body, language);
-          if (sectionEn && sectionZh) {
+          if (restoreScroll === undefined && sectionEn && sectionZh) {
             scrollToSection(el, { en: sectionEn, zh: sectionZh }, language);
-          } else if (restoreScroll !== undefined && restoreScroll > 0) {
+          } else {
             const scroller = el.closest(".orbit-page-body");
-            if (scroller) scroller.scrollTop = restoreScroll;
+            if (scroller) scroller.scrollTop = restoreScroll ?? 0;
           }
         }, error => {
           if (!cancelled && !life.ended) ui.host.report(error, ui.ground);
@@ -424,7 +424,7 @@ const GuideSurface = component({
               markdown: readable.markdown,
               language: lang,
               ...(readable.section ? { sectionEn: readable.section.en, sectionZh: readable.section.zh } : {}),
-              ...(entry.scroll !== undefined && !readable.section ? { restoreScroll: entry.scroll } : {}),
+              ...(entry.scroll !== undefined ? { restoreScroll: entry.scroll } : {}),
               body: data.body,
               onLink: (page, anchor) => navigateTo({ page, ...(anchor ? { section: anchor } : {}) }),
             })

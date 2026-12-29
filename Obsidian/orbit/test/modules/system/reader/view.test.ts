@@ -173,6 +173,51 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     }
   });
 
+  test("a page opened at a heading remembers the reading position after following a link and using keyboard Back", {
+    tags: ["system.guide-reader"],
+  }, async () => {
+    const screen = await openPage(360, 780);
+    try {
+      const result = await screen.run(async () => {
+        const h = (window as BrowserWithGuide).guideHarness;
+        const handle = h.mountGuideSurfaceForTest((window as any).orbit.host, {
+          workspace: { kind: "solo", name: "Personal" },
+          language: "en",
+          initial: { page: "start", section: "first-window" },
+        });
+        const reading = async (title: string) => {
+          for (let frame = 0; frame < 100; frame++) {
+            await new Promise(requestAnimationFrame);
+            if (handle.root.querySelector(".orbit-page-title")?.textContent?.trim() === title
+              && handle.root.querySelector(".orbit-guide-markdown h2")) {
+              return handle.root.querySelector<HTMLElement>(".orbit-page-body")!;
+            }
+          }
+          throw new Error("Guide did not render " + title);
+        };
+        try {
+          const scroller = await reading("Start with Orbit");
+          const anchor = scroller.scrollTop;
+          scroller.scrollTop += 125;
+          const before = scroller.scrollTop;
+          const link = [...scroller.querySelectorAll<HTMLAnchorElement>("a")].find(a => a.href.includes("settings.md"));
+          if (!link) throw new Error("Settings link is missing");
+          link.click();
+          await reading("Make Orbit fit you");
+          handle.root.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true }));
+          const after = (await reading("Start with Orbit")).scrollTop;
+          return { anchor, before, after };
+        } finally {
+          handle.end();
+        }
+      });
+      assert.ok(result.anchor > 0 && result.before > result.anchor, "the heading and later reading position differ");
+      assert.equal(result.after, result.before, "Back restores the reading position, not the original heading");
+    } finally {
+      await screen.close();
+    }
+  });
+
   test("system.guide-reader: GuideSurface renders home, search, disabled-module banner, link navigation, Back history, sanitized theme-aware SVGs, and fits 360px", {
     tags: ["system.guide-reader"],
   }, async () => {

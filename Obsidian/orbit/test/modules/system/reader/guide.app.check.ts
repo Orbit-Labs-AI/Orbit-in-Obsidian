@@ -132,20 +132,25 @@ step("search finds tasks, opens page with inline theme-aware SVG and macOS short
   await hand.until("Back returns to Guide home", () => document.body.innerText.includes("Start here"));
 });
 
-step("internal links navigate inside Guide and Back returns to the previous page", async () => {
+step("internal links navigate inside Guide and Back restores the position beyond the original heading", async () => {
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-    await orbit.me.call(orbit.named("system.open-guide"), { page: "start" });
+    await orbit.me.call(orbit.named("system.open-guide"), { page: "start", section: "first-window" });
   });
   await hand.until("start page renders", () =>
     (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Start with Orbit"
     && document.body.innerText.includes("Before you begin"));
 
-  await hand.run(() => {
+  const before = await hand.run(() => {
     const link = [...document.querySelectorAll<HTMLAnchorElement>(".orbit-guide-markdown a")]
       .find(a => (a.getAttribute("data-href") ?? a.getAttribute("href") ?? "").includes("settings.md"));
     if (!link) throw new Error("settings.md link not found on start page");
+    const scroller = link.closest(".orbit-page-body")!;
+    const anchor = scroller.scrollTop;
+    scroller.scrollTop += 125;
+    const position = scroller.scrollTop;
     link.click();
+    return { anchor, position };
   });
 
   await hand.until("settings page opens inside Guide", () =>
@@ -153,7 +158,10 @@ step("internal links navigate inside Guide and Back returns to the previous page
 
   await hand.run(() => { document.querySelector<HTMLButtonElement>(".orbit-view .orbit-page-head button")?.click(); });
   await hand.until("Back returns from settings to start", () =>
-    (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Start with Orbit");
+    (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Start with Orbit"
+    && Boolean(document.querySelector(".orbit-guide-markdown h2")));
+  assert.ok(before.position > before.anchor, "the reader moved past the initial heading");
+  assert.equal(await hand.run(() => document.querySelector(".orbit-guide-markdown")?.closest(".orbit-page-body")?.scrollTop), before.position);
 });
 
 step("solo direct open of team page redirects to its common page", async () => {
@@ -231,6 +239,32 @@ step("measure plugin start time before and after packing the guide", async () =>
   const afterCounts = await hand.run(() => (window as any).__orbitGuideUnpackCounts?.());
   assert.deepEqual(afterCounts, { meta: 0, body: 0 }, "re-enabled plugin with packed guide still unpacks zero bytes at start");
   console.log(`    [startup] bundleBytes: before=${withoutPack.length} after=${withPack.length} delta=+${withPack.length - withoutPack.length}; startMs: before=${JSON.stringify(beforeRuns)} after=${JSON.stringify(afterRuns)}`);
+});
+
+step("only Guide explicitly dismisses Settings before asking Obsidian for a leaf", async () => {
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("config.open"), { page: "general" });
+  });
+  await hand.until("Settings is open", () => Boolean(document.querySelector(".modal.mod-settings")));
+  const openAtHandoff = await hand.run(async () => {
+    const app = (window as any).app;
+    const { orbit } = app.plugins.plugins.orbit.running;
+    const workspace = app.workspace;
+    const getLeaf = workspace.getLeaf;
+    let open: boolean | undefined;
+    workspace.getLeaf = function (...args: unknown[]) {
+      open ??= Boolean(document.querySelector(".modal.mod-settings"));
+      return getLeaf.apply(this, args);
+    };
+    try {
+      await orbit.me.call(orbit.named("board.open"), {});
+      return open;
+    } finally {
+      workspace.getLeaf = getLeaf;
+    }
+  });
+  assert.equal(openAtHandoff, true, "leave Settings dismissal for non-Guide views to Obsidian");
 });
 
 await walk(session, hand, "guide-walk", ready, steps);

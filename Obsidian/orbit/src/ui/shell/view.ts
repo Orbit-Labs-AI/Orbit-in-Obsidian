@@ -125,7 +125,7 @@ async function bringForward(workspace: App["workspace"], leaf: WorkspaceLeaf) {
 /** For a command, a sign and a link. What is open with this input comes forward: in the window one is in, else the one used last. Else a view beside the notes takes its place there and one for the middle a tab. */
 export async function reveal(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
   const { workspace } = app, side = dataOf(declared).place === "side", open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
-  if (workspace.containerEl?.ownerDocument?.querySelector(".modal.mod-settings")) {
+  if (declared.what.id === "system.guide-view" && workspace.containerEl?.ownerDocument?.querySelector(".modal.mod-settings")) {
     (app as unknown as { setting?: { close?(): void } }).setting?.close?.();
   }
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
