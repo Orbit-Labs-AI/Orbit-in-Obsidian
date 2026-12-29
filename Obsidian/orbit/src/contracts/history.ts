@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import {
   collection, command, contract, either, files, flag, give, list, maybe, moment, one, operation, orNull, point, service, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
@@ -233,6 +234,7 @@ export const historyModule = contract({
     historyView,
     give(managedNotes, { id: "history.notes", feature: "history.restore", data: {} }),
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),
+    touching(restoreVersion, ({ path }) => [{ does: "edit", path }]),
     give(versionHistory, { id: "history.versions", feature: "history.note-timeline", data: {} }),
   ],
   skill: {

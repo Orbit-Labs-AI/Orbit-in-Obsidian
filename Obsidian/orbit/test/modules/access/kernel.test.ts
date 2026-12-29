@@ -287,6 +287,8 @@ test("every operation that can write files names its targets or explains where t
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    "forge.publish-note": "reads a note and publishes the approved plan without changing local files",
+    "review.hand-in": "submits notes through review.submit and only writes review and message records",
     "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
     "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",

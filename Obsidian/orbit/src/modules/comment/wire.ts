@@ -85,7 +85,9 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     const existing = register.now.keyOf(path, eye);
     if (existing) return existing;
     if (eye.by.agent) throw new Refusal("needs-key", openNew.refuses["needs-key"]);
-    return (await getStay(ui).call(ensureFile, { path })).out.file;
+    const { out } = await getStay(ui).call(ensureFile, { path });
+    registerTick.value += 1;
+    return out.file;
   };
 
   const about = (on: Key, eye: Look = context): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[]; readonly scope: ReturnType<CurrentPrivacy> } | null => {

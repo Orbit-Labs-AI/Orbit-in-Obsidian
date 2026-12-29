@@ -2,7 +2,7 @@ import { items as detailItems, type ItemCode } from "../../../contracts/detail.t
 import { fileRegister, type FileRegister } from "../../../contracts/document.ts";
 import { createCanvas, graphLimits } from "../../../contracts/graph.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
-import { files, Refusal, type Context, type Eye, type Files, type Key, type Stay } from "../../../kernel/index.ts";
+import { files, Refusal, type Context, type Eye, type Files, type Key, type Of, type Speaker, type Stay } from "../../../kernel/index.ts";
 import { foldVaultPathKey, normalizeVaultPath, portableFileName } from "../../../shared/path.ts";
 import { canvasOf, type CanvasItem } from "./build.ts";
 
@@ -62,8 +62,8 @@ export interface CanvasEnv {
 
 export async function exportToCanvas(
   env: CanvasEnv,
-  input: { readonly items: readonly string[]; readonly name: string; readonly folder?: string | undefined },
-  eye: Eye,
+  input: Of<typeof createCanvas.input>,
+  eye: Eye & Speaker,
 ): Promise<{ readonly path: string; readonly left: readonly string[] }> {
   const title = input.name.trim();
   if (!title) throw new Refusal("unnamed", createCanvas.refuses!.unnamed!);
@@ -146,6 +146,8 @@ export async function exportToCanvas(
     const candidate = folder ? folder + "/" + fileName : fileName;
     const folded = foldVaultPathKey(candidate);
     if (existingFolded.has(folded)) continue;
+    const may = eye.may(createCanvas, { ...input, folder });
+    if (!may.yes) throw new Refusal(may.code, may.says);
     try {
       const written = await vault.write(candidate, null, json);
       if (written) return { path: candidate, left };
