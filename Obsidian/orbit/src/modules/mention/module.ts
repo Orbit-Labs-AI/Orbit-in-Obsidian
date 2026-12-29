@@ -35,6 +35,9 @@ export const createMentionModule = (around: Around, front?: Front) => implement(
       putAwayRequest(tx, { request, at }) {
         if (!tx.get(putAway, request)) tx.create(putAway, { at }, { key: request });
       },
+      showRequest(tx, { request }) {
+        tx.delete(putAway, request);
+      },
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;
         if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && ask.request === requestKey(key, ask.to) && isWhole(ask))) return refuse("invalid");
