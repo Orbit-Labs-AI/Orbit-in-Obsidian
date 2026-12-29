@@ -27,7 +27,6 @@ import {
   registeredFiles,
   type FileKey,
   type FileRegister,
-  type FileState,
 } from "../../../src/contracts/document.ts";
 import {
   editorModule,

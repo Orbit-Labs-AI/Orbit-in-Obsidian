@@ -44,6 +44,17 @@
     gap: 4px 8px;
   }
 
+  @media (hover: none) {
+    .orbit-thread-passage-line {
+      flex-wrap: wrap;
+    }
+
+    .orbit-thread-passage-line > .orbit-unfolding-action {
+      flex: none;
+      margin-inline-start: auto;
+    }
+  }
+
   .orbit-thread-passage-note {
     flex-wrap: wrap;
     align-items: center;

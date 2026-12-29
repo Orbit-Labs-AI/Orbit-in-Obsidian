@@ -1,6 +1,6 @@
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, commentWindowDialog, forgetSelection, mostPassages, openNew, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
-import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { ensureFile, fileRegister, type FileKey } from "../../contracts/document.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
