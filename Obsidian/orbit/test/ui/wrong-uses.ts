@@ -63,17 +63,19 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   // @ts-expect-error empty table label
   treeTable({ ...entries, label: ["", ""], columns: [{ id: "name", name: label, width: 100, draw: row => row.name }] });
 
-  const facts = [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }];
-  list({ ...entries, facts });
-  table({ ...entries, facts });
+  const facts = [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }], listed = { ...entries, name: (row: Row) => row.name };
+  list({ ...listed, facts });
+  table({ ...listed, facts });
+  list({ ...listed, facts: [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }] });
+  table({ ...listed, facts: [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }] });
   // @ts-expect-error a fact with empty words
-  list({ ...entries, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
+  list({ ...listed, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
   // @ts-expect-error a fact with empty words
-  table({ ...entries, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
+  table({ ...listed, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
   // @ts-expect-error a fact whose words are blank in one language
-  list({ ...entries, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
+  list({ ...listed, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
   // @ts-expect-error a fact whose words are blank in one language
-  table({ ...entries, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
+  table({ ...listed, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
 
   openDialog(ground, life, { key: "task:1", title: label, start: { name: "" }, draw: form => h(TextField, { label, value: form.fields.name }) });
   // @ts-expect-error raw single-language text inside a dialog slot

@@ -262,4 +262,4 @@ export const Table = component({
 
 export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined; readonly order?: State<readonly string[]> | undefined };
 /** The table with the type of its rows. */
-export const table = <T, const F extends readonly Fact<T>[] = readonly Fact<T>[]>(props: Omit<TableProps<T>, "facts"> & { readonly facts: F & CheckedFacts<T, F> }): Child => createElement(Table, props as unknown as TableProps<Row>);
+export const table = <T, const F extends Fact<T> = Fact<T>>(props: TableProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(Table, props as unknown as TableProps<Row>);

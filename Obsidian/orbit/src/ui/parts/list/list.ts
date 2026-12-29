@@ -131,4 +131,4 @@ export const List = component({
 
 export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
-export const list = <T, const F extends readonly Fact<T>[] = readonly Fact<T>[]>(props: Omit<ListProps<T>, "facts"> & { readonly facts: F & CheckedFacts<T, F> }): Child => createElement(List, props as unknown as ListProps<Row>);
+export const list = <T, const F extends Fact<T> = Fact<T>>(props: ListProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(List, props as unknown as ListProps<Row>);

@@ -14,10 +14,8 @@ export type Needs = {
   measure(): void;
 };
 
-/** The facts as their owner wrote them, each with words that are not blank in either language. */
-export type CheckedFacts<T, F extends readonly Fact<T>[]> = {
-  readonly [I in keyof F]: F[I] extends Fact<T> ? Omit<F[I], "name"> & { readonly name: NonEmptyWords<F[I]["name"]> } : F[I];
-};
+/** A fact as its owner wrote it, with words that are not blank in either language. */
+export type CheckedFacts<T, F extends Fact<T>> = F extends Fact<T> ? Omit<F, "name"> & { readonly name: NonEmptyWords<F["name"]> } : F;
 
 /** Columns take no more than their entries need, so the name gets the rest. They only grow while one scrolls, and begin anew in another language. */
 export function needing({ life, host }: { readonly life: Life; readonly host: Host }, root: RefObject<HTMLElement | null>, em: Live<number>, facts: () => readonly Fact<Row>[], more = 0): Needs {
