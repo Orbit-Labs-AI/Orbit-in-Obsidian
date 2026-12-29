@@ -254,8 +254,9 @@ ${expandedText}`)
     // 1. Narrow 360x740 touch: list facts below title, at most 2 default facts, >= 44px touch targets with zero vertical overlap, tap status works; columns shows 1 column + tabs
     await open({ data: "solo", view: { layout: "list" }, size: [360, 740, true] }, async (screen, keys) => {
       const check = await screen.run(() => {
-        const row = document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!
-        const facts = [...row.querySelectorAll<HTMLElement>("[data-fact]")]
+        const rows = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")]
+        const row = rows.find(one => one.querySelectorAll(".orbit-list-under .orbit-editable-word").length >= 2)
+        if (!row) throw new Error("No compact row with two editable facts below the title")
         const words = row.querySelector<HTMLElement>(".orbit-list-words")!.getBoundingClientRect()
         const under = row.querySelector<HTMLElement>(".orbit-list-under")!.getBoundingClientRect()
         const targets = [...row.querySelectorAll<HTMLElement>(".orbit-editable-word")].map(el => el.getBoundingClientRect())
@@ -265,7 +266,7 @@ ${expandedText}`)
           if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlap = true
         }
         const sideways = [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, .orbit-list, body")].filter(el => el.scrollWidth > el.clientWidth + 1).length
-        return { factCount: facts.length, factsBelowTitle: under.top >= words.bottom - 2, minHeight: Math.min(...targets.map(r => r.height)), overlap, sideways }
+        return { factCount: Math.max(...rows.map(one => one.querySelectorAll(".orbit-list-fact").length)), factsBelowTitle: under.top >= words.bottom - 2, minHeight: Math.min(...targets.map(r => r.height)), overlap, sideways }
       })
       ok(check.factCount <= 2, `expected <= 2 facts in default list, got ${check.factCount}`)
       strictEqual(check.factsBelowTitle, true, "facts stand below title at 360px")
