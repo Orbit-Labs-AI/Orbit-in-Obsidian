@@ -47,6 +47,18 @@ const pick = async (before: string, after: string) => {
   await letters(after);
 };
 const lined = () => hand.until("the terms", shows, "on the account ");
+const stripSays = async (label: string, model: string, facts: string) => {
+  let seen: { row: string; panel: string } = { row: "", panel: "" };
+  for (const end = Date.now() + 8000; Date.now() < end; await wait(60)) {
+    seen = await hand.run(() => {
+      const panel = [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")].find(one => one.getClientRects().length);
+      const row = panel?.querySelector<HTMLElement>(".orbit-action-row");
+      return { row: row?.innerText.replace(/\s+/g, " ").trim() ?? "", panel: panel?.innerText.replace(/\s+/g, " ").trim() ?? "" };
+    });
+    if (seen.row.includes(model) && seen.panel.includes(facts)) return;
+  }
+  assert.fail(`${label}: expected model "${model}" and facts "${facts}" in the mention strip, saw ${JSON.stringify(seen)}`);
+};
 const body = (...paragraphs: string[]) => `# Harbour fees\n\nTwelve boats lie here.\n\n${paragraphs.join("\n\n")}\n\nThe harbour closes at ten.\n`;
 
 const ask: readonly (readonly [string, () => Promise<void>])[] = [
@@ -226,7 +238,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
-    await hand.until("the line", shows, "stand-in, on the account nobody");
+    await stripSays("the line", "stand-in", "on the account nobody · The words go to nowhere.example.");
     await pictures("line");
   }],
   ["terms that change unseen are shown first: nothing goes out, and the name waits again", async () => {
@@ -234,7 +246,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await enter(COMMAND);
     await hand.until("the reason", shows, "so nothing was sent. Look at them");
-    await hand.until("the new terms", shows, "stand-in, on the account somebody");
+    await stripSays("the new terms", "stand-in", "on the account somebody · The words go to nowhere.example.");
     await waits(1);
     await states();
     assert.equal(await hand.run(() => (window as any).standIn.asked.length), 0);
@@ -243,7 +255,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
   ["the model that is chosen there goes with the request, once", async () => {
     await hand.press("the model", "stand-in", "left", 0);
     await hand.press("a model", "Large");
-    await hand.until("the choice", shows, "Large, on the account");
+    await stripSays("the choice", "Large", "on the account somebody · The words go to nowhere.example.");
     await caret(4);
     await enter(COMMAND);
     await states("working");

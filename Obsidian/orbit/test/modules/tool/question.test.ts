@@ -18,7 +18,8 @@ import {
   hasAlwaysAskReason, questionFingerprint, reasonsLine, rewriteMark, summarizeSteps,
   targetOfStep, toggleSelection,
 } from "../../../src/modules/tool/view/words.ts";
-import { screens, type Screens } from "../../../src/ui/index.ts";
+import { drawAskSteps } from "../../../src/modules/tool/view/shared.ts";
+import { screens, state, type Screens } from "../../../src/ui/index.ts";
 import { add, deskModule, notes, rename, stamp, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -295,18 +296,18 @@ async function openDesk() {
     dom.win.document.body.append(el);
     const ac = new AbortController();
     const stay = orbit.stay(me, ac.signal);
-    let title = "";
+    const titles: string[] = [];
     dialogDraw({
       el,
       signal: ac.signal,
       input: { plan: planKey },
       host: dom.host,
-      title(next) { title = next; },
+      title(next) { titles.push(next); },
       close() { ac.abort(); },
       pressed: () => orbit.press(),
     }, stay);
     dom.flushFrames();
-    return { el, close: () => ac.abort(), getTitle: () => title };
+    return { el, close: () => ac.abort(), getTitle: () => titles.at(-1) ?? "", titles };
   };
 
   const mountBelow = (request: Key<"request">) => {
@@ -333,6 +334,24 @@ async function openDesk() {
     dispose: () => { stop.abort(); dom.dispose(); },
   };
 }
+
+const boxesOf = (root: Element) => [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+
+test("a change that deletes, leaves Orbit or moves a limit says so itself, unless every change waits for that same reason", { tags: ["agent.approval"] }, () => {
+  const notesOf = (...because: Step["because"][]): readonly unknown[] => {
+    const steps = because.map(one => makeStep({ state: "next", because: one }));
+    const rows = drawAskSteps({
+      plan: { steps, chosen: steps.map((_, index) => index + 1) } as unknown as Plan, said: reasonsLine(collectReasons(steps)), operations: new Map(),
+      checkboxFor: () => state(true), onToggle() {}, busy: false,
+    }) as readonly { readonly props: { readonly checked?: unknown; readonly note?: readonly string[] } }[];
+    return rows.filter(row => row.props.checked).map(row => row.props.note?.[1] ?? null);
+  };
+  for (const danger of ["deletes", "leaves", "limits"] as const) {
+    const says = reasonsLine([danger])![1];
+    assert.deepEqual(notesOf([danger], []), [says, null], danger);
+    assert.deepEqual(notesOf([danger], [danger]), [null, null], "what all share stands above them");
+  }
+});
 
 const findButton = (root: Element, label: string): HTMLButtonElement | undefined =>
   [...root.querySelectorAll<HTMLButtonElement>("button")].find(btn => btn.textContent?.trim() === label);
@@ -364,7 +383,8 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
     await desk.pass();
     desk.dom.flushFrames();
 
-    const headline = view.el.querySelector(".orbit-tool-headline")?.textContent ?? "";
+    const headline = view.getTitle();
+    assert.equal(view.el.querySelector(".orbit-tool-headline"), null, "what is asked is the title of the window and stands there once");
     assert.match(headline, /AlphainO wants to/i);
     assert.ok(findButton(view.el, "Allow"), "Allow button present");
     assert.ok(findButton(view.el, "Don’t"), "Don’t button present");
@@ -378,7 +398,17 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
 
     (desk.dom.host.language as { value: "zh" | "en" }).value = "zh";
     await settle(desk.dom.flushFrames);
-    assert.match(view.el.querySelector(".orbit-tool-headline")?.textContent ?? "", /AlphainO想要/);
+    assert.match(view.getTitle(), /AlphainO想要/);
+    boxesOf(view.el)[0]!.click();
+    await desk.pass();
+    boxesOf(view.el)[0]!.click();
+    await desk.pass();
+    const before = view.titles.length;
+    (desk.dom.host.language as { value: "zh" | "en" }).value = "en";
+    await settle(desk.dom.flushFrames);
+    assert.equal(view.titles.length - before, 1, "however often the choice changed, another language gives the title once");
+    (desk.dom.host.language as { value: "zh" | "en" }).value = "zh";
+    await settle(desk.dom.flushFrames);
     assert.ok(findButton(view.el, "允许"), "Chinese Allow button");
     (desk.dom.host.language as { value: "zh" | "en" }).value = "en";
     await settle(desk.dom.flushFrames);
@@ -586,10 +616,14 @@ test("50 waiting changes and a long note diff render cleanly with every tick lab
     await desk.pass();
     desk.dom.flushFrames();
 
-    assert.match(view.el.querySelector(".orbit-tool-headline")?.textContent ?? "", /50/);
+    assert.match(view.getTitle(), /50/);
     const toggle = [...view.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-expanded") === "false" && b.textContent?.includes("50 changes"));
     assert.ok(toggle);
     toggle.click();
+    desk.dom.flushFrames();
+    const reason = view.el.querySelector(".orbit-tool-reason")?.textContent ?? "";
+    assert.ok(reason, "the reason stands above the changes");
+    assert.equal(view.el.textContent!.split(reason).length - 1, 1, "a reason that all changes share is said once");
     await settle(desk.dom.flushFrames);
 
     const boxes = [...view.el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
