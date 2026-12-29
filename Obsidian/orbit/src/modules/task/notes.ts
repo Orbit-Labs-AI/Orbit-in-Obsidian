@@ -53,7 +53,7 @@ export function notes(work: Work) {
   work.onBeside = () => {
     stop();
     const affected = (keys: readonly TaskKey[]) => {
-      if (keys.some(key => context.get(tasks, key))) changed();
+      if (keys.some(key => { const row = context.get(tasks, key); return !!row && !row.$.private; })) changed();
     };
     stops = work.beside.flatMap(one => one.watchReadable?.(affected) ?? []);
     if (hasTasks) changed();

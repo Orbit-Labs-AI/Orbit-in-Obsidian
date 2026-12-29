@@ -1,4 +1,5 @@
 import { inConflict } from "../../contracts/docmodel.ts";
+import { registeredFiles } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
@@ -64,22 +65,34 @@ export class Work {
     return look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) ?? this.context.deleted(tasks, key) : undefined;
   }
 
-  noteTask(look: Look, file: FileKey) {
+  noteTask(look: Look, file: FileKey, scope?: "shared" | "private") {
     for (const key of this.register?.keysOf(file, look) ?? [file]) for (const task of this.homes.get(key) ?? []) {
       const row = look.get(tasks, task);
-      if (row?.home?.as === "note" && row.home.file === key) return row;
+      if (row?.home?.as === "note" && row.home.file === key && (!scope || row.$.private === (scope === "private"))) return row;
     }
     return undefined;
   }
 
-  shared(file: FileKey, look: Look) {
+  homeScope(file: FileKey, look: Look): { readonly scope: "shared" | "private"; readonly file: FileKey } | undefined {
     const found = this.register?.about(file, look);
-    return found?.is === "here" && !found.private && this.register?.privacy(found.path, look) === "shared";
+    if (found?.is !== "here") return undefined;
+    const privacy = this.register?.privacy(found.path, look);
+    if (privacy === "shared" && !found.private && look.get(registeredFiles, found.key)?.$.private === false)
+      return { scope: "shared", file: found.key };
+    if (privacy === "private" && found.private && look.get(registeredFiles, found.key)?.$.private === true)
+      return { scope: "private", file: found.key };
+    return undefined;
   }
 
-  requireShared(file: FileKey, look: Look) {
-    if (!this.shared(file, look))
+  shared(file: FileKey, look: Look) {
+    return this.homeScope(file, look)?.scope === "shared";
+  }
+
+  requireScope(file: FileKey, look: Look, expected?: "shared" | "private") {
+    const resolved = this.homeScope(file, look);
+    if (!resolved || expected && resolved.scope !== expected)
       throw new Refusal("private", { en: "The note is private or its sharing is unknown. Nothing was written.", zh: "笔记为私密或共享范围不明，未写入任何内容。" });
+    return resolved;
   }
 
   fileName(look: Look, file: FileKey) {
