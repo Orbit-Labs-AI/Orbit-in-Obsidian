@@ -1,6 +1,6 @@
-import { collection, command, contract, either, flag, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
-import type { Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
-import { detailModule, noRoom, type Line, type Mark } from "./detail.ts"
+import { collection, command, contract, either, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
+import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
+import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
@@ -147,6 +147,32 @@ export const viewFields = Object.keys(parts) as [ViewField, ...ViewField[]]
 export const boardView = shape(parts)
 export type BoardView = Of<typeof boardView>
 
+/** A layout that another module draws. A view names it in `layout`, beside the board's own: today, list, table and columns. */
+export interface LayoutData {
+  readonly layout: string
+  readonly name: Name
+  readonly of: readonly string[]
+  /** How it looks until somebody chooses otherwise. */
+  readonly begins: BoardView
+  /** What of a view has an effect in it; Display doesn't offer the rest. */
+  readonly takes: readonly ("group" | "order" | "levels" | "closed" | "fields")[]
+  /** Chosen under Advanced in Display instead of beside the others. */
+  readonly level?: "advanced"
+}
+/**
+ * What the board hands to such a layout as the `input` of its screen. A contract can't name the types of src/ui and src/shared,
+ * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
+ */
+export interface LayoutSeat<Rows, Read> {
+  /** What the view shows, as List, Table and Columns get it. */
+  readonly rows: Rows
+  /** The one reading of all tasks, also of those that the view leaves out. */
+  readonly read: Read
+  /** Makes a change as the board does: a refusal is said in words, and what was done has Undo, also by Mod+Z. False when nothing was written. */
+  does(about: { readonly key: string; readonly title: string }, what: Act, says: Name, event: unknown): Promise<boolean>
+}
+export const boardLayouts = point<LayoutData, Draw>({ id: "board.layouts", feature: "board.layouts", name: { zh: "看板的其他布局", en: "Other layouts of the board" } })
+
 export const todayParts = {
   "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
   waiting: { zh: "在等待", en: "Waiting" }, later: { zh: "待规划", en: "Backlog" },
@@ -205,6 +231,8 @@ export interface KindCode {
   values?(field: string, look: Look): readonly { readonly value: Value; readonly label: string }[]
 }
 export const kinds = point<KindData, KindCode>({ id: "board.kinds", feature: "board.kinds", name: { zh: "看板能显示的条目", en: "What the board can show" } })
+/** The board of one kind, for the view of the module that owns it: the page Decisions is drawn with it and keeps its place, its command and its links. */
+export const boardPage = point<Record<never, never>, (of: string) => Draw>({ id: "board.page", feature: "board.kinds", name: { zh: "只显示一类条目的看板", en: "The board of one kind" } })
 const said = (zh: string, en: string): Name => ({ zh, en })
 export const taskKind = {
   of: "task",
@@ -440,10 +468,19 @@ export const copyViewLink = operation({
 
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
+// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
+
+export const toBuild = {
+  "board-links": { operations: { copyViewLink }, takes: { "board.open": { person: maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" })) } } },
+  "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
+  "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
+} as const
+
 export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
+  points: [boardLayouts],
   operations: { countWaiting, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),

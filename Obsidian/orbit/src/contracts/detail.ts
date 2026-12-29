@@ -297,6 +297,18 @@ export const listChanges = operation({
 
 export const showing = signal<{ readonly item: Key; readonly open: boolean }>({ id: "detail.showing", feature: "detail.next", name: { zh: "正在显示的条目", en: "The item that is shown" } });
 
+// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
+
+export const toBuild = {
+  "detail-beside": {
+    operations: { openNote }, settings: [openNotes], gives: [sideView],
+    takes: { "detail.open": { beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })) } },
+    shown: { side: { zh: "在侧边栏里", en: "At the side" } },
+  },
+  "board-links": { operations: { copyLink } },
+  "task-past": { operations: { listChanges } },
+} as const;
+
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],

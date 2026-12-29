@@ -654,6 +654,10 @@ export const taskItem = on.item({
   },
 });
 
+// A declaration without its handler does not compile, so what is still to build stands apart. The piece moves it into the module and removes this.
+
+export const toBuild = { "detail-parts": { settings: [defaultDue] } } as const;
+
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
