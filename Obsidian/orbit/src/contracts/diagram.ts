@@ -52,6 +52,10 @@ export interface DiagramHost {
   applySettings(settings: DiagramSettings): void;
   followLanguage(language?: Language): boolean;
   setFolderSections?(sections: DiagramFolderSections | null): void;
+  setFullViewHandler?(handler: ((svg: SVGSVGElement) => void) | null): void;
+  setCopyFeedback?(handler: ((ok: boolean) => void) | null): void;
+  copySvg?(svg: SVGSVGElement): Promise<boolean>;
+  exportSvgPng?(svg: SVGSVGElement): Promise<Uint8Array | null>;
   refreshFolderMaps?(): void;
   redrawAll(all?: boolean): void;
   check(

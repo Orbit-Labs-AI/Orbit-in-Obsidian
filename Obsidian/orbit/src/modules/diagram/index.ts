@@ -1,9 +1,10 @@
 import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramFolderSections, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { surroundingsChanged } from "../../contracts/services.ts";
+import { saveAs, surroundingsChanged } from "../../contracts/services.ts";
 import { files, filesChanged, implement, Refusal, type Context, type Item, type Look, type Point } from "../../kernel/index.ts";
 import { createDiagramChecker } from "../../shared/diagram/check.ts";
-import { screens } from "../../ui/index.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { createDiagramFullView, DIAGRAM_WORDS } from "./full-view.ts";
 
 const optionalHost = (context: Context): DiagramHost | null => { try { return context.use(diagramHost); } catch { return null; } };
 const readSettings = (eye: { setting<T>(of: { readonly normal: T }): T }): DiagramSettings => ({
@@ -30,6 +31,21 @@ export default implement(diagramModule, context => {
   if (ui) {
     optionalHost(context)?.followLanguage(ui.host.language.peek());
     context.defer(ui.host.language.subscribe(lang => { optionalHost(context)?.followLanguage(lang); }));
+    const fullView = createDiagramFullView({
+      ui,
+      copySvg: svg => optionalHost(context)?.copySvg?.(svg) ?? Promise.resolve(false),
+      exportSvgPng: svg => optionalHost(context)?.exportSvgPng?.(svg) ?? Promise.resolve(null),
+      saveAs: () => (context.has(saveAs) ? context.use(saveAs) : null),
+    });
+    optionalHost(context)?.setFullViewHandler?.(svg => { fullView.open(svg); });
+    optionalHost(context)?.setCopyFeedback?.(ok => {
+      toast(ui.here, { key: "diagram:copy", text: ok ? DIAGRAM_WORDS.copied : DIAGRAM_WORDS.copyFailed, tone: ok ? "ink" : "crit" });
+    });
+    context.defer(() => {
+      fullView.close();
+      optionalHost(context)?.setFullViewHandler?.(null);
+      optionalHost(context)?.setCopyFeedback?.(null);
+    });
   }
   context.hear(surroundingsChanged, next => {
     optionalHost(context)?.followLanguage(ui ? ui.host.language.peek() : next.language);

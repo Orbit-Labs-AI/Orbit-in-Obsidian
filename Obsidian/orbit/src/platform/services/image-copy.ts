@@ -256,15 +256,21 @@ export async function copyImageFileAsPng(file: ImageFileLike, opts: CopyImageOpt
   }
 }
 
+export async function svgElementToPngBytes(svg: SVGSVGElement, opts: CopyImageOptions = {}): Promise<Uint8Array> {
+  const doc = opts.doc ?? svg.ownerDocument ?? globalThis.document;
+  const win = opts.win ?? (doc?.defaultView as (Window & typeof globalThis) | null) ?? (globalThis as unknown as Window & typeof globalThis);
+  const { markup, width, height } = serializeSvgElement(svg, win);
+  const background = opts.background === undefined ? resolveDiagramBackground(svg, win) : opts.background;
+  const padding = opts.padding ?? 16;
+  const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
+  return rasterizeBlobToPng(blob, { ...opts, doc, win, width, height, padding, background });
+}
+
 export async function copySvgElementAsPng(svg: SVGSVGElement, opts: CopyImageOptions = {}): Promise<boolean> {
   try {
     const doc = opts.doc ?? svg.ownerDocument ?? globalThis.document;
     const win = opts.win ?? (doc?.defaultView as (Window & typeof globalThis) | null) ?? (globalThis as unknown as Window & typeof globalThis);
-    const { markup, width, height } = serializeSvgElement(svg, win);
-    const background = opts.background === undefined ? resolveDiagramBackground(svg, win) : opts.background;
-    const padding = opts.padding ?? 16;
-    const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
-    const png = await rasterizeBlobToPng(blob, { ...opts, doc, win, width, height, padding, background });
+    const png = await svgElementToPngBytes(svg, { ...opts, doc, win });
     await writePngBytes(png, { ...opts, win });
     opts.onCopied?.();
     return true;

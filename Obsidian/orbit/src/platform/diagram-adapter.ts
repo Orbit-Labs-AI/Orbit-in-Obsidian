@@ -1,5 +1,5 @@
 import * as obsidian from "obsidian";
-import { Component, MarkdownRenderer, Modal, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFolder } from "obsidian";
+import { Component, MarkdownRenderer, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFolder } from "obsidian";
 const normalizeVaultPath = (p: string): string => {
   const fn = (obsidian as { normalizePath?: (s: string) => string }).normalizePath;
   return typeof fn === "function" ? fn(p) : String(p || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
@@ -15,14 +15,13 @@ import { createDiagramChecker } from "../shared/diagram/check.ts";
 import { findFolderByPath, folderMapMermaid, parseFolderMap, renderFolderMapSvg, type FolderMapLabels, type FolderNode, type FolderVaultLike, type SplitViewLike } from "../shared/diagram/folder-map.ts";
 import { buildHeatmapPalette, detectHeatmapSource, parseColor, parseHeatmap, renderHeatmapSvg, type HeatmapPalette } from "../shared/diagram/heatmap.ts";
 import { isPeleEngine, peleCacheKey, probePele, watchPeleGlobal, wrapPeleGlobal, type PeleEngine, type PeleHandle, type PeleProbe, type PeleRenderResult } from "../shared/diagram/pele.ts";
-import { ByteLruCache, hashDiagramKey, isolateSvgIds, parseViewBox } from "../shared/diagram/svg.ts";
-import { copySvgElementAsPng } from "./services/image-copy.ts";
+import { ByteLruCache, hashDiagramKey, isolateSvgIds } from "../shared/diagram/svg.ts";
+import { copySvgElementAsPng, svgElementToPngBytes } from "./services/image-copy.ts";
 
 const BODY_CLASSES = ["orbit-diagrams", "orbit-diagrams-theme", "orbit-diagrams-fit", "orbit-diagrams-pele", "orbit-diagrams-full"] as const;
-const ZOOM_STYLES = ["width", "height", "max-width", "margin", "display", "cursor", "user-select", "touch-action", "outline", "opacity"] as const;
 const WORDS = {
-  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", fit: "适应窗口", actual: "原尺寸", zoomIn: "放大", zoomOut: "缩小", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "智能体", mapError: "无法绘制文件夹示意图，笔记内容未改变。" },
-  en: { fullView: "Full size", copyImage: "Copy image", copied: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", fit: "Fit", actual: "Actual", zoomIn: "Zoom in", zoomOut: "Zoom out", mapUpper: "Upper", mapMiddle: "Middle", mapAgent: "Lower (Agent)", mapError: "The folder map could not be drawn; the note is unchanged." },
+  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "智能体", mapError: "无法绘制文件夹示意图，笔记内容未改变。" },
+  en: { fullView: "Full size", copyImage: "Copy image", copied: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", mapUpper: "Upper", mapMiddle: "Middle", mapAgent: "Lower (Agent)", mapError: "The folder map could not be drawn; the note is unchanged." },
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
@@ -31,7 +30,6 @@ export interface ObsidianDiagramRuntime { readonly host: DiagramHost; readonly p
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
 const distFromView = (r: DOMRectReadOnly | undefined, h: number) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
-const clampScale = (s: number) => (Number.isFinite(s) && s > 0 ? Math.min(8, Math.max(0.1, s)) : 1);
 const roomWidth = (el: HTMLElement): number => { const cs = winOf(el).getComputedStyle?.(el); return Math.max(0, el.clientWidth - (Number.parseFloat(cs?.paddingLeft || "0") || 0) - (Number.parseFloat(cs?.paddingRight || "0") || 0)); };
 const showDiagramError = (el: HTMLElement, err: unknown) => { const b = el.ownerDocument.createElement("div"); b.className = "pele pele-error"; b.textContent = err instanceof Error ? err.message : String(err); el.replaceChildren(b); };
 const parseSvgNode = (doc: Document, html: string): SVGSVGElement | null => {
@@ -67,69 +65,13 @@ function makeCanvasMeasurer(doc: Document) {
   };
 }
 
-class FullViewModal extends Modal {
-  readonly #svg: SVGSVGElement; readonly #words: () => typeof WORDS.en | typeof WORDS.zh;
-  readonly #onCopy: (s: SVGSVGElement) => Promise<boolean>; readonly #signal: AbortSignal;
-  #view: SVGSVGElement | null = null; #stage: HTMLElement | null = null; #size = { w: 1, h: 1 };
-  #scale = 1; #x = 0; #y = 0; #rafId: number | null = null; #onAbort: (() => void) | null = null;
-
-  constructor(app: App, svg: SVGSVGElement, words: () => typeof WORDS.en | typeof WORDS.zh, onCopy: (s: SVGSVGElement) => Promise<boolean>, signal: AbortSignal) {
-    super(app); this.#svg = svg; this.#words = words; this.#onCopy = onCopy; this.#signal = signal;
-  }
-  override onOpen(): void {
-    if (this.#signal.aborted) { this.close(); return; }
-    this.#signal.addEventListener("abort", this.#onAbort = () => this.close(), { once: true });
-    const t = this.#words(), stage = this.#stage = this.contentEl.createDiv({ cls: "orbit-diagrams-stage" });
-    this.modalEl.addClass("orbit-diagrams-modal");
-    const cloned = parseSvgNode(this.contentEl.ownerDocument, isolateSvgIds(this.#svg.outerHTML, `orbit-full-${Date.now().toString(36)}`)) ?? (this.#svg.cloneNode(true) as SVGSVGElement);
-    const vb = parseViewBox(this.#svg.getAttribute("viewBox")), keep = vb !== null && (vb.x !== 0 || vb.y !== 0);
-    const dim = (attr: "width" | "height", fb: number) => Math.max(1, keep ? (attr === "width" ? vb.w : vb.h) : (Number.parseFloat(this.#svg.getAttribute(attr) ?? "") || (attr === "width" ? vb?.w || this.#svg.clientWidth : vb?.h || this.#svg.clientHeight) || fb));
-    this.#size = { w: dim("width", 400), h: dim("height", 300) };
-    cloned.setAttribute("viewBox", keep ? `${vb.x} ${vb.y} ${vb.w} ${vb.h}` : `0 0 ${this.#size.w} ${this.#size.h}`);
-    for (const prop of ZOOM_STYLES) cloned.style?.removeProperty?.(prop);
-    cloned.removeAttribute("tabindex"); cloned.setAttribute("width", String(this.#size.w)); cloned.setAttribute("height", String(this.#size.h));
-    stage.appendChild(this.#view = cloned);
-
-    const bar = this.contentEl.createDiv({ cls: "orbit-diagrams-zoombar" });
-    for (const [icon, label, fn] of [
-      ["zoom-out", t.zoomOut, () => this.zoom(0.8)], ["maximize", t.fit, () => this.fitView()], ["scan", t.actual, () => this.place(1)],
-      ["zoom-in", t.zoomIn, () => this.zoom(1.25)], ["copy", t.copyImage, () => { void this.#onCopy(this.#svg.isConnected ? this.#svg : cloned); }],
-    ] as const) { const btn = bar.createEl("button", { cls: "orbit-diagrams-icon-btn", attr: { type: "button", "aria-label": label } }); setIcon(btn, icon); btn.addEventListener("click", fn); }
-
-    const pts = new Map<number, { x: number; y: number }>();
-    let drag: { x: number; y: number } | null = null, pinch: { d: number; s: number } | null = null;
-    const sync = () => { const v = [...pts.values()]; drag = v.length === 1 ? { x: v[0]!.x - this.#x, y: v[0]!.y - this.#y } : null; pinch = v.length === 2 ? { d: Math.hypot(v[0]!.x - v[1]!.x, v[0]!.y - v[1]!.y) || 1, s: this.#scale } : null; };
-    const end = (e: PointerEvent) => { pts.delete(e.pointerId); sync(); if (!pts.size) stage.removeClass("is-dragging"); };
-    stage.addEventListener("wheel", e => { e.preventDefault(); const b = stage.getBoundingClientRect(); this.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
-    stage.addEventListener("pointerdown", e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { stage.setPointerCapture?.(e.pointerId); } catch {} stage.addClass("is-dragging"); sync(); });
-    stage.addEventListener("pointermove", e => {
-      if (!pts.has(e.pointerId)) return;
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinch && pts.size === 2) { const [a, b] = [...pts.values()], box = stage.getBoundingClientRect(); this.zoom((pinch.s * (Math.hypot(a!.x - b!.x, a!.y - b!.y) / pinch.d)) / this.#scale, (a!.x + b!.x) / 2 - box.left, (a!.y + b!.y) / 2 - box.top); }
-      else if (drag) { this.#x = e.clientX - drag.x; this.#y = e.clientY - drag.y; this.#apply(); }
-    });
-    stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
-    stage.addEventListener("dblclick", () => (Math.abs(this.#scale - 1) < 0.01 ? this.fitView() : this.place(1)));
-    for (const [mods, key, f] of [[[], "=", 1.25], [["Shift"], "=", 1.25], [[], "+", 1.25], [[], "-", 0.8], [[], "0", 0]] as const) this.scope.register([...mods] as never, key, () => { if (f === 0) this.fitView(); else this.zoom(f); return false; });
-    this.#rafId = winOf(stage).requestAnimationFrame?.(() => { this.#rafId = null; this.fitView(); }) ?? null;
-  }
-  #box() { return this.#stage?.getBoundingClientRect() ?? { width: 0, height: 0 }; }
-  fitView(): void { const r = this.#box(); this.place(r.width > 32 && r.height > 32 ? Math.min((r.width - 32) / this.#size.w, (r.height - 32) / this.#size.h, 2) : 1); }
-  place(scale: number): void { const r = this.#box(); this.#scale = clampScale(scale); this.#x = (r.width - this.#size.w * this.#scale) / 2; this.#y = (r.height - this.#size.h * this.#scale) / 2; this.#apply(); }
-  zoom(factor: number, cx?: number, cy?: number): void {
-    if (!Number.isFinite(factor) || factor <= 0) return;
-    const r = this.#box(), before = clampScale(this.#scale), next = clampScale(before * factor), ox = cx ?? r.width / 2, oy = cy ?? r.height / 2;
-    this.#x = ox - (ox - this.#x) * (next / before); this.#y = oy - (oy - this.#y) * (next / before); this.#scale = next; this.#apply();
-  }
-  #apply(): void { if (this.#view) this.#view.style.transform = `translate(${this.#x}px, ${this.#y}px) scale(${this.#scale})`; }
-  override onClose(): void { if (this.#onAbort) this.#signal.removeEventListener("abort", this.#onAbort); if (this.#rafId !== null && this.#stage) winOf(this.#stage).cancelAnimationFrame?.(this.#rafId); this.#rafId = null; this.contentEl.empty(); }
-}
-
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
-  const { app, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
+  const { app, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>);
   const readLanguage = (): Language => (options.getLanguage() === "zh" ? "zh" : "en");
   let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = readLanguage();
   let folderSections: DiagramFolderSections | null = null;
+  let fullViewHandler: ((svg: SVGSVGElement) => void) | null = null;
+  let copyFeedback: ((ok: boolean) => void) | null = null;
   let peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
   let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0;
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
@@ -167,7 +109,20 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       for (const hm of [...heatmaps]) if (hm.el.ownerDocument === doc) hm.refresh(true);
     }).catch(() => fontsWatched.delete(doc));
   };
-  const copyDiagram = (svg: SVGSVGElement): Promise<boolean> => unloaded ? Promise.resolve(false) : copySvgElementAsPng(svg, { doc: svg.ownerDocument ?? document, win: winOf(svg), clipboard, onCopied: () => { new Notice(words().copied); }, onFailed: () => { new Notice(words().copyFailed); } });
+  const copyDiagram = (svg: SVGSVGElement, notify: boolean): Promise<boolean> => unloaded ? Promise.resolve(false) : copySvgElementAsPng(svg, {
+    doc: svg.ownerDocument ?? document,
+    win: winOf(svg),
+    clipboard,
+    ...(notify ? {
+      onCopied: () => { if (copyFeedback) copyFeedback(true); else new Notice(words().copied); },
+      onFailed: () => { if (copyFeedback) copyFeedback(false); else new Notice(words().copyFailed); },
+    } : {}),
+  });
+  const exportDiagramPng = async (svg: SVGSVGElement): Promise<Uint8Array | null> => {
+    if (unloaded) return null;
+    try { return await svgElementToPngBytes(svg, { doc: svg.ownerDocument ?? document, win: winOf(svg) }); }
+    catch { return null; }
+  };
   const syncTools = (div: HTMLElement, hasSvg: boolean) => {
     if (!hasSvg) { div.querySelector(":scope > .orbit-diagrams-tools")?.remove(); return; }
     let tools = div.querySelector(":scope > .orbit-diagrams-tools") as HTMLElement | null;
@@ -177,8 +132,8 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     }
     const stop = (e: Event) => { e.preventDefault(); e.stopPropagation(); }, t = words();
     for (const [action, icon, label, show, onClick] of [
-      ["copy", "copy", t.copyImage, true, (svg: SVGSVGElement) => { void copyDiagram(svg); }],
-      ["full", "maximize-2", t.fullView, settings.fullSizeButton, (svg: SVGSVGElement) => { new FullViewModal(app, svg, words, copyDiagram, lifetime.signal).open(); }],
+      ["copy", "copy", t.copyImage, true, (svg: SVGSVGElement) => { void copyDiagram(svg, true); }],
+      ["full", "maximize-2", t.fullView, settings.fullSizeButton, (svg: SVGSVGElement) => { fullViewHandler?.(svg); }],
     ] as const) {
       let btn = tools.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null;
       if (!show) { btn?.remove(); continue; }
@@ -537,6 +492,18 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       folderSections = sections;
       redrawFolderMaps();
     },
+    setFullViewHandler(handler) {
+      fullViewHandler = handler;
+    },
+    setCopyFeedback(handler) {
+      copyFeedback = handler;
+    },
+    copySvg(svg) {
+      return copyDiagram(svg, false);
+    },
+    exportSvgPng(svg) {
+      return exportDiagramPng(svg);
+    },
     refreshFolderMaps() {
       redrawFolderMaps();
     },
@@ -588,7 +555,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
 
   function dispose(): void {
     if (unloaded) return;
-    unloaded = true; lifetime.abort(); redrawFolderMaps.cancel?.();
+    unloaded = true; fullViewHandler = null; copyFeedback = null; redrawFolderMaps.cancel?.();
     for (const ref of eventRefs.splice(0)) app.workspace?.offref?.(ref);
     for (const ref of vaultRefs.splice(0)) app.vault?.offref?.(ref);
     stopWatchPele?.(); stopWatchPele = null; restorePele?.(); restorePele = null;

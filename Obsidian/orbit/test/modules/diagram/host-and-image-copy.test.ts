@@ -406,12 +406,15 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       assert.equal(fullBtn?.getAttribute("aria-label"), "Full size");
 
       openedModals.length = 0;
+      const fullViewOpened: any[] = [];
+      runtime.host.setFullViewHandler?.(svg => fullViewOpened.push(svg));
       fullBtn?.dispatch("click");
-      assert.equal(openedModals.length, 1);
-      const modal = openedModals[0]!;
-      const modalSvg = modal.contentEl.querySelector("svg") as FakeEl;
-      assert.equal(modalSvg.getAttribute("viewBox"), "-40 -20 300 200");
-      assert.notEqual(modalSvg.getAttribute("id"), "diag-1");
+      assert.equal(openedModals.length, 0, "must not open Obsidian Modal");
+      assert.equal(fullViewOpened.length, 1);
+      assert.equal(fullViewOpened[0].getAttribute("viewBox"), "-40 -20 300 200");
+      const exportedPng = await runtime.host.exportSvgPng?.(fullViewOpened[0]);
+      assert.ok(exportedPng && exportedPng.length > 4);
+      assert.deepEqual([...exportedPng.slice(0, 4)], [137, 80, 78, 71]);
 
       runtime.host.applySettings({ orbitTheme: true, fitWidth: true, fullSizeButton: false });
       assert.equal(nearEl.querySelector('[data-action="full"]'), null);
@@ -460,7 +463,6 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       assert.ok(diagnostics.some(d => d.level === "perf" && d.event === "diagrams.mount" && d.ms >= 100));
 
       runtime.dispose();
-      assert.equal(modal.closed, true);
       assert.equal(globalObj["pele"], basePele);
       assert.equal(doc.body.classList.contains("orbit-diagrams"), false);
       assert.equal(ioInstances.every(i => i.disconnected), true);
