@@ -371,7 +371,7 @@ export function historyPart(context: Context, people: People): PartCode {
     says(item, stay, show) {
       const stop = stay.answer(decisionHistory, { decision: item as DecisionKey }, out => {
         const n = out.entries.length;
-        show({ zh: `${n} 条历史记录`, en: n === 1 ? "1 history entry" : `${n} history entries` });
+        show({ zh: `${n} 条历史记录`, en: n === 1 ? "1 history entry" : `${n} history entries` }, n > 0 ? n : null);
       }, () => show(null));
       return stop;
     },

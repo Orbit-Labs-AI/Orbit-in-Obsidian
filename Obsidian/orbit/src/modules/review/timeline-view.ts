@@ -324,7 +324,7 @@ export function timelinePart(context: Context, reads: Reviews, names: Names): Pa
     const built = await collectTimelineSteps(context, reads, stay, item as ReviewKey, undefined, 200);
     if (stay.signal.aborted) return;
     const count = built.steps.length;
-    show(count > 0 ? { zh: `共 ${count} 条记录`, en: count === 1 ? "1 step" : `${count} steps` } : null);
+    show(count > 0 ? { zh: `共 ${count} 条记录`, en: count === 1 ? "1 step" : `${count} steps` } : null, count > 0 ? count : null);
   });
 
   return { draw, rows, says };

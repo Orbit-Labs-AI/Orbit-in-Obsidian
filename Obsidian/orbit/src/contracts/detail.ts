@@ -47,6 +47,7 @@ export interface FieldData {
   readonly name: Name;
   readonly alone?: Name;
   readonly type: Type<any>;
+  readonly icon?: string;
   readonly in: "title" | "path" | "sentence" | "facts" | "text" | "rows" | "advanced";
   readonly shown?: "always" | "set";
   readonly literal?: true;
@@ -68,6 +69,7 @@ export interface PartData {
   /** What the item is about stands open in the middle, below its sentence. Everything else is a word in the one folded line. */
   readonly place: "centre" | "folded";
   readonly order: number;
+  readonly tab?: { readonly id: string; readonly name: Name; readonly order?: number };
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
@@ -108,6 +110,16 @@ export interface ItemData {
 
 export const placesOf = (words: string): readonly string[] => [...words.matchAll(/\{([a-zA-Z-]+)\}/g)].map(found => found[1]!);
 
+export function clausesOf(words: string, language: "zh" | "en"): { readonly state: boolean; readonly rest: readonly string[] } {
+  const clean = words.trim().replace(/[。.]$/, "");
+  if (!clean) return { state: false, rest: [] };
+  const sep = language === "zh" ? "，" : ", ";
+  const state = clean.startsWith("{state}");
+  const tail = state ? clean.slice("{state}".length).replace(/^(?:[，,：:]\s*|\s+)/, "") : clean;
+  const rest = tail ? tail.split(sep).map(one => one.trim()).filter(Boolean) : [];
+  return { state, rest };
+}
+
 function sound(data: ItemData): ItemData {
   const wrong = (why: string): never => { throw new TypeError(`${data.kind}: ${why}`); };
   const { fields, parts, sentences, creates } = data, titles = Object.values(fields).filter(field => field.in === "title");
@@ -118,6 +130,11 @@ function sound(data: ItemData): ItemData {
     const zh = placesOf(words.zh).toSorted(), en = placesOf(words.en).toSorted();
     if (zh.join() !== en.join()) wrong(`"${words.en}" has other places in Chinese`);
     for (const place of en) if (place !== "state" && fields[place]?.in !== "sentence") wrong(`"${words.en}" names ${place}, which is no word of a sentence`);
+    for (const language of ["zh", "en"] as const) {
+      for (const clause of clausesOf(words[language], language).rest) {
+        if (placesOf(clause).filter(place => Boolean(fields[place]?.write)).length > 1) wrong(`"${words[language]}" has more than one editable place in "${clause}"`);
+      }
+    }
   }
   for (const workspace of ["solo", "team"] as const) if (!sentences.some(one => (one.for ?? workspace) === workspace && !one.has?.length)) wrong(`${workspace}: no sentence without values`);
   for (const name of creates?.needs ?? []) if (!fields[name]) wrong(`a new one needs ${name}, which is no field`);
@@ -136,7 +153,7 @@ export const itemKind = <const K extends string>(kind: K) => ({
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
 /** A name says the same in both languages, such as several people or a part of a sentence. */
 export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
-export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
+export interface Line { readonly of?: string; readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
 export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
@@ -200,7 +217,7 @@ export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
   /** For a part that draws itself: what the folded line says about it, complete by itself, such as "3 of 4 have voted". Null: there is nothing to say, and the part isn't there. */
-  readonly says?: (item: Key, stay: Stay, show: (words: Name | null) => void) => Stop;
+  readonly says?: (item: Key, stay: Stay, show: (words: Name | null, count?: string | number | null) => void) => Stop;
   /** Live per-item counts for list badges (e.g. comments on a task or decision row), without coupling list modules to the part's module. */
   readonly counts?: (stay: Stay, show: (counts: ReadonlyMap<Key, number>) => void) => Stop;
   /** Supplies the already-linked paths and archive predicate when a part adds notes via the shared notes picker. */

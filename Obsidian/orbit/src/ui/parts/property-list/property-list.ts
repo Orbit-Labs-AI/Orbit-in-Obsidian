@@ -19,7 +19,7 @@ type Named = {
 /** A value one can change: the same as an Editable word, whose name is the name of the line. */
 type Editable = { readonly draw?: undefined; readonly change: Change } & Pick<ConstructorParameters<typeof EditableWord>[0], "value" | "missing" | "sign" | "tone" | "locked" | "wrong" | "changing" | "changed">;
 /** A value to read, several of them, or a field of its own. Nothing there stays empty. */
-type Shown = { readonly draw: Cell; readonly change?: undefined };
+type Shown = { readonly draw: Cell; readonly quiet?: boolean | undefined; readonly change?: undefined };
 export type Property = Named & (Editable | Shown);
 
 export const PropertyList = component({
@@ -66,14 +66,14 @@ export const PropertyList = component({
       return createElement("div", { ...ui.at(undefined, { along }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
         createElement("div", ui.at("lines"), properties.map(property => {
-          const { id, name, icon, action } = property, own = property.change === undefined ? undefined : property, shown = property.change === undefined ? property.draw : null;
+          const { id, name, icon, action } = property, own = property.change === undefined ? undefined : property, shown = property.change === undefined ? property.draw : null, quiet = property.change === undefined ? property.quiet : undefined;
           const sign = own ? (own.sign ?? (icon ? createElement(Icon, { name: icon }) : undefined)) : undefined;
           return createElement("span", { ...ui.at("line"), key: id, "data-orbit-property": id },
             own ? createElement(EditableWord, { name, change: own.change, value: own.value, missing: own.missing, sign, tone: own.tone, locked: own.locked, wrong: own.wrong, changing: own.changing, changed: own.changed })
-              : createElement("span", ui.at("part", { quiet: !icon }),
+              : createElement("span", ui.at("part", { quiet: quiet ?? !icon }),
                 icon && createElement(Icon, { name: icon }),
                 Array.isArray(shown) && !isWords(shown) ? shown : drawCell(ui.say, shown)),
-            action && createElement(UnfoldingAction, { icon: action.icon, label: action.label, onPress: action.onPress, tone: action.tone, pressed: action.pressed, blocked: action.blocked }));
+            action && createElement(UnfoldingAction, { icon: action.icon, label: action.label, words: "icon", onPress: action.onPress, tone: action.tone, pressed: action.pressed, blocked: action.blocked }));
         })));
     }
     return createElement("div", { ...ui.at(), ref: root, role: "group", "aria-labelledby": ui.id("label") },

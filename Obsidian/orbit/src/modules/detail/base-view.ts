@@ -16,7 +16,8 @@ import { RepeatEditor } from "./repeat.ts";
 import { Blank } from "./blank.ts";
 import { FieldDrafts, type DraftSeen, type DraftTarget, type SavedDraft } from "./drafts.ts";
 import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
-import { arrange, controlOf, hasValue, nameOfField, takesNull, ticked } from "./rules.ts";
+import { buildFactRow } from "./row.ts";
+import { controlOf, hasValue, nameOfField } from "./rules.ts";
 import type { Screen } from "./screen.ts";
 
 type Empty = Record<string, never>;
@@ -39,7 +40,7 @@ export const words = {
   withWords: ["{name}，并写几句…", "{name} with a few words…"], gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   done: ["{says}，完成 {done} 个", "{says}, {done} done"], allDone: ["{says}，都完成了", "{says}, all done"], counted: ["{name} {n}", "{name} {n}"], more: ["另 {n} 项信息", "{n} more facts"], oneMore: ["另 1 项信息", "1 more fact"], rest: ["其余内容", "Everything else"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["更多信息", "More details"], edited: ["编辑完了", "Done editing"], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
-  goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
+  goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], where: ["所属位置", "Location"], out: ["移出“{title}”", "Take it out of {title}"],
   unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   versionsLabel: ["两个版本", "Two versions"], keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
@@ -111,6 +112,8 @@ export abstract class View {
   readonly #restoredTyped = new Map<string, string>();
   readonly #restoredSeen = new Map<string, DraftTarget>();
   readonly focusedRestored = state<ReadonlySet<string>>(new Set());
+  readonly narrow = state(false);
+  form: DetailForm | null = null;
   readonly #owner: string;
   readonly #me: State<string>;
 
@@ -131,6 +134,9 @@ export abstract class View {
   }
 
   get otherAccount(): boolean { return this.#me.value !== this.#owner; }
+  isPhone(): boolean { return this.form?.layer.hands.value.form === "phone"; }
+  isCompact(): boolean { return this.isPhone() || this.narrow.value; }
+  protected rowAction(_name: string): ToolbarAction | undefined { return undefined; }
   hasDraft(slot: string): boolean { return !this.otherAccount && this.drafts.entries.value.has(slot); }
   restoredDraft(slot: string): SavedDraft | undefined { return this.otherAccount || this.openSlips.value.has(slot) || this.#committing.value.has(slot) ? undefined : this.drafts.entries.value.get(slot); }
   #markCommitting(slot: string, active: boolean): void {
@@ -567,11 +573,29 @@ export abstract class View {
     }
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
-  sentence(said: Name, stateWord: Child | Words, where?: Child | Words): Child {
-    const places = placesOf(said.en);
-    const main = sentence(pair(said), Object.fromEntries(places.map(place => [place, place === "state" ? stateWord : place === "where" ? where : this.word(place)])) as never);
-    const notes = places.filter(place => place !== "state" && place !== "where").map(place => this.restoredFieldLine(place, true)).filter(Boolean);
-    return notes.length ? [main, ...notes] : main;
+  factRow(said: Name, stateProp: Property | null, whereProp: Property | null, lines: readonly Line[] = [], lineWords?: (line: Line) => Words): { readonly child: Child; readonly attached: ReadonlySet<string> } {
+    return buildFactRow({
+      fields: this.source.data.fields,
+      workspace: this.workspace,
+      me: this.source.stay.me,
+      compact: this.isCompact(),
+      language: this.screen.ui?.host?.language?.value ?? "en",
+      factsLabel: words.facts,
+      values: () => this.source.values(),
+      may: name => this.source.may(name),
+      whyNot: name => this.source.whyNot?.(name),
+      nameOf: name => this.nameOf(name),
+      said: (name, value) => this.said(name, value),
+      labelOf: (name, value) => this.source.nameOf(name, value),
+      opened: (name, close) => this.opened(name, close),
+      rowAction: name => this.rowAction(name),
+      restoredFieldLine: (name, named) => this.restoredFieldLine(name, named),
+      measure: (host, life) => {
+        const check = () => { const w = host.clientWidth; if (w > 0) this.narrow.value = w <= 420; };
+        check();
+        life.own(life.size(host, check));
+      },
+    }, said, stateProp, whereProp, lines, lineWords);
   }
   facts(names: readonly string[], label: Words = words.facts): Child {
     const values = this.source.values(), properties = names.map((name): Property => {
@@ -604,12 +628,15 @@ export abstract class View {
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }
-  adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: CloseSlip) => Child, more: readonly MenuLine[] = []): Child {
-    return names.length + more.length > 0 && h(Button, { key: "add", icon: "plus", label: this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add, onPress: menu(() => [...names.filter(name => this.offers(name, parts)).map(name => {
-      const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
-      if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : label, onPress: () => this.begin(name) };
-      return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
-    }), ...more]) });
+  adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: CloseSlip) => Child, more: readonly MenuLine[] = [], iconOnly = false): Child {
+    if (names.length + more.length === 0) return null;
+    const label = this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add;
+    const onPress = menu(() => [...names.filter(name => this.offers(name, parts)).map(name => {
+      const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), itemLabel = part?.data.add ? pair(part.data.name) : this.nameOf(name);
+      if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : itemLabel, onPress: () => this.begin(name) };
+      return { id: `detail.${name}`, label: itemLabel, onPress: (from: From) => popover({ title: itemLabel, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
+    }), ...more]);
+    return iconOnly ? h(UnfoldingAction, { key: "add", icon: "plus", words: "icon", label, onPress }) : h(Button, { key: "add", icon: "plus", label, onPress });
   }
   begin(_name: string): void {}
   offers(name: string, parts: readonly Part[]): boolean {

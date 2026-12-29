@@ -1,6 +1,7 @@
+import type { Mark } from "../../contracts/detail.ts";
 import type { DraftBase } from "../../contracts/editor.ts";
 import type { Name } from "../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, EditableWord, fill, h, menu, Native, parseNaturalDate, sentence, UnfoldingAction, type Child, type From, type Life, type ToolbarAction, type Words } from "../../ui/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, fill, h, menu, Native, parseNaturalDate, sentence, StateMark, type Child, type From, type Life, type Property, type ToolbarAction } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { DraftSeen, DraftTarget } from "./drafts.ts";
 import { arrange, controlOf, hasValue, takesNull } from "./rules.ts";
@@ -9,7 +10,6 @@ import { pair, View, words, type DetailForm } from "./base-view.ts";
 
 export class BlankView extends View {
   readonly blank: Blank;
-  form: DetailForm | null = null;
   #text: { focus(): void } | null = null;
 
   constructor(screen: Screen, blank: Blank, life: Life) {
@@ -57,23 +57,20 @@ export class BlankView extends View {
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }
-  override word(name: string): Child | Words {
-    const base = super.word(name), field = this.blank.data.fields[name]!;
-    if (!field.write || controlOf(field.type) !== "day" || !takesNull(this.blank.data, name) || !hasValue(this.source.values()[name]) || !this.source.may(name)) return base;
-    return [
-      base as Child,
-      h(UnfoldingAction, {
-        key: `${name}:clear`, icon: "x", label: words.clearDue, words: "icon",
-        onPress: ({ at, life }: From) => {
-          const place = at.closest(".orbit-sentence-pattern-place"), doc = at.ownerDocument;
-          this.blank.change(name, null);
-          life.frame(() => {
-            const word = place?.querySelector<HTMLElement>(".orbit-editable-word");
-            if (word && doc.activeElement === doc.body) word.focus({ preventScroll: true });
-          });
-        },
-      }),
-    ];
+  protected override rowAction(name: string): ToolbarAction | undefined {
+    const field = this.blank.data.fields[name]!;
+    if (!field.write || controlOf(field.type) !== "day" || !takesNull(this.blank.data, name) || !hasValue(this.source.values()[name]) || !this.source.may(name)) return undefined;
+    return {
+      id: `${name}:clear`, icon: "x", label: words.clearDue,
+      onPress: ({ at, life }: From) => {
+        const line = at.closest(".orbit-property-list-line"), doc = at.ownerDocument;
+        this.blank.change(name, null);
+        life.frame(() => {
+          const word = line?.querySelector<HTMLElement>(".orbit-editable-word");
+          if (word && doc.activeElement === doc.body) word.focus({ preventScroll: true });
+        });
+      },
+    };
   }
   get #hasDraftContent(): boolean {
     return this.blank.touched || this.drafts.entries.value.size > 0 || Object.values(this.asked).some(q => q.value.trim().length > 0) || Object.values(this.blank.values.value).some(hasValue);
@@ -159,16 +156,20 @@ export class BlankView extends View {
     const facts = [...arranged.facts, ...draftFacts], add = arranged.add.filter(name => !draftFacts.includes(name)), said = arranged.words;
     const path = Object.entries(fields).filter(([, field]) => field.in === "path").map(([name]) => name);
     const at = states ? String(values[states.field] ?? states.normal) : "", waits = screen.desk.waiting.value.filter(one => one.key !== blank.key).at(-1), trouble = blank.trouble.value;
-    const stateWord = states && h(EditableWord, { name: words.state, value: pair(states.options[at]!), change: { turn: menu(() => Object.entries(states.options).map(([id, name]) => ({ id: `detail.state.${id}`, label: pair(name), checked: id === at, onPress: () => { blank.change(states.field, id); } }))) as never } });
+    const stateProp: Property | null = states ? {
+      id: "state", name: words.state, value: pair(states.options[at]!),
+      sign: h(StateMark, { state: at as Mark, words: "none" }),
+      change: { turn: menu(() => Object.entries(states.options).map(([id, name]) => ({ id: `detail.state.${id}`, label: pair(name), checked: id === at, onPress: () => { blank.change(states.field, id); } }))) as never },
+    } : null;
+    const addBtn = this.adds([...path.filter(name => !hasValue(values[name])), ...add], [], () => undefined, [], this.isPhone());
     return [
       waits && h(AlertBar, { key: "waits", text: fill(words.unfinished, { title: waits.title ? asWritten(waits.title) : words.untitled }), exits: [{ label: words.goOn, onPress: () => screen.desk.resume(waits.key) }, { label: words.discard, onPress: () => screen.desk.forget(waits.key) }] }),
-      this.sentence(said, stateWord),
+      this.factRow(said, stateProp, null).child,
       this.facts([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]),
       ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
-      h(ActionRow, { key: `${kind}:foot`, label: words.doable },
-        h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) }),
-        this.adds([...path.filter(name => !hasValue(values[name])), ...add], [], () => undefined)),
+      h(ActionRow, { key: `${kind}:foot`, label: words.doable, ...(addBtn && { end: addBtn }) },
+        h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) })),
     ];
   }
 }

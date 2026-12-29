@@ -49,7 +49,6 @@ export class PageView extends View {
   #stepComposer: ComposerHandle | null = null;
   readonly #identity = state<IdentityReads | undefined>(undefined);
   readonly #identityTick = state(0);
-  form: DetailForm | null = null;
 
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
@@ -61,12 +60,14 @@ export class PageView extends View {
     this.page = page;
     const { drafts } = this;
     life.own(page.writes({ settle: () => drafts.settle(), get field() { return drafts.writing; } }));
+    const tabOf = (partName: string): string => page.parts.find(part => part.name === partName)?.data.tab?.id ?? partName;
     const reveal = derived(() => {
       void screen.desk.atTurn.value;
       const name = screen.desk.at.value?.split("/")[0];
-      if (name && page.parts.some(part => part.name === name)) return name;
+      if (name && page.parts.some(part => part.name === name)) return tabOf(name);
       const { folded, facts, advanced } = this.arranged.value;
-      return folded.find(part => this.restoredDraft(`add:${part}`)) ??
+      const draftPart = folded.find(part => this.restoredDraft(`add:${part}`));
+      return draftPart ? tabOf(draftPart) :
         ([...facts, ...advanced].some(field => this.restoredDraft(field) || this.restoredDraft(`add:${field}`)) ? "facts" : undefined);
     });
     life.effect(() => {
@@ -109,12 +110,19 @@ export class PageView extends View {
     return false;
   }
 
-  /** Where it belongs, as a word of its sentence: the nearest thing above it, one press away. */
-  where(): Child | Words | undefined {
+  whereProp(): Property | null {
     const step = shownOf(this.page.now.value)?.path.at(-1);
-    if (!step) return undefined;
+    if (!step) return null;
     const { title, item } = step;
-    return item ? h(ItemLink, { title, to: "task", bare: true, onOpen: beside => { this.go(item, beside); } }) : [`“${title}”`, title];
+    const label = item?.startsWith("project:") && this.page.data.fields["project"] ? this.nameOf("project")
+      : item && this.page.data.fields["parent"] ? this.nameOf("parent") : words.where;
+    return {
+      id: "where",
+      name: label,
+      icon: "folder",
+      quiet: false,
+      draw: item ? h(ItemLink, { title, to: "task", bare: true, onOpen: beside => { this.go(item, beside); } }) : asWritten(title),
+    };
   }
   /** The one line that puts it somewhere else, among what can be added while it is nowhere yet. */
   moves(placed: boolean): readonly MenuLine[] {
@@ -246,15 +254,20 @@ export class PageView extends View {
   steps(add: Child): Child {
     const now = this.page.now.value;
     if (now?.fate !== "here") return undefined;
-    return h(ActionRow, { label: words.doable },
-      ...this.offered(now.steps).map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) })),
-      add,
-      this.rare().length > 0 && h(UnfoldingAction, { key: "all", icon: "ellipsis", words: "icon", label: words.all, onPress: menu(() => this.rare()) }));
+    const offered = this.offered(now.steps);
+    const more = this.rare().length > 0 ? h(UnfoldingAction, { key: "all", icon: "ellipsis", words: "icon", label: words.all, onPress: menu(() => this.rare()) }) : null;
+    if (!offered.length) {
+      if (!add && !more) return undefined;
+      return h(ActionRow, { label: words.doable, ...(more && { end: more }) }, add);
+    }
+    const end = [add, more].filter(Boolean);
+    return h(ActionRow, { label: words.doable, ...(end.length > 0 && { end }) },
+      ...offered.map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) })));
   }
-  /** The next step and one beside it. All others stand in the list of what can be done. */
   offered(steps: readonly Step[]): readonly Step[] {
     const now = this.page.now.value, next = now?.fate === "here" ? now.next : undefined, plain = steps.filter(step => !step.rare);
-    return [...plain.filter(step => step.id === next), ...plain.filter(step => step.id !== next).slice(0, 1)];
+    const picked = [...plain.filter(step => step.id === next), ...plain.filter(step => step.id !== next).slice(0, 1)];
+    return this.isPhone() ? picked.slice(0, 1) : picked;
   }
   states(): readonly MenuLine[] {
     const now = this.page.now.value;
@@ -439,14 +452,93 @@ export class PageView extends View {
     const said = !n ? pair(data.name) : data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
-  folds(): readonly Fold[] {
-    const { page } = this, { folded, facts, advanced } = this.arranged.value, lines = shownOf(page.now.value)?.lines.slice(1) ?? [], n = facts.length + lines.length;
-    return [
-      ...folded.map(name => page.parts.find(part => part.name === name)!).map(part => ({ id: part.name, says: this.says(part), waits: part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done), draw: () => this.part(part) })),
-      ...n + advanced.length > 0 ? [{ id: "facts", says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced, draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced)] }] : [],
-    ];
+  countOf(part: Part): string | number | undefined {
+    const { page } = this, { name, data } = part;
+    if (page.rows[name]) {
+      const all = page.rows[name]?.value ?? [];
+      if (data.waits) {
+        const active = all.filter(row => row.mark !== "canceled");
+        const n = active.length, done = active.filter(row => row.over).length;
+        return n > 0 ? `${done}/${n}` : undefined;
+      }
+      return all.length > 0 ? all.length : undefined;
+    }
+    const own = page.counts[name]?.value;
+    return own !== undefined && own !== null && own !== "" ? own : undefined;
   }
-  part(part: Part): Child {
+  #addableFor(group: { readonly id: string; readonly grouped: boolean; readonly parts: readonly Part[] }): readonly Part[] {
+    const { page } = this;
+    if (!group.grouped) {
+      const only = group.parts[0]!;
+      return only.data.as === "rows" && only.data.add && page.may(only.name) ? [only] : [];
+    }
+    return page.parts.filter(part => part.data.tab?.id === group.id && (!part.data.for || part.data.for === this.workspace) && part.data.as === "rows" && Boolean(part.data.add) && page.may(part.name) && this.offers(part.name, page.parts));
+  }
+  #tabAddButton(addable: readonly Part[], key: string): Child {
+    if (!addable.length) return null;
+    if (addable.length === 1) {
+      const only = addable[0]!;
+      return h(Button, { key, icon: "plus", label: pair(only.data.add!.name), onPress: popover({ title: pair(only.data.add!.name), head: "heard", draw: close => this.add(only, close) }) });
+    }
+    return h(Button, { key, icon: "plus", label: words.add, onPress: menu(() => addable.map(one => ({ id: `detail.tab-add.${one.name}`, label: pair(one.data.add!.name), onPress: (from: From) => popover({ title: pair(one.data.add!.name), head: "heard", draw: close => this.add(one, close) })(from) }))) });
+  }
+  folds(attached?: ReadonlySet<string>): readonly Fold[] {
+    const { page } = this, { folded, facts, advanced } = this.arranged.value;
+    const rawLines = shownOf(page.now.value)?.lines ?? [];
+    const visibleLines = attached ? rawLines.filter(line => !line.of || !attached.has(line.of)) : rawLines;
+    const lines = visibleLines.slice(1), n = facts.length + lines.length;
+    type Group = { readonly id: string; readonly name: Words; readonly order: number; readonly grouped: boolean; readonly parts: Part[] };
+    const groups: Group[] = [], byTab = new Map<string, Group>();
+    for (const name of folded) {
+      const part = page.parts.find(one => one.name === name)!;
+      if (part.data.tab) {
+        let group = byTab.get(part.data.tab.id);
+        if (!group) {
+          group = { id: part.data.tab.id, name: pair(part.data.tab.name), order: part.data.tab.order ?? part.data.order, grouped: true, parts: [] };
+          byTab.set(part.data.tab.id, group);
+          groups.push(group);
+        }
+        group.parts.push(part);
+      } else {
+        groups.push({ id: part.name, name: pair(part.data.name), order: part.data.order, grouped: false, parts: [part] });
+      }
+    }
+    groups.sort((a, b) => a.order - b.order);
+    const hasFacts = n + advanced.length > 0;
+    const inlineAdd = this.isPhone() || (groups.length + (hasFacts ? 1 : 0)) <= 1;
+    const tabs: Fold[] = groups.map(group => {
+      const addable = this.#addableFor(group);
+      const end = !inlineAdd && addable.length > 0 ? () => this.#tabAddButton(addable, `end:${group.id}`) : undefined;
+      if (!group.grouped) {
+        const only = group.parts[0]!;
+        const count = this.countOf(only);
+        return {
+          id: group.id, name: group.name, says: this.says(only), ...(count !== undefined && { count }), ...(end && { end }),
+          waits: only.data.waits && (page.rows[only.name]?.value ?? []).some(row => row.tick && !row.tick.done),
+          draw: () => this.part(only, inlineAdd),
+        };
+      }
+      const total = group.parts.reduce((sum, part) => sum + (page.rows[part.name]?.value?.length ?? 0), 0);
+      const says: Words = [group.parts.map(part => this.says(part)[0]).join("，"), group.parts.map(part => this.says(part)[1]).join(", ")];
+      return {
+        id: group.id, name: group.name, says, ...(total > 0 && { count: total }), ...(end && { end }),
+        waits: group.parts.some(part => part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done)),
+        draw: () => [
+          ...group.parts.flatMap(part => [sentence(pair(part.data.name), {}, "side"), this.part(part, false)]),
+          inlineAdd && addable.length > 0 && h(ActionRow, { key: "add", label: group.name }, this.#tabAddButton(addable, "add")),
+        ],
+      };
+    });
+    if (hasFacts) {
+      tabs.push({
+        id: "facts", name: words.facts, ...(n > 0 && { count: n }),
+        says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced,
+        draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced)],
+      });
+    }
+    return tabs;
+  }
+  part(part: Part, showAdd = true): Child {
     const { page, screen } = this, { name, data, code } = part;
     if (data.as === "text") return this.written(name, "long");
     if (data.as === "own") {
@@ -479,7 +571,7 @@ export class PageView extends View {
         discard: h(Button, { label: words.discard, onPress: () => { this.drafts.clear(`add:${name}`, pendingAdd); } }),
       }, "side"),
       list({ ...this.rows(part), rows: page.rows[name]!.value ?? [] }),
-      data.add && page.may(name) && h(ActionRow, { key: "add", label: pair(data.name) }, h(Button, { icon: "plus", label: pair(data.add.name), onPress: popover({ title: pair(data.add.name), head: "heard", draw: close => this.add(part, close) }) })),
+      showAdd && data.add && page.may(name) && h(ActionRow, { key: "add", label: pair(data.name) }, h(Button, { icon: "plus", label: pair(data.add.name), onPress: popover({ title: pair(data.add.name), head: "heard", draw: close => this.add(part, close) }) })),
     ];
   }
 
@@ -507,18 +599,22 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { words: said, centre, add } = this.arranged.value, editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
-    const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
+    const stateProp: Property = !shown.state.whole && this.states().length
+      ? { id: "state", name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }
+      : { id: "state", name: words.state, quiet: false, draw: h(StateMark, { state: shown.state.mark, label: pair(shown.state.words) }) };
+    const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line));
+    const unattached = shown.lines.filter(line => !line.of || !attached.has(line.of));
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
-      this.sentence(said, stateWord, this.where()),
-      now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 1).map((line, at) => this.line(line, at)),
+      factsRow,
+      now.fate === "deleted" ? this.gone(now) : unattached.slice(0, 1).map((line, at) => this.line(line, at)),
       this.keptAfterDelete(now),
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
-      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
+      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false), this.isPhone())),
+      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds: this.folds(attached), open: this.#unfolded }),
     ];
   }
   gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {

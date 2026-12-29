@@ -682,17 +682,20 @@ test("a read-only text part without an empty hint appears only while it has word
 });
 
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
-  const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page), folds = () => view.folds().map(({ id, says, waits }) => [id, says[1], waits === true]);
+  const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [second] = await make({ title: "Second" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page);
+  const folds = () => view.folds().map(({ id, says, count, waits }) => [id, says[1], count ?? null, waits === true]);
   deepStrictEqual(folds(), []);
   await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false]]);
+  deepStrictEqual(folds(), [["relations", "waits for 1", 1, false]]);
+  await world.finish(page.add("related", { all: [{ key: second!, title: "Second", revision: here.me.get(tasks, second!)!.$.revision }] }));
+  deepStrictEqual(folds(), [["relations", "waits for 1, 1 related", 2, false]]);
   await make({ title: "Part", parent: key });
   await world.finish(page.change("tags", { add: ["plates"] }));
   await world.run();
-  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], ["facts", "1 more fact", false]]);
+  deepStrictEqual(folds(), [["subtasks", "1 subtask", "0/1", true], ["relations", "waits for 1, 1 related", 2, false], ["facts", "1 more fact", 1, false]]);
   await world.finish(page.take(page.rows["subtasks"]!.peek()![0]!.tick!.step!, click));
   await world.run();
-  deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", false]);
+  deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", "1/1", false]);
 });
 
 test("a page that one has emptied again is not kept", async () => {

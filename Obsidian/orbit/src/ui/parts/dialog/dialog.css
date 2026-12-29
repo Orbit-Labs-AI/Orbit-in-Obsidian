@@ -215,6 +215,10 @@
     background: var(--orbit-ground);
   }
 
+  .orbit-dialog[data-page] .orbit-dialog-text > .orbit-action-row > .orbit-button[data-tone="main"] {
+    flex: 1 1 auto;
+  }
+
   .orbit-dialog-text > .orbit-disclosure {
     margin-block-start: -6px;
   }
