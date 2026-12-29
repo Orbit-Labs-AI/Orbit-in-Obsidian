@@ -6,7 +6,7 @@ import { partial } from "../host/disk.ts";
 import { database, local, type Local } from "../host/local.ts";
 import { BuildMemory, observeLaunch, requireBuild, type BuildStorage, type Snapshot, type Starts } from "./build-memory.ts";
 
-const attempts = "orbit:attempt", rollback = "orbit:rollback";
+const attempts = "orbit:attempt", rollback = "orbit:rollback", maxProgramBytes = 64_000_000;
 
 function storage(app: App, supports: BuildStorage["supports"], desktop: boolean, signal: AbortSignal, id: string): BuildStorage {
   const { adapter, configDir } = app.vault;
@@ -19,7 +19,7 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
       await requirePlainFile((adapter as FileSystemAdapter).getBasePath(), file);
     }
     const stat = await adapter.stat(file);
-    requireBuild(stat?.type === "file" && stat.size > 0 && stat.size <= 8_000_000);
+    requireBuild(stat?.type === "file" && stat.size > 0 && stat.size <= maxProgramBytes);
     return file;
   };
   async function use<T>(run: (area: Local) => Promise<T>) {
@@ -33,7 +33,7 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     const installed = await path(name);
     requireBuild(!staged || !desktop);
     const bytes = await adapter.readBinary(staged ? beside : installed);
-    requireBuild(bytes.byteLength > 0 && bytes.byteLength <= 8_000_000);
+    requireBuild(bytes.byteLength > 0 && bytes.byteLength <= maxProgramBytes);
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   }
   return {

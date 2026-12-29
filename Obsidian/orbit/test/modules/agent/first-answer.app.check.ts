@@ -4,6 +4,7 @@ import { utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+import { VIEW } from "../comment/side-walk.ts";
 import type { StandIn } from "./stand-in.modules.ts";
 
 const [shots] = process.argv.slice(2);
@@ -11,7 +12,13 @@ const session = await openOrbitApp({ name: "first-answer", deadlineMs: 150_000, 
   "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n\n## Night rate\n\nDouble after ten.\n", "Notes/Tide.md": "# Tide\n",
 } });
 await installWith(session.pluginDir, resolve(import.meta.dirname, "stand-in.modules.ts"));
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "comment-"));
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "comment-"))
+  , SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`
+  , COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
+const composerFocused = (surface: string) => {
+  const active = document.activeElement as HTMLElement | null;
+  return !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
+};
 
 const rows = () => [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")].map(row => row.innerText.replace(/\s+/g, " ").trim());
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
@@ -26,7 +33,7 @@ const state = async (wanted: string, count: number) => {
   assert.fail(`no request is ${wanted}: ${JSON.stringify(is)}`);
 };
 const standIn = <K extends keyof StandIn>(what: K, ...input: unknown[]) => hand.run((what: string, input: unknown[]) => { const it = (window as any).standIn; if (typeof it[what] === "function") it[what](...input); else return it[what]; }, what, input);
-const entries = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].map(one => one.innerText.replace(/\s+/g, " ").trim()));
+const entries = () => hand.run((surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " [data-entry]")].map(one => one.innerText.replace(/\s+/g, " ").trim()), SURFACE);
 const mention = async (before: string, after: string) => {
   await letters(before + "@al");
   await hand.until("the list", () => [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")][0]?.innerText.includes("AlphainO"));
@@ -43,15 +50,18 @@ const steps: [string, () => Promise<void>][] = [
       await new Promise(done => setTimeout(done, 300));
       app.commands.executeCommandById("orbit:comment.open-new");
     });
-    await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
+    await hand.until("the box", composerFocused, SURFACE);
     await mention("", "how many boats pay?");
-    await hand.until("the line", shows, "stand-in, on the account ");
+    await hand.until("the line", (surface: string) => {
+      const text = document.querySelector<HTMLElement>(surface + " .orbit-composer-strip")?.innerText.replace(/\s+/g, " ") ?? "";
+      return text.includes("stand-in") && text.includes("on the account nobody · The words go to nowhere.example.");
+    }, SURFACE);
     await hand.picture("1-before-send");
   }],
   ["one press on Comment writes the words and starts one request", async () => {
     await hand.press("send", "Comment");
     await state("working", 1);
-    await hand.until("the question in the thread", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 1);
+    await hand.until("the question in the thread", (surface: string) => document.querySelector(surface)?.querySelectorAll("[data-entry]").length === 1, SURFACE);
     await hand.picture("2-at-work");
     await standIn("say", "Nine of");
     await hand.until("the growing words", shows, "Nine of");
@@ -60,12 +70,15 @@ const steps: [string, () => Promise<void>][] = [
   ["the finished answer stands below the question", async () => {
     await standIn("say", "Nine of the twelve boats pay.");
     await standIn("finish");
-    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine of the twelve boats pay."));
+    await hand.until("the answer", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.querySelectorAll("[data-entry]").length === 2 && document.body.innerText.includes("Nine of the twelve boats pay.");
+    }, SURFACE);
     await state("answered", 1);
     await hand.picture("4-answer");
   }],
   ["a request that is stopped writes nothing", async () => {
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("", "and at night?");
     await hand.press("reply", "Reply");
     await state("working", 2);
