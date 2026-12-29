@@ -133,8 +133,10 @@ export class AndroidSession {
     await until("WebView socket", () => this.shell("cat /proc/net/unix").includes("@" + socket));
     this.#port = this.#device("forward", "tcp:0", "localabstract:" + socket);
     const host = this.host;
+    await delay(2000);
     await host.attach(await this.target(), { native: true });
     await host.waitFor(() => document.readyState === "complete" && !!document.body.innerText && !!(window as any).Capacitor?.Plugins?.Preferences);
+    await delay(800);
     const opened = await host.eval(async path => {
       const plugins = (window as any).Capacitor.Plugins;
       await plugins.Filesystem.stat({ directory: null, path: path + "/Forms.md" });
@@ -143,14 +145,20 @@ export class AndroidSession {
         localStorage.setItem(key, value);
         await plugins.Preferences.set({ key, value });
       }
+      setTimeout(() => location.reload(), 50);
       return false;
     }, vault);
     if (!opened) {
-      await host.cdp!.send("Page.reload");
-      host.cdp!.close();
       await delay(3000);
+      host.cdp!.close();
+      const selection = this.ui();
+      if (selection.includes("OrbitSynthetic") && this.#tap(selection, 'text="Open vault"')) {
+        console.log("Opened OrbitSynthetic from the Android vault picker");
+        await delay(2000);
+      }
       await host.attach(await this.target(), { native: true });
     }
+    console.log("Android vault", await host.eval(() => [location.href, document.body.innerText.slice(0, 120), localStorage.getItem("mobile-selected-vault")]));
     await host.waitFor(() => (window as any).app?.workspace?.layoutReady, [], { label: "synthetic vault layout" });
     if (this.#tap(this.ui(), 'text="Trust author and enable plugins"')) {
       await host.eval(() => (window as any).app.setting?.close());
