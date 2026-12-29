@@ -1,4 +1,5 @@
 import { buildDayOfWorkSteps, DAY_OPEN_NOTE, DAY_OPEN_QUOTE, evaluateDayOfWork } from "./day-of-work.ts";
+import { describeAuthor, peerOf, peersOf, samePeerAuthor, type PeerIdentity } from "./identity.ts";
 import type {
   BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
 } from "./types.ts";
@@ -185,6 +186,19 @@ function checkCommentVisibleAuthor(
   return null;
 }
 
+function commentThreadEvidenceProblem(look: Look, expectedWords: readonly string[]): string | null {
+  const views = look.commentThreads ?? [];
+  const refused = views.find(view => !view.opened);
+  if (refused) return `thread ${refused.thread} could not be opened${refused.error ? `: ${refused.error}` : ""}`;
+  for (const words of expectedWords) {
+    const stored = look.comments.find(comment => comment.words === words);
+    if (!stored) continue;
+    const view = views.find(entry => entry.missing.includes(stored.id));
+    if (view) return `thread ${view.thread} did not show ${words} when opened`;
+  }
+  return null;
+}
+
 function checkCommentPairStructure(
   look: Look,
   expected: readonly { name: string; author: string; words: string }[]
@@ -202,18 +216,25 @@ function checkCommentPairStructure(
     if (comment.parent !== parent) return `${name} at another place in the thread`;
   }
   const words = expected.map(comment => comment.words);
-  if (JSON.stringify(look.shown) !== JSON.stringify(words)) return `other words in the comments pane: ${JSON.stringify(look.shown)}`;
+  if (JSON.stringify(look.shown) !== JSON.stringify(words)) {
+    const evidence = commentThreadEvidenceProblem(look, words);
+    return `other words in the comments pane: ${JSON.stringify(look.shown)}${evidence ? ` (${evidence})` : ""}`;
+  }
   return null;
 }
 
 function checkCommentPairAuthors(
   look: Look,
-  expected: readonly { name: string; author: string; words: string }[],
-  allowMissingVisible = false
+  expected: readonly { name: string; author: string; personId?: string | undefined; words: string }[],
+  allowMissingVisible = false,
+  peers: readonly PeerIdentity[] = []
 ): string | null {
-  for (const [index, { name, author, words }] of expected.entries()) {
+  for (const [index, { name, author, personId, words }] of expected.entries()) {
     const comment = look.comments[index];
-    if (comment && comment.author !== author) return `${name} from ${comment.author} instead of ${author}`;
+    if (comment && !samePeerAuthor(comment.author, { name: author, personId })) {
+      const described = peers.length ? describeAuthor(comment.author, peers) : comment.author;
+      return `${name} from ${described} instead of ${author}`;
+    }
     const paneErr = checkCommentVisibleAuthor(look, words, author, name, allowMissingVisible || !comment);
     if (paneErr) return paneErr;
   }
@@ -279,8 +300,9 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       ],
     },
     check(plan, reports) {
-      const question = { name: "the question", author: plan.people.here, words: plan.words.here.comment! };
-      const answer = { name: "the answer", author: plan.people.mini, words: plan.words.mini.comment! };
+      const peers = peersOf(plan, reports);
+      const question = { name: "the question", author: plan.people.here, personId: reports.here.personId, words: plan.words.here.comment! };
+      const answer = { name: "the answer", author: plan.people.mini, personId: reports.mini.personId, words: plan.words.mini.comment! };
       const commentsGap = findGap(reports, "comments");
       const checks: NamedCheck[] = [];
 
@@ -352,7 +374,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         if (authDiff) break;
         for (const side of sides) {
           const report = reports[side];
-          const diff = checkCommentPairAuthors(report.looks[moment]!, expected, Boolean(commentsGap));
+          const diff = checkCommentPairAuthors(report.looks[moment]!, expected, Boolean(commentsGap), peers);
           if (diff) { authDiff = `${label}, the app of ${report.person} (${side}) showed ${diff}`; break; }
         }
       }
@@ -826,6 +848,9 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       const otherCutOff = reports.mini.looks.whileOtherCutOff!;
       const cutOffComment = findSingleComment(cutOff, hereComment);
       const onlineComment = findSingleComment(otherCutOff, miniComment);
+      const herePeer = peerOf(plan, reports, "here");
+      const miniPeer = peerOf(plan, reports, "mini");
+      const peers = peersOf(plan, reports);
       let isoDiff: string | null = null;
       let isoUnproven: string | null = null;
       if (!hereEdited.note.includes(hereNote)) isoDiff = `right after editing while cut off, the app of ${reports.here.person} (here) lost its own note edit`;
@@ -853,7 +878,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         } else if (!nonEmpty(cutOffComment.id)) {
           isoDiff = `while cut off, the app of ${reports.here.person} (here) recorded an empty comment id`;
         } else if (!cutOff.shown.includes(hereComment)) {
-          isoDiff = `while cut off, the app of ${reports.here.person} (here) did not show its comment in the comments pane`;
+          const evidence = commentThreadEvidenceProblem(cutOff, [hereComment]);
+          isoDiff = `while cut off, the app of ${reports.here.person} (here) did not show its comment in the comments pane${evidence ? ` (${evidence})` : ""}`;
         } else if (otherCutOff.threads !== 1) {
           isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) showed ${otherCutOff.threads} threads instead of 1`;
         } else if (otherCutOff.comments.length !== 1 || !onlineComment) {
@@ -861,7 +887,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         } else if (!nonEmpty(onlineComment.id)) {
           isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) recorded an empty comment id`;
         } else if (!otherCutOff.shown.includes(miniComment)) {
-          isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) did not show its comment in the comments pane`;
+          const evidence = commentThreadEvidenceProblem(otherCutOff, [miniComment]);
+          isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) did not show its comment in the comments pane${evidence ? ` (${evidence})` : ""}`;
         }
       }
       checks.push(
@@ -910,7 +937,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           break;
         }
         if (after.shown.length !== 2 || !after.shown.includes(hereComment) || !after.shown.includes(miniComment)) {
-          keptDiff = `after reconnecting, the app of ${report.person} (${side}) showed other words in the comments pane: ${JSON.stringify(after.shown)}`;
+          const evidence = commentThreadEvidenceProblem(after, [hereComment, miniComment]);
+          keptDiff = `after reconnecting, the app of ${report.person} (${side}) showed other words in the comments pane: ${JSON.stringify(after.shown)}${evidence ? ` (${evidence})` : ""}`;
           break;
         }
       }
@@ -960,15 +988,15 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       let authDiff: string | null = null;
       let authUnproven: string | null = null;
       if (commentsGap) authUnproven ||= commentsGap.reason;
-      if (cutOffComment && cutOffComment.author !== plan.people.here) {
-        authDiff = `while cut off, the app of ${reports.here.person} (here) attributed its comment to ${cutOffComment.author} instead of ${plan.people.here}`;
+      if (cutOffComment && !samePeerAuthor(cutOffComment.author, herePeer)) {
+        authDiff = `while cut off, the app of ${reports.here.person} (here) attributed its comment to ${describeAuthor(cutOffComment.author, peers)} instead of ${plan.people.here}`;
       }
       if (!authDiff) {
         const paneErr = checkCommentVisibleAuthor(cutOff, hereComment, plan.people.here, `${plan.people.here}'s comment`, Boolean(commentsGap) || !cutOffComment);
         if (paneErr) authDiff = `while cut off, the app of ${reports.here.person} (here) had ${paneErr}`;
       }
-      if (!authDiff && onlineComment && onlineComment.author !== plan.people.mini) {
-        authDiff = `while here was cut off, the app of ${reports.mini.person} (mini) attributed its comment to ${onlineComment.author} instead of ${plan.people.mini}`;
+      if (!authDiff && onlineComment && !samePeerAuthor(onlineComment.author, miniPeer)) {
+        authDiff = `while here was cut off, the app of ${reports.mini.person} (mini) attributed its comment to ${describeAuthor(onlineComment.author, peers)} instead of ${plan.people.mini}`;
       }
       if (!authDiff) {
         const paneErr = checkCommentVisibleAuthor(otherCutOff, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !onlineComment);
@@ -981,12 +1009,12 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         const after = report.looks.after!;
         const cHere = findSingleComment(after, hereComment);
         const cMini = findSingleComment(after, miniComment);
-        if (cHere && cHere.author !== plan.people.here) {
-          authDiff = `after reconnecting, the app of ${report.person} (${side}) attributed ${plan.people.here}'s comment to ${cHere.author}`;
+        if (cHere && !samePeerAuthor(cHere.author, herePeer)) {
+          authDiff = `after reconnecting, the app of ${report.person} (${side}) attributed ${plan.people.here}'s comment to ${describeAuthor(cHere.author, peers)}`;
           break;
         }
-        if (cMini && cMini.author !== plan.people.mini) {
-          authDiff = `after reconnecting, the app of ${report.person} (${side}) attributed ${plan.people.mini}'s comment to ${cMini.author}`;
+        if (cMini && !samePeerAuthor(cMini.author, miniPeer)) {
+          authDiff = `after reconnecting, the app of ${report.person} (${side}) attributed ${plan.people.mini}'s comment to ${describeAuthor(cMini.author, peers)}`;
           break;
         }
         const herePaneErr = checkCommentVisibleAuthor(after, hereComment, plan.people.here, `${plan.people.here}'s comment`, Boolean(commentsGap) || !cHere);
@@ -1287,7 +1315,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         if (after.comments.length !== 1) { keptDiff = `after waking, the app of ${report.person} (${side}) showed ${after.comments.length} comments instead of 1`; break; }
         if (!nonEmpty(cMini.id)) { keptDiff = `after waking, the app of ${report.person} (${side}) had an empty comment id`; break; }
         if (!after.shown.includes(miniComment)) {
-          keptDiff = `after waking, the app of ${report.person} (${side}) showed other words in the comments pane: ${JSON.stringify(after.shown)}`;
+          const evidence = commentThreadEvidenceProblem(after, [miniComment]);
+          keptDiff = `after waking, the app of ${report.person} (${side}) showed other words in the comments pane: ${JSON.stringify(after.shown)}${evidence ? ` (${evidence})` : ""}`;
           break;
         }
       }
@@ -1332,8 +1361,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       let authDiff: string | null = null;
       let authUnproven: string | null = null;
       if (commentsGap) authUnproven ||= commentsGap.reason;
-      if (asleepComment && asleepComment.author !== plan.people.mini) {
-        authDiff = `while here was closed, the app of ${reports.mini.person} (mini) attributed its comment to ${asleepComment.author} instead of ${plan.people.mini}`;
+      if (asleepComment && !samePeerAuthor(asleepComment.author, peerOf(plan, reports, "mini"))) {
+        authDiff = `while here was closed, the app of ${reports.mini.person} (mini) attributed its comment to ${describeAuthor(asleepComment.author, peersOf(plan, reports))} instead of ${plan.people.mini}`;
       }
       if (!authDiff) {
         const paneErr = checkCommentVisibleAuthor(asleep, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !asleepComment);
@@ -1344,8 +1373,8 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         const report = reports[side];
         const after = report.looks.after!;
         const cMini = findSingleComment(after, miniComment);
-        if (cMini && cMini.author !== plan.people.mini) {
-          authDiff = `after waking, the app of ${report.person} (${side}) attributed ${plan.people.mini}'s comment to ${cMini.author}`;
+        if (cMini && !samePeerAuthor(cMini.author, peerOf(plan, reports, "mini"))) {
+          authDiff = `after waking, the app of ${report.person} (${side}) attributed ${plan.people.mini}'s comment to ${describeAuthor(cMini.author, peersOf(plan, reports))}`;
           break;
         }
         const paneErr = checkCommentVisibleAuthor(after, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !cMini);

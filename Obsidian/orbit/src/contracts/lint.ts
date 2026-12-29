@@ -56,8 +56,8 @@ export const lintRules = point<{ readonly rules: readonly NoteRule[] }, NoteRule
 /** The rules that every note has. Others come from the modules that know their part: references, interactive blocks, mentions, properties. */
 export const noteRules = [
   { id: "lint.conflict", level: "wrong", name: { zh: "合并冲突的标记", en: "Merge conflict markers" }, why: { zh: "两个版本叠在同一处。选定之前，Orbit 不读取这篇笔记里的任务，也不写入。", en: "Two versions overlap in one place. Until one is chosen, Orbit reads no tasks from this note and writes nothing to it." } },
-  { id: "lint.dead-embed", level: "wrong", name: { zh: "显示不出来的图片和嵌入", en: "Pictures and embeds that show nothing" }, why: { zh: "找不到文件、小标题或块，读者只看到空框。", en: "The file, heading or block can't be found, so readers see an empty frame." } },
-  { id: "lint.dead-link", level: "wrong", name: { zh: "打不开的链接", en: "Links that lead nowhere" }, why: { zh: "它们指向的文件、小标题、块或网址不存在。", en: "The file, heading, block or address they name isn't there." } },
+  { id: "lint.dead-embed", level: "wrong", name: { zh: "无法显示的图片和嵌入", en: "Pictures and embeds that show nothing" }, why: { zh: "找不到文件、小标题或块，读者只看到空框。", en: "The file, heading or block can't be found, so readers see an empty frame." } },
+  { id: "lint.dead-link", level: "wrong", name: { zh: "无法打开的链接", en: "Links that lead nowhere" }, why: { zh: "它们指向的文件、小标题、块或网址不存在。", en: "The file, heading, block or address they name isn't there." } },
   { id: "lint.duplicate-id", level: "wrong", name: { zh: "重复的块 ID", en: "Block IDs used twice" }, why: { zh: "链接只会打开第一处，到不了第二处。", en: "Links open the first place; the second can't be reached." } },
   { id: "lint.heading-skip", level: "hint", name: { zh: "跳级的小标题", en: "Skipped heading levels" }, why: { zh: "大纲和目录里会缺一层，读屏软件也会读错结构。", en: "The outline misses a level, and screen readers announce the wrong structure." } },
   { id: "lint.no-note", level: "hint", name: { zh: "指向尚未新建的笔记", en: "Links to notes that don't exist yet" }, why: { zh: "点开链接会新建一篇笔记；也可能是名称写错了。", en: "Opening this link creates a new note, or the note name may be misspelled." } },
@@ -96,7 +96,7 @@ export const checkNotes = operation({
   id: "lint.check", feature: "lint.check", does: "read", agent: "may", uses: [files, noteLinks],
   name: { zh: "检查笔记", en: "Check notes" },
   what: {
-    zh: "找出笔记里损坏的地方：打不开的链接、重复的块 ID、没有结束的代码、缺单元格的表格、写错的交互块等，并给出改法。只读取，不修改。写完或改完一篇笔记后用它检查一次；检查文件夹时只列出问题，改法要再按笔记检查一次。",
+    zh: "找出笔记里损坏的地方：无法打开的链接、重复的块 ID、没有结束的代码、缺单元格的表格、写错的交互块等，并给出改法。只读取，不修改。写完或改完一篇笔记后用它检查一次；检查文件夹时只列出问题，改法要再按笔记检查一次。",
     en: "Finds what is broken in notes, such as links that lead nowhere, block IDs used twice, code that never ends, tables that lack cells and mistakes in interactive blocks, and gives the repairs. It reads and changes nothing. Run it once after writing or changing a note. For a folder it lists the findings alone; check a note by itself to get its repairs.",
   },
   input: either(
@@ -116,7 +116,7 @@ export const checkNotes = operation({
     }), 10_000, { zh: "有问题的笔记", en: "The notes in which something was found" }),
     looked: whole(0, 10_000_000, { zh: "这次检查了多少篇", en: "How many notes were checked" }),
     left: whole(0, 10_000_000, { zh: "还有多少篇没有检查", en: "How many are left" }),
-    unread: list(notePath, 10_000, { zh: "暂时读不出来的笔记", en: "Notes that couldn't be read just now" }),
+    unread: list(notePath, 10_000, { zh: "暂时无法读取的笔记", en: "Notes that couldn't be read just now" }),
     next: orNull(text(1_100, { zh: "作为 after 传入以继续；全部检查完时为 null", en: "Pass it as `after` to go on; null at the end" })),
   }),
   refuses: { "no-folder": { zh: "没有这个文件夹。", en: "There is no such folder." }, "no-note": noNote },
@@ -156,7 +156,7 @@ export const putAside = operation({
 export const markInNotes = setting({
   id: "lint.mark-in-notes", feature: "lint.in-text", agent: "may", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 60,
   name: { zh: "在笔记里标出问题", en: "Mark problems in notes" },
-  what: { zh: "打不开的链接、没有结束的代码等问题在原处加下划线；可有可无的建议只在列表里。", en: "Links that lead nowhere, code that never ends and the like are underlined where they stand; mere suggestions stay in the list." },
+  what: { zh: "无法打开的链接、没有结束的代码等问题在原处加下划线；可有可无的建议只在列表里。", en: "Links that lead nowhere, code that never ends and the like are underlined where they stand; mere suggestions stay in the list." },
   says: {
     on: { zh: "编辑笔记时，Orbit {在原处标出问题}。", en: "While you edit a note, Orbit {marks problems where they stand}." },
     off: { zh: "编辑笔记时，Orbit {不标出问题}。", en: "While you edit a note, Orbit {marks no problems}." },
@@ -179,7 +179,7 @@ export const findingsView = view({ id: "lint.findings", feature: "lint.list", na
 export const lintModule = contract({
   id: "lint",
   name: { zh: "笔记检查", en: "Note checks" },
-  what: { zh: "列出笔记里损坏的地方，并按你的要求修好。", en: "Lists what is broken in a note and mends it when you ask." },
+  what: { zh: "列出笔记中的问题，并按你的要求修复。", en: "Lists what is broken in a note and repairs it when you ask." },
   needs: [docmodelModule],
   collections: [setAside],
   operations: { checkNotes, openChecks, putAside },
@@ -195,6 +195,6 @@ export const lintModule = contract({
   ],
   skill: {
     zh: "写完或改完一篇笔记后，用 lint.check 检查一次。把合适的 edits 原样交给 docmodel.patch，since 填得到的 version，一次改一处；没有改法的问题说给本人听，不要猜。hint 只在本人要求时才改，aside 的不要动。",
-    en: "After writing or changing a note, run lint.check once. Hand the fitting `edits` to docmodel.patch as they are, with the `version` you got as `since`, one finding at a time. Tell the person about findings without a repair instead of guessing. Mend a hint only if he asked for it, and leave alone what is set aside.",
+    en: "After writing or changing a note, run lint.check once. Hand the fitting `edits` to docmodel.patch as they are, with the `version` you got as `since`, one finding at a time. Tell the person about findings without a repair instead of guessing. Mend a hint only if the person asked for it, and leave alone what is set aside.",
   },
 });
