@@ -11,7 +11,7 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, pau
   function confirm() {
     if (paused?.()) throw markUnpublished(new Refusal("read-only", {
       en: "Orbit paused writes to check for team data. Your draft stays on this device.",
-      zh: "Orbit 已暂停写入，正在检查团队数据。草稿保留在本机。",
+      zh: "Orbit 已暂停写入，正在检查团队数据。草稿保留在这台设备上。",
     }));
     if (!writable()) { tell(lost); throw markUnpublished(new UnconfirmedSave(lost.en)); }
     files.confirm?.();
