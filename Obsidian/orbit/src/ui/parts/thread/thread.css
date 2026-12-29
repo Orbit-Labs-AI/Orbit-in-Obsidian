@@ -340,7 +340,7 @@
   }
 
   .orbit-thread-reaction[data-mine] {
-    background: var(--orbit-near);
+    background: var(--orbit-chosen);
     color: var(--orbit-ink);
     font-weight: 600;
   }
