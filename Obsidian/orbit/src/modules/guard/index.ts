@@ -1,6 +1,6 @@
 import {
   decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, portable, privateFolder,
-  setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
+  rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
@@ -10,7 +10,7 @@ type Decision = Of<typeof decideDeletions.input>["action"];
 type Loss = { path: string; device: string | null; version: string | undefined; record: boolean; kind: "gone" | "created" | "changed" };
 interface Review {
   batch: string; direction: Direction; since: string; why: "many" | "unexpected";
-  files: Map<string, Loss>; order: readonly Loss[];
+  files: Map<string, Loss>; order: readonly Loss[]; earlier: number;
   decided: Decision | null; applied?: boolean;
 }
 
@@ -145,11 +145,16 @@ export default implement(guardModule, context => {
     context.signal.throwIfAborted();
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
+    const pendingMoves: string[] = [];
     let unexpected = false, overlapping = false;
     for (const loss of goneFiles) {
       const { path, version, record } = loss, group = version && arrivals.get(version);
       if (group && !record && group.free > 0) { group.free--; continue; }
-      if (group && group.prior > 0 && !record) { group.prior--; if (earlier.length > rules.limit) hold(path, "unknown"); continue; }
+      if (group && group.prior > 0 && !record) {
+        group.prior--;
+        if (earlier.length > rules.limit) pendingMoves.push(path);
+        continue;
+      }
       if (group && group.held > 0) { group.held--; hold(path, "unknown"); continue; }
       missing.set(path, loss);
       unexpected ||= record;
@@ -167,6 +172,7 @@ export default implement(guardModule, context => {
       const next = missing.get(path);
       return version && next?.version === version && next.device === device && next.kind === kind;
     });
+    if (!same || old?.decided !== "confirm") for (const path of pendingMoves) hold(path, "unknown");
     if (same && old?.decided) {
       reviews.set(direction, { ...old, applied: true });
       if (old.decided === "restore") for (const { path, device } of missing.values()) hold(path, "restore", device);
@@ -174,7 +180,7 @@ export default implement(guardModule, context => {
       const why = unexpected ? "unexpected" : "many";
       if (!same) {
         const batch = digest([context.device, direction, since, ++next].join(":"));
-        reviews.set(direction, { batch, direction, since, why, files: missing, order: [...missing.values()], decided: null });
+        reviews.set(direction, { batch, direction, since, why, files: missing, order: [...missing.values()], earlier: earlier.length > rules.limit ? earlier.length : 0, decided: null });
       }
       for (const { path, device } of missing.values()) hold(path, why, device);
     } else reviews.delete(direction);
@@ -216,9 +222,9 @@ export default implement(guardModule, context => {
           git: { zh: "Git 同步和备份收发前都会检查私有文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
-          waiting: [...reviews.values()].map(({ batch, direction, since, order, why, decided }) => ({
-            batch, direction, since, count: order.length, says: guardReasons[why], decided,
-            files: order.slice(offset, offset + 100).map(({ path, device, record }) => ({ path, device, record })),
+          waiting: [...reviews.values()].map(({ batch, direction, since, order, why, decided, earlier }) => ({
+            batch, direction, since, count: order.length, earlier, says: earlier ? rollback : guardReasons[why], decided,
+            files: order.slice(offset, offset + 100).map(({ path, device, record, kind }) => ({ path, device, record, ...(kind !== "gone" && { earlier: true }) })),
           })),
         };
       },

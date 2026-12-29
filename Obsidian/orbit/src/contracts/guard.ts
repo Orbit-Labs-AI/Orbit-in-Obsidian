@@ -78,7 +78,7 @@ export const guardReasons = {
   excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
   unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
-  many: { zh: "这批删除触发了数量限额，请确认删除或恢复文件。", en: "This batch triggered the deletion limit. Review it and confirm or restore the files." },
+  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Review the files and confirm or restore." },
   unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
   restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
 } as const satisfies Record<string, Name>;
@@ -153,6 +153,7 @@ export const deletionLimit = setting({
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 
+export const rollback = { zh: "这批更改包含回退。确认将发送更改；恢复将采用服务器现状，包括已删除的文件。", en: "This batch includes earlier versions. Confirm to send the changes, or restore the server’s current state, including deletions." };
 const batch = text(160, { zh: "刚核对过的删除批次", en: "ID of the deletion batch just reviewed" });
 const words = shape({ zh: text(500), en: text(500) });
 const direction = one("going", "coming");
@@ -175,8 +176,8 @@ export const guardStatus = operation({
     limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
     setup: orNull(shape({ says: words, operation: text(80), input: shape({ for: one("team"), set: shape({ "guard.private-folder": text(200) }) }), role: one("maintainer") })),
     waiting: list(shape({
-      batch, direction, since: moment(), count, says: words, decided: orNull(action),
-      files: list(shape({ path: text(4096), device: orNull(text(256)), record: flag() }), 100),
+      batch, direction, since: moment(), count, earlier: maybe(count), says: words, decided: orNull(action),
+      files: list(shape({ path: text(4096), device: orNull(text(256)), record: flag(), earlier: maybe(flag()) }), 100),
     }), 2),
   }),
   example: { input: {} },
