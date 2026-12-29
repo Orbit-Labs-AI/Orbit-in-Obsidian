@@ -416,7 +416,7 @@ const IdentityPage = component(
       if (mode.value === "join" && naming) return naming.draw(mine);
       if (mode.value === "members" && listing) return listing.draw(head());
       if (mode.value === "groups" && grouping) return grouping.draw(head());
-      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
+      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined, mode.value === "invite" ? asked.invitedBy : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
