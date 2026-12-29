@@ -1,32 +1,32 @@
 import type { MarkdownReader } from "../contracts/export.ts";
 import { parse } from "./markdown/parser.ts";
 import { apply } from "./markdown/text.ts";
-import type { Block, Change, MarkdownTree } from "./markdown/tree.ts";
+import type { Block, Change, Inline, MarkdownTree } from "./markdown/tree.ts";
 
 export interface Diagram { readonly info: string; readonly source: string }
 export interface TravelWays {
-  /** \`github\` and what understands the same draws callouts, formulas, diagrams and footnotes itself; \`plain\` may be any editor or a mail. */
+  /** `github` and what understands the same draws callouts, formulas, diagrams and footnotes itself; `plain` may be any editor or a mail. */
   readonly reader: MarkdownReader;
   /** For the names of callouts that a reader doesn't know. */
   readonly language: "zh" | "en";
   /** Whether a single line end shows as a line break, as it does in Obsidian unless strict line breaks are on. */
   readonly breaks: boolean;
-  /** Where the picture of a diagram lies beside the text. Asked like the ways of \`outgo\`: call \`travel\` once, draw what \`diagrams\` names, call it again. Without an answer the source stays as code. */
+  /** Where the picture of a diagram lies beside the text. Asked like the ways of `outgo`: call `travel` once, draw what `diagrams` names, call it again. Without an answer the source stays as code. */
   readonly drawn?: (diagram: Diagram) => string | null;
 }
 export interface Travelled {
-  /** \`apply(text, changes)\`; without changes where the author's own way of writing shows everywhere. */
+  /** `apply(text, changes)`; without changes where the author's own way of writing shows everywhere. */
   readonly text: string;
   readonly changes: readonly Change[];
   readonly diagrams: readonly Diagram[];
 }
 /**
- * The second step on the way out. \`outgoing.ts\` has decided what leaves the vault; this only changes how it is written, so that
+ * The second step on the way out. `outgoing.ts` has decided what leaves the vault; this only changes how it is written, so that
  * it shows elsewhere what Obsidian showed. It brings nothing from the vault, and every word of the text is still there afterwards.
  */
 export type Travel = (text: string, ways: TravelWays) => Travelled;
 
-/** The address of each heading, in their order, as GitHub makes it: \`Tides & winds\` is \`tides--winds\`, and the second of the same name ends in \`-1\`. */
+/** The address of each heading, in their order, as GitHub makes it: `Tides & winds` is `tides--winds`, and the second of the same name ends in `-1`. */
 export type Slugs = (headings: readonly string[]) => readonly string[];
 
 export interface Part { readonly title: string; readonly text: string }
@@ -95,8 +95,8 @@ function fixEmphasis(text: string, part: { readonly from: number; readonly to: n
   fixMarker(text, part.from, part.to, marker, add);
 }
 
-function inlineParts(tree: MarkdownTree): readonly { readonly block: Block; readonly part: Extract<ReturnType<MarkdownTree["inline"]>[number], { kind: "emphasis" | "highlight" | "footnote" }> }[] {
-  const found: { block: Block; part: Extract<ReturnType<MarkdownTree["inline"]>[number], { kind: "emphasis" | "highlight" | "footnote" }> }[] = [];
+function inlineParts(tree: MarkdownTree): readonly { readonly block: Block; readonly part: Inline }[] {
+  const found: { block: Block; part: Inline }[] = [];
   for (const block of tree.blocks()) {
     if (block.kind !== "paragraph" && block.kind !== "cell" && block.kind !== "heading") continue;
     for (const part of tree.inline(block))
@@ -177,7 +177,7 @@ export const travel: Travel = (text, ways) => {
     definitions.push("[^" + label + "]: " + part.label);
   }
 
-  const emphasis = parts.filter(({ part }) => part.kind === "emphasis" && !guards(part.from, part.to));
+  const emphasis = parts.filter((entry): entry is { readonly block: Block; readonly part: Extract<Inline, { kind: "emphasis" }> } => entry.part.kind === "emphasis" && !guards(entry.part.from, entry.part.to));
   const crosses = (p: { readonly from: number; readonly to: number }, q: { readonly from: number; readonly to: number }): boolean =>
     (p.from < q.from && q.from < p.to && p.to < q.to) || (q.from < p.from && p.from < q.to && q.to < p.to);
   const crossing = new Set<number>();
