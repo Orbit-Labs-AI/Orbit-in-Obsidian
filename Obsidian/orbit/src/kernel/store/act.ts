@@ -10,6 +10,11 @@ export interface By {
 export type AboutPaths = Readonly<Record<string, readonly ActId[]>>;
 export interface Origin {
   readonly from: string; readonly place: string; readonly by?: By; readonly at?: string; readonly sum: string;
+  readonly edition?: "team" | "personal";
+  readonly rev?: number;
+  readonly bound?: string;
+  readonly marks?: Readonly<Record<string, string>>;
+  readonly unresolved?: readonly string[];
   readonly made?: { readonly by?: By; readonly at?: string };
 }
 
@@ -41,6 +46,8 @@ export interface Act {
   readonly hops?: number;
   readonly after?: ActId;
   readonly undoes?: ActId;
+  readonly solo?: string;
+  readonly link?: { readonly author: string; readonly groups: readonly string[] };
   readonly words?: string;
   readonly do: readonly Change[];
 }
@@ -68,7 +75,13 @@ const isChange = (x: unknown): x is Change =>
   && (x.over === undefined || (plain(x.over) && Object.values(x.over).every(ids)))
   && (x.for === undefined || (plain(x.for) && Object.values(x.for).every(about => plain(about) && Object.values(about).every(list =>
     Array.isArray(list) && list.every(id => id === "this" || valid(id) || (typeof id === "string" && id.startsWith("?") && valid(id.slice(1))))))))
-  && (x.old === undefined || (plain(x.old) && oldAuthor(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum) && (x.old.made === undefined || oldAuthor(x.old.made))));
+  && (x.old === undefined || (plain(x.old) && oldAuthor(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum)
+    && (x.old.bound === undefined || typeof x.old.bound === "string" && x.old.bound.length <= 200)
+    && (x.old.rev === undefined || Number.isSafeInteger(x.old.rev) && Number(x.old.rev) > 0)
+    && (x.old.edition === undefined || x.old.edition === "team" || x.old.edition === "personal")
+    && (x.old.marks === undefined || plain(x.old.marks) && Object.values(x.old.marks).every(mark => typeof mark === "string"))
+    && (x.old.unresolved === undefined || Array.isArray(x.old.unresolved) && x.old.unresolved.every(key => typeof key === "string"))
+    && (x.old.made === undefined || oldAuthor(x.old.made))));
 
 export function readLine(line: string): Act | Seal | "newer" | "broken" {
   let x: unknown;
@@ -80,6 +93,8 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
     && Number.isInteger(x.n) && Number(x.n) > 0 && Number(x.n) <= LAST_N
     && typeof x.op === "string" && typeof x.device === "string" && typeof x.via === "string"
     && (x.words === undefined || (typeof x.words === "string" && x.words.length <= 20_000))
+    && (x.solo === undefined || (typeof x.solo === "string" && /^[a-z0-9]{24}$/.test(x.solo)))
+    && (x.link === undefined || plain(x.link) && typeof x.link.author === "string" && Array.isArray(x.link.groups) && x.link.groups.every(g => typeof g === "string" && /^[a-z0-9]{24}$/.test(g)))
     && [x.after, x.cause, x.undoes].every(id => id === undefined || valid(id))
     && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
     && (x.req === undefined || (sum(x.req) && sum(x.sum))) && (x.skips === undefined || ids(x.skips))

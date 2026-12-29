@@ -265,9 +265,12 @@ export const layers: readonly Proof[] = [
     const seen = new Set<string>();
     for (let step = 0; step < 14; step += 1) { await screen.key(step < 7 ? "Tab" : "Shift+Tab"); assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true); seen.add(await screen.run(() => document.activeElement!.textContent || document.activeElement!.id) ?? ""); }
     assert.equal(seen.size, 7, "three fields and four buttons");
-    await screen.run(() => document.querySelector<HTMLElement>("#aside-button")!.focus());
-    await screen.rest(30);
-    assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true);
+    for (const _ of [1, 2, 3]) await screen.key("Tab");
+    assert.equal(await screen.run(() => {
+      const had = document.activeElement!;
+      document.querySelector<HTMLElement>("#aside-button")!.focus();
+      return had.closest(".orbit-dialog") !== null && document.activeElement === had;
+    }), true, "the focus goes back to where it was in the dialog");
     await screen.key("Escape");
   } },
   { name: "Tab continues past a scrollable formula inside a dialog in both directions and still wraps at the ends", async run({ screen }) {
@@ -285,7 +288,7 @@ export const layers: readonly Proof[] = [
               orbit.createElement("div", { id: "formula", style: { overflowX: "auto", width: "160px" } },
                 orbit.createElement("div", { style: { width: "480px", whiteSpace: "nowrap" } }, "integral from zero to one x dx = 1/2 plus long terms"))),
             orbit.createElement("article", { id: "entry-2", tabIndex: 0 }, "Later reply"),
-            orbit.createElement("textarea", { id: "composer", rows: 2 })),
+            orbit.createElement("div", { id: "composer", contenteditable: "true", role: "textbox" })),
         });
       });
       await screen.rest(80);
