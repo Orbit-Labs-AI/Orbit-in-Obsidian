@@ -344,6 +344,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
     "memory.looks", "mention.links", "mention.put-away", "mention.sendings",
+    "message.drafts",
     "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers",
     "ops.questions", "project.projects", "review.reviews", "review.texts", "search.recent", "search.saved",
     "tool.approvals", "tool.plans", "ui.looks",

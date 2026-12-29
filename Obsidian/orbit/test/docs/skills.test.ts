@@ -24,6 +24,7 @@ const expectedSkills = [
   "discuss",
   "look-after-vault",
   "work-with-agents",
+  "remember",
 ] as const;
 
 const registryModules = new Set<string>(
@@ -156,7 +157,7 @@ function findFaults(en: string, zh: string, expectedName?: string): string[] {
   return faults;
 }
 
-test("all seven bilingual skill pairs exist and contain no extra files", () => {
+test("the skills directory contains exactly the expected bilingual pairs", () => {
   const actual = readdirSync(skillsDir).sort();
   const expected = expectedSkills.flatMap(name => [`${name}.md`, `${name}.zh-CN.md`]).sort();
   assert.deepEqual(actual, expected);
@@ -214,6 +215,9 @@ test("served() toggles required and optional modules cleanly in both languages",
     const text = readFileSync(join(skillsDir, `work-on-task${language === "en" ? "" : ".zh-CN"}.md`), "utf8");
     const noComment = served(text, id => id !== "comment", language)!;
     assert.ok(!/comment|thread|评论|讨论/.test(noComment), noComment);
+    const remember = readFileSync(join(skillsDir, `remember${language === "en" ? "" : ".zh-CN"}.md`), "utf8");
+    assert.doesNotMatch(served(remember, id => id !== "team", language)!, /`lent`/);
+    assert.match(served(remember, () => true, language)!, /`lent`/);
   }
 });
 

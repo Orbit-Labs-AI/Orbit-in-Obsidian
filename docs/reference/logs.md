@@ -11,6 +11,13 @@ Shows by program what agents and modules did and where each piece of work stands
 | Availability | Can be switched off |
 | Platforms | 5 all, 1 different ([details](platforms.md)) |
 
+## Commands
+
+| ID | Name | Shortcut | Operation | When |
+| --- | --- | --- | --- | --- |
+| `logs.open` | Open Logs and state | — | `logs.open` | — |
+| `logs.open-state` | Open current state | — | `logs.open` | — |
+
 ## Operations
 
 ### Clear device error log (`logs.clear-incidents`)
@@ -79,6 +86,199 @@ No input.
 ```json
 {
   "input": {}
+}
+```
+
+### Build a report excerpt (`logs.export-report`)
+
+Formats a chosen slice of logs, runs and state for copying; strips names, paths and contents unless the person ticks them in.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `logs.report` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `day` | `date` | No | Which day to load; today if omitted |
+| `kind` | `enum: mine \| agent \| incoming \| failed` | No | Filter by kind |
+| `person` | `string (<= 80)` | No | Person ID |
+| `agent` | `string (<= 80)` | No | Agent ID |
+| `item` | `string (<= 500)` | No | Item or file key |
+| `runs` | `array<string> (<= 20)` | No | — |
+| `includeState` | `boolean` | No | Include current state summary |
+| `includeNames` | `boolean` | No | Include member names, paths and titles (off by default) |
+| `includeContents` | `boolean` | No | Include question summaries and error messages (off by default) |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `text` | `string (<= 128000)` | Yes | — |
+| `bytes` | `integer (0..128000)` | Yes | — |
+| `redacted` | `object` | Yes | — |
+| `counts` | `object` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `agent-unredacted` | An agent may only read a redacted report, never names or contents. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "day": "2026-12-29",
+    "includeState": true
+  }
+}
+```
+
+### Read one agent run (`logs.get-run`)
+
+Returns one agent run's question, read sources, written acts, duration, cost and outcome.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `logs.runs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `run` | `key(run)` | No | — |
+| `request` | `key(request)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `run` | `key(run)` | Yes | — |
+| `request` | `key(request)` | Yes | — |
+| `agent` | `string (<= 80)` | Yes | Agent ID |
+| `person` | `string (<= 80)` | Yes | Person ID |
+| `started` | `date-time` | Yes | — |
+| `ended` | `date-time \| null` | Yes | — |
+| `durationMs` | `integer (>= 0) \| null` | Yes | — |
+| `outcome` | `enum: running \| answered \| stopped \| failed` | Yes | — |
+| `why` | `string (<= 80) \| null` | Yes | — |
+| `model` | `string (<= 200) \| null` | Yes | — |
+| `question` | `string (<= 400)` | Yes | — |
+| `read` | `array<object> (<= 64)` | Yes | — |
+| `changed` | `array<object> (<= 64)` | Yes | — |
+| `steps` | `integer (0..10000)` | Yes | — |
+| `answer` | `string (<= 500) \| null` | Yes | Item or file key |
+| `answerState` | `string (<= 40) \| null` | Yes | — |
+| `usage` | `object \| null` | Yes | — |
+| `private` | `boolean` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-found` | This run trace was not found on this device. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "run": "run:demo1"
+  }
+}
+```
+
+### List log entries (`logs.list`)
+
+Lists what I did, what my agents did, incoming changes and failures one day at a time, enforcing privacy.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `logs.acts` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `day` | `date` | No | Which day to load; today if omitted |
+| `kind` | `enum: mine \| agent \| incoming \| failed` | No | Filter by kind |
+| `person` | `string (<= 80)` | No | Person ID |
+| `agent` | `string (<= 80)` | No | Agent ID |
+| `item` | `string (<= 500)` | No | Item or file key |
+| `before` | `string (<= 300)` | No | Cursor returned by the previous page |
+| `limit` | `integer (1..200)` | No | Max entries, 50 by default |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `day` | `date` | Yes | — |
+| `entries` | `array<object> (<= 200)` | Yes | — |
+| `next` | `string (<= 300) \| null` | Yes | — |
+| `daysAvailable` | `array<date> (<= 366)` | Yes | — |
+| `droppedOnDay` | `integer (0..1000000)` | Yes | — |
+| `incomplete` | `boolean` | Yes | — |
+| `missing` | `array<object> (<= 50)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "day": "2026-12-29",
+    "kind": "agent",
+    "limit": 20
+  }
+}
+```
+
+### Open Logs and state (`logs.open`)
+
+Opens the Logs and state page, optionally focused on a tab, day, item or agent run.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `logs.acts` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tab` | `enum: log \| state` | No | — |
+| `day` | `date` | No | Which day to load; today if omitted |
+| `kind` | `enum: mine \| agent \| incoming \| failed` | No | Filter by kind |
+| `person` | `string (<= 80)` | No | Person ID |
+| `agent` | `string (<= 80)` | No | Agent ID |
+| `item` | `string (<= 500)` | No | Item or file key |
+| `run` | `key(run)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "tab": "state"
+  },
+  "output": {
+    "shown": "here"
+  }
 }
 ```
 
@@ -191,6 +391,62 @@ Records an agent run's question summary, read sources, written acts and timestam
   }
 }
 ```
+
+### Remove local incident entries referencing erased records (`logs.scrub-incidents`)
+
+Removes local incident entries referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `logs.incidents` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `incidents` | `array<object> (<= 30)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself records program log entries. |
+
+### Remove local run traces referencing erased records (`logs.scrub-runs`)
+
+Removes local run traces referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `logs.runs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runs` | `array<key(run)> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself records program log entries. |
 
 ### Read current state (`logs.state`)
 

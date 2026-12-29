@@ -13,17 +13,18 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`agent`](agent.md) | 17 | 15 | 2 | 0 |
 | [`alphaino`](alphaino.md) | 14 | 12 | 2 | 0 |
 | [`anchor`](anchor.md) | 12 | 11 | 1 | 0 |
-| [`auth`](auth.md) | 4 | 4 | 0 | 0 |
+| [`auth`](auth.md) | 13 | 11 | 2 | 0 |
 | [`board`](board.md) | 41 | 0 | 0 | 41 |
 | [`calendar`](calendar.md) | 13 | 11 | 2 | 0 |
+| [`cite`](cite.md) | 17 | 16 | 1 | 0 |
 | [`comment`](comment.md) | 26 | 24 | 2 | 0 |
 | [`component`](component.md) | 10 | 10 | 0 | 0 |
 | [`compose`](compose.md) | 13 | 10 | 3 | 0 |
 | [`config`](config.md) | 16 | 14 | 2 | 0 |
-| [`context`](context.md) | 4 | 0 | 0 | 4 |
+| [`context`](context.md) | 4 | 4 | 0 | 0 |
 | [`decision`](decision.md) | 37 | 0 | 0 | 37 |
 | [`delivery`](delivery.md) | 7 | 7 | 0 | 0 |
-| [`detail`](detail.md) | 13 | 0 | 0 | 13 |
+| [`detail`](detail.md) | 13 | 11 | 2 | 0 |
 | [`diagram`](diagram.md) | 19 | 15 | 4 | 0 |
 | [`docmodel`](docmodel.md) | 13 | 13 | 0 | 0 |
 | [`document`](document.md) | 10 | 0 | 0 | 10 |
@@ -45,6 +46,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`lifecycle`](lifecycle.md) | 11 | 10 | 1 | 0 |
 | [`lint`](lint.md) | 10 | 10 | 0 | 0 |
 | [`logs`](logs.md) | 6 | 5 | 1 | 0 |
+| [`memory`](memory.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.md) | 20 | 0 | 0 | 20 |
 | [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
@@ -56,8 +58,9 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`property`](property.md) | 12 | 0 | 0 | 12 |
 | [`review`](review.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.md) | 9 | 9 | 0 | 0 |
+| [`search`](search.md) | 21 | 15 | 6 | 0 |
 | [`split`](split.md) | 26 | 0 | 0 | 26 |
-| [`store`](store.md) | 30 | 30 | 0 | 0 |
+| [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
 | [`system`](system.md) | 29 | 0 | 0 | 29 |
 | [`task`](task.md) | 52 | 0 | 0 | 52 |
@@ -66,7 +69,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 968 | 492 | 123 | 353 |
+| Total | 1035 | 565 | 134 | 336 |
 
 ## Differences by module
 
@@ -96,12 +99,25 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `anchor.follow-versions` | Follow the passage through the edit history | Tablet, Phone | Another way | through Obsidian Sync, File recovery and the versions that Orbit keeps, because a phone or tablet has no Git |
 
+### Accounts (`auth`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `auth.github-auto` | Auto-connect GitHub when opening the view | Tablet, Phone | Another way | enter an access token instead of using desktop sign-in programs. |
+| `auth.github-connect` | Connect a GitHub account | Tablet, Phone | Another way | enter an access token instead of using desktop sign-in programs. |
+
 ### Calendar and reminders (`calendar`)
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `calendar.dialog` | My reminders: a number in the status bar and a dialog | Tablet, Phone | Another way | there is no status bar; the command opens the dialog |
 | `calendar.file` | Save the calendar as an .ics file | Tablet, Phone | Another way | the file is put into the vault and shared from there |
+
+### Citations (`cite`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `cite.zotero` | Search Zotero on this computer | Tablet, Phone | Another way | Search a Zotero export in the vault or use references already kept. |
 
 ### Comments (`comment`)
 
@@ -125,6 +141,14 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `config.device-sync-choice` | Persist device-local sync choice safely | Tablet, Phone | Another way | keep the device choice locally and use Obsidian Sync rather than running Git here |
 | `config.obsidian-shared` | Share team Obsidian app settings and themes | Tablet, Phone | Another way | Obsidian Sync carries the app settings supported by this device; Git verification runs on a computer |
+
+### Details (`detail`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `detail.beside` | Two items side by side | Phone | Another way | it opens in place, with the way back |
+| `detail.beside` | Two items side by side | Tablet | Another way | — |
+| `detail.side` | Hold details at the side | Phone | Another way | the sidebar is the drawer of Obsidian |
 
 ### Diagrams (`diagram`)
 
@@ -308,6 +332,17 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `review.explorer-list` | In-pane review list with badge count | Phone | Another way | the Inbox lists the same notes |
 | `review.trajectory` | Inspect versions, comments and verdicts on one timeline | Tablet, Phone | Another way | versions from Obsidian Sync and kept copies, because phones and tablets have no Git |
+
+### Search (`search`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `search.files` | Search the words in attachments | Tablet, Phone | Another way | — |
+| `search.keep-up` | Search keeps up with changes | Tablet, Phone | Another way | it reads when somebody searches, not at the start, and lets go two minutes later |
+| `search.magnifier` | The magnifier opens Orbit's search | Phone | Another way | the search stands in the left drawer, without a hotkey |
+| `search.meaning` | Find by meaning | Tablet, Phone | Not available | vectors take more memory than a phone gives; words, names and pinyin are searched there |
+| `search.open-place` | Open at the place | Tablet, Phone | Another way | there is no second window, so a new tab opens |
+| `search.rerank` | Let a model put the finds in order | Tablet, Phone | Not available | ordering finds with a model server of your own needs a computer |
 
 ### Sync and backup (`sync`)
 

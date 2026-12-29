@@ -9,13 +9,15 @@ Orbit keeps your notes as ordinary Markdown files inside your vault and disables
 | Data | Location | Synced with vault? |
 | --- | --- | --- |
 | Notes and attachments | Ordinary Markdown and asset files in your vault | Only if you use a sync service |
-| Shared Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit/log/` inside your vault (`Orbit/README.md` explains the folder) | Yes, via Git (required for team spaces) or personal Obsidian Sync when `Sync all other types` is enabled |
-| Private Orbit records | `Orbit/private/log/` inside your vault (folder separation is not encryption) | Excluded from team Git sync; synced across your own devices in a personal vault with Obsidian Sync |
+| Shared Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit-Ob/log/` inside your vault (you can generate `Orbit-Ob/README.md` to explain the folder) | Yes, via Git (required for team spaces) or personal Obsidian Sync when `Sync all other types` is enabled |
+| Private Orbit records | `Orbit-Ob/private/log/` inside your vault (folder separation is not encryption) | Excluded from team Git sync; can sync across your own devices in a personal vault with Obsidian Sync |
 | Plugin files | `<vault>/.obsidian/plugins/orbit/` (`main.js`, `manifest.json`, `styles.css`) | Only if plugin sync is turned on |
 | Device-local state (device ID, sync choice, recovery records) | Obsidian WebView `localStorage` and `IndexedDB` (including `private/pages-recovery/<id>.json` before rewriting a note) | No |
 | Model API keys | Obsidian `secretStorage` / operating system keychain | No |
 
-Removing a vault folder deletes its notes and `Orbit/` records; Obsidian may keep a small amount of device-local WebView data for that vault. Remove connected model accounts first so their keys leave the keychain.
+Before sharing the vault or its history, exclude both `Orbit-Ob/private/` and the older `Orbit/private/`. Check the history for copies of private files.
+
+Removing a vault folder deletes its notes and `Orbit-Ob/` records; Obsidian may keep a small amount of device-local WebView data for that vault. Remove connected model accounts first so their keys leave the keychain.
 
 ## Usage data
 

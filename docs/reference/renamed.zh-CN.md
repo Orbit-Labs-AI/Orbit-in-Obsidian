@@ -11,7 +11,6 @@
 | `personal/orbit-board/command/new-choice` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
 | `personal/orbit-board/command/new-task` | 命令 | [`task.new`](task.zh-CN.md) | — |
 | `personal/orbit-board/command/open-board` | 命令 | [`board.open`](board.zh-CN.md) | — |
-| `personal/orbit-board/command/refresh-board` | 命令 | 已停用 | 看板自己保持最新。 |
 | `personal/orbit-board/command/refresh-board` | 命令 | [`board.refresh`](board.zh-CN.md) | — |
 | `personal/orbit-board/link/obsidian://orbit-board` | 链接 | [`board.link`](board.zh-CN.md) | — |
 | `personal/orbit-board/view/orbit-board` | 视图 | [`board.main`](board.zh-CN.md) | — |
@@ -34,6 +33,7 @@
 | `personal/orbit-notify/setting/enabled` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | 设置 | [`notify.agents`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
+| `personal/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
 | `personal/orbit-notify/setting/previews` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/view/orbit-notify-activity` | 视图 | [`activity.main`](activity.zh-CN.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | 视图 | [`inbox.main`](inbox.zh-CN.md) | — |
@@ -150,7 +150,7 @@
 | `personal/orbit-split-explorer/command/show-audits` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
 | `personal/orbit-split-explorer/command/show-history` | 命令 | 已停用 | 在分栏视图的菜单里。 |
 | `personal/orbit-split-explorer/command/show-records` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
-| `personal/orbit-split-explorer/command/show-review` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
+| `personal/orbit-split-explorer/command/show-review` | 命令 | [`review.open-list`](review.zh-CN.md) | — |
 | `personal/orbit-split-explorer/command/toggle-section-agent` | 命令 | 已停用 | 按一下这一栏的标题。 |
 | `personal/orbit-split-explorer/command/toggle-section-middle` | 命令 | 已停用 | 按一下这一栏的标题。 |
 | `personal/orbit-split-explorer/command/toggle-section-upper` | 命令 | 已停用 | 按一下这一栏的标题。 |
@@ -174,7 +174,6 @@
 | `personal/orbit-tweet-card/setting/offline` | 设置 | [`card.fetch-online`](card.zh-CN.md) | — |
 | `team/orbit-board/command/new-task` | 命令 | [`task.new`](task.zh-CN.md) | — |
 | `team/orbit-board/command/open-board` | 命令 | [`board.open`](board.zh-CN.md) | — |
-| `team/orbit-board/command/refresh-board` | 命令 | 已停用 | 看板自己保持最新。 |
 | `team/orbit-board/command/refresh-board` | 命令 | [`board.refresh`](board.zh-CN.md) | — |
 | `team/orbit-board/link/obsidian://orbit-board` | 链接 | [`board.link`](board.zh-CN.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
@@ -338,6 +337,7 @@
 | `team/orbit-notify/setting/kinds.mention` | 设置 | [`notify.mentions`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.task` | 设置 | [`notify.tasks`](notify.zh-CN.md) | — |
+| `team/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
 | `team/orbit-notify/setting/previews` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | 视图 | [`activity.main`](activity.zh-CN.md) | — |
 | `team/orbit-notify/view/orbit-notify-inbox` | 视图 | [`inbox.main`](inbox.zh-CN.md) | — |
@@ -362,7 +362,7 @@
 | `team/orbit-split-explorer/command/show-audits` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
 | `team/orbit-split-explorer/command/show-history` | 命令 | 已停用 | 在分栏视图的菜单里。 |
 | `team/orbit-split-explorer/command/show-records` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
-| `team/orbit-split-explorer/command/show-review` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
+| `team/orbit-split-explorer/command/show-review` | 命令 | [`review.open-list`](review.zh-CN.md) | — |
 | `team/orbit-split-explorer/command/toggle-section-agent` | 命令 | 已停用 | 按一下这一栏的标题。 |
 | `team/orbit-split-explorer/command/toggle-section-middle` | 命令 | 已停用 | 按一下这一栏的标题。 |
 | `team/orbit-split-explorer/command/toggle-section-upper` | 命令 | 已停用 | 按一下这一栏的标题。 |
@@ -432,7 +432,6 @@
 | 旧版本 | 旧插件 | 旧键名 | 去向 |
 | --- | --- | --- | --- |
 | 团队版与个人版 | `orbit-board` | `projectRoot` | 改为数据记录 |
-| 团队版与个人版 | `orbit-notify` | `openIn` | 自动记住上次选择 |
 | 团队版与个人版 | `orbit-notify` | `schema` | 改为状态记录 |
 | 团队版与个人版 | `orbit-split-explorer` | `labels` | 由程序自动决定 |
 | 团队版与个人版 | `orbit-split-explorer` | `newestFirst` | 自动记住上次选择 |
@@ -893,6 +892,11 @@
 | `identity/activity.people` | [`activity.filters`](activity.zh-CN.md) |
 | `identity/activity.solo-provenance` | [`activity.personal-source`](activity.zh-CN.md) |
 | `identity/agent.activity-credit` | [`agent.activity-credit`](agent.zh-CN.md) |
+| `identity/auth.github-consumers` | [`auth.github-consumers`](auth.zh-CN.md) |
+| `identity/auth.github-match` | [`auth.github-match`](auth.zh-CN.md) |
+| `identity/auth.github-options` | [`auth.github-connect`](auth.zh-CN.md) |
+| `identity/auth.github-retry` | [`auth.github-retry`](auth.zh-CN.md) |
+| `identity/auth.personal-github` | [`auth.github-connect`](auth.zh-CN.md) |
 | `identity/board.author-view` | [`board.shared-views`](board.zh-CN.md) |
 | `identity/board.canvas-credit` | [`graph.canvas-export`](graph.zh-CN.md) |
 | `identity/board.filter-people` | [`board.filter`](board.zh-CN.md) |
@@ -1013,6 +1017,7 @@
 | `identity/property.solo-credits` | [`property.model`](property.zh-CN.md) |
 | `identity/review.people` | [`review.flow`](review.zh-CN.md) |
 | `identity/review.solo-verdict` | [`review.approve`](review.zh-CN.md) |
+| `identity/runtime.projects-actor` | [`auth.wait-identity`](auth.zh-CN.md) |
 | `identity/store.profile-state` | [`store.account-state`](store.zh-CN.md) |
 | `identity/sync.account-tabs` | [`layout.account-tabs`](layout.zh-CN.md) |
 | `identity/system.guide-identity` | [`system.getting-started-guide`](system.zh-CN.md) |
@@ -1099,6 +1104,7 @@
 | `kernel/runtime.incremental-comments` | [`comment.marks`](comment.zh-CN.md) |
 | `kernel/runtime.local-service` | [`runtime.local-readiness`](runtime.zh-CN.md) |
 | `kernel/runtime.native-sync-start` | [`obsidian-sync.first-start-wait`](obsidian-sync.zh-CN.md) |
+| `kernel/runtime.project-gate` | [`auth.wait-identity`](auth.zh-CN.md) |
 | `kernel/runtime.provider-absence` | [`runtime.missing-provider`](runtime.zh-CN.md) |
 | `kernel/runtime.provider-ownership` | [`runtime.provider-ownership`](runtime.zh-CN.md) |
 | `kernel/runtime.quit-flush` | [`runtime.quit-flush`](runtime.zh-CN.md) |
@@ -1267,6 +1273,7 @@
 | `split/split.section-rules` | [`split.section-rules`](split.zh-CN.md) |
 | `split/split.three-pane-layout` | [`split.three-panes`](split.zh-CN.md) |
 | `split/split.unified-view` | [`split.unified-view`](split.zh-CN.md) |
+| `store/auth.token-store` | [`auth.github-secret`](auth.zh-CN.md) |
 | `store/config.device-sync-choice` | [`config.device-sync-choice`](config.zh-CN.md) |
 | `store/config.per-member` | [`config.per-person-device`](config.zh-CN.md) |
 | `store/config.settings-file` | [`config.corrupt-guard`](config.zh-CN.md) |
@@ -1447,6 +1454,14 @@
 | `work/access.admin-items` | [`access.admin-work`](access.zh-CN.md) |
 | `work/access.folder-rules` | [`access.task-guards`](access.zh-CN.md) |
 | `work/access.page-properties` | [`access.note-policy`](access.zh-CN.md) |
+| `work/auth.auto` | [`auth.github-auto`](auth.zh-CN.md) |
+| `work/auth.connect` | [`auth.github-connect`](auth.zh-CN.md) |
+| `work/auth.disconnect` | [`auth.github-disconnect`](auth.zh-CN.md) |
+| `work/auth.other-account` | [`auth.github-match`](auth.zh-CN.md) |
+| `work/auth.per-member` | [`auth.per-member`](auth.zh-CN.md) |
+| `work/auth.retry` | [`auth.github-retry`](auth.zh-CN.md) |
+| `work/auth.secret` | [`auth.github-secret`](auth.zh-CN.md) |
+| `work/auth.wait-identity` | [`auth.wait-identity`](auth.zh-CN.md) |
 | `work/board.api` | [`board.list`](board.zh-CN.md) |
 | `work/board.bases-view` | 已停用 |
 | `work/board.choices-tab` | [`board.kinds`](board.zh-CN.md) |

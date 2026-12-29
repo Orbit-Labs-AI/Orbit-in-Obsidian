@@ -30,7 +30,14 @@ Orbit brings tasks and reviews into your Obsidian vault. You can [organize a pro
 
 ## Install in a test vault
 
-Use [Obsidian](https://obsidian.md/) 1.15.0 or later on a computer. The [manifest](Obsidian/orbit/manifest.json) lists the build version. If you have a preview archive, unzip it to get the `orbit` folder. Otherwise, build it from source using the steps below.
+Use [Obsidian](https://obsidian.md/) 1.15.0 or later on a computer. The one-click offline installer for the [current build](Obsidian/orbit/manifest.json) has not been published yet.
+
+1. In Obsidian, choose “Manage vaults”, create an empty `Orbit Test` outside your other vaults, open it once and quit Obsidian.
+2. Once available, download `orbit-installer.zip` from [Releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). [Verify its SHA-256](docs/install.md#what-you-need) against that release’s `SHA256SUMS`. Extract the whole package together and leave the plugin ZIP inside it unopened.
+3. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows. On Linux, run `bash ./install.sh` in the extracted folder. Check the full path and confirm `Orbit Test` or enter its number. This adds and enables just one plugin, `orbit`.
+4. Reopen the vault. Under “Settings → Community plugins”, allow community plugins for this test vault if prompted and check that Orbit in Obsidian is on. Close Settings. In **Orbit is ready**, choose an appearance and select **Start**.
+
+If you have a plugin-only preview or a source build, use [manual installation](docs/install.md#manual-installation) instead. For an existing test vault, read [Update and migrate](docs/update.md) first.
 
 <details>
 <summary>Build from source with Git and Node.js 22.19.0 or later</summary>
@@ -42,14 +49,9 @@ npm ci --ignore-scripts
 npm run build
 ```
 
-The build writes the plugin files to `Obsidian/orbit/dist/`. Use those files in step 3.
+Copy `main.js`, `manifest.json` and `styles.css` from `Obsidian/orbit/dist/` into `Orbit Test/.obsidian/plugins/orbit/`. Refresh the plugin list and enable Orbit in Obsidian.
 
 </details>
-
-1. In Obsidian, open the vault menu and choose “Manage vaults…”. Next to “Create new vault”, select “Create”. Name it `Orbit test`, choose a location outside your other vaults, and select “Create vault”.
-2. In the new vault, open “Settings” and select “Community plugins”. Under “Restricted mode”, select “Exit Restricted mode” for this test vault. Select the folder icon beside “Installed plugins” to open the plugins folder.
-3. Copy the unpacked `orbit` folder into the plugins folder. If you built from source, create an `orbit` folder there and copy the built files into it. Check that `main.js`, `manifest.json`, and `styles.css` sit directly inside `Orbit test/.obsidian/plugins/orbit/`.
-4. Return to “Community plugins” and select the reload icon beside “Installed plugins”. Enable Orbit in Obsidian and close Settings. In the **Orbit is ready** window, choose an appearance and select **Start**.
 
 <p align="center">
   <img src="docs/assets/readme/first-start.png" alt="The opening window shows two appearance previews and a Start button in the bottom-right corner" width="560"><br>

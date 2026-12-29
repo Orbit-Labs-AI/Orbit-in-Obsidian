@@ -167,7 +167,7 @@ Shows where files and folders go, which linked records can go along, what stays 
 | `attachments` | `array<object> (<= 5000)` | No | Missing while it isn’t known what other notes use |
 | `links` | `integer (0..10000000)` | No | How many other notes link here |
 | `goes` | `enum: archive \| vault \| system \| gone \| back` | No | — |
-| `uncopied` | `integer (0..10000000)` | No | Files too large for a copy, which only the trash can bring back |
+| `uncopied` | `integer (0..10000000)` | No | Files without a local copy after deletion |
 
 #### Refusals
 

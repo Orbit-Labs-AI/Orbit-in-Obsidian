@@ -12,6 +12,16 @@ const MAX_TITLE = 300;
 const MAX_UNDER = 6;
 const CELL_SEP = " · ";
 
+function isRawOffset(value: unknown): value is RawOffset {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function textOffset(fileText: FileText, at: number): number {
+  const raw: unknown = at;
+  if (!isRawOffset(raw)) throw new RangeError(`Offset ${at} is not a raw file offset.`);
+  return fileText.toText(raw);
+}
+
 interface MappedSegment {
   readonly srcFrom: number;
   readonly srcTo: number;
@@ -324,8 +334,8 @@ export const placesOf: PlacesOf = (sheet, fit, most) => {
         const clampedFrom = Math.max(0, Math.min(sheet.text.length, s.from));
         const clampedTo = Math.max(clampedFrom, Math.min(sheet.text.length, s.to));
         return {
-          from: fileText.toText(clampedFrom as unknown as RawOffset),
-          to: fileText.toText(clampedTo as unknown as RawOffset),
+          from: textOffset(fileText, clampedFrom),
+          to: textOffset(fileText, clampedTo),
         };
       })
     : [...fit.text]).sort((a, b) => a.from - b.from || a.to - b.to);
