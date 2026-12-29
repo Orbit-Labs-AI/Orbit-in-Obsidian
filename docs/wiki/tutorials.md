@@ -235,7 +235,7 @@ At the end of this walkthrough, you have connected Claude Code, Codex, Pi or a l
 <!-- PLATE: models-tools -->
 
 1. Run **Find in settings** from the command palette, open **Agents**, and go to **Other programs** (this section is available on computers only).
-   You should see an empty list explaining that connected local programs can read non-private content and make reversible changes with Undo, along with **Connect a program** and **Save the instructions**.
+   You should see an empty list explaining that connected local programs can read non-private content and make reversible changes with Undo, along with **Connect a program** and **Instructions for outside agents**.
 2. Press **Connect a program**, pick **Claude Code**, **Codex**, **Pi** or **Other program**, and press **Connect**.
    You should see Orbit open its loopback-only MCP door on `127.0.0.1`, store a fresh Bearer secret in your device keychain, and display a ready-to-run setup command.
 3. Press **Copy**, paste the command into your terminal and run it once (below is the exact shape Orbit generates for each client; replace the placeholder port and token with the values shown in Orbit):
@@ -278,6 +278,6 @@ Ask the disconnected client to read your vault once more. It should fail immedia
 
 - If you closed the connection dialog before copying the command, click **How to connect** on the program row and press **Show connection command** to reveal it again in the window.
 - If the external client reports a timeout while you are reading an approval card, finish pressing **Allow** or **Don’t** in Orbit; the client can check the status of the pending batch without resending the change.
-- If you want an external agent that does not read MCP instructions automatically to follow Orbit's rules, press **Save the instructions** in **Other programs** and save `orbit.md` where your agent reads project skills.
+- If you want an external agent that does not read MCP instructions automatically to follow Orbit's rules, press **Instructions for outside agents** in **Other programs** and save `orbit.md` where your agent reads project skills.
 
 For exact MCP tool definitions, CLI flags, dry runs and refusal handling, see [Calling Orbit from agents and scripts](api-operations-index.md).

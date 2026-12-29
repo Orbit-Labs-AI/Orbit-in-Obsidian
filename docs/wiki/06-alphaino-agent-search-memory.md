@@ -297,7 +297,7 @@ Permanent deletions, outbound sends, permission or cost-limit changes, shared wr
 
 ### Outside programs, skills and phone
 
-On a computer, **Other programs** and **Connect a program** start a loopback-only `127.0.0.1` MCP server with a keychain key and setup command (**How to connect**, **Show connection command**). External programs see nothing private and stop immediately on **Disconnect**. Built-in skills load via `tool.get-help` (omitting switched-off modules) or export via **Save the instructions**; schemas, CLI flags and dry runs are in [Calling Orbit from agents and scripts](api-operations-index.md).
+On a computer, **Other programs** and **Connect a program** start a loopback-only `127.0.0.1` MCP server with a keychain key and setup command (**How to connect**, **Show connection command**). External programs see nothing private and stop immediately on **Disconnect**. Built-in skills load via `tool.get-help` (omitting switched-off modules) or export via **Instructions for outside agents**; schemas, CLI flags and dry runs are in [Calling Orbit from agents and scripts](api-operations-index.md).
 
 Personal workspaces omit team actions; in teams, consent to write shared records after private reads lasts for that chat only. Phones and tablets omit local MCP and CLI while keeping AlphainO change lists, confirmations and Undo.
 
