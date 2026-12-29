@@ -100,7 +100,6 @@ export const CENTRE_LIMITS: Readonly<Record<CentreKind, CentreLimits>> = {
   dialog: { levels: 1, bars: 1, actions: 4, lineKinds: 4, columns: 1, accent: 1 },
 };
 
-/** Self-contained DOM geometry and computed-style probe; never reads class names. */
 export function measureCentre(root: Element, options: MeasureCentreOptions = {}): CentreMeasure {
   type RGBA = readonly [number, number, number, number];
   type Box = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number };
@@ -390,7 +389,16 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     const title = clean(el.getAttribute("title"));
     const placeholder = clean(el.getAttribute("placeholder"));
     const val = el instanceof win.HTMLInputElement || el instanceof win.HTMLTextAreaElement ? clean(el.value) : "";
-    const chosen = text || aria || fromLabel || val || placeholder || title || ("<" + el.tagName.toLowerCase() + ">");
+    let labelText = "";
+    if (el instanceof win.HTMLInputElement || el instanceof win.HTMLTextAreaElement || el instanceof win.HTMLSelectElement) {
+      if (el.labels && el.labels.length > 0) {
+        labelText = clean([...el.labels].map(l => l.textContent ?? "").join(" "));
+      } else if (el.id) {
+        const assoc = doc.querySelector("label[for=\"" + el.id.replace(/"/g, "\\\"") + "\"]");
+        if (assoc) labelText = clean(assoc.textContent);
+      }
+    }
+    const chosen = text || aria || fromLabel || val || labelText || placeholder || title || ("<" + el.tagName.toLowerCase() + ">");
     return chosen.length > 48 ? chosen.slice(0, 47) + "…" : chosen;
   };
 
@@ -434,7 +442,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     return tag === "CODE" || tag === "PRE" || tag === "KBD" || tag === "SAMP";
   };
 
-  const isRowElement = (el: Element): boolean => {
+  const isNativeRowElement = (el: Element): boolean => {
     const tag = el.tagName.toUpperCase();
     const role = el.getAttribute("role");
     return tag === "LI" || tag === "TR" || role === "row" || role === "listitem" || role === "treeitem" || role === "option";
@@ -451,6 +459,145 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     if (el.getAttribute("contenteditable") === "true" || el.getAttribute("contenteditable") === "") return true;
     return role === "textbox" || role === "searchbox" || role === "combobox" || role === "spinbutton";
   };
+
+  const isNativePressable = (el: Element): boolean => {
+    const tag = el.tagName.toUpperCase();
+    const role = el.getAttribute("role");
+    if (tag === "BUTTON" || tag === "SUMMARY" || tag === "SELECT") return true;
+    if (tag === "A" && el.hasAttribute("href")) return true;
+    if (tag === "INPUT") {
+      const type = (el.getAttribute("type") ?? "text").toLowerCase();
+      return type === "button" || type === "submit" || type === "reset";
+    }
+    if (role === "button" || role === "link" || role === "tab" || role === "menuitem"
+      || role === "menuitemcheckbox" || role === "menuitemradio" || role === "switch" || role === "radio") {
+      return true;
+    }
+    if ((el as HTMLElement).tabIndex >= 0 && styleOf(el).cursor === "pointer" && !isEditableField(el) && !isNativeRowElement(el)) {
+      return true;
+    }
+    return false;
+  };
+
+  const isBarRegion = (el: Element): boolean => {
+    const tag = el.tagName.toUpperCase();
+    const role = el.getAttribute("role");
+    return tag === "HEADER" || tag === "NAV" || role === "banner" || role === "navigation" || role === "toolbar" || role === "tablist";
+  };
+
+  const isHeadingEl = (el: Element): boolean => {
+    const tag = el.tagName.toUpperCase();
+    return /^H[1-6]$/.test(tag) || el.getAttribute("role") === "heading";
+  };
+
+  const rowControlKind = (el: Element): string | null => {
+    const walker = doc.createTreeWalker(el, 1);
+    let found: string | null = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const cur = node as Element;
+      if (!visibleBox(cur) || isSvgOrDescendant(cur)) continue;
+      if (isCheckboxOrSwitch(cur)) {
+        const role = cur.getAttribute("role");
+        found = role === "switch" ? "switch" : "check";
+        break;
+      }
+      if (isNativePressable(cur)) {
+        const cs = styleOf(cur);
+        if (cs.display === "inline") continue;
+        found = cur.tagName.toUpperCase() === "SELECT" ? "select" : "button";
+        break;
+      }
+    }
+    return found;
+  };
+
+  const hasRowTextOutsideControls = (el: Element): boolean => {
+    const walker = doc.createTreeWalker(el, 4);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const txt = (node.textContent ?? "").trim();
+      if (!txt) continue;
+      let insideControl = false;
+      for (let cur: Element | null = node.parentElement; cur && cur !== el; cur = cur.parentElement) {
+        if (isNativePressable(cur) || isEditableField(cur) || isCheckboxOrSwitch(cur)) {
+          insideControl = true;
+          break;
+        }
+      }
+      if (!insideControl) return true;
+    }
+    return false;
+  };
+
+  const repeatingRows = new Set<Element>();
+  const findRepeatingRows = (parent: Element) => {
+    if (isBarRegion(parent) || isSvgOrDescendant(parent)) return;
+    const pTag = parent.tagName.toUpperCase();
+    if (pTag === "TABLE" || pTag === "THEAD" || pTag === "TBODY" || pTag === "TFOOT" || pTag === "TR" || pTag === "UL" || pTag === "OL") {
+      return;
+    }
+    type RowCand = { el: Element; box: Box; tag: string; ctrl: string };
+    const runs: RowCand[][] = [];
+    let currentRun: RowCand[] = [];
+    const flushRun = () => {
+      if (currentRun.length >= 3) runs.push(currentRun);
+      currentRun = [];
+    };
+    for (const child of parent.children) {
+      const box = visibleBox(child);
+      if (!box) continue;
+      const tag = child.tagName.toUpperCase();
+      const eligible = !isSvgOrDescendant(child)
+        && !isNativeRowElement(child)
+        && !isBarRegion(child)
+        && !isHeadingEl(child)
+        && !isNativePressable(child)
+        && !isEditableField(child)
+        && !isCheckboxOrSwitch(child)
+        && box.width >= 120
+        && box.height >= 20
+        && box.height <= 260
+        && !child.querySelector("ul, ol, table, textarea, h1, h2, h3, h4, h5, h6, [role=list], [role=table], [role=grid], [role=tree], [role=heading], [role=radiogroup], [role=tablist], [role=toolbar], [contenteditable=\"true\"], [contenteditable=\"\"]");
+      const ctrl = eligible ? rowControlKind(child) : null;
+      const valid = eligible && ctrl !== null && hasRowTextOutsideControls(child);
+      if (!valid) {
+        flushRun();
+        continue;
+      }
+      const prev = currentRun.at(-1);
+      if (
+        prev
+        && (prev.tag !== tag
+          || prev.ctrl !== ctrl
+          || Math.abs(prev.box.left - box.left) > 12
+          || Math.abs(prev.box.width - box.width) > Math.max(8, Math.max(prev.box.width, box.width) * 0.05))
+      ) {
+        flushRun();
+      }
+      currentRun.push({ el: child, box, tag, ctrl: ctrl! });
+    }
+    flushRun();
+    for (const run of runs) {
+      const sorted = [...run].sort((a, b) => a.box.top - b.box.top);
+      let stacked = 1;
+      let prev = sorted[0]!;
+      for (let i = 1; i < sorted.length; i += 1) {
+        const cur = sorted[i]!;
+        if (cur.box.top >= prev.box.bottom - 6 || cur.box.top >= prev.box.top + 14) {
+          stacked += 1;
+          prev = cur;
+        }
+      }
+      if (stacked >= 3) {
+        for (const item of run) repeatingRows.add(item.el);
+      }
+    }
+    for (const child of parent.children) {
+      if (!repeatingRows.has(child) && visibleBox(child)) findRepeatingRows(child);
+    }
+  };
+  findRepeatingRows(root);
+
+  const isRowElement = (el: Element): boolean => isNativeRowElement(el) || repeatingRows.has(el);
 
   const activeEl = doc.activeElement && root.contains(doc.activeElement) && isEditableField(doc.activeElement)
     ? doc.activeElement
@@ -557,25 +704,6 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     if (levelItems.length >= 6) break;
   }
 
-  const isNativePressable = (el: Element): boolean => {
-    const tag = el.tagName.toUpperCase();
-    const role = el.getAttribute("role");
-    if (tag === "BUTTON" || tag === "SUMMARY" || tag === "SELECT") return true;
-    if (tag === "A" && el.hasAttribute("href")) return true;
-    if (tag === "INPUT") {
-      const type = (el.getAttribute("type") ?? "text").toLowerCase();
-      return type === "button" || type === "submit" || type === "reset";
-    }
-    if (role === "button" || role === "link" || role === "tab" || role === "menuitem"
-      || role === "menuitemcheckbox" || role === "menuitemradio" || role === "switch" || role === "radio") {
-      return true;
-    }
-    if ((el as HTMLElement).tabIndex >= 0 && styleOf(el).cursor === "pointer" && !isEditableField(el) && !isRowElement(el)) {
-      return true;
-    }
-    return false;
-  };
-
   const isInlineEditableWord = (el: Element): boolean => {
     const cs = styleOf(el);
     if (cs.display !== "inline" && cs.display !== "inline-flex" && cs.display !== "inline-block") return false;
@@ -629,17 +757,6 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     if (!inTopBand) return false;
     const name = wordsOf(el).toLowerCase();
     return name === "close" || name === "关闭" || name === "×" || name === "✕";
-  };
-
-  const isBarRegion = (el: Element): boolean => {
-    const tag = el.tagName.toUpperCase();
-    const role = el.getAttribute("role");
-    return tag === "HEADER" || tag === "NAV" || role === "banner" || role === "navigation" || role === "toolbar" || role === "tablist";
-  };
-
-  const isHeadingEl = (el: Element): boolean => {
-    const tag = el.tagName.toUpperCase();
-    return /^H[1-6]$/.test(tag) || el.getAttribute("role") === "heading";
   };
 
   const findContentTop = (): number => {
@@ -733,17 +850,35 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
       }
       const role = child.getAttribute("role");
       if (role === "alert" || role === "status") {
-        barAtoms.push({ box, words: wordsOf(child) });
+        if ((child.textContent ?? "").trim().length > 0) {
+          barAtoms.push({ box, words: wordsOf(child) });
+        }
         continue;
       }
-      if (child.tagName.toUpperCase() === "P" && (child.textContent ?? "").trim().length > 0) {
-        const hasStandaloneBtn = [...child.querySelectorAll("button, [role=button]")]
-          .some(b => visibleBox(b) !== null && !isInlineEditableWord(b));
-        if (!hasStandaloneBtn) {
-          barAtoms.push({ box, words: wordsOf(child) });
+      if (child.tagName.toUpperCase() === "LABEL") {
+        const htmlFor = child.getAttribute("for");
+        const target = (child as HTMLLabelElement).control ?? (htmlFor ? doc.getElementById(htmlFor) : null);
+        if (target && root.contains(target)) {
+          const tBox = visibleBox(target);
+          if (tBox && tBox.top < contentTop + 8) {
+            if (child.contains(target)) collectBarAtoms(child);
+            continue;
+          }
+        }
+      }
+      if (child.tagName.toUpperCase() === "P") {
+        if ((child.textContent ?? "").trim().length > 0) {
+          const hasStandaloneBtn = [...child.querySelectorAll("button, [role=button]")]
+            .some(b => visibleBox(b) !== null && !isInlineEditableWord(b));
+          if (!hasStandaloneBtn) {
+            barAtoms.push({ box, words: wordsOf(child) });
+            continue;
+          }
+        } else {
           continue;
         }
       }
+
       if (child.children.length === 0 && hasDirectVisibleText(child)) {
         barAtoms.push({ box, words: wordsOf(child) });
         continue;
@@ -1090,7 +1225,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     for (const child of el.children) {
       const box = visibleBox(child);
       if (!box) continue;
-      if (isChosen(child) || isCheckboxOrSwitch(child)) continue;
+      if (isChosen(child) || isCheckboxOrSwitch(child) || isFieldInUse(child, box)) continue;
 
       const cs = styleOf(child);
       const bg = parseRgba(cs.backgroundColor);
