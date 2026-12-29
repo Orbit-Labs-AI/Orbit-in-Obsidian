@@ -5,6 +5,11 @@
     column-gap: 20px;
   }
 
+  .orbit-segmented[data-along="row"] {
+    column-gap: 8px;
+    margin-inline: -6px;
+  }
+
   .orbit-segmented[data-along="column"] {
     display: grid;
     margin-inline: -8px;
@@ -36,6 +41,12 @@
     cursor: default;
   }
 
+  .orbit-segmented[data-along="row"] > .orbit-segmented-option {
+    justify-content: center;
+    min-inline-size: 24px;
+    padding-inline: 6px;
+  }
+
   .orbit-segmented[data-along="row"] > .orbit-segmented-option[data-blocked] {
     opacity: 0.6;
   }
@@ -43,8 +54,8 @@
   .orbit-segmented[data-along="row"] > .orbit-segmented-option::after {
     content: "";
     position: absolute;
-    inset-inline: 0;
-    inset-block-end: 2px;
+    inset-inline: 6px;
+    inset-block-end: 4px;
     block-size: 2px;
     background: var(--orbit-here);
     opacity: 0;
