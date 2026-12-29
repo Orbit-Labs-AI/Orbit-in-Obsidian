@@ -1,9 +1,9 @@
 import {
-  decisionModule, decisionRefusals, decisions, standing, updateDecision, wordingOf,
+  decisionModule, decisionRefusals, decisions, plain, standing, updateDecision, wordingOf,
   type Decision, type DecisionKey, type Option, type Point,
 } from "../../contracts/decision.ts";
 import { updateTask } from "../../contracts/task.ts";
-import { digest, Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type By, type May, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
@@ -12,19 +12,38 @@ const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refus
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
 
+type DecisionChange = { is: "create" | "delete" | "restore" } | { is: "change"; before: Decision; field: keyof typeof decisions.fields; new?: unknown };
+
+export function mayChangeDecision(change: DecisionChange, by: By): May {
+  if (!by.agent || change.is !== "change" || change.field === "archived" || change.field === "outcome" && change.new === null) return { yes: true };
+  if (change.field === "same" || change.field === "outcome" || change.before.outcome) return { yes: false, code: "decided", says: decisionRefusals.decided };
+  return { yes: true };
+}
+
+function clean(tx: Tx, row: Decision) {
+  const remove = row.points.filter(point => !row.options.some(one => one.id === point.option));
+  if (remove.length) tx.change(decisions, row.key, { points: { remove } });
+}
+
 function editable(tx: Tx, key: DecisionKey) {
   const row = tx.need(decisions, key);
   if (row.archived) refuse("archived");
   if (row.$.open.some(one => !("field" in one) || ["question", "options", "outcome", "same"].includes(one.field.split("/")[0]!))) refuse("competing");
-  return row;
+  clean(tx, row);
+  return tx.need(decisions, key);
 }
 
-function check(row: Decision) {
+function check(row: Decision, change: ReturnType<typeof alternatives>) {
   if (!row.question.trim()) refuse("untitled");
-  const words = row.options.map(one => one.words.normalize("NFC").trim().replace(/\s+/gu, " "));
-  if (words.some(one => !one)) refuse("no-option");
-  if (new Set(words).size !== words.length) refuse("same-option");
-  if (row.points.some(point => !row.options.some(option => option.id === point.option))) refuse("no-option");
+  const touched = new Set(change.options.add.map(one => one.id));
+  const taken = new Set(row.options.filter(one => !touched.has(one.id)).map(one => plain(one.words)));
+  for (const option of row.options) if (touched.has(option.id)) {
+    const words = plain(option.words);
+    if (!words) refuse("no-option");
+    if (taken.has(words)) refuse("same-option");
+    taken.add(words);
+  }
+  if (change.points.add.some(point => !row.options.some(one => one.id === point.option))) refuse("no-option");
 }
 
 function alternatives(device: string, { options = {}, points = {} }: Pick<Change, "options" | "points">, row?: Decision) {
@@ -53,16 +72,21 @@ export function writes(device: string): Writes {
     createDecision(tx, { question, options, waiting, closes, priority, ...rest }) {
       const added = alternatives(device, options ? { options: { add: options } } : {});
       const key = tx.create(decisions, { ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
-      check(tx.need(decisions, key));
+      check(tx.need(decisions, key), added);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
       return said(key);
     },
     updateDecision(tx, { decision: key, set, closes, options, points }) {
       const row = editable(tx, key);
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
-      tx.change(decisions, key, { ...set, ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } });
+      const patch = { ...set, ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
+      for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
+        const may = mayChangeDecision({ is: "change", before: row, field }, tx.by);
+        if (!may.yes) throw new Refusal(may.code, may.says);
+      }
+      tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
-      check(next);
+      check(next, change);
       if (set?.replaces?.add) {
         const seen = new Set(next.replaces);
         for (const id of seen) {
@@ -72,7 +96,6 @@ export function writes(device: string): Writes {
       }
       if (row.outcome && (options || set?.question !== undefined)) {
         const from = wordingOf(row), to = wordingOf(next);
-        if (tx.by.agent && (from !== to || !standing(row))) refuse("decided");
         if (standing(row) && from !== to) {
           if (!row.outcome.options.every(id => next.options.some(one => one.id === id))) refuse("decided");
           tx.change(decisions, key, { same: { add: [{ from, to }] } });
@@ -86,8 +109,9 @@ export function writes(device: string): Writes {
       if (standing(row)) refuse("decided");
       for (const other of tx.all(decisions)) if (other.replaces.includes(decision)) refuse("replaced");
       if (!!outcome.length === !!words?.trim()) refuse("nothing-chosen");
-      if (new Set(outcome).size !== outcome.length || outcome.some(id => !row.options.some(one => one.id === id))) refuse("no-option");
-      tx.change(decisions, decision, { outcome: { options: outcome, wording, ...words?.trim() && { words: words.trim() } }, ...reason !== undefined && { reason }, ...again !== undefined && { again } });
+      if (new Set(outcome).size !== outcome.length) refuse("no-option");
+      const chosen = outcome.map(id => row.options.find(one => one.id === id)?.words ?? refuse("no-option"));
+      tx.change(decisions, decision, { outcome: { options: outcome, wording, chosen, ...words?.trim() && { words: words.trim() } }, reason: reason ?? "", ...again !== undefined && { again } });
       return said(decision);
     },
     reopenDecision(tx, { decision }) {
@@ -96,7 +120,10 @@ export function writes(device: string): Writes {
       return said(decision);
     },
     archiveDecision(tx, input) {
-      for (const key of input.decisions) tx.change(decisions, key, { archived: true });
+      for (const key of input.decisions) {
+        clean(tx, tx.need(decisions, key));
+        tx.change(decisions, key, { archived: true });
+      }
       return input;
     },
     deleteDecision(tx, input) {
@@ -106,7 +133,10 @@ export function writes(device: string): Writes {
     restoreDecision(tx, input) {
       for (const key of input.decisions) {
         if (tx.fate(decisions, key) === "deleted") tx.restore(decisions, key);
-        else tx.change(decisions, key, { archived: false });
+        else {
+          clean(tx, tx.need(decisions, key));
+          tx.change(decisions, key, { archived: false });
+        }
       }
       return input;
     },

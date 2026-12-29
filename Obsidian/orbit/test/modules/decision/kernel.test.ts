@@ -5,6 +5,7 @@ import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detai
 import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -126,6 +127,86 @@ test("concurrent options and points survive, and two decisions still offer both 
   await assert.rejects(world.finish(a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent").call(resolveConflict, input, { expect: row.$.revision })), only("person-only"));
   await a.call(resolveConflict, input, { expect: row.$.revision });
   assert.deepEqual(a.me.get(decisions, decision)!.outcome, other.value);
+});
+
+test("removing an option while a point arrives does not block the next edit, even after Undo", { tags: ["decision.edit"] }, async () => {
+  for (const undoAddition of [false, true]) {
+    const { a, open, decision, meet } = await desk(), b = await open();
+    const { act } = await a.call(updateDecision, { decision, options: { add: [{ words: "East" }] } });
+    const option = (await a.get(decision)).options.find(one => one.words === "East")!.id;
+    await meet(b);
+    await (undoAddition ? a : b).call(updateDecision, { decision, points: { add: [{ option, side: "for", words: "Near" }] } });
+    if (undoAddition) await a.call(undo, { act: act! });
+    else await a.call(updateDecision, { decision, options: { remove: [option] } });
+    await meet(b);
+    const points = () => a.me.get(decisions, decision)!.points.map(point => point.words).sort();
+    assert.deepEqual(points(), ["Fast", "Near"]);
+    await a.call(updateDecision, { decision, set: { background: "Print in May" } });
+    assert.deepEqual(points(), ["Fast"]);
+    await assert.rejects(a.call(updateDecision, { decision, points: { add: [{ option, side: "for", words: "Cheap" }] } }), only("no-option"));
+  }
+});
+
+test("two devices can add equal options and still edit the question, but not add a third copy", { tags: ["decision.edit"] }, async () => {
+  const { a, open, decision, meet } = await desk(), b = await open();
+  await meet(b);
+  for (const device of [a, b]) await device.call(updateDecision, { decision, options: { add: [{ words: "East" }] } });
+  await meet(b);
+  await a.call(updateDecision, { decision, set: { question: "Which press?" } });
+  const { options } = await a.get(decision);
+  assert.equal(new Set(options.filter(one => one.words === "East").map(one => one.id)).size, 2);
+  await assert.rejects(a.call(updateDecision, { decision, options: { words: [{ id: options[0]!.id, words: " East " }] } }), only("same-option"));
+});
+
+test("the earlier answer names what was chosen even when the option disappeared on the other device", { tags: ["decision.record"] }, async () => {
+  const { a, open, decision, meet } = await desk(), b = await open();
+  await meet(b);
+  await a.call(updateDecision, { decision, options: { remove: [(await a.get(decision)).options[0]!.id] } });
+  await b.decide(decision, 0, "Fast");
+  await meet(b);
+  assert.deepEqual((await a.get(decision)).earlier?.words, ["North"]);
+});
+
+test("an agent cannot change a decision or use it to settle another question", { tags: ["decision.edit","decision.waits"] }, async () => {
+  const { a, decision, world, task } = await desk();
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
+  const other = (await a.call(createDecision, { question: "When?" })).out.decisions[0]!;
+  await a.call(conclude, { decision: other, wording: (await a.get(other)).wording, words: "May", reason: "Before summer" });
+  const ask = (set: { reason: string } | { replaces: { add: DecisionKey[] } } | { background: string }) =>
+    world.finish(agent.call(updateDecision, { decision: other, set }, { expect: a.me.get(decisions, other)!.$.revision }));
+  await assert.rejects(ask({ replaces: { add: [decision] } }), only("decided|ask-first"));
+  await assert.rejects(ask({ reason: "June is busy" }), only("decided|ask-first"));
+  await assert.rejects(ask({ background: "A surprise" }), only("decided|ask-first"));
+  assert.equal((await a.call(getTask, { task })).out.facts!.ready, false);
+  assert.equal((await a.get(other)).reason, "Before summer");
+});
+
+test("the rule for Undo and conflict resolution reserves corrections and an existing answer for the person", { tags: ["decision.outcome"] }, async () => {
+  const { a, decision } = await desk(), agent = { person: a.me.me, agent: { id: "alphaino" } };
+  const may = (field: keyof typeof decisions.fields) => mayChangeDecision({ is: "change", before: a.me.get(decisions, decision)!, field }, agent).yes;
+  assert.equal(may("options"), true);
+  assert.equal(may("same"), false);
+  await a.decide(decision, 0, "Now");
+  for (const field of ["reason", "options", "points", "question", "replaces", "same"] as const) assert.equal(may(field), false, field);
+});
+
+test("an agent cannot undo an option after a person has answered that wording", { skip: "Awaits access.record-rules registering mayChangeDecision (finding work-13, #4310)" }, async () => {
+  const { a, decision, world } = await desk();
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
+  const { act } = await world.finish(agent.call(updateDecision, { decision, options: { add: [{ words: "East" }] } }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  await a.decide(decision, 0, "Now");
+  await assert.rejects(world.finish(agent.call(undo, { act: act! }, { expect: a.me.get(decisions, decision)!.$.revision })), only("decided|person-only|ask-first"));
+  assert.equal((await a.get(decision)).state, "decided");
+});
+
+test("reopening offers the last reason but deciding without one clears it", { tags: ["decision.outcome"] }, async () => {
+  const { a, decision } = await desk();
+  await a.decide(decision, 0, "Sooner");
+  await a.call(reopenDecision, { decision });
+  const { wording, options, reason } = await a.get(decision);
+  assert.equal(reason, "Sooner");
+  await a.call(conclude, { decision, wording, outcome: [options[1]!.id] });
+  assert.equal((await a.get(decision)).reason, "");
 });
 
 test("the dialog refreshes the consequences of Delete and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {

@@ -17,7 +17,7 @@ export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点"
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
 const correction = shape({ from: text(40), to: text(40) });
-const outcome = shape({ options: list(optionId, limits.options), words: maybe(text(limits.option)), wording: text(40) });
+const outcome = shape({ options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
 export type Outcome = Of<typeof outcome>;
 
 export const decisions = collection({
@@ -51,7 +51,7 @@ export const decisionFields = {
 } as const satisfies Record<string, Name>;
 
 type Wording = Pick<Decision, "question" | "options" | "same">;
-const plain = (words: string): string => words.normalize("NFC").trim().replace(/\s+/gu, " ");
+export const plain = (words: string): string => words.normalize("NFC").trim().replace(/\s+/gu, " ");
 /** The wording that an answer belongs to: the question and its options, whatever their order. */
 export const wordingOf = ({ question, options }: Pick<Decision, "question" | "options">): string =>
   digest(JSON.stringify([plain(question), options.map(({ id, words }) => [id, plain(words)]).sort(([a], [b]) => a! < b! ? -1 : 1)]));
@@ -85,7 +85,7 @@ const saysOf = (verb: Name) => ({ decision }: { readonly decision: string }, lan
 export const decisionRefusals = {
   untitled: { zh: "请写下要决定的问题", en: "It needs a question" },
   "same-option": { zh: "已经有这个选项", en: "This option is there already" },
-  decided: { zh: "已经决定了。先重新打开，再修改问题或选项。", en: "It is decided. Open it again before changing the question or the options." },
+  decided: { zh: "已经决定了。请先重新打开，再修改。", en: "This decision has been made. Reopen it before making changes." },
   reworded: { zh: "问题或选项刚刚变了，请看过再选。", en: "The question or an option has changed. Read it before you choose." },
   competing: { zh: "问题或选项有两个版本，请先选定一个。", en: "There are two versions of the question or an option. Choose one first." },
   "nothing-chosen": { zh: "请选一个选项，或写下你的决定", en: "Choose an option or write what you decided" },
@@ -123,8 +123,8 @@ export const updateDecision = operation({
   id: "decision.update", feature: "decision.edit", does: "write", agent: "may",
   name: { zh: "修改决策", en: "Change a decision" },
   what: {
-    zh: "修改问题、选项、优缺点、背景、理由、日期和关联；列表写加入和移除。已决定后，本人改问题或选项算作更正，Agent 要等重新打开。",
-    en: "Changes question, options, points, background, reason, days and relations; of lists what is added and removed. Once it is decided, a person's change of question or options is a correction, and an agent has to wait until it is opened again.",
+    zh: "修改问题、选项、优缺点、背景、理由、日期和关联；列表写加入和移除。作出决定后，只有本人能更正问题或选项。Agent 要先征得同意，重新打开后才能修改。",
+    en: "Changes question, options, points, background, reason, days and relations; of lists what is added and removed. Only the person can correct a question or its options after deciding. An agent must ask to reopen it before editing.",
   },
   input: shape({
     decision: it,
@@ -156,7 +156,7 @@ export const conclude = operation({
     reason: why, again: maybe(orNull(day()), f.again.says),
   }),
   output: written,
-  writes: [writes(decisions, { fields: ["outcome", "reason", "again"] })],
+  writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points"] })],
   refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
   replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
@@ -168,7 +168,7 @@ export const reopenDecision = operation({
   what: { zh: "撤回结果，问题重新待定，理由和历史保留。等它的任务又要等待。", en: "Takes the outcome back and leaves reason and history. Tasks that need it wait again." },
   input: shape({ decision: it }),
   output: written,
-  writes: [writes(decisions, { only: { outcome: [null] } })],
+  writes: [writes(decisions, { fields: ["points"], only: { outcome: [null] } })],
   says: saysOf({ zh: "重新决定", en: "Decide again" }),
 });
 
@@ -177,7 +177,7 @@ export const archiveDecision = operation({
   name: { zh: "归档决策", en: "Archive a decision" },
   what: { zh: "收起决策，仍可查看；不再提醒，也不再让任务等待。", en: "Puts decisions out of sight. They stay readable, remind nobody and hold up no task." },
   input: shape({ decisions: which }), output: written,
-  writes: [writes(decisions, { only: { archived: [true] } })],
+  writes: [writes(decisions, { fields: ["points"], only: { archived: [true] } })],
   says: says({ zh: "归档决策", en: "Archive" }),
   replaces: ["personal/orbit-personal/operation/choice.archive"],
 });
@@ -195,7 +195,7 @@ export const restoreDecision = operation({
   name: { zh: "恢复决策", en: "Restore a decision" },
   what: { zh: "从回收站取回；不在回收站的，从归档取回。", en: "Brings decisions back out of the trash, or out of the archive when they aren't in the trash." },
   input: shape({ decisions: which }), output: written,
-  writes: [writes(decisions, { delete: true, only: { archived: [false] } })],
+  writes: [writes(decisions, { delete: true, fields: ["points"], only: { archived: [false] } })],
   says: says({ zh: "恢复决策", en: "Restore" }),
   replaces: ["personal/orbit-personal/operation/choice.restore"],
 });

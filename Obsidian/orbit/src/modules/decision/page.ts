@@ -71,8 +71,8 @@ export function page(context: Context): ItemCode {
         }
         const lines: Line[] = [];
         if (row.outcome) lines.push({
-          words: standing(row) ? { zh: "决定：{words}", en: "Decision: {words}" } : { zh: "原来的决定“{words}”回答的是旧问题。", en: "The earlier answer, “{words}”, was for a different question." },
-          with: { words: answer(row, row.outcome).join(stay.say({ zh: "、", en: ", " })) },
+          words: standing(row) ? { zh: "决定：{words}", en: "Decision: {words}" } : { zh: "作出决定“{words}”后，问题或选项有了变化。", en: "The question or options have changed since you chose “{words}”." },
+          with: { words: answer(row, row.outcome).join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" }) },
         });
         for (const one of after) lines.push({ words: { zh: "已被“{title}”取代", en: "Replaced by “{title}”" }, with: { title: { item: one.key, title: one.question } } });
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot: archived ? [...Object.keys(decisionFields), "waiting"] : [] };
