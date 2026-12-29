@@ -12,7 +12,7 @@ export function sideOf(step: Step, text: string): Side | null {
   return reads(step.before) ? "before" : reads(step.after) ? "after" : null;
 }
 /** The only way in which a run, its continuation or its undo touches a note: from one side of the step to the other. Answers where the note stood; null: it was left. */
-export async function bring(notes: ManagedNotes, step: Step, to: Side, work: ManagedWork): Promise<Side | null> {
+export async function bring<Input>(notes: ManagedNotes, step: Step, to: Side, work: ManagedWork<Input>): Promise<Side | null> {
   let stood = sideOf(step, (await notes.read({ file: step.path }, work.turn)).text);
   const turn = ({ text }: { readonly text: string }): NoteChange[] => {
     stood = sideOf(step, text);

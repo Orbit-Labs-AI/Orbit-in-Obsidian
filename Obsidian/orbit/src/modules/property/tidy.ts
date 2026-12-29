@@ -94,7 +94,7 @@ export const tidy: TidyPart = (desk, finishedRun) => {
    * Brings every note of a run to one side. Where a note stands is read from the note, so a run that broke off is simply done again.
    * While it lasts, `left` marks the notes that this pass has nothing to do with; afterwards those that it couldn't bring there.
    */
-  async function* bringAll(run: Run, to: Side, work: ManagedWork, mayRead: MayRead): AsyncGenerator<Progress, Tidied> {
+  async function* bringAll<Input>(run: Run, to: Side, work: ManagedWork<Input>, mayRead: MayRead): AsyncGenerator<Progress, Tidied> {
     const { key, name } = run, { turn } = work, again = run.state === "undone", stopped = turn.via === "automatic";
     const steps = again ? run.steps.map(({ left, ...step }): Step => left ? step : { ...step, left: "changed" }) : run.steps;
     const state = to === "after" ? "writing" : "undoing";

@@ -94,7 +94,7 @@ function prepare(desk: Desk, { path, text }: NoteText, turn: Caller, update: Upd
   return { result, changes, changesRights };
 }
 
-async function write(desk: Desk, file: string, key: string, work: ManagedWork, update: Update, undo: ManagedWrite["undo"], dryRun = false) {
+async function write<Input>(desk: Desk, file: string, key: string, work: ManagedWork<Input>, update: Update, undo: ManagedWrite["undo"], dryRun = false) {
   const notes = await desk.notes;
   if (dryRun) return prepare(desk, await notes.read({ file }, work.turn), work.turn, update).result;
   let result: About | undefined;
