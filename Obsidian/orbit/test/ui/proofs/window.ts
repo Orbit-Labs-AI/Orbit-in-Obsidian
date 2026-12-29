@@ -357,18 +357,18 @@ export const windows: readonly Proof[] = [
     await screen.rest(60);
     for (let turn = 0; turn < 2; turn += 1) {
       assert.deepEqual(await stretch(), [55, 40], `turn ${turn}`);
-      await screen.size(360, 780);
+      await screen.size(360, 780, true);
       await screen.rest(60);
       assert.deepEqual([await frame(screen), await count(screen, ".orbit-dialog-edge")], [[0, 0, 360, 780], 0]);
-      await screen.size(1100, 780);
+      await screen.size(1100, 780, false);
       await screen.rest(60);
     }
     await screen.key("Escape");
     await screen.run(() => { orbit.kept.clear(); });
-    await screen.size(360, 780);
+    await screen.size(360, 780, true);
     await screen.click(await screen.at("#view button"));
     await screen.rest(60);
-    await screen.size(1100, 780);
+    await screen.size(1100, 780, false);
     await screen.rest(60);
     assert.deepEqual([(await frame(screen))[0], (await frame(screen))[2]], [230, 640]);
     assert.deepEqual(await stretch(), [55, 40]);

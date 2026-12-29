@@ -40,6 +40,7 @@ export interface RawRegisterRow {
   readonly says: Readonly<Record<string, Name>>;
   readonly words?: readonly Name[];
   readonly when?: When;
+  readonly optionName?: Readonly<Record<string, Name>>;
   readonly optionWhen?: Readonly<Record<string, When>>;
   readonly optionWhat?: Readonly<Record<string, Name>>;
   readonly restarts?: boolean;
@@ -103,6 +104,7 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
       ...(row.first !== undefined ? { first: row.first } : {}),
       ...(row.words ? { words: row.words } : {}),
       ...(row.when ? { when: row.when } : {}),
+      ...(row.optionName ? { optionName: row.optionName } : {}),
       ...(row.optionWhen ? { optionWhen: row.optionWhen } : {}),
       ...(row.optionWhat ? { optionWhat: row.optionWhat } : {}),
       ...(row.restarts ? { restarts: true } : {}),

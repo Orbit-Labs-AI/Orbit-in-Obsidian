@@ -7,6 +7,8 @@ import { assertLocalBudget } from "../../kit/timing.ts";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
+import { gitCarries } from "../../../src/contracts/sync.ts";
+import { drawWhenOpen } from "../../../src/modules/config/rows.ts";
 import {
   canReset,
   equalValue,
@@ -27,7 +29,7 @@ import {
   teamSuggestionWords,
   writeSentence,
 } from "../../../src/modules/config/sentence.ts";
-import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
+import { buildTabGroups, connectSettingsTab, foldOf, type Folds } from "../../../src/modules/config/tab.ts";
 import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
 import { fakeFrame } from "../../ui/fakes.ts";
 import { state, type Host } from "../../../src/ui/index.ts";
@@ -96,6 +98,8 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.deepEqual(shortValueOf(lang!, "obsidian"), ["与 Obsidian 相同", "Same as Obsidian"]);
   assert.deepEqual(shortValueOf(fetchOnline!, true), ["开", "On"]);
   assert.deepEqual(shortValueOf(fetchOnline!, false), ["关", "Off"]);
+  assert.deepEqual(shortValueOf(gitCarries, false), ["Obsidian Sync", "Obsidian Sync"]);
+  assert.deepEqual(shortValueOf(gitCarries, true), ["Git", "Git"]);
   assert.equal(optionsOf(lang!).find(o => o.id === "obsidian")?.isDefault, true);
   assert.equal(optionsOf(fetchOnline!).length, 2);
 
@@ -179,30 +183,37 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
 
   const solo = createStandinStay({ workspace: { kind: "solo" }, modules: installed });
   const soloGroups = buildTabGroups({ host: fakeHost("zh"), stay: solo.stay, modules: installed });
-  const soloPages = (soloGroups[0]?.rows ?? []).filter(isPage);
+  assert.deepEqual(soloGroups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.agent"]);
+  const soloPages = soloGroups.flatMap(g => g.rows).filter(isPage);
   assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing", "agents"]);
 
   const generalSolo = soloPages.find(p => p.id === "general")!;
   assert.equal(generalSolo.groups.some(group => group.id === "general.intro"), false);
-  assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
+  assert.ok(generalSolo.groups.some(g => g.id === "general.head"));
+  assert.ok(generalSolo.groups.some(g => g.id === "general.fold" && g.look === "advanced"));
   assert.equal(generalSolo.groups.some(g => g.id === "general.advanced-entry"), false);
 
   const writingSolo = soloPages.find(p => p.id === "writing")!;
-  const advGroup = writingSolo.groups.find(g => g.id === "writing.advanced-entry");
-  assert.ok(advGroup);
-  const advPage = advGroup.rows[0] as TabPage;
-  assert.equal(advPage.id, "writing.advanced");
-  assert.equal(advPage.groups.some(group => group.id?.endsWith(".intro")), false);
-  assert.equal(advPage.name, "高级");
-  assert.equal(advPage.value(), "");
+  const writingFold = writingSolo.groups.find(g => g.id === "writing.fold");
+  assert.ok(writingFold && writingFold.look === "advanced");
+  assert.equal(writingFold.rows[0]?.id, "writing.advanced");
+  assert.ok(writingFold.rows.some(r => r.id === "comment.auto-collapse-margin"));
 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
-  const teamPages = (teamGroups[0]?.rows ?? []).filter(isPage);
-  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "agents", "team"]);
+  assert.deepEqual(teamGroups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.together", "orbit.pages.agent"]);
+  const teamPages = teamGroups.flatMap(g => g.rows).filter(isPage);
+  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "team", "agents"]);
   const generalTeam = teamPages.find(p => p.id === "general")!;
-  assert.ok(generalTeam.groups.some(g => g.id === "general.advanced-entry"));
+  assert.ok(generalTeam.groups.some(g => g.id === "general.fold" && g.look === "advanced"));
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);
+
+  const [archiveFolder] = loadRegisterSettings(["lifecycle.archive-folder"]);
+  const onlyAdv: ModuleState[] = [{ id: "lifecycle", name: { zh: "归档", en: "Archive" }, what: { zh: "归档", en: "Archive" }, state: "running", takes: [], settings: [archiveFolder!] }];
+  const advStandin = createStandinStay({ workspace: { kind: "solo" }, modules: onlyAdv });
+  const filesPage = buildTabGroups({ host: fakeHost("zh"), stay: advStandin.stay, modules: onlyAdv }).flatMap(g => g.rows).filter(isPage).find(p => p.id === "files")!;
+  assert.equal(filesPage.groups.some(g => g.id === "files.fold"), false, "a page with no main groups promotes its advanced groups directly");
+  assert.ok(filesPage.groups.some(g => g.id === "files/folders"));
 });
 
 test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, under 5 ms, and closing leaves 0 listeners", async t => {
@@ -240,20 +251,54 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
     parts,
   });
 
+  const builtPages: string[] = [];
+  const folds: Folds = new Map();
   const t0 = performance.now();
   const groups = buildTabGroups({
     host: fakeHost("zh"),
     stay: standin.stay,
     modules,
     parts,
+    folds,
+    onPageBuilt: id => { builtPages.push(id); },
   });
   const elapsed = performance.now() - t0;
 
-  assert.ok(groups.length === 1);
+  assert.deepEqual(groups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.together", "orbit.pages.agent", "orbit.pages.system"]);
+  assert.deepEqual(builtPages, [], "building the page list must materialize 0 pages");
   assert.equal(standin.stats.settingReads, 0, "building definitions must do 0 setting reads");
   assert.equal(standin.stats.explainReads, 0, "building definitions must do 0 explain reads");
   assert.equal(partLoads, 0, "building definitions must load 0 parts");
   assertLocalBudget(t, elapsed, 50, "buildTabGroups");
+
+  const allPages = groups.flatMap(g => g.rows).filter(isPage);
+  const writing = allPages.find(p => p.id === "writing")!;
+  const writingGroups = writing.groups;
+  assert.deepEqual(builtPages, ["writing"], "opening one page materializes only that page");
+  assert.equal(writing.groups, writingGroups, "repeated reads reuse the memoized page groups");
+  assert.deepEqual(builtPages, ["writing"]);
+  assert.equal(standin.stats.settingReads, 0, "opening a page does 0 eager setting reads");
+  assert.equal(standin.stats.explainReads, 0, "opening a page does 0 eager explain reads");
+
+  const writingFold = writingGroups.find(g => g.id === "writing.fold")!;
+  const foldedRow = writingFold.rows.find((r): r is TabRow => !isPage(r) && r.id !== "writing.advanced" && !r.id.endsWith(".heading"))!;
+  const stopFolded = foldedRow.draw({});
+  assert.equal(standin.stats.explainReads, 0, "folded rows do not mount while the fold is closed");
+  stopFolded();
+
+  const open = state(false);
+  let innerMounts = 0;
+  let innerStops = 0;
+  const wrapped = drawWhenOpen(open, () => { innerMounts += 1; return () => { innerStops += 1; }; });
+  const stopWrapped = wrapped({});
+  assert.equal(innerMounts, 0, "drawWhenOpen mounts 0 rows while closed");
+  open.value = true;
+  assert.equal(innerMounts, 1, "drawWhenOpen mounts once when opened");
+  open.value = false;
+  open.value = true;
+  assert.equal(innerMounts, 1, "drawWhenOpen does not remount after opening");
+  stopWrapped();
+  assert.equal(innerStops, 1, "cleanup tears down the mounted inner row");
 
   let filled = 0;
   const tab: SettingsTab = {
@@ -413,8 +458,8 @@ test("connectSettingsTab refreshes open page list when a tells setting changes e
   const host = fakeHost();
   const stop = connectSettingsTab({ host, stay: stand.stay, tab: fakeTab });
   try {
-    const pagesRow = lastGroups.find(g => g.id === "orbit.pages")?.rows as readonly TabPage[] | undefined;
-    const general = pagesRow?.find(p => p.id === "general");
+    const pagesRow = lastGroups.flatMap(g => g.rows).filter(isPage);
+    const general = pagesRow.find(p => p.id === "general");
     assert.ok(general, "General page present");
     assert.equal(general.value(), "与 Obsidian 相同");
     const before = refreshes;
