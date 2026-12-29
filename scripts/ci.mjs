@@ -7,11 +7,19 @@ import { join, relative } from "node:path";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
 import { checkRange, checkTitle } from "./repo-check.mjs";
-import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
+import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTests, partitionPackageTests, plan } from "./ci-plan.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
+const legacyGroup = /^legacy-([1-9]\d*)$/;
+const commandTimeout = 300_000;
+
+function checkGroup(group) {
+  if (!PACKAGE_TEST_GROUPS.includes(group) && !legacyGroup.test(group)) {
+    throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")} or legacy-N)`);
+  }
+}
 
 export function testAnnotations(output) {
   const annotations = new Set();
@@ -27,7 +35,7 @@ export function testAnnotations(output) {
 function run(program, ...args) {
   console.log(">", program, ...args);
   const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "test:changed", "--test"].includes(arg));
-  const options = { timeout: 300000, stdio: "inherit" };
+  const options = { timeout: commandTimeout, stdio: "inherit" };
   if (!hostedTest) return execFileSync(program, args, options);
   try {
     const output = execFileSync(program, args, { ...options, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 });
@@ -156,9 +164,7 @@ export function parseCli(argv, env = process.env) {
   }
   if (raw === "group" || raw.startsWith("group:")) {
     const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
-    if (!PACKAGE_TEST_GROUPS.includes(group)) {
-      throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
-    }
+    checkGroup(group);
     const mode = values.mode ?? (env.CI_TEST_MODE || "full");
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
@@ -196,10 +202,21 @@ export function verify(ref, io = {}) {
   const selectAffected = io.selectPackageTests ?? (base => discoverAffectedPackageTests(base, execPath));
   const push = env.GITHUB_EVENT_NAME === "push";
   const baseline = push && /^0{40}$/.test(ref);
-  const changeBase = () => {
-    if (!push) return execGit("merge-base", ref, "HEAD").trim();
-    return baseline ? "HEAD^1" : ref;
+  const changes = () => {
+    const base = push ? (baseline ? "HEAD^1" : ref) : execGit("merge-base", ref, "HEAD").trim();
+    const files = names(execGit("ls-files", "-z"));
+    const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+    return { base, files, changed };
   };
+  const runShard = (shards, index) => {
+    const files = shards[index];
+    if (!files) throw new Error(`No legacy shard ${index + 1} of ${shards.length}`);
+    const label = `Legacy shard ${index + 1}/${shards.length}`;
+    log(`${label}: ${files.length} files (timeout ${commandTimeout / 1000}s)`);
+    execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...files);
+    log(`${label} passed`);
+  };
+  const runShards = shards => shards.forEach((_, i) => runShard(shards, i));
   const phase = io.phase ?? "all";
   const group = io.group ?? null;
   const mode = io.mode ?? "full";
@@ -221,19 +238,20 @@ export function verify(ref, io = {}) {
   }
 
   if (phase === "group") {
-    if (!PACKAGE_TEST_GROUPS.includes(group)) {
-      throw new Error(`Unknown package test group: ${group} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
-    }
+    checkGroup(group);
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
     let pool;
-    if (mode === "changed") {
-      const base = changeBase();
-      const files = names(execGit("ls-files", "-z"));
-      const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
-      const job = plan(files, changed, read);
+    const legacy = legacyGroup.exec(group);
+    if (legacy || mode === "changed") {
+      const { base, files, changed } = changes();
+      const job = plan(files, changed, read, { baseline });
+      if (legacy) {
+        runShard(partitionLegacyTests(job.tests), Number(legacy[1]) - 1);
+        return;
+      }
       pool = job.scripts ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
     } else {
       pool = readPackageTests();
@@ -261,15 +279,11 @@ export function verify(ref, io = {}) {
     execNpm("run", "check:boundaries");
     execNpm("run", "check:budgets");
     const scriptTests = files.filter(file => /^scripts\/.*\.test\.[cm]?[jt]s$/.test(file)).sort();
-    for (let i = 0; i < scriptTests.length; i += 64) {
-      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...scriptTests.slice(i, i + 64));
-    }
+    runShards(partitionLegacyTests(scriptTests));
     return;
   }
 
-  const base = changeBase();
-  const files = names(execGit("ls-files", "-z"));
-  const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+  const { base, files, changed } = changes();
 
   if (phase === "changed") {
     const job = plan(files, changed, read);
@@ -315,9 +329,7 @@ export function verify(ref, io = {}) {
         }
       }
     }
-    for (let i = 0; i < job.tests.length; i += 64) {
-      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
-    }
+    runShards(partitionLegacyTests(job.tests));
     return;
   }
 
@@ -391,8 +403,13 @@ export function verify(ref, io = {}) {
       }
     }
   }
-  for (let i = 0; i < job.tests.length; i += 64) {
-    execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
+  const shards = partitionLegacyTests(job.tests);
+  if (phase === "fast" && shards.length > 1) {
+    testGroups.push(...shards.map((_, i) => `legacy-${i + 1}`));
+    if (testMode === "inline") testMode = "changed";
+    log(`Legacy tests: ${job.tests.length} files in ${shards.length} parallel shards`);
+  } else {
+    runShards(shards);
   }
   if (phase === "fast") {
     writeOutput("test_groups", JSON.stringify(testGroups));

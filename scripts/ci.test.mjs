@@ -13,6 +13,7 @@ import {
   hostedTestGroups,
   PACKAGE_TEST_GROUPS,
   packageTestGroupOf,
+  partitionLegacyTests,
   partitionPackageTests,
   plan
 } from "./ci-plan.mjs";
@@ -193,6 +194,57 @@ test("installer edits map to the installer test suite while deleting installer f
   const removed = plan(withoutInstaller, ["Obsidian/install.sh", "Obsidian/installer/editions.mjs"]);
   assert.equal(removed.oldBuild, "Obsidian/orbit-collab-core/build.mjs");
   assert.deepEqual(removed.tests, ["Obsidian/orbit-collab-core/test/startup-budget.test.mjs"]);
+});
+
+test("installer entry points exercise installers and release checks, not whole editions", () => {
+  const entries = [
+    "Obsidian/orbit-collab-core/install.mjs",
+    "Obsidian/orbit-core/build/install-lib.mjs",
+    "Obsidian/orbit-personal/install.mjs",
+    "Obsidian/orbit/install.mjs"
+  ];
+  const checks = [
+    "Obsidian/orbit-collab-core/test/installer-personal.test.mjs",
+    "Obsidian/orbit-collab-core/test/rule-installers.test.mjs",
+    "Obsidian/orbit-collab-core/test/startup-budget.test.mjs",
+    "Obsidian/orbit-core/test/install-lib.test.mjs",
+    "Obsidian/orbit-core/test/install-lib-faults.test.mjs",
+    "scripts/release-draft.test.mjs",
+    "scripts/release-policy.test.mjs"
+  ];
+  const unrelated = ["orbit-core", "orbit-collab-core", "orbit-personal"].map(name => `Obsidian/${name}/test/unrelated.test.mjs`);
+  const repo = [
+    "package.json", "Obsidian/orbit/tsconfig.json", "Obsidian/orbit-collab-core/test/run-suites.mjs",
+    "Obsidian/orbit-personal/build.mjs", "Obsidian/orbit-personal/src/editor.js", "scripts/ci.test.mjs",
+    ...entries, ...checks, ...unrelated
+  ];
+  for (const file of entries) {
+    const job = plan(repo, [file]);
+    assert.deepEqual(job.tests, [...checks].sort(), file);
+    assert.ok(job.windowsChecks && !job.fullTests, file);
+  }
+  const mixed = plan(repo, [...entries, "Obsidian/orbit-personal/src/editor.js"]);
+  assert.deepEqual(mixed.tests, [...checks, unrelated[2]].sort());
+});
+
+test("legacy shards are stable, bounded and spread heavy suites without omissions or repeats", () => {
+  assert.deepEqual(partitionLegacyTests([]), []);
+  for (const bad of [0, -1, 1.5, Infinity]) assert.throws(() => partitionLegacyTests(["file"], bad), /maxPerShard/);
+  for (const [count, limit] of [[328, 40], [147, 40], [117, 40], [41, 7], [40, 40], [1, 1]]) {
+    const files = Array.from({ length: count }, (_, i) => {
+      const area = ["orbit-core", "orbit-sync", "orbit-testkit"][i % 3];
+      return `Obsidian/${area}/test/frontmatter-${i}.test.mjs`;
+    });
+    const shards = partitionLegacyTests([...files, files[0]], limit);
+    assert.equal(shards.length, Math.ceil(count / limit));
+    assert.ok(shards.every(shard => shard.length > 0 && shard.length <= limit));
+    assert.deepEqual(shards.flat().sort(), [...files].sort());
+    assert.deepEqual(partitionLegacyTests([...files].reverse(), limit), shards);
+    for (const area of ["orbit-core", "orbit-sync", "orbit-testkit"]) {
+      const sizes = shards.map(shard => shard.filter(file => file.includes(area)).length);
+      assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, area);
+    }
+  }
 });
 
 test("changing scripts, manifests, lockfiles or TypeScript configs switches unified checks to full npm test", () => {
@@ -478,14 +530,14 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       group: options.group,
       mode: options.mode,
       execPath: "node",
-      log: () => {},
+      log: options.log ?? (() => {}),
       discoverPackageTests: options.discoverPackageTests ?? (() => samplePackageTests),
       selectPackageTests: options.selectPackageTests ?? (() => []),
       writeOutput: (key, value) => outputs.push(`${key}=${value}`),
       git: (...args) => {
         if (args[0] === "rev-parse") return args.at(-1) === "HEAD" ? "current" : options.newest ?? "current";
         if (args[0] === "merge-base") return (args[2] === "prhead99" ? "forkbase77" : "base123") + "\n";
-        if (args[0] === "ls-files") return repoFiles.join("\0") + "\0";
+        if (args[0] === "ls-files") return [...repoFiles, ...(options.extraFiles ?? [])].join("\0") + "\0";
         if (args[0] === "diff") return changed.join("\0") + "\0";
         if (args[0] === "log") return "fix(core): fallback subject\n";
         throw new Error(`Unexpected git: ${args.join(" ")}`);
@@ -605,11 +657,40 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     }
   );
 
+  const logs = [];
+  const empty = runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+    phase: "group", group: "ui-2", mode: "changed",
+    selectPackageTests: () => ["test/ui/page-actions.test.ts"],
+    log: line => logs.push(line)
+  });
+  assert.deepEqual(empty.steps, ["npm:ci --ignore-scripts --no-audit --no-fund"]);
+  assert.deepEqual(logs, ["Package test group ui-2 (changed): 0 files"]);
+
+  const extraFiles = Array.from({ length: 79 }, (_, i) => `kit/alpha/test/regression-${i}.test.cjs`);
+  const legacy = ["kit/alpha/src/input.js"];
+  const hosted = runRecorded(legacy, { phase: "fast", extraFiles, selectPackageTests: () => affectedUiSet });
+  assert.ok(!hosted.steps.some(line => line.startsWith("run:node --test")));
+  const groupNames = JSON.parse(hosted.outputs[0].slice("test_groups=".length));
+  assert.deepEqual(groupNames, ["modules", "ui-1", "ui-2", "ui-3", "legacy-1", "legacy-2", "legacy-3"]);
+  assert.ok(hosted.outputs.includes("test_mode=changed"));
+  const expected = plan([...repoFiles, ...extraFiles], legacy).tests;
+  const batches = partitionLegacyTests(expected);
+  const commands = batches.map(files => "run:node --test --test-timeout=60000 --test-concurrency=2 " + files.join(" "));
+  for (const [i, group] of groupNames.slice(-3).entries()) {
+    const cli = parseCli(["--phase", "group"], { CI_TEST_GROUP: group, CI_TEST_MODE: "changed" });
+    const result = runRecorded(legacy, { ...cli, extraFiles, log: line => logs.push(line) });
+    assert.deepEqual(result.steps, ["npm:ci --ignore-scripts --no-audit --no-fund", commands[i]]);
+    assert.ok(logs.some(line => line.includes(`Legacy shard ${i + 1}/3: 27 files`)));
+  }
+  assert.deepEqual(runRecorded(legacy, { extraFiles }).steps.slice(-3), commands);
+  assert.throws(() => runRecorded(legacy, { extraFiles, phase: "group", group: "legacy-4" }), /No legacy shard/);
+
   assert.deepEqual(
     runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
       phase: "group",
       group: "modules",
       mode: "changed",
+      discoverPackageTests: () => [...samplePackageTests, "test/modules/unaffected.test.ts"],
       selectPackageTests: () => affectedUiSet,
       env: { GITHUB_ACTIONS: "true" }
     }).steps,

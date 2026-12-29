@@ -42,6 +42,15 @@ export function partitionPackageTests(files) {
   return groups;
 }
 
+export function partitionLegacyTests(tests, maxPerShard = 40) {
+  if (!Number.isSafeInteger(maxPerShard) || maxPerShard < 1) throw new RangeError("maxPerShard must be a positive integer");
+  const files = [...new Set(tests)].sort();
+  const shards = Array.from({ length: Math.ceil(files.length / maxPerShard) }, () => []);
+  // Adjacent files share a suite; stripe each suite across runners, not into one batch.
+  files.forEach((file, index) => shards[index % shards.length].push(file));
+  return shards;
+}
+
 export function hostedTestGroups(files, fullTests = false) {
   if (fullTests) return [...PACKAGE_TEST_GROUPS];
   const unique = [...new Set(files)].sort();
@@ -134,6 +143,8 @@ export function plan(files, changed, reads = () => "", { baseline = false } = {}
   const runner = files.find(file => legacySuite.test(file));
   const oldRoot = runner?.slice(0, runner.indexOf("/") + 1);
   const runnerTestDir = runner?.slice(0, runner.lastIndexOf("/") + 1);
+  const isInstaller = (file, dir = oldRoot ?? "Obsidian/") => file.startsWith(dir) &&
+    /^(?:install\.sh$|installer\/|orbit(?:-collab-core|-personal)?\/install\.mjs$|orbit-core\/build\/install-lib\.mjs$)/.test(file.slice(dir.length));
   const oldBuild = runner ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null;
   const separateEditions = oldRoot
     ? files.filter(file => file.startsWith(oldRoot) && file.endsWith("/build.mjs") && file !== oldBuild)
@@ -173,7 +184,8 @@ export function plan(files, changed, reads = () => "", { baseline = false } = {}
       }
     }
   }
-  if (runner && (self || legacy.length)) {
+  const installerEdit = product.some(file => isInstaller(file) && fileSet.has(file));
+  if (runner && (self || legacy.length || installerEdit)) {
     select("existing boundaries, names and byte budgets", file => budget.test(file));
     if (legacy.some(file => selection.test(file))) {
       select("discovery and impact recording", file => /\/run-(?:suites|impact)\.test\.mjs$/.test(file));
@@ -188,10 +200,14 @@ export function plan(files, changed, reads = () => "", { baseline = false } = {}
         for (const file of imported) selected.add(file);
       }
     }
-    const isInstaller = file => file === oldRoot + "install.sh" || file.startsWith(oldRoot + "installer/");
     const existingSource = source.filter(file => fileSet.has(file));
-    if (existingSource.some(isInstaller)) {
-      select("installer", file => file.startsWith(runnerTestDir + "installer"));
+    if (installerEdit) {
+      select("installer and release", file =>
+        file.startsWith(runnerTestDir + "installer") ||
+        file === runnerTestDir + "rule-installers.test.mjs" ||
+        file.startsWith(oldRoot + "orbit-core/test/install-lib") ||
+        /^scripts\/release-(?:draft|policy)\.test\.mjs$/.test(file)
+      );
     }
     const areas = new Set(existingSource.filter(file => !isInstaller(file)).map(areaOf));
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
@@ -208,9 +224,7 @@ export function plan(files, changed, reads = () => "", { baseline = false } = {}
     file === ".github/workflows/verify.yml" ||
     file === ".github/workflows/next-daily.yml" ||
     file.startsWith("scripts/") ||
-    file === "Obsidian/install.sh" ||
-    file.startsWith("Obsidian/installer/") ||
-    Boolean(oldRoot && (file === oldRoot + "install.sh" || file.startsWith(oldRoot + "installer/"))) ||
+    isInstaller(file) || isInstaller(file, "Obsidian/") ||
     tsRoots.some(dir =>
       file.startsWith(dir + "src/platform/") ||
       file.startsWith(dir + "test/platform/")
