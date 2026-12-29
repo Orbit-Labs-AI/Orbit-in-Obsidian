@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, digest, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, Key, Name, Of, Rec, Revision, Stay } from "../kernel/index.ts";
+import type { By, Eye, Key, Name, Of, Open, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
 
@@ -63,11 +63,53 @@ const entryKey = text(limits.entry, { zh: "哪一条，来自 inbox.list", en: "
 const round = text(limits.round, { zh: "这一条的哪一轮，来自 inbox.list；有新的回复或再次提交就是新的一轮", en: "Which round of it, from inbox.list; a new reply or another submission begins a new one" });
 const kind = one(Object.fromEntries(Object.entries(kinds).map(([id, { zh, en }]) => [id, { zh, en }])) as Record<Kind, Name>);
 
-const fromWhom = shape({ person: text(80), agent: orNull(text(80)) });
 export const mentionFailure = signal<{ entry: string; round: string; why: Name }>({
   id: "mention.failed", feature: "mention.convert", name: { zh: "未能处理提及", en: "Could not act on a mention" },
 });
 
+
+export const holds = {
+  newer: { zh: "需要更新 Orbit 才能读取", en: "Update Orbit to read this item" },
+  pending: { zh: "仍在同步中", en: "Still syncing" },
+  damaged: { zh: "暂时无法读取", en: "Could not be read" },
+  conflict: { zh: "有两个版本等待选择", en: "Two versions wait for a choice" },
+} as const satisfies Record<string, Name>;
+export type Hold = keyof typeof holds;
+
+const soloHoldLines: Record<Hold, Name> = {
+  newer: { zh: "此本地记录由较新版本写入，暂时无法读取，原样保留。", en: "This local item was written by a newer build and cannot be read yet; it is kept intact." },
+  pending: { zh: "此本地记录仍在同步中，完整内容到达前先保留占位。", en: "This local item is still syncing and stays held until its full data arrives." },
+  damaged: { zh: "此本地记录暂时无法读取，原样保留以避免误结清。", en: "This local item could not be read right now and stays held so it is not lost." },
+  conflict: { zh: "此本地记录存在两个版本等待选择，原样保留。", en: "This local item has two versions waiting for your choice." },
+};
+
+const teamHoldLines: Record<Hold, Name> = {
+  newer: { zh: "当前版本无法读取此记录，请更新 Orbit 后查看；条目保持占位不结清。", en: "This build cannot read this record; update Orbit to view it. Kept held without closing." },
+  pending: { zh: "此记录的前序变更尚未同步到本机，完整到达前保持占位。", en: "Earlier changes for this record have not arrived yet; kept held until sync completes." },
+  damaged: { zh: "此记录暂时损坏或无法解析，已保留占位不会静默消失。", en: "This record is damaged or unreadable and stays held instead of silently vanishing." },
+  conflict: { zh: "此记录有并存版本或冲突变更，需要选择保留哪一版。", en: "This record has competing versions that wait for a choice." },
+};
+
+export function classifyHold(open: readonly Open[]): Hold | null {
+  if (!open.length) return null;
+  if (open.some(one => one.is === "unreadable")) return "damaged";
+  if (open.some(one => one.is === "incomplete")) return "pending";
+  if (open.some(one => one.is === "other-value" || one.is === "in-question" || one.is === "deleted-unseen" || one.is === "too-many")) return "conflict";
+  return null;
+}
+
+export const holdLine = (hold: Hold, alone: boolean): Name => (alone ? soloHoldLines : teamHoldLines)[hold] ?? holds[hold];
+
+export const settledReasons = {
+  done: { zh: "已完成", en: "Completed" },
+  resolved: { zh: "已解决", en: "Resolved" },
+  voted: { zh: "已投票", en: "Voted" },
+  removed: { zh: "已移除", en: "Removed" },
+} as const satisfies Record<string, Name>;
+export type SettledReason = keyof typeof settledReasons;
+
+const fromWhom = shape({ person: text(80), agent: orNull(text(80)), model: maybe(orNull(text(80))) });
+const reportLinks = shape({ paths: list(text(1_024), 20), tasks: list(text<Key>(256), 20) });
 const found = {
   broadcast: maybe(flag()),
   passage: maybe(text(4_000)),
@@ -78,6 +120,8 @@ const found = {
   from: orNull(fromWhom, { zh: "谁在等；个人空间里只写 Agent", en: "Who waits; alone only an agent is named" }),
   revision: orNull(text<Revision>(1_600)),
   private: flag({ zh: "只有本人能看到", en: "Only the person can see it" }),
+  hold: maybe(orNull(one(holds, { zh: "暂不可读时的占位原因", en: "Why an unavailable item is held as a placeholder" }))),
+  links: maybe(reportLinks),
 };
 const foundEntry = shape(found);
 export type Found = Of<typeof foundEntry>;
@@ -104,6 +148,7 @@ export interface WaitingSource {
   deadline?(one: Listed, stay: Stay): DeadlineChange | null;
 }
 export const waiting = point<Record<never, never>, WaitingSource>({ id: "inbox.waiting", feature: "inbox.open", name: { zh: "等人处理的事", en: "What waits for a person" } });
+export const progress = point<Record<never, never>, WaitingSource>({ id: "inbox.progress", feature: "inbox.progress", name: { zh: "进度动态", en: "Work progress" } });
 
 export const markOf = (person: string, agent: string | null, entry: string, alone = false, personal = false): Key<"mark"> =>
   `mark:${digest(JSON.stringify(personal ? [alone ? "" : person, agent, entry, "private"] : [alone ? "" : person, agent, entry]))}`;
@@ -160,8 +205,55 @@ export const clock = collection({
 
 export const SNAPSHOT_VERSION = 1;
 const snapshotCounts = shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000), away: whole(0, 10_000_000) });
-const listKinds = { waiting: { zh: "正在等的", en: "What waits now" }, away: { zh: "推迟和收起的", en: "What was put off or put away" } } as const;
+const listKinds = {
+  waiting: { zh: "正在等的", en: "What waits now" },
+  progress: { zh: "动态进度", en: "Work progress" },
+  away: { zh: "推迟和收起的", en: "What was put off or put away" },
+} as const;
 const listOf = one(listKinds);
+const settledEntry = shape({
+  entry: entryKey, round, kind,
+  item: text<Key>(400),
+  title: text(limits.title),
+  where: orNull(text(limits.title)),
+  reason: one(settledReasons),
+  at: moment(),
+});
+export type SettledEntry = Of<typeof settledEntry>;
+
+export const reports = collection({
+  id: "inbox.reports", feature: "inbox.agent-report", name: { zh: "Agent 完成报告", en: "Agent completion reports" }, place: "device",
+  key: { report: key("report") },
+  fields: {
+    summary: text(200),
+    paths: list(text(1_024), 20),
+    tasks: list(text<Key>(256), 20),
+    at: maybe(moment()),
+    person: text(80),
+    agent: maybe(text(80)),
+    model: maybe(text(80)),
+  },
+});
+
+export const reportWork = operation({
+  id: "inbox.report", feature: "inbox.agent-report", does: "write", agent: "may",
+  name: { zh: "提交本地汇总报告", en: "Post a local agent completion report" },
+  what: { zh: "向本机收件箱提交去重的 Agent 完成汇总，附带关联笔记和任务链接，不需要团队名单。", en: "Posts a deduplicated local completion summary with linked notes and tasks to the inbox without requiring a team roster." },
+  input: shape({
+    summary: text(200, { zh: "本次完成工作的摘要", en: "Short summary of what was finished" }),
+    paths: maybe(list(text(1_024), 20, { zh: "相关笔记路径", en: "Related note paths" })),
+    tasks: maybe(list(text<Key>(256), 20, { zh: "相关任务编号", en: "Related task keys" })),
+    key: maybe(text(200, { zh: "可选去重键", en: "Optional deduplication key" })),
+  }),
+  output: shape({
+    report: key("report"),
+    status: one({ created: { zh: "已记录", en: "Created" }, duplicate: { zh: "已去重", en: "Duplicate" } }),
+  }),
+  writes: [writes(reports, { create: true, fields: ["summary", "paths", "tasks", "at", "person", "agent", "model"] })],
+  refuses: { empty: { zh: "请写明汇总内容", en: "Write a summary for the report" } },
+  example: { input: { summary: "Updated harbour fee table", paths: ["Harbour guide.md"] } },
+});
+
 export const snapshots = collection({
   id: "inbox.snapshots", feature: "inbox.cached-view", name: { zh: "收件箱的缓存视图", en: "Cached inbox view" }, place: "device",
   key: { snapshot: key("snapshot") },
@@ -173,9 +265,10 @@ export const snapshots = collection({
     entries: list(listed, limits.page),
     all: whole(0, 10_000_000),
     counts: snapshotCounts,
+    settled: maybe(list(settledEntry, limits.page)),
   },
 });
-export const snapshotOf = (workspace: "solo" | "team", person: string, of: "waiting" | "away"): Key<"snapshot"> =>
+export const snapshotOf = (workspace: "solo" | "team", person: string, of: "waiting" | "progress" | "away"): Key<"snapshot"> =>
   `snapshot:${digest(JSON.stringify([SNAPSHOT_VERSION, workspace, workspace === "solo" ? "" : person, of]))}`;
 
 export const saveSnapshot = operation({
@@ -187,8 +280,9 @@ export const saveSnapshot = operation({
     entries: list(listed, limits.page),
     all: whole(0, 10_000_000),
     counts: snapshotCounts,
+    settled: maybe(list(settledEntry, limits.page)),
   }),
-  writes: [writes(snapshots, { create: true, fields: ["version", "person", "workspace", "savedAt", "entries", "all", "counts"] })],
+  writes: [writes(snapshots, { create: true, fields: ["version", "person", "workspace", "savedAt", "entries", "all", "counts", "settled"] })],
 });
 
 export const ring = operation({
@@ -214,6 +308,7 @@ export const listWaiting = operation({
     entries: list(listed, limits.most), all: whole(0, 10_000_000, { zh: "一共有多少条符合", en: "How many there are in all" }),
     counts: snapshotCounts,
     missing: list(shape({ source: text(100), why: text(2_000) }), 50, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
+    settled: maybe(list(settledEntry, limits.page)),
   }),
   replaces: ["team/orbit-notify/operation/notify.list", "personal/orbit-notify/operation/notify.list", "team/orbit-identity/operation/reminders.list", "personal/orbit-personal/operation/reminders.list"],
   example: { input: { limit: 20 } },
@@ -287,14 +382,15 @@ export const inboxView = view({
 
 export const inboxModule = contract({
   id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和推迟了哪些。", en: "Lists what waits for you, and remembers what you have read, put away or put off." },
-  collections: [clock, marks, snapshots],
-  operations: { countPanels, countWaiting, listWaiting, openInbox, ring, saveSnapshot, updateEntries },
-  points: [waiting],
+  collections: [clock, marks, reports, snapshots],
+  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, updateEntries },
+  points: [waiting, progress],
   gives: [
     way("link", openInbox, { id: "inbox.link" }),
     inboxView,
     command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
       "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),
+    give(waiting, { id: "inbox.reports", feature: "inbox.agent-report", data: {} }),
     way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
   ],
   skill: {
