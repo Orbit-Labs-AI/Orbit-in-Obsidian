@@ -21,7 +21,12 @@ const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b
 function project(row: Task, solo: boolean) {
   const original = row.home?.words ?? "", box = boxes(original)[0];
   if (!box || box.id || box.repeats || box.raw !== original || box.task) return null;
-  const edits = change(box, ticked(row), row.title);
+  let edits;
+  try { edits = change(box, ticked(row), row.title); }
+  catch (error) {
+    if (error instanceof Refusal && error.code === "invalid") return null;
+    throw error;
+  }
   const tail: string[] = [];
   const sign = (kind: "name" | "due" | "priority", insert: string) => {
     const spans = box.parts.filter(one => one.kind === kind);
@@ -97,13 +102,22 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     work.requireShared(file, look);
     const ids = new Map<string, number>();
     for (const [id] of text.matchAll(/\^orbit-[A-Za-z0-9-]+/g)) ids.set(id, (ids.get(id) ?? 0) + 1);
+    let refused: Refusal | undefined;
     for (const box of boxes(text)) {
       if (!take(box)) continue;
       const row = box.task && look.get(tasks, box.task);
       if (!row?.home || !lineHome(row) || !work.register?.same(row.home.file, file, look) || !box.ticked || ticked(row) || box.repeats || row.archived || row.status === "canceled") continue;
-      if (!box.id || ids.get(idOf(row.key)) !== 1 || !sameExceptTick(box, project(row, solo))) continue;
-      await turn.call(submitTask, { tasks: [row.key] }, { expect: row.$.revision, key: "tick:" + digest(row.key + row.$.revision) });
+      if (!box.id || ids.get(idOf(row.key)) !== 1 || !box.title || !project(row, solo)) continue;
+      if (!sameExceptTick(box, project({ ...row, title: box.title }, solo))) continue;
+      try {
+        await turn.call(submitTask, { tasks: [row.key], ...(row.title !== box.title && { title: box.title }) },
+          { expect: row.$.revision, key: "tick:" + digest(row.key + row.$.revision + box.at) });
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        refused ??= error;
+      }
     }
+    if (refused) throw refused;
   }
 
   const promoting = new Map<string, Promise<boolean>>();
@@ -241,7 +255,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       const box = find(text, task);
       if (typeof box === "string" || box.at !== at || box.repeats || !box.title || box.ticked && !ticked(row)) throw different();
       if (!box.ticked && row.status === "done") {
-        await turn.call(reopenTask, { tasks: [task] }, { expect: revision });
+        await turn.call(reopenTask, { tasks: [task], ...(row.title !== box.title && { title: box.title }) }, { expect: revision });
       } else {
         await turn.call(updateTask, {
           tasks: [task], ...(row.title !== box.title && { set: { title: box.title } }),

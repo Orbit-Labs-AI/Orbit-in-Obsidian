@@ -166,6 +166,13 @@ export function writes(work: Work): Writes {
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
 
+  function takeTitle(tx: Tx, keys: readonly TaskKey[], title: string | undefined) {
+    if (title === undefined) return;
+    if (keys.length !== 1) throw invalid();
+    const input = { tasks: keys, set: { title } };
+    tx.authorize(updateTask, input);
+    tx.do(updateTask, input);
+  }
   function changeLine(tx: Tx, row: Task, patch: TaskPatch) {
     if (tx.by.agent && row.home?.as === "line" && ("title" in patch || "status" in patch || "assignees" in patch || "due" in patch || "priority" in patch)) {
       tx.authorize(getBlocks, { file: row.home.file });
@@ -304,7 +311,8 @@ export function writes(work: Work): Writes {
       if (reason) tx.say(reason);
       return { tasks: keys };
     },
-    submitTask(tx, { tasks: keys, report, files }) {
+    submitTask(tx, { tasks: keys, report, files, title }) {
+      takeTitle(tx, keys, title);
       return apply(tx, keys, "submit", row => {
         if (report && row.status === "in-review" && !files?.some(file => !row.files.includes(file))) {
           throw new Refusal("already-submitted", submitTask.refuses!["already-submitted"]!);
@@ -360,7 +368,11 @@ export function writes(work: Work): Writes {
       const requested = repeat && checkRepeat(repeat);
       return apply(tx, keys, "repeat", row => ({ repeat: row.repeat && checkRepeat(row.repeat) === requested ? row.repeat : repeat }));
     },
-    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason),
+    reopenTask(tx, input) {
+      const result = apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason);
+      takeTitle(tx, input.tasks, input.title);
+      return result;
+    },
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
     setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor === null ? null : resolved([input.acceptor])[0]! }),
     setPermission(tx, { tasks: keys, editing, add, remove }) {

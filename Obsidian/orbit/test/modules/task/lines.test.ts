@@ -8,6 +8,7 @@ import { desk, deskWithRuns } from "../docmodel/desk.ts";
 import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { authorOf } from "../../../src/shared/author.ts";
+import { boxes } from "../../../src/modules/task/checkbox.ts";
 import { taskParts } from "./fixture.ts";
 
 const path = "Write.md";
@@ -120,6 +121,33 @@ test("undoing the promotion restores the exact plain line and all its original s
   assert.equal(now(), raw);
 });
 
+test("title signs round trip as words; one unwriteable title does not block another line's tick and retitle", { tags: ["task.checkbox-signs", "task.hand-edit"] }, async t => {
+  const { one, me, file, rows, promote, now, outside } = await setup();
+  t.after(() => one.close());
+  const { task } = await promote();
+  const second = await one.finish(me.call(promoteCheckbox, { file, at: (await rows())[0]!.at, priority: "urgent" }));
+  const title = (words: string) => one.finish(me.call(updateTask, { tasks: [task], set: { title: words } }, { expect: me.get(tasks, task)!.$.revision }));
+  for (const words of ["Email @alice", "Plan 📅 2027-04-01", "Urgent 🔺 now", "Repeat 🔁 daily", "Check ^myid", "Type &#64; @kai"]) {
+    await title(words);
+    assert.equal((await one.finish(me.call(writeLine, { task }))).line, "written");
+    const box = boxes(now()).find(box => box.task === task)!;
+    assert.equal(box.title, words);
+    assert.deepEqual([box.names, box.due, box.priority, box.repeats], [[], "2027-02-03", "none", false]);
+  }
+  await title("Cannot\nfit");
+  assert.equal((await one.finish(me.call(writeLine, { task }))).line, "changed");
+  await outside(now().replace("[ ] Shorten", "[x] Shorter"));
+  const row = me.get(tasks, second.task)!;
+  assert.equal(row.status, "in-review");
+  assert.equal(row.title, "Shorter");
+  assert.equal((await one.finish(me.call(readSource, { task: second.task }))).state, "here");
+});
+
+test("signs inside an HTML comment are not instructions", { tags: ["task.checkbox-signs"] }, () => {
+  const box = boxes("- [ ] Read <!-- @kai 🔁 🔺 📅 2027-03-04 --> tomorrow")[0]!;
+  assert.deepEqual([box.names, box.due, box.priority, box.repeats], [[], null, "none", false]);
+});
+
 test("an outside writer wins a race with promotion; the new words are not claimed by the task", { tags: ["task.minimal-rewrite"] }, async () => {
   const { one, promote, now } = await setup();
   const replacement = raw.replace("Proofread", "Other words");
@@ -152,6 +180,19 @@ test("adding a day promotes once; the task and its children stay on the same lin
   assert.ok(now().includes("- [x] Read"));
   assert.equal(get().status, "done");
   await one.close();
+});
+
+test("a reviewed untick and title change on a finished task are one edit", { tags: ["task.hand-edit"] }, async t => {
+  const { one, me, promote, now, outside } = await setup();
+  t.after(() => one.close());
+  const { task } = await promote();
+  const row = () => me.get(tasks, task)!;
+  const seen = finishSeen([row()]);
+  await one.finish(me.call(finishTask, seen.input, { ...seen.options, press: one.orbit.press() }));
+  await outside(now().replace("[x] Proofread", "[ ] Revise"));
+  const { at } = await one.finish(me.call(readSource, { task }));
+  await one.finish(me.call(takeLine, { task, at: at!, revision: row().$.revision }, { press: one.orbit.press() }));
+  assert.deepEqual([row().title, row().status], ["Revise", "todo"]);
 });
 
 test("only a person can take reviewed words and an untick, and only at the task and line versions shown", { tags: ["task.hand-edit"] }, async () => {

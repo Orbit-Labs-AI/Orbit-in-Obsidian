@@ -12,6 +12,11 @@ export const ambiguous = () => new Refusal("ambiguous", { en: "More than one lin
 const repeats = () => new Refusal("repeats", { en: "Tick this repeating checkbox with the Tasks plugin.", zh: "请通过 Tasks 插件勾选重复项。" });
 const taken = () => new Refusal("task-line", { en: "Open the task to change this line.", zh: "请打开任务修改这一行。" });
 
+const titleCharacters = "&@^📅🔁<" + urgency.map(([char]) => char).join("");
+const encode = (char: string) => "&#x" + char.codePointAt(0)!.toString(16) + ";";
+const titleEscapes = new Map([...titleCharacters].map(char => [encode(char), char]));
+const titleOf = (raw: string) => raw.replace(/&#x[0-9a-f]+;/g, entity => titleEscapes.get(entity) ?? entity);
+
 type Token = { from: number; to: number; kind: "name" | "priority" | "due" | "id" };
 function tokens(raw: string, shown: string) {
   const parts: Token[] = [];
@@ -28,7 +33,7 @@ function tokens(raw: string, shown: string) {
     if (text.trim()) words.push({ from: last + text.length - text.trimStart().length, to: last + text.trimEnd().length });
     last = Math.max(last, token.to);
   }
-  const title = words.map(span => raw.slice(span.from, span.to)).join(" ");
+  const title = titleOf(words.map(span => raw.slice(span.from, span.to)).join(" "));
   const due = DUE.exec(shown)?.[1];
   return {
     parts, words, title, id: id?.[1] ?? null, repeats: shown.includes("🔁"),
@@ -82,10 +87,11 @@ export function change(box: Box, ticked?: boolean, words?: string): Change[] {
   if (ticked !== undefined && ticked !== box.ticked) edits.push({ from: box.from + box.tick, to: box.from + box.tick + 1, insert: ticked ? "x" : " " });
   if (words !== undefined && words !== box.title) {
     if (!box.words.length || !words.trim() || /[\r\n]/.test(words)) throw invalid();
-    const next = boxes("- [ ] " + words)[0];
+    const encoded = [...words].map(char => titleCharacters.includes(char) ? encode(char) : char).join("");
+    const next = boxes("- [ ] " + encoded)[0];
     if (!next || next.parts.length || next.repeats || next.title !== words) throw invalid();
     const start = box.from + box.body;
-    box.words.forEach(({ from, to }, i) => edits.push({ from: start + from, to: start + to, insert: i === 0 ? words : "" }));
+    box.words.forEach(({ from, to }, i) => edits.push({ from: start + from, to: start + to, insert: i === 0 ? encoded : "" }));
   }
   return edits;
 }
