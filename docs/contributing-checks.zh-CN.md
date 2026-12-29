@@ -17,7 +17,7 @@
 | `npm run check:look` | 检查生成的样式表是否与其源一致 |
 | `npm run check:registry` | 检查模块注册表、功能声明、来源映射与词汇表 |
 | `npm run check:docs` | 检查指南清单、自动生成的索引表、双语配对、链接、锚点、加粗间距与代码标识符 |
-| `npm run check:budgets` | 检查构建产物体积上限（`manifest.json`、`main.js`、`styles.css`）与第三方声明 |
+| `npm run check:budgets` | 检查构建产物（`manifest.json`、`main.js`、`styles.css`）、列出各部分体积，并核对第三方声明 |
 | `npm run check:notices` | 检查 `Obsidian/orbit/THIRD_PARTY_NOTICES.txt` 是否与打包依赖一致 |
 | `npm run check:public` | 公开前就绪检查：来源台账、分发规则与分支规则集 |
 | `npm run build` | 将统一插件构建到 `Obsidian/orbit/dist/`（可传 `-- --out <dir>` 指定目录） |

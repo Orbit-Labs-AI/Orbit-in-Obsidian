@@ -17,7 +17,7 @@ Run every command below from the repository root.
 | `npm run check:look` | Generated look stylesheet matches its source |
 | `npm run check:registry` | Module registry, feature declarations, origin mapping, and word list |
 | `npm run check:docs` | Guide manifest, generated entry tables, bilingual pairs, links, anchors, bold spacing, and code names |
-| `npm run check:budgets` | Bundle byte limits (`manifest.json`, `main.js`, `styles.css`) and third-party notices |
+| `npm run check:budgets` | Bundle outputs (`manifest.json`, `main.js`, `styles.css`), the size of each part, and third-party notices |
 | `npm run check:notices` | `Obsidian/orbit/THIRD_PARTY_NOTICES.txt` matches bundled dependencies |
 | `npm run check:public` | Pre-public readiness: provenance, distribution checks, and branch rulesets |
 | `npm run build` | Builds the unified plugin into `Obsidian/orbit/dist/` (or pass `-- --out <dir>`) |

@@ -4,10 +4,10 @@ import { keyEntry, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
 import { checkServer, choose, chooseAccount, createConsent, createServer, status, type Work } from "../../../src/contracts/model.ts";
 import { closedFolders, find, itemSource, itemSources, searchStatus, type Answer, type FindInput } from "../../../src/contracts/search.ts";
-import { secrets, type Secrets } from "../../../src/contracts/services.ts";
+import { localEmbeddings, secrets, type LocalEmbeddings, type Secrets } from "../../../src/contracts/services.ts";
 import {
   agentEntry, collection, contract, flag, give, implement, key, maybe, offer, operation, shape, text, updateSettings, writes,
-  type AnyOperation, type Context, type Speaker,
+  type AnyOperation, type Context, type Provider, type Speaker,
 } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import type { ToIndex } from "../../../src/shared/search/types.ts";
@@ -44,7 +44,7 @@ export const EMBEDS = "embeddinggemma-2:270m", RANKS = "bge-reranker-v2-m3";
 const firstKey = "own-server-sample-key-not-real";
 
 /** The whole of Orbit on one device with its real search, model and account modules. Only the disk, the clock and the model server are stand-ins. */
-export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), disk = new VectorDisk(), person = "me" } = {}) {
+export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), local = undefined as Provider<LocalEmbeddings> | undefined, disk = new VectorDisk(), person = "me" } = {}) {
   const world = new World(5);
   /** The keychain of the computer. While it `waits`, as behind a question for a password, no key is read. */
   const raw = new Map<string, string>(), keychain = { asks: 0, waits: Promise.resolve() as Promise<unknown> };
@@ -78,7 +78,7 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
     }
     override setup() {
       const base = this.kit.setup(super.setup());
-      return { ...base, workspace: { kind: "solo" as const, name: "Harbour" }, services: [...base.services!, offer(secrets, kept), offer(settingsTab, { device: { form } } as unknown as SettingsTab)] };
+      return { ...base, workspace: { kind: "solo" as const, name: "Harbour" }, services: [...base.services!, ...local ? [offer<LocalEmbeddings>(localEmbeddings, local)] : [], offer(secrets, kept), offer(settingsTab, { device: { form } } as unknown as SettingsTab)] };
     }
   }
   const here = new Here();

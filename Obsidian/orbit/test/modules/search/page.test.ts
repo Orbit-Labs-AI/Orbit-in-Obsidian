@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
+import { fileKinds } from "../../../src/contracts/search.ts";
 import { chips, filters } from "../../../src/modules/search/page/chips.ts";
 import { start, hasTerms } from "../../../src/modules/search/page/field.ts";
 import { findRows, finds, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
 import { coverage, foot, meaningLabel, meaningNote, nothing } from "../../../src/modules/search/page/foot.ts";
+import { chooseKind } from "./picker.ts";
 import type { Entries, Words } from "../../../src/ui/index.ts";
 
 const first: Place = { at: "/one", under: ["Quay"], in: "text", excerpt: "At the harbour", marks: [{ from: 7, to: 14 }] };
@@ -131,6 +133,16 @@ test("filter is a quiet tool that counts what is active, and what is active can 
   const none = filters({ words: "" }, {}, () => {}, () => null);
   assert.equal(none.tool.count, undefined);
   assert.deepEqual(none.counts, []);
+});
+
+test("the kind picker offers every kind of file in the order of the contract, the item kinds beside them, and each of the five can be chosen", { tags: ["search.filters"] }, async () => {
+  const { offered, errors } = await chooseKind({ words: "lantern" }, undefined, { task: ["任务", "Task"] });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(offered, ["Files", ...Object.keys(fileKinds), "Items", "task"]);
+  for (const kind of Object.keys(fileKinds)) {
+    const chosen = await chooseKind({ words: "lantern" }, kind);
+    assert.deepEqual(chosen.question, { words: "lantern", kinds: [kind] });
+  }
 });
 
 test("the foot line says how the search was made and opens the same coverage", { tags: ["search.meaning"] }, () => {
