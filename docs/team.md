@@ -25,6 +25,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 | [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
 | [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
+| [See what the team did](guide/team-done.md) | What happened while I was away? |
 
 ## Common guide pages
 
@@ -60,6 +61,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
 | [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
+| [Let something happen by itself](guide/automate.md) | How do I set up steps or a rule that runs by itself, and how do I stop it? |
 
 ### Agents
 
@@ -80,6 +82,8 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Find something again](guide/find.md) | Where did I write that? |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
+| [See what was done](guide/done.md) | What did I and my agents do last week? |
+| [Read your numbers](guide/numbers.md) | How much did I write and finish, and what does each number count? |
 
 ### Files and devices
 

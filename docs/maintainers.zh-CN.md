@@ -32,6 +32,7 @@
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
 | [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
 | [请别人的 Agent 做事](guide/others-agents.zh-CN.md) | 怎样请另一个人电脑上的 Agent 做事？ |
+| [查看团队做了什么](guide/team-done.zh-CN.md) | 我不在的时候发生了什么？ |
 <!-- guide:end -->
 
 ## 治理与项目规范

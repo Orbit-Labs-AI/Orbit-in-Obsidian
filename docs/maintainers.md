@@ -32,6 +32,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 | [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
 | [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
+| [See what the team did](guide/team-done.md) | What happened while I was away? |
 <!-- guide:end -->
 
 ## Governance and project rules
