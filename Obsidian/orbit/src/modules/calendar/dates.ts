@@ -1,3 +1,4 @@
+import { watchItems } from "../../shared/points.ts";
 import { dated, limits, listDated, type Dated, type DatedSource, type Listed, type Missing, type Span } from "../../contracts/calendar.ts";
 import { Refusal, type Context, type Day, type Eye, type Item, type Key } from "../../kernel/index.ts";
 import { daysBetween, localDay } from "../../shared/day.ts";
@@ -18,13 +19,11 @@ const fit = (source: string, one: Dated): Listed => ({
 
 export class Dates {
   readonly #context: Context;
-  readonly #known = Promise.withResolvers<void>();
-  #sources: readonly Source[] = [];
+  readonly #sources;
 
   constructor(context: Context) {
     this.#context = context;
-    context.defer(() => { this.#known.resolve(); });
-    context.items(dated, sources => { this.#sources = sources; this.#known.resolve(); });
+    this.#sources = watchItems<Source>(context.signal, tell => context.items(dated, tell));
   }
 
   get today(): Day { return localDay(this.#context.now()) as Day; }
@@ -32,9 +31,9 @@ export class Dates {
   /** `today`: as it would be on another day. */
   async read(look: Eye, { from, to, mine, project, undated = false }: Asked, today: Day = this.today) {
     if (to < from || daysBetween(from, to) > limits.days) throw new Refusal("span", listDated.refuses!["span"]!);
-    await this.#known.promise;
+    await this.#sources.ready;
     const span: Span = { from, to, today, late: from <= today && today <= to, undated }, missing: Missing[number][] = [];
-    const found = (await Promise.all(this.#sources.map(async source => {
+    const found = (await Promise.all(this.#sources.now.map(async source => {
       try {
         const all = await (source.code ?? await source.load()).read(look, span);
         return all.filter(one => (!mine || one.mine) && (!project || one.project === project)).map(one => fit(source.id, one));

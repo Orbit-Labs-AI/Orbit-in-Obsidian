@@ -2,6 +2,7 @@ import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
+import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
@@ -27,7 +28,7 @@ export type ModKey = "⌘" | "Ctrl";
 
 export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
 
-export interface Host {
+export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly language: ReadonlySignal<Language>;
   readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;

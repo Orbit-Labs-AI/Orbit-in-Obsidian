@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open } from "./adapter.ts";
+import { open, privateProof } from "./adapter.ts";
 import { Disk } from "./disk.ts";
 import { page, id as oldId } from "./legacy.ts";
 
@@ -64,7 +64,10 @@ test("cut each disk step of reply, conversion, completion, import and image repl
         assert.equal(again.out.id, reply.out.id, step);
         assert.equal(b.comments().filter(r => r.answers === root.out.id).length, 1, step);
       }
-      if (b.task(oldId)) assert.equal((await b.importTasks(page("old"))).out.taken, 0);
+      if (b.task(oldId)) {
+        assert.equal(b.store.privateRecord(oldId), privateProof, step);
+        assert.equal((await b.importTasks(page("old"))).out.taken, 0, step);
+      }
       checked++;
     }
   }
