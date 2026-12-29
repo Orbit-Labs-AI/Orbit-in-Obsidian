@@ -74,10 +74,51 @@
     min-inline-size: 0;
   }
 
+  .orbit-tool-connect {
+    display: grid;
+    gap: 12px;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .orbit-tool-command {
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--orbit-line);
+    border-radius: 8px;
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+    font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: all;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .orbit-tool-key-note {
+    margin: 0;
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    color: var(--orbit-soft);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-tool-connected-note {
+    margin: 0;
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    color: var(--orbit-good);
+    overflow-wrap: anywhere;
+  }
+
   @media (pointer: coarse) {
     .orbit-tool-card .orbit-button,
     .orbit-tool-card .orbit-disclosure-title,
     .orbit-tool-card .orbit-unfolding-action,
+    .orbit-tool-connect .orbit-button,
     .orbit-tool-step-head {
       min-block-size: 44px;
     }
@@ -86,7 +127,8 @@
   @container orbit (max-width: 480px) {
     .orbit-tool-card .orbit-button,
     .orbit-tool-card .orbit-disclosure-title,
-    .orbit-tool-card .orbit-unfolding-action {
+    .orbit-tool-card .orbit-unfolding-action,
+    .orbit-tool-connect .orbit-button {
       min-block-size: 44px;
     }
 

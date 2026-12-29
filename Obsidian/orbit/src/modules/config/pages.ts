@@ -474,7 +474,8 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "agent."
+          "agent.",
+          "tool.approvals"
         ],
         "zh": "Agent 什么时候可以自己动手",
         "en": "what agents may do alone"
@@ -503,6 +504,10 @@ export const PAGES: readonly Page[] = [
         },
         "parts": [
           {
+            "part": "tool.approvals",
+            "after": "agent.full-access"
+          },
+          {
             "part": "agent.rules",
             "after": "agent.full-access"
           }
@@ -518,6 +523,10 @@ export const PAGES: readonly Page[] = [
           "en": "Runs"
         },
         "parts": [
+          {
+            "part": "tool.programs",
+            "after": "agent.program-paths"
+          },
           {
             "part": "agent.programs",
             "after": "agent.program-paths"
@@ -569,6 +578,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "程序在哪里",
         "en": "where programs are"
+      },
+      {
+        "of": [
+          "tool.programs"
+        ],
+        "zh": "其他程序",
+        "en": "other programs"
       }
     ]
   },

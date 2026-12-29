@@ -339,16 +339,29 @@ export const planDialog = dialog({
 export const connectDialog = dialog({
   id: "tool.connect", feature: "tool.programs", name: { zh: "连接程序", en: "Connect a program" }, icon: "plug", size: "small", when: { device: "computer" }, input: shape({ access: maybe(key("access")) }),
 });
+export const approvalsPart = settingsPart({
+  id: "tool.approvals", feature: "tool.without-asking", name: { zh: "Agent 何时先问我", en: "When agents ask me first" }, icon: "check-check",
+  at: "agents/starting", order: 10,
+  words: [{ zh: "权限 批准 询问 确认 审批 授权 例外 直接修改 先问我", en: "permissions; approval; ask first; without asking; confirm; exception; auto" }],
+});
+export const programsPart = settingsPart({
+  id: "tool.programs", feature: "tool.programs", name: { zh: "其他程序", en: "Other programs" }, icon: "plug", when: { device: "computer" },
+  at: "agents/runs", order: 10,
+  words: [{ zh: "MCP Claude Codex Pi 外部程序 连接程序 命令行 技能 说明", en: "MCP; Claude; Claude Code; Codex; Pi; external programs; connect a program; command line; skill; instructions" }],
+});
 
 export const toolModule = contract({
   id: "tool",
   name: { zh: "工具", en: "Tools" },
   what: { zh: "Agent 直接执行可撤销的修改，只在需要你决定时才问一次。", en: "Agents make reversible changes straight away and ask once only when a decision is yours." },
   needs: [agentModule], uses: [agentEntry], reads: [questions], collections: [approvals, plans], points: [steps],
-  operations: { allowSteps, chooseSteps, createApproval, declineSteps, deleteApproval, forgetPlan, getSteps, keepPlan, openPlan, runSteps },
+  operations: { allowSteps, chooseSteps, createApproval, declineSteps, deleteApproval, forgetPlan, getSteps, keepPlan, openPlan, runSteps, saveSkill },
   gives: [
+    approvalsPart,
     give(belowAnswer, { id: "tool.changes", feature: "tool.changes", data: { order: 5 } }),
+    connectDialog,
     planDialog,
+    programsPart,
     give(steps, { id: "tool.steps-here", feature: "agent.approval", data: {} }),
     give(waiting, { id: "tool.waiting", feature: "agent.approval", data: {} }),
   ],
@@ -365,13 +378,5 @@ export const toBuild = {
   outside: {
     collections: [accesses], points: [outside], operations: { createAccess, deleteAccess, markAccess, viewAccess },
     gives: [give(outside, { id: "tool.outside-here", feature: "tool.programs", data: {} })],
-  },
-  settings: {
-    operations: { saveSkill },
-    gives: [
-      connectDialog,
-      settingsPart({ id: "tool.approvals", feature: "tool.without-asking", name: { zh: "Agent 何时先问我", en: "When agents ask me first" }, icon: "check-check" }),
-      settingsPart({ id: "tool.programs", feature: "tool.programs", name: { zh: "其他程序", en: "Other programs" }, icon: "plug", when: { device: "computer" } }),
-    ],
   },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;
