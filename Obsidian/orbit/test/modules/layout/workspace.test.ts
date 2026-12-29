@@ -198,7 +198,7 @@ async function bootDevice(
   orbit = await world.finish(Orbit.open(dev.host(), modules, {
     ...base,
     ...(options.workspace ? { workspace: options.workspace } : {}),
-    environment: { device: fake.host.desktop ? "computer" : "phone", ...(options.role ? { role: options.role } : {}) },
+    environment: { device: fake.host.desktop ? "computer" : "phone", ...(options.role === "maintainer" ? { role: "maintainer" as const } : {}) },
     services: [...(base.services ?? []), offer(layoutHost, fake.host), offer(screens, fakeScreens(() => orbit))],
   }));
   await world.finish(orbit.part("layout").start());

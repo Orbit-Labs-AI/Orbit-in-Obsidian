@@ -69,7 +69,7 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
       module,
       id: w.id,
       data: w.data,
-      order: w.order,
+      ...(w.order !== undefined ? { order: w.order } : {}),
       code: undefined as never,
       load: async () => undefined as never,
     });
