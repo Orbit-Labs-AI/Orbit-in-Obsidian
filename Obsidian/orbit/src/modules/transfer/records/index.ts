@@ -163,7 +163,8 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
             for (const result of results) if (result.status === "rejected") throw result.reason;
             await pause(true);
           };
-          for await (const item of read(input)) {
+          const retained = (key: string, place: string) => absent.get(key) === place && absent.delete(key);
+          for await (const item of read({ ...input, retained })) {
             if ("remark" in item) { await pause(); await take(item); continue; }
             absent.delete(item.key);
             if (batch.has(item.key)) await flush();

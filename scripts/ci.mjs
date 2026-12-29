@@ -13,7 +13,7 @@ import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTe
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
-const LINUX_PARTS = ["1", "2", "3", "4"];
+const LINUX_PARTS = Array.from({ length: 12 }, (_, i) => String(i + 1));
 const legacyGroup = /^legacy-([1-9]\d*)$/;
 const commandTimeout = 300_000;
 
@@ -38,10 +38,10 @@ export function testAnnotations(output) {
   return [...annotations];
 }
 
-function run(program, ...args) {
+function runCommand(program, args, env) {
   console.log(">", program, ...args);
   const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "test:changed", "--test"].includes(arg));
-  const options = { timeout: commandTimeout, stdio: "inherit" };
+  const options = { timeout: commandTimeout, stdio: "inherit", env };
   if (!hostedTest) return execFileSync(program, args, options);
   try {
     const output = execFileSync(program, args, { ...options, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 });
@@ -53,6 +53,14 @@ function run(program, ...args) {
     }
     throw error;
   }
+}
+
+function run(program, ...args) {
+  return runCommand(program, args, process.env);
+}
+
+function runWithEnv(extraEnv, program, ...args) {
+  return runCommand(program, args, { ...process.env, ...extraEnv });
 }
 
 function npm(...args) {
@@ -195,6 +203,7 @@ export function verify(ref, io = {}) {
   const read = io.read ?? (file => readFileSync(file, "utf8"));
   const readJson = file => JSON.parse(read(file));
   const execRun = io.run ?? run;
+  const execRunWithEnv = io.runWithEnv ?? runWithEnv;
   const execNpm = io.npm ?? npm;
   const execReproduce = io.reproduce ?? reproduce;
   const verifyTitle = io.checkTitle ?? checkTitle;
@@ -316,6 +325,7 @@ export function verify(ref, io = {}) {
     execNpm("run", "check:budgets");
     const scriptTests = files.filter(file => /^scripts\/.*\.test\.[cm]?[jt]s$/.test(file)).sort();
     runShards(partitionLegacyTests(scriptTests));
+    execRunWithEnv({ ORBIT_RACE_COUNT: "2000" }, execPath, "--test", "Obsidian/orbit/test/kernel/races/histories.test.ts");
     return;
   }
 

@@ -1,4 +1,4 @@
-import { createElement, createRef } from "preact";
+import { createElement, createRef, type ComponentChildren } from "preact";
 import { component, derived, state, type Child } from "../../component.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
@@ -8,7 +8,7 @@ import type { From } from "../../press.ts";
 import { long } from "../../long.ts";
 import { Native } from "../../native.ts";
 import { s } from "../../schema.ts";
-import { fill, inLanguage, type Words } from "../../words.ts";
+import { fill, type Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
 import { EmptyState } from "../empty-state/empty-state.ts";
@@ -25,7 +25,10 @@ export type ThreadAuthor = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
+  /** Shows who that is. */
+  readonly onOpen?: (() => unknown) | undefined;
 };
 
 export type ThreadStepItem = {
@@ -116,13 +119,10 @@ export function openingTarget(
   firstUnread: string | undefined,
   at?: string | undefined,
 ): { readonly kind: "end" } | { readonly kind: "unread" | "at"; readonly index: number; readonly id: string } {
-  if (at) {
-    const index = entries.findIndex(entry => entry.id === at);
-    if (index >= 0) return { kind: "at", index, id: at };
-  }
-  if (firstUnread) {
-    const index = entries.findIndex(entry => entry.id === firstUnread);
-    if (index >= 0) return { kind: "unread", index, id: firstUnread };
+  for (const [kind, id] of [["at", at], ["unread", firstUnread]] as const) {
+    if (!id) continue;
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index >= 0) return { kind, index, id };
   }
   return { kind: "end" };
 }
@@ -190,18 +190,24 @@ export const Thread = component({
     empty: ["空白讨论与快捷起步提示", "Empty thread ready to start"],
   },
 }, ui => {
+  const { at: part, id: elementId, props, host, ground, life, say, words } = ui;
+  const span = (name: string, content: ComponentChildren) => createElement("span", part(name), content);
+  const unseen = (id: string, label: string) => createElement("span", { class: "orbit", id, "data-unseen": "" }, label);
+  const chevron = (name: string) => span(name, createElement(Icon, { name: "chevron-right" }));
+  const run = (action: () => unknown) => () => { void (async () => action())().catch(error => ground.report(error)); };
   const rootRef = createRef<HTMLElement>();
   const foot = state<HTMLElement | null>(null);
   const setFoot = (element: HTMLElement | null) => { foot.value = element; };
   const showLatest = state(false), announcement = state(""), resolvedOpen = state(false);
+  const resumeAfter = (target: NonNullable<typeof pendingFocus>, action: () => unknown) => () => { pendingFocus = target; action(); };
   let opening = true, following = true, wasStreaming = false;
   let previous: readonly ThreadEntry[] = [];
-  let prevStatus = ui.props.peek().status;
+  let prevStatus = props.peek().status;
   let stream: HTMLElement | null = null;
   let composerFocusHandle: (() => void) | null = null;
   let pendingFocus: "reopen" | "composer" | null = null, focusEntry: string | undefined;
 
-  const rows = long(ui, derived(() => ui.props.value.entries.map(entry => entry.id)), {
+  const rows = long(ui, derived(() => props.value.entries.map(entry => entry.id)), {
     guess: state(96),
     floor: () => foot.peek()?.getBoundingClientRect().height ?? 0,
     followEnd(top, height, total) {
@@ -211,10 +217,10 @@ export const Thread = component({
       return following;
     },
   });
-  ui.life.effect(() => {
+  life.effect(() => {
     const page = rows.scroller.value, bar = foot.value;
     if (!page) return;
-    const watching = ui.life.child();
+    const watching = life.child();
     const outside = (event: Event) => {
       if (rootRef.current?.contains(event.target as Node)) return;
       opening = following = false;
@@ -231,7 +237,7 @@ export const Thread = component({
         page.style.scrollPaddingBottom = `calc(${bar.getBoundingClientRect().height}px + 2lh)`;
       };
       const measure = () => {
-        bar.style.setProperty("--orbit-thread-inset", ui.ground.win.peek().getComputedStyle(page).paddingBottom);
+        bar.style.setProperty("--orbit-thread-inset", ground.win.peek().getComputedStyle(page).paddingBottom);
         pad();
         rows.settle();
       };
@@ -246,28 +252,36 @@ export const Thread = component({
 
   const releaseHold = () => {
     opening = false;
-    const { at, firstUnread, entries } = ui.props.peek();
+    const { at, firstUnread, entries } = props.peek();
     if (!following && (at ?? firstUnread) === entries.at(-1)?.id && rows.rest.peek() === entries.length) following = true;
     if (!following) rows.release();
   };
 
   const readFolded = (place: string | undefined): Readonly<Record<string, boolean>> => {
-    const saved = place ? ui.host.keep.read(`threadSteps:${place}`) : null;
+    const saved = place ? host.keep.read(`threadSteps:${place}`) : null;
     return saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, boolean> : {};
   };
 
-  let currentPlace: string | undefined = ui.props.peek().place;
-  let currentAt: string | undefined = ui.props.peek().at;
+  let currentPlace: string | undefined = props.peek().place;
+  let currentAt: string | undefined = props.peek().at;
   const openSteps = state<Readonly<Record<string, boolean>>>(readFolded(currentPlace));
   const openSummaries = state<Readonly<Record<string, boolean>>>({});
   const openBodies = state<Readonly<Record<string, boolean>>>({});
   const openPassages = state<Readonly<Record<string, boolean>>>({});
+  const disclosure = (open: typeof openBodies, key: string, expanded: boolean) => ({
+    type: "button" as const,
+    "aria-expanded": expanded,
+    onClick: () => { open.value = { ...open.peek(), [key]: !expanded }; },
+  });
+  const foldButton = (open: typeof openBodies, key: string, expanded: boolean, quote = false) =>
+    createElement("button", { ...part("fold-btn"), ...disclosure(open, key, expanded) },
+      say(quote ? expanded ? "collapseQuote" : "expandQuote" : expanded ? "showLess" : "showMore"));
 
   const toggleStep = (id: string) => {
     const next = { ...openSteps.peek(), [id]: !openSteps.peek()[id] };
     openSteps.value = next;
-    const place = ui.props.peek().place;
-    if (place) ui.host.keep.write(`threadSteps:${place}`, next);
+    const place = props.peek().place;
+    if (place) host.keep.write(`threadSteps:${place}`, next);
   };
 
   const focusComposer = (): boolean => {
@@ -276,21 +290,19 @@ export const Thread = component({
       return true;
     }
     const input = foot.peek()?.querySelector<HTMLElement>("[contenteditable='true'], textarea, input:not([type='hidden'])");
-    if (input) {
-      input.focus();
-      return true;
-    }
-    return false;
+    input?.focus();
+    return !!input;
   };
 
+  const end = (entries: readonly ThreadEntry[]) => rows.go(entries.length - 1, undefined, "end");
   const followLatest = () => {
     opening = false;
     following = true;
     showLatest.value = false;
-    rows.go(ui.props.peek().entries.length - 1, undefined, "end");
+    end(props.peek().entries);
   };
   const scrollToBottom = () => {
-    focusEntry = ui.props.peek().entries.at(-1)?.id;
+    focusEntry = props.peek().entries.at(-1)?.id;
     followLatest();
   };
 
@@ -320,12 +332,12 @@ export const Thread = component({
   ui.drawn(() => {
     if (!told && rootRef.current) {
       told = true;
-      hint(ui.ground, ui.life, rootRef.current, {
+      hint(ground, life, rootRef.current, {
         at: target => target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
         text: words => isCut(words) ? words.textContent : null,
       });
     }
-    const { entries, firstUnread, at, status, place, announce } = ui.props.peek();
+    const { entries, firstUnread, at, status, place, announce } = props.peek();
     if (place !== currentPlace) {
       currentPlace = place;
       openSteps.value = readFolded(place);
@@ -349,11 +361,11 @@ export const Thread = component({
         showLatest.value = false;
         focusEntry = target.kind === "at" ? target.id : undefined;
         opening = at ? target.kind !== "at" : Boolean(firstUnread && following);
-        if (target.kind === "end") rows.go(entries.length - 1, undefined, "end");
+        if (target.kind === "end") end(entries);
         else rows.go(target.index, undefined, "start");
       } else if (previous !== entries && previous.length) {
         const was = previous.at(-1)!, last = entries.at(-1);
-        if (following) rows.go(entries.length - 1, undefined, "end");
+        if (following) end(entries);
         else if (last && (last.id === was.id ? last.body.key !== was.body.key || Boolean(last.block) !== Boolean(was.block)
           : !previous.some(entry => entry.id === last.id))) showLatest.value = true;
       }
@@ -361,7 +373,7 @@ export const Thread = component({
     if (previous !== entries) {
       const streaming = entries.some(entry => entry.streaming);
       if (streaming && !wasStreaming) announcement.value = "";
-      if (wasStreaming && !streaming) announcement.value = announce ? ui.say(announce) : ui.say("summaryDone");
+      if (wasStreaming && !streaming) announcement.value = announce ? say(announce) : say("summaryDone");
       wasStreaming = streaming;
       previous = entries;
     }
@@ -374,7 +386,7 @@ export const Thread = component({
     const entry = element.closest<HTMLElement>("[data-entry]")?.dataset.entry;
     if (!entry || entry === focusEntry || !element.matches(":focus-visible")) return;
     opening = false;
-    following = entry === ui.props.peek().entries.at(-1)?.id;
+    following = entry === props.peek().entries.at(-1)?.id;
     rows.go(rows.index(entry));
     if (element.dataset.entry !== entry) rows.reveal(element);
   };
@@ -382,6 +394,7 @@ export const Thread = component({
   const onKeyDown = (event: KeyboardEvent) => {
     releaseHold();
     if (composing(event)) return;
+    if (event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
     if (event.key === "r" && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -390,7 +403,7 @@ export const Thread = component({
     }
     const id = target?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
     if (!id || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    const { entries, status } = ui.props.peek();
+    const { entries, status } = props.peek();
     let index: number;
     switch (event.key) {
       case "ArrowDown": index = rows.index(id) + 1; break;
@@ -407,107 +420,89 @@ export const Thread = component({
     applyPendingFocus(status);
   };
 
+  const markOf = ({ name, kind, behalf, model, hue, left }: ThreadAuthor) => createElement(PersonMark, { name, kind, behalf, model, hue, left, seal: true });
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined, newest?: boolean) => {
     if (!actions?.length) return null;
-    const finger = ui.ground.win.value.matchMedia("(hover: none)").matches, line = newest !== undefined, most = finger ? 2 : 3;
+    const finger = ground.win.value.matchMedia("(hover: none)").matches, line = newest !== undefined, most = finger ? 2 : 3;
     const waiting = line ? actions.slice(0, most) : actions.filter(({ stays }) => stays);
     const quiet = line ? actions.slice(most) : actions.filter(({ stays }) => !stays);
     const toward = line ? "end" : "start";
     const sign = ({ id, icon, label, blocked, danger, onPress }: ThreadEntryAction) =>
       createElement(UnfoldingAction, { key: id, icon, label, words: finger ? line ? "shown" : "icon" : "unfold", toward, blocked, tone: danger ? "danger" : undefined, onPress });
     const more = () => createElement(UnfoldingAction, {
-      key: "more", icon: "ellipsis", label: ui.words("moreActions"), words: "icon", toward,
-      onPress: menu(quiet.map(({ id, icon, label, blocked, danger, section, onPress }) => ({ id, icon, label, blocked, section: section ?? (danger ? "danger" : "other"), onPress })), { label: ui.words("entryActions") }),
+      key: "more", icon: "ellipsis", label: words("moreActions"), words: "icon", toward,
+      onPress: menu(quiet.map(({ id, icon, label, blocked, danger, section, onPress }) => ({ id, icon, label, blocked, section: section ?? (danger ? "danger" : "other"), onPress })), { label: words("entryActions") }),
     });
-    return createElement("div", ui.at("entry-actions", { line, newest: newest === true }),
+    return createElement("div", part("entry-actions", { line, newest: newest === true }),
       waiting.map(sign),
-      quiet.length > 0 && (line ? more() : createElement("div", ui.at("entry-quiet"), !finger
-        ? createElement(Toolbar, { label: ui.words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
+      quiet.length > 0 && (line ? more() : createElement("div", part("entry-quiet"), !finger
+        ? createElement(Toolbar, { label: words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
         : quiet.length === 1 ? sign(quiet[0]!) : more())));
   };
 
-  const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean, away: number | null) => {
-    const { author } = entry, { look, entries } = ui.props.value, plain = look === "exchange";
-    const stepsOpen = Boolean(openSteps.value[entry.id]);
-    const summaryOpen = Boolean(openSummaries.value[entry.id]);
+  const drawEntry = (entry: ThreadEntry, isUnreadStart: boolean, away: number | null) => {
+    const { author, id, steps, summary, actions, reactions, fold, streaming } = entry;
+    const { look, entries } = props.value, plain = look === "exchange";
+    const stepsOpen = Boolean(openSteps.value[id]), summaryOpen = Boolean(openSummaries.value[id]);
+    const expanded = Boolean(openBodies.value[id]), activeBody = fold && !expanded ? fold : entry.body;
+    const authorId = author ? elementId(`by-${id}`) : undefined, stepsId = steps && elementId(`steps-${id}`);
     return createElement("div", {
-      ...ui.at("item", { away: away !== null, first: entry.id === entries[0]?.id }),
+      ...part("item", { away: away !== null, first: id === entries[0]?.id }),
       style: { insetBlockStart: away === null ? null : `${away}px` },
-      key: entry.id,
-      "data-id": entry.id,
+      key: id,
+      "data-id": id,
     },
-    isUnreadStart && createElement("div", { ...ui.at("unread"), role: "separator" },
-      createElement("span", ui.at("unread-label"), ui.say("unread"))),
-    entry.summary && createElement("div", ui.at("divider"),
-      createElement("button", {
-        ...ui.at("divider-btn"),
-        type: "button",
-        "aria-expanded": summaryOpen,
-        onClick: () => { openSummaries.value = { ...openSummaries.peek(), [entry.id]: !summaryOpen }; },
-      },
+    isUnreadStart && createElement("div", { ...part("unread"), role: "separator" },
+      span("unread-label", say("unread"))),
+    summary && createElement("div", part("divider"),
+      createElement("button", { ...part("divider-btn"), ...disclosure(openSummaries, id, summaryOpen) },
       createElement(Icon, { name: summaryOpen ? "chevron-down" : "chevron-right" }),
-      createElement("span", { class: "orbit" }, inLanguage(entry.summary.label, lang))),
-      summaryOpen && createElement("p", ui.at("divider-body"), entry.summary.body)),
+      createElement("span", { class: "orbit" }, say(summary.label))),
+      summaryOpen && createElement("p", part("divider-body"), summary.body)),
     createElement("article", {
-      ...ui.at("entry", { author: author?.kind ?? "status", streaming: Boolean(entry.streaming) }),
-      "data-entry": entry.id,
+      ...part("entry", { author: author?.kind ?? "status", streaming: Boolean(streaming) }),
+      "data-entry": id,
       tabIndex: 0,
-      "aria-labelledby": author ? ui.id(`by-${entry.id}`) : undefined,
+      "aria-labelledby": authorId,
     },
-    author && plain && createElement("span", { class: "orbit", id: ui.id(`by-${entry.id}`), "data-unseen": "" }, author.name),
-    author && !plain && createElement("header", ui.at("entry-head"),
-      createElement("span", { ...ui.at("who"), id: ui.id(`by-${entry.id}`) },
-        createElement(PersonMark, {
-          name: author.name,
-          kind: author.kind,
-          behalf: author.behalf,
-          model: author.model,
-          left: author.left,
-          seal: true,
-        })),
-      entry.streaming
-        ? createElement("span", ui.at("writing"), ui.say("writing"))
-        : entry.at !== undefined && createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
-      drawEntryActions(entry.actions)),
+    author && plain && unseen(authorId!, author.name),
+    author && !plain && createElement("header", part("entry-head"),
+      createElement("span", { ...part("who"), id: authorId },
+        author.onOpen
+          ? createElement("button", { ...part("who-btn"), type: "button", "aria-haspopup": "dialog", onClick: run(() => author.onOpen!()) }, markOf(author))
+          : markOf(author)),
+      streaming
+        ? span("writing", say("writing"))
+        : entry.at !== undefined && span("time", createElement(Time, { at: entry.at })),
+      drawEntryActions(actions)),
     entry.anchor && createElement("button", {
-      ...ui.at("quote"),
+      ...part("quote"),
       type: "button",
       onClick: () => entry.anchor?.onJump?.(),
     },
-    createElement("span", ui.at("quote-text"), `「${entry.anchor.passage}」`)),
-    entry.steps && createElement("div", ui.at("steps", { open: stepsOpen }),
+    span("quote-text", `「${entry.anchor.passage}」`)),
+    steps && createElement("div", part("steps", { open: stepsOpen }),
       createElement("button", {
-        ...ui.at("steps-head"),
+        ...part("steps-head"),
         type: "button",
         "aria-expanded": stepsOpen,
-        "aria-controls": ui.id(`steps-${entry.id}`),
-        onClick: () => toggleStep(entry.id),
+        "aria-controls": stepsId,
+        onClick: () => toggleStep(id),
       },
-      createElement("span", ui.at("steps-chevron"), createElement(Icon, { name: "chevron-right" })),
-      createElement("span", { class: "orbit" }, inLanguage(entry.steps.summary, lang))),
-      stepsOpen && createElement("ul", { ...ui.at("steps-list"), id: ui.id(`steps-${entry.id}`) },
-        entry.steps.items.map((step, sIdx) => createElement("li", { ...ui.at("step-item"), key: sIdx },
-          createElement("span", ui.at("step-title"), inLanguage(step.title, lang)),
-          step.detail && createElement("span", ui.at("step-detail"), step.detail),
-          step.duration && createElement("span", ui.at("step-dur"), step.duration))))),
-    (() => {
-      const foldable = Boolean(entry.fold);
-      const expanded = Boolean(openBodies.value[entry.id]);
-      const activeBody = foldable && !expanded ? entry.fold! : entry.body;
-      return createElement("div", ui.at("entry-body"),
-        createElement(Native, { key: activeBody.key, mount: activeBody.draw }),
-        foldable && createElement("button", {
-          ...ui.at("fold-btn"),
-          type: "button",
-          "aria-expanded": expanded,
-          onClick: () => { openBodies.value = { ...openBodies.peek(), [entry.id]: !expanded }; },
-        }, ui.say(expanded ? "showLess" : "showMore")));
-    })(),
-    plain ? drawEntryActions(entry.actions, entry.id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(entry.actions),
-    entry.block && createElement("div", ui.at("entry-block"), entry.block),
-    entry.reactions && entry.reactions.length > 0 && createElement("div", ui.at("reactions"),
-      entry.reactions.map(r => createElement("button", {
-        ...ui.at("reaction", { mine: Boolean(r.mine) }),
+      chevron("steps-chevron"),
+      createElement("span", { class: "orbit" }, say(steps.summary))),
+      stepsOpen && createElement("ul", { ...part("steps-list"), id: stepsId },
+        steps.items.map((step, sIdx) => createElement("li", { ...part("step-item"), key: sIdx },
+          span("step-title", say(step.title)),
+          step.detail && span("step-detail", step.detail),
+          step.duration && span("step-dur", step.duration))))),
+    createElement("div", part("entry-body"), createElement(Native, { key: activeBody.key, mount: activeBody.draw }),
+      Boolean(fold) && foldButton(openBodies, id, expanded)),
+    plain ? drawEntryActions(actions, id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(actions),
+    entry.block && createElement("div", part("entry-block"), entry.block),
+    reactions && reactions.length > 0 && createElement("div", part("reactions"),
+      reactions.map(r => createElement("button", {
+        ...part("reaction", { mine: Boolean(r.mine) }),
         key: r.id,
         type: "button",
         "aria-pressed": Boolean(r.mine),
@@ -519,72 +514,68 @@ export const Thread = component({
     const expandable = Boolean(full && full !== text);
     const expanded = Boolean(openPassages.value[key]);
     const shown = expandable && expanded ? full! : text;
-    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text", { expanded }), shown)];
-    return createElement("li", { ...ui.at("passage", { lost }), key },
-      createElement("div", ui.at("passage-line"),
+    const note = says ?? (lost ? words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", part("passage-text", { expanded }), shown)];
+    return createElement("li", { ...part("passage", { lost }), key },
+      createElement("div", part("passage-line"),
         onJump
-          ? createElement("button", { ...ui.at("passage-btn"), type: "button", onClick: () => { void (async () => onJump())().catch(error => ui.ground.report(error)); } }, quote)
-          : createElement("div", ui.at("passage-btn", { still: true }), quote),
-        !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
-        onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
-      (note || expandable) && createElement("div", ui.at("passage-note"),
-        expandable && createElement("button", {
-          ...ui.at("fold-btn"),
-          type: "button",
-          "aria-expanded": expanded,
-          onClick: () => { openPassages.value = { ...openPassages.peek(), [key]: !expanded }; },
-        }, ui.say(expanded ? "collapseQuote" : "expandQuote")),
-        note && (lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note))),
-        note && lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
+          ? createElement("button", { ...part("passage-btn"), type: "button", onClick: run(onJump) }, quote)
+          : createElement("div", part("passage-btn", { still: true }), quote),
+        !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: words("choose"), toward: "start", onPress: onChoose }),
+        onRemove && createElement(UnfoldingAction, { icon: "x", label: words("remove"), toward: "start", onPress: onRemove })),
+      (note || expandable) && createElement("div", part("passage-note"),
+        expandable && foldButton(openPassages, key, expanded, true),
+        note && (lost ? createElement(StateMark, { state: "failed", label: note }) : span("passage-says", say(note))),
+        note && lost && onChoose && createElement(Button, { label: words("choose"), tone: "quiet", onPress: onChoose })));
   };
-  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
-    createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
+  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...part("passages"), "aria-labelledby": elementId("passages") },
+    createElement("span", { class: "orbit", id: elementId("passages"), hidden: true }, say("passages")), passages.map(drawPassage));
 
   return ({ label, entries, firstUnread, passages, status, look, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
-    const lang = ui.host.language.value;
+    const spacer = (ref: typeof rows.above, size: number) =>
+      createElement("div", { ...part("spacer"), ref, style: { blockSize: `${size}px` }, "aria-hidden": "true" });
     const drawStream = () => {
       const { above, below } = rows.span.value;
       const active = rows.body.current?.ownerDocument.activeElement?.closest<HTMLElement>("[data-entry]");
       const focused = active && rows.body.current?.contains(active) ? rows.index(active.dataset.entry!) : -1;
       return createElement("div", {
-        ...ui.at("stream"), id: ui.id("stream"), ref: rows.body, role: "feed", "aria-labelledby": ui.id("label"), onFocusIn,
+        ...part("stream"), id: elementId("stream"), ref: rows.body, role: "feed", "aria-labelledby": elementId("label"), onFocusIn,
       },
-      createElement("div", { ...ui.at("spacer"), ref: rows.above, style: { blockSize: `${above}px` }, "aria-hidden": "true" }),
+        spacer(rows.above, above),
       entries.length === 0
         ? [createElement(EmptyState, {
           key: "empty",
           density: "inline",
           reason: empty?.reason ?? ["还没有评论，可以从下面写下第一条。", "No entries yet. Start the thread below."],
           exits: look === "talk" ? empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })) : undefined,
-        }), look === "exchange" && empty?.starters?.length && createElement("div", { ...ui.at("starters"), key: "starters" },
+        }), look === "exchange" && empty?.starters?.length && createElement("div", { ...part("starters"), key: "starters" },
           empty.starters.slice(0, 3).map((starter, at) => createElement(Button, { key: at, label: starter.label, onPress: starter.onPick })))]
-        : rows.drawn(focused).map(({ index, away }) => drawEntry(entries[index]!, lang, entries[index]!.id === firstUnread, away)),
-      createElement("div", { ...ui.at("spacer"), ref: rows.below, style: { blockSize: `${below}px` }, "aria-hidden": "true" }));
+        : rows.drawn(focused).map(({ index, away }) => drawEntry(entries[index]!, entries[index]!.id === firstUnread, away)),
+        spacer(rows.below, below));
     };
 
     const open = status === "resolved" && resolvedOpen.value;
     const region = {
-      ...ui.at(undefined, { status, look, open }), ref: rootRef, role: "region", "aria-labelledby": ui.id("label"),
+      ...part(undefined, { status, look, open }), ref: rootRef, role: "region", "aria-labelledby": elementId("label"),
       onKeyDown, onPointerDown: releaseHold, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
     };
-    const name = createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label));
+    const name = unseen(elementId("label"), say(label));
     if (status === "resolved") {
       return createElement("div", region, name,
-      createElement("div", ui.at("resolved"),
+      createElement("div", part("resolved"),
         createElement("button", {
-          ...ui.at("resolved-toggle"),
+          ...part("resolved-toggle"),
           type: "button",
           "aria-expanded": open,
-          "aria-controls": ui.id("stream"),
+          "aria-controls": elementId("stream"),
           onClick: () => { resolvedOpen.value = !open; },
         },
-        createElement("span", ui.at("resolved-chevron"), createElement(Icon, { name: "chevron-right" })),
+          chevron("resolved-chevron"),
         createElement(StateMark, { state: "done", label: ["已解决", "Resolved"] }),
-        createElement("span", ui.at("resolved-text"),
-          ui.say(fill(["{count} 条记录已归档为已解决。", "{count} entries resolved."], { count: entries.length })))),
+        span("resolved-text",
+          say(fill(["{count} 条记录已归档为已解决。", "{count} entries resolved."], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
-          createElement(Button, { label: ui.words("reopen"), tone: "quiet", onPress: () => { pendingFocus = "composer"; onReopen(); } }))),
-      open && passages.length > 0 && createElement("header", ui.at("head"), drawPassages(passages)),
+          createElement(Button, { label: words("reopen"), tone: "quiet", onPress: resumeAfter("composer", onReopen) }))),
+      open && passages.length > 0 && createElement("header", part("head"), drawPassages(passages)),
       open && drawStream());
     }
 
@@ -594,19 +585,19 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", ui.at("head"),
+    hasHeader && createElement("header", part("head"),
       passages.length > 0 && drawPassages(passages),
-      createElement("div", ui.at("head-tools"),
+      createElement("div", part("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
-        status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),
-        status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ui.words("stop"), words: "shown", onPress: () => { pendingFocus = "composer"; onStop(); } }),
-        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }))),
+        status === "waiting" && createElement(StateMark, { state: "waiting", label: words("waiting") }),
+        status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: words("stop"), words: "shown", onPress: resumeAfter("composer", onStop) }),
+        onResolve && createElement(UnfoldingAction, { icon: "check", label: words("resolve"), words: "unfold", toward: "start", onPress: resumeAfter("reopen", onResolve) }))),
     drawStream(),
-    hasFoot && createElement("div", { ...ui.at("foot"), ref: setFoot },
-      showLatest.value && createElement("div", ui.at("latest-wrap"),
-        createElement(Button, { label: ui.words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
-      footer && createElement("div", ui.at("foot-extra"), footer),
-      composer && createElement("div", ui.at("composer"), createElement(Native, {
+    hasFoot && createElement("div", { ...part("foot"), ref: setFoot },
+      showLatest.value && createElement("div", part("latest-wrap"),
+        createElement(Button, { label: words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
+      footer && createElement("div", part("foot-extra"), footer),
+      composer && createElement("div", part("composer"), createElement(Native, {
         key: composerKey,
         mount(element, life) {
           life.on(element as EventTarget, "orbit-sent", followLatest);

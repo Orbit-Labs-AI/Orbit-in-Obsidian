@@ -9,7 +9,7 @@ import { gitHint } from "./hints.ts";
 function choice(context: Context, probe: GitChoice["probe"]): GitChoice {
   try {
     return {
-      backup: context.setting(gitBackup), sync: context.setting(gitCarries),
+      backup: context.workspace.kind === "solo" && context.setting(gitBackup), sync: context.setting(gitCarries),
       ...(context.workspace.kind === "team" && { team: context.setting(gitTeamDestination) }),
       branch: context.setting(gitBranch), program: context.setting(gitProgram), runner: context.setting(gitRunner),
       interval: context.setting(gitInterval), probe: context.setting(askGitHubFirst) ? probe : null,

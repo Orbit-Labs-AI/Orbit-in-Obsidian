@@ -75,7 +75,8 @@ export const folds: readonly Proof[] = [
         id: id!, name: [zh!, en!] as const, ...(count ? { count } : {}), says: [`${zh} ${count}`.trim(), `${en} ${count}`.trim()] as const,
         draw: () => sentence([`${zh}的内容`, `Inside ${en}`], {}),
       }));
-      orbit.stand("seven", () => e(Disclosure, { label: ["其余内容", "Everything else"], as: "tabs", place: "proof:seven", open: orbit.state("facts"), folds: seven }), "width:320px;padding:0");
+      const open = orbit.state<string | null | undefined>("facts");
+      orbit.stand("seven", () => e(Disclosure, { label: ["其余内容", "Everything else"], as: "tabs", place: "proof:seven", open, folds: seven }), "width:320px;padding:0");
     });
     await screen.rest(60);
     const info = await screen.run(() => {

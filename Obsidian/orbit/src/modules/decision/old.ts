@@ -1,0 +1,186 @@
+import { decisions, oldDecisionWriter, wordingOf, type Cast, type Option, type Point, type Related } from "../../contracts/decision.ts";
+import type { OldKind, OldSource, Reading } from "../../contracts/old-records.ts";
+import { priorities, type Priority } from "../../contracts/task.ts";
+import { digest, type Day, type OldRecord, type Values } from "../../kernel/index.ts";
+import { plain, timeOf, UUID } from "../../shared/old.ts";
+import { histories, oldAuthor, oldVersions, type OldEvent } from "../../shared/old-journal.ts";
+
+const choice = /^Orbit\/data\/choices\/([0-9a-f-]+)\.json$/;
+const teamFile = /^(?:Collaboration|Agent\/collaboration)\/(?:team\/)?team\.json$/;
+const flags = /^(?:Collaboration|Agent\/collaboration)\/(?:log\/)?flags\/.+\.json$/;
+const unread = { zh: "旧决策或选票不完整，已保留原文供核对。", en: "This decision or ballot is incomplete. Its original text is kept to check." };
+const asText = (value: unknown) => typeof value === "string" ? value : "";
+const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(timeOf(value));
+type Row = Reading<typeof decisions>;
+type Snapshot = OldRecord<typeof decisions>;
+type RecordValues = Values<typeof decisions>;
+type Mark = { at: string; actor: string; flag: string; choice: string; deadline: string };
+
+function problem(path: string, words: string, id?: string): Row {
+  return { remark: { is: "decision", says: unread, path, words, ...(id && { id }) }, unread: true };
+}
+
+function definition(value: Record<string, unknown>, source: OldSource, at: string): RecordValues | null {
+  if (!asText(value.title).trim() || !Array.isArray(value.options)) return null;
+  const options: Option[] = [], points: Point[] = [];
+  for (const raw of value.options) {
+    if (!plain(raw) || !asText(raw.id) || !asText(raw.label) || options.some(one => one.id === raw.id)) return null;
+    const id = asText(raw.id);
+    options.push({ id, words: asText(raw.label) });
+    for (const side of ["for", "against"] as const) {
+      for (const words of asText(side === "for" ? raw.pros : raw.cons).split(/\r?\n/).filter(Boolean)) {
+        points.push({ id: digest(JSON.stringify([id, side, words, points.length])), option: id, side, words });
+      }
+    }
+  }
+  const related = new Set<Related>();
+  const task = (v: unknown) => { if (typeof v === "string" && UUID.test(v)) related.add(`task:${v}`); };
+  const page = (v: unknown) => {
+    const key = typeof v === "string" && source.file(v, at);
+    if (key) related.add(key);
+  };
+  task(value.taskId);
+  if (plain(value.links)) {
+    if (Array.isArray(value.links.tasks)) value.links.tasks.forEach(task);
+    if (Array.isArray(value.links.notes)) value.links.notes.forEach(page);
+  } else if (Array.isArray(value.links)) for (const link of value.links) {
+    if (!plain(link)) continue;
+    if (link.kind === "task") task(link.target);
+    if (link.kind === "page") page(link.target);
+    if (link.kind === "decision" && typeof link.target === "string" && UUID.test(link.target)) related.add(`decision:${link.target}`);
+  }
+  const voters: string[] = [];
+  if (Array.isArray(value.eligible)) for (const login of value.eligible) {
+    const person = typeof login === "string" && source.person(login);
+    if (!person) return null;
+    voters.push(person);
+  }
+  const question = asText(value.title), several = value.mode === "multiple", own = value.allowOther === true;
+  const choice = asText(value.chosenId || value.outcome);
+  if (choice && !options.some(option => option.id === choice) && !(choice === "other" && own)) return null;
+  const priority = asText(value.priority);
+  return {
+    question, several, own, options, points, voters, related: [...related], majority: false,
+    archived: value.status === "archived", background: asText(value.context), reason: asText(value.rationale),
+    priority: Object.hasOwn(priorities, priority) ? priority as Priority : "none",
+    ...(validTime(value.closesAt) && { closes: value.closesAt }),
+    ...(typeof value.quorum === "number" && value.quorum > 0 && { quorum: value.quorum }),
+    ...(/^\d{4}-\d\d-\d\d$/.test(asText(value.revisitAt)) && { again: value.revisitAt as Day }),
+    ...(choice && { outcome: {
+      wording: wordingOf({ question, options, several, own }),
+      options: choice === "other" ? [] : [choice], ...(choice === "other" && { words: asText(value.outcomeOtherText) }),
+    } }),
+  };
+}
+
+function personal(source: OldSource, path: string, text: string): Row {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return problem(path, text); }
+  if (!plain(raw) || raw.schema !== 1 || typeof raw.id !== "string" || !UUID.test(raw.id) || raw.id !== choice.exec(path)?.[1] ||
+    !validTime(raw.createdAt) || !validTime(raw.updatedAt) || raw.status === "settled" && !raw.chosenId) return problem(path, text);
+  const values = definition(raw, source, raw.createdAt);
+  if (!values) return problem(path, text);
+  const person = source.person("me"), by = person ? { by: { person } } : {};
+  return { key: `decision:${raw.id}`, record: {
+    from: "personal:choice", place: path, ...by, at: raw.updatedAt, made: { ...by, at: raw.createdAt }, values,
+    ...(typeof raw.rev === "number" && raw.rev > 0 && { rev: raw.rev }),
+  }, ...(raw.deleted === true && { deletedAt: raw.updatedAt }) };
+}
+
+function ballot(source: OldSource, id: string, group: OldEvent[], values: RecordValues, since: number) {
+  const state = oldVersions(group), head = state?.heads[0], v = state?.values;
+  if (!head || !v || state!.conflicts.size || !head.actor || v.decisionId !== id || !Array.isArray(v.choices) ||
+    group.some(e => e.entityId !== id + "--" + e.actor || e.actor !== head.actor || !validTime(e.at))) return;
+  const person = source.person(head.actor);
+  if (!person || values.voters?.length && !values.voters.includes(person)) return;
+  const options = v.withdrawn ? [] : v.choices.filter(c => c !== "other");
+  if (options.some(id => !values.options?.some(one => one.id === id))) return;
+  const cast: Cast = {
+    at: head.at, options, labels: options.map(id => values.options!.find(o => o.id === id)!.words),
+    wording: timeOf(head.at) < since ? "earlier" : wordingOf({ ...values, options: values.options ?? [] }),
+    ...(v.choices.includes("other") && !v.withdrawn && { words: asText(v.otherText) }),
+  };
+  return { person, cast, head };
+}
+
+export const oldDecisions: OldKind<typeof decisions> = {
+  feature: "decision.record", writer: oldDecisionWriter,
+  accepts: (path, event) => event === "decision" || event === "ballot" || choice.test(path) || flags.test(path),
+  inspects: path => teamFile.test(path),
+  async *read(source) {
+    let breaker = "";
+    const marks = new Map<string, Mark[]>();
+    for await (const { path, text } of source.files((path, event) => !event && (choice.test(path) || flags.test(path) || teamFile.test(path)))) {
+      if (choice.test(path)) { yield personal(source, path, text); continue; }
+      let f: unknown;
+      try { f = JSON.parse(text); } catch { yield problem(path, text); continue; }
+      if (teamFile.test(path)) {
+        if (plain(f) && f.schema === 1 && typeof f.tieBreaker === "string") breaker = f.tieBreaker;
+        else yield problem(path, text);
+        continue;
+      }
+      if (!plain(f) || f.schema !== 1 || !Array.isArray(f.entities) || !validTime(f.at) || typeof f.actor !== "string") {
+        yield problem(path, text); continue;
+      }
+      for (const entry of f.entities) {
+        if (!Array.isArray(entry) || entry[0] !== "decision" || typeof entry[1] !== "string") continue;
+        const list = marks.get(entry[1]) ?? [];
+        list.push({ at: f.at, actor: f.actor, flag: asText(f.flag), choice: asText(f.choice), deadline: asText(f.deadline) });
+        marks.set(entry[1], list);
+      }
+    }
+    const votes = new Map<string, OldEvent[][]>();
+    for (const [key, group] of await histories(source, "ballot")) {
+      const id = key.split("--")[0]!, list = votes.get(id) ?? [];
+      list.push(group);
+      votes.set(id, list);
+    }
+    for (const [id, events] of await histories(source, "decision")) {
+      const state = oldVersions(events), first = state?.roots[0], last = state?.heads[0];
+      const original = () => problem(events[0]!.path, events.map(e => e.text).join("\n"), id);
+      if (!first || !last || !state || !UUID.test(id) || state.roots.length !== 1 || state.conflicts.size ||
+        !first.actor || !source.person(first.actor) || !validTime(first.at)) { yield original(); continue; }
+      const flagsOf = (marks.get(id) ?? []).sort((a, b) => timeOf(a.at) - timeOf(b.at));
+      const archived = flagsOf.some(f => f.flag === "archived");
+      const extension = flagsOf.findLast(f => f.flag === "extension" && validTime(f.deadline));
+      const input = state.values, closed = input.status === "closed";
+      const data = definition(input, source, first.at);
+      if (!data || (closed && !data.outcome)) { yield original(); continue; }
+      const { outcome, ...body } = data;
+      const values: RecordValues = {
+        ...body, archived, ...(extension && { closes: extension.deadline }),
+        ...(!closed && input.status === "open" && { asked: first.at }),
+      };
+      const snapshot = { from: "team:decision", place: first.path, made: oldAuthor(source, first) };
+      const record: Snapshot = { ...snapshot, ...oldAuthor(source, first), rev: 1, values };
+      const also: Snapshot[] = [];
+      const since = events.reduce((at, e) => ["title", "options", "mode", "allowOther"].some(name => name in e.patch)
+        ? Math.max(at, timeOf(e.at)) : at, 0);
+      const ballots: Record<string, readonly Cast[]> = Object.create(null);
+      for (const group of (votes.get(id) ?? []).sort((a, b) => a[0]!.entityId.localeCompare(b[0]!.entityId))) {
+        const vote = ballot(source, id, group, values, since);
+        if (!vote) { yield problem(group[0]!.path, group.map(e => e.text).join("\n"), id); continue; }
+        ballots[vote.person] = [vote.cast];
+        also.push({ ...snapshot, ...oldAuthor(source, vote.head), rev: also.length + 2, values: { ...values, ballots: { ...ballots } } });
+      }
+      if (closed && outcome) {
+        const closer = events.findLast(e => e.patch.outcome === input.outcome);
+        if (!closer?.actor || !source.person(closer.actor)) { yield original(); continue; }
+        also.push({ ...snapshot, ...oldAuthor(source, closer), rev: also.length + 2, values: { ...values, ballots, outcome } });
+      }
+      const tie = flagsOf.findLast(f => f.flag === "tiebreak");
+      if (!closed && tie) {
+        const person = source.person(tie.actor);
+        if (person && tie.actor === (breaker || first.actor) && timeOf(tie.at) > since &&
+          values.options?.some(option => option.id === tie.choice)) {
+          also.push({ ...snapshot, by: { person }, at: tie.at, rev: also.length + 2, values: {
+            ...values, ballots, tieBreaker: person, outcome: { options: [tie.choice], tie: true, wording: wordingOf({ ...values, options: values.options }) },
+          } });
+        } else yield original();
+      }
+      yield { key: `decision:${id}`, record, also };
+      votes.delete(id);
+    }
+    for (const [id, groups] of votes) for (const group of groups) yield problem(group[0]!.path, group.map(e => e.text).join("\n"), id);
+  },
+};

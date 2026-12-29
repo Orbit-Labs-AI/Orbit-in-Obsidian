@@ -19,7 +19,7 @@ const MOST = 100;
 const PATIENCE = 20_000;
 type Found = Answer | "missing" | "another" | "keychain";
 
-export default implement(authModule, async context => {
+export default implement(authModule, context => {
   const chain = keychain(() => context.use(secrets));
   let programs: ProgramsHere | undefined;
   let others: (look: Look) => readonly OtherWay[] = () => [];
@@ -82,12 +82,9 @@ export default implement(authModule, async context => {
     begun = true;
   });
 
-  await new Promise<void>(ready => {
-    context.items(otherWays, items => {
-      const servers = items.find(one => one.module === "model")?.code;
-      others = look => servers?.(look) ?? [];
-      ready();
-    });
+  context.items(otherWays, items => {
+    const servers = items.find(one => one.module === "model")?.code;
+    others = look => servers?.(look) ?? [];
   });
   context.items(programsHere, items => { programs = items.find(one => one.module === "agent")?.code; });
   context.items(keyUsers, items => {

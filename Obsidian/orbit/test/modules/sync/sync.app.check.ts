@@ -77,6 +77,11 @@ async function shared() {
   assert.equal((await bar())!.tone, "attention");
   await pageSays(say("1 个文件只留在这台设备上", "1 file only on this device"));
   assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes("Private/Diary.md")), false, "what stays here on purpose is one word until somebody opens it");
+  assert.equal(await hand.run(reason => {
+    const row = document.querySelector<HTMLElement>('.orbit-page [data-id="table.csv"]');
+    const choices = row?.querySelectorAll<HTMLButtonElement>(".orbit-action-row button");
+    return !!row && choices?.length === 2 && row.innerText.includes(reason) && row.innerText.indexOf(reason) < row.innerText.indexOf(choices[0]!.innerText);
+  }, say("两边都改了这个文件", "Both sides changed it")), true, "read the consequence before the pair of choices");
   await pictures("held");
   await hand.press("take the other one", say("采用另一个版本", "Use the other version"));
   await hand.until("nothing waits for a person", words => !document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')!.innerText.includes(words), say("等你决定", "to decide"));

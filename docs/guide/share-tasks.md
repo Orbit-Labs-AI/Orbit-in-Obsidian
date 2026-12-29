@@ -22,9 +22,9 @@ The **Acceptor** defaults to **Asked by**, or to the creator when that is unknow
 
 ## See who does what
 
-On the board, filter or group by **Assignee** in **List**, **Table**, and **Columns**. Use **Mine to accept** to focus on tasks waiting for your acceptance.
+In a team, the board shows **Assignee** instead of **Agent**. Press `a` on a focused task row to change the assignee. In **List**, **Table**, and **Columns**, you can filter by **Assignee** and group by **Assignee**, **Acceptor**, or **Asked by**. Use **Mine to accept** to focus on tasks waiting for your acceptance.
 
-When you save a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the view's editor can replace, rename, or delete a shared view; everyone else saves a copy with **Save as…**.
+When you save a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the person who created a shared view can replace, rename, or delete it; everyone else saves a copy with **Save as…**.
 
 ## Know who may change a task
 
@@ -32,4 +32,4 @@ Under **Advanced** on a task, set **Permission** to the whole team (**The whole 
 
 ## Know whom to ask about a project
 
-In a team workspace, a project keeps **Lead** and **Project members** to show whom to ask and who works on it. Creating a project names you as its **Lead** without granting extra editing rights.
+In a team workspace, a project keeps **Lead** and **Project members** to show whom to ask and who works on it. Creating a project names you as its **Lead**; today, the **Lead** (along with maintainers, and the creator for updates and archiving) holds the rights to edit, archive, change people on, or delete and restore the project.

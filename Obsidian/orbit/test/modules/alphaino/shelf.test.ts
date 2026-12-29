@@ -39,6 +39,7 @@ interface ModelEntry {
 }
 
 async function openShelfEnv(t: TestContext, options: {
+  readonly team?: boolean;
   readonly withPrivateFiles?: boolean;
   readonly models?: readonly ModelEntry[];
   readonly probe?: FileCheck;
@@ -169,7 +170,7 @@ async function openShelfEnv(t: TestContext, options: {
       },
       alphainoWrapper,
     ],
-    { person: "ann", workspace: { kind: "solo", name: "" }, environment: { device: "computer" }, services },
+    { person: "ann", workspace: { kind: options.team ? "team" : "solo", name: "" }, environment: { device: "computer" }, services },
   );
   t.after(async () => { dispose(); await orbit.close(); });
   await orbit.caughtUp();
@@ -188,6 +189,21 @@ async function openShelfEnv(t: TestContext, options: {
     setModels(next: readonly ModelEntry[]) { modelList = next; },
   };
 }
+
+test("team chat rows show the member and shared audience without private rename or deletion controls", { tags: ["alphaino.chat-list"] }, async t => {
+  const env = await openShelfEnv(t, { team: true });
+  const { me, win, host, ui, context, wait } = env;
+  const { out } = await me.call(createQuestion, { words: "Mooring fees", share: "review" });
+  const box = win.document.createElement("div"), stay = orbitStay(env, t);
+  win.document.body.append(box);
+  const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface =>
+    drawList({ context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) }, () => {}).draw);
+  t.after(() => mounted.end());
+  await wait();
+  assert.match(box.textContent!, /Team.*ann.*Mooring fees/);
+  assert.doesNotMatch(box.textContent!, /Delete chat|Rename/);
+  assert.equal(me.get(chats, out.chat)?.member, "ann");
+});
 
 test("chats group into Now, Today, Earlier and Deleted, and match letters and Pinyin", { tags: ["alphaino.chat-list"] }, async t => {
   const env = await openShelfEnv(t);

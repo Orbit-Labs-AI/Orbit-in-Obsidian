@@ -1,6 +1,8 @@
 {"old":"discuss/calendar.agent-reminders","to":"calendar.acknowledge"}
 {"old":"discuss/calendar.choice-revisit","to":"calendar.choice-revisit"}
 {"old":"discuss/calendar.reminder-rules","to":"calendar.reminders","why":"Unifies Team and Personal reminder engines into one Calendar and reminders service."}
+{"old":"discuss/inbox.local-reminder-status","to":"calendar.reminders","why":"Legacy remindersEnabled toggle migrated to calendar.reminders in Settings -> Notifications."}
+{"old":"discuss/inbox.reminder-dialog","to":"calendar.dialog","why":"Standalone status-bar count and overdue-first reminder dialog live in calendar.dialog, while legacy show-my-reminders routes to inbox.open when Inbox is active."}
 {"old":"kernel/calendar.bridge-ack","to":"calendar.acknowledge"}
 {"old":"kernel/calendar.bridge-reminders","to":"calendar.reminders","why":"Unifies Team and Personal reminder engines into one Calendar and reminders service."}
 {"old":"work/calendar.acknowledge","to":"calendar.acknowledge"}

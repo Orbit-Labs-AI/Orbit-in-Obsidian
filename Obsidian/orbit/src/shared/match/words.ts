@@ -1,3 +1,4 @@
+import { letterBit } from "./readings.ts";
 import type { FieldScore } from "./types.ts";
 
 export function missingLetters(required: number, available: number): number {
@@ -20,8 +21,7 @@ export function buildFuzzyChunks(token: string, budget: number): readonly string
   const len = token.length;
   if (budget === 1) {
     if (len === 4) return [token.slice(0, 2), token.slice(2, 4), token[0]! + token[2]!];
-    if (len === 5) return [token.slice(0, 2), token.slice(3, 5)];
-    if (len === 6) return [token.slice(0, 2), token.slice(3, 6)];
+    if (len === 5 || len === 6) return [token.slice(0, 2), token.slice(3)];
     return null;
   }
   if (budget === 2) {
@@ -35,8 +35,7 @@ export function buildFuzzyChunks(token: string, budget: number): readonly string
         token[2]! + token[4]!,
       ];
     }
-    if (len === 8) return [token.slice(0, 2), token.slice(3, 5), token.slice(6, 8)];
-    if (len === 9) return [token.slice(0, 2), token.slice(3, 5), token.slice(6, 9)];
+    if (len === 8 || len === 9) return [token.slice(0, 2), token.slice(3, 5), token.slice(6)];
     if (len >= 10) {
       const mid = Math.floor(len / 2);
       return [token.slice(0, 3), token.slice(mid - 1, mid + 1), token.slice(len - 3)];
@@ -58,7 +57,7 @@ function ensureOsaBuffers(size: number): void {
   osaCurr = new Int32Array(next);
 }
 
-function boundedOsa(a: string, bStr: string, bStart: number, lb: number, maxEdits: number, skip: number): number {
+export function boundedOsa(a: string, bStr: string, maxEdits: number, bStart = 0, lb = bStr.length - bStart, skip = lb): number {
   const la = a.length;
   if (Math.abs(la - lb) > maxEdits) return maxEdits + 1;
   if (la === 0) return lb;
@@ -78,11 +77,7 @@ function boundedOsa(a: string, bStr: string, bStart: number, lb: number, maxEdit
     for (let j = jMin; j <= jMax; j++) {
       const cb = bStr.charCodeAt(bStart + j - 1 + (j > skip ? 1 : 0));
       const cost = ca === cb ? 0 : 1;
-      let val = osaPrev1[j]! + 1;
-      const ins = osaCurr[j - 1]! + 1;
-      if (ins < val) val = ins;
-      const sub = osaPrev1[j - 1]! + cost;
-      if (sub < val) val = sub;
+      let val = Math.min(osaPrev1[j]! + 1, osaCurr[j - 1]! + 1, osaPrev1[j - 1]! + cost);
       if (
         i > 1 &&
         j > 1 &&
@@ -150,7 +145,7 @@ export function scanAsciiWords(folded: string, raw?: string): number {
       continue;
     }
     let segStart = i;
-    let mask = c0 >= 97 && c0 <= 122 ? 1 << (c0 - 97) : 0;
+    let mask = letterBit(c0);
     let prevRaw = sameLen ? raw.charCodeAt(i) : 0;
     i++;
 
@@ -163,7 +158,7 @@ export function scanAsciiWords(folded: string, raw?: string): number {
         segStart = i;
         mask = 0;
       }
-      if (c >= 97 && c <= 122) mask |= 1 << (c - 97);
+      mask |= letterBit(c);
       prevRaw = curRaw;
       i++;
     }
@@ -195,7 +190,7 @@ export function matchAsciiTokenFuzzyOnWords(
     const skip = separator ?? folded.length;
     if (Math.abs(tokLen - length) > maxEdits ||
         missingLetters(tokMask, mask) > maxEdits || missingLetters(mask, tokMask) > maxEdits) return;
-    const edits = boundedOsa(token, folded, start, length, maxEdits, skip);
+    const edits = boundedOsa(token, folded, maxEdits, start, length, skip);
     if (edits > maxEdits || edits / Math.max(tokLen, length) > 0.29) return;
     if (tokLen === 4 && edits === 1 && tokFirst !== folded.charCodeAt(start)) {
       for (let i = 1; i < tokLen; i++) {
@@ -222,10 +217,7 @@ export function matchAsciiTokenFuzzyOnWords(
     if (wLen >= 3) consider(ws, we, wm, true);
     if (wLen > tokLen && tokLen >= 4 && missingLetters(tokMask, wm) <= maxEdits) {
       let prefixMask = 0;
-      for (let k = 0; k < tokLen; k++) {
-        const c = folded.charCodeAt(ws + k);
-        if (c >= 97 && c <= 122) prefixMask |= 1 << (c - 97);
-      }
+      for (let k = 0; k < tokLen; k++) prefixMask |= letterBit(folded.charCodeAt(ws + k));
       consider(ws, ws + tokLen, prefixMask, false);
     }
     if (i + 1 < wordCount) {
@@ -254,50 +246,40 @@ export function matchWordInitials(
   const qLen = qCompact.length;
   if (qLen < 2 || qLen > wordCount) return null;
 
-  for (let s = 0; s <= wordCount - qLen; s++) {
-    let ok = true;
+  for (let start = 0; start <= wordCount - qLen; start++) {
+    let matched = 0;
+    while (matched < qLen && wordInitCharBuf[start + matched] === qCompact.charCodeAt(matched)) matched++;
+    if (matched !== qLen) continue;
+    const score = (start === 0 ? 775 : 725) + Math.round((qLen / wordCount) * 35);
+    if (!withSpans) return { score, reason: "name" };
+    const spans: [number, number][] = [];
     for (let j = 0; j < qLen; j++) {
-      if (wordInitCharBuf[s + j] !== qCompact.charCodeAt(j)) {
-        ok = false;
-        break;
-      }
+      const ws = wordStartBuf[start + j]!;
+      spans.push([ws, ws + 1]);
     }
-    if (ok) {
-      const score = (s === 0 ? 775 : 725) + Math.round((qLen / wordCount) * 35);
-      if (!withSpans) return { score, reason: "name" };
-      const spans: [number, number][] = [];
-      for (let j = 0; j < qLen; j++) {
-        const ws = wordStartBuf[s + j]!;
-        spans.push([ws, ws + 1]);
-      }
-      return { score, reason: "name", utf16Spans: spans };
-    }
+    return { score, reason: "name", utf16Spans: spans };
   }
 
   if (qLen < 3 || qLen / wordCount < 0.45) return null;
 
   let wi = 0;
   let firstWordIdx = -1;
-  let lastWordIdx = -1;
-  const matchedStarts: number[] | null = withSpans ? [] : null;
+  const spans: [number, number][] | null = withSpans ? [] : null;
   for (let qi = 0; qi < qLen; qi++) {
     const target = qCompact.charCodeAt(qi);
     while (wi < wordCount && wordInitCharBuf[wi] !== target) wi++;
     if (wi === wordCount) return null;
     if (firstWordIdx < 0) firstWordIdx = wi;
-    lastWordIdx = wi;
-    if (matchedStarts !== null) matchedStarts.push(wordStartBuf[wi]!);
+    if (spans) {
+      const start = wordStartBuf[wi]!;
+      spans.push([start, start + 1]);
+    }
     wi++;
   }
 
-  const skipped = lastWordIdx - firstWordIdx + 1 - qLen;
+  const skipped = wi - firstWordIdx - qLen;
   if (skipped > 2) return null;
 
   const score = (firstWordIdx === 0 ? 720 : 680) - skipped * 25 + Math.round((qLen / wordCount) * 30);
-  if (!withSpans) return { score, reason: "name" };
-  return {
-    score,
-    reason: "name",
-    utf16Spans: matchedStarts!.map(ws => [ws, ws + 1] as const),
-  };
+  return spans ? { score, reason: "name", utf16Spans: spans } : { score, reason: "name" };
 }

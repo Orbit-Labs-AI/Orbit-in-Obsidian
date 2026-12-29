@@ -27,6 +27,32 @@ const group = (which: Group) => {
 const groups: readonly Group[] = ["row at the right edge", "row at the left edge", "column at the right edge", "column beside a control", "row of a table", "head of a dialog", "alone at the right edge"];
 
 export const actions: readonly Proof[] = [
+  {
+    name: "a thread's entry toolbar fits its row and keeps Home and End within the middle entry",
+    async run({ screen }) {
+      await screen.run(() => {
+        const entries = ["a", "b", "c"].map(id => ({
+          id, author: { kind: "me" as const, name: "Me" },
+          body: { key: id, draw(el: HTMLElement) { el.textContent = id; } },
+          actions: [
+            { id: "copy", icon: "copy", label: ["复制", "Copy"] as const, onPress() {} },
+            { id: "reply", icon: "reply", label: ["回复", "Reply"] as const, onPress() {} },
+          ],
+        }));
+        orbit.stand("thr-keys", () => orbit.h(orbit.Thread, { label: ["讨论", "Discussion"], entries }), "width:600px;height:480px;overflow:auto");
+      });
+      await screen.rest();
+      assert.equal(await screen.run(() => {
+        const view = document.getElementById("thr-keys")!;
+        return view.scrollWidth - view.clientWidth;
+      }), 0);
+      await screen.run(() => document.querySelector<HTMLElement>('#thr-keys [data-entry="b"] [role="toolbar"] button')!.focus());
+      for (const [key, index] of [["End", 1], ["Home", 0]] as const) {
+        await screen.key(key);
+        assert.equal(await screen.run(() => [...document.querySelectorAll('#thr-keys [data-entry="b"] [role="toolbar"] button')].indexOf(document.activeElement!)), index, key);
+      }
+    },
+  },
   ...groups.flatMap(which => (["zh", "en"] as const).map((language): Proof => ({ name: `words unfold, nothing moves and no other action is covered: ${which}, ${language}`, async run({ screen }) {
     await screen.run((language: "zh" | "en") => { orbit.speak(language); }, language);
     await screen.run(group, which);

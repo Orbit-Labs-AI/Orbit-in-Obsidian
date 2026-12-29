@@ -240,7 +240,7 @@ async function harness(t: TestContext, options: {
         }),
       }),
     };
-    const base = modules.filter(m => m.of.id !== "review");
+    const base = modules.filter(m => m.of.id !== "review" && m.of.id !== "message");
     const listMods: Module[] = [...base, teamReviewModule, bridge, ...(options.withMessage ? [messageModuleStand] : [])];
     const device = new Device(world, listMods, person), baseSetup = device.setup.bind(device);
     device.setup = () => ({

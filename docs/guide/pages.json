@@ -2224,7 +2224,7 @@
             "alphaino.chat-list",
             "alphaino.follow-devices"
           ],
-          "says": "Which way of keeping in step carries it."
+          "says": "How to find and restore private chats and protect their history."
         }
       ]
     },
@@ -2314,6 +2314,7 @@
           "owns": [
             "message.board",
             "message.report",
+            "message.from-orbit",
             "message.waiting",
             "message.find",
             "message.archive"
@@ -2414,7 +2415,7 @@
           "owns": [
             "model.disclosure"
           ],
-          "says": "Who receives what; when Orbit asks again."
+          "says": "Checking a server only lists its models. Who receives what when you agree to send content, and when Orbit asks again."
         },
         {
           "id": "limit",
@@ -2574,7 +2575,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "By person, project, time and further dimensions."
+          "says": "Choose a person, project, time or custom subject; review sources and open a private draft summary of the selected entries in chat."
         },
         {
           "id": "correct",
@@ -2590,7 +2591,7 @@
             "memory.merge",
             "memory.now"
           ],
-          "says": "What happens to what was drawn from it."
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -3166,7 +3167,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -3899,7 +3902,8 @@
       "group": "team",
       "adds": [
         "start",
-        "settings"
+        "settings",
+        "chat"
       ],
       "en": "Join a team",
       "zh": "加入团队",
@@ -3947,13 +3951,14 @@
           "zh": "别人看到你的什么",
           "for": "team",
           "from": [
-            "identity"
+            "identity",
+            "alphaino"
           ],
           "owns": [
             "identity.alias",
             "identity.member-card"
           ],
-          "says": "Name, card, and that everybody in the vault can read everything in it."
+          "says": "Name, card and which chats the team can read, who can continue a chat or resolve conflicts and what stays private."
         },
         {
           "id": "yours",
@@ -4277,7 +4282,7 @@
             "agent.offer",
             "mention.question"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",
@@ -4292,7 +4297,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {
@@ -4732,7 +4737,6 @@
         "decision.state",
         "diagram.cache",
         "diagram.fit",
-        "diagram.language",
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
@@ -4883,7 +4887,6 @@
     {
       "why": "It concerns only records of an earlier Orbit and ends with them.",
       "features": [
-        "diagram.old-crop",
         "sync.merge-tasks"
       ]
     },
