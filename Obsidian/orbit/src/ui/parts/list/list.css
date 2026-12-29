@@ -12,11 +12,6 @@
     }
   }
 
-  .orbit-list-guard {
-    position: absolute;
-    outline: none;
-  }
-
   .orbit-list-top {
     position: sticky;
     inset-block-start: 0;
@@ -55,16 +50,6 @@
     inset-inline: 0;
   }
 
-  .orbit-list-body {
-    position: relative;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-
-  .orbit-list-fill {
-    display: block;
-  }
-
   .orbit-list-line {
     --orbit-bed: var(--orbit-ground);
     align-items: center;
@@ -89,15 +74,6 @@
   .orbit-list[data-opens] .orbit-list-line,
   .orbit-list-line:is([data-kind="group"], [data-kind="rest"]) {
     cursor: pointer;
-  }
-
-  .orbit-list-line:focus-visible {
-    outline-offset: -2px;
-  }
-
-  .orbit-list-line[data-away] {
-    position: absolute;
-    inset-inline: 0;
   }
 
   .orbit-list-name {
@@ -147,12 +123,6 @@
     font-size: var(--orbit-side);
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .orbit-list-cell[data-end],
-  .orbit-list-head[data-end] {
-    text-align: end;
-    font-variant-numeric: tabular-nums;
   }
 
   /* The ground of a word that can be changed hangs over the edge of its column and takes no room there. */

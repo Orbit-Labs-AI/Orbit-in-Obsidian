@@ -14,10 +14,6 @@
     cursor: pointer;
   }
 
-  .orbit-item-link:is([data-to="task"], [data-to="decision"]) {
-    color: var(--orbit-ink);
-  }
-
   .orbit-item-link[data-hang] {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -50,11 +46,6 @@
   .orbit-item-link[data-missing] {
     color: var(--orbit-soft);
     cursor: default;
-  }
-
-  .orbit-item-link[data-missing] .orbit-item-link-title,
-  .orbit-item-link[data-missing]:hover .orbit-item-link-title {
-    text-decoration: line-through 1px;
   }
 
   @media (hover: none) {
