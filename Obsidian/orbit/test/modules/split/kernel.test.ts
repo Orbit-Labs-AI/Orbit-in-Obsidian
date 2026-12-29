@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  check, createInPane, createSnapshot, expandAll, focusMemberFolder, hookDegradedSignal, inspectPath,
+  deviceRules, deviceState, vaultRules, check, createInPane, createSnapshot, expandAll, focusMemberFolder, hookDegradedSignal, inspectPath,
   listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, reveal, scopePane, setSort,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, updatePane, updateRules,
@@ -457,4 +457,44 @@ test("legacy startup, edits and deletion replace only legacy rules and never rew
   assert.equal((await inspect("Notes/plan.md")).section, "human");
   assert.equal((await inspect("Notes/plan.md")).kind, null);
   assert.equal((await inspect("Mine/me.md")).section, "agent");
+});
+
+test("a folder rename carries both scopes, pane folders, kind marks and anchored patterns in one act per collection", { tags: ["split.section-rules", "split.manage-panes", "split.move-section"] }, async () => {
+  const { world, orbit, emitFilesChanged } = await openSplit();
+  const call = orbit.me.call;
+  const inspect = async (path: string) => (await world.finish(call(inspectPath, { path }))).out;
+  await world.finish(call(markKind, { paths: ["Notes/log.md"], kind: "record", scope: "vault" }));
+  await world.finish(call(switchSection, { paths: ["Notes/log.md", "Drafts/idea.md"], section: "agent", scope: "vault" }));
+  await world.finish(call(switchSection, { paths: ["Notes/plan.md"], section: "agent", scope: "device" }));
+  await world.finish(call(markKind, { paths: ["Notes/plan.md"], kind: "audit", scope: "device" }));
+  await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] }));
+  await world.finish(call(scopePane, { pane: "upper", folder: "Notes/More" }));
+  await world.finish(call(toggleKindVisibility, { kind: "record", pane: "upper", folder: "Notes/More" }));
+  await world.finish(call(updateRules, { scope: "vault", patterns: [{ pattern: "/Notes/*.test", target: "agent", negated: false, foldersOnly: false }] }));
+  const moved = (from: string, to: string, folder = true) => ({ from, to, folder, origin: { is: "other" as const } });
+  emitFilesChanged({ files: [], moved: [moved("Notes", "Papers"), moved("Drafts", "Sketches")] });
+  await world.run(world.now + 300);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+  assert.equal((await inspect("Papers/log.md")).kind, "record");
+  assert.equal((await inspect("Papers/log.md")).section, "agent");
+  assert.equal((await inspect("Sketches/idea.md")).section, "agent");
+  assert.equal((await inspect("Papers/plan.md")).kind, "audit");
+  assert.equal((await inspect("Papers/plan.md")).section, "agent");
+  assert.equal((await inspect("Papers/x.md")).pane, "upper");
+  assert.equal((await inspect("Papers/x.test")).section, "agent");
+  assert.equal((await inspect("Notes/log.md")).kind, null);
+  assert.equal((await inspect("Notes/plan.md")).section, "human");
+  assert.equal((await inspect("Notes/x.md")).pane, "middle");
+  const state = [...orbit.me.all(deviceState)][0]!;
+  assert.equal(state.scope["upper"], "Papers/More");
+  assert.deepEqual(state.reveals, ["record:upper:Papers/More"]);
+  assert.deepEqual(Object.keys([...orbit.me.all(deviceRules)][0]!.places), ["Papers/plan.md"]);
+  const act = orbit.me.get(places, "Papers/log.md")!.$.last.act;
+  assert.equal(orbit.me.get(places, "Sketches/idea.md")!.$.last.act, act);
+  assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, act);
+  assert.equal(orbit.me.get(panes, "default")!.$.last.act, act);
+  emitFilesChanged({ files: [], moved: [moved("Papers/log.md", "Papers/journal.md", false)] });
+  await world.run(world.now + 300);
+  assert.equal((await inspect("Papers/journal.md")).kind, "record");
+  assert.equal((await inspect("Papers/log.md")).kind, null);
 });

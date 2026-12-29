@@ -691,6 +691,21 @@ export const updatePane = operation({
   says: ({ action, pane }, lang) => lang === "zh" ? `更新分栏配置（${action}${pane ? `：${pane}` : ""}）` : `Update split panes (${action}${pane ? `: ${pane}` : ""})`,
 });
 
+export const followPaths = operation({
+  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks",
+  name: { zh: "跟随文件改名", en: "Follow renamed files" },
+  what: { zh: "改名时保留分区、标记和分栏文件夹。", en: "Keep sections, marks and pane folders when files move." },
+  input: shape({ scope: one(["vault", "device", "state"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
+  output: shape({}),
+  writes: [
+    writes(panes, { fields: ["panes"] }), writes(places, { create: true, fields: ["section", "kind"] }),
+    writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy"] }),
+    writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] }),
+    writes(deviceState, { fields: ["scope", "reveals"] }),
+  ],
+  says: ({ moves }, lang) => lang === "zh" ? `跟随 ${moves.length} 项改名` : `Follow ${moves.length} renames`,
+});
+
 export const importRules = operation({
   id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks",
   name: { zh: "读取旧版分区规则", en: "Read legacy section rules" },
@@ -1170,6 +1185,7 @@ export const splitModule = contract({
     createSnapshot,
     expandAll,
     focusMemberFolder,
+    followPaths,
     importRules,
     inspectPath,
     listHistory,

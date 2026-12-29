@@ -1,5 +1,5 @@
 import {
-  applyVaultSnapshot, deviceRules, deviceState, dialogHistory, hookDegradedSignal, importRules, markKind, panes, places,
+  applyVaultSnapshot, deviceRules, deviceState, dialogHistory, hookDegradedSignal, followPaths, importRules, markKind, panes, places,
   snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, viewAgent,
   type AgentItemKind, type ItemDecorationProvider, type PaneConfig, type PaneId, type PlaceEntry,
   type SplitHostAdapter,
@@ -9,7 +9,7 @@ import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
-import { renameInGlobRules, renamePathPrefix } from "./rules.ts";
+import { follow, savePanes, savePlaces } from "./records.ts";
 import { revealKey } from "./tree.ts";
 import { mountHistoryDialog, mountPaneManager, mountSplitView, statusSettingsLines } from "./view.ts";
 
@@ -86,36 +86,13 @@ export default implement(splitModule, async context => {
       if (file.path === LEGACY_VAULT_RULES_FILE) refreshRules();
     }
 
-    for (const moved of change.moved) {
-      engine.classifier.forgetPath(moved.from);
-      engine.classifier.forgetPath(moved.to);
-
-      const dState = engine.readDeviceState(context);
-      for (const [paneId, scope] of Object.entries(dState.scope)) {
-        if (!scope) continue;
-        const nextScope = renamePathPrefix(scope, moved.from, moved.to);
-        if (nextScope && nextScope !== scope) {
-          await caller.call(splitModule.operations.scopePane, { pane: paneId as PaneId, folder: nextScope });
-        }
-      }
-
-      const dRules = engine.readDeviceRules(context);
-      const renamedDevicePatterns = renameInGlobRules(dRules.patterns, moved.from, moved.to);
-      if (renamedDevicePatterns) {
-        await caller.call(splitModule.operations.updateRules, { scope: "device", patterns: [...renamedDevicePatterns] });
-      }
-
-      if (moved.origin.is !== "carrier") {
-        const vRules = engine.readVaultRules(context);
-        const renamedVaultPatterns = renameInGlobRules(vRules.patterns, moved.from, moved.to);
-        if (renamedVaultPatterns) {
-          await caller.call(splitModule.operations.updateRules, { scope: "vault", patterns: [...renamedVaultPatterns] });
-        }
-        const existingPlace = context.get(places, moved.from);
-        if (existingPlace?.section) {
-          await caller.call(splitModule.operations.switchSection, { paths: [moved.to], section: existingPlace.section, scope: "vault" });
-        }
-      }
+    if (change.moved.length) {
+      engine.classifier.invalidate();
+      const moves = change.moved.map(({ from, to }) => ({ from, to }));
+      const shared = moves.filter((m, i) => change.moved[i]!.origin.is !== "carrier" && !engine.isPrivate(m.to));
+      if (shared.length) await caller.call(followPaths, { scope: "vault", moves: shared });
+      await caller.call(followPaths, { scope: "device", moves });
+      await caller.call(followPaths, { scope: "state", moves });
     }
 
     if (change.files.length || change.moved.length) {
@@ -157,30 +134,8 @@ export default implement(splitModule, async context => {
         const rec = tx.get(snapshots, snapshot);
         if (!rec) throw new Refusal("missing", { zh: "找不到该分区快照。", en: "Split snapshot not found." });
 
-        const existingPanes = tx.get(panes, "default");
-        if (existingPanes) {
-          const removed = existingPanes.panes.filter(old => !rec.panes.some(n => n.id === old.id));
-          tx.change(panes, "default", {
-            panes: {
-              ...(removed.length ? { remove: removed } : {}),
-              add: [...rec.panes],
-              order: [...rec.panes],
-            },
-          });
-        } else {
-          tx.create(panes, { panes: [...rec.panes] }, { key: "default" });
-        }
-
-        for (const existing of [...tx.all(places)]) {
-          if (!Object.hasOwn(rec.vaultPlaces, existing.path)) {
-            tx.change(places, existing.path, { section: null, kind: null });
-          }
-        }
-        for (const [path, entry] of Object.entries(rec.vaultPlaces)) {
-          const existing = tx.get(places, path);
-          if (existing) tx.change(places, path, entry);
-          else tx.create(places, entry, { key: path });
-        }
+        savePanes(tx, rec.panes);
+        savePlaces(tx, rec.vaultPlaces, true);
 
         const existingVR = tx.get(vaultRules, "default");
         if (existingVR) tx.change(vaultRules, "default", { patterns: [...rec.vaultPatterns] });
@@ -280,6 +235,15 @@ export default implement(splitModule, async context => {
         }
         void eye;
         return { folder: current, collapsedOthers: siblings.size };
+      },
+
+      followPaths(tx, { scope, moves }) {
+        if (scope === "vault" && moves.some(m => engine.isPrivate(m.to))) {
+          throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
+        }
+        follow(engine, tx, scope, moves);
+        engine.markDirty();
+        return {};
       },
 
       importRules(tx, { patterns }) {
@@ -652,19 +616,7 @@ export default implement(splitModule, async context => {
           next = next.map(p => ({ ...p, catchAll: p.id === pane }));
         }
 
-        const existing = tx.get(panes, "default");
-        if (existing) {
-          const removed = existing.panes.filter(old => !next.some(n => n.id === old.id));
-          tx.change(panes, "default", {
-            panes: {
-              ...(removed.length ? { remove: removed } : {}),
-              add: next,
-              order: next,
-            },
-          });
-        } else {
-          tx.create(panes, { panes: next }, { key: "default" });
-        }
+        savePanes(tx, next);
         engine.markDirty();
         return { panes: next };
       },
@@ -692,13 +644,7 @@ export default implement(splitModule, async context => {
               hiddenExceptions: hiddenExceptions ? [...hiddenExceptions] : [],
             }, { key: "default" });
           }
-          if (nextPlaces) {
-            for (const [path, entry] of Object.entries(nextPlaces)) {
-              const row = tx.get(places, path);
-              if (row) tx.change(places, path, entry);
-              else tx.create(places, entry, { key: path });
-            }
-          }
+          if (nextPlaces) savePlaces(tx, nextPlaces);
         } else {
           const rec = engine.ensureDeviceRules(tx);
           const history = engine.pushDeviceHistory(tx, { zh: "保存本机分区规则", en: "Save device section rules" }, rec);

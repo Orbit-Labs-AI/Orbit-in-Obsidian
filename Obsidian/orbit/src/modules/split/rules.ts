@@ -272,28 +272,3 @@ export function newestFirst<T>(items: readonly T[], isFolder: (item: T) => boole
   }
   return result;
 }
-
-export function renameInGlobRules(rules: readonly GlobRule[], oldPath: string, newPath: string): readonly GlobRule[] | null {
-  const from = oldPath.toLowerCase();
-  let changed = false;
-  const next = rules.map(rule => {
-    if (/[*?]/.test(rule.pattern)) return rule;
-    const leadingSlash = rule.pattern.startsWith("/");
-    const clean = rule.pattern.replace(/^\/+|\/+$/g, "");
-    if (!leadingSlash && !clean.includes("/")) return rule;
-    const low = clean.toLowerCase();
-    const rest = low === from ? "" : low.startsWith(`${from}/`) ? clean.slice(from.length) : null;
-    if (rest === null) return rule;
-    changed = true;
-    return { ...rule, pattern: `${leadingSlash ? "/" : ""}${newPath}${rest}` };
-  });
-  return changed ? next : null;
-}
-
-export function renamePathPrefix(path: string, oldPath: string, newPath: string): string | null {
-  const low = path.toLowerCase();
-  const from = oldPath.toLowerCase();
-  if (low === from) return newPath;
-  if (low.startsWith(`${from}/`) ) return `${newPath}${path.slice(oldPath.length)}`;
-  return null;
-}
