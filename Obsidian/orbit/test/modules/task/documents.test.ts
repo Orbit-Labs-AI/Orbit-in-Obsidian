@@ -6,6 +6,7 @@ import { checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, ta
 import { pageChanged } from "../../../src/contracts/services.ts";
 import { filesChanged, undo } from "../../../src/kernel/index.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
+import { taskPage } from "../../../src/shared/orbit-root.ts";
 import { peopleOfNote } from "../../../src/modules/task/notebook.ts";
 import { Desk, deskWithRuns } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -24,7 +25,7 @@ test("a task moved to Private leaves the readable page without blocking later sh
   t.after(() => one.close());
   const at = (await one.finish(me.call(checkboxes, { file }))).rows[0]!.at;
   await one.finish(me.call(promoteCheckbox, { file, at, due: "2027-05-01" }));
-  const page = () => one.pages.files.get("Orbit/Tasks.md") ?? "";
+  const page = () => one.pages.files.get(taskPage) ?? "";
   await one.finish(me.call(writePage, {}));
   assert.match(page(), /Move me/);
   await one.move(path, "Private/Diary.md");
@@ -156,7 +157,7 @@ test("a private note makes private note and checkbox tasks, never leaks to share
   assert.equal(entry.drew(ownRun), false);
   await assert.rejects(one.finish(ownRun.call(promoteCheckbox, { file, at: (await one.finish(me.call(checkboxes, { file }))).rows[0]!.at, priority: "medium" })), { code: "private" });
   await one.finish(me.call(writePage, {}));
-  const readablePage = one.pages.files.get("Orbit/Tasks.md") ?? "";
+  const readablePage = one.pages.files.get(taskPage) ?? "";
   assert.doesNotMatch(readablePage, /Secret|Proof|Undo step/);
   assert.equal([...me.all(tasks, "shared")].length, 0);
   const sharedLog = one.disk.names("log/").map(name => one.disk.peek(name)).join("");

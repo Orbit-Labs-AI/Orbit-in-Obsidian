@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { taskPage as copy } from "../../../src/shared/orbit-root.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const source = "Book.md", copy = "Orbit/Tasks.md";
+const source = "Book.md";
 const original = "\ufeff# Book\r\n\r\n- [ ] Check the map\r\n\t- [ ] 核对图例\r\n\r\nKeep this.\r\n\r\n| Animal | Count |\r\n| --- | --- |\r\n| Wren | 3 |\r\n\r\n```text\r\n- [ ] Example only\r\n```\r\n";
 const session = await openOrbitApp({ name: "task-notes", deadlineMs: 58_000, seedFiles: { [source]: original } });
 const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
