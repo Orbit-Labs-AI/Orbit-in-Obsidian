@@ -1,7 +1,6 @@
-import { blanks, copyLink, detailModule, history, showing, type BlankKey, type Values } from "../../contracts/detail.ts";
+import { blanks, detailModule, history, showing, type BlankKey, type Values } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { implement, Refusal, type Key, type Look } from "../../kernel/index.ts";
-import { privateWords } from "../../shared/private.ts";
+import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
 import { changes } from "./changes.ts";
@@ -30,14 +29,6 @@ export default implement(detailModule, context => {
     return row !== undefined;
   };
   return {
-    may(asked) {
-      if (asked.operation !== copyLink || asked.by.agent || asked.by.person !== context.me) return;
-      const item = (asked.input as { readonly item?: Key } | undefined)?.item;
-      const home = item ? homes.get(item.split(":", 1)[0]!) : undefined;
-      if (!home) return;
-      const row = context.get(home.of, item!) ?? context.deleted(home.of, item!);
-      if (row?.$.private) throw new Refusal("private", privateWords.noLink);
-    },
     gives: { [history.id]: { draw: drawHistory } },
     operations: {
       copyLink: { async run(input, turn) { await homesReady; return await copyItemLink(context, input, turn, homes); } },

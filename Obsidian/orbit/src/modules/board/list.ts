@@ -25,7 +25,8 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
     project: one.project && eye.fate(projectRecords, one.project) !== "unknown" ? one.project : null,
     beforeMove: one.beforeMove && eye.fate(projectRecords, one.beforeMove) !== "unknown" ? one.beforeMove : null,
   }]))
-  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
+  const scope = eye.by.person !== context.me ? "shared" : undefined
+  const { items } = new Tasks([...eye.all(taskRecords, scope)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
   const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
   const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => eye.nameOf(key as never) }).name)
   const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({
@@ -36,7 +37,7 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
       return shared.has(one.agent) ? `${name} (${personName(one.person)})` : name
     },
     personOf: personName,
-    projects: [...eye.all(projectRecords)],
+    projects: [...eye.all(projectRecords, scope)],
     known,
   }, { me, today, workspace })
   const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view))

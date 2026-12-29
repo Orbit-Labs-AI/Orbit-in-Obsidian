@@ -16,12 +16,12 @@ export function itemAddress(input: Place, vault: string): string {
 export async function copyItemLink(
   context: Pick<Context, "workspace" | "use" | "has">,
   input: Place,
-  turn: Pick<Eye, "by" | "get" | "deleted">,
+  turn: Pick<Eye, "by" | "get">,
   homes: ReadonlyMap<string, Home>,
 ): Promise<{ readonly link: string }> {
   const home = homes.get(input.item.split(":", 1)[0]!);
   if (home) {
-    const row = turn.get(home.of, input.item) ?? turn.deleted(home.of, input.item);
+    const row = turn.get(home.of, input.item);
     if (!row) throw new Refusal("missing", listChanges.refuses.missing);
     if (row.$.private) throw new Refusal("private", privateWords.noLink);
   }

@@ -87,9 +87,9 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), expect = [revision];
   const status = (next: "todo" | "backlog" | "in-progress") => (): ReturnType<typeof act> => act(updateTask, { ...only, status: next }, expect);
   const finishing = (): Partial<Step> & Pick<Step, "act"> => {
-    const left = new Set(index.omitted([key]));
+    const left = new Set(index.omitted([key])), mine = Boolean(row.$.private);
     return {
-      ...goingAlong(under(index, key, one => left.has(one.key))),
+      ...goingAlong(under(index, key, one => left.has(one.key) && Boolean(one.$.private) === mine)),
       act: ({ along }) => act(finishTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     };
   };
@@ -114,7 +114,7 @@ function goingWith(row: Task, index: Index, may: (row: Task, action: TaskAction)
     for (const one of inOrder((index.children.get(above.key) ?? []).map(child => index.rows.get(child)!))) {
       if (met.has(one.key)) continue;
       met.add(one.key);
-      (takes && !one.archived && !closed(one) && may(one, "delete") ? goes : stays).push(one);
+      (takes && !one.archived && !closed(one) && Boolean(one.$.private) === Boolean(row.$.private) && may(one, "delete") ? goes : stays).push(one);
     }
     next.push(...goes.reverse());
   }
@@ -154,7 +154,7 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   });
   if (may("archive")) {
     all.push({
-      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...goingAlong(under(index, key, one => !one.archived)),
+      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...goingAlong(under(index, key, one => !one.archived && Boolean(one.$.private) === Boolean(row.$.private))),
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }
@@ -441,13 +441,14 @@ export function page(work: Work): ItemCode {
       dependents: rows((row, source, readOnly) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key, {}, undefined, readOnly))),
       related: rows((row, source, readOnly) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}, readOnly))),
     },
-    hasPrivate: stay => [...stay.all(tasks)].some(row => row.$.private),
+    hasPrivate: stay => [...stay.all(tasks), ...stay.deletedOf(tasks)].some(row => row.$.private),
     isPrivate: (item, stay) => stay.get(tasks, item as TaskKey)?.$.private === true,
     choices(name, item, stay, values) {
       const source = of(stay);
       return source.once(() => {
         const row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";
-        const isPrivate = row ? Boolean(row.$.private) : values?.["private"] === true;
+        const parentPrivate = typeof values?.["parent"] === "string" && stay.get(tasks, values["parent"] as TaskKey)?.$.private === true;
+        const isPrivate = row ? Boolean(row.$.private) : values?.["private"] === true || parentPrivate;
         if (name === "project") return [...stay.all(projects, isPrivate ? undefined : "shared")].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
         if (name === "parent") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key) && (isPrivate || !one.$.private)).map(one => ({ ...one, value: (one.value as Seen).key })); }
         if (name === "subtasks") { const above = new Set<string>([...item ? [item, ...source.index.parents(item as TaskKey)] : []]); return taskChoices(source, one => !above.has(one.key) && one.parent !== item && (!isPrivate || Boolean(one.$.private))); }

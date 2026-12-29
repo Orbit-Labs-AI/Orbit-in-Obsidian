@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { history, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { copyLinkMenu, history, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
@@ -809,7 +809,7 @@ export class PageView extends View {
     return [
       ...act(left.filter(step => !step.destroys)),
       ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "pencil", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
-      ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }),
+      ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }).filter(line => !(shownOf(now)?.private && line.id === copyLinkMenu.id)),
       ...this.tools().map(tool => ({ ...tool, id: `detail.${tool.id}`, section: "open" as const })),
       ...act(left.filter(step => step.destroys)),
     ];
@@ -988,7 +988,7 @@ export class BlankView extends View {
     const { stay } = blank;
     super(screen, {
       data: blank.data, key: blank.key, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
-      choices: name => blank.code.choices(name, null, stay, blank.values.peek()), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
+      choices: name => blank.code.choices(name, null, stay, blank.privateLocked ? { ...blank.values.peek(), private: true } : blank.values.peek()), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
       problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;

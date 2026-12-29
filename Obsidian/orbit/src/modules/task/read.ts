@@ -146,7 +146,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     !part || part === "threads" ? Promise.all(work.beside.map(source => source.threads?.(key, eye) ?? [])) : [],
   ]);
   if (need(eye, key).$.revision !== row.$.revision || words && words.revision !== row.$.revision) throw changed();
-  const index = work.index(eye);
+  const index = work.index(eye, [], eye.by.person !== context.me ? "shared" : undefined);
   const { held, may } = rights(context, eye, eye.by, row);
   const acceptor = acceptorOf(held);
   const path = index.parents(key);
@@ -214,9 +214,10 @@ export function reads(work: Work): Reads {
       return { text, digest: digest(text), revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
     },
     deletedPlaces(_, eye) {
+      const other = eye.by.person !== context.me;
       let all = 0;
-      for (const _row of eye.deletedOf(tasks)) all++;
-      const index = work.index(eye);
+      for (const row of eye.deletedOf(tasks)) if (!other || !row.$.private) all++;
+      const index = work.index(eye, [], other ? "shared" : undefined);
       const seesTask = (key: TaskKey | null) => key && (index.rows.has(key) || !!work.deleted(eye, key)) ? key : null;
       const seesProject = (key: ProjectKey | null) => key && eye.get(projects, key) ? key : null;
       return {
@@ -245,7 +246,7 @@ export function reads(work: Work): Reads {
       };
     },
     async listTasks({ in: scope = "open", search, filters, limit = 100, after }, eye) {
-      const index = work.index(eye), today = work.today;
+      const index = work.index(eye, [], eye.by.person !== context.me ? "shared" : undefined), today = work.today;
       const tests = Object.entries(filters ?? {}).map(([field, filter]) => {
         if (!isFilter(filter)) throw new Refusal("invalid", { zh: "筛选条件有误", en: "Invalid filter." });
         return { field, test: compileFilter(filter) };

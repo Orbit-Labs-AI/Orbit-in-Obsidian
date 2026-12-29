@@ -30,7 +30,7 @@ const assignedStamp = (look: Eye, row: Task, who: Who, me: string): Stamp | null
 export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
   read(look: Eye) {
     const { context, today } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device);
-    const index = work.index(look), found: Found[] = [];
+    const index = work.index(look, [], look.by.person !== me ? "shared" : undefined), found: Found[] = [];
     let next: Day | null = null;
     const changes = (day: Day | null) => { if (day && (!next || day < next)) next = day; };
     for (const row of index.rows.values()) {
