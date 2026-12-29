@@ -295,24 +295,24 @@ export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   needs: [detailModule], collections: [projects],
   operations: {
-    archiveProject, connectProject, createProject, deleteProject, getProject, getHome, getDestination, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
-    listProjects, listSuggestions, makeProject, moveFolder, openProject, restoreProject, setPeople, updateProject,
+    archiveProject, connectProject, createProject, deleteProject, getProject, getDestination, getHome, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
+    listProjects, listSuggestions, moveFolder, openProject, makeProject, restoreProject, setPeople, updateProject,
   },
   events: [created, deleted, restored, updated],
   gives: [
-    give(folderOffers, { id: "project.menu", feature: "project.open-from-folder", data: {} }),
-    way("menu", openProject, { id: "project.open-here", at: "file", only: ["folder", "note"], group: "open", icon: "folder", fits: fitsProject("open") }),
-    way("menu", makeProject, { id: "project.make-here", at: "file", only: ["folder"], group: "change", icon: "folder-plus", fits: fitsProject("make") }),
     command(openNew, { id: "project.create", name: { zh: "新建项目", en: "New project" }, input: { by: createProject.id }, icon: "folder-plus" }),
+    give(items, { id: "project.item", feature: "project.page", data: projectItem }),
+    way("menu", makeProject, { id: "project.make-here", at: "file", only: ["folder"], group: "change", icon: "folder-plus", fits: fitsProject("make") }),
+    give(folderOffers, { id: "project.menu", feature: "project.open-from-folder", data: {} }),
+    give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
+    way("menu", openProject, { id: "project.open-here", at: "file", only: ["folder", "note"], group: "open", icon: "folder", fits: fitsProject("open") }),
+    give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(parts, { id: "project.repositories", feature: "project.binding", data: {
       on: ["project"], name: projectFields.repositories, place: "folded", order: 310, as: "own",
     } }),
     give(parts, { id: "project.suggestions", feature: "project.suggest", data: {
       on: ["project"], name: { zh: "推荐文件夹", en: "Suggested folders" }, place: "centre", order: 120, as: "own",
     } }),
-    give(items, { id: "project.item", feature: "project.page", data: projectItem }),
-    give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
-    give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

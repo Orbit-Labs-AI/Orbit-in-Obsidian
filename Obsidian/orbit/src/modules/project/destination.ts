@@ -50,7 +50,7 @@ export function destinations(context: Context, folders: ReturnType<typeof bindin
     if (why) throw refuse(why);
     const register = folders.register.now;
     if (!register || register.privacy(here, eye) !== "shared") throw refuse("private");
-    const { home, folder } = folders.home(here, eye);
+    const { home, folder } = folders.home(here, eye, true);
     const row = home && eye.get(projects, home);
     if (!row || row.archived || row.$.private) throw refuse("no-destination");
     const repo = requested === undefined ? row.repositories[0] : row.repositories.find(name => lower(name) === lower(requested));

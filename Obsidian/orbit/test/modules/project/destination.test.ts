@@ -63,9 +63,11 @@ test("both devices recheck the current rights of the deciding writers, including
   await meet(a, b);
   assert.equal((await b.call(getDestination, { path })).out.branch, "v1");
   await b.call(connectProject, { project, branches: { "lab/docs": null } });
+  await b.call(updateProject, { project, set: { repositories: { add: ["lab/bob"] } } });
   verified.delete("bob");
   await meet(a, b);
   await assert.rejects(a.call(getDestination, { path }), { code: "unconfirmed" });
+  await assert.rejects(a.call(getDestination, { path, repository: "lab/bob" }), { code: "unconfirmed" });
   assert.equal((await a.call(getDestination, { path, repository: "lab/other" })).out.branch, null);
   verified.add("bob");
   assert.equal((await a.call(getDestination, { path })).out.branch, null);

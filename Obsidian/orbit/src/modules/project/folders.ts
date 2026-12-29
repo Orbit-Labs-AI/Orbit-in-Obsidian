@@ -52,9 +52,9 @@ export function bindings(context: Context) {
   const exists = (path: string) => path === "" || vault?.get(path)?.folder === true;
   const forbidden = (path: string, look: Look) => whyNoProject(path, context.workspace.kind)
     ?? (path && register.now?.privacy(path + "/index.md", look) === "private" && context.workspace.kind === "team" ? "private" : null);
-  function home(path: string, eye: Look) {
+  function home(path: string, eye: Look, fresh = false) {
     const scope = JSON.stringify([eye.by, eye.readPrivate()]);
-    if (cache?.scope !== scope) cache = { scope, homes: new Homes(eye.all(projects)) };
+    if (fresh || cache?.scope !== scope) cache = { scope, homes: new Homes(eye.all(projects)) };
     const here = cleaned(path);
     if (forbidden(here, eye) || here && register.now?.privacy(here, eye) === "unknown") return { home: null, folder: null, rivals: [], also: [] };
     return cache.homes.of(here, register.now?.keysOf(here, eye));
