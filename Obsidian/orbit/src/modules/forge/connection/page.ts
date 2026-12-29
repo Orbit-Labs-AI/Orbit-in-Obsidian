@@ -33,6 +33,7 @@ export const accountLines = (ctx: Context, session: Session): Lines => (stay, sh
         ? { zh: "GitHub 令牌已失效", en: "GitHub token rejected" }
         : { zh: "还没有连接 GitHub", en: "Not connected to GitHub" },
       says: profile ? { zh: (method || "访问令牌") + kept.zh, en: (method || "Token") + kept.en }
+        : rejected ? { zh: "GitHub 没有接受当前的令牌，它可能已过期或被撤销。请重新连接账号。", en: "GitHub did not accept the current token. It may have expired or been revoked. Please connect the account again." }
         : phone(ctx) ? mobile
         : { zh: "连接后，任务和项目可以关联议题与拉取请求，收件箱会列出等待你审阅的内容。", en: "Once connected, tasks and projects can be linked to issues and pull requests, and the Inbox lists what waits for your review." },
       ...profile

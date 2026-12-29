@@ -23,6 +23,7 @@ import { screens, type Screens } from "../../../src/ui/index.ts";
 import { add, deskModule, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { pressedId, pressesOf } from "../../kit/lines.ts";
 
 interface StandInOptions {
   readonly workspace?: "solo" | "team";
@@ -205,12 +206,6 @@ test("buildProgramCommand matches verified CLI --help syntax for Claude Code, Co
   assert.ok(tricky.includes('a\\"b\\$c\\`d\\\\e'));
 });
 
-/** What the button of a row does. */
-const pressed = (line: Line) => {
-  const act = line.kind === "row" && line.control && "act" in line.control ? line.control.act : undefined;
-  return act && ("opens" in act ? act.opens.id : act.by.id);
-};
-
 test("tool.approvals shows one solo-safe default sentence, orders AlphainO first, and enforces saw-time revision on delete", { tags: ["tool.without-asking"] }, async () => {
   const desk = await openSettingsDesk({ workspace: "solo" });
   try {
@@ -305,7 +300,7 @@ test("tool.programs lists connected programs, updates last-used live, refuses st
     let lines: readonly Line[] = [];
     const stop = render(desk.orbit.me, next => { lines = next; });
 
-    assert.deepEqual(lines.map(pressed), [connectDialog.id, saveSkill.id], "how to connect a program stands first, and the instructions last");
+    assert.deepEqual(lines.flatMap(pressesOf).map(pressedId), [connectDialog.id, saveSkill.id], "how to connect a program stands first, and the instructions last");
 
     const { out: created } = await desk.world.finish(desk.orbit.me.call(
       createAccess,
@@ -364,7 +359,7 @@ test("tool.programs lists connected programs, updates last-used live, refuses st
     const render = part.code ?? await withoutOutside.world.finish(part.load());
     let lines: readonly Line[] = [];
     const stop = render(withoutOutside.orbit.me, next => { lines = next; });
-    assert.ok(lines.some(line => pressed(line) === saveSkill.id));
+    assert.ok(lines.flatMap(pressesOf).map(pressedId).includes(saveSkill.id));
     stop?.();
   } finally {
     await withoutOutside.close();

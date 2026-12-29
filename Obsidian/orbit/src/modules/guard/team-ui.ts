@@ -16,6 +16,7 @@ const verified = (s: Status) => s.verified === true && s.maintains === true;
 const admin = (s: Status, stay: Stay) => verified(s) && s.administrator === stay.me;
 const git = (stay: Stay) => stay.may(signerStatusOp, {}).yes;
 const roster = { zh: "维护者", en: "Maintainers" };
+const maintain = { zh: "维护者可以修改整个团队共用的设置和规则。", en: "Maintainers may change the settings and rules that the whole team shares." };
 const owner = { zh: "超级管理员", en: "Super administrator" };
 const fallback = { zh: "当前使用默认保护规则。", en: "Default protection rules are active." };
 
@@ -28,7 +29,7 @@ const teamLines: Lines = (stay, show) => {
       if (!s.verified) lines.push({ kind: "todo", id: "unverified", says: handOverMaintainers.refuses.unverified });
       if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
       const people = s.maintainers.join(", ");
-      lines.push({ kind: "row", id: "maintainers", name: roster, what: people ? { zh: people, en: people } : { zh: "还没有维护者。", en: "There is no maintainer yet." },
+      lines.push({ kind: "row", id: "maintainers", name: roster, what: people ? { zh: `${maintain.zh}现有：${people}。`, en: `${maintain.en} They are: ${people}.` } : maintain,
         ...admin(s, stay) && { control: { words: handOverDialog.name, act: { opens: handOverDialog, name: handOverDialog.name } } } });
       const n = s.protection.paths.length;
       lines.push({ kind: "row", id: "paths", name: protectedPathsDialog.name,

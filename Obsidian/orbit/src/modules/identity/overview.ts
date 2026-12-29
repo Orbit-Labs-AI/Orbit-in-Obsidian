@@ -10,7 +10,7 @@ const named = ([zh, en]: Words): Name => ({ zh, en });
 /** Said once: a vault that becomes another kind of workspace starts Orbit anew. */
 export const drawWorkspace = ({ workspace: { kind, name } }: Pick<Stay, "workspace">, show: (lines: readonly Line[]) => void) =>
   show([{ kind: "state", id: workspacePart.id, tone: "good", ...kind === "team"
-    ? { name: { zh: `团队空间：${name}`, en: `Team space: ${name}` }, says: named(fill(W.teamWorkspace, { name })) }
+    ? { name: { zh: `团队空间：${name}`, en: `Team workspace: ${name}` }, says: named(fill(W.teamWorkspace, { name })) }
     : { name: { zh: "个人空间", en: "Personal workspace" }, says: named(W.personalWorkspace) } }]);
 
 export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
@@ -31,7 +31,7 @@ export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
           kind: "item",
           id: `identity.agent.${agent.id}`,
           name: named(asWritten(agent.name)),
-          beside: named(info.key && agent.answers ? W.agentOn : W.agentOff),
+          ...info.key && agent.answers && { beside: named(W.agentOn) },
         } as const)),
       ]);
     };

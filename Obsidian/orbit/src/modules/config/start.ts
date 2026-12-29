@@ -15,6 +15,7 @@ const words = {
   found: ["下面的设置已按这台设备的情况选好，可以直接修改。", "The settings below fit this device and can be changed right here."],
   updated: ["Orbit 更新了", "Orbit was updated"],
   brought: ["更新带来了下面的设置，可以直接修改。", "The update brings these settings, which can be changed right here."],
+  choice: ["更新带来了下面的选择。", "The update brings this choice."],
   go: ["开始使用", "Start"],
   on: ["继续", "Continue"],
 } satisfies Record<string, Words>;
@@ -45,9 +46,12 @@ export function finished(tx: Tx, { settings }: Settings): void {
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
 
-/** Where Orbit is found on this device, and what stands below. */
-export const introWords = (again: boolean, lines: readonly Line[], form: Surroundings["form"]): readonly Words[] =>
-  again ? [words.brought] : [words[form], ...lines.length ? [words.found] : []];
+/** Where Orbit is found on this device, and what stands below. Only a setting is set already; what is marked in a picture waits for the button that ends the page. */
+export function introWords(again: boolean, lines: readonly Line[], form: Surroundings["form"]): readonly Words[] {
+  const isSet = lines.some(line => "setting" in line);
+  if (again) return [isSet ? words.brought : words.choice];
+  return [words[form], ...isSet ? [words.found] : []];
+}
 
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {
