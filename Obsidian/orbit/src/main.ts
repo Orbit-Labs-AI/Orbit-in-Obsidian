@@ -175,6 +175,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
+        pages: () => this.#pages?.service,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
