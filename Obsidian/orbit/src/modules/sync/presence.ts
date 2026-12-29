@@ -102,7 +102,7 @@ export function editingPresence(context: Context, guard: () => Guard | null) {
         const path = ui.note.value?.path;
         show({ words: path ? editingWords(recent(path, stay))?.[language] ?? "" : "" });
       });
-      stay.signal.addEventListener("abort", end, { once: true });
+      stay.leaving(end);
     },
     operations: {
       markEditing(tx: Tx, { path }: Of<typeof markEditing.input>) {

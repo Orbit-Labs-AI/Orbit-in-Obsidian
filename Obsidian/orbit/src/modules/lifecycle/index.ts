@@ -2,9 +2,8 @@ import { digest, files, implement, Refusal, type Eye, type Files, type Item, typ
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, listFinds, moves, outcomes, receipt, retryMove, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
-import { syncBoundary, syncModule } from "../../contracts/sync.ts";
+import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
 import { watchPoint } from "../../shared/points.ts";
-import { withSyncHold } from "../../shared/sync-hold.ts";
 import { historyPage, report, type Check } from "./finds.ts";
 import { retry, settleItems } from "./settle.ts";
 import { waitingForItems, wakeInbox } from "./waiting.ts";

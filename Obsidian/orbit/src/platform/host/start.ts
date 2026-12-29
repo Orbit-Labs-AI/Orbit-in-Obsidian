@@ -5,7 +5,6 @@ import { receiptScope } from "../../contracts/git-backup.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
 import { syncDevice, transport } from "../../contracts/sync.ts";
-import { deviceSync } from "./sync-device.ts";
 import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
@@ -234,7 +233,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
     const proof = backupProof(() => syncVault(app), identity);
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
-    if (git) configured.push(offerService(transport, git), offerService(syncDevice, deviceSync(app.vault, local, time.now)));
+    if (git && gitHost && desktop) {
+      const previous = desktop.deviceSync(gitHost.options, (version, bytes) => local.write(new Map([["sync/aside/" + version, bytes]])));
+      configured.push(offerService(transport, git), offerService(syncDevice, previous));
+    }
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured

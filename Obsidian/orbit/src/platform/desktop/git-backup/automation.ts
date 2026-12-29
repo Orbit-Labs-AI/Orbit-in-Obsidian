@@ -2,7 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, open, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import type { SyncDevice } from "../../../contracts/sync.ts";
 import { Refusal } from "../../../kernel/index.ts";
+import { plain } from "../../../shared/old.ts";
 import { computer } from "../disk.ts";
 import type { GitCarrierOptions } from "../git-carrier/index.ts";
 import { replaceFile } from "../replace-file.ts";
@@ -41,7 +43,7 @@ export async function deviceFiles(options: Device) {
   };
 }
 
-export async function file(root: string, path: string) {
+function settingsFile(root: string, path: string) {
   const names = path.split("/");
   if (names.some(name => !name || name === "." || name === ".." || /[\\:\x00-\x1f]/.test(name))) changed();
   const target = join(root, ...names);
@@ -58,13 +60,22 @@ export async function file(root: string, path: string) {
       try {
         const actual = await handle.stat();
         if (info.dev !== actual.dev || info.ino !== actual.ino) changed();
-        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await handle.readFile());
+        return await handle.readFile();
       } finally { await handle.close(); }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
   }
+  return { target, read };
+}
+
+export async function file(root: string, path: string) {
+  const { target, read: bytes } = settingsFile(root, path);
+  const read = async () => {
+    const raw = await bytes();
+    return raw === null ? null : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
+  };
   const before = await read();
   return {
     before,
@@ -81,6 +92,35 @@ export async function file(root: string, path: string) {
         await ready();
         await link(part, target);
       } finally { await rm(part, { force: true }); }
+    },
+  };
+}
+
+function recognized(value: unknown) {
+  return plain(value) && ("enabled" in value || value.letObsidianGit === true || plain(value.obsidianGit)) &&
+    ["enabled", "letObsidianGit"].every(k => !(k in value) || typeof value[k] === "boolean") &&
+    ["branch", "upstream", "gitBinary"].every(k => !(k in value) || typeof value[k] === "string") &&
+    (!("fetchSeconds" in value) || Number.isFinite(value.fetchSeconds)) && (value.obsidianGit == null || plain(value.obsidianGit));
+}
+
+export function deviceSync({ root, configDir }: Device, preserve: (version: string, bytes: Uint8Array) => Promise<void>): SyncDevice {
+  const device = settingsFile(root, configDir + "/plugins/orbit-sync/device.json");
+  const signature = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  return {
+    async inspect() {
+      let raw: Uint8Array | null;
+      try { raw = await device.read(); }
+      catch { return "unavailable"; }
+      if (!raw) return null;
+      try {
+        const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+        return recognized(value) ? null : signature(raw);
+      } catch { return signature(raw); }
+    },
+    async preserve(version) {
+      const raw = await device.read();
+      if (!raw || version !== signature(raw)) changed();
+      await preserve(version, new Uint8Array(raw));
     },
   };
 }

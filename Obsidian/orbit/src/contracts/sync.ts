@@ -1,6 +1,6 @@
 import {
   collection, command, contract, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, shape, signal, statusItems, text, view, whole,
-  writes, type AnyOperation, type Name, type Of, type Service,
+  writes, type AnyOperation, type Context, type Name, type Of, type Service, type Speaker,
 } from "../kernel/index.ts";
 import { guardReasons, type Guard } from "./guard.ts";
 import { obsidianSync } from "./obsidian-sync.ts";
@@ -347,3 +347,16 @@ export const syncModule = contract({
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
   ],
 });
+
+export async function withSyncHold<T>(context: Context, caller: Speaker, operation: string, reason: Name, work: () => Promise<T>): Promise<T> {
+  if (!context.isOn(syncModule)) return work();
+  const { out: { token } } = await caller.call(syncHold, { operation, for: reason });
+  let complete = false;
+  try {
+    const result = await work();
+    complete = true;
+    return result;
+  } finally {
+    if (!caller.signal.aborted) await caller.call(syncRelease, { token, unfinished: !complete });
+  }
+}

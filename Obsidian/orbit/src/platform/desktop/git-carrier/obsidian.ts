@@ -6,6 +6,7 @@ import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { fileIssue } from "./folder.ts";
 import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
+export { deviceSync } from "../git-backup/automation.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
