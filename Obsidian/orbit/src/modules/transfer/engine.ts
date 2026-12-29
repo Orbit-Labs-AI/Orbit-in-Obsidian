@@ -28,7 +28,7 @@ export interface Device {
 
 const git = "obsidian-git";
 const legacy = (id: string) => isLegacyPluginId(id) || id === git;
-const changed = () => new Refusal("changed", { zh: "插件列表已变化，请重新加载 Obsidian。", en: "The plugin list changed. Reload Obsidian." });
+const changed = () => new Refusal("changed", { zh: "插件列表已修改，请重新加载 Obsidian。", en: "The plugin list has changed. Reload Obsidian." });
 function parseList(raw: string | null): string[] {
   const value: unknown = raw && JSON.parse(raw);
   if (!Array.isArray(value) || !value.every(id => typeof id === "string" && id.length)) throw changed();
@@ -99,7 +99,7 @@ export class Switch {
     const unread = await this.device.support.unread?.();
     if (unread && unread.length > 0) {
       throw new Refusal("unread", {
-        zh: "此版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
+        zh: "当前版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
         en: "This build cannot read yet: " + unread.map(one => one.en).join(", ") + ".",
       });
     }

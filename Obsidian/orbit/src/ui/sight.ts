@@ -183,28 +183,36 @@ class WindowSight {
   }
 }
 
-const byHost = new WeakMap<Host, WeakMap<Win, WindowSight>>();
+class Sights {
+  readonly #byHost = new WeakMap<Host, WeakMap<Win, WindowSight>>();
+
+  watch(host: Host, win: Win): End {
+    let map = this.#byHost.get(host);
+    if (!map) {
+      map = new WeakMap();
+      this.#byHost.set(host, map);
+    }
+    let entry = map.get(win);
+    if (!entry) {
+      entry = new WindowSight(host, win);
+      map.set(win, entry);
+    }
+    entry.users += 1;
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      entry.users -= 1;
+      if (entry.users <= 0) {
+        entry.dispose();
+        if (map.get(win) === entry) map.delete(win);
+      }
+    };
+  }
+}
+
+const sights = new Sights();
 
 export function watchSight(host: Host, win: Win): End {
-  let map = byHost.get(host);
-  if (!map) {
-    map = new WeakMap();
-    byHost.set(host, map);
-  }
-  let entry = map.get(win);
-  if (!entry) {
-    entry = new WindowSight(host, win);
-    map.set(win, entry);
-  }
-  entry.users += 1;
-  let ended = false;
-  return () => {
-    if (ended) return;
-    ended = true;
-    entry.users -= 1;
-    if (entry.users <= 0) {
-      entry.dispose();
-      if (map.get(win) === entry) map.delete(win);
-    }
-  };
+  return sights.watch(host, win);
 }

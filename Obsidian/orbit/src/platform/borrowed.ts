@@ -76,7 +76,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot read Obsidian appearance preferences directly and will read display settings from the window instead.",
+      en: "Orbit cannot read Obsidian appearance settings directly and will read display settings from the window instead.",
       zh: "Orbit 无法直接读取 Obsidian 外观设置，将改为从窗口样式读取显示信息。",
     },
     read(app) {
@@ -91,7 +91,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot check Obsidian Sync status automatically; carrier detection will use other signals.",
+      en: "Orbit cannot check Obsidian Sync status automatically; sync method detection will use other signals.",
       zh: "Orbit 无法自动检查 Obsidian Sync 状态，将通过其他信号判断同步方式。",
     },
     read(app) {
@@ -217,7 +217,7 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
     get: <K extends BorrowedId>(id: K) => found.get(id) as BorrowedMap[K] | undefined,
     explain(id) {
       const entry = BORROWED.find(one => one.id === id);
-      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `此功能当前不可用：${id}` };
+      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `这项功能当前不可用：${id}` };
       return entry.missing;
     },
   };
