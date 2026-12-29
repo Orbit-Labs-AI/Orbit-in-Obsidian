@@ -1,4 +1,5 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import { filesHeld } from "./contracts/guard.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
@@ -56,6 +57,7 @@ export default class OrbitPlugin extends Plugin {
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
+        versions: () => this.#home?.host.versions,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
@@ -67,6 +69,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
+        protection: services.protection,
         storage: () => this.#home?.host.local,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
       });
@@ -106,6 +109,12 @@ export default class OrbitPlugin extends Plugin {
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
+          running.orbit.me.on(filesHeld, items => {
+            for (const group of Map.groupBy(items, item => item.why).values()) {
+              const { path, says } = group[0]!, extra = group.length - 1;
+              shell.say([`${path}${extra ? " 等 " + group.length + " 个文件" : ""}：${says.zh}`, `${path}${extra ? " and " + extra + " more" : ""}: ${says.en}`]);
+            }
+          });
           running.orbit.me.items(startsWithOrbit, () => {});
           this.services = services;
           this.pages = pages;

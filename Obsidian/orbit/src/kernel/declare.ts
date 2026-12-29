@@ -280,6 +280,7 @@ export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
   : [T] extends [string] ? (string extends T ? { readonly some: Words; readonly none?: Words } : { readonly [Option in T]: Words })
+  : [T] extends [string | null] ? { readonly some: Words; readonly none: Words; readonly undecided: Words }
   : [T] extends [number] ? { readonly some: Words; readonly none?: Words }
   : { readonly none: Words; readonly one: Words; readonly some: Words };
 export interface Setting<T = any> extends Meta {
@@ -300,7 +301,7 @@ export interface Contract {
   readonly what?: Words;
   readonly when?: When;
   readonly fixed?: true;
-  readonly guards?: true;
+  readonly guards?: true | "shared";
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];

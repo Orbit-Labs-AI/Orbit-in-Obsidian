@@ -34,7 +34,7 @@
 | `rest.ts` | 来源如实的 `pageChanged` |
 | `adapter.ts` | 来自 Obsidian 的事实，以及受保护的方法 |
 
-冲突记录存放在设备存储的 `private/conflicts/<id>.json` 下，从不写入仓库，因为段落可能来自未共享的页面。`clash.ts` 中的接口让内核的私密存储以后可以接替。
+冲突记录存放在设备存储的 `private/conflicts/<id>.json` 下，从不写入仓库，因为段落可能来自未共享的页面。[保护模块](../../modules/guard/README.zh-CN.md)在替换前把完整文件保存在同一本机数据库中，空间限制与段落冲突处理相互独立。
 
 适配器保护 `MarkdownView` 的 `save`、`writeData` 和 `loadFileInternal`，嵌入笔记的 `writeData` 和 `loadFileInternal`，以及 `app.embedRegistry` 中创建嵌入笔记的函数。`close()` 会完成正在进行的保存，并恢复所有方法。
 
