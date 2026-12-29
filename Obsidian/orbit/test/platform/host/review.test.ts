@@ -12,6 +12,7 @@ import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { conflictFiles, type ConflictFiles } from "../../../src/contracts/conflict.ts";
 import { getIdentity, renewDevice } from "../../../src/contracts/identity.ts";
 import { leaving, Orbit, switchModule, type Name, type Stamp } from "../../../src/kernel/index.ts";
 import { postComment } from "../../kit/world/contracts/comments.ts";
@@ -524,7 +525,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   const plugins = { manifests, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const metadataCache = { resolvedLinks: {}, unresolvedLinks: {}, getFirstLinkpathDest() { return null; }, on() {}, offref() {} };
   const app = { isMobile, registrations, plugins, appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); return fn; }, offref(ref: unknown) { const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: import("../../../src/platform/host/start.ts").Running; pages?: import("../../../src/platform/pages/obsidian.ts").PagesRuntime })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
@@ -971,6 +972,41 @@ test("with the old board listed but not loaded, Orbit registers just the status 
   assert.equal(orbit.running, undefined);
   assert.equal(await adapter.read(".obsidian/community-plugins.json"), '["orbit","orbit-board"]');
   assert.deepEqual(await adapter.list("Orbit-Ob"), { files: [], folders: [] });
+});
+
+test("conflict files can read the active device before Orbit opens", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  const open = Orbit.open;
+  let result: PromiseSettledResult<readonly string[]> | undefined;
+  t.mock.method(Orbit, "open", async (...args: Parameters<typeof open>) => {
+    const files = args[2].services?.find(([key]) => key === conflictFiles)?.[1] as ConflictFiles | undefined;
+    if (files) [result] = await Promise.allSettled([files.local(t.signal)]);
+    return open(...args);
+  });
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    assert.deepEqual(result, { status: "fulfilled", value: [] });
+    assert.ok(orbit.running);
+  } finally { await orbit.close(); }
+});
+
+test("a late host close cannot detach the next profile's page storage", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const { running, pages } = orbit;
+    assert.ok(running && pages);
+    const closing = running.close();
+    const release = pages.bindStorage(projection());
+    await closing;
+    assert.deepEqual(await pages.conflicts.local(t.signal), []);
+    release();
+    await assert.rejects(pages.conflicts.local(t.signal), /storage of this device is not open/);
+  } finally { await orbit.close(); }
 });
 
 test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["transfer.plugin-takeover"] }, async t => {
