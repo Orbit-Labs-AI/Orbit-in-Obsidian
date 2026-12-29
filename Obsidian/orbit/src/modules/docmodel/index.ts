@@ -66,7 +66,10 @@ export default implement(docmodelModule, context => {
     },
   }) : undefined
   if (notes) context.defer(() => notes.end())
-  if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own) }))
+  if (notes) context.defer(onNoteEditor(pane => {
+    arrived.add(pane)
+    context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own)
+  }, () => notes.released()))
   context.hear(pageChanged, (change, from) => {
     notes?.rested(change.path)
     if (change.before !== change.after) context.emit(blocksChanged, notification(change), from)

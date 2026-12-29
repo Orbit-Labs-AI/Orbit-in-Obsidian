@@ -10,7 +10,8 @@ import { blockId } from "./pin.ts"
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
-export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly raw?: string }
+interface FileWrite { readonly raw: string; readonly undo?: readonly Change[] }
+export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly file?: FileWrite }
 
 class Refused extends Error { readonly refusal: Refusal; constructor(refusal: Refusal) { super(refusal.why); this.refusal = refusal } }
 
@@ -333,7 +334,7 @@ function reads(after: MarkdownTree, landed: Landed, fresh: Step["fresh"]): boole
   })
 }
 
-export type PrepareRaw = (changes: readonly Change[], afterText: string) => string | null
+export type PrepareRaw = (changes: readonly Change[], afterText: string) => FileWrite | null
 
 interface VerifyExtra {
   readonly named?: readonly Span[]
@@ -398,18 +399,18 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
       return { refused: [{ edit: 0, why: "spills" }] }
   }
 
-  let raw: string | undefined
+  let file: FileWrite | undefined
   if (extra.prepareRaw) {
     const built = extra.prepareRaw(sorted, after.text)
     if (built === null) return { refused: [{ edit: 0, why: "broken" }] }
-    raw = built
+    file = built
   }
   const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
   if (extra.steps && !extra.skipBackCheck && back.length) {
     const check = planInternal(after, back, place => proveInSource(after, place), guards, undefined, true)
     if ("refused" in check) return { refused: [{ edit: 0, why: "spills" }] }
   }
-  return { changes: sorted, moves, after, back, ...(raw !== undefined && { raw }) }
+  return { changes: sorted, moves, after, back, ...(file && { file }) }
 }
 
 function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {

@@ -13,7 +13,7 @@ const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\
 const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut", "Own"].map(name => [`Kept ${name}.md`, KEPT]));
 const DIARY = "# Diary\n\nThe doctor comes on Friday.\n";
 const long = KEPT + Array.from({ length: 300 }, (_, i) => `\nParagraph ${i} of a long note.\n`).join("");
-const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Passage.md": "The river\nruns east.\n\nOther.\n", "Examples.md": "~~~orbit-example\nfirst\n~~~\n\n~~~orbit-example\nfail\n~~~\n\n~~~orbit-example\nlast\n~~~\n", "Private/Diary.md": DIARY, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
+const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Passage.md": "The river\nruns east.\n\nOther.\n", "Examples.md": "~~~orbit-example\nfirst\n~~~\n\n~~~orbit-example\nfail\n~~~\n\n~~~orbit-example\nlast\n~~~\n", "Private/Diary.md": DIARY, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Formats.md": "First\n\nLast\n", "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8"), rest = (ms = 700) => new Promise(done => setTimeout(done, ms));
 
@@ -96,7 +96,25 @@ const steps: [string, () => Promise<void>][] = [
     assert.ok(/118 million tonnes[01]{3}\./.test(both[0]!), both[0]);
     await saved("Twice.md", both[0]!);
   }],
-  ["a closed note is changed in its file, and line ends and marks of Windows stay where they are, open or closed", async () => {
+  ["file bytes: Obsidian's list, quotation and comment commands leave the place of an answer exact", async () => {
+    const name = "Formats.md";
+    await open(name);
+    for (const id of ["toggle-checklist-status", "toggle-bullet-list", "toggle-numbered-list", "toggle-blockquote", "toggle-comments"]) {
+      await put(name, "First");
+      const { since, at } = await read(name, "Last");
+      const before = (await texts(name))[0]!;
+      assert.ok(await hand.run((id: string) => (window as any).app.commands.executeCommandById("editor:" + id), id), id);
+      const changed = (await texts(name))[0]!;
+      assert.notEqual(changed, before, id);
+      const { out: done, says } = await call("docmodel.patch", { file: name, since, edits: [{ do: "replace", at, text: "Changed" }] });
+      assert.ok(done, id + ": " + says);
+      assert.equal((await texts(name))[0], changed.replace("Last", "Changed"), id);
+      await patch(name, done.version, done.back);
+      await saved(name, changed);
+    }
+    await hand.picture("formatting");
+  }],
+  ["file bytes: a closed note is changed in its file, and line ends and marks of Windows stay where they are, open or closed", async () => {
     const { at, since } = await read("Closed.md", "tonnes");
     assert.equal((await patch("Closed.md", since, [{ do: "words", at, find: "120", text: "118" }])).saved, true);
     assert.equal(await file("Closed.md"), DELTA.replace("120", "118"));
@@ -107,8 +125,7 @@ const steps: [string, () => Promise<void>][] = [
       await patch(name, mac.since, [{ do: "words", at: mixed.at, find: "Windows", text: "an old PC" }, { do: "insert", at: mac.at, text: "Added." }]);
       await rest(300);
       const got = await file(name);
-      assert.equal(got.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"), wanted.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"), name);
-      assert.ok(got.startsWith("\uFEFF# Mixed\r\n\r\n") && got.endsWith("🙂.\r\n") && got.includes("a Mac.\n"), name + JSON.stringify(got));
+      assert.equal(got, wanted, name);
     }
   }],
   ["another program changes the file, closed or open: the write is refused with what stands there now, gets through at the second try, and all words are kept", async () => {
