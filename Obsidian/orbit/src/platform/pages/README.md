@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-`Pages` (`host.pages`, only for `docmodel`) is the one door through which Orbit writes into a person's notes. All work on one note runs one after the other, also when the note gets another name meanwhile.
+`Pages` (`host.pages`, only for `docmodel`) is the one door through which Orbit writes into a person's notes. All work on one note runs one after the other, also when the note gets another name meanwhile. The queue belongs to the file: when the file is deleted, it ends at once, and nothing of it is written into a new file at the same path.
 
 ## What it promises
 
@@ -17,7 +17,7 @@ English | [简体中文](README.zh-CN.md)
   4. The file is replaced only if it still is what the turn began with. Otherwise it stays, the change remains in the editors, and `then(false)` runs.
   5. If the turn is cancelled, the write fails or `work` throws, only Orbit's own change is taken back. What the person typed meanwhile stays.
 - Saving and closing never refuse because of a clash. The person's text is saved with every line that joins. Before that, the other version of the passage is kept on this device as one record, in the form of the earlier conflict records. The person is told once for as long as the note is open. The operation “Show both versions of a passage” shows them; the later module `conflict` reads the same records. They follow the note when it is renamed.
-- Properties join by themselves only if a key holds one plain value or a list of plain values, or two valid times. Quotes, block text, comments, anchors and nesting are a clash that keeps both blocks as they are.
+- Properties join by themselves only if a key holds one plain value or a list of plain values, or two valid times on days that exist. Quotes, block text, comments, anchors and nesting are a clash that keeps both blocks as they are.
 - If a note is deleted under unsaved words, or can't be written when it closes, its last text is kept in the same place. After a deletion the person is told once. The note isn't made again, and a new note at the same path never receives the text.
 - Orbit's own carriers write through the same queue with `note(path, isSeen, bytes)`, which only the host has. It answers `false` and changes nothing if the file isn't as the carrier last saw it, clashes with unsaved words, or would be deleted under them. A program that writes the file without asking Orbit can still hit the moment between comparing and writing, and then one of the two versions is lost.
 - What counts as open: every editor of the note in every window and a card of a canvas that shows the whole note. A card that shows one section has no editor of the whole page, so it isn't in `panes(path)`, but its unsaved words are joined all the same. A field in a dialog never counts.

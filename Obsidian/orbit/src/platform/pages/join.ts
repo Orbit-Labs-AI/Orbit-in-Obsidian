@@ -1,3 +1,4 @@
+import { isDay } from "../../shared/day.ts";
 import { diffKeys, plain } from "./text.ts";
 
 export interface Clash {
@@ -358,7 +359,7 @@ function mergeListValue(base: string, ours: string, theirs: string): string | nu
 function laterDate(ours: string, theirs: string): string | null {
   const [mine, other] = [ours, theirs].map(block => {
     const value = block.slice(keyColon(block) + 1).trim();
-    return TIME.test(value) ? Date.parse(value.replace(" ", "T")) : NaN;
+    return TIME.test(value) && isDay(value.slice(0, 10)) ? Date.parse(value.replace(" ", "T")) : NaN;
   });
   return Number.isNaN(mine! + other!) ? null : other! > mine! ? theirs : ours;
 }

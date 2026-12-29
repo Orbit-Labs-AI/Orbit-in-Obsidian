@@ -76,6 +76,7 @@ export class MemoryPane implements Pane {
   state: EditorState;
   composing = false;
   refuses = false;
+  gone = false;
   readonly windowId: string;
   path: string;
   lastSavedData = "";
@@ -337,6 +338,7 @@ export class MemoryPages {
         this.files.set(file.path, wanted);
       },
       panesOf: cleanPath => (this.#open.get(cleanPath) ?? []).map(pane => this.#wrapPane(pane)),
+      departing: path => [...this.#leaving].filter(pane => pane.path === path).map(pane => ({ base: plain(pane.lastSavedData), text: pane.text })),
       looseOf: path => [...this.#sections].filter(card => card.path === path).map((card): LooseWords => {
         const { data } = card;
         return { base: plain(card.lastSavedData), text: data, saved: whole => {
@@ -433,6 +435,10 @@ export class MemoryPages {
   }
 
   async closePane(pane: MemoryPane): Promise<boolean> {
+    if (pane.gone) {
+      await this.engine.settled();
+      return true;
+    }
     const clean = pane.path;
     const text = pane.text;
     const list = this.#open.get(clean) ?? [];
@@ -488,7 +494,11 @@ export class MemoryPages {
   delete(path: string): void {
     const clean = normalizeVaultPath(path);
     this.files.delete(clean);
+    this.#paths.delete(clean);
     void this.engine.onFileDeleted(clean);
+    for (const pane of [...this.#open.get(clean) ?? [], ...this.#leaving]) if (pane.path === clean) pane.gone = true;
+    for (const card of this.#sections) if (card.path === clean) this.#sections.delete(card);
+    this.#open.delete(clean);
   }
 
   flush(path?: string): void {
