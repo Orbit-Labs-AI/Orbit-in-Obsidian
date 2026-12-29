@@ -8,9 +8,9 @@ import { collapseSingleLine, buildCoverElements, buildTocElements } from "./fron
 import { createNumberingConfig } from "./numbering.ts";
 import { preIndexBookmarks } from "./bookmarks.ts";
 import { mmToTwip, sanitizeXmlText } from "./sanitize.ts";
-import { buildStylesXml, textHeightTwip, textWidthTwip } from "./styles.ts";
+import { buildStylesXml } from "./styles.ts";
 import { buildTable, needsLandscape } from "./tables.ts";
-import { isCjkLanguage, paperDimensionsMm, resolveLocale, themeForLanguage } from "./themes.ts";
+import { isCjkLanguage, paperDimensionsMm, resolveLocale, textArea, themeForLanguage } from "./themes.ts";
 
 function makeHeadersFooters(
   ctx: BuildContext,
@@ -165,10 +165,8 @@ export async function exportWord(
     }
   }
 
-  const portraitWidth = textWidthTwip(theme, "portrait");
-  const portraitHeight = textHeightTwip(theme, "portrait");
-  const landscapeWidth = textWidthTwip(theme, "landscape");
-  const landscapeHeight = textHeightTwip(theme, "landscape");
+  const { width: portraitWidth, height: portraitHeight } = textArea(theme, "portrait");
+  const { width: landscapeWidth, height: landscapeHeight } = textArea(theme, "landscape");
   const allowLandscapeWide = theme.paper.orientation === "portrait";
 
   type SectionChunk = {
