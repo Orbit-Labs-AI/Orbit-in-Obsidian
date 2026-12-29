@@ -1,13 +1,17 @@
-import type { Act } from "./act.ts";
+import { digest, type Act } from "./act.ts";
 import { decoded, type Disk } from "./host.ts";
 import type { PastAsk } from "./record.ts";
 import type { Seen } from "./seen.ts";
-import { Refusal } from "./schema.ts";
 
 export type Pointer = [position: string, targets: [of: string, id: string][]];
-export type Index = { readonly image: string; readonly newest: string; readonly oldest: string };
+export type Index = { readonly image: string; readonly newest: string; readonly oldest: string; readonly sum: string; readonly members: string };
 export const position = (act: Act) => act.at + "/" + act.act;
 const newest = ([a]: Pointer, [b]: Pointer) => a > b ? -1 : a < b ? 1 : 0;
+
+function bits(id: string, width: number): number[] {
+  const hash = digest(id);
+  return [0, 6, 12].map(i => parseInt(hash.slice(i, i + 6), 36) % (width * 8));
+}
 
 export class Directory {
   entries?: Pointer[];
@@ -29,17 +33,27 @@ export class Directory {
     if (this.index) return this.index;
     const rows = this.entries!;
     if (rows.length <= limit) return rows;
-    const image = name();
-    fresh.set(image, JSON.stringify(rows));
-    this.index = { image, newest: rows[0]![0], oldest: rows.at(-1)![0] };
+    const image = name(), text = JSON.stringify(rows), filter = new Uint8Array(rows.length);
+    for (const [, targets] of rows) for (const [, id] of targets) for (const bit of bits(id, filter.length)) {
+      filter[bit >>> 3] = filter[bit >>> 3]! | 1 << (bit & 7);
+    }
+    const members = Array.from(filter, byte => String.fromCharCode(byte)).join("");
+    fresh.set(image, text);
+    this.index = { image, newest: rows[0]![0], oldest: rows.at(-1)![0], sum: digest(text), members };
     return this.index;
   }
 
-  async select(local: Disk, records?: readonly string[]): Promise<Pointer[]> {
+  async select(local: Disk, records: readonly string[] | undefined, repair: () => Promise<Directory | undefined>): Promise<Pointer[]> {
     if (!this.entries) {
-      const entries = decoded(await local.read(this.index!.image));
-      if (!Array.isArray(entries)) throw new Refusal("on-its-way", { en: "The history index is unavailable.", zh: "暂时无法读取历史索引。" });
-      this.entries = entries;
+      const { image, sum, members } = this.index!;
+      if (members && records && !records.some(id => bits(id, members.length).every(bit => members.charCodeAt(bit >>> 3) & 1 << (bit & 7)))) return [];
+      const text = await local.read(image);
+      const entries = text && digest(text) === sum && decoded(text);
+      if (!Array.isArray(entries)) {
+        const recovered = await repair();
+        if (!recovered?.entries) return [];
+        this.entries = recovered.entries;
+      } else this.entries = entries;
     }
     if (!records) return this.entries;
     if (!this.#records) {
@@ -55,17 +69,17 @@ export class Directory {
   }
 }
 
-interface Run { key: string; directory: Directory; list?: Pointer[]; at: number }
+interface Run { name: string; key: string; directory: Directory; list?: Pointer[]; at: number }
 
-export async function* page(local: Disk, files: Iterable<{ readonly directory?: Directory; readonly holds: Seen }>, ask: PastAsk) {
+export async function* page(local: Disk, files: ReadonlyMap<string, { readonly directory?: Directory; readonly holds: Seen }>, ask: PastAsk, recover: (name: string) => Promise<Directory | undefined>) {
   if (ask.records?.length === 0) return;
   const queue: Run[] = [];
-  for (const { directory, holds } of files) {
+  for (const [name, { directory, holds }] of files) {
     if (!directory || ask.acts && !ask.acts.some(id => holds.has(id))) continue;
     const key = directory.index?.newest ?? directory.entries?.[0]?.[0];
     const oldest = directory.index?.oldest ?? directory.entries?.at(-1)?.[0];
     if (!key || ask.until && key < ask.until || ask.before && oldest && oldest >= ask.before) continue;
-    queue.push({ key, directory, at: 0 });
+    queue.push({ name, key, directory, at: 0 });
   }
   queue.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   let last: string | undefined;
@@ -76,7 +90,7 @@ export async function* page(local: Disk, files: Iterable<{ readonly directory?: 
       last = row.key;
       row.at++;
     } else {
-      row.list = await row.directory.select(local, ask.records);
+      row.list = await row.directory.select(local, ask.records, () => recover(row.name));
       if (ask.before) {
         let end = row.list.length;
         while (row.at < end) {

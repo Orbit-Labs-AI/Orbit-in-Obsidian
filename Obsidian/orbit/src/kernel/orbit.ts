@@ -566,6 +566,7 @@ export class Orbit {
       };
       const observed = (key: string) => reads.has(key) || pending.has(key);
       const refresh = (act?: Act, local = false, force = false) => {
+        if (!force && act && observed("*") && (owner.by.agent || owner.by.person !== this.person) && this.store.privateEvent(act)) return;
         if (force || !act || observed("*") || act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) this.work.frame(readers, () => { if (readers.size) run(act, local); });
       };
       return { readers, refresh, stop: () => end.abort() };

@@ -287,6 +287,17 @@ export class Log {
     }
   }
 
+  async reindex(name: string): Promise<Directory | undefined> {
+    const file = this.files.get(name);
+    if (!file) return;
+    const content = await this.#read(name);
+    if (typeof content === "string" || this.files.get(name) !== file) return;
+    const directory = Directory.of(content.acts);
+    this.files.set(name, { ...file, directory });
+    this.changed.add(name);
+    return directory;
+  }
+
   async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
     for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);

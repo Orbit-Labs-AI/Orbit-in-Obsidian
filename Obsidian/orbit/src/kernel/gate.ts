@@ -310,30 +310,52 @@ export class Gate {
       observe?.(of.id, id);
       return !signal.aborted && (source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id));
     };
+    const personal = !shared && !by.agent && by.person === this.#store.person;
     const sees = (name: string, id: string) => {
+      if (!personal && this.#store.privateRecord(id)) return false;
       const of = this.#find(name);
       return !!of && allowed(of, id) && (source !== "internal" || this.sees(by, of, id));
     };
-    const readable = (act: Act) => act.do.length > 0 && act.do.every(change => sees(change.in, change.id));
     return {
       by,
       past: async ask => {
         observe?.("*");
-        const personal = !shared && !by.agent && by.person === this.#store.person;
-        const { acts: found, more, arrived, since } = await this.#store.past(ask, sees, personal);
-        const acts = found.filter(({ act }) => readable(act)).map(one => ({
-          ...one, happened: one.act.do.flatMap(change => (this.#events.get(change.in) ?? [])
-            .filter(({ home, event }) => home.on && matches(event, change)).map(({ event }) => ({ event, change }))),
-        }));
-        return { acts, arrived, since, next: more && acts.length ? position(acts.at(-1)!.act) : null };
+        const opened = new Set<string>(), records = ask.records && new Set(ask.records);
+        const wanted = (id: string) => !records || records.has(id);
+        const page = await this.#store.past(ask, personal, async targets => {
+          const cold = [];
+          for (const [name] of targets) if (!opened.has(name)) {
+            cold.push({ in: name });
+            opened.add(name);
+          }
+          if (cold.length) await this.#openRules(cold);
+          return targets.some(([name, id]) => wanted(id) && sees(name, id));
+        });
+        await this.#openRules(page.acts.flatMap(one => one.act.do));
+        const acts = page.acts.flatMap(({ act, fresh }) => {
+          if (!personal && this.#store.privateEvent(act)) return [];
+          const changes = act.do.filter(change => sees(change.in, change.id));
+          if (!changes.some(change => wanted(change.id))) return [];
+          const { v, n, at, by, device, via, op } = act;
+          const shown = changes.length === act.do.length && !act.undoes ? act
+            : { v, act: act.act, n, at, by, device, via, op, do: changes, ...act.undoes && { undoes: act.undoes } };
+          return [{
+            act: shown, fresh, happened: changes.flatMap(change => (this.#events.get(change.in) ?? [])
+              .filter(({ home, event }) => home.on && matches(event, change)).map(({ event }) => ({ event, change }))),
+          }];
+        });
+        return { acts, arrived: page.arrived, since: page.since, next: page.more && acts.length ? position(acts.at(-1)!.act) : null };
       },
       said: async (of, id, field) => {
-        if (!allowed(of, id)) return null;
+        if (!personal && this.#store.privateRecord(id) || !allowed(of, id)) return null;
         const found = await this.#store.said(of, id, field);
-        if (!found?.words) return null;
-        await this.#openRules(found.do);
-        if (!readable(found) || lookUp.wrote(of, id, field)?.act !== found.act) return null;
-        return { act: found.act, did: found.op, by: found.by, at: found.at, device: found.device, words: found.words };
+        if (!found) return null;
+        const chain = [...found.chain.values()];
+        await this.#openRules(chain.flatMap(one => one.do));
+        if (chain.some(one => !personal && this.#store.privateEvent(one) || !one.do.every(c => sees(c.in, c.id)))) return null;
+        if (this.#store.table(of).standing(id, field)?.stamp.act !== found.stamp.act) return null;
+        const { act, words } = found;
+        return { act: act.act, did: act.op, by: act.by, at: act.at, device: act.device, words };
       },
       travel: act => {
         if (this.#store.privateAct(act)) {

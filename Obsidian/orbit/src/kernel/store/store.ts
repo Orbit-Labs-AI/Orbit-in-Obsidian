@@ -7,7 +7,7 @@ import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { Refusal } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { Table, type DeviceAnswer } from "./table.ts";
+import { same, Table, type DeviceAnswer } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
@@ -112,37 +112,60 @@ export class Store {
     },
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
   };
-  async past(ask: PastAsk, sees: (of: string, id: string) => boolean, personal: boolean) {
+  async past(ask: PastAsk, personal: boolean, visible: (targets: [string, string][]) => Promise<boolean>) {
     const most = Math.max(1, Math.min(100, Math.floor(ask.most) || 1));
     const selected = new Set<ActId>(), wanted = ask.acts && new Set(ask.acts);
-    let more = false;
-    for await (const [key, targets] of page(this.#host.local, this.log.files.values(), ask)) {
-      const act = key.slice(key.lastIndexOf("/") + 1);
-      if (wanted && !wanted.has(act) || !this.knows(act) || !personal && this.privateAct(act)) continue;
-      const first = this.#order.first.get(this.#order.name(act));
-      if (first && first.act !== act || !targets.every(([of, id]) => sees(of, id))) continue;
-      if (selected.size === most) { more = true; break; }
-      selected.add(act);
-    }
     const arrived = new Seen(), included = (id: string) => personal || !this.#order.personal.hasWriter(id);
     for (const run of this.#order.seen.runs()) if (included(run[0])) arrived.add(...run);
     const known = ask.arrived ? Seen.from(ask.arrived) : undefined;
+    let more = false, partial = !this.ready;
+    for await (const [key, targets] of page(this.#host.local, this.log.files, ask, async name => {
+      const directory = await this.log.reindex(name);
+      if (!directory) partial = true;
+      else this.keep();
+      return directory;
+    })) {
+      const act = key.slice(key.lastIndexOf("/") + 1);
+      if (wanted && !wanted.has(act) || !arrived.has(act)) continue;
+      const first = this.#order.first.get(this.#order.name(act));
+      if (first && first.act !== act || !await visible(targets)) continue;
+      if (selected.size === most) { more = true; break; }
+      selected.add(act);
+    }
     const found = selected.size ? await this.log.findAll(selected) : new Map<ActId, Act>();
     const acts = [...selected].flatMap(id => {
       const act = found.get(id);
       return act ? [{ act, fresh: !!known && !known.has(id) }] : [];
     });
     const held = this.#held();
-    const partial = found.size !== selected.size || this.#order.seen.gaps().some(included)
+    partial ||= found.size !== selected.size || arrived.gaps().length > 0
       || [...arrived.runs()].some(run => !held.covers(...run)) || [...this.#missing, ...this.#order.blocked.keys()].some(included)
       || [...this.log.unread.keys()].some(name => personal || !name.startsWith("private/"));
     return { acts, more, arrived: arrived.toString(), since: partial ? when(this.#host.clock.now()) : null };
   }
-  async said(of: AnyCollection, id: string, field: string): Promise<Act | undefined> {
-    const stamp = this.lookUp.wrote(of, id, field);
+  async said(of: AnyCollection, id: string, field: string) {
+    const stamp = this.table(of).standing(id, field)?.stamp;
     if (!stamp || stamp.old || of.place === "device") return;
-    const act = await this.log.find(stamp.act);
-    if (act?.words && act.do.some(c => c.in === of.id && c.id === id && !c.old && Object.hasOwn(c.set, field))) return act;
+    const target = (act: Act) => act.do.find(c => c.in === of.id && c.id === id && Object.hasOwn(c.set, field));
+    const chain = new Map<ActId, Act>();
+    let act = await this.log.find(stamp.act);
+    while (act && !chain.has(act.act)) {
+      const change = target(act);
+      if (!change || change.old) return;
+      chain.set(act.act, act);
+      if (!act.undoes && act.op !== "ops.resolve-conflict") {
+        return act.words ? { stamp, chain, act, words: act.words } : undefined;
+      }
+      const prior = act.undoes ? await this.log.find(act.undoes) : act;
+      if (!prior) return;
+      chain.set(prior.act, prior);
+      const replaced = target(prior)?.over?.[field];
+      if (!replaced?.length) return;
+      const before = await this.log.findAll(new Set(replaced));
+      const choices = [...before.values()].filter(candidate => same(target(candidate)?.set[field], change.set[field]));
+      if (choices.length !== 1) return;
+      act = choices[0];
+    }
   }
   readonly archive: Pick<Archive, "asOf" | "travel" | "text" | "texts"> = {
     asOf: async (of, id, at) => {
