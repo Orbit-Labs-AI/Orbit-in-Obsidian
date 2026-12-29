@@ -260,6 +260,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
   { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.forget", zone: "agent", rule: "irreversible", why: "The person reviews which memories, dependent summaries and hidden details will be removed before confirming." },
   { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.move", zone: "agent", rule: "private-to-shared", why: "The author reviews the text and sources the team will see before sharing, or confirms taking the shared entry back." },
+  { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.tools", zone: "agent", rule: "private-to-shared", why: "The owner reviews the private sentence before allowing the agent to use it in answers others can read." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
 ] as const satisfies readonly StaysAsk[];
