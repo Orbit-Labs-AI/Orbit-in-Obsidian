@@ -257,7 +257,7 @@ const writeRules = writes(vaultRules, { create: true, restore: true, fields: ["p
 const writePlaces = writes(places, { create: true, restore: true, fields: ["file", "section", "kind", "prior", "alternatives"] });
 
 export const restoreStep = operation({
-  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks", with: [updateSettings],
+  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "may", with: [updateSettings],
   name: { zh: "继续恢复分区快照", en: "Resume restoring a split snapshot" },
   what: { zh: "每次恢复一个存储位置，最后清除本机恢复标记。", en: "Restore one store at a time and clear the device marker last." },
   input: shape({ snapshot: key("split-snapshot"), stage: one(["begin", "vault", "rules", "finish"]) }),
@@ -273,7 +273,7 @@ export const restoreStep = operation({
 });
 
 export const createInPane = operation({
-  id: "split.create-in-pane", feature: "split.new-item-routing", does: "reach", agent: "asks",
+  id: "split.create-in-pane", feature: "split.new-item-routing", does: "reach", agent: "may",
   name: { zh: "在当前栏新建笔记或文件夹", en: "Create note or folder in active pane" },
   what: {
     zh: "在当前栏的活动文件夹中新建笔记或文件夹，跳过归档与受保护路径。",
@@ -345,7 +345,7 @@ export const listPanes = operation({
 });
 
 export const markKind = operation({
-  id: "split.mark-kind", feature: "split.mark-logs-and-agent-notes", does: "write", agent: "asks",
+  id: "split.mark-kind", feature: "split.mark-logs-and-agent-notes", does: "write", agent: "may",
   name: { zh: "设为或取消 Agent 日志与笔记", en: "Mark or unmark Agent log or Agent note" },
   what: {
     zh: "标记或取消标记 Agent 日志或 Agent 笔记。确认可共享的路径写入共享记录，其余路径保存在本机规则。",
@@ -361,7 +361,7 @@ export const markKind = operation({
 });
 
 export const moveDeviceRulesToVault = operation({
-  id: "split.move-device-rules-to-vault", feature: "split.section-rules", does: "reach", agent: "asks",
+  id: "split.move-device-rules-to-vault", feature: "split.section-rules", does: "reach", agent: "may",
   name: { zh: "将本机分区规则移入仓库规则", en: "Move device section rules to vault" },
   what: {
     zh: "将这台设备中已确认可共享的分区、通配符、隐藏例外和栏文件夹移入仓库共享规则，其余规则保留在本机。",
@@ -380,7 +380,7 @@ export const openFolderPicker = operation({
 });
 
 export const undoLastChange = operation({
-  id: "split.undo-last-change", feature: "split.section-history", does: "write", agent: "asks",
+  id: "split.undo-last-change", feature: "split.section-history", does: "write", agent: "may",
   name: { zh: "撤销上次分区修改", en: "Undo the last file section change" },
   what: { zh: "撤销这台设备上最近一次分区修改。", en: "Undo the latest section change on this device." },
   input: emptyInput, output: shape({ undone: flag() }),
@@ -416,7 +416,7 @@ export const openHistory = operation({
 });
 
 export const restoreSnapshot = operation({
-  id: "split.restore-snapshot", feature: "split.section-history", does: "reach", agent: "asks",
+  id: "split.restore-snapshot", feature: "split.section-history", does: "reach", agent: "may",
   name: { zh: "恢复本机分区快照", en: "Restore device split snapshot" },
   what: {
     zh: "恢复指定的本机分区快照中的仓库配置与本机规则；与其他设备同时发布的分栏配置并列显示为冲突，不会静默覆盖。",
@@ -454,7 +454,7 @@ export const status = operation({
 });
 
 export const switchSection = operation({
-  id: "split.switch-section", feature: "split.move-section", does: "write", agent: "asks",
+  id: "split.switch-section", feature: "split.move-section", does: "write", agent: "may",
   name: { zh: "切换文件所属分区", en: "Switch file section" },
   what: {
     zh: "切换文件所属分区而不移动文件。确认可共享的路径写入共享记录，其余路径保存在本机规则。",
@@ -497,7 +497,7 @@ export const toggleUnified = operation({
 });
 
 export const undoDeviceChange = operation({
-  id: "split.undo-device-change", feature: "split.section-history", does: "write", agent: "asks", silent: true,
+  id: "split.undo-device-change", feature: "split.section-history", does: "write", agent: "may", silent: true,
   name: { zh: "撤销本机分区规则修改", en: "Undo device section rule change" },
   what: { zh: "撤销这台设备上最近一次或指定的本机分区规则修改。", en: "Undoes the latest or specified device-local section rule change on this device." },
   input: shape({ entryId: maybe(text(80)) }),
@@ -506,7 +506,7 @@ export const undoDeviceChange = operation({
 });
 
 export const updatePane = operation({
-  id: "split.update-pane", feature: "split.manage-panes", does: "write", agent: "asks", with: [updateSettings],
+  id: "split.update-pane", feature: "split.manage-panes", does: "write", agent: "may", with: [updateSettings],
   name: { zh: "管理分栏名称与顺序", en: "Manage split view panes" },
   what: {
     zh: "可视化创建、重命名、排序、分配文件夹、指定兜底栏、隐藏或删除分栏；读取时始终保证恰好一个可见人工栏接收其余所有文件，并发发布的布局作为冲突呈现。",
@@ -532,7 +532,7 @@ export const updatePane = operation({
 });
 
 export const followPaths = operation({
-  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
+  id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "may", with: [updateSettings],
   name: { zh: "跟随文件改名", en: "Follow renamed files" },
   what: { zh: "改名或共享范围变化时保留分区、标记和分栏文件夹。", en: "Keep sections, marks and pane folders when files move or sharing rules change." },
   input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
@@ -551,7 +551,7 @@ export const followPaths = operation({
 });
 
 export const importRules = operation({
-  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
+  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "may", with: [updateSettings],
   name: { zh: "读取旧版分区规则", en: "Read legacy section rules" },
   what: { zh: "在接管时读取一次旧版文件中的规则。", en: "Read rules from .split-explorer once at takeover." },
   input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
@@ -573,7 +573,7 @@ export const saveLocalRules = operation({
 });
 
 export const updateRules = operation({
-  id: "split.update-rules", feature: "split.section-rules", does: "write", agent: "asks", with: [updateSettings],
+  id: "split.update-rules", feature: "split.section-rules", does: "write", agent: "may", with: [updateSettings],
   name: { zh: "保存分区通配符规则", en: "Save file section glob rules" },
   what: { zh: "保存仓库或本机的通配符规则与精确路径归属（不支持正则表达式）。", en: "Saves vault or device glob rules and optional exact path places (regular expressions rejected)." },
   input: shape({
@@ -606,7 +606,7 @@ const fromBoth = <const T>(name: string, read: (old: Json) => T | undefined) =>
   ["team", "personal"].map(line => ({ key: `${line}/orbit-split-explorer/setting/${name}`, read }));
 
 export const settingDefaultMoveScope = setting({
-  id: "split.default-move-scope", feature: "split.section-rules",
+  id: "split.default-move-scope", feature: "split.section-rules", agent: "may",
   type: ruleScopeType, normal: "vault", for: "device", level: "advanced",
   at: "files/file-list-more", order: 50,
   name: { zh: "分区移动保存位置", en: "Where file section moves save" },
@@ -623,7 +623,7 @@ export const settingDefaultMoveScope = setting({
 });
 
 export const settingDeviceRules = setting({
-  id: "split.device-rules", feature: "split.section-rules",
+  id: "split.device-rules", feature: "split.section-rules", agent: "may",
   type: list(text(200), 100), normal: ["AGENTS.md"], for: "device", level: "advanced",
   at: "files/file-list-more", order: 60,
   name: { zh: "这台设备的分区规则", en: "Device section rules" },
@@ -641,7 +641,7 @@ export const settingDeviceRules = setting({
 });
 
 export const settingHiddenExceptions = setting({
-  id: "split.hidden-exceptions", feature: "split.hidden-items",
+  id: "split.hidden-exceptions", feature: "split.hidden-items", agent: "may",
   type: list(text(200), 100), normal: [], for: "device", level: "advanced",
   when: { device: "computer" },
   at: "files/file-list-more", order: 35,
@@ -660,7 +660,7 @@ export const settingHiddenExceptions = setting({
 });
 
 export const settingHiddenExtensions = setting({
-  id: "split.hidden-extensions", feature: "split.hidden-extensions-and-sort",
+  id: "split.hidden-extensions", feature: "split.hidden-extensions-and-sort", agent: "may",
   type: list(text(40), 50), normal: [], for: "person", level: "advanced",
   at: "files/file-list-more", order: 10,
   name: { zh: "隐藏的文件后缀", en: "Hidden file extensions" },
@@ -683,7 +683,7 @@ export const settingHiddenExtensions = setting({
 });
 
 export const settingHiddenSection = setting({
-  id: "split.hidden-section", feature: "split.hidden-items",
+  id: "split.hidden-section", feature: "split.hidden-items", agent: "may",
   type: one({ agent: { zh: "Agent 分区", en: "Agent section" }, human: { zh: "人工分区", en: "Human section" } }), normal: "agent",
   for: "device", level: "advanced",
   when: { device: "computer" },
@@ -702,7 +702,7 @@ export const settingHiddenSection = setting({
 });
 
 export const settingKeepHistory = setting({
-  id: "split.keep-history", feature: "split.section-history",
+  id: "split.keep-history", feature: "split.section-history", agent: "may",
   type: flag(), normal: true, for: "device", level: "advanced",
   at: "files/file-list-more", order: 70,
   name: { zh: "记录分区修改记录", en: "Keep file section edit history" },
@@ -719,7 +719,7 @@ export const settingKeepHistory = setting({
 });
 
 export const settingLayout = setting({
-  id: "split.layout", feature: "split.three-panes",
+  id: "split.layout", feature: "split.three-panes", agent: "may",
   type: layoutType, normal: "panes", for: "device", level: "main",
   at: "files/file-list", order: 10,
   name: { zh: "文件列表的样式", en: "How files are listed" },
@@ -737,7 +737,7 @@ export const settingLayout = setting({
 });
 
 export const settingSectionProperty = setting({
-  id: "split.section-property", feature: "split.section-rules",
+  id: "split.section-property", feature: "split.section-rules", agent: "may",
   type: text(60), normal: "workspace", for: "team", level: "advanced",
   at: "files/file-list-more", order: 40,
   name: { zh: "分区识别属性名", en: "File section property name" },
@@ -754,7 +754,7 @@ export const settingSectionProperty = setting({
 });
 
 export const settingShowHidden = setting({
-  id: "split.show-hidden", feature: "split.hidden-items",
+  id: "split.show-hidden", feature: "split.hidden-items", agent: "may",
   type: flag(), normal: false, for: "device", level: "advanced",
   when: { device: "computer" },
   at: "files/file-list-more", order: 20,
@@ -853,8 +853,8 @@ export const splitModule = contract({
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
-    createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
-    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, saveLocalRules, scopePane,
+    saveLocalRules, createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
+    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
     status, switchSection, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
     updatePane, updateRules,
   },
