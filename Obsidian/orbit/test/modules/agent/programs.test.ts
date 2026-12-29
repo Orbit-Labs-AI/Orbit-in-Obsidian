@@ -33,7 +33,7 @@ test("no program starts before the person presses Check, and then each is asked 
   assert.ok(codex?.kind === "item");
   assert.equal(codex.acts?.[0] && "by" in codex.acts[0] && codex.acts[0].by.id, connectProgram.id);
   assert.ok(codex.beside?.en.includes(offeredPrograms.programs.find(one => one.kind === "codex")!.notice.says.en));
-  assert.deepEqual(programLines({ ...offeredPrograms, canRunHere: false, note: crewRefusals["desktop-only"] }).map(line => line.kind), ["says"]);
+  assert.deepEqual(programLines({ ...offeredPrograms, canRunHere: false, note: crewRefusals["desktop-only"] }).map(line => line.kind === "row" && line.what), [crewRefusals["desktop-only"]]);
   assert.deepEqual(at.seen().map(({ checked }) => checked), [["--version"], ["--version"]]);
   const { status, version, connected, act } = await at.about("codex");
   assert.deepEqual({ status, version, connected, act }, { status: "ready", version: "0.180.0", connected: false, act: "choose" });

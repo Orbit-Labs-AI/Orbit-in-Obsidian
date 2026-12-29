@@ -95,10 +95,12 @@ In a personal workspace a task has no people fields. You can give it to your own
 | --- | --- |
 | Write a task down, from a title, from selected words or from a checkbox | `task.create`, `task.from-selection`, `task.promote-checkbox` |
 | Read one task, find tasks, list checkboxes | `task.get`, `task.list`, `task.list-checkboxes` |
-| Change fields, place and people | `task.update`, `task.move`, `task.assign`, `task.set-acceptor` |
+| Change fields, place and assignee | `task.update`, `task.move`, `task.assign` |
+| Choose who accepts the task (person only) | `task.set-acceptor` |
 | Hand in for acceptance | `task.submit` |
 | Archive, delete, restore | `task.archive`, `task.delete`, `task.restore`, `task.list-deleted` |
-| Write back into the note | `task.write-line`, `task.check-line`, `task.take-line` |
+| Write back into the note | `task.write-line`, `task.check-line` |
+| Take a change from the note into the task (person only) | `task.take-line` |
 
 Finishing a task and reopening accepted work are not in this table: only a person can do them (`task.finish`, `task.reopen`). Input, results and refusals are in the [task reference](../reference/task.md). For the steps, see [Keep track of tasks](../guide/tasks.md) and [Tasks in your notes](../guide/note-tasks.md).
 
@@ -150,7 +152,7 @@ In a personal workspace the board shows your own work and your agents' work, wit
 
 | Purpose | Operations |
 | --- | --- |
-| Open the board, or a view for one visit | `board.open`, `board.visit-view` |
+| Open the board, or one of its views for a visit | `board.open` |
 | Read a view as a person sees it, list the views | `board.list`, `board.list-views` |
 | Save, change or delete a view | `board.create-view`, `board.update-view`, `board.delete-view` |
 | Move a card into another column or place | `board.move-card` |
@@ -314,7 +316,7 @@ Each event asks once, also after a crash. What could not start within a day is s
 | Purpose | Operations |
 | --- | --- |
 | Read the automations of this device and how their last run went | `flow.list` |
-| Record what an automation did, forget old runs | `flow.record-run`, `flow.forget-run` |
+| Record what an automation did, forget old runs (person only) | `flow.record-run`, `flow.forget-run` |
 
 Turning an automation on, changing it and deleting it are not in this table: they wait for the person (`flow.turn-on`, `flow.change`, `flow.delete`). Input, results and refusals are in the [flow reference](../reference/flow.md). For the steps, see [Let something happen by itself](../guide/automate.md).
 

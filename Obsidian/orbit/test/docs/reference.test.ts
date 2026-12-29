@@ -530,6 +530,28 @@ describe("reference generator and stale/name checks", () => {
     }
   });
 
+  it("lists for agents only operations, and marks those that only a person may call", async () => {
+    const dir = createFixtureRepo();
+    try {
+      const contract = join(dir, "Obsidian/orbit/src/contracts/demo.ts"), wiki = join(dir, "docs/wiki/demo.md"), start = readFileSync(wiki, "utf8");
+      const table = (heading: string, row: string) => writeFileSync(wiki, start + "\n### " + heading + "\n\n| To do | Operation |\n| --- | --- |\n" + row + "\n");
+      const found = async () => (await checkDeclaredNames(dir)).filter(fault => fault.file === "docs/wiki/demo.md").map(fault => fault.message);
+      table("What an agent can do", "| Run it | `demo.run` |");
+      assert.deepEqual(await found(), []);
+      table("What an agent can do", "| Run it | `demo.plain-auto` |");
+      assert.equal((await found()).length, 1);
+      writeFileSync(contract, readFileSync(contract, "utf8").replace('id: "demo.run", feature: "demo.run", does: "write", agent: "asks"', 'id: "demo.run", feature: "demo.run", does: "write", agent: "never"'));
+      for (const [heading, plain, marked] of [["What an agent can do", "| Run it |", "| Run it (person only) |"], ["Agent 能做什么", "| 运行 |", "| 运行（仅本人） |"]] as const) {
+        table(heading, plain + " `demo.run` |");
+        assert.ok((await found()).some(message => message.includes("only a person may call it")), heading);
+        table(heading, marked + " `demo.run` |");
+        assert.deepEqual(await found(), []);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lets a contract land before its module and holds its skill to the declarations once the package has it", async () => {
     const dir = createFixtureRepo();
     try {

@@ -139,7 +139,7 @@ Agent 使用的开关操作与本人相同，字段和拒绝情况见[运行时�
 
 | 要做的事 | 操作 |
 | --- | --- |
-| 批准等待中的方案 | `ops.agree` |
+| 批准等待中的方案（仅本人） | `ops.agree` |
 | 在两个值之间做选择 | `ops.resolve-conflict` |
 | 撤回一次修改 | `ops.undo` |
 
@@ -268,7 +268,8 @@ Orbit 的每条记录都在存储里：任务、评论、决策、审阅、设�
 | --- | --- |
 | 查看存储和布局 | `store.status`、`store.catalog`、`store.layout` |
 | 生成文件夹说明 | `store.ensure-readme` |
-| 彻底抹除 | `store.erase-preview`、`store.erase`、`store.schedule-erase`、`store.cancel-erase`、`store.erase-status` |
+| 预览一次抹除，查看它的状态，取消已排期的抹除 | `store.erase-preview`、`store.erase-status`、`store.cancel-erase` |
+| 立即或按排期彻底抹除（仅本人） | `store.erase`、`store.schedule-erase` |
 | 不再等待丢失的修改 | `store.stop-waiting` |
 
 ## 归档与删除（`lifecycle`）
@@ -325,7 +326,7 @@ Orbit 正常运行后，**只检查**会统计旧记录，**导入旧记录**会
 | 查看旧插件和进度 | `transfer.inspect`、`transfer.open`、`transfer.status`、`transfer.list-remarks` |
 | 检查设备版本与格式条件 | `transfer.list-devices`、`transfer.check-format` |
 | 停止导入或收起说明 | `transfer.stop`、`transfer.update-remark` |
-| 接管旧记录或旧草稿 | `transfer.start`、`transfer.retry` |
+| 接管旧记录或旧草稿（仅本人） | `transfer.start`、`transfer.retry` |
 
 ## 使用数据（`telemetry`）
 
