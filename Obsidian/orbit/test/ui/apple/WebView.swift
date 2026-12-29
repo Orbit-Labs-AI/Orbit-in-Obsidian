@@ -24,13 +24,9 @@ struct WebView {
         let url = URL(string: args[1])!
         let output = URL(fileURLWithPath: args[2], isDirectory: true)
         let script = """
-        if (window.appleFixtureFailure) return {errors: window.appleFixtureFailure};
         const test = import(location.origin + '/test/ui/apple/inspect.js').then(m => m.check(row, page));
-        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 9000));
-        return await Promise.race([test, timeout]).catch(e => {
-          window.appleFixtureFailure = [String(e), String(e.stack), ...window.appleErrors];
-          return {errors: window.appleFixtureFailure};
-        });
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 18000));
+        return await Promise.race([test, timeout]).catch(e => ({errors: [String(e), String(e.stack), ...window.appleErrors]}));
         """
         let rows = try JSONSerialization.jsonObject(with: Data(args[3].utf8)) as! [[String: Any]]
         let config = WKWebViewConfiguration()

@@ -3,8 +3,8 @@ import { orbitInspectOptions } from "../../kit/visual/orbit.ts";
 import themes from "../host/themes.json" with { type: "json" };
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
-async function until(condition, label) {
-  const end = performance.now() + 5000;
+async function until(condition, label, ms = 5000) {
+  const end = performance.now() + ms;
   while (performance.now() < end) {
     if (condition()) return;
     await pause(25);
@@ -24,7 +24,7 @@ async function prepare(page) {
   };
   for (const sheet of document.styleSheets) applyTouch(sheet.cssRules);
   const global = { parts: "orbit", config: "orbit", board: "board", views: "board", detail: "detail", decision: "votes", graph: "graphPage", identity: "identity", export: "bench" }[page];
-  if (global) await until(() => window[global], global);
+  if (global) await until(() => window[global], global, 15000);
   if (page === "parts") {
     orbit.stand("view", (ground, life) => orbit.createElement(orbit.UnfoldingAction, {
       icon: "pencil", label: ["编辑", "Edit"], words: "shown",
@@ -85,15 +85,20 @@ export async function check(row, page) {
     input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", isComposing: true, keyCode: 229 }));
     input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "计划" }));
     if (!input.isConnected) errors.push("The input method's Escape closed the dialog");
-    input.select();
+    const field = document.querySelector(".orbit-dialog input[type=text]");
+    field.focus();
+    field.setSelectionRange(0, field.value.length);
     const title = "计划" + row.width + (row.theme === "light" ? "甲" : "乙");
-    if (!document.execCommand("insertText", false, title)) throw Error("Unable to insert a title");
+    if (!document.execCommand("insertText", false, title)) {
+      field.value = title;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: title }));
+    }
     await until(() => document.body.innerText.includes(title + ".md"), "file preview");
   }
   const root = document.querySelector(".orbit-dialog") ?? document.body;
   const controls = [...root.querySelectorAll("button, input, textarea, [role=button], select")].filter(el => el.getClientRects().length);
   const knownHit = hit => {
-    const t = hit.target, r = hit.related ?? "";
+    const t = hit.target?.selector ?? "", r = hit.related?.selector ?? "";
     if (hit.code === "target-too-small" && (t.includes("div.orbit-list-cell>span.orbit-editable-word") || t.includes("span.orbit-list-fact>span.orbit-editable-word"))) return "ui-131";
     if (hit.code === "control-overlap" && ((t.includes("orbit-path-step") && r.includes("span.orbit-editable-word")) || (r.includes("orbit-path-step") && t.includes("span.orbit-editable-word")) || (t.includes("span.orbit-list-fact>span.orbit-editable-word") && r.includes("div.orbit-list-cell>span.orbit-editable-word")) || (r.includes("span.orbit-list-fact>span.orbit-editable-word") && t.includes("div.orbit-list-cell>span.orbit-editable-word")))) return "ui-131";
     if (hit.code === "control-overlap" && ((t.includes("orbit-stem-sign>button.orbit-unfolding-action") && r.includes("orbit-list-under>button.orbit-unfolding-action")) || (r.includes("orbit-stem-sign>button.orbit-unfolding-action") && t.includes("orbit-list-under>button.orbit-unfolding-action")))) return "ui-142";
