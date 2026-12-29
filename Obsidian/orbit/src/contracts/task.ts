@@ -597,11 +597,11 @@ export class TieSources {
     return (key: string) => byKind.get(key.split(":", 1)[0]!)?.(key);
   }
 
-  watch(stay: Stay, refresh: () => void): Stop {
+  watch(watch: Watch, refresh: () => void): Stop {
     let stops: Stop[] = [];
     const bind = () => {
       for (const stop of stops) stop();
-      stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
+      stops = [...this.#sources.values()].flatMap(source => source.watch?.(watch, refresh) ?? []);
       refresh();
     };
     this.#changes.add(bind);
@@ -613,8 +613,7 @@ export class TieSources {
 export interface TieSource {
   read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
   forIndex?(look: Look): (key: string) => ReturnType<TieSource["read"]>;
-  /** Without this the source is read again only when a task changes. */
-  watch?(stay: Stay, refresh: () => void): Stop;
+  watch?(watch: Watch, refresh: () => void): Stop;
 }
 export const ties = point<{ readonly kind: "decision" | "review" | "github" }, TieSource>({ id: "task.ties", eager: true, feature: "task.prerequisites", name: { zh: "任务可以等待什么", en: "What a task can wait for" } });
 

@@ -6,6 +6,7 @@ import { mount, toast, type Words } from "../../ui/index.ts"
 import { localDay } from "../../shared/day.ts"
 import { listBoardRows } from "./list.ts"
 import { callsOf } from "./moves.ts"
+import { BoardCache } from "./cache.ts"
 import { Tasks } from "./tasks.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
 import { draw } from "./view/screen.ts"
@@ -14,6 +15,8 @@ const words = { offered: ["Agent 想给你看看板", "Your agent wants to show 
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
+  const cache = new BoardCache(context, ties, context.me)
+  context.defer(() => cache.dispose())
   const info = () => ({ workspace: context.workspace.kind, me: context.me, device: context.device, say: (name: { readonly zh: string; readonly en: string }) => context.say(name) })
   /** Where the deleted tasks stood, once: only the module of the tasks reads them. What the caller may not see is left out by `Tasks`. */
   const deleted = async () => {
@@ -70,7 +73,7 @@ export default implement(boardModule, context => {
       },
     },
     gives: {
-      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, (at, about) => context.use(screens).lines(at, about))) },
+      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, (at, about) => context.use(screens).lines(at, about), cache)) },
     },
   }
 })
