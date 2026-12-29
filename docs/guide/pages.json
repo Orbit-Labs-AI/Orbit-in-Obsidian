@@ -936,7 +936,7 @@
             "cite.set",
             "cite.look-up"
           ],
-          "says": "What leaves this device when a number is looked up."
+          "says": "A lookup needs explicit device consent and a press. Explain which identifier or title is sent."
         },
         {
           "id": "check",
