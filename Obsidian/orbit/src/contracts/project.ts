@@ -277,8 +277,8 @@ export const projectModule = contract({
   events: [created, deleted, restored, updated],
   gives: [
     command(createProject, { icon: "folder-plus" }),
-    give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
+    give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },
