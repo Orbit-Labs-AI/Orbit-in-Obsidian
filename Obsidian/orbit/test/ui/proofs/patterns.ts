@@ -1242,24 +1242,25 @@ export const patterns: readonly Proof[] = [
       await screen.run(() => {
         orbit.clear();
         const text = "核对鸻鹬类物种页的翅长与体重标注。".repeat(6);
+        const late = new Map<string, () => void>();
         const list = orbit.state(Array.from({ length: 5 }, (_, i) => ({
           id: `m${i}`,
           author: { name: "林澈", kind: "person" as const },
           at: "2026-12-28T16:20:00+08:00",
           body: {
             key: `w${i}`,
-            draw(el: HTMLElement, life: { after(ms: number, run: () => void): void; own(end: () => void): void }) {
-              life.after(300, () => {
+            draw(el: HTMLElement, life: { own(end: () => void): void }) {
+              late.set(`m${i}`, () => {
                 const p = el.ownerDocument.createElement("p");
                 p.className = "orbit";
                 p.textContent = `#${i} ${text}`;
                 el.replaceChildren(p);
               });
-              life.own(() => el.replaceChildren());
+              life.own(() => { late.delete(`m${i}`); el.replaceChildren(); });
             },
           },
         })));
-        orbit.stand("thr-write", () => orbit.h(orbit.Thread, {
+        const stand = (id: string) => orbit.stand(id, () => orbit.h(orbit.Thread, {
           label: ["输入释放", "Write releases hold"],
           entries: list.value,
           at: "m1",
@@ -1274,11 +1275,14 @@ export const patterns: readonly Proof[] = [
             },
           },
         }), "width:420px;height:385px;overflow:auto");
+        Object.assign(window, { thrWrite: { late, stand } });
+        stand("thr-write");
       });
       await screen.click(await screen.at("#thr-write textarea"));
       await screen.type("正在回复");
       const afterWrite = await screen.run(async () => {
-        await new Promise(r => setTimeout(r, 420));
+        const { late } = (window as unknown as { thrWrite: { late: Map<string, () => void> } }).thrWrite;
+        for (const put of [...late.values()]) put();
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const s = document.querySelector<HTMLElement>("#thr-write")!;
         return { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight, text: document.querySelector<HTMLTextAreaElement>("#thr-write textarea")!.value };
@@ -1286,6 +1290,27 @@ export const patterns: readonly Proof[] = [
       assert.equal(afterWrite.text, "正在回复");
       assert.ok(afterWrite.max > 200, `late bodies did not expand: ${JSON.stringify(afterWrite)}`);
       assert.equal(afterWrite.top, 0, `writing in composer must release opening hold: ${JSON.stringify(afterWrite)}`);
+
+      const opened = await screen.run(async () => {
+        const { late, stand } = (window as unknown as { thrWrite: { late: Map<string, () => void>; stand(id: string): void } }).thrWrite;
+        orbit.clear();
+        stand("thr-wrote");
+        for (const put of [...late.values()]) put();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return Math.round(document.querySelector<HTMLElement>("#thr-wrote")!.scrollTop);
+      });
+      const where = await screen.run(() => {
+        const box = document.querySelector<HTMLElement>("#thr-wrote textarea")!.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      await screen.click(where);
+      await screen.type("正在回复");
+      const afterWrote = await screen.run(async () => {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return Math.round(document.querySelector<HTMLElement>("#thr-wrote")!.scrollTop);
+      });
+      assert.ok(opened > 100, `the hold did not keep the opening place once the bodies came: ${opened}`);
+      assert.equal(afterWrote, opened, `writing after the bodies came must leave the view where it was: ${afterWrote} instead of ${opened}`);
     },
   },
   {

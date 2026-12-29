@@ -1,4 +1,4 @@
-import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, list, LoadingState, Schedule, table, TextField, Thread, Toolbar, UnfoldingAction, component, confirm, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, list, LoadingState, Schedule, table, TextField, Thread, Toolbar, UnfoldingAction, columns, component, confirm, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life, host: Host, place: Element) {
@@ -76,6 +76,14 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   list({ ...listed, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
   // @ts-expect-error a fact whose words are blank in one language
   table({ ...listed, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
+
+  const board = { ...listed, lanes: [{ id: "todo", name: label }], lane: () => "todo" };
+  columns({ ...board, facts });
+  columns({ ...board, facts: [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }] });
+  // @ts-expect-error a fact with empty words
+  columns({ ...board, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
+  // @ts-expect-error a fact whose words are blank in one language
+  columns({ ...board, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
 
   openDialog(ground, life, { key: "task:1", title: label, start: { name: "" }, draw: form => h(TextField, { label, value: form.fields.name }) });
   // @ts-expect-error raw single-language text inside a dialog slot

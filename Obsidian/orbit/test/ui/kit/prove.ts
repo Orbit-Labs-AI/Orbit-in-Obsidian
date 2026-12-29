@@ -8,7 +8,7 @@ export type Stage = {
   /** Opens a second window of the same program, or lets `open` do it; `window.other` is it. */
   popout(open?: () => unknown): Promise<Screen>;
 };
-export type Proof = { readonly name: string; readonly tags?: readonly FeatureId[]; run(stage: Stage): Promise<void> };
+export type Proof = { readonly name: string; readonly tags?: readonly FeatureId[]; /** Runs with no other page beside it: it fills the memory of a Chrome on its own. */ readonly alone?: boolean; run(stage: Stage): Promise<void> };
 
 const LONGEST_MOVE = 320;
 
