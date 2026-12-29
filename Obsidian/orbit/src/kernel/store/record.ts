@@ -71,11 +71,12 @@ export interface Health {
 export type Fate = "here" | "deleted" | "on-its-way" | "unknown";
 export interface Look {
   readonly by: By;
+  readPrivate(): boolean;
   nameOf(key: string): string;
   get<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deletedOf<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
-  all<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
+  all<C extends AnyCollection>(of: C, scope?: "shared"): Iterable<Rec<C>>;
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>): Fate;
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string): Stamp | null;
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { firstLines } from "../../../src/modules/config/start.ts";
+import { firstLines, paletteWords } from "../../../src/modules/config/start.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -35,10 +35,12 @@ test("Features leaves out team-only modules and what depends on them, but not in
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
-  const { world, orbit, opened, pages } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "writing", "maintenance"]);
+  const { world, orbit, opened, pages, rows } = await open();
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "identity", "maintenance"]);
+  assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
-  assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "document.excluded-folders"]]);
 });
 
 for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
@@ -65,7 +67,7 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "export.pdf-custom-css"]);
+  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "writing.advanced"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
@@ -100,4 +102,6 @@ test("the first page holds the settings that are marked for it, in their order, 
   const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
   assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["ui.language", "telemetry.send"]);
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
+  assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
+  assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
 });

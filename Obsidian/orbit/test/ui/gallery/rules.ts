@@ -1,7 +1,7 @@
 import { createElement } from "preact";
 import { component, type Child } from "../../../src/ui/component.ts";
 import { Button, EditableWord, FilterChip, ItemLink, StateMark, Toolbar, state, type Words } from "../../../src/ui/index.ts";
-import { taskActions } from "../../../src/ui/parts/toolbar/examples.ts";
+import { taskActions } from "../parts/toolbar/examples.ts";
 
 const nothing = () => {};
 const sizes = [["title", 26, ["标题", "Title"]], ["part", 19, ["一部分的名字", "Name of a part"]], ["text", 16, ["正文", "Text"]], ["side", 14, ["边上的事", "What stands beside it"]], ["small", 13, ["时间和提示", "Times and hints"]]] as const;
