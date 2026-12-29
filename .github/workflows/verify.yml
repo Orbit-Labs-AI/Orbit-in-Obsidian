@@ -123,12 +123,7 @@ jobs:
         run: node scripts/ci.mjs
 
   verify:
-    name: >-
-      ${{
-        ((github.event.action == 'labeled' && github.event.label.name != 'ci: cross-platform')
-          || (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base))
-        && 'Verify (no-op)' || 'Verify'
-      }}
+    name: ${{ needs.fast.result != 'skipped' && 'Verify' || 'Verify (no-op)' }}
     needs: [fast, package-tests, windows, cross-platform]
     if: >-
       always() && !cancelled()

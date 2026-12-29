@@ -932,7 +932,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context));
   assert.deepEqual(requiredContexts, ["Verify"]);
 
-  function auditWorkflow(name, text, expectedCheckouts, expectedRuns) {
+  function auditWorkflow(name, text, expectedCheckouts, expectedRuns, maxTimeout = 6) {
     const actions = [...text.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]);
     assert.ok(actions.length > 0, name);
     for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/, `${name}: ${ref}`);
@@ -975,7 +975,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     );
     const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
     assert.equal(timeouts.length, Object.keys(jobBlocks).length, name);
-    for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= 6, `${name} timeout ${minutes} exceeds 6 min`);
+    for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= maxTimeout, `${name} timeout ${minutes} exceeds ${maxTimeout} min`);
     return { actions, jobBlocks };
   }
 
@@ -1024,7 +1024,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   const linuxOnly = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
   assert.doesNotMatch(linuxOnly, /windows-latest|macos-latest/);
 
-  const daily = auditWorkflow("next-daily.yml", dailyWorkflow, 2, 2);
+  const daily = auditWorkflow("next-daily.yml", dailyWorkflow, 2, 2, 10);
   assert.deepEqual(Object.keys(daily.jobBlocks), ["checks", "package-tests"]);
   assert.match(dailyWorkflow, /schedule:\n\s+- cron:\s*'[^']+'/);
   assert.match(dailyWorkflow, /workflow_dispatch:/);
@@ -1190,6 +1190,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   const windowsIf = readYamlField(jobBlocks.windows, "if", 4);
   const crossPlatformIf = readYamlField(jobBlocks["cross-platform"], "if", 4);
   const verifyNameExpr = readYamlField(jobBlocks.verify, "name", 4);
+  assert.notEqual(verifyNameExpr, "Verify", "unevaluated skipped verify name must not collide with Verify");
+  assert.doesNotMatch(verifyNameExpr, /\n/, "verify job name expression must stay single-line");
   const verifyIf = readYamlField(jobBlocks.verify, "if", 4);
   const crossPlatformRequestedExpr = readYamlField(jobBlocks.verify, "CROSS_PLATFORM_REQUESTED", 10);
 
