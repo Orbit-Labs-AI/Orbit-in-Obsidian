@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { old, pageOf, path as taskPath, uuid } from "../../task/old/old-build.ts";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
-import { tasks, type TaskKey } from "../../../../src/contracts/task.ts";
+import { deleteTask, setPermission, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
 import { contract, implement, operation, shape, type Setup } from "../../../../src/kernel/index.ts";
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
 import { Device, World } from "../../../kit/world/world.ts";
@@ -88,6 +88,71 @@ test("two maintainers on separate devices take the same task once, in opposite f
     assert.equal([...orbit.me.all(tasks)].flatMap(row => row.$.open).length, 0);
     await device.close();
   }
+});
+
+test("a week on two devices: both sides edit and delete, then another maintainer imports in reverse order", { tags: ["task.legacy-records", "transfer.import-task-list"] }, async () => {
+  const world = new World(), hub = new Hub(world);
+  const a = await setup("accident-cut-file", world, "linwei"), b = await setup("accident-cut-file", world, "maya");
+  for (const side of [a, b]) {
+    side.request.edition = "mixed";
+    side.files.clear();
+  }
+  const keep = keyOf(uuid(1)), here = keyOf(uuid(2)), there = keyOf(uuid(3)), shared = keyOf(uuid(4));
+  const pages = (changed: boolean) => Buffer.from(pageOf([
+    { data: old(1, changed ? { priority: "high", owner: "eve", editors: ["eve"] } : {}) },
+    { data: old(2) }, { data: old(4, changed ? { title: "Changed there" } : {}) },
+  ]));
+  const log = "Orbit/data/tasks/2026-09/local--one.jsonl";
+  const record = (op: string, rev: number, title?: string) => JSON.stringify({
+    schema: 1, op, id: uuid(3), rev, at: `2026-09-0${rev}T00:00:00Z`, ...(title && { values: { title } }),
+  }) + "\n";
+  const first = record("create", 1, "Original");
+  a.files.set(taskPath, pages(false));
+  a.files.set(log, Buffer.from(first));
+  assert.equal((await a.run()).added.length, 4);
+  const me = a.orbit.me;
+  await world.finish(me.call(updateTask, { tasks: [keep], set: { title: "My title", due: "2027-01-05" } }));
+  await world.finish(me.call(setPermission, { tasks: [keep], editing: "asker" }));
+  await world.finish(me.call(updateTask, { tasks: [shared], set: { title: "Changed here" } }));
+  a.files.set(taskPath, pages(true));
+  await a.run();
+  assert.ok(a.reports.at(-1)!.remarks.some(one => one.id === keep && one.is === "review"));
+  await world.finish(me.call(deleteTask, { tasks: [here] }, { expect: me.get(tasks, here)!.$.revision }));
+  a.files.set(log, Buffer.from(first + record("update", 2, "Last words") + record("delete", 3)));
+  for (const [path, bytes] of [...a.files].reverse()) b.files.set(path, bytes);
+  await world.run(world.now + 7 * 24 * 60 * 60 * 1000);
+  const meet = async () => {
+    for (const { device } of [a, b, a, b]) {
+      await world.finish(hub.meet(device, "sync"));
+      await world.finish(device.orbit.still());
+    }
+  };
+  await meet();
+  assert.deepEqual((await b.run()).added, [there]);
+  await meet();
+  for (const side of [a, b]) {
+    assert.deepEqual((await side.run()).added, []);
+    const live = side.orbit.me, task = live.get(tasks, keep)!;
+    assert.deepEqual([task.title, task.due, task.priority, task.askedBy, task.editing], ["My title", "2027-01-05", "high", "linwei", "asker"]);
+    assert.equal(task.$.open.length, 0);
+    assert.equal(live.get(tasks, shared)!.title, "Changed here");
+    assert.equal(side.orbit.store.table(tasks).rivals(shared).find(one => one.field === "title")?.value, "Changed there");
+    assert.equal(live.fate(tasks, here), "deleted");
+    assert.equal(live.fate(tasks, there), "deleted");
+    assert.equal(side.orbit.store.lookUp.deleted(tasks, there)?.title, "Last words");
+    await side.device.close();
+  }
+});
+
+test("a person can edit an imported task with no known maker", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, orbit, world, device } = await setup("accident-cut-file");
+  files.clear();
+  files.set("Docs/whole.md", Buffer.from("---\norbit_kind: document-task\n---\nBody\n"));
+  const key = (await run()).added[0] as TaskKey;
+  assert.equal(orbit.me.get(tasks, key)!.$.made.by, undefined);
+  await world.finish(orbit.me.call(updateTask, { tasks: [key], set: { due: "2027-01-05" } }));
+  assert.equal(orbit.me.get(tasks, key)!.due, "2027-01-05");
+  await device.close();
 });
 
 test("one damaged block leaves its sibling, the original words and the affected line", { tags: ["transfer.quarantine-unreadable-note"] }, async () => {
