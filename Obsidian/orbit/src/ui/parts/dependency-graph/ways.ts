@@ -28,7 +28,7 @@ export interface Ways {
 
 const DETOUR = 8, NEVER = 1000, CROWD = 20, SIGN = 3.5, ROUNDS = 12;
 const within = (at: number, a: number, b: number) => at > Math.min(a, b) && at < Math.max(a, b);
-/** What goes up and down in one space belongs together by its source where it begins, else by its target: so lines part from one trunk and meet at one arrow. One that is too late goes alone, since its sign speaks of no other. */
+/** What goes up and down in one space belongs together by its source or by its target, whichever joins more lines there: so lines part from one trunk or meet at one arrow, and few lanes hold many lines. One that is too late goes alone, since its sign speaks of no other. */
 interface Trunk { readonly turns: readonly Turn[]; readonly ways: readonly Way[]; readonly low: number; readonly high: number; readonly wide: number }
 
 /**
@@ -94,11 +94,23 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
 }
 
 function trunksOf(ways: readonly Way[]): ReadonlyMap<number, readonly Trunk[]> {
-  const gaps = new Map<number, Map<string, { turn: Turn; way: Way; signed: boolean }[]>>();
+  type One = { readonly turn: Turn; readonly way: Way; readonly signed: boolean; readonly names: readonly string[] };
+  const found = new Map<number, One[]>();
   for (const way of ways) (way.sign ? [way.sign] : way.turns).forEach((turn, at, all) => {
-    const list = gaps.get(turn.gap) ?? new Map<string, { turn: Turn; way: Way; signed: boolean }[]>(), name = way.late ? `${at} ${way.key}` : at === 0 && turn.gap === way.source.track ? `from ${way.source.key}` : `to ${way.target.key}`;
-    gaps.set(turn.gap, list.set(name, [...list.get(name) ?? [], { turn, way, signed: way.late && at === all.length - 1 }]));
+    const from = turn.gap === way.source.track && at === 0, names = way.late ? [`${at} ${way.key}`] : [...from ? [`from ${way.source.key}`] : [], ...!from || turn.to === way.target.row ? [`to ${way.target.key}`] : []];
+    found.set(turn.gap, [...found.get(turn.gap) ?? [], { turn, way, signed: way.late && at === all.length - 1, names }]);
   });
+  const gaps = new Map([...found].map(([gap, all]) => {
+    const list = new Map<string, One[]>();
+    for (let left: readonly One[] = all; left.length;) {
+      const many = new Map<string, number>();
+      for (const { names } of left) for (const name of names) many.set(name, (many.get(name) ?? 0) + 1);
+      const [most] = left.flatMap(one => one.names).reduce<readonly [string, number]>((best, name) => many.get(name)! > best[1] ? [name, many.get(name)!] : best, ["", 0]);
+      list.set(most, left.filter(one => one.names.includes(most)));
+      left = left.filter(one => !one.names.includes(most));
+    }
+    return [gap, list] as const;
+  }));
   return new Map([...gaps].map(([gap, list]) => [gap, [...list.values()].map((all): Trunk => {
     const turns = all.map(one => one.turn), ends = turns.flatMap(turn => [turn.from, turn.to]);
     return { turns, ways: all.map(one => one.way), low: Math.min(...ends), high: Math.max(...ends), wide: all.some(one => one.signed) ? SIGN : 1 };

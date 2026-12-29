@@ -5,7 +5,7 @@ import {
 import { moves, undoLast, undoMove } from "../../contracts/split-moves.ts";
 import type { Line, Lines, Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, component, confirm, EditableWord, EmptyState, h, list, mount, Picker, PlainField, s, state,
+  ActionRow, AlertBar, asWritten, Button, component, confirm, EditableWord, EmptyState, h, list, mount, Picker, PlainField, s, sentence, state, Time,
   UnfoldingAction, type Cell, type Child, type Fact, type From, type Moves, type PickerOption, type Spot, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import type { SplitEngine } from "./engine.ts";
@@ -334,25 +334,24 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
       })(from);
     };
     return [
-      h(AlertBar, { tone: "ink", text: W.historyNote }),
-      h(PlainField, { label: W.snapshotName, placeholder: W.snapshotName, value: snapName, kind: "words" }),
-      h(ActionRow, { label: W.saveSnapshot }, [
-        h(Button, {
+      sentence(W.historyNote, {}, "side"),
+      h(ActionRow, {
+        label: W.saveSnapshot,
+        end: h(Button, {
           label: W.saveSnapshot,
-          tone: "main",
           onPress: () => {
-            const name = snapName.value.trim() || `Snapshot ${new Date(engine.context.now()).toISOString().slice(0, 16)}`;
+            const name = snapName.value.trim();
             snapName.value = "";
-            void stay.call(createSnapshot, { name });
+            return stay.call(createSnapshot, name ? { name } : {});
           },
         }),
-      ]),
+      }, h(PlainField, { label: W.snapshotName, value: snapName, kind: "words" })),
       entries.length === 0
         ? h(EmptyState, { reason: W.emptyHistory })
         : entries.map((entry, index) => {
             const multi = entry.source !== "snapshot" && entry.undoable && undoableIndices.indexOf(index) > 0;
-            return h(ActionRow, { key: entry.id, label: [entry.summary, entry.summary] }, [
-              h(Chip, { label: [entry.summary, entry.summary] }),
+            return h(ActionRow, { key: entry.id, label: asWritten(entry.summary), end: [
+              sentence(asWritten("{at}"), { at: h(Time, { at: new Date(entry.at).toISOString() }) }, "side"),
               entry.source === "snapshot" && h(Button, {
                 label: W.restore,
                 onPress: () => { void stay.call(restoreSnapshot, { snapshot: entry.id as never }); },
@@ -369,7 +368,7 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
                 label: W.revertTo,
                 onPress: from => { void revertMulti(entry.id, from); },
               }),
-            ]);
+            ] }, sentence(asWritten(entry.summary), {}));
           }),
     ];
   });

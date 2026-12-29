@@ -23,7 +23,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`alphaino`](alphaino.md) | AlphainO | The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model. | [`context`](context.md), [`logs`](logs.md), [`model`](model.md), [`ops`](ops.md) | Optional | 12 all, 2 different |
 | [`anchor`](anchor.md) | Anchors | Finds the passage of a comment again after the text has changed. | [`docmodel`](docmodel.md), [`history`](history.md) | Optional | 11 all, 1 different |
 | [`auth`](auth.md) | Accounts | Connects model providers and keeps the keys in the keychain. | `host`, [`identity`](identity.md) | Optional | 11 all, 2 different |
-| [`board`](board.md) | Board | Tasks as Today, list, table and columns. | [`detail`](detail.md), [`task`](task.md) | Optional | 37 all, 4 different |
+| [`board`](board.md) | Board | Tasks as Today, list, table and columns. | [`detail`](detail.md), [`task`](task.md) | Optional | 36 all, 5 different |
 | [`calendar`](calendar.md) | Calendar and reminders | Puts what has a date on its day, and reminds you in time. | [`identity`](identity.md), [`store`](store.md) | Optional | 11 all, 2 different |
 | [`card`](card.md) | Link cards | Recognizes, fetches and caches X, GitHub and web page links as structured cards. | [`docmodel`](docmodel.md) | Optional | 12 all, 12 different |
 | [`cite`](cite.md) | Citations | References are kept once, cited after a few letters, and listed at the end of the note in a way that reads well without Orbit. | [`docmodel`](docmodel.md) | Optional | 16 all, 1 different |

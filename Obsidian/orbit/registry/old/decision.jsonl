@@ -15,8 +15,6 @@
 {"old":"kernel/identity.bridge-team","to":"decision.tie-breaker","why":"The upgrade of format and store layout belongs to transfer. In dev.23 any member made the first choice and then only the tie-breaker changed it; now a maintainer does, so that nobody gets the last word by coming first."}
 {"old":"settings/config.identity-team-decisions","to":"decision.tie-breaker","why":"The upgrade of format and store layout belongs to transfer. In dev.23 any member made the first choice and then only the tie-breaker changed it; now a maintainer does, so that nobody gets the last word by coming first."}
 {"old":"settings/decision.commands-and-menus","to":"decision.quick","why":"Four ways into one small form."}
-{"old":"team/orbit-identity/record/Collaboration/log/admin/<event-id>.json","reader":"Obsidian/orbit/src/modules/decision/old.ts#oldDecisions","test":"Obsidian/orbit/test/modules/decision/old.test.ts#Collaboration/log/admin/"}
-{"old":"team/orbit-identity/record/Collaboration/log/purged/<uuid>.json","reader":"Obsidian/orbit/src/modules/decision/old.ts#oldDecisions","test":"Obsidian/orbit/test/modules/decision/old.test.ts#Collaboration/log/purged/"}
 {"old":"work/decision.admin","to":"decision.rights","why":"One table of rights says it for buttons, operations and agents."}
 {"old":"work/decision.agent-conclude","to":"decision.start-end","why":"Until now an agent could record any result (W16)."}
 {"old":"work/decision.agent-write","to":"decision.create","why":"Form, agent, plugin and command line call the same operation."}

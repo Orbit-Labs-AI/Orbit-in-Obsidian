@@ -10,7 +10,7 @@ import {
   type HeatScale,
   type ValueFormat,
 } from "../../charts.ts";
-import { component, state } from "../../component.ts";
+import { component, state, type State } from "../../component.ts";
 import { composing } from "../../layers.ts";
 import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
@@ -61,6 +61,8 @@ export const Heatmap = component({
     loading: s.preset(s.flag(), false),
     frozen: s.preset(s.flag(), false),
     empty: s.optional(s.words()),
+    /** Whether the table stands there, where the sign for it is outside of the chart. */
+    table: s.optional(s.own<State<boolean>>()),
     onPick: s.optional(s.act<[picked: HeatPicked]>()),
   },
   words: WORDS,
@@ -86,7 +88,7 @@ export const Heatmap = component({
   const svg = (width: number, height: number) => ({
     ...at("svg"), role: "presentation", width, height, viewBox: `0 0 ${width} ${height}`,
   });
-  const frame = chartFrame(ui, 540);
+  const frame = chartFrame(ui, 540, () => ui.props.value.table);
   type Position = { row: number; col: number };
   const focus = state<Position | null>(null);
   const offset = state(0);

@@ -1,4 +1,10 @@
 @layer orbit.parts {
+  .orbit-heatmap[data-led] .orbit-heatmap-title {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: 400;
+  }
+
   .orbit-heatmap {
     --orbit-heat: var(--orbit-here);
     display: block;
