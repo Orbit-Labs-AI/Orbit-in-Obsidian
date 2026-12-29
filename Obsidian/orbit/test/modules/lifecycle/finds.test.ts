@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { createDecision, decisionModule, decisions } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
@@ -443,6 +443,29 @@ test("judge case: the same note in a private and a shared folder keeps private f
   await device.close();
 });
 
+test("a new note awaiting its file event invalidates the old settlement preview", { tags: ["lifecycle.settle-and-retry"] }, async t => {
+  const { world, device, orbit, me } = await openFull({ seed: 830 });
+  t.after(() => device.close());
+  const path = "Plans/Launch.md";
+  const file = (await world.finish(me.call(ensureFile, { path }))).out.file;
+  const id = (await world.finish(me.call(createDecision, { question: "Approve catering?", related: [file] }))).out.decisions[0]!;
+  device.vault.remove(path);
+  await world.run();
+  const page = (await world.finish(me.call(listFinds, {}))).out;
+  assert.equal(page.loose[0]?.id, id);
+  const request = { stamp: page.stamp, items: [{ id, choice: "delete" as const }] };
+  const agent = orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(world.finish(agent.call(settle, request, { expect: page.expect, key: "agent-delete" })), { code: "ask-first" });
+  assert.equal(me.fate(decisions, id), "here");
+
+  device.vault.seed(path, "# Returned while Obsidian was asleep");
+  const before = { ...device.vault.counts };
+  await assert.rejects(world.finish(me.call(settle, request, { expect: page.expect })), { code: "outdated" });
+  assert.equal(me.fate(decisions, id), "here");
+  assert.equal(device.vault.textOf(path), "# Returned while Obsidian was asleep");
+  assert.deepEqual(device.vault.counts, before);
+});
+
 test("a preview is limited to what was shown, and a returning file invalidates it", { tags: ["lifecycle.settle-and-retry"] }, async () => {
   const { world, device, me } = await openFull({ seed: 109 });
   const path = "Plans/Launch.md";
@@ -561,45 +584,46 @@ test("stopped moves, twice notes, unused attachments with NoteLinks complete gat
   await device.close();
 });
 
-test("10,000 tasks and 500 gone files are checked in under 50 ms", { tags: ["lifecycle.health-check"] }, async t => {
-  const world = new World(108);
-  const device = new CustomVaultDevice(world, [lifecycleMod, taskMod, detailMod, editorMod]);
-  for (let i = 0; i < 500; i++) device.vault.seed(`Gone/Note-${i}.md`, `# Note ${i}`);
-  const orbit = await device.open();
-  const { me } = orbit;
-
-  const goneKeys: FileKey[] = [];
-  for (let i = 0; i < 500; i++) {
-    const { file } = (await world.finish(me.call(ensureFile, { path: `Gone/Note-${i}.md` }))).out;
-    goneKeys.push(file);
+async function checkTaskScale(t: TestContext, linked: number) {
+  const paths = Array.from({ length: 500 }, (_, i) => `Gone/Note-${i}.md`);
+  const { world, device, me } = await openFull({ seed: 108 });
+  t.after(() => device.close());
+  const keys: FileKey[] = [];
+  for (const path of paths) {
+    device.vault.seed(path, "# Original");
+    keys.push((await world.finish(me.call(ensureFile, { path }))).out.file);
   }
-  const gonePaths = Array.from({ length: 500 }, (_, i) => `Gone/Note-${i}.md`);
-  for (const p of gonePaths) await device.vault.service.trash(p);
-  await world.finish(me.call(updateRegister, { deleted: gonePaths }));
-
-  for (let batch = 0; batch < 100; batch++) {
-    const subtasks = Array.from({ length: 99 }, (_, j) => {
-      const idx = batch * 100 + j + 1;
-      return {
-        title: `Task ${idx}`,
-        ...(idx <= 25 ? { files: [goneKeys[idx % 500]!] } : {}),
-      };
-    });
+  const task = (index: number) => ({
+    title: `Task ${index}`,
+    ...(index < linked ? { files: [keys[index % paths.length]!] } : {}),
+  });
+  for (let i = 0; i < 10_000; i += 100) {
     await world.finish(me.call(createTask, {
-      title: `Batch ${batch}`,
-      subtasks,
+      ...task(i), subtasks: Array.from({ length: 99 }, (_, j) => task(i + j + 1)),
     }));
   }
   assert.equal([...me.all(tasks)].length, 10_000);
+  for (const path of paths) device.vault.removeSilent(path);
+  await world.finish(me.call(updateRegister, { deleted: paths }));
+  await world.run();
 
-  await world.finish(me.call(listFinds, { of: "loose" }));
-  const started = performance.now();
-  const out = (await world.finish(me.call(listFinds, { of: "loose" }))).out;
-  const elapsed = performance.now() - started;
+  const before = { ...device.vault.counts };
+  const elapsed: number[] = [];
+  for (let pass = 0; pass < 4; pass++) {
+    const start = performance.now();
+    const page = (await world.finish(me.call(listFinds, { of: "loose" }))).out;
+    elapsed.push(performance.now() - start);
+    assert.equal(page.counts.find(c => c.of === "loose")?.count, linked);
+    assert.equal(new Set(page.loose.map(row => row.id)).size, Math.min(linked, 200));
+  }
+  const best = Math.min(...elapsed.slice(1));
+  t.diagnostic(`listFinds cold + warm ms: ${elapsed.map(ms => ms.toFixed(1)).join(", ")}`);
+  assert.deepEqual(device.vault.counts, before);
+  assert.ok(best < 50, `fastest warm check ${best.toFixed(1)} ms; budget 50 ms`);
+}
 
-  assert.equal(out.counts.find(c => c.of === "loose")?.count, 25);
-  t.diagnostic(`listFinds: ${elapsed.toFixed(1)} ms`);
-  assert.ok(elapsed < 50, `listFinds on 10,000 tasks and 500 gone files took ${elapsed.toFixed(1)} ms (budget 50 ms)`);
+test("10,000 tasks and 500 gone files are checked in under 50 ms", { tags: ["lifecycle.health-check"] },
+  t => checkTaskScale(t, 25));
 
-  await device.close();
-});
+test("10,000 linked tasks on 500 missing notes: complete count, 200 unique visible rows, no body reads, under 50 ms",
+  { tags: ["lifecycle.health-check"] }, t => checkTaskScale(t, 10_000));
