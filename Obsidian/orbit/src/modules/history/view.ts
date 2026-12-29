@@ -10,8 +10,8 @@ import { hash } from "../../shared/markdown/units.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
-  LoadingState, mount, Page, PersonMark, Segmented, state, Time, toast,
-  type Decision, type Option, type Passage, type Words,
+  LoadingState, menu, mount, Page, PersonMark, state, Time, toast,
+  type Decision, type Line, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, type RestorePassage } from "./place.ts";
 import {
@@ -430,6 +430,12 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
       surface.life.effect(() => {
         persistHideProperties(hideProperties.value);
       });
+      let compared = compareMode.peek();
+      surface.life.effect(() => {
+        if (compareMode.value === compared) return;
+        compared = compareMode.value;
+        void loadSelectedDiff(selectedId.peek());
+      });
       surface.life.effect(() => {
         markProviders.value;
         const path = notePath.peek();
@@ -462,73 +468,26 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           all: WORDS.allTime, "24h": WORDS.day, "7d": WORDS.week, "30d": WORDS.month,
         };
 
-        const cycleRange = () => {
-          const order: readonly TimeRange[] = ["all", "24h", "7d", "30d"];
-          range.value = order[(order.indexOf(curFilters.range) + 1) % order.length]!;
-        };
-        const cycleSource = () => {
-          const avail = visibleSources.value.map(s => s.source);
-          if (avail.length < 2) return;
-          const idx = curFilters.source ? avail.indexOf(curFilters.source) : -1;
-          sourceFilter.value = idx + 1 >= avail.length ? null : avail[idx + 1]!;
-        };
-        const cyclePerson = () => {
-          const listPeople = people.value;
-          if (!listPeople.length) return;
-          const idx = curFilters.person ? listPeople.findIndex(p => p.key === curFilters.person) : -1;
-          person.value = idx + 1 >= listPeople.length ? null : listPeople[idx + 1]!.key;
-        };
-
-        const controls = [
-          h(Segmented, {
-            key: "compare",
-            label: WORDS.compareLabel,
-            options: compareOptions,
-            value: compareMode,
-            onPick: (id: string) => {
-              compareMode.value = id as CompareMode;
-              void loadSelectedDiff(selectedId.peek());
-            },
-          }),
-          !isNarrow && h(Segmented, {
-            key: "layout",
-            label: WORDS.layoutLabel,
-            options: layoutOptions,
-            value: layoutTab,
-            onPick: (id: string) => persistLayout(id as DiffLayout),
-          }),
-          newCount.value > 0 && h(FilterChip, {
-            key: "new",
-            label: WORDS.sinceLastLook,
-            count: newCount.value,
-            on: onlyNew,
-          }),
-          h(FilterChip, {
-            key: "props",
-            label: WORDS.hideProps,
-            on: hideProperties,
-          }),
-          h(Button, {
-            key: "range",
-            label: rangeWords[curFilters.range],
-            tone: "quiet",
-            onPress: cycleRange,
-          }),
-          isTeam && people.value.length > 0 && h(Button, {
-            key: "person",
-            label: curFilters.person
-              ? asWritten(people.value.find(p => p.key === curFilters.person)?.label ?? curFilters.person)
-              : WORDS.allPeople,
-            tone: "quiet",
-            onPress: cyclePerson,
-          }),
-          visibleSources.value.length >= 2 && h(Button, {
-            key: "source",
-            label: curFilters.source ? pair(sources[curFilters.source]) : WORDS.allSources,
-            tone: "quiet",
-            onPress: cycleSource,
-          }),
-        ].filter(Boolean);
+        /** One of several, chosen in a menu of its own; what is chosen stands beside the ways to compare. */
+        const choice = (id: string, label: Words, options: readonly (readonly [string | null, Words])[], chosen: () => string | null, pick: (value: string | null) => void): Line => ({
+          id: "history." + id, label, section: "change", onPress: menu(() => options.map(([value, words], order) => ({
+            id: "history." + id + "." + (value ?? "all"), label: words, order, checked: chosen() === value, onPress: () => { pick(value); },
+          }))),
+        });
+        const personOf = (key: string) => asWritten(people.value.find(p => p.key === key)?.label ?? key);
+        const more = (): readonly Line[] => [
+          ...!isNarrow ? [choice("layout", WORDS.layoutLabel, layoutOptions.map(({ id, label }) => [id, label]), () => layoutTab.value, id => { persistLayout(id as DiffLayout); })] : [],
+          choice("range", WORDS.timeCol, (Object.keys(rangeWords) as TimeRange[]).map(id => [id, rangeWords[id]]), () => range.value, id => { range.value = id as TimeRange; }),
+          ...isTeam && people.value.length ? [choice("person", WORDS.authorCol, [[null, WORDS.allPeople], ...people.value.map(({ key }) => [key, personOf(key)] as const)], () => person.value, id => { person.value = id; })] : [],
+          ...visibleSources.value.length >= 2 ? [choice("source", WORDS.sourceCol, [[null, WORDS.allSources], ...visibleSources.value.map(({ source }) => [source, pair(sources[source])] as const)], () => sourceFilter.value, id => { sourceFilter.value = id as SourceId | null; })] : [],
+        ];
+        const counts = [
+          curFilters.range !== "all" && h(FilterChip, { key: "range", label: rangeWords[curFilters.range], onRemove: () => { range.value = "all"; } }),
+          curFilters.person !== null && h(FilterChip, { key: "person", label: personOf(curFilters.person), onRemove: () => { person.value = null; } }),
+          curFilters.source !== null && h(FilterChip, { key: "source", label: pair(sources[curFilters.source]), onRemove: () => { sourceFilter.value = null; } }),
+          newCount.value > 0 && h(FilterChip, { key: "new", label: WORDS.sinceLastLook, count: newCount.value, on: onlyNew }),
+          h(FilterChip, { key: "props", label: WORDS.hideProps, on: hideProperties }),
+        ];
 
         const renderDetail = () => {
           if (!active) return [h(EmptyState, { key: "empty", reason: WORDS.emptyList, density: "inline" })];
@@ -669,21 +628,18 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           }],
         });
 
-        const headerTools = h(ActionRow, { label: WORDS.title },
-          taskKey.value && h(Button, {
-            label: WORDS.taskHistory,
-            icon: "list-checks",
-            onPress: () => void stay.call(openItem, { item: taskKey.value!, at: "history" }),
-          }),
-          h(Button, { label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) }));
+        const headTools = [
+          ...taskKey.value ? [{ id: "history.task", label: WORDS.taskHistory, icon: "list-checks", onPress: () => void stay.call(openItem, { item: taskKey.value!, at: "history" }) }] : [],
+          { id: "history.refresh", label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) },
+        ];
 
         const showListOnly = isNarrow && mobileView.value === "list";
         const showDetailOnly = isNarrow && mobileView.value === "detail";
 
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
-          tools: headerTools,
-          ...(path && !error.value ? { controls } : {}),
+          tools: headTools, wide: true,
+          ...(path && !error.value ? { views: { label: WORDS.compareLabel, value: compareMode, options: compareOptions }, counts, more } : {}),
           ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
         },
         !path

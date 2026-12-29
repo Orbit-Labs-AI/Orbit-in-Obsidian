@@ -378,7 +378,7 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
 
       const setSearch = async (text: string) => {
         await screen.run((value: string) => {
-          const input = document.querySelector<HTMLInputElement>(".orbit-page-head input, .orbit-page-controls input, input")!;
+          const input = document.querySelector<HTMLInputElement>(".orbit-page-find input")!;
           const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
           setter.call(input, value);
           input.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -477,7 +477,7 @@ describe("graph-view scale measured alone in Chrome", () => {
       await untilTurns(screen, 400, "list ready on 2,000 tasks", () => document.querySelectorAll(".orbit-list-line").length > 5);
 
       const elapsed = await screen.run(async () => {
-        const button = [...document.querySelectorAll<HTMLElement>(".orbit-page-controls button, .orbit-page-controls [role=radio], .orbit-page-controls [role=tab]")]
+        const button = [...document.querySelectorAll<HTMLElement>(".orbit-page-views [role=radio]")]
           .find(el => el.innerText.includes("Dependency graph"));
         const t0 = performance.now();
         if (button) {
