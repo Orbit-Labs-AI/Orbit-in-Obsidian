@@ -248,13 +248,18 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     let chain: Maintainers | undefined;
     let stopChain: (() => void) | undefined;
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
+    const selfIsAdmin = (admin: PersonId): boolean => {
+      if (me.person === admin) return true;
+      const self = roster.list().find(member => member.me);
+      return self?.stands === "confirmed" && !self.left && self.key === admin;
+    };
     const adminOf = (): rules.AdminCheck => {
       if (!team || !chain) return null;
       const admin = chain.administrator();
       if (!admin) return null;
       return person => {
         if (person === admin) return true;
-        if (person === me.person) return reads.mine().includes(admin);
+        if (person === me.person) return selfIsAdmin(admin);
         const entry = roster.of(person);
         return entry?.stands === "confirmed" && entry.key === admin;
       };
@@ -367,7 +372,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         };
       },
       localAgents: () => reads.here().agents,
-      owner: key => rules.owner(now(), me, first, key),
+      owner: key => rules.owner(now(), me, first, key, adminOf()),
       byline: wrote => {
         const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former);
         const shown = team ? inTeam(line, wrote, me, roster.of, claiming) : line;
@@ -378,20 +383,20 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const label = context.get(earlierNames, login)?.label;
         return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
       },
-      who: (id, written) => rules.who(now(), me, id, written, isPrivate(written)),
-      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote)),
+      who: (id, written) => rules.who(now(), me, id, written, isPrivate(written), adminOf()),
+      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote), adminOf()),
       mine: () => {
         const ids = rules.mine(now(), me);
         if (!team || over()) return ids;
         return [...new Set([...ids, ...roster.list().filter(member => member.me).flatMap(({ key }) => roster.of(baseOf(key))?.key === key ? [key, baseOf(key)] : [key])])];
       },
       devicesOf: person => rules.devicesOf(now(), me, claims, person),
-      places: () => rules.places(now(), me),
-      verify: (purpose, signed) => rules.verify(now, me, purpose, signed),
+      places: () => rules.places(now(), me, adminOf()),
+      verify: (purpose, signed) => rules.verify(now, me, purpose, signed, adminOf()),
       isHere: to => host.key !== null && !over() && to.key === me.key && to.device === me.device,
-      answers: agent => rules.answers(now(), me, agent),
-      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
-      vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act) : rules.vouches(now(), me, key, device, person),
+      answers: agent => rules.answers(now(), me, agent, me.key, adminOf()),
+      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to, adminOf()),
+      vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act, adminOf()) : rules.vouches(now(), me, key, device, person, adminOf()),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
       isCurrent: () => context.newest(devices)?.read === heard || (isAwaited = true, false),
     };
@@ -426,7 +431,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         linkRecords: byHand<Of<typeof linkRecords.input>>((list, { source }, found) =>
           rules.claim(list, me, source, found.get(source), true),
         ),
-        listAgents: (_, eye) => [...rules.places(listOf(eye), me)],
+        listAgents: (_, eye) => [...rules.places(listOf(eye), me, adminOf())],
         listDevices: async (_, eye) => {
           await read(_, eye);
           const found = foundIn(eye);

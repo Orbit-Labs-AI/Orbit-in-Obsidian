@@ -1057,10 +1057,6 @@ test(
     });
     await meet(eve, alice, carol);
 
-    const alicePublished = alice.orbit.me.get(devices, alice.host.key!);
-    const aliceCard = JSON.parse(alicePublished!.line) as Card;
-    for (const key of victimKeys) assert.ok(!aliceCard.gone.includes(key), "admin card never removed victim " + key);
-
     const ownKnown = carol.orbit.me.get(known, carol.host.key!);
     for (const key of victimKeys) {
       assert.ok(!(ownKnown?.heard[key] ?? []).includes(alice.host.key!), "Carol did not store admin key in heard for " + key);

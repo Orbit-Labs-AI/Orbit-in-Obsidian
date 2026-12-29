@@ -226,8 +226,14 @@ const IdentityPage = component(
         ),
       });
 
-    const colleagueRemove = (row: DeviceRow): "admin" | "local" | null =>
-      team && row.is === "other" ? (team.isAdmin?.() ? "admin" : "local") : null;
+    const colleagueRemove = (row: DeviceRow): "admin" | "local" | null => {
+      if (!team || row.is === "this" || row.is === "mine" || row.is === "was-mine" || row.former || row.source.startsWith("old:")) return null;
+      const mePerson = read.peek()?.info.person, owner = row.whose ?? row.person;
+      if (owner === null || (mePerson !== undefined && owner === mePerson)) return null;
+      return team.isAdmin?.() ? "admin" : "local";
+    };
+    const removeLabel = (kind: "admin" | "local" | null): Words =>
+      kind === "admin" ? W.revokeTeam : kind === "local" ? W.stopTrusting : W.remove;
 
     const removing = (row: DeviceRow) => {
       const label = deviceLabel(row.name);
@@ -313,11 +319,8 @@ const IdentityPage = component(
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
-    const removal = (row: DeviceRow) => {
-      const kind = colleagueRemove(row);
-      const label = kind === "admin" ? W.revokeTeam : kind === "local" ? W.stopTrusting : W.remove;
-      return h(UnfoldingAction, { icon: "x", label, toward: "start", onPress: removing(row) });
-    };
+    const removal = (row: DeviceRow) =>
+      h(UnfoldingAction, { icon: "x", label: removeLabel(colleagueRemove(row)), toward: "start", onPress: removing(row) });
     const linking = (source: Source, linked: boolean) =>
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
@@ -326,7 +329,7 @@ const IdentityPage = component(
       const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
-        h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
+        h(Button, { label: removeLabel(colleagueRemove(row)), tone: leads ? "danger" : "quiet", onPress: removing(row) }),
       ];
       switch (row.is) {
         case "this":
@@ -336,7 +339,7 @@ const IdentityPage = component(
             trusting(row, W.itsMine, leads ? "main" : "quiet"),
             owner && owner !== info.person ? trusting(row, W.belongsOther, "quiet", owner) : null,
             h(Button, { label: W.notMine, onPress: answer(row.source, by => stay.call(unlinkRecords, { source: row.source }, by)) }),
-            h(UnfoldingAction, { icon: "ellipsis", label: W.more, toward: "start", onPress: menu([{ id: "remove", label: W.remove, icon: "trash-2", section: "danger", onPress: removing(row) }]) }),
+            h(UnfoldingAction, { icon: "ellipsis", label: W.more, toward: "start", onPress: menu([{ id: "remove", label: removeLabel(colleagueRemove(row)), icon: "trash-2", section: "danger", onPress: removing(row) }]) }),
           ];
         case "was-mine":
         case "not-mine":
@@ -460,15 +463,11 @@ const IdentityPage = component(
             linking(OLD_ME, oldMe.value === "mine"),
           ),
           page.earlier.map(({ row, beside, linked, trusted }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, trusted ? removal(row) : linking(row.source, linked))),
-          silent.map(row => {
-            const kind = colleagueRemove(row);
-            const label = kind === "admin" ? W.revokeTeam : kind === "local" ? W.stopTrusting : W.remove;
-            return h(
-              SettingItemRow,
-              { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
-              h(Button, { label, onPress: removing(row) }),
-            );
-          }),
+          silent.map(row => h(
+            SettingItemRow,
+            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
+            h(Button, { label: removeLabel(colleagueRemove(row)), onPress: removing(row) }),
+          )),
           h(SettingItemRow, { key: "diagnostics", icon: "info", name: W.diagnosticsName, beside: page.diagnostics }),
           info.key !== null && h(
             SettingItemRow,
