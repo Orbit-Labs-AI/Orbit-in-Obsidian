@@ -336,6 +336,17 @@ export class SearchKeep {
     });
   }
 
+  async #readSharedNote({ path, changed, bytes }: NamedFile, current: () => boolean) {
+    if (!current()) return;
+    let text: string | null;
+    try { text = await this.#home.vault.read(path); }
+    catch { text = null; }
+    if (!current()) return;
+    if (text === null) this.#status.unread.add(path);
+    else this.#status.unread.delete(path);
+    this.#line!.send({ do: "text", path, changed, bytes, text });
+  }
+
   async #readSharedFile(file: NamedFile, signal: AbortSignal) {
     const { path, changed, bytes } = file;
     const current = () => {
@@ -345,13 +356,10 @@ export class SearchKeep {
       this.#send([path]);
       return false;
     };
+    if (isNote(path)) return this.#readSharedNote(file, current);
     if (!current()) return;
-    const note = isNote(path);
     let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined;
-    if (note) {
-      try { text = await this.#home.vault.read(path); }
-      catch { text = null; }
-    } else if (this.#home.readWords) {
+    if (this.#home.readWords) {
       try {
         const read = await this.#home.readWords(file, signal);
         text = read.text;
@@ -360,10 +368,6 @@ export class SearchKeep {
       } catch { text = null; why = "unread"; }
     } else why = "names-only";
     if (!current()) return;
-    if (note) {
-      if (text === null) this.#status.unread.add(path);
-      else this.#status.unread.delete(path);
-    }
     this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why ? { left: why } : {}) });
   }
 
