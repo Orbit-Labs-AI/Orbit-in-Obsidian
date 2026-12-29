@@ -5,8 +5,10 @@ import {
 import { createAnchor } from "./anchor.ts";
 import { comments, createComment, threads } from "./comment.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
-import { waiting as inboxWaiting } from "./inbox.ts";
+import { mentionFailure, updateEntries, waiting as inboxWaiting } from "./inbox.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
+import { parts } from "./detail.ts";
+import { projects } from "./project.ts";
 import { registeredFiles } from "./document.ts";
 import { readLink } from "./links.ts";
 
@@ -690,18 +692,28 @@ export const deleteSending = operation({
   says: (_, language) => language === "zh" ? "放弃未发出的请求" : "Discard unasked request",
 });
 
+const source = {
+  source: text(400), file: maybe(key("file")), words: text(2_000),
+  reminder: maybe(shape({ entry: text(400), round: text(400) })),
+};
+export const openConvert = operation({
+  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may",
+  when: { workspace: "team" },
+  name: { zh: "把提及变成任务", en: "Make a task of a mention" },
+  what: { zh: "查看原文和任务标题，或选一个已有任务。", en: "Review the passage and task title, or choose an existing task." },
+  input: shape(source),
+});
+
 export const convertMention = operation({
   id: "mention.convert",
   feature: "mention.convert",
   does: "write",
-  agent: "asks",
+  agent: "may",
   when: { workspace: "team" },
   name: { zh: "把提及变成任务", en: "Make a task of a mention" },
   what: { zh: "由一处提及创建或复用任务，或关联到已有任务并校验版本；保留原文位置，不改写笔记正文。", en: "Creates or reuses a task for a mention, or links an existing task by revision; keeps the passage without editing the note." },
   input: shape({
-    source: text(400),
-    file: maybe(key("file")),
-    words: text(2_000),
+    ...source,
     person: maybe(id),
     mode: either(
       shape({
@@ -722,10 +734,11 @@ export const convertMention = operation({
   }),
   output: shape({ link: text(64), task: key("task"), reused: flag(), pinned: flag() }),
   writes: [writes(mentionLinks, { create: true, fields: ["task", "anchor", "words"] })],
-  with: [createTask, updateTask, createAnchor],
+  with: [createTask, updateTask, createAnchor, updateEntries],
   refuses: {
     "not-found": { zh: "找不到该任务或已被删除", en: "That task can’t be found or was deleted" },
     changed: { zh: "任务内容已有变化，请核对后再关联", en: "The task changed meanwhile; check it before linking" },
+    "other-person": { zh: "只能处理自己的提及。", en: "You can only act on your own mentions." },
     duplicate: { zh: "此处提及已关联其他任务", en: "This mention is already linked to another task" },
   },
   replaces: ["team/orbit-identity/operation/task.accept"],
@@ -736,12 +749,13 @@ export const unlinkMention = operation({
   id: "mention.unlink",
   feature: "mention.convert",
   does: "write",
-  agent: "asks",
+  agent: "may",
   when: { workspace: "team" },
   name: { zh: "取消提及与任务的关联", en: "Unlink a mention from its task" },
   what: { zh: "移除提及与任务的关联，使该提及回到待处理提醒中。", en: "Removes the link between a mention and a task, restoring the pending mention reminder." },
   input: shape({ link: text(64) }),
-  writes: [writes(mentionLinks, { delete: true })],
+  writes: [writes(mentionLinks, { fields: ["task"] })],
+  refuses: { "other-person": convertMention.refuses["other-person"] },
   says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
 });
 
@@ -793,11 +807,7 @@ export const convertDialog = dialog({
   icon: "check-square",
   size: "medium",
   when: { workspace: "team" },
-  input: shape({
-    source: text(400),
-    file: maybe(key("file")),
-    words: text(2_000),
-  }),
+  input: openConvert.input,
 });
 
 export const openMention = operation({
@@ -823,14 +833,19 @@ export const mentionModule = contract({
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
   collections: [mentionLinks, putAway, sendings],
-  reads: [comments, registeredFiles, tasks, threads],
-  operations: { listPlaces, openMention, putAwayRequest, settleSending, showPlace, showRequest, storeSending },
+  reads: [comments, registeredFiles, projects, tasks, threads],
+  operations: { convertMention, listPlaces, openConvert, openMention, putAwayRequest, settleSending, showPlace, showRequest, storeSending, unlinkMention },
   points: [asking, mentionReads],
+  signals: [mentionFailure],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
+    convertDialog,
     mentionLink,
+    give(parts, { id: "mention.on-task", feature: "mention.convert", when: { workspace: "team" }, data: {
+      name: { zh: "原文提及", en: "Mentions" }, place: "folded", order: 145, as: "rows", on: ["task"], for: "team",
+    } }),
     placeLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
@@ -860,8 +875,8 @@ export const mentionModule = contract({
     "unclear-broken": { zh: "无法识别的 Orbit 链接", en: "Broken Orbit link" },
   },
   skill: {
-    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent；需要其他 Agent 回答时用 mention.ask（先经本人同意）。查某人在哪些笔记里被提到用 mention.list，查当前可 @ 的对象用 mention.list-targets。在团队里可用 mention.convert 把提及转为或关联到任务，用 mention.resend 重发本页提及，两者都需要本人确认。",
-    en: "Writing an @ name only names someone and never starts an agent; use mention.ask (with the person’s yes) to ask another agent. Use mention.list to find where someone is named in notes and mention.list-targets to list what @ can name. In a team, mention.convert turns or links a mention to a task and mention.resend sends a page’s mentions again; both need the person’s yes.",
+    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent；需要其他 Agent 回答时用 mention.ask（先经本人同意）。查某人在哪些笔记里被提到用 mention.list，查当前可 @ 的对象用 mention.list-targets。在团队里可用 mention.convert 把提及转为或关联到任务，用 mention.resend 重发本页提及，两者都不会修改笔记。",
+    en: "Writing an @ name only names someone and never starts an agent; use mention.ask (with the person’s yes) to ask another agent. Use mention.list to find where someone is named in notes and mention.list-targets to list what @ can name. In a team, mention.convert turns or links a mention to a task and mention.resend sends a page’s mentions again; neither changes the note.",
   },
 });
 
@@ -893,9 +908,5 @@ export const toBuild = {
       command(resendMentions, { needs: "note", icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
       way("menu", resendMentions, { id: "mention.resend-menu", at: "file", group: "change", icon: "bell" }),
     ],
-  },
-  convert: {
-    operations: { convertMention, unlinkMention },
-    gives: [convertDialog],
   },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;

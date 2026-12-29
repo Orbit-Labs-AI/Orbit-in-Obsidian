@@ -1,5 +1,5 @@
 import {
-  cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, taskKeyForCreation, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
@@ -123,7 +123,7 @@ export function writes(work: Work): Writes {
     return days > 0 ? addDays(work.today, days) as Day : null;
   }
 
-  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
+  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void, fixed?: TaskKey) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
     if (personal || parent?.$?.private) refuse("off");
@@ -140,7 +140,7 @@ export function writes(work: Work): Writes {
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
-    });
+    }, fixed ? { key: fixed } : {});
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
   }
@@ -179,7 +179,7 @@ export function writes(work: Work): Writes {
       if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
         throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
       }
-      const key = make(tx, draft, parent ? destination(tx, parent) : undefined);
+      const key = make(tx, draft, parent ? destination(tx, parent) : undefined, undefined, taskKeyForCreation(tx));
       const made = need(tx, key);
       const next = append(tx, made);
       const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
