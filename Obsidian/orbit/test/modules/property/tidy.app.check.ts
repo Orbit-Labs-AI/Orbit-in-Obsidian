@@ -52,18 +52,32 @@ step("Obsidian is killed in the middle of 300 notes: each is on one of its two s
   await hand.reach("inspect properties", () => [...document.querySelectorAll("button")].find(one => one.innerText.includes("Custom properties:")));
   await hand.until("the example is visible", () => document.body.innerText.includes("for example: Estuary"));
   await hand.picture("choices");
+  const chooseProject = () => hand.reach("toggle the property", () => document.querySelector(".orbit-setting-sheet .orbit-checkbox input"));
+  await chooseProject();
+  await hand.until("the preview protects comments from removal", () => document.body.innerText.includes("Custom properties: remove 1 of 1") && document.body.innerText.includes("A comment stands inside this property"));
+  assert.equal(await onDisk("Notes/001.md"), many["Notes/001.md"]);
+  await hand.picture("protected");
+  await chooseProject();
+  await hand.until("preview keeps project again", () => document.body.innerText.includes("Tidy 300 notes") && document.body.innerText.includes("Custom properties: remove 0 of 1"));
   await hand.reach("tidy the notes", () => [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Tidy 300 notes"));
   const count = async () => (await Promise.all(Object.keys(many).map(onDisk))).filter(isTidied).length;
-  await until("the first notes are tidied", async () => await count() > 20);
+  await until("the first notes are tidied", async () => await count() > 5);
+  await hand.reach("stop the writing", () => [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Stop"));
+  await hand.until("the run is stopped", () => document.body.innerText.includes("Tidying is paused."));
+  const paused = await count();
+  assert.ok(paused > 0 && paused < 300);
+  await hand.picture("paused");
+  await hand.reach("go on", () => [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Go on"));
+  await until("the run has continued", async () => await count() > paused + 20);
   await session.crash();
   const half = await count();
   for (const [path, text] of Object.entries(many)) { const now = await onDisk(path); assert.ok(now === text || isTidied(now), `${path} is on neither side: ${now.length} of ${text.length} characters stand there`); }
-  assert.ok(half > 20 && half < 300, `${half} of 300 at the end of the app`);
+  assert.ok(half > paused + 20 && half < 300, `${half} of 300 at the end of the app`);
   await session.launch();
   await ready();
   await pastFirstPage(hand);
   await until("the rest is tidied", async () => await count() === 300);
-  console.log(`    ${half} of 300 when the app ended`);
+  console.log(`    paused at ${paused}, ${half} of 300 when the app ended`);
 });
 step("the run is taken back, and every byte is as it was, with byte order marks, CRLF and comments", async () => {
   let runs: readonly { run: string; state: string; notes: number; left: number }[] = [];
