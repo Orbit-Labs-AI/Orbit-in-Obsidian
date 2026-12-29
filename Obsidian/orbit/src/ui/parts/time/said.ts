@@ -1,4 +1,4 @@
-import { daysBetween, isDay, localDay } from "../../../shared/day.ts";
+import { daysBetween, isDay, localDay, saysYear } from "../../../shared/day.ts";
 import { asWritten, type Words } from "../../words.ts";
 
 const LOCALES = ["zh-CN", "en-GB"] as const;
@@ -11,7 +11,7 @@ function dateOf(at: string): Date | null {
 }
 
 const daysTo = (date: Date, nowMs: number) => daysBetween(localDay(nowMs), localDay(date.getTime()));
-const day = (date: Date, now: Date, days: number): Words => both(date, { month: "short", day: "numeric", ...date.getFullYear() === now.getFullYear() || Math.abs(days) < 120 ? {} : { year: "numeric" } });
+const day = (date: Date, nowMs: number): Words => both(date, { month: "short", day: "numeric", ...saysYear(localDay(date.getTime()), localDay(nowMs)) && { year: "numeric" } });
 const clock = (date: Date): Words => both(date, { hour: "2-digit", minute: "2-digit", hour12: false });
 const join = (a: Words, b: Words): Words => [`${a[0]} ${b[0]}`, `${a[1]} ${b[1]}`];
 
@@ -23,7 +23,7 @@ export function ago(at: string, nowMs: number): Said {
   if (!date) return { text: asWritten(at), tone: "ink" };
   const minutes = Math.floor((nowMs - date.getTime()) / 60_000), days = daysTo(date, nowMs);
   const text: Words = minutes < 1 && minutes > -1 ? ["刚刚", "just now"] : minutes >= 1 && minutes < 60 ? [`${minutes} 分钟前`, `${minutes} min ago`]
-    : days === 0 ? clock(date) : days === -1 ? join(["昨天", "yesterday"], clock(date)) : day(date, new Date(nowMs), days);
+    : days === 0 ? clock(date) : days === -1 ? join(["昨天", "yesterday"], clock(date)) : day(date, nowMs);
   return { text, tone: "ink" };
 }
 
@@ -31,7 +31,7 @@ export function ago(at: string, nowMs: number): Said {
 export function due(at: string, nowMs: number, closed: boolean): Said {
   const date = dateOf(at);
   if (!date) return { text: asWritten(at), tone: "ink" };
-  const days = daysTo(date, nowMs), text = day(date, new Date(nowMs), days);
+  const days = daysTo(date, nowMs), text = day(date, nowMs);
   if (closed || days > 7) return { text, tone: "ink" };
   if (days < 0) return { text: [`${text[0]}，逾期 ${-days} 天`, `${text[1]}, ${-days} ${days === -1 ? "day" : "days"} overdue`], tone: "crit" };
   if (days < 2) return { text: join([["今天", "today"], ["明天", "tomorrow"]][days] as unknown as Words, text), tone: "near" };
@@ -42,7 +42,7 @@ export function atClock(at: string, nowMs: number): Words | null {
   const date = dateOf(at);
   if (!date) return null;
   const days = daysTo(date, nowMs);
-  return days === 0 ? clock(date) : join(day(date, new Date(nowMs), days), clock(date));
+  return days === 0 ? clock(date) : join(day(date, nowMs), clock(date));
 }
 
 /** Everything about it, for whoever looks closer. */

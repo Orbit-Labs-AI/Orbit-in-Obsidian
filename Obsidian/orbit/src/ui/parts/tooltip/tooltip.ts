@@ -7,7 +7,7 @@ import { s } from "../../schema.ts";
 export const Tooltip = component({
   id: "tooltip",
   name: ["悬停提示", "Tooltip"],
-  purpose: ["给页面上的一个词或一个数补一两句说明：指针停一下、键盘走到、手指点一下时出现。按钮不能用的原因写在按钮自己的 blocked 里。", "One or two sentences more about a word or a number: when a pointer rests on it, the keyboard comes to it or a finger taps it. Why a button cannot be used belongs into its own blocked."],
+  purpose: ["给页面上的一个词或一个数补一两句说明：指针停一下、键盘走到、手指点一下时出现。如果按钮不可用，由按钮本身说明原因。", "One or two sentences more about a word or a number: when a pointer rests on it, the keyboard comes to it or a finger taps it. If a button is unavailable, the button itself explains why."],
   props: { says: s.words(), children: s.optional(s.slot()) },
   words: {},
   role: "note",

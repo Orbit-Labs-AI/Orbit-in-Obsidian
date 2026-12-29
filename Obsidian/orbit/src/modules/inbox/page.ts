@@ -6,7 +6,7 @@ import { limits, listWaiting, progress, settledReasons, waiting, type Kind, type
 import { Refusal, type Context, type Draw, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
-  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, Segmented, sentence, state, Time,
+  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, sentence, state, Time,
   type Child, type Fact, type From, type Life, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, type Answer, type InboxTab, type MarkChange } from "./entries.ts";
@@ -19,12 +19,12 @@ const words = {
   title: ["收件箱", "Inbox"], which: ["显示哪些", "What is shown"], waiting: ["等你处理", "Waiting"], progress: ["进度", "Progress"], away: ["已收起", "Put away"], search: ["搜索收件箱", "Search the inbox"],
   all: ["全部标为已读", "Mark all as read"], reply: ["回复", "Reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
   setDue: ["设置截止日期", "Set due date"], changeDue: ["修改截止日期", "Change due date"],
-  read: ["标为已读", "Mark as read"], unread: ["标为未读", "Mark as unread"], put: ["收起", "Put away"], back: ["放回收件箱", "Put back"], later: ["稍后提醒", "Remind me later"],
+  read: ["标为已读", "Mark as read"], unread: ["标为未读", "Mark as unread"], put: ["收起", "Put away"], back: ["放回收件箱", "Put back"], later: ["稍后提醒", "Snooze"],
   expand: ["展开原文", "Expand excerpt"], collapse: ["收起原文", "Collapse excerpt"],
-  hour: ["1 小时后", "In 1 hour"], tomorrow: ["明天这个时候", "Tomorrow at this time"], until: ["推迟到 {time}", "Put off until {time}"], late: ["推迟", "Put off"],
+  hour: ["1 小时后", "In 1 hour"], tomorrow: ["明天这个时候", "Tomorrow at this time"], until: ["稍后提醒至 {time}", "Snoozed until {time}"], late: ["稍后提醒", "Snooze"],
   renewing: ["正在更新…", "Updating…"],
   none: ["没有等你处理的事", "Nothing waits for you"], what: ["等你验收的任务、等你回复的评论和快到期的任务会出现在这里。", "Tasks to accept, comments to answer and tasks that are due soon appear here."],
-  noneProgress: ["还没有进度动态", "No progress updates yet"], noneAway: ["没有收起或推迟的条目", "Nothing is put away or put off"], noFit: ["没有符合的条目", "No entry fits"], clear: ["清除搜索", "Clear the search"],
+  noneProgress: ["还没有进度动态", "No progress updates yet"], noneAway: ["没有已收起或稍后提醒的条目", "Nothing is put away or snoozed"], noFit: ["没有符合的条目", "No entry fits"], clear: ["清除搜索", "Clear the search"],
   shown: ["共 {n} 条", "{n} in all"], shownUnread: ["共 {n} 条，{unread} 条未读", "{n} in all, {unread} unread"], more: ["再显示一些", "Show more"], some: ["显示前 {n} 条，共 {all} 条", "The first {n} of {all}"],
   missing: ["有些内容没能读取，列表不完整：{why}", "Some of it could not be read, so this list is not complete: {why}"], failed: ["没有完成：{why}", "That did not work: {why}"], again: ["重试", "Try again"],
   newRows: ["上方有 {n} 条新内容", "{n} new items above"], jumpNew: ["查看新内容", "Jump to new"],
@@ -40,7 +40,7 @@ const kindWords: Record<Kind, Words> = {
   decide: ["决定", "Decide"],
   mention: ["提及", "Mention"],
   answer: ["回复", "Reply"],
-  message: ["留言", "Message"],
+  message: ["消息", "Message"],
   assigned: ["任务", "Assigned"],
   due: ["到期", "Due"],
   update: ["更新", "Update"],
@@ -206,12 +206,12 @@ export const page = (context: Context): Draw => (screen, stay) => {
 
     const closeReply = () => { const one = replying.peek(); replying.value = null; sendingReply = false; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
-      const writes = sourceOf(one)!.reply!(one, stay), label = fill(words.answer, { title: one.title })[language.value === "zh" ? 0 : 1];
+      const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
-        ...writes, shape: "short", label, hint: label, sendLabel: words.reply[language.value === "zh" ? 0 : 1], onCancel: closeReply,
+        ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
         send: async (...said) => {
-          if (sendingReply) return { failed: language.value === "zh" ? "正在发送，请稍候" : "Already sending" };
-          if (!sourceOf(one)?.reply) return { failed: language.value === "zh" ? "回复目标暂不可用" : "Target unavailable" };
+          if (sendingReply) return { failed: language.peek() === "zh" ? "正在发送，请稍候" : "Already sending" };
+          if (!sourceOf(one)?.reply) return { failed: language.peek() === "zh" ? "回复目标暂不可用" : "Target unavailable" };
           sendingReply = true;
           try {
             const done = await writes.send(...said);
@@ -292,7 +292,6 @@ export const page = (context: Context): Draw => (screen, stay) => {
       const answer = fresh ?? cached ?? undefined, renewing = !fresh && !!cached && !failed;
       const some = !!answer && (answer.counts.waiting + answer.counts.away > 0 || answer.entries.length > 0 || search.value !== "");
       const hasUnread = !!answer && of.value !== "away" && answer.entries.some(entry => !entry.read);
-      const showControls = some || progressSources.value.length > 0 || of.value !== "waiting";
       const missingSig = answer?.missing.map(part => `${part.source}:${part.why}`).join("|") ?? "";
       const showMissing = Boolean(missingSig) && dismissedMissing.value !== missingSig;
       const settledList = of.value === "away" ? answer?.settled ?? [] : [];
@@ -302,17 +301,19 @@ export const page = (context: Context): Draw => (screen, stay) => {
       }).join(language.value === "zh" ? "、" : ", ");
       return h(Page, {
         title: words.title,
-        ...renewing && { says: sentence(words.renewing, {}) },
+        ...some && hasUnread && { act: { label: words.all, icon: "check-check", onPress: readAll } },
         ...some && { find: { label: words.search, value: search } },
-        tools: some && hasUnread && h(Button, { label: words.all, icon: "check-check", onPress: readAll }),
-        controls: showControls ? [h(Segmented, { label: words.which, options: options.value, value: of })] : [],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        ...(of.value !== "waiting" || !!answer?.counts.away || options.value.length > 2) && { views: { label: words.which, options: options.value, value: of } },
+        news: [
+          renewing && sentence(words.renewing, {}),
+          problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
+          !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
+          showMissing && answer && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again], onDismiss: () => { dismissedMissing.value = missingSig; } }),
+          newArrivals.value > 0 && h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } }),
+          settledList.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.settledNote, { n: settledList.length, summary: settledSummary }) }),
+        ],
+        foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
-      problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
-      !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
-      showMissing && answer && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again], onDismiss: () => { dismissedMissing.value = missingSig; } }),
-      newArrivals.value > 0 && h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } }),
-      settledList.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.settledNote, { n: settledList.length, summary: settledSummary }) }),
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));
     };
