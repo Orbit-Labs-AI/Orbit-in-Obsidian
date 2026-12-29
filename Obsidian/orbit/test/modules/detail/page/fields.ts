@@ -70,13 +70,24 @@ export const standIn = (life: Life, ground?: Ground) => ({
     return { el, get field() { return field; }, edit, changed(next: Base) { if (!field) { base = next; draw(); } }, async settle() { if (room.full && field) return "only here"; await save(); return "saved"; } };
   },
   composer(parent: HTMLElement, { sendLabel = "Send", sendEmpty, onCancel, send, draft, ...options }: ComposerOptions) {
-    const key = draft.join("/"), field = area(parent, { label: options.label, ...(options.hint && { hint: options.hint }), text: drafts.get(key) ?? "", onInput: () => { drafts.set(key, field.text); names(); } });
+    const key = draft.join("/"), field = area(parent, { label: options.label, ...(options.hint && { hint: options.hint }), text: drafts.get(key) ?? options.base?.text ?? "", onInput: () => { drafts.set(key, field.text); names(); } });
     const bar = parent.ownerDocument.createElement("div"), yes = parent.ownerDocument.createElement("button"), no = parent.ownerDocument.createElement("button");
     const names = () => { yes.textContent = field.empty && sendEmpty || sendLabel; yes.disabled = field.empty && !sendEmpty; };
     bar.className = "standin-bar";
     no.textContent = "×";
     no.onclick = () => onCancel?.();
-    yes.onclick = async () => { const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: undefined, action: "send", question: "none" }); if (sent && "done" in sent) drafts.delete(key); };
+    const error = parent.ownerDocument.createElement("div");
+    error.className = "standin-error";
+    yes.onclick = async () => {
+      const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: undefined, action: "send", question: "none" });
+      if (sent && "failed" in sent) {
+        error.textContent = sent.failed;
+        parent.append(error);
+      } else {
+        error.remove();
+        if (sent && "done" in sent) drafts.delete(key);
+      }
+    };
     names();
     bar.append(yes, no);
     parent.append(bar);
