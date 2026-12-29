@@ -2,11 +2,18 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { asks, type AnswerPlace } from "../../../src/contracts/mention.ts";
+import { parse } from "../../../src/shared/markdown/parser.ts";
+import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
+import { ownText, unitsOf } from "../../../src/shared/markdown/units.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
+const TABLE = "| Name | Paid | Sent |\n| --- | --- | --- |\n| Bill | no |  |\n";
+const TABLE_TREE = parse(TABLE);
+const CELL_AT = placeOf(TABLE_TREE, "file:table", spotOf([unitsOf(TABLE_TREE).all.at(-1)!.block.children[2]!])).slice("file:table".length);
+
 const [part, shots] = process.argv.slice(2);
-const session = await openOrbitApp({ name: `seen-${part}`, deadlineMs: 90_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n" } });
+const session = await openOrbitApp({ name: `seen-${part}`, deadlineMs: 90_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n", "Notes/Table.md": TABLE } });
 await installWith(session.pluginDir, resolve(import.meta.dirname, "stand-in.modules.ts"));
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "seen-"));
 const send = (method: string, params: object) => session.host.cdp!.send(method, params as never);
@@ -30,7 +37,7 @@ const openNote = () => hand.run(async () => {
   await new Promise(done => setTimeout(done, 300));
   app.commands.executeCommandById("orbit:comment.open-new");
 });
-const looks = async (name: string) => {
+const looks = async (name: string, expect?: Readonly<Record<"en" | "zh", readonly string[]>>) => {
   for (const [lang, dark, width] of [["en", false, 0], ["zh", true, 0], ["en", true, 360], ["zh", false, 360]] as const) {
     if (width) await send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false }); else await send("Emulation.clearDeviceMetricsOverride", {});
     await hand.run((lang: string, dark: boolean) => {
@@ -39,6 +46,7 @@ const looks = async (name: string) => {
       (window as any).app.plugins.plugins.orbit.shell.host.language.value = lang;
     }, lang, dark);
     await new Promise(done => setTimeout(done, 250));
+    if (expect) for (const one of expect[lang]) assert.ok(await hand.run(shows, one), `${name} ${lang}: missing ${one}`);
     const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry] *, .orbit-disclosure .orbit-native *, .orbit-agent-text, .orbit-agent-text *")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && one.clientWidth > 0 && getComputedStyle(one).display !== "inline").map(one => `${one.className || one.tagName} ${one.scrollWidth}/${one.clientWidth}`));
     assert.deepEqual(over, [], `${name} ${lang} ${width}: wider than its place`);
     await hand.picture(`${name}-${lang}-${dark ? "dark" : "light"}${width ? "-narrow" : ""}`);
@@ -51,20 +59,20 @@ const LINE = "Twelve boats lie in the harbour, and nine of them pay.";
 const HIDDEN = ' <span title="old">Ask Jon.</span> [the list](Fees.md "of May") %% Verify account 42 before invoicing. %% ^fees';
 const call = (id: string, input: unknown) => hand.run(async (id: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(id), input)).out; }, id, input) as Promise<any>;
 const edit = (was: string, now: string) => hand.run(async (was: string, now: string) => { const { vault } = (window as any).app; await vault.process(vault.getFileByPath("Notes/Harbour.md"), (text: string) => text.replace(was, now)); }, was, now);
-const note = () => hand.run(() => { const { vault } = (window as any).app; return vault.read(vault.getFileByPath("Notes/Harbour.md")) as Promise<string>; });
-const reads = async (what: string, test: (text: string) => boolean) => {
+const note = (path = "Notes/Harbour.md") => hand.run((path: string) => { const { vault } = (window as any).app; return vault.read(vault.getFileByPath(path)) as Promise<string>; }, path);
+const reads = async (what: string, test: (text: string) => boolean, path = "Notes/Harbour.md") => {
   let text = "";
-  for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (test(text = await note())) return;
+  for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (test(text = await note(path))) return;
   assert.fail(`${what}: ${text}`);
 };
 let count = 0;
 /** No page lets a person write @ in a task yet, so the request comes from here; all after it is the product. */
-const askOnTask = async (item: string, answer: AnswerPlace) => {
-  const { file } = await call("document.ensure-key", { path: "Notes/Harbour.md" });
-  const read = await call("docmodel.get", { file }), block = read.blocks.find(({ text }: { text: string }) => text === LINE);
+const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly path: string; readonly at: string; readonly words: string }) => {
+  const { file } = await call("document.ensure-key", { path: target?.path ?? "Notes/Harbour.md" });
+  const read = await call("docmodel.get", { file }), at = target?.at ?? read.blocks.find(({ text }: { text: string }) => text === LINE).at;
   const me = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me as string);
   const [ask] = asks({ key: `walk-${++count}`, asker: me, words: "@{AlphainO} How many boats pay?", names: [], to: [{ agent: { person: me, agent: "alphaino" }, wish: null }], answer,
-    about: [{ on: { to: "place", place: file + block.at }, seen: read.version, words: LINE, why: "here" }, { on: { to: "item", item: item as never }, seen: null, words: null, why: "here" }] });
+    about: [{ on: { to: "place", place: file + at }, seen: read.version, words: target?.words ?? LINE, why: "here" }, { on: { to: "item", item: item as never }, seen: null, words: null, why: "here" }] });
   await hand.run(async (request: unknown) => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = orbit.named("agent.create-request");
     const { plan } = await orbit.me.call(by, request, { dry: true });
@@ -171,6 +179,26 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("The answer was taken back");
     await hand.until("the partial reply is gone", () => !document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("Half as much"));
     await hand.picture("6-partial-undone");
+  }],
+  ["after Stop, an unfinished replacement says so in its button, also after the passage changed", async () => {
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
+    task = await taskPage();
+    await askOnTask(task, "instead");
+    await standIn("say", "The other boats");
+    await said("The other boats");
+    await hand.press("stop", "Stop");
+    await said("AlphainO · Stopped");
+    await said("Replace the passage with partial answer");
+    const buttons = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].map(one => one.innerText.trim()));
+    assert.equal((await buttons()).includes("Replace the passage"), false);
+    await looks("6-stop-replace", { en: ["Replace the passage with partial answer"], zh: ["用未完成的回答替换原文"] });
+    await edit("nine of them pay", "ten of them pay");
+    await hand.press("replace", "Replace the passage with partial answer");
+    await said("Review partial replacement");
+    await hand.press("review", "Review partial replacement");
+    await said("Replace what stands there with partial answer");
+    await looks("6-stop-replace-reviewed", { en: ["Replace what stands there with partial answer"], zh: ["用未完成的回答替换现在的文字"] });
   }],
 ], restart: [
   ["after Obsidian was closed in the middle, the thread says that nothing was written", async () => {
@@ -321,6 +349,25 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     const [goes, comes] = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => [one.textContent!, [...one.querySelectorAll("del, ins")].map(mark => mark.textContent!)] as const));
     assert.deepEqual([goes, comes], [[long, ["has paid"]], [long.replace("Boat 30 has paid", "Boat 30 owes"), ["owes"]]]);
     await looks("16-long");
+  }],
+  ["an empty place says that it is empty and shows all of what will be written as it will stand in the file", async () => {
+    const proposal = "**reviewed** %% Ask Jo first. %%";
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
+    const cellTask = await taskPage();
+    await askOnTask(cellTask, "instead", { path: "Notes/Table.md", at: CELL_AT, words: "" });
+    await standIn("say", proposal);
+    await standIn("finish");
+    await said("Replace the passage");
+    await said("This place is empty");
+    const panels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => one.textContent!));
+    assert.deepEqual(panels, [proposal]);
+    await looks("17-empty-cell", { en: ["This place is empty", "This will be written there", proposal, "Replace the passage"], zh: ["原处现在是空的", "将写入的文字", proposal, "替换原文"] });
+    await hand.press("replace", "Replace the passage");
+    await reads("cell populated", text => text.includes(proposal), "Notes/Table.md");
+    const saved = await note("Notes/Table.md"), savedTree = parse(saved);
+    assert.equal(ownText(savedTree, unitsOf(savedTree).all.at(-1)!.block.children[2]!), proposal);
+    assert.equal(saved, `| Name | Paid | Sent |\n| --- | --- | --- |\n| Bill | no |  ${proposal}|\n`);
   }],
 ] };
 await walk(session, hand, `what is seen of a request, ${part}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), parts[part!]!);

@@ -5,7 +5,7 @@ import { answers } from "../../../src/contracts/answer.ts";
 import type { FieldsService } from "../../../src/contracts/editor.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
-import { drawRequests, lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { comparedOf, drawRequests, lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
 import { NOTE, NoteDesk } from "./note-desk.ts";
@@ -24,11 +24,28 @@ test("a passage that has changed is replaced only by a press on just the text th
 });
 
 test("the button names what will happen, also for an answer that is not finished", { tags: ["agent.answer-in-note"] }, () => {
-  const says = (more: object) => pressOf({ ...kept, ...more })?.label;
+  const says = (more: object, reviewed?: string) => pressOf({ ...kept, ...more }, reviewed)?.label;
   assert.deepEqual(says({ how: "reply", whole: false, was: null, now: null }), ["发送未完成的回复", "Post partial reply"]);
   assert.deepEqual(says({ how: "below" }), ["插入段落下方", "Insert below the paragraph"]);
   assert.deepEqual(says({ how: "below", was: null, now: "" }), ["加到笔记末尾", "Add at the end of the note"]);
   assert.deepEqual(says({ how: "below", was: null, now: "Nine pay." }), ["插入段落下方", "Insert below the paragraph"]);
+  assert.deepEqual(says({ whole: false }), ["用未完成的回答替换原文", "Replace the passage with partial answer"]);
+  assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }), ["核对后用未完成的回答替换", "Review partial replacement"]);
+  assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }, "2"), ["用未完成的回答替换现在的文字", "Replace what stands there with partial answer"]);
+  assert.deepEqual(pressOf({ ...kept, was: "", now: "" }), { does: "place", seen: "1", label: ["替换原文", "Replace the passage"] });
+  assert.equal(pressOf({ ...kept, was: "Nine pay.", now: "" })?.does, "review");
+});
+
+test("only null means the place is unknown; an empty place still shows all of what will be written", { tags: ["agent.answer-in-note"] }, () => {
+  const proposal = "**reviewed** %% Ask Jo first. %%";
+  assert.equal(comparedOf({ how: "instead", now: null, text: proposal }), undefined);
+  assert.equal(comparedOf({ how: "below", now: "", text: proposal }), undefined);
+  assert.deepEqual(comparedOf({ how: "instead", now: "", text: proposal }), {
+    alike: "empty",
+    goes: null,
+    comes: [{ text: proposal, differs: false }],
+  });
+  assert.equal(comparedOf({ how: "instead", now: "Nine pay.", text: "Ten pay." })?.alike, "partly");
 });
 
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {

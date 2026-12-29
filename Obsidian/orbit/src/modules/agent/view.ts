@@ -7,9 +7,10 @@ import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type St
 import {
   ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
 } from "../../ui/index.ts";
-import { compare, drawPieces, type Compared } from "./compare.ts";
+import { compare, drawPieces, type Compared, type Piece } from "./compare.ts";
 
-type Looked = Of<typeof viewAnswer.output> & { readonly compared?: Compared | undefined };
+type Shown = Compared | { readonly alike: "empty"; readonly goes: null; readonly comes: readonly [Piece] };
+type Looked = Of<typeof viewAnswer.output> & { readonly compared?: Shown | undefined };
 export interface Around { readonly host: Host; readonly fields: FieldsService }
 
 const both = ({ zh, en }: Name): Words => [zh, en];
@@ -33,6 +34,8 @@ const words = {
   beside: ["回答会放在这段文字下方；这段文字不会改动", "The answer goes below this passage, which stays as it is"],
   goes: ["将删去的文字", "This will be removed"],
   comes: ["将写入的文字", "This will stand there instead"],
+  writes: ["将写入的文字", "This will be written there"],
+  empty: ["原处现在是空的", "This place is empty"],
   same: ["两段文字相同", "Both texts are the same"],
   partly: ["划掉的文字会消失，带下划线的文字是新写入的", "Crossed-out words go away; underlined words are new"],
   hardly: ["整段文字都会被换掉", "The whole passage is replaced"],
@@ -40,22 +43,28 @@ const words = {
   changed: ["提问之后这段原文已有修改，请先核对两段文字再替换", "The passage has changed since the question; compare both texts before you replace it"],
 } as const satisfies Record<string, Words>;
 const presses = {
-  replace: ["替换原文", "Replace the passage"],
-  review: ["核对后替换", "Review replacement"],
-  reviewed: ["替换现在的文字", "Replace what stands there now"],
+  replace: [["替换原文", "Replace the passage"], ["用未完成的回答替换原文", "Replace the passage with partial answer"]],
+  review: [["核对后替换", "Review replacement"], ["核对后用未完成的回答替换", "Review partial replacement"]],
+  reviewed: [["替换现在的文字", "Replace what stands there now"], ["用未完成的回答替换现在的文字", "Replace what stands there with partial answer"]],
   below: [["插入段落下方", "Insert below the paragraph"], ["把未完成的回答插入段落下方", "Insert partial answer below the paragraph"]],
   end: [["加到笔记末尾", "Add at the end of the note"], ["把未完成的回答加到笔记末尾", "Add partial answer at the end of the note"]],
   reply: [["发送回复", "Post reply"], ["发送未完成的回复", "Post partial reply"]],
   comment: [["发表为评论", "Post as a comment"], ["把未完成的回答发表为评论", "Post partial answer as a comment"]],
-} as const satisfies Record<string, Words | readonly [whole: Words, partial: Words]>;
+} as const satisfies Record<string, readonly [whole: Words, partial: Words]>;
 const MARKS = { working: "running", publishing: "running", answered: "done", failed: "failed", stopped: "canceled" } as const;
+
+export function comparedOf({ how, now, text }: Pick<Looked, "how" | "now" | "text">): Shown | undefined {
+  if (how !== "instead" || now === null) return undefined;
+  return now === "" ? { alike: "empty", goes: null, comes: [{ text, differs: false }] } : compare(now, text);
+}
 
 /** The press that a kept answer offers. A passage that is no longer the one of the question is replaced only after the person has looked at just that text. */
 export function pressOf({ how, whole, was, now, over, seen }: Pick<Looked, "how" | "whole" | "was" | "now" | "over" | "seen">, reviewed?: string): { readonly does: "place" | "review"; readonly seen: string; readonly label: Words } | null {
   if (!seen || !how) return null;
-  if (how !== "instead") return { does: "place", seen, label: presses[how === "below" && !now ? "end" : how][whole ? 0 : 1] };
-  if (now === was && over === null) return { does: "place", seen, label: presses.replace };
-  return reviewed === seen ? { does: "place", seen, label: presses.reviewed } : { does: "review", seen, label: presses.review };
+  const pick = whole ? 0 : 1;
+  if (how !== "instead") return { does: "place", seen, label: presses[how === "below" && !now ? "end" : how][pick] };
+  if (now === was && over === null) return { does: "place", seen, label: presses.replace[pick] };
+  return reviewed === seen ? { does: "place", seen, label: presses.reviewed[pick] } : { does: "review", seen, label: presses.review[pick] };
 }
 export const unreadSays = (replies: number): Words | null => replies === 0 ? null : replies === 1 ? words.unreadOne : fill(words.unread, { n: replies });
 /** What the line at a request says: what became of the answer, and only without that how the run ended. */
@@ -92,7 +101,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const look = async (request: RequestKey): Promise<void> => {
     try {
       const { out } = await stay.call(viewAnswer, { request });
-      looks.value = new Map(looks.peek()).set(request, { ...out, compared: out.how === "instead" && out.now ? compare(out.now, out.text) : undefined });
+      looks.value = new Map(looks.peek()).set(request, { ...out, compared: comparedOf(out) });
     } catch (error) { if (!(error instanceof Refusal)) throw error; }
   };
   const afterDrawing = (work: () => unknown): void => { void Promise.resolve().then(() => life.ended ? undefined : work()); };
@@ -131,14 +140,14 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
 
   const keptPart = ({ request, text, whole, state, why, $: { revision } }: KeptAnswer): Child[] => {
     const settled = state === "kept" && why !== "unclear";
-    const seen = settled ? looks.value.get(request) : undefined, press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = !!seen?.now && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
+    const seen = settled ? looks.value.get(request) : undefined, press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = seen !== undefined && seen.now !== null && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
     return [
       compared && isOther && trouble.value?.request !== request && sentence(words.changed, {}, "side"),
       !!seen?.over && sentence(words.over, { over: nameOf(seen.over) }, "side"),
       ...compared ? [
         sentence(words[compared.alike], {}, "side"),
-        sentence(words.goes, {}), h(Native, { key: `goes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.goes, "del") }),
-        sentence(words.comes, {}), h(Native, { key: `comes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.comes, "ins") }),
+        ...compared.goes ? [sentence(words.goes, {}), h(Native, { key: `goes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.goes, "del") })] : [],
+        sentence(compared.goes ? words.comes : words.writes, {}), h(Native, { key: `comes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.comes, "ins") }),
       ] : seen?.now && isOther ? [sentence(words.beside, {}, "side"), markdown(`now ${seen.now}`, seen.now)] : [],
       whole && !compared ? body : h(Disclosure, { key: `part ${request}`, title: compared ? words.looks : words.part, place: `agent.${request}` }, body),
       h(ActionRow, { key: `decide ${request}`, label: words.about },
