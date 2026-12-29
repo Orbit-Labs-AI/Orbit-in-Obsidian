@@ -196,7 +196,8 @@ test("system.guide-reader: solo openGuide redirects team page to its common targ
   const packed = packGuide(repoRoot);
   setGuidePackForTest(packed);
   try {
-    const { device, orbit } = await openReaderDevice({ kind: "solo", name: "Personal" });
+    const { device, orbit, world } = await openReaderDevice({ kind: "solo", name: "Personal" });
+    await world.finish(orbit.part("system").start());
     const redirected = await orbit.me.call(openGuide, { page: "share-tasks", section: "give" });
     assert.deepEqual(redirected.out, { page: "tasks" });
     await device.close();
@@ -231,14 +232,29 @@ test("system.guide-reader: settings groups carry features for How this works whi
     const general = pages.find(p => p.id === "general");
     assert.ok(general, "General page present");
 
-    const headedGroups = pages.flatMap(p => p.groups).filter(g => g.heading && g.features?.length);
+    const collectGroups = (list: readonly { groups: readonly (typeof pages[number]["groups"][number])[] }[]): typeof pages[number]["groups"][number][] => {
+      const out: typeof pages[number]["groups"][number][] = [];
+      for (const p of list) {
+        for (const g of p.groups) {
+          out.push(g);
+          const nested = g.rows.filter((r): r is Extract<typeof r, { groups: readonly unknown[] }> => "groups" in r);
+          if (nested.length) out.push(...collectGroups(nested));
+        }
+      }
+      return out;
+    };
+    const headedGroups = collectGroups(pages).filter(g => g.heading && g.features?.length);
     assert.ok(headedGroups.length > 0, "headed settings groups carry their feature IDs");
 
     const soloHelp = createGuideHelp(() => ({ workspace: "solo" }), async () => {});
-    const commentGroup = headedGroups.find(g => g.features!.some(f => f.startsWith("comment.")));
-    assert.ok(commentGroup, "comments settings group exists");
-    const commentLink = await soloHelp.resolve(commentGroup!.features!);
-    assert.ok(commentLink && commentLink.page === "comment", "comments settings group resolves to comment guide page");
+    const exportGroup = headedGroups.find(g => g.id === "writing/export");
+    assert.ok(exportGroup, "writing/export headed settings group exists");
+    const exportLink = await soloHelp.resolve(exportGroup!.features!);
+    assert.ok(exportLink && exportLink.page === "export" && exportLink.section === "page", "writing/export settings group resolves to export#page");
+
+    const commentsAdvGroup = headedGroups.find(g => g.id === "writing/comments");
+    assert.ok(commentsAdvGroup, "writing/comments headed group exists");
+    assert.equal(await soloHelp.resolve(commentsAdvGroup!.features!), null, "unowned advanced feature group hides How this works");
 
     // Plain feature and unwritten feature return null via GuideHelp
     assert.equal(await soloHelp.resolve(["inbox.open"]), null, "unwritten page hides How this works");

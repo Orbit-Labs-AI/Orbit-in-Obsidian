@@ -180,7 +180,7 @@ export function parseGuideLink(href: string, currentPageId: string): { readonly 
   const rawAnchor = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : "";
   const anchor = rawAnchor ? (() => { try { return decodeURIComponent(rawAnchor); } catch { return rawAnchor; } })() : undefined;
   if (!rawPath) return { page: currentPageId, ...(anchor ? { anchor } : {}) };
-  const cleaned = rawPath.replace(/^guide:/, "").replace(/^\.\//, "").replace(/^docs\/guide\//, "").replace(/^guide\//, "");
+  const cleaned = rawPath.replace(/^app:\/\/[^/]+\//i, "").replace(/^guide:/, "").replace(/^\.\//, "").replace(/^docs\/guide\//, "").replace(/^guide\//, "");
   if (cleaned.includes("/")) return null;
   const page = cleaned.replace(/\.zh-CN\.md$/i, "").replace(/\.md$/i, "");
   if (!page || !/^[a-z0-9-]+$/i.test(page)) return null;

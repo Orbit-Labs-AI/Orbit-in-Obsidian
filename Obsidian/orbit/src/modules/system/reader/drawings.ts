@@ -3,7 +3,7 @@ import type { GuideBody, GuideLanguage } from "../../../shared/guide/index.ts";
 let serial = 0;
 
 function pickDrawingName(rawSrc: string, drawings: Readonly<Record<string, string>>, language: GuideLanguage): string | null {
-  const clean = rawSrc.trim().replace(/^\.\//, "").split(/[?#]/, 1)[0]!;
+  const clean = rawSrc.trim().replace(/^app:\/\/[^/]+\//i, "").replace(/^\.\//, "").split(/[?#]/, 1)[0]!;
   if (!clean.toLowerCase().endsWith(".svg") || clean.includes("/")) return null;
   const base = clean.replace(/\.zh-CN\.svg$/i, ".svg");
   const zhName = base.replace(/\.svg$/i, ".zh-CN.svg");
@@ -65,7 +65,7 @@ export function inlineGuideDrawings(container: HTMLElement, body: GuideBody, lan
   if (!Parser) return 0;
   let replaced = 0;
 
-  const images = [...container.querySelectorAll("img")];
+  const images = [...container.querySelectorAll("img, .internal-embed[src], .internal-embed[data-src]")];
   for (const img of images) {
     const src = img.getAttribute("src") ?? img.getAttribute("data-src") ?? "";
     const picked = pickDrawingName(src, body.drawings, language);

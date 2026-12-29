@@ -141,6 +141,10 @@ export function createObsidianSettingsTab(
           const placeholder = btn.extraSettingsEl;
           const hostEl = placeholder.parentElement;
           placeholder.style.display = "none";
+          if (disposed || !hostEl) {
+            placeholder.remove();
+            return;
+          }
           void options.guide!.resolve(features).then(link => {
             if (disposed || !hostEl || !hostEl.isConnected) return;
             if (!link) {

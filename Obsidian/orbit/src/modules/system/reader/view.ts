@@ -99,6 +99,13 @@ function parseTabState(look: unknown, initial?: GuideOpenInput): GuideTabState {
         }));
       if (entries.length > 0) {
         const index = Math.max(0, Math.min(entries.length - 1, Math.floor(raw.index)));
+        const reqPage = initial?.page?.trim() || null;
+        const reqSection = reqPage && initial?.section?.trim() ? initial.section.trim() : null;
+        const cur = entries[index];
+        if (reqPage && (!cur || cur.page !== reqPage || cur.section !== reqSection)) {
+          const next = [...entries.slice(0, index + 1), { page: reqPage, section: reqSection }];
+          return { entries: next, index: next.length - 1 };
+        }
         return { entries, index };
       }
     }
@@ -179,7 +186,7 @@ const GuidePageBody = component({
           const target = event.target as Element | null;
           const anchor = target?.closest?.("a");
           if (!anchor) return;
-          const href = anchor.getAttribute("href") ?? anchor.getAttribute("data-href") ?? "";
+          const href = anchor.getAttribute("data-href") ?? anchor.getAttribute("href") ?? "";
           const parsed = parseGuideLink(href, pageId);
           if (!parsed) return;
           event.preventDefault();
