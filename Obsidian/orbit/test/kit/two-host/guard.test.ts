@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { parseLegacySyncJson } from "../../../src/modules/guard/old-turn.ts";
+import { resolvePendingIdentity } from "./app.ts";
 import { makeOrbitSeed } from "./seed.ts";
-import { ensureTeamGuard, type GuardCall, type GuardCallOutcome, type GuardSetupDescriptor } from "./team-guard.ts";
+import { ensureTeamGuard, startOrbitTeam, type GuardCall, type GuardCallOutcome, type GuardSetupDescriptor } from "./team-guard.ts";
 
 interface Recorded {
   op: string;
@@ -41,7 +42,7 @@ function harness(options: {
     }
     if (operation === "config.update") {
       const res = options.update ?? { ok: true, value: null };
-      if (res.ok && options.clearsOnUpdate !== false) setup = null;
+      if (res.ok && options.clearsOnUpdate !== false && input.for === "team") setup = null;
       return res as GuardCallOutcome<T>;
     }
     return { ok: false, error: "unexpected operation " + operation } as GuardCallOutcome<T>;
@@ -132,6 +133,72 @@ test("team guard: a joining Mac never calls begin-team even when canBegin still 
   });
   await assert.rejects(ensureTeamGuard(call, { canFound: false }), /vault privacy stays unknown/);
   assert.equal(calls.some(c => c.op === "guard.begin-team"), false);
+});
+
+test("team start: sync.git is enabled before the team is founded and before any guard call", async () => {
+  const { call, calls } = harness({ setup: SETUP, teamStatus: { ok: true, value: { canBegin: true, verified: null, maintainers: [] } } });
+  const outcome = await startOrbitTeam(call);
+  assert.equal(outcome.found, true);
+  assert.equal(calls[0]!.op, "config.update");
+  assert.deepEqual(calls[0]!.input, { set: { "sync.git": true }, for: "device" });
+  assert.equal(calls[0]!.press, true);
+  const configIndex = calls.findIndex(call => call.op === "config.update");
+  const beginIndex = calls.findIndex(call => call.op === "guard.begin-team");
+  assert.ok(configIndex === 0 && beginIndex > configIndex, JSON.stringify(calls.map(call => call.op)));
+});
+
+test("team start: a refused sync.git stops before founding", async () => {
+  const calls: Recorded[] = [];
+  const failing: GuardCall = async <T = unknown>(op: string, input: Record<string, unknown>, press: boolean): Promise<GuardCallOutcome<T>> => {
+    calls.push({ op, input, press });
+    return { ok: false, error: "not-allowed: device locked" } as GuardCallOutcome<T>;
+  };
+  await assert.rejects(startOrbitTeam(failing), /config\.update sync\.git failed: not-allowed: device locked/);
+  assert.deepEqual(calls.map(call => call.op), ["config.update"]);
+});
+
+test("team start: both harnesses enable sync.git and found through startOrbitTeam", async () => {
+  const here = resolve(import.meta.dirname);
+  const app = await readFile(join(here, "app.ts"), "utf8");
+  const peer = await readFile(join(here, "..", "..", "modules", "delivery", "two-macs.peer.ts"), "utf8");
+  for (const source of [app, peer]) {
+    assert.match(source, /startOrbitTeam\(/);
+    assert.equal(source.includes("ensureTeamGuard("), false);
+  }
+  const appStart = app.indexOf("startOrbitTeam(");
+  const peerStart = peer.indexOf("startOrbitTeam(");
+  assert.ok(appStart > 0 && app.indexOf("sync.now", appStart) > appStart, "sync.git must be enabled before the first sync in app.ts");
+  assert.ok(peerStart > 0 && peer.indexOf("syncSettled", peerStart) > peerStart, "sync.git must be enabled before the first sync in two-macs.peer.ts");
+});
+
+test("person identity: the joining side answers pendingIdentity as a new person", async () => {
+  const choices: string[] = [];
+  let ready = false;
+  const held = globalThis as unknown as { window?: unknown };
+  const prior = held.window;
+  held.window = {
+    app: {
+      plugins: {
+        plugins: {
+          orbit: {
+            ready: Promise.resolve().then(() => { ready = true; }),
+            running: { pendingIdentity: { choose: async (choice: string) => { choices.push(choice); } } },
+          },
+        },
+      },
+    },
+  };
+  try {
+    assert.equal(await resolvePendingIdentity(), true);
+    assert.deepEqual(choices, ["new"]);
+    assert.equal(ready, true);
+    held.window = { app: { plugins: { plugins: { orbit: { running: {} } } } } };
+    assert.equal(await resolvePendingIdentity(), false);
+    assert.deepEqual(choices, ["new"]);
+  } finally {
+    if (prior === undefined) delete held.window;
+    else held.window = prior;
+  }
 });
 
 test("team guard: a guard.status failure is reported, not ignored", async () => {
