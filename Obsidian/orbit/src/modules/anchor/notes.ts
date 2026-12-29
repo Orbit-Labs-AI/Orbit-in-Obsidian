@@ -5,7 +5,7 @@ import {
 import { fileRegister, registerChanged, type FileRegister, type FileState } from "../../contracts/document.ts";
 import { files, filesChanged, type Context, type Files, type Point } from "../../kernel/index.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
-import { follow, Moves } from "../../shared/markdown/place.ts";
+import { follow, Moves, type Step as PlaceStep } from "../../shared/markdown/place.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
@@ -313,10 +313,24 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     return snapshots.get(canon)?.get(since) ?? null;
   };
 
+  const toPlaceSteps = (edits: readonly EditStep[], before: string, after: string): readonly PlaceStep[] => {
+    const fallback = edits.length === 1 ? minimalChange(before, after) : null;
+    return edits.map(step => {
+      if ("iterChanges" in step && typeof (step as Partial<PlaceStep>).iterChanges === "function") return step as PlaceStep;
+      return {
+        mapPos: (at: number, side?: number) => step.mapPos(at, side),
+        get invertedDesc() { return step.invertedDesc; },
+        iterChanges(each) {
+          if (fallback) each(fallback.from, fallback.to, fallback.from, fallback.from + fallback.insert.length, fallback.insert);
+        },
+      };
+    });
+  };
+
   const see = (file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string } => {
     const canon = canonical(file), seenBefore = lastSeen.get(canon);
-    const moves = edits && edits.length > 0 && seenBefore ? new Moves(edits) : null;
     const next = parseSnapshot(canon, rawText, seenBefore);
+    const moves = edits && edits.length > 0 && seenBefore ? new Moves(toPlaceSteps(edits, seenBefore.text, next.text)) : null;
     lastSeen.set(canon, next);
 
     if (moves && seenBefore && seenBefore.version !== next.version) {

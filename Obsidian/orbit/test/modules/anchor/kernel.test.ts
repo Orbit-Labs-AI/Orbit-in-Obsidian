@@ -40,6 +40,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { createNoteManager } from "../../../src/modules/anchor/notes.ts";
 import { choiceHistoryOf, digest, digestOld, pick, projectNow, shownOf, spotAt, spotSpan, stepOf, versionOf, type EngineStep } from "../../../src/modules/anchor/rules.ts";
+import { Edits } from "../../../src/shared/markdown/edits.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { follow, Moves, placeOf } from "../../../src/shared/markdown/place.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
@@ -1494,8 +1495,8 @@ test("incremental reparse and same-tree cache match fresh shownOf bit-for-bit ac
           syncedSee = true;
         }
         const editStep = next.startsWith("# Notice\n\n") && next.endsWith(cur)
-          ? insertStep(0, "# Notice\n\n".length)
-          : insertStep(cur.length, next.length - cur.length);
+          ? Edits.of([{ from: 0, to: 0, insert: "# Notice\n\n" }])
+          : Edits.of([{ from: cur.length, to: cur.length, insert: next.slice(cur.length) }]);
         const prevTree = parse(cur), nextTree = parse(next), prevVer = versionOf(prevTree), nextVer = versionOf(nextTree);
         for (const key of anchorKeys) {
           const row = ann.get(key)!;
@@ -1570,9 +1571,8 @@ test("warm and cold judgements agree on equal paragraphs, legacy quotes, and liv
       if (observed) h.anchors.see(file, text);
       if (warm) await get();
       if (observed) {
-        const p = text.indexOf("> " + fee), a = fee.length + 2, b = "No more news today.".length;
-        const map = (n: number, k: number) => (at: number, side = -1) => at <= p ? at : at >= p + n ? at + k - n : side > 0 ? p + k : p;
-        h.anchors.see(file, changed, [{ mapPos: map(a, b), invertedDesc: { mapPos: map(b, a) } }]);
+        const p = text.indexOf("> " + fee), a = fee.length + 2;
+        h.anchors.see(file, changed, [Edits.of([{ from: p, to: p + a, insert: "No more news today." }])]);
       } else {
         h.services.files.put(NOTE_PATH, changed);
       }
@@ -1604,8 +1604,7 @@ test("warm and cold judgements agree on equal paragraphs, legacy quotes, and liv
 test("warm cache matches cold shownOf across 1,600+ randomized seen and unseen edits with twins, swaps, marks, headings, and legacy anchors", { tags: ["anchor.find", "anchor.follow-typing"] }, async () => {
   const file = "file:harbour1234" as FileKey;
   const same = (a: FileKey, b: FileKey) => a === b;
-  const map = (p: number, n: number, k: number) => (at: number, side = -1) =>
-    at < p ? at : at > p + n ? at + k - n : (at === p && n > 0 ? at : at === p + n && n > 0 ? at + k : side > 0 ? p + k : p);
+
   const minimalDiff = (before: string, after: string) => {
     if (before === after) return null;
     let prefix = 0;
@@ -1647,8 +1646,7 @@ test("warm cache matches cold shownOf across 1,600+ randomized seen and unseen e
         const diff = minimalDiff(prev.tree.text, text);
         if (!diff) continue;
         totalEdits += 1;
-        const p = diff.from, n = diff.to - p, k = diff.insert.length;
-        const edits = live ? [{ mapPos: map(p, n, k), invertedDesc: { mapPos: map(p, k, n) } }] : undefined;
+        const edits = live ? [Edits.of([diff])] : undefined;
         const next = here(text);
         const { version } = m.see(file, text, edits);
         const snap = (await m.snapshotAt(file, version))!;
@@ -1804,7 +1802,7 @@ test("agent cannot create a passage from invented raw words or altered tail/head
     }
     assert.equal([...h.orbit.me.all(passages)].length, 0);
 
-    const { out: { anchor: agentAnchor } } = await agent(createFromSelection, {
+    const { out: { anchor: agentAnchor } } = await agent<any, { anchor: AnchorKey }>(createFromSelection, {
       at: file, since: version, from: { start: String(from), end: String(from + 12) },
     });
     assert.ok(h.get(agentAnchor));
