@@ -70,7 +70,7 @@ export interface Guard {
   sees(by: By, of: Collection<any>, key: string): boolean;
 }
 export type Rule = (asked: Asked) => void;
-const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
+const no = (code: string, en: string, zh: string): Extract<May, { yes: false }> => ({ yes: false, code, says: { en, zh } });
 function allow(answer: May): void {
   if (!answer.yes) throw new Refusal(answer.code, answer.says, answer);
 }
