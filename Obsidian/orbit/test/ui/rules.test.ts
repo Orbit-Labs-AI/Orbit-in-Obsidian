@@ -68,7 +68,7 @@ test("the interface draws with two packages, and only its adapter, its shell and
   try {
     const users = new Map<string, string[]>(), editorOutside: string[] = [];
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
-      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer)\//.test(file)) editorOutside.push(`${file}: ${name}`);
+      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer|shell\/(?:note|reveal)\.ts)/.test(file)) editorOutside.push(`${file}: ${name}`);
       if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     }
     assert.deepEqual(editorOutside, []);
