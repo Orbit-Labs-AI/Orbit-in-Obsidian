@@ -8,7 +8,7 @@ type Of<T> = { readonly [K in Key]: PdfSettings[K] extends T ? K : never }[Key];
 type Choices = Readonly<Record<string, Words>>;
 type Line =
   | { readonly key: Of<string | number>; readonly name: Words; readonly choices: Choices }
-  | { readonly key: Of<string>; readonly name: Words; readonly choices: () => Choices; readonly own: true }
+  | { readonly key: Of<string>; readonly name: Words; readonly choices: (doc: Document) => Choices; readonly own: true }
   | { readonly key: Of<number>; readonly name: Words; readonly unit: Words; readonly from: number; readonly to: number }
   | { readonly key: Of<boolean>; readonly name: Words; readonly turns: readonly [off: Words, on: Words] }
   | { readonly key: Of<boolean>; readonly name: Words; readonly note?: Words };
@@ -19,7 +19,7 @@ const mm: Words = ["毫米", "mm"];
 const side = (key: Of<number>, name: Words) => ({ key, name, unit: mm, from: 0, to: 100, when: (now: PdfSettings) => now.margin === "custom" });
 const slots = (): Choices => ({ "": ["不显示", "Nothing"], "{{title}}": ["笔记标题", "Note title"], "{{date}}": ["日期", "Date"], "{{page}}": ["页码", "Page number"], "{{page}} / {{pages}}": ["页码 / 总页数", "Page / total"] });
 const slot = (key: Of<string>, name: Words) => ({ key, name, choices: slots, own: true }) as const;
-const fonts = (first: Words, cjk: boolean) => (): Choices => ({ "": first, ...Object.fromEntries(fontChoices(cjk).map(([id, label]) => [id, asWritten(label)])) });
+const fonts = (first: Words, cjk: boolean) => (doc: Document): Choices => ({ "": first, ...Object.fromEntries(fontChoices(cjk, doc).map(([id, label]) => [id, asWritten(label)])) });
 
 export const paper: Group = { id: "paper", title: ["纸张", "Paper"], lines: [
   { key: "pageSize", name: ["纸张", "Paper"], choices: { A4: ["A4", "A4"], A3: ["A3", "A3"], A5: ["A5", "A5"], B5: ["B5", "B5"], Letter: ["美国信纸", "US Letter"], Legal: ["美国法律用纸", "US Legal"], Tabloid: ["美国小报", "US Tabloid"], Custom: ["自定义大小", "Custom size"], Single: ["单张长页", "One long page"] } },
@@ -74,8 +74,11 @@ export class Options {
   readonly changed: Live<number>;
   readonly #fields: Readonly<Record<Key, State<string | boolean>>>;
   readonly #asked = state("");
+  readonly #doc: Document;
 
-  constructor(start: PdfSettings) {
+  /** `doc` belongs to the window whose fonts are offered. */
+  constructor(start: PdfSettings, doc: Document) {
+    this.#doc = doc;
     const text = (value: PdfSettings[Key]) => typeof value === "number" ? String(value) : value;
     this.#fields = Object.fromEntries(Object.entries(start).map(([key, value]) => [key, state(text(value))])) as unknown as Record<Key, State<string | boolean>>;
     const limits = new Map([paper, ...more].flatMap(({ lines }) => lines.flatMap(line => "from" in line ? [[line.key as Key, line] as const] : [])));
@@ -105,7 +108,7 @@ export class Options {
   #word(line: Line): Property | null {
     const { key: id, name } = line;
     if ("own" in line) {
-      const now = this.text(line.key), choices = line.choices();
+      const now = this.text(line.key), choices = line.choices(this.#doc);
       return { id, name, value: choices[now.value] ?? asWritten(now.value), change: { slip: close => this.#pick(name, now, choices, close) } };
     }
     if ("choices" in line) {
