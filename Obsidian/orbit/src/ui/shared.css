@@ -1168,8 +1168,7 @@
     text-overflow: ellipsis;
   }
 
-  .orbit-table-edge::after,
-  .orbit-page-field .orbit-plain-field-clear {
+  .orbit-table-edge::after {
     position: absolute;
     inset-inline-end: 0;
   }
