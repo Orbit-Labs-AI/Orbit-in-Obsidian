@@ -1,4 +1,4 @@
-import { automationDialog, automations, automationsPart, runs, skips, startOf, turnOff, type Automation, type Run } from "../../contracts/flow.ts";
+import { automationDialog, automations, automationsPart, runs, skips, startOf, type Automation, type Run } from "../../contracts/flow.ts";
 import type { Line, Lines, Words } from "../../kernel/index.ts";
 
 const SHOWN = 90;
@@ -26,7 +26,6 @@ export function linesOf(all: readonly Automation[], ran: readonly Run[]): readon
       kind: "item", id: one.automation, icon: automationsPart.icon, name: sentenceOf(one),
       beside: stateOf(one, ran.filter(run => run.automation === one.automation).toSorted((a, b) => a.at < b.at ? 1 : -1)[0]),
       opens: { opens: automationDialog, input: { automation: one.automation } },
-      ...one.agreed && { acts: [{ by: turnOff, input: { automation: one.automation } }] },
     })),
     { kind: "act", id: "flow.add", act: add },
   ];

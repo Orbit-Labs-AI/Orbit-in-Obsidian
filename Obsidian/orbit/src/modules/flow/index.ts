@@ -1,6 +1,6 @@
 import { isActive, requests, startRequest, type Agreed } from "../../contracts/agent.ts";
 import {
-  automations, flowModule, PER_DAY, recordRun, requestOf, runs, startOf, turnOn, untilOf, type Automation, type Run, type Skip,
+  automations, flowModule, forgetRun, PER_DAY, recordRun, requestOf, runs, startOf, turnOn, untilOf, type Automation, type Run, type Skip,
 } from "../../contracts/flow.ts";
 import { canonical } from "../../contracts/mention.ts";
 import { digest, implement, Refusal, same, type Key, type Speaker } from "../../kernel/index.ts";
@@ -18,8 +18,14 @@ function skipOf(error: unknown): Skip | "asked" | null {
   return code === "reused" ? "asked" : code === "over" ? "late" : code === "not-agreed" ? "terms" : "agent";
 }
 
+function proper(when: string, ask: string): void {
+  if (!ask.trim()) throw new Refusal("empty", turnOn.refuses.empty);
+  if (!startOf(when)) throw new Refusal("unknown", turnOn.refuses.unknown);
+}
+
 export default implement(flowModule, context => {
   const { own, work, me } = context;
+  let isBusy = false;
   const agreedTo = (consent: Key, request: Parameters<typeof canonical>[0]): Agreed => {
     const run = own.get(runs, consent as Run["run"]), one = run && own.get(automations, run.automation);
     if (run?.state !== "due" || !isOn(one) || !same(canonical(requestOf(one, run, me)), canonical(request))) throw new Refusal("not-agreed", startRequest.refuses["not-agreed"]);
@@ -39,13 +45,17 @@ export default implement(flowModule, context => {
     await record(run, "asked");
   };
   const start = (): void => work.once("start", "now", async caller => {
-    const due = [...own.all(runs)].filter(({ state }) => state === "due").toSorted((a, b) => a.at < b.at ? -1 : 1);
-    for (const run of due) {
-      if ([...own.all(requests)].some(({ state }) => isActive(state))) return;
+    const all = [...own.all(runs)].toSorted((a, b) => a.at < b.at ? -1 : 1);
+    for (const run of all.slice(0, -KEPT)) if (run.state !== "due") await own.call(forgetRun, { run: run.run }, { expect: run.$.revision });
+    for (const run of all.filter(({ state }) => state === "due")) {
+      if (isBusy) return;
       await begin(run, caller);
     }
   });
-  context.live(requests, { where: ({ state }) => isActive(state) }, active => { if (!active.length) start(); });
+  context.live(requests, { where: ({ state }) => isActive(state) }, active => {
+    isBusy = active.length > 0;
+    if (!isBusy) start();
+  });
 
   return {
     alarms: start,
@@ -60,9 +70,12 @@ export default implement(flowModule, context => {
       },
     },
     operations: {
+      createAutomation(tx, { when, ask }) {
+        proper(when, ask);
+        return { automation: tx.create(automations, { when, ask }) };
+      },
       turnOn(tx, { automation, when, ask, agreed }) {
-        if (!ask.trim()) throw new Refusal("empty", turnOn.refuses.empty);
-        if (!startOf(when)) throw new Refusal("unknown", turnOn.refuses.unknown);
+        proper(when, ask);
         if (automation === null) return { automation: tx.create(automations, { when, ask, agreed }) };
         tx.change(automations, automation, { when, ask, agreed });
         return { automation };
@@ -79,12 +92,11 @@ export default implement(flowModule, context => {
       recordRun(tx, { run, automation, on, at, state, why }) {
         const had = tx.get(runs, run);
         if (had) { if (had.state === "due" && state !== "due") tx.change(runs, run, { state, why }); return; }
-        const all = [...tx.all(runs)].toSorted((a, b) => a.at < b.at ? 1 : -1);
-        const often = all.filter(one => one.automation === automation && one.why !== "often" && Date.parse(at) - Date.parse(one.at) < DAY).length >= PER_DAY;
+        const often = [...tx.all(runs)].filter(one => one.automation === automation && one.why !== "often" && Date.parse(at) - Date.parse(one.at) < DAY).length >= PER_DAY;
         tx.create(runs, { automation, on, at, ...often ? { state: "skipped", why: "often" } : { state, why } }, { key: run });
-        for (const old of all.slice(KEPT - 1)) if (old.state !== "due") tx.delete(runs, old.run);
       },
+      forgetRun(tx, { run }) { tx.delete(runs, run); },
     },
-    gives: { "flow.agreed": agreedTo, "flow.automation-dialog": drawAutomation, "flow.page": drawPage },
+    gives: { "flow.agreed": agreedTo, "flow.automation-dialog": drawAutomation(context), "flow.page": drawPage },
   };
 });

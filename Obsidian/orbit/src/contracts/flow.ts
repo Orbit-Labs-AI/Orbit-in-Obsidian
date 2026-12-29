@@ -78,6 +78,16 @@ export const turnOn = operation({
     unknown: { zh: "这件事不能触发自动化", en: "This can’t start an automation" },
   },
 });
+export const createAutomation = operation({
+  id: "flow.create", feature: "flow.automation", does: "write", agent: "may",
+  name: { zh: "拟一条自动化", en: "Draft an automation" },
+  what: { zh: "写好一条自动化，先不开启；本人看过后再开启。", en: "Writes an automation that is off. The person turns it on after reading it." },
+  input: shape({ when, ask }), output: shape({ automation: key("automation") }),
+  writes: [writes(automations, { create: true })],
+  says: ({ ask }, language) => language === "zh" ? `拟一条自动化：“${ask}”` : `Draft an automation: “${ask}”`,
+  refuses: turnOn.refuses,
+  example: { input: { when: "task.created", ask: example.en } },
+});
 export const turnOff = operation({
   id: "flow.turn-off", feature: "flow.automation", does: "write", agent: "may",
   name: { zh: "关闭自动化", en: "Turn off" },
@@ -89,7 +99,7 @@ export const turnOff = operation({
 export const deleteAutomation = operation({
   id: "flow.delete", feature: "flow.automation", does: "write", agent: "may",
   name: { zh: "删除自动化", en: "Delete automation" },
-  what: { zh: "删除一条自动化，可以撤销。它已得到的回答保留。", en: "Deletes an automation; this can be undone. The answers it brought stay." },
+  what: { zh: "删除一条自动化。它已得到的回答保留；撤销后恢复为关闭状态。", en: "Deletes an automation. The answers it brought stay; undoing brings it back turned off." },
   input: shape({ automation }),
   writes: [writes(automations, { delete: true })],
   says: ({ automation }, language, nameOf) => language === "zh" ? `删除自动化“${nameOf(automation)}”` : `Delete “${nameOf(automation)}”`,
@@ -114,7 +124,14 @@ export const recordRun = operation({
   name: { zh: "记录一次执行", en: "Record a run" },
   what: { zh: "只由自动化自己记录：哪件事触发了它，以及进行到哪一步。", en: "Recorded only by automations themselves: what started one and how far it came." },
   input: shape({ run: key("automation-run"), automation: text<Key<"automation">>(400), on: text<Key>(400), at: moment(), state: one(runStates), why: orNull(one(skips)) }),
-  writes: [writes(runs, { create: true, delete: true })],
+  writes: [writes(runs, { create: true, fields: ["state", "why"] })],
+});
+export const forgetRun = operation({
+  id: "flow.forget-run", feature: "flow.run", does: "write", silent: true, agent: "never",
+  name: { zh: "清除旧的执行记录", en: "Forget an old run" },
+  what: { zh: "只由自动化自己清除：只保留最近的执行记录。", en: "Done only by automations themselves: the newest runs are kept." },
+  input: shape({ run: key("automation-run") }),
+  writes: [writes(runs, { delete: true })],
 });
 
 export const automationDialog = dialog({
@@ -126,14 +143,14 @@ export const automationsPart = settingsPart({ id: "flow.page", feature: "flow.au
 export const flowModule = contract({
   id: "flow", name: { zh: "自动化", en: "Automations" }, what: { zh: "某件事发生时，自动请你的 Agent 处理。", en: "When something happens, asks your agent by itself." },
   needs: [agentModule, taskModule], reads: [requests, tasks], collections: [automations, runs], alarms: true,
-  operations: { deleteAutomation, listAutomations, recordRun, turnOff, turnOn },
+  operations: { createAutomation, deleteAutomation, forgetRun, listAutomations, recordRun, turnOff, turnOn },
   follows: { happened: { event: taskCreated, runs: "once", feature: "flow.run" } },
   gives: [
-    automationDialog, automationsPart,
     give(consents, { id: "flow.agreed", feature: "flow.automation", data: { of: "automation-run" } }),
+    automationDialog, automationsPart,
   ],
   skill: {
-    zh: "用户说“每次……就……”时，说明可以在 设置 → Agent → 自动化 中添加，并给出可直接使用的一句话。自动化只能由本人开启。",
-    en: "When somebody says “whenever … then …”, say that he can add it in Settings, Agents, Automations, and offer the sentence to use. Only the person can turn an automation on.",
+    zh: "用户说“每次……就……”时，用 flow.create 拟一条，并说明它在 设置 → Agent → 自动化 中，只能由本人开启。",
+    en: "When somebody says “whenever … then …”, draft it with flow.create and say that it waits in Settings, Agents, Automations: only the person can turn it on.",
   },
 });

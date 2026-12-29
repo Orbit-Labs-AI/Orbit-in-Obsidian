@@ -1,16 +1,17 @@
-import { automations, deleteAutomation, example, PER_DAY, starts, startOf, turnOff, turnOn, type Automation } from "../../contracts/flow.ts";
+import { automations, createAutomation, deleteAutomation, example, PER_DAY, starts, startOf, turnOff, turnOn, type Automation } from "../../contracts/flow.ts";
 import { status } from "../../contracts/model.ts";
-import { Refusal, type Draw, type Key, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
-import { AlertBar, Button, component, h, LoadingState, mount, pair, PlainField, s, SettingIntro, SettingSheet, state } from "../../ui/index.ts";
+import { Refusal, type Context, type Draw, type Key, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
+import { AlertBar, Button, component, h, LoadingState, mount, pair, PlainField, s, SettingIntro, SettingSheet, state, toast } from "../../ui/index.ts";
+import { screens } from "../../ui/host.ts";
 import { stateOf } from "./page.ts";
 
 const failed: Words = { zh: "没有完成，可以再试一次。", en: "That did not work. You can try again." };
 
 const EditAutomation = component({
   id: "flow-automation", name: ["自动化", "Automation"], purpose: ["写一句话：发生某件事时，请 Agent 做什么；开启前说明由谁回答、谁付费。", "One sentence: when something happens, what the agent is asked. Who answers and who pays is said before it is turned on."],
-  props: { screen: s.own<Screen>(), stay: s.own<Stay>() }, words: {}, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
+  props: { screen: s.own<Screen>(), stay: s.own<Stay>(), deleted: s.own<(one: Automation) => void>() }, words: {}, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { screen, stay } = ui.props.peek(), { automation } = (screen.input ?? {}) as { readonly automation?: Key<"automation"> | null };
+  const { screen, stay, deleted } = ui.props.peek(), { automation } = (screen.input ?? {}) as { readonly automation?: Key<"automation"> | null };
   const had = state<Automation | null | undefined>(automation ? undefined : null), ask = state(automation ? "" : stay.say(example)), typed = state(!automation);
   const now = state<Of<typeof status.output> | null>(null), trouble = state<Words | null>(null);
   if (automation) ui.life.own(stay.live(automations, { where: one => one.automation === automation }, ([one]) => {
@@ -42,9 +43,15 @@ const EditAutomation = component({
       `${terms.name} answers, paid by “${terms.accountLabel}”, at most ${PER_DAY} times a day. It only reads and answers, in a comment on the task. Runs on this device only.`,
     ] }),
     one && h(SettingIntro, { text: pair(stateOf(one, undefined)) }),
-    one && h(Button, { label: pair(deleteAutomation.name), tone: "quiet", onPress: () => act(() => stay.call(deleteAutomation, { automation: one.automation }, options)) }),
+    one && h(Button, { label: pair(deleteAutomation.name), tone: "quiet", onPress: () => act(async () => { await stay.call(deleteAutomation, { automation: one.automation }, options); deleted(one); }) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });
 
-export const drawAutomation: Draw = (screen, stay) => { mount(screen, stay, () => h(EditAutomation, { screen, stay })); };
+/** The line with Undo outlives the dialog, so it speaks for the module. */
+export function drawAutomation({ use, work }: Context): Draw {
+  const deleted = ({ when, ask }: Automation) => {
+    toast(use(screens).host.home, { key: "flow.deleted", text: ["已删除自动化", "Automation deleted"], action: { label: ["撤销", "Undo"], onPress: () => work.run({ lane: "now" }, async caller => { await caller.call(createAutomation, { when, ask }); }) } });
+  };
+  return (screen, stay) => { mount(screen, stay, () => h(EditAutomation, { screen, stay, deleted })); };
+}
