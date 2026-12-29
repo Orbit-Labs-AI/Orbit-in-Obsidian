@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { join, resolve } from "node:path";
 import { serverFS } from "typescript/fs";
 import { API, formatDiagnostics } from "typescript/sync";
@@ -22,7 +23,7 @@ export function mobileErrors(dir: string) {
   }
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const errors = mobileErrors(resolve(import.meta.dirname, ".."));
   if (errors) {
     console.error(errors);

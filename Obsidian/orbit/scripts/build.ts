@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules, isBuiltin } from "node:module";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -393,7 +394,7 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
   for (const [file, data] of files) writeFileSync(join(dir, file), data, { flag: "wx" });
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const { values } = parseArgs({ options: { out: { type: "string" }, check: { type: "boolean" } } });
   const files = values.check ? await checkPlugin() : await buildPlugin();
   if (!values.check) {

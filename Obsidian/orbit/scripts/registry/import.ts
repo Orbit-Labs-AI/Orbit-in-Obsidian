@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { isEntryPoint } from "../entry.ts";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -212,16 +213,6 @@ export async function verifyStagingParity(options: { readonly stagingDir: string
   };
 }
 
-function isEntryPoint(): boolean {
-  if (typeof import.meta.main === "boolean") return import.meta.main;
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(resolve(process.argv[1])) === realpathSync(import.meta.filename);
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   const { values, positionals } = parseArgs({
     options: {
@@ -254,7 +245,7 @@ async function main() {
   console.log(`imported ${summary.modules.length} module(s): ${summary.features} features (${summary.dropped} dropped), ${summary.oldLines} old origin rows across ${summary.oldFiles} file(s)`);
 }
 
-if (isEntryPoint()) {
+if (isEntryPoint(import.meta)) {
   main().catch(error => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

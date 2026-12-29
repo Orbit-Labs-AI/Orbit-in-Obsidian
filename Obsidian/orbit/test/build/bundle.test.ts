@@ -7,6 +7,16 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
+import { isEntryPoint } from "../../scripts/entry.ts";
+
+test("a script runs as the entry point even on Node without import.meta.main", () => {
+  const filename = import.meta.filename;
+  assert.equal(isEntryPoint({ filename }, filename), true);
+  assert.equal(isEntryPoint({ filename }, join(import.meta.dirname, "fixture.ts")), false);
+  assert.equal(isEntryPoint({ filename }, "[eval]"), false);
+  assert.equal(isEntryPoint({ filename, main: false }, filename), false);
+  assert.equal(isEntryPoint({ filename, main: true }, ""), true);
+});
 
 test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
   const dir = fixture(t, {});
