@@ -217,13 +217,13 @@ const anybody = ["writer", "asker", "reviewer", "maintainer"] as const;
 /** Who may do what, and when. Buttons, operations and the rule for the records read this one table. `none`: no review yet, or a withdrawn one. */
 export const reviewRights = {
   submit: { from: ["none", "waiting", "revised", "sent-back", "changed"], roles: anybody, running: ["asker", "maintainer"], agent: "may" },
-  update: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["asker", "maintainer"], agent: "asks" },
+  update: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["asker", "maintainer"], agent: "may" },
   approve: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
   "send-back": { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
-  "give-back": { from: ["waiting", "revised", "changed"], roles: ["reviewer"], agent: "never" },
+  "give-back": { from: ["waiting", "revised", "changed"], roles: ["reviewer"], agent: "may" },
   revise: { from: ["sent-back"], roles: ["writer", "asker"], agent: "may" },
   reopen: { from: ["approved", "changed"], roles: anybody, agent: "never" },
-  withdraw: { from: ["waiting", "revised", "sent-back", "changed"], roles: ["asker", "maintainer"], agent: "never" },
+  withdraw: { from: ["waiting", "revised", "sent-back", "changed"], roles: ["asker", "maintainer"], agent: "may" },
 } as const satisfies Record<string, { readonly from: readonly (Exclude<ReviewState, "withdrawn"> | "none")[]; readonly roles: readonly ReviewRole[]; readonly running?: readonly ReviewRole[]; readonly agent: "may" | "asks" | "never" }>;
 export type ReviewAction = keyof typeof reviewRights;
 export const reviewActions = Object.keys(reviewRights) as [ReviewAction, ...ReviewAction[]];
@@ -389,7 +389,7 @@ export const submitReview = operation({
 });
 
 export const updateReview = operation({
-  id: "review.update", feature: "review.new-reviewer", does: "write", agent: "asks", when: { workspace: "team" }, uses: [files],
+  id: "review.update", feature: "review.new-reviewer", does: "write", agent: "may", when: { workspace: "team" }, uses: [files],
   name: { zh: "调整审阅", en: "Change a review" },
   what: { zh: "加入或移除审阅人，修改日期，或改变几个人通过才算数。已经给出的意见和之前的轮次保留。只有发起人和维护者可以这样做。", en: "Adds or takes off reviewers, changes the day or how many have to approve. Answers and earlier rounds stay. Only whoever asked and maintainers may do it." },
   input: shape({ ...targetFields, people: maybe(shape({ add: maybe(list(person, limits.people)), remove: maybe(list(person, limits.people)) })), enough: askFields.enough, due: askFields.due }),
@@ -399,9 +399,9 @@ export const updateReview = operation({
 });
 
 export const giveBackReview = operation({
-  id: "review.give-back", feature: "review.give-back", does: "write", agent: "never", when: { workspace: "team" }, uses: [files],
+  id: "review.give-back", feature: "review.give-back", does: "write", agent: "may", when: { workspace: "team" }, uses: [files],
   name: { zh: "交还", en: "Give back" },
-  what: { zh: "本人说明这次不能审阅。发起人会收到，可以改请别人；其他审阅人不受影响。", en: "A person says that he can’t review it this time. Whoever asked hears of it and can ask somebody else; the other reviewers go on." },
+  what: { zh: "说明这次不能审阅，可撤销。发起人会收到，可以改请别人；其他审阅人不受影响。", en: "Says this reviewer can’t review it this time, with Undo. Whoever asked hears of it and can ask somebody else; the other reviewers go on." },
   input: shape({ ...targetFields, note: maybe(text(limits.note, { zh: "为什么，或建议请谁（可选）", en: "Why, or whom to ask instead (optional)" })) }),
   output: writtenReview, writes: [writes(reviews, { fields: ["asked", "requests"] })],
   refuses: refuses("no-target", "no-note", "no-review", "not-asked", "answered"),
@@ -409,7 +409,7 @@ export const giveBackReview = operation({
 });
 
 export const withdrawReview = operation({
-  id: "review.withdraw", feature: "review.withdraw", does: "write", agent: "never", uses: [files],
+  id: "review.withdraw", feature: "review.withdraw", does: "write", agent: "may", uses: [files],
   name: { zh: "撤回审阅", en: "Withdraw the review" },
   what: { zh: "不再需要审阅这篇笔记：不再等待任何人。之前的意见和轮次保留。", en: "The note needs no review any more, so it waits for nobody. Answers and earlier rounds stay." },
   input: shape({ ...targetFields, note: maybe(text(limits.note, { zh: "为什么（可选）", en: "Why (optional)" })) }),

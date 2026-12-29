@@ -9,6 +9,8 @@
     "exactOptionalPropertyTypes": true,
     "noImplicitOverride": true,
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../../.cache/orbit.tsbuildinfo",
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,

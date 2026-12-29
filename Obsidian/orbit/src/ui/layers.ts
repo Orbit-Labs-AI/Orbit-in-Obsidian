@@ -23,8 +23,8 @@ export type LayerOptions = {
   /** Where the focus goes when what had it is gone. */
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
-  /** Asked before a person closes it: true keeps it open, and `go` closes it later. What ends with its owner or its window isn't asked. */
-  readonly holds?: ((go: () => void) => boolean) | undefined;
+  /** A press outside applies the ticks, Escape and Cancel do not, and a refusal keeps the slip open with its reason until `go`. */
+  readonly holds?: ((go: () => void, reason: "closed" | "escape" | "outside", event?: PointerEvent) => boolean) | undefined;
   /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
@@ -540,13 +540,15 @@ class Stack {
 
   #press(event: PointerEvent) {
     const target = event.target as Element, top = this.#top();
-    if (top && !this.host.above(target, top.element)) this.#outside(target);
+    if (top && !this.host.above(target, top.element)) this.#outside(target, event);
   }
 
-  #outside(target: Element) {
+  #outside(target: Element, event?: PointerEvent) {
     for (const layer of [...this.layers].reverse()) {
       if (layer.holds(target) || layer.kind === "dialog") return;
-      if (layer.kind !== "message") layer.close("outside");
+      if (layer.kind === "message") continue;
+      layer.close("outside", event);
+      if (layer.open) return;
     }
   }
 
@@ -683,9 +685,10 @@ export class Layer {
     this.#waits ??= this.life.frame(() => { this.#waits = null; this.#lay(); });
   }
 
-  close(reason: Reason = "done") {
+  close(reason: Reason = "done", event?: PointerEvent) {
     const stack = this.#stack, { layers } = stack;
-    if (!this.open || ["closed", "escape", "outside"].includes(reason) && this.#options.holds?.(() => { this.close(reason); })) return;
+    if (!this.open) return;
+    if ((reason === "closed" || reason === "escape" || reason === "outside") && this.#options.holds?.(() => { this.close(reason); }, reason, event)) return;
     for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
