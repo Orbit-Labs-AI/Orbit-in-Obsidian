@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
-import { merge } from "../../../shared/merge/index.ts";
+import { versions } from "./joins.ts";
 import { blobId, GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
@@ -255,7 +255,7 @@ export class Exchange {
 
   choices(path: string) {
     const reason = this.held.get(path);
-    return reason === "clash" || reason === "emptied" || reason === "uncertain" || reason === "checkout"
+    return reason === "emptied" || reason === "uncertain" || reason === "checkout"
       ? { version: this.#version(path), actions: ["send", "take"] as const } : null;
   }
 
@@ -269,11 +269,12 @@ export class Exchange {
   #way(path: string) {
     const here = this.#is.folder.files.get(path)?.oid ?? null, there = this.#there.get(path) ?? null;
     const base = this.#apart.has(path) ? this.#apart.get(path)! : there;
+    if (this.#is.folder.joining.has(path)) return "clash";
     if (here === there) return "settled";
     const pick = this.#picks.get(path);
     if (pick?.version === this.#version(path)) return pick.action === "send" ? "out" : "in";
-    if (here === base || here === null && there !== base) return "in";
-    return there === base || there === null ? "out" : "clash";
+    if (here === base) return "in";
+    return there === base ? "out" : "clash";
   }
 
   #list(way: "in" | "out" | "clash") {
@@ -368,14 +369,14 @@ export class Exchange {
     for (const path of this.#open) {
       if (folder.doubtful(path)) this.held.set(path, "uncertain");
       const prior = this.held.get(path);
-      if ((prior === "clash" || prior === "uncertain") && this.#picks.get(path)?.version !== this.#version(path)) continue;
+      if (prior === "uncertain" && this.#picks.get(path)?.version !== this.#version(path)) continue;
       const why = this.#occupied.has(path) || names.conflicts(path) ? "name" : await pathIssue(folder, path, this.#links.has(path));
       if (why) this.held.set(path, why); else this.held.delete(path);
     }
     await this.#checkouts(signal);
     await this.#inspect(signal);
     const current = await this.#readLog(signal);
-    await this.#judge("coming", this.#list("in"), signal);
+    await this.#judge("coming", this.#list("in").concat(this.#list("clash")), signal);
     if (!current) {
       for (const path of this.#list("clash")) if (this.#pendingLog(path)) this.held.set(path, "clash");
       return false;
@@ -435,11 +436,11 @@ export class Exchange {
     return !pending.some(path => this.#pendingLog(path));
   }
 
-  async #inspect(signal: AbortSignal) {
+  async #inspect(signal: AbortSignal, extra?: readonly string[]) {
     const { folder, guard } = this.#is;
     this.#guard = guard;
     this.#generation = guard.generation;
-    const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
+    const candidates = extra ?? (this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open);
     const paths = [...candidates].filter(path => {
       const why = neverMoves(path);
       return !why || why === "name" && folder.blocked.has(path) && Buffer.from(path).toString() === path;
@@ -448,7 +449,7 @@ export class Exchange {
     const ignored = await ignoredPaths(this.#is, paths, this.#rules, signal);
     this.#authorized();
     for (const path of paths) this.#coverage.set(path, ignored && ignored.has(path));
-    this.#refresh = !ignored;
+    if (!extra) this.#refresh = !ignored;
   }
 
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {
@@ -778,95 +779,81 @@ export class Exchange {
 
   async #clashes(signal: AbortSignal) {
     const { repo, copy, folder, port, waits, note, guard, passed } = this.#is;
-    const mergedPaths: { path: string }[] = [];
-    const verify = async () => {
-      await copy.verify(signal);
-      this.#authorized();
-    };
-    const decode = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("utf8");
-    for (const path of await this.#objects(this.#list("clash"), signal)) {
-      let ours: Buffer | null;
-      try { ours = await folder.frozen(path); }
-      catch (error) { this.held.set(path, fileIssue(error)); continue; }
-      const baseOid = this.#apart.get(path);
-      if (!ours) throw new GitError("damaged");
-      const found: Uint8Array[] = [];
-      for await (const object of repo.objects([this.#there.get(path)!, ...baseOid ? [baseOid] : []].map(oid => ({ oid })), { signal })) {
-        if (!object) throw new GitError("damaged");
-        found.push(object.bytes);
-      }
-      this.#authorized();
-      const theirs = found[0]!, base = found[1] ?? null;
-      const kind = /\.(?:md|markdown)$/i.test(path) ? "note" : /\.canvas$/i.test(path) ? "canvas" : null;
-      if (kind && (await this.#conversions.changes(repo, path, theirs, signal) || await this.#conversions.changes(repo, path, ours, signal))) {
-        this.held.set(path, "type-off");
+    const merged: { path: string; gone?: true }[] = [];
+    const verify = async () => { await copy.verify(signal); this.#authorized(); };
+    for (const path of this.#list("clash")) {
+      if (!port.join) { this.held.set(path, "clash"); continue; }
+      const base = this.#apart.get(path) ?? null, peer = this.#there.get(path) ?? null;
+      const pending = folder.joining.get(path);
+      const oid = () => folder.files.get(path)?.oid ?? null;
+      const seen = oid();
+      if (pending && (pending.base !== base || pending.peer !== peer || pending.result !== seen)) {
+        this.held.set(path, "clash");
         continue;
       }
-      if (kind && isUtf8(ours) && isUtf8(theirs) && (!base || isUtf8(base))) {
-        const result = merge(kind, { base: base ? decode(base) : null, ours: decode(ours), theirs: decode(theirs) });
-        if (result.clashes.length === 0) {
-          const later = waits(path);
-          if (later) { this.held.set(path, later); continue; }
-          if ((await folder.inUse([path])).size) { this.held.set(path, "busy"); continue; }
-          const incoming: Moving = { path, gone: false, ignored: this.ignored(path), tracked: true, version: this.#there.get(path)! };
-          const judged = await guard.coming([incoming], signal);
-          this.#authorized();
-          const refused = judged.get(path);
-          if (refused && refused !== "restore") { this.held.set(path, refused); continue; }
-          if (this.#touched.has(path)) continue;
-          const mergedBytes = Buffer.from(result.text, "utf8");
-          const mergedOid = blobId(repo.objectFormat, mergedBytes);
-          if (Buffer.compare(mergedBytes, ours) === 0) {
-            this.#apart.delete(path);
-            this.#dirty = true;
-            mergedPaths.push({ path });
-            continue;
+      const current = () => !signal.aborted && !this.#touched.has(path) && guard === this.#is.guard &&
+        guard.generation === this.#generation && guard.privacy(path) === "shared" && !waits(path);
+      const allowCopy = async (name: string) => {
+        if (!current() || neverMoves(name) || !await folder.eligible(name)) return false;
+        await this.#inspect(signal, [name]);
+        return current() && this.ignored(name) === false && guard.privacy(name) === "shared";
+      };
+      let installed = false;
+      try {
+        const ours = await folder.prior(path);
+        const entry = await versions(repo, path, ours, base, peer, signal);
+        if (!entry) { this.held.set(path, "too-large"); continue; }
+        if (ours && await this.#conversions.changes(repo, path, ours, signal) ||
+            entry.theirs.bytes && await this.#conversions.changes(repo, path, entry.theirs.bytes, signal)) {
+          this.held.set(path, "type-off"); continue;
+        }
+        const land = async (name: string, bytes: Uint8Array | null) => {
+          if (name !== path || installed || !current() || !await this.#approved([path], signal)) return false;
+          const expected = bytes && blobId(repo.objectFormat, bytes);
+          if (pending && pending.result !== expected) return false;
+          if (bytes && (bytes.length > most || await this.#conversions.changes(repo, path, bytes, signal))) return false;
+          await verify();
+          if (!current()) return false;
+          if (expected === seen) return installed = true;
+          const install = async (ready?: () => boolean) => {
+            await folder.put(path, seen, bytes, async () => { await passed("written"); await verify(); },
+              () => current() && (!ready || ready()), { base, peer });
+          };
+          if (note && isNote(path)) {
+            if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return false; }
+          } else {
+            if (ours) await guard.beforeWrite(path, ours, "carrier");
+            await install();
           }
-          const seen = folder.files.get(path)?.oid ?? null;
-          try {
-            await copy.verify(signal);
-            this.#authorized();
-            const install = async (ready?: () => boolean) => {
-              await folder.put(path, seen, mergedBytes, async () => {
-                await passed("written");
-                await verify();
-              }, ready);
-            };
-            if (note && isNote(path)) {
-              if (!await note(path, seen, mergedBytes, install, guard)) { this.held.set(path, "open"); continue; }
-            } else {
-              if (seen) await guard.beforeWrite(path, ours, "carrier");
-              await install();
-            }
-            await passed("landed");
-            const { doubtful } = await folder.recover();
-            this.#uncertain(doubtful);
-            await folder.look([path], signal, failedPath => this.held.set(failedPath, "busy"), this.#there);
-            this.#uncertain(await folder.finish());
-            if (!this.held.has(path) && folder.files.get(path)?.oid === mergedOid) {
-              this.#touched.delete(path);
-              this.#apart.delete(path);
-              this.#dirty = true;
-              mergedPaths.push({ path });
-            }
-          } catch (error) {
-            if (folder.pending) {
-              const { doubtful } = await folder.recover();
-              this.#uncertain(doubtful);
-              this.#uncertain(await folder.finish());
-            }
-            this.held.set(path, fileIssue(error));
-          }
+          await passed("landed");
+          this.#uncertain((await folder.recover()).doubtful);
+          await folder.look([path], signal, failed => this.held.set(failed, "busy"), this.#there);
+          if (this.held.has(path) || oid() !== expected || !await folder.unchanged(path)) return false;
+          this.#touched.delete(path);
+          return installed = current();
+        };
+        const [result] = await port.join([entry], signal, { land, current, copy: allowCopy });
+        if (!result || result.path !== path || "hold" in result || !installed || !current() ||
+            (result.bytes && blobId(repo.objectFormat, result.bytes)) !== oid() || !await this.#approved([path], signal)) {
+          if (!this.held.has(path)) this.held.set(path, result && "hold" in result ? result.hold : "clash");
           continue;
         }
+        await verify();
+        await folder.confirmJoin(path);
+        this.#apart.delete(path);
+        this.#dirty = true;
+        merged.push(result.bytes ? { path } : { path, gone: true });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (folder.pending) this.#uncertain((await folder.recover()).doubtful);
+        this.held.set(path, fileIssue(error));
       }
-      this.held.set(path, "clash");
-      port.clashed?.(path, base, ours, theirs);
     }
-    if (mergedPaths.length) {
+    if (merged.length) {
       this.#settle();
+      await this.#judge("going", this.#list("out"), signal);
       await this.#save(signal);
-      port.brought(mergedPaths, true);
+      port.brought(merged, true);
     }
   }
 

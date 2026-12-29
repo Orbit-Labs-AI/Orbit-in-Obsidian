@@ -1,13 +1,19 @@
 import {
-  checked, collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
+  checked, collection, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
   type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
+import { recordRule } from "./access.ts";
+import type { Guard } from "./guard.ts";
 import { managedNotes } from "./docmodel.ts";
 import { fileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import type { CarrierPort, HeldWhy } from "./sync.ts";
 
+export async function checksum(bytes: Uint8Array) {
+  const hash = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+}
 export const conflictLimits = { page: 200, line: 400, passage: 20_480, perFile: 100 } as const;
 const path = text(4_000, { en: "Path in the vault", zh: "仓库内的路径" });
 const shared = key("conflict", { en: "Shared conflict", zh: "共享冲突编号" });
@@ -61,6 +67,7 @@ export const conflictReceipts = collection({
     intent: shape({ review, choice, before: orNull(sum), after: orNull(sum), request: maybe(sum) }), stage: one("prepared", "saved"), binding: maybe(sum), actor: maybe(sum), guarded: maybe(flag()),
   },
 });
+export const conflictAuthority = { ...recordRule(conflicts, "owner"), id: "sync.conflicts" } as const;
 export const conflictCollections = [conflictReceipts, conflicts] as const;
 export const conflictEvents = [
   event({ id: "sync.conflict-chosen", feature: "sync.conflict-safe-choice", name: { en: "A version was chosen", zh: "已作出选择" }, of: conflicts, is: "changed", fields: ["choice"] }),
@@ -145,10 +152,6 @@ export const oldConflictWriter = oldWriter(conflicts, "sync.conflict-records");
 export const conflictHistory = give(oldKinds, {
   id: "sync.old-conflicts", feature: oldConflictWriter.team.feature, data: { feature: oldConflictWriter.team.feature },
 });
-export const conflictOperations = {
-  importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
-  keepConflictReceipt, listConflicts, readConflict, recordConflict, resolveFileConflict, showConflicts,
-};
 export const conflictNotes = give(managedNotes, { id: "sync.conflict-notes", feature: "sync.conflict-safe-choice", data: {} });
 export const conflictDialog = dialog({
   id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "large", input: showConflicts.input,
@@ -156,7 +159,6 @@ export const conflictDialog = dialog({
 export const conflictWays = [
   way("menu", showConflicts, { id: "sync.conflicts-in-editor", at: "editor", group: "open", name: showName }),
   way("menu", showConflicts, { id: "sync.conflicts-in-file", at: "file", group: "open", name: showName }),
-  command(showConflicts, { input: {} }),
 ] as const;
 export const conflictWaiting = give(waiting, {
   id: "sync.conflict-todos", feature: "sync.conflict-todo", data: {}, name: { en: "Conflicts to settle", zh: "待处理的同步冲突" },
@@ -177,19 +179,26 @@ export type Landing = { readonly path: string } & (
   | { readonly hold: HeldWhy }
   | { readonly bytes: Uint8Array | null; readonly records: readonly Key<"conflict">[] }
 );
-export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal) => Promise<readonly Landing[]>;
+export interface JoinTurn {
+  land(path: string, bytes: Uint8Array | null): Promise<boolean>;
+  copy(path: string): Promise<boolean>;
+  current(): boolean;
+}
+export type JoinConflicts = (batch: readonly Divergence[], signal: AbortSignal, turn?: JoinTurn) => Promise<readonly Landing[]>;
 
 export type JoiningPort = CarrierPort & { readonly join?: JoinConflicts };
 
 export interface ConflictFiles {
-  connect(join: JoinConflicts, changed: () => void): () => void;
+  connect(join: JoinConflicts, changed: () => void, guard?: () => Guard | undefined): () => void;
+  backed?(path: string, previous: Uint8Array): () => void;
   local(signal: AbortSignal): Promise<readonly string[]>;
   syncCopy?(path: string): boolean;
   inspect(path: string, by: By, signal: AbortSignal): Promise<ConflictVersion>;
-  preserve(path: string, version: ConflictVersion, signal: AbortSignal): Promise<Of<typeof copy>>;
+  preserve(path: string, version: ConflictVersion, signal: AbortSignal, permit?: JoinTurn["copy"]): Promise<Of<typeof copy>>;
   replace(path: string, seen: ConflictVersion, next: Uint8Array | null, by: By, signal: AbortSignal,
     review?: { readonly guardKept: boolean; readonly check: () => void }): Promise<boolean>;
   dismissLocal?(id: string, binding: string, signal: AbortSignal): Promise<void>;
+  beside?(first: Of<typeof copy>, second: Of<typeof copy>, signal: AbortSignal): Promise<void>;
 }
 export const conflictFiles = service<ConflictFiles>("sync.conflict-files", {
   en: "Files are unavailable here. Both versions are kept.", zh: "当前无法访问文件。两版内容都已保留。",

@@ -46,7 +46,7 @@ class Road implements Transport {
 }
 
 async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"] } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard"].includes(of.id)), "me");
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id)), "me");
   device.setup = () => ({
     person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
