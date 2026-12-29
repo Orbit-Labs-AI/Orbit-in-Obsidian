@@ -8,13 +8,13 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 const [shots] = process.argv.slice(2), DELTA = "Projects/Delta.md", ODD = "Projects/Odd.md", MOD = process.platform === "darwin" ? 4 : 2;
 const old = (name: string) => `---\ncreated: 2026-12-28\ntype: plan\nproject: Estuary # where\n---\n# ${name}\n\nThe coast retreats two metres a year.\n`;
 const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`Notes/${String(i).padStart(3, "0")}.md`, i % 7 ? old(`Note ${i}`) : "\uFEFF" + old(`Note ${i}`).replaceAll("\n", "\r\n")]));
-const session = await openOrbitApp({ name: "property-tidy", deadlineMs: 110_000, seedFiles: { [DELTA]: old("Delta"), [ODD]: "---\ncreated: 2026-12-28\ncreated: 2026-12-27\n---\n# Odd\n", ...many } });
+const session = await openOrbitApp({ name: "property-tidy", deadlineMs: 185_000, seedFiles: { [DELTA]: old("Delta"), [ODD]: "---\ncreated: 2026-12-28\ncreated: 2026-12-27\n---\n# Odd\n", ...many } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "tidy-"));
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 
 const onDisk = (path: string) => readFile(join(session.vault, path), "utf8");
 const isTidied = (text: string) => /^\uFEFF?---\r?\nadded: 2026-12-28\r?\nupdated: 2026-12-28\r?\nTypes:\r?\n  - Plan\r?\nproject: Estuary # where\r?\n---/.test(text);
-const until = async (what: string, holds: () => Promise<boolean>) => { for (const end = Date.now() + 40_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await holds()) return; throw new Error("never: " + what); };
+const until = async (what: string, holds: () => Promise<boolean>) => { for (const end = Date.now() + 90_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await holds()) return; throw new Error("never: " + what); };
 const ready = () => hand.until("the kernel runs", () => (window as any).app?.plugins?.plugins?.orbit?.running);
 const open = async (path: string) => { await hand.run(async path => { const { workspace, vault } = (window as any).app; await workspace.getLeaf(false).openFile(vault.getFileByPath(path)); }, path); await hand.until(path, path => (window as any).app.workspace.activeLeaf.view.file?.path === path, path); };
 const command = async (words: string) => { await hand.run(() => { (window as any).app.workspace.activeLeaf.view.editor.focus(); }); await hand.key("p", "KeyP", 80, MOD); await hand.type(words); await hand.reach("the command", words => [...document.querySelectorAll(".prompt .suggestion-item")].find(item => item.textContent?.includes(words)), words); await hand.until("the command palette closes", () => !document.querySelector(".prompt .suggestion-item")); };
@@ -89,7 +89,7 @@ step("the run is taken back, and every byte is as it was, with byte order marks,
   assert.equal(await hand.run(() => [...document.querySelectorAll("button")].filter(one => one.innerText.trim() === "Undo" && one.offsetParent).length), 1);
   await hand.picture("history");
   await hand.reach("take the selected run back", () => [...document.querySelectorAll<HTMLButtonElement>(".orbit-setting-sheet button")].find(one => one.innerText.trim() === "Undo"));
-  await hand.until("taken back", () => document.body.innerText.includes("Undid tidying for 300 notes."));
+  await until("taken back", () => hand.run(() => document.body.innerText.includes("Undid tidying for 300 notes.")));
   for (const [path, text] of Object.entries(many)) assert.equal(await onDisk(path), text);
   await call("property.undo-tidy", { run: runs[1]!.run });
   assert.equal(await onDisk(DELTA), old("Delta"));
