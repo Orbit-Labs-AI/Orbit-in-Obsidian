@@ -112,7 +112,7 @@ const BoardPage = component({
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
     if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
     if (!item) return
-    const opens = event.key === "s" ? steps(board, item) : !board.mayEdit(item) ? undefined : event.key === "d" ? due(board, item) : event.key === "a" && board.people ? who(board, item) : event.key === "p" ? project(board, item) : undefined
+    const opens = event.key === "s" ? (board.stepsOf(item).some(step => !step.destroys) ? steps(board, item) : undefined) : event.key === "d" ? (board.mayField(item, "due") ? due(board, item) : undefined) : event.key === "a" && board.people ? (board.mayField(item, "assignees") ? who(board, item) : undefined) : event.key === "p" ? (board.mayField(item, "project") ? project(board, item) : undefined) : undefined
     if (opens) { take(); opens(from) }
   })
 

@@ -1,6 +1,5 @@
 import type { ItemNow, Seen, Step } from "../../../contracts/detail.ts"
-import { archiveTask, deleteTask, priorities, restoreTask, statuses, taskFields } from "../../../contracts/task.ts"
-import { act } from "../../../contracts/detail.ts"
+import { priorities, statuses, taskFields, type Task } from "../../../contracts/task.ts"
 import { asking, compared, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
 import { AlertBar, asWritten, Button, component, dateSlip, EditableWord, fill, h, ItemLink, menu, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
@@ -90,36 +89,45 @@ export const priority = (board: Board, item: Item): Opens => menu(() => Object.e
 })))
 
 export const stateWord = (board: Board, item: Item): Child => {
-  return item.status === "archived" ? sentence(pair(archived), {}) : h(EditableWord, { name: pair(taskFields.status), value: pair(statuses[item.status]), change: { slip: (close: () => void) => h(StepSlip, { board, item, close }) } })
+  if (item.status === "archived") return sentence(pair(archived), {})
+  const label = pair(statuses[item.status])
+  return !board.stepsOf(item).some(step => !step.destroys) ? sentence(label, {}) : h(EditableWord, { name: pair(taskFields.status), value: label, change: { slip: (close: () => void) => h(StepSlip, { board, item, close }) } })
 }
 export const dueWord = (board: Board, item: Item, value: Words | undefined, late: boolean): Child =>
-  !board.mayEdit(item) ? value && sentence(value, {}) : h(EditableWord, { name: pair(taskFields.due), ...value && { value }, missing: pair(taskKind.fields.due.none), tone: late ? "crit" : "ink", change: { slip: (close: () => void) => dueSlip(board, item, close) } })
+  !board.mayField(item, "due") ? value && sentence(value, {}) : h(EditableWord, { name: pair(taskFields.due), ...value && { value }, missing: pair(taskKind.fields.due.none), tone: late ? "crit" : "ink", change: { slip: (close: () => void) => dueSlip(board, item, close) } })
 export const whoWord = (board: Board, item: Item): Child => {
   const some = board.alone ? item.assignees.filter(one => one.to === "agent") : item.assignees
   if (board.alone && !some.length) return null
   const names = some.map(one => board.person(one)), value: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined, name = pair(board.alone ? taskKind.fields.assignees.alone : taskKind.fields.assignees.name)
-  return !board.mayEdit(item) ? value && sentence(value, {}) : h(EditableWord, { name, ...value && { value }, missing: pair(taskKind.fields.assignees.none), change: { slip: pick(board, item, "assignees") } })
+  return !board.mayField(item, "assignees") ? value && sentence(value, {}) : h(EditableWord, { name, ...value && { value }, missing: pair(taskKind.fields.assignees.none), change: { slip: pick(board, item, "assignees") } })
 }
 export const priorityWord = (board: Board, item: Item): Child => {
   if (item.row.priority === "none") return null
   const value = pair(priorities[item.row.priority])
-  return !board.mayEdit(item) ? sentence(value, {}) : h(EditableWord, { name: pair(taskFields.priority), value, tone: item.row.priority === "urgent" ? "warn" : "ink", change: { slip: (close: () => void) => h(Segmented, { label: pair(taskFields.priority), along: "column", value: state<string>(item.row.priority), options: priorityOptions, onPick: (value: string, event: Event) => { close(); if (value !== item.row.priority) void board.write(item, "priority", value, event) } }) } })
+  return !board.mayField(item, "priority") ? sentence(value, {}) : h(EditableWord, { name: pair(taskFields.priority), value, tone: item.row.priority === "urgent" ? "warn" : "ink", change: { slip: (close: () => void) => h(Segmented, { label: pair(taskFields.priority), along: "column", value: state<string>(item.row.priority), options: priorityOptions, onPick: (value: string, event: Event) => { close(); if (value !== item.row.priority) void board.write(item, "priority", value, event) } }) } })
 }
 export const mark = (item: Item) => h(StateMark, { state: item.row.status, words: "none" })
 
 export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAction[] {
-  const put = (by: typeof archiveTask | typeof restoreTask) => (from: From) => board.act(item, revision => act(by, { tasks: [item.key] }, [revision(item.key)]), from.event, board.isNow(item))
-  const at = (opens: Opens) => ({ event }: From) => opens(board.from(key, event)), below = board.tasks.peek()?.items.some(one => one.parent === item.key && one.status !== "archived")
-  const change: ToolbarAction[] = [
-    { id: "due", icon: "calendar", label: words.due, onPress: at(due(board, item)) }, { id: "priority", icon: "flag", label: words.priority, onPress: at(priority(board, item)) },
-    ...board.people ? [{ id: "who", icon: "user", label: board.alone ? words.agent : words.who, onPress: at(who(board, item)) }] : [],
-    ...board.projects.peek().length ? [{ id: "project", icon: "folder", label: words.project, onPress: at(project(board, item)) }] : [],
-  ]
+  const open: ToolbarAction = { id: "open", icon: "external-link", label: words.open, onPress: () => board.open(item) }
+  const now = board.now(item)
+  if (now?.fate !== "here") return [open]
+  const all = board.stepsOf(item), stepOf = (id: string) => all.find(step => step.id === id)
+  const run = (step: Step, said: (row: Task | undefined) => Words = board.isNow(item)) => (from: From) =>
+    board.act(item, () => step.act({ words: "", along: [] }), from.event, said)
+  const at = (opens: Opens) => ({ event }: From) => opens(board.from(key, event))
+  const states = all.filter(step => !["archive", "unarchive", "delete", "give-back"].includes(step.id))
+  const unarchive = stepOf("unarchive"), archive = stepOf("archive"), giveBack = stepOf("give-back"), del = stepOf("delete")
   return [
-    { id: "open", icon: "external-link", label: words.open, onPress: () => board.open(item) },
-    ...item.status === "archived" ? [{ id: "unarchive", icon: "archive-restore", label: words.unarchive, onPress: put(restoreTask) }] : [
-      { id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }, ...board.mayEdit(item) ? change : [], { id: "archive", icon: "archive", label: words.archive, onPress: below ? at(steps(board, item, "archive")) : put(archiveTask) },
-    ],
-    ...board.stay.may(deleteTask, { tasks: [item.key] }).yes ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(steps(board, item, "delete")) }] : [],
+    open,
+    ...unarchive ? [{ id: "unarchive", icon: "archive-restore", label: words.unarchive, onPress: run(unarchive) }] : [],
+    ...states.length ? [{ id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }] : [],
+    ...board.mayField(item, "due") ? [{ id: "due", icon: "calendar", label: words.due, onPress: at(due(board, item)) }] : [],
+    ...board.mayField(item, "priority") ? [{ id: "priority", icon: "flag", label: words.priority, onPress: at(priority(board, item)) }] : [],
+    ...board.people && board.mayField(item, "assignees") ? [{ id: "who", icon: "user", label: board.alone ? words.agent : words.who, onPress: at(who(board, item)) }] : [],
+    ...board.projects.peek().length && board.mayField(item, "project") ? [{ id: "project", icon: "folder", label: words.project, onPress: at(project(board, item)) }] : [],
+    ...giveBack ? [{ id: "give-back", icon: giveBack.icon, label: pair(giveBack.name), onPress: run(giveBack, () => pair(giveBack.after)) }] : [],
+    ...archive ? [{ id: "archive", icon: "archive", label: words.archive, onPress: archive.along?.items.length ? at(steps(board, item, "archive")) : run(archive) }] : [],
+    ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(steps(board, item, "delete")) }] : [],
   ]
 }
