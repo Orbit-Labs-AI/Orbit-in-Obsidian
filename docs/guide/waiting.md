@@ -40,7 +40,7 @@ Tasks that have open subtasks moving with them, or steps that need a reason, ope
 
 When you cannot handle an entry yet, move it out of the way without changing the underlying task, review, or comment. Your marks sync to your other devices without naming the item.
 
-- Choose **Remind me later** from **More** (or press S on the focused row), then pick **In 1 hour** or **Tomorrow at this time**. The entry moves under **Put off** inside **Put away** and returns to **Waiting** unread when that time arrives, even while the **Inbox** stays open.
+- Choose **Snooze** from **More** (or press S on the focused row), then pick **In 1 hour** or **Tomorrow at this time**. The entry moves under **Snooze** inside **Put away** and returns to **Waiting** unread when that time arrives, even while the **Inbox** stays open.
 - Choose **Put away** from **More** (or press E on the focused row) to move an entry to **Put away** until a new round begins. Inside **Put away**, choose **Put back** (directly on the row or inside **More**, or press the same key again) to restore it.
 - Choose **Mark as read** or **Mark as unread** from **More** (or press U on the focused row in **Waiting**) to change read state, or press **Mark all as read** to mark all unread entries in the current filtered **Waiting** list. An agent's read state is kept separate from yours.
 

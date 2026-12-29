@@ -63,7 +63,7 @@ export const markSeen = operation({
   what: { zh: "记住这台设备上看到了哪里；之后到达的才算新的。", en: "Remembers on this device what has been seen. Only what comes later counts as new." },
   input: shape({ arrived: text(limits.arrived, { zh: "activity.list 给出的位置", en: "The position that activity.list gave" }) }),
   writes: [writes(here, { create: true, fields: ["arrived", "visited"] })],
-  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at himself counts as seen" } },
+  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at themselves counts as seen" } },
 });
 
 // Reading it
@@ -141,7 +141,7 @@ export const activityModule = contract({
     give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
   ],
   skill: {
-    zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说发生过什么；等他处理的事用 inbox.list，某天有什么安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告诉他记录从什么时候起才完整、缺了哪一部分。",
-    en: "Use activity.list when the person asks what has changed, what happened while he was away, or what an agent has done today. It says only what has happened: what waits for him is in inbox.list, what a day holds in calendar.list. If the answer has `since` or anything in `missing`, tell him from when on the record is complete, or which part of it is missing.",
+    zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说明发生过什么；待处理的事项用 inbox.list，某天的安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告知记录从什么时候起完整以及缺少哪一部分。",
+    en: "Use activity.list when the person asks what has changed, what happened while they were away, or what an agent has done today. It says only what has happened: what waits for them is in inbox.list, what a day holds in calendar.list. If the answer has `since` or anything in `missing`, tell them from when the record is complete or which part of it is missing.",
   },
 });
