@@ -61,6 +61,9 @@ export function extractLabelsFromSource(code: string, module: string): LabelPair
   for (const m of code.matchAll(/\["([^"\r\n]+)",\s*"([^"\r\n]*\p{Script=Han}[^"\r\n]*)"\]/gu)) {
     if (!/\p{Script=Han}/u.test(m[1]!)) add(m[2]!, m[1]!);
   }
+  for (const m of code.matchAll(/\bsaid\("([^"\r\n]*\p{Script=Han}[^"\r\n]*)",\s*"([^"\r\n]+)"\)/gu)) {
+    add(m[1]!, m[2]!);
+  }
   const split = /"?(zh|en)"?\s*:\s*\{([^{}]*)\}\s*,\s*"?(zh|en)"?\s*:\s*\{([^{}]*)\}/g;
   const rest = code.replace(split, (match, first, left, second, right) => {
     if (first === second) return match;
