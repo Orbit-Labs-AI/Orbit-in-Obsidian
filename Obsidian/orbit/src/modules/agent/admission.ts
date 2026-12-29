@@ -1,5 +1,6 @@
 import { BUILT_IN, cannot, isActive, requests, standsAs, type Terms } from "../../contracts/agent.ts";
-import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { comments } from "../../contracts/comment.ts";
+import { isWhole, type Ask, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Tx } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 
@@ -29,9 +30,14 @@ export function keepsWish({ ask: { wish } }: NewRequest, terms: Terms): void {
   if ((wish.model !== null && wish.model !== terms.model) || (wish.thinking !== null && wish.thinking !== terms.thinking)) throw cannot("unavailable");
 }
 
-const noteOf = (place: string): readonly Key[] => {
-  const file = read(place as Place)?.file;
-  return file?.startsWith("file:") ? [file as Key] : [];
-};
-export const itemsOf = ({ ask }: NewRequest): readonly Key[] =>
-  [...new Set(ask.about.flatMap(({ on }): readonly Key[] => on.to === "item" ? [on.item] : on.to === "file" ? [on.file] : on.to === "place" ? noteOf(on.place) : []))];
+function itemOf({ on }: Handle): Key | undefined {
+  if (on.to === "item") return on.item;
+  const file = on.to === "file" ? on.file : on.to === "place" ? read(on.place as Place)?.file : undefined;
+  return file?.startsWith("file:") ? file as Key : undefined;
+}
+export const itemsOf = ({ ask }: NewRequest): readonly Key[] => [...new Set(ask.about.flatMap(handle => itemOf(handle) ?? []))];
+/** Where the answer will stand: only at a private place may the run see what is private. A comment that isn't posted yet will stand where the next handle says. */
+export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">): Key | undefined {
+  const at = itemOf(first);
+  return second && at?.startsWith("comment:") && !look.get(comments, at as Key<"comment">) ? itemOf(second) : at;
+}
