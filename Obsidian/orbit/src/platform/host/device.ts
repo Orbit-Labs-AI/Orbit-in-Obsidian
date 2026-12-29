@@ -61,8 +61,11 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
       if (!text.startsWith(prefix) || device.key !== id) throw new Error("Wrong log signing context");
       return (await device.sign("log", text.slice(prefix.length))).signature;
     },
-    async check(text, seal, act) {
-      return seal.seal === id && device.key === id && act.device === device.id && act.by.person === person && authentic(text, seal);
+    async check(text, { seal, sig }, act, vouches) {
+      if (device.key !== id || !/^[\w-]{43}$/.test(seal) || !/^[\w-]{86}$/.test(sig)) return false;
+      if (seal === id ? act.device !== device.id || act.by.person !== person : !vouches?.(seal, act.device, act.by.person)) return false;
+      const key = await crypto.subtle.importKey("raw", decode(seal), "Ed25519", false, ["verify"]);
+      return crypto.subtle.verify("Ed25519", key, decode(sig), utf8.encode(text));
     },
   };
 }

@@ -172,6 +172,7 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
         hookStatus: hook(),
         lastPrivateSort: latest?.at ? { at: latest.at, moved: latest.moved.length, removed: latest.removed.length,
           secrets: latest.secrets, waiting: latest.waiting, failed: latest.failed } : null,
+        hasAcceptedErases: context.acceptedErases().size > 0,
       };
     },
   };

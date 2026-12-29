@@ -61,7 +61,9 @@ test("live repository passes provenance guard cleanly via API and CLI", () => {
   assert.equal(report.ok, true, report.errors.join("\n"));
   assert.ok(report.scannedFiles > 50);
   assert.ok(report.checks.lockfileLicenses.checkedPackages > 0);
-  assert.equal(report.checks.skillsAttribution.bundled, false);
+  assert.equal(report.checks.skillsAttribution.bundled, true);
+  assert.equal(report.checks.skillsAttribution.ok, true);
+  assert.deepEqual(report.checks.skillsAttribution.errors, []);
 
   const proc = spawnSync(process.execPath, [guardScript, "--json"], { encoding: "utf8" });
   assert.equal(proc.status, 0, proc.stderr);

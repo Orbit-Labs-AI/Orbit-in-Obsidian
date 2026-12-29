@@ -29,7 +29,7 @@ export interface Keys {
   readonly id: string;
   sign(text: string): Promise<string>;
   authentic?(text: string, seal: Seal & { readonly sig: string }): Promise<boolean>;
-  check(text: string, seal: Seal & { readonly sig: string }, act: Act): Promise<boolean>;
+  check(text: string, seal: Seal & { readonly sig: string }, act: Act, vouches?: (key: string, device: string, person: string) => boolean): Promise<boolean>;
 }
 
 export interface Carrier {

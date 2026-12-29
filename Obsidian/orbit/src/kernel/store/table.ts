@@ -128,11 +128,15 @@ export class Table {
     return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
   }
 
-  erase(id: string): void {
-    if (this.rows.delete(id)) {
-      this.dirty.add(id);
-      this.#ordered = undefined;
-    }
+  #isPrivate(row: Row): boolean { return this.#order.personal.has(row.last.act); }
+
+  erase(id: string, mine?: boolean): boolean {
+    const row = this.rows.get(id);
+    if (!row || (mine !== undefined && this.#isPrivate(row) !== mine)) return false;
+    this.rows.delete(id);
+    this.dirty.add(id);
+    this.#ordered = undefined;
+    return true;
   }
 
   #prior(id: string, path: string, value: unknown, removed: readonly string[]): Head["prior"] {
@@ -167,7 +171,11 @@ export class Table {
     }
   }
   fold(stamp: Stamp, change: Change, twin = false): void {
-    if (this.#order.erased.has(this.of.id + "/" + change.id)) return this.erase(change.id);
+    const mine = this.#order.personal.has(stamp.act);
+    if (this.#order.erasedScope(mine).has(this.of.id + "/" + change.id)) {
+      this.erase(change.id, mine);
+      return;
+    }
     const { id, made, set, old } = change;
     const chosen = this.#order.stamp(stamp);
     let row = this.rows.get(id);
@@ -342,9 +350,12 @@ export class Table {
     return row.deleted = !!gone?.length && gone.every(h => h.value) && gone.some(h => !this.#since(row.id, h).length);
   }
   fate(id: string): "here" | "deleted" | "travelling" | "erased" {
-    if (this.#order.erased.has(this.of.id + "/" + id)) return "erased";
-    const row = this.rows.get(id);
-    return !row || this.missing(id).length ? "travelling" : this.#hidden(row) ? "deleted" : "here";
+    const row = this.rows.get(id), key = this.of.id + "/" + id;
+    if (row) {
+      if (this.#order.erasedScope(this.#isPrivate(row)).has(key)) return "erased";
+      return this.missing(id).length ? "travelling" : this.#hidden(row) ? "deleted" : "here";
+    }
+    return this.#order.isErased(key) ? "erased" : "travelling";
   }
   get(id: string): Rec<any> | undefined {
     const row = this.rows.get(id);
@@ -404,11 +415,11 @@ export class Table {
     }
     const revision = this.#revisionOf(id);
     const about = Object.freeze({ of: this.of.id, get revision() { return revision(); }, made: freeze(this.#shown(row, row.made ?? row.last, true)),
-      last: freeze(this.#shown(row, row.last)), private: this.#order.privateIds.has(id), open: freeze(open) });
+      last: freeze(this.#shown(row, row.last)), private: this.#isPrivate(row), open: freeze(open) });
     return row.shown = freeze({ [this.#key]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {
-    return this.#ordered ??= [...this.rows.values()].sort((a, b) => Number(this.#order.privateIds.has(a.id)) - Number(this.#order.privateIds.has(b.id)) || created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id);
+    return this.#ordered ??= [...this.rows.values()].sort((a, b) => Number(this.#isPrivate(a)) - Number(this.#isPrivate(b)) || created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id);
   }
   *deletedOf(): Iterable<Rec<any>> {
     for (const id of this.#ids()) {
