@@ -46,7 +46,9 @@ The dialogs are `model.pick`, `model.terms` and `model.month` ([dialogs.ts](dial
 
 `model.list-usage` counts by model and account. A request without a complete count stands there at its highest estimate (`atMost`). If the provider turned the newest question of an account away with 402 or 429, `model.list-accounts` says `usedUp` until another one is sent. Neither the page nor the check of a key can see how much credit is left.
 
-On a phone the page says in one sentence that accounts are connected on a computer.
+An agent can choose a model or stop sending with an account. `model.choose` returns `back`, the input to restore the previous choice, including no choice. Only the person can choose the payer or agree to send. Withdrawing permission leaves no Undo that an agent can use to restore it; agreeing again requires the person to see the terms.
+
+On a phone or tablet, use the same page to connect a Google, Anthropic or OpenAI API key, choose the model and payer, read the destination and agree. The monthly estimate and limit apply to this device. The answer length is a personal setting. The worker uses the web, not an external program. Signing in through another program requires a computer.
 
 ## Tests
 
