@@ -207,7 +207,7 @@ test("marks clear within a second after archived or deleted notes return, and fo
       const clean = link.split("#")[0]!.split("|")[0]!.trim();
       if (vaultRef.service.get(clean)) return clean;
       if (vaultRef.service.get(clean + ".md")) return clean + ".md";
-      const match = vaultRef.service.all().find(f => !f.folder && (f.path.endsWith("/" + clean + ".md") || f.path.endsWith("/" + clean)));
+      const match = [...vaultRef.service.all()].find(f => !f.folder && (f.path.endsWith("/" + clean + ".md") || f.path.endsWith("/" + clean)));
       return match ? match.path : null;
     },
     watch(changed) {
@@ -320,6 +320,49 @@ test("5,000 links in a note stay under 16 ms per frame on open, scroll, edit and
   assert.ok(editSyncMs < 16, `edit sync took ${editSyncMs.toFixed(2)}ms (budget 16ms)`);
 
   await world.run();
+  stop();
+  await device.close();
+});
+
+test("large note with a fenced code block spanning lines 10..4900 suppresses marks inside the fence while marking outside under 16 ms", { tags: ["lifecycle.link-marks"] }, async () => {
+  const world = new World(14);
+  const device = new MarksDevice(world, { language: "en" });
+  const { vault } = device;
+  vault.seed("Archive/Old.md", "# Old");
+  vault.seed("Live.md", "# Live");
+  await device.open();
+  await world.run();
+
+  const lines: string[] = [];
+  for (let i = 0; i < 5000; i++) {
+    if (i === 10) lines.push("```markdown");
+    else if (i === 4900) lines.push("```");
+    else lines.push(`- Line ${i}: [[Old]] and [[Live]]`);
+  }
+  const big = lines.join("\n");
+  const code = await linkMarksCode(device);
+  const midOffset = big.indexOf("- Line 2500:");
+  const endOffset = big.indexOf("- Line 4905:");
+  const pane = new FakePane(big, { note: "HugeFence.md", mode: "live", visible: [{ from: 0, to: 180 }] });
+
+  const t0 = performance.now();
+  const stop = code.watch(pane);
+  const openMs = performance.now() - t0;
+  assert.ok(pane.marks.length > 0, "links before line 10 must be marked");
+  assert.ok(openMs < 16, `open took ${openMs.toFixed(2)}ms (budget 16ms)`);
+
+  const s0 = performance.now();
+  pane.scroll(midOffset, midOffset + 1200);
+  const midMs = performance.now() - s0;
+  assert.equal(pane.marks.length, 0, "links inside fenced code block spanning lines 10..4900 must stay unmarked");
+  assert.ok(midMs < 16, `mid scroll took ${midMs.toFixed(2)}ms (budget 16ms)`);
+
+  const s1 = performance.now();
+  pane.scroll(endOffset, Math.min(big.length, endOffset + 1200));
+  const endMs = performance.now() - s1;
+  assert.ok(pane.marks.length > 0, "links after closing fence at line 4900 must be marked");
+  assert.ok(endMs < 16, `end scroll took ${endMs.toFixed(2)}ms (budget 16ms)`);
+
   stop();
   await device.close();
 });

@@ -2,8 +2,7 @@ import { archiveTask, deleteTask, restoreTask, tasks, type TaskField, type TaskK
 import type { Reference, References } from "../../contracts/reference.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { Context, Look } from "../../kernel/index.ts";
-import { identities } from "../../shared/held.ts";
-import { mayChangeTask } from "./rights.ts";
+import { mayChangeTask, type TaskRecordChange } from "./rights.ts";
 import { changed } from "./work.ts";
 
 const stay = {
@@ -24,24 +23,23 @@ function returning(keys: readonly FileKey[], look: Look): Reference[] {
 }
 
 export function taskReferences(context: Context): References {
-  const who = identities(context.workspace.kind, context.me, context.device);
   return (keys, look, action) => {
     const found: Reference[] = [];
     if (!keys.length) return found;
     if (action === "restore") return returning(keys, look);
     const matches = new Set<string>(keys);
     const solo = context.workspace.kind === "solo" && look.by.person === context.me;
-    const actor = { ...look.by, device: context.device, maintains: solo, solo };
+    const actor = { ...look.by, device: context.device, maintains: solo, solo, now: context.now(), restores: false };
     const written = (key: TaskKey) => (field: TaskField, member?: string) => look.wrote(tasks, key, field, member);
     for (const row of look.all(tasks)) {
       const files = row.home ? [row.home.file, ...row.files] : row.files;
       if (!files.some(file => matches.has(file))) continue;
       const change = {
-        key: row.key, before: row, who, wrote: written(row.key),
-        other(of: typeof tasks, key: TaskKey) {
+        key: row.key, before: row, wrote: written(row.key),
+        other: ((of: typeof tasks, key: TaskKey) => {
           const before = look.get(of, key);
           return before ? { before, wrote: written(key) } : null;
-        },
+        }) as TaskRecordChange["other"],
       };
       const allowed = action === "delete" ? mayChangeTask({ ...change, is: "delete" }, actor)
         : mayChangeTask({ ...change, is: "change", field: "archived", old: row.archived, new: true }, actor);

@@ -489,14 +489,14 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
       if (row.action === "delete") {
         if (row.folder) {
           deletedFolders.push(normalizeSlash(row.path));
-        } else if (!outcome?.back?.[row.path] && !vault?.get(row.path)) {
+        } else if (!outcome?.back?.includes(row.path) && !vault?.get(row.path)) {
           addTombstone(row.path, "deleted");
         }
       } else {
         const dest = normalizeSlash(outcome?.destination || row.destination);
         if (row.folder) {
           archivedFolders.push({ prefix: normalizeSlash(row.path), dest });
-        } else if (!outcome?.back?.[row.path] && !vault?.get(row.path) && inArchive(dest, archive)) {
+        } else if (!outcome?.back?.includes(row.path) && !vault?.get(row.path) && inArchive(dest, archive)) {
           addTombstone(row.path, "archived");
         }
       }
@@ -584,14 +584,14 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     });
   };
 
+  context.hear(filesChanged, refreshAll);
+  context.hear(surroundingsChanged, refreshAll);
   const globalStops: Stop[] = [
     register.watch(refreshAll),
     context.live(registeredFiles, {}, refreshAll),
     context.live(moves, {}, refreshAll),
     context.live(outcomes, {}, refreshAll),
     context.settings([archiveFolder], refreshAll),
-    context.hear(filesChanged, refreshAll),
-    context.hear(surroundingsChanged, refreshAll),
   ];
   if (linksService) globalStops.push(linksService.watch(refreshAll));
 
