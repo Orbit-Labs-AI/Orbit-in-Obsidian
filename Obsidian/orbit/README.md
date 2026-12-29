@@ -17,7 +17,9 @@ The [store](src/kernel/store/README.md) keeps private work separate. The [file r
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-Moving a note never publishes its private discussions or takes back words already shared. A discussion from the other log is read-only. Start a new discussion on the note to use its current sharing rule.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+
+Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
 ## Decisions in a solo workspace
 
