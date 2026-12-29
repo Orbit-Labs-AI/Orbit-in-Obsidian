@@ -83,7 +83,7 @@ Assigns folders and repositories, follows a folder move or sets a branch and pub
 
 ### Create a project (`project.create`)
 
-Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights. Only maintainers can bind folders or repositories in a team. Agents must ask first.
+Creates a project without merging it with another of the same name. You can undo the changes. In a team, you become the lead. The lead and maintainers can edit, archive, unarchive, delete or restore the project and change its lead and members. The creator can still edit, archive or unarchive it after handing it over. Only maintainers can link folders or repositories in a team. Agents must ask before linking either.
 
 | Property | Value |
 | --- | --- |
@@ -469,7 +469,7 @@ Brings it back out of the trash, or out of the archive when it isn't in the tras
 
 ### Set lead and members of a project (`project.set-people`)
 
-Says whom to ask and who works on it; gives nobody a right.
+Only the lead and maintainers can change the lead or members. Listing someone as a member gives no management rights. Without a lead, any team member can edit, archive or unarchive the project, but only maintainers can assign a lead, change members, delete the project or restore it from the trash.
 
 | Property | Value |
 | --- | --- |
