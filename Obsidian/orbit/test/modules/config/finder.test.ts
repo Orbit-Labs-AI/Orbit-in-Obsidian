@@ -18,7 +18,7 @@ test("finds.ts is finds.jsonl", () => {
   assert.deepEqual(FINDS, readFileSync(new URL("../../../scripts/settings/finds.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line)));
 });
 
-test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", () => {
+test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", { tags: ["config.search"] }, () => {
   const ask = finder(scope());
   assert.equal(idOf(ask("fenzhi").hits[0]!), "setting:git.branch");
   assert.equal(idOf(ask("langauge").hits[0]!), "setting:ui.language");
