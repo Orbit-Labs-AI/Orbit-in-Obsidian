@@ -187,7 +187,7 @@ Keeps one thing that will still matter later, for this person alone; the same se
 | `no-person` | Nobody is known by that ID. For somebody without an account write people/NAME |
 | `no-project` | This project can't be found |
 | `no-source` | Say where it comes from, with the exact words that stand there |
-| `no-time` | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
+| `no-time` | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `not-asked` | Somebody else asked this, so nothing goes into the person's memory |
 | `not-there` | These words don't stand at that place |
 | `not-wanted` | The person has switched off that agents remember. Tell him the sentence, and he can keep it himself |
@@ -582,7 +582,7 @@ Changes every entry that is about it at once; if the new name is there already, 
 | `no-name` | Say what it is about |
 | `no-person` | Nobody is known by that ID. For somebody without an account write people/NAME |
 | `no-project` | This project can't be found |
-| `no-time` | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
+| `no-time` | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `own-name` | People, projects and time keep their names |
 | `own-page` | Members and projects are renamed on their own pages |
 | `secret` | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
@@ -638,7 +638,7 @@ For something that has changed: the old entry ends the day before, the new one b
 | `no-person` | Nobody is known by that ID. For somebody without an account write people/NAME |
 | `no-project` | This project can't be found |
 | `no-source` | Say where it comes from, with the exact words that stand there |
-| `no-time` | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
+| `no-time` | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `not-asked` | Somebody else asked this, so nothing goes into the person's memory |
 | `not-before` | The old entry begins on that day or later, so nothing held before it. Correct it instead |
 | `not-there` | These words don't stand at that place |
@@ -808,7 +808,7 @@ No output.
 | `no-name` | Say what it is about |
 | `no-person` | Nobody is known by that ID. For somebody without an account write people/NAME |
 | `no-project` | This project can't be found |
-| `no-time` | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
+| `no-time` | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `private-source` | A shared memory can only cite sources that everybody can read. |
 | `secret` | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
 | `two-versions` | There are two versions of this memory. Choose one first |

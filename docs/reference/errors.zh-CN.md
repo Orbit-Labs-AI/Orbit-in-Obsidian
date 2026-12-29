@@ -14,9 +14,9 @@
 | `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 2 |
 | `deleted` | 这条记录已删除。 | 8 |
 | `erased` | 这条记录已永久清除，无法恢复。 | 1 |
-| `failed` | Orbit 无法保存此私密文件。 | 1 |
+| `failed` | Orbit 无法保存这个私密文件。 | 1 |
 | `forbidden` | 无法检查权限 | 0 |
-| `full` | 这台设备的存储空间不足，无法保存此文件。请腾出空间后重试。 | 2 |
+| `full` | 这台设备的存储空间不足，无法保存这个文件。请腾出空间后重试。 | 2 |
 | `incomplete` | 这条记录尚不完整，请等缺失的内容到达后再决定。 | 0 |
 | `invalid` | 只有团队设置可以锁定或解除锁定。 | 2 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
@@ -35,7 +35,7 @@
 | `reused` | 另一个请求已使用此键。 | 3 |
 | `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 10 |
 | `stopped` | 操作尚未完成就已停止。 | 1 |
-| `too-large` | 此文件超过 20 MB，无法附加。 | 2 |
+| `too-large` | 这个文件超过 20 MB，无法附加。 | 2 |
 | `too-long` | 操作超时。 | 3 |
 | `too-many` | 本次运行已达到私密提议的数量上限。 | 8 |
 | `uncertain` | 操作可能已经完成，请在重试前检查。 | 3 |
@@ -500,10 +500,10 @@
 | `no-template` | [`template.create-note`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.get`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.insert`](template.zh-CN.md) | 没有这个模板。 |
-| `no-time` | [`memory.create`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 2026-12、2026-W52 或 2026-12-29 |
-| `no-time` | [`memory.rename-subject`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 2026-12、2026-W52 或 2026-12-29 |
-| `no-time` | [`memory.replace`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 2026-12、2026-W52 或 2026-12-29 |
-| `no-time` | [`memory.update`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 2026-12、2026-W52 或 2026-12-29 |
+| `no-time` | [`memory.create`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
+| `no-time` | [`memory.rename-subject`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
+| `no-time` | [`memory.replace`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
+| `no-time` | [`memory.update`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-user` | [`forge.update-item`](forge.zh-CN.md) | GitHub 上没有这个用户。没有发出任何请求。 |
 | `no-view` | [`board.list`](board.zh-CN.md) | 找不到这个视图 |
 | `no-view` | [`board.open`](board.zh-CN.md) | 找不到这个视图 |

@@ -500,10 +500,10 @@ Refusal codes declared by the kernel and by module operations.
 | `no-template` | [`template.create-note`](template.md) | There is no such template. |
 | `no-template` | [`template.get`](template.md) | There is no such template. |
 | `no-template` | [`template.insert`](template.md) | There is no such template. |
-| `no-time` | [`memory.create`](memory.md) | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
-| `no-time` | [`memory.rename-subject`](memory.md) | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
-| `no-time` | [`memory.replace`](memory.md) | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
-| `no-time` | [`memory.update`](memory.md) | Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29 |
+| `no-time` | [`memory.create`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
+| `no-time` | [`memory.rename-subject`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
+| `no-time` | [`memory.replace`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
+| `no-time` | [`memory.update`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-user` | [`forge.update-item`](forge.md) | GitHub knows no such user. Nobody was asked. |
 | `no-view` | [`board.list`](board.md) | This view can't be found |
 | `no-view` | [`board.open`](board.md) | This view can't be found |
