@@ -156,43 +156,6 @@
     gap: 10px;
   }
 
-  .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-thread, > .orbit-dialog-text > .orbit-root > .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .orbit-dialog-text:has(> .orbit-thread, > .orbit-root > .orbit-thread),
-  .orbit-dialog-aside:has(> .orbit-thread, > .orbit-root > .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    block-size: 100%;
-    min-block-size: 0;
-  }
-
-  .orbit-dialog-text:has(> .orbit-thread) > :not(.orbit-thread),
-  .orbit-dialog-text:has(> .orbit-root > .orbit-thread) > :not(.orbit-root),
-  .orbit-dialog-aside:has(> .orbit-thread) > :not(.orbit-thread),
-  .orbit-dialog-aside:has(> .orbit-root > .orbit-thread) > :not(.orbit-root) {
-    flex: none;
-  }
-
-  .orbit-dialog-text:has(> .orbit-root > .orbit-thread) > .orbit-root,
-  .orbit-dialog-aside:has(> .orbit-root > .orbit-thread) > .orbit-root {
-    flex: 1 1 auto;
-    min-block-size: 0;
-  }
-
-  .orbit-dialog-text:has(> .orbit-thread, > .orbit-root > .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action),
-  .orbit-dialog-aside:has(> .orbit-thread, > .orbit-root > .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
-    align-self: flex-start;
-  }
-
-  .orbit-dialog .orbit-disclosure-body .orbit-thread {
-    max-block-size: 60dvh;
-  }
-
   .orbit-dialog-body[inert] {
     position: absolute;
     inset: 0;
@@ -246,8 +209,8 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-dialog[data-short] .orbit-dialog-pages:not(:has(> .orbit-dialog-body:not([inert]) > .orbit-dialog-text > .orbit-thread, > .orbit-dialog-body:not([inert]) > .orbit-dialog-text > .orbit-root > .orbit-thread)),
-  .orbit-dialog[data-short] .orbit-dialog-body:not([inert]):not(:has(> .orbit-dialog-text > .orbit-thread, > .orbit-dialog-text > .orbit-root > .orbit-thread)) {
+  .orbit-dialog[data-short] .orbit-dialog-pages,
+  .orbit-dialog[data-short] .orbit-dialog-body:not([inert]) {
     flex-shrink: 0;
     overflow: visible;
   }
