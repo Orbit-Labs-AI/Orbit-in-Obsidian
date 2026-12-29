@@ -35,6 +35,7 @@ export type PickerPerson = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
   readonly away?: Words | undefined;
   readonly status?: "ready" | "off" | undefined;
@@ -430,7 +431,7 @@ export const PickerList = component({
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),
             createElement("span", ui.at("title"),
-              p ? createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, left: p.left, seal: true })
+              p ? createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, hue: p.hue, left: p.left, seal: true })
                 : option.state ? createElement(StateMark, { state: option.state, label: option.label })
                   : [option.icon && createElement(Icon, { name: option.icon }), createElement("span", { class: "orbit" }, ui.say(option.label))],
               p?.status && createElement("span", ui.at("status", { status: p.status }), ui.say(p.status)),
@@ -688,7 +689,7 @@ export const Picker = component({
       const p = option.person;
       if (p) {
         return createElement("span", ui.at("value-wrap"),
-          createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, left: p.left, seal: true }),
+          createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, hue: p.hue, left: p.left, seal: true }),
           p.away && createElement("span", ui.at("away-inline"), ui.say(p.away)));
       }
       if (option.state) return createElement(StateMark, { state: option.state, label: option.label });

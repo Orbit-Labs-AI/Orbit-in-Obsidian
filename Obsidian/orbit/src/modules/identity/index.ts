@@ -31,12 +31,19 @@ import type {
   Signed,
   Source,
 } from "../../contracts/identity.ts";
+import { maintainers, type Maintainers } from "../../contracts/maintainers.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
+import { fill } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { cardOperations } from "./card/index.ts";
+import { changeGroup, dropGroup, makeGroup } from "./team/groups/change.ts";
+import { addMembers, changeMember, dropMember, type Maintains } from "./team/members/change.ts";
 import { directory } from "./team/members/list.ts";
+import { inTeam } from "./team/members/names.ts";
+import { baseOf } from "./team/members/naming.ts";
+import { W as memberWords } from "./team/members/words.ts";
 import { joinTeam } from "./team/join/join.ts";
 import { acceptDevices, invitation } from "./team/devices/devices.ts";
 import { drawCard } from "./card/view.ts";
@@ -197,6 +204,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     const roster = directory(context, now, me);
+    let chain: Maintainers | undefined;
+    if (team) context.items(maintainers, ([item]) => { chain = item?.code; });
+    const maintains: Maintains = person => chain?.maintains(person) ?? null;
+    const claiming = (name: string) => fill(memberWords.claiming, { name })[language === "zh" ? 0 : 1];
     const refresh = () => context.work.once("hear", "soon", async turn => {
         const before = claimsFingerprint, act = context.newest(known)?.act;
         await turn.call(updateKnown, {});
@@ -243,13 +254,16 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       },
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key),
-      byline: wrote => rules.byline(now(), me, first, wrote, claimOf, language),
+      byline: wrote => {
+        const line = rules.byline(now(), me, first, wrote, claimOf, language);
+        return team ? inTeam(line, wrote, me, roster.of, claiming) : line;
+      },
       who: (id, written) => rules.who(now(), me, id, written),
       author: wrote => rules.author(now(), me, wrote),
       mine: () => {
         const ids = rules.mine(now(), me);
         if (!team || over()) return ids;
-        return [...new Set([...ids, ...roster.list().filter(member => member.me).map(member => member.key)])];
+        return [...new Set([...ids, ...roster.list().filter(member => member.me).flatMap(({ key }) => roster.of(baseOf(key))?.key === key ? [key, baseOf(key)] : [key])])];
       },
       places: () => rules.places(now(), me),
       verify: (purpose, signed) => rules.verify(now, me, purpose, signed),
@@ -272,6 +286,9 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         confirmDevice: byHand<Of<typeof confirmDevice.input>>((list, { seen }) =>
           rules.confirmSelf(list, me, seen ?? []),
         ),
+        createMember: (tx, input) => addMembers(tx, input, listOf(tx), me),
+        deleteMember: dropMember,
+        updateMember: (tx, input) => changeMember(tx, input, listOf(tx), me, maintains),
         getIdentity: () => reads.here(),
         invite: () => {
           if (!team || over() || !host.key) throw new Refusal("off", thisDevice.missing);
@@ -289,6 +306,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           await read(_, eye);
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
           return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
+        },
+        createGroup: (tx, input) => makeGroup(tx, input, listOf(tx), me),
+        updateGroup: (tx, input) => changeGroup(tx, input, listOf(tx), me),
+        deleteGroup: dropGroup,
+        openMembers({ groups }) {
+          if (!context.has(screens)) throw new Refusal("off", identityModule.name);
+          void context.use(screens).open(page, { show: groups ? "groups" : "members" });
         },
         openIdentity({ source, invitedBy }) {
           if (options.open) {
@@ -364,7 +388,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested } : undefined),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, language),
       },

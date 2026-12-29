@@ -1,12 +1,19 @@
-import { join, type Member, type Members } from "../../../../contracts/identity.ts";
+import { createMember, join, type Member, type Members } from "../../../../contracts/identity.ts";
 import type { Screen, Stay } from "../../../../kernel/index.ts";
 import { asWritten, Button, fill, h, Page, PlainField, SettingIntro, SettingItemRow, state, type From, type Surface } from "../../../../ui/index.ts";
+import { usernameOf } from "../members/naming.ts";
 import { W } from "./words.ts";
 
 export function joining({ screen, stay }: Surface<Screen, Stay>, members: Members, suggestion: string | null, back: () => void) {
   const value = state("");
   const save = async (from: From, row?: Member) => {
-    await stay.call(join, { name: row?.name ?? value.peek(), ...row && { as: row.key } }, { press: screen.pressed(from.event) });
+    const press = screen.pressed(from.event);
+    let as = row?.key;
+    if (row?.stands === "in-a-note") {
+      const username = usernameOf(row.key);
+      [as = row.key] = (await stay.call(createMember, { members: [{ name: row.name, ...username && { username } }] })).out.added;
+    }
+    await stay.call(join, { name: row?.name ?? value.peek(), ...as && { as } }, { press });
     back();
   };
   return {

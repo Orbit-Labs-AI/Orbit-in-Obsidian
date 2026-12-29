@@ -15,7 +15,8 @@ export function colleague(members: Members, id: PersonId, me: PersonId) {
   const owner = claim?.stands === "disputed" ? members.of(claim.key) : claim;
   const confirmed = owner?.stands === "confirmed" && owner.key === claim?.key ? owner : null;
   if (id === me || confirmed?.me || confirmed?.key === me) return null;
-  return { person: confirmed?.key ?? id, name: confirmed?.name || claim?.name };
+  /** A yes to somebody whose claim nobody disputes is a yes to the entry that he joined under. */
+  return { person: confirmed?.key ?? (claim?.stands === "says-so" ? claim.key : id), name: confirmed?.name || claim?.name };
 }
 
 export function acceptDevices(before: List, me: Me, input: Of<typeof trustDevice.input>, found: Found, team: boolean) {

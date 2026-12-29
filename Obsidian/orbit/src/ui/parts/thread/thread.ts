@@ -23,6 +23,7 @@ export type ThreadAuthor = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
   /** Shows who that is. */
   readonly onOpen?: (() => unknown) | undefined;
@@ -385,7 +386,7 @@ export const Thread = component({
     applyPendingFocus(status);
   };
 
-  const markOf = ({ name, kind, behalf, model, left }: ThreadAuthor) => createElement(PersonMark, { name, kind, behalf, model, left, seal: true });
+  const markOf = ({ name, kind, behalf, model, hue, left }: ThreadAuthor) => createElement(PersonMark, { name, kind, behalf, model, hue, left, seal: true });
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
     if (!actions || actions.length === 0) return null;
     const first = actions[0]!;

@@ -208,7 +208,7 @@ function windowOf(
     const of = cardFor(made), opens = of ? { onOpen: () => stay.call(openCard, of) } : {};
     const author: ThreadAuthor = named.kind === "agent"
       ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}), ...opens }
-      : { kind: named.kind, name, ...opens };
+      : { kind: named.kind, name, hue: named.hue, ...opens };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };
   };

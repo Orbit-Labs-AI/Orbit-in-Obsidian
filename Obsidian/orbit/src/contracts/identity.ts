@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import { dialog, each, json, key as recordKey, moment, way } from "../kernel/index.ts";
 import type { AnyOperation, By, Eye, Json, Of, Stamp, Words } from "../kernel/index.ts";
@@ -389,6 +389,8 @@ export interface Byline {
   readonly person: PersonId | null;
   readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null;
   readonly sure: "known" | "named" | "as-written" | "open";
+  /** The colour of a member; without it he has none. */
+  readonly hue?: number;
 }
 
 export type Wrote = { readonly by?: By | undefined; readonly device: DeviceId | null; readonly old?: unknown };
@@ -482,6 +484,7 @@ export const people = collection({
   name: { zh: "成员名单", en: "List of members" },
   key: { person: who },
   shownAs: "name",
+  quiet: ["hue"],
   fields: {
     name: personName,
     was: each(text(teamLimits.name), teamLimits.names),
@@ -553,6 +556,7 @@ export const memberRefusals = {
     zh: "名字用 1 到 60 个字，以字母、汉字或数字开头；中间可以有空格、点、下划线和连字符，不以空格或点结尾。",
     en: "A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end.",
   },
+  username: { zh: "GitHub 用户名只有字母、数字和单个连字符。", en: "A GitHub username has only letters, digits and single hyphens." },
   everyone: { zh: "这个名字用来提及所有人，请换一个。", en: "This name is for mentioning everyone. Choose another one." },
   taken: { zh: "另一位成员现在或以前用这个名字，请换一个。", en: "Another member has this name now or had it before. Choose another one." },
   "his-own": { zh: "他已经自己加入，名字由他自己修改。", en: "He has joined himself, so only he changes his name." },
@@ -604,6 +608,17 @@ export const join = operation({
   example: { input: { name: "Mei" } },
 });
 
+export const openMembers = operation({
+  id: "identity.open-members",
+  feature: "identity.members",
+  does: "read",
+  agent: "may",
+  when: team,
+  name: { zh: "查看团队成员", en: "Show team members" },
+  what: { zh: "打开成员名单：谁在这个团队里，谁还没有加入；或者打开小组。", en: "Opens the list of members: who is in this team and who hasn’t joined yet. Or opens the groups." },
+  input: shape({ groups: maybe(flag({ zh: "打开小组，而不是成员名单", en: "The groups instead of the list of members" })) }),
+});
+
 export const createMember = operation({
   id: "identity.create-member",
   feature: "identity.members",
@@ -624,7 +639,7 @@ export const createMember = operation({
   }),
   output: shape({ added: list(who, teamLimits.people) }),
   writes: [writes(people, { create: true, fields: ["name", "was", "hue"] })],
-  refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken },
+  refuses: { shape: memberRefusals.shape, username: memberRefusals.username, everyone: memberRefusals.everyone, taken: memberRefusals.taken },
   says: ({ members }, language) => {
     const [first] = members;
     if (members.length === 1 && first) return language === "zh" ? `把“${first.name}”加入名单` : `Add "${first.name}" to the list`;
@@ -799,7 +814,7 @@ export const page = view({
   name: { zh: "身份与设备", en: "Identity and devices" },
   icon: "user-round",
   place: "main",
-  input: invitationInput,
+  input: shape({ source: maybe(source), invitedBy: maybe(text(80)), show: maybe(text(20)) }),
 });
 
 export const overview = settingsPart({
@@ -821,16 +836,37 @@ export const statusItem = give(statusItems, {
   },
 });
 
+export const rosterNote = setting({
+  id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
+  type: text(200), normal: "",
+  name: { zh: "写有名单的笔记", en: "Note with member roster" },
+  what: { zh: "还没有加入的成员也能先列出来。", en: "So that members who haven't joined yet can be listed." },
+  says: {
+    none: { zh: "{没有笔记}另外列出团队成员。", en: "{No note} lists further members of the team." },
+    some: { zh: "笔记{<text>}另外列出团队成员。", en: "The note {<text>} lists further members of the team." },
+  },
+  words: [
+    { zh: "名单 成员表 通讯录 花名册 找不到成员", en: "roster member list directory expected people" },
+    { zh: "艾特时搜不到新加入的成员", en: "new member missing in mention picker" },
+  ],
+  replaces: [{ key: "team/orbit-board/setting/scope.rosterSource" }],
+});
+
 export const identityModule = contract({
   id: "identity",
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
   collections: [devices, memberFolders, groups, known, people],
+  settings: [rosterNote],
   points: [cardLines, members, identityReads],
   signals: [identityChanged],
   operations: {
     confirmDevice,
+    createGroup,
+    createMember,
+    deleteGroup,
+    deleteMember,
     getIdentity,
     getCard,
     invite,
@@ -839,6 +875,7 @@ export const identityModule = contract({
     listAgents,
     listDevices,
     openIdentity,
+    openMembers,
     openCard,
     removeDevice,
     renewDevice,
@@ -847,13 +884,17 @@ export const identityModule = contract({
     unlinkRecords,
     update,
     updateAgent,
+    updateGroup,
     updateKnown,
+    updateMember,
   },
   gives: [
     cardDialog,
     identityLink,
     give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
+    command(openMembers, { when: team }),
+    command(openMembers, { id: "identity.open-groups", input: { groups: true }, name: { zh: "查看小组", en: "Show groups" }, when: team }),
     overview,
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),

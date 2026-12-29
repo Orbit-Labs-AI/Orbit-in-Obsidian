@@ -20,9 +20,22 @@ The page shows a person alone his agents and this device, each with its name. Th
 
 In a team vault, open “Identity and devices” and choose “Join the team”. Enter your name or choose it from the list. If you already joined from another device, first confirm that device as yours or identify your earlier writing. “Change my name” keeps your earlier names searchable. Two people who picked the same name offline keep separate entries.
 
-“Copy invitation link” shares this vault’s name, your displayed name and this device’s public key. It gives no access. Open the link in the same vault, compare codes with the owner, and tick only the devices you have checked. None is selected in advance. If a device was removed, it cannot be confirmed again under that key. Opening a link never confirms a device.
+“Copy invitation link” on the page “Members” shares this vault’s name, your displayed name and this device’s public key. It gives no access. Open the link in the same vault, compare codes with the owner, and tick only the devices you have checked. None is selected in advance. If a device was removed, it cannot be confirmed again under that key. Opening a link never confirms a device.
 
 Before you select a device, the invitation shows the colleague’s name and keeps the confirmation button disabled. If you already confirmed one of their devices, confirming another one under their name links it to the same person. Choose “Confirm as my devices” only for your own devices. Orbit takes a confirmed name from the device cards you have checked here. A rename from an unconfirmed or removed device cannot replace it.
+
+## Members and groups
+
+The page “Members” lists everybody whom one can choose or mention, a line each. Next to a name stands what is still missing: he hasn’t joined yet, or nobody has checked his device here. A press on the line shows the card of that person. The list names people and gives no right.
+
+- Anybody, and any agent, can add a name before that person joins, rename it, say that he has left, or delete it. It happens at once, and the line that says so has an Undo. Once somebody has joined himself, only he changes his name, and only he or a maintainer says that he has left. Marking somebody as having left doesn’t stop his devices.
+- The key of an entry is made from the GitHub username or the name, so two devices that add the same person while apart make one entry. If they give one person two names, the list asks once which one to show. The other one still finds him. A key that was deleted can’t be used again: the next entry is `gh-bob~2`, and it still answers for `gh-bob`.
+- Each person gets a colour with his entry. It doesn’t change when others join.
+- “Names from a note” takes the first column of the tables in one note, which the team names in its settings: GitHub usernames in backticks, or, if there are none, the names in the first table. These people can be chosen at once. The note stays the only source: Orbit reads it again when it changes and writes its names down nowhere else.
+
+A group puts several members under one name, so that one @ mentions them. An @ that was sent keeps the people of that moment. Groups and people never share a name.
+
+[naming.ts](team/members/naming.ts) holds the rule for names, [names.ts](team/members/names.ts) decides in which order a name is believed, [note.ts](team/members/note.ts) reads the note. Other modules get the list through the point `identity.members`, and the name of whoever wrote something through `byline`.
 
 ## What a restored backup can hide
 

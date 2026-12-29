@@ -16,6 +16,8 @@ export const PersonMark = component({
     model: s.optional(s.text()),
     /** In a sentence the name is enough; where names stand below each other, the seal leads the eye. An agent always has its sign. */
     seal: s.preset(s.flag(), false),
+    /** The colour of the seal, in degrees: the same person has the same one everywhere. The name says who it is, never the colour alone. */
+    hue: s.optional(s.number({ min: 0 })),
     left: s.preset(s.flag(), false),
   },
   words: { left: ["已离开", "left the team"] },
@@ -24,15 +26,16 @@ export const PersonMark = component({
   states: {
     rest: ["句子里的名字", "A name in a sentence"],
     seal: ["名字前有首字", "With its seal"],
+    hue: ["每个人有自己的颜色", "Each person in a colour of his own"],
     me: ["我自己", "Myself"],
     agent: ["我的 Agent，和别人的", "My agent, and somebody else’s"],
     left: ["已离开团队的人", "Somebody who has left the team"],
   },
-}, ui => ({ name, kind, behalf, model, seal, left }) => {
+}, ui => ({ name, kind, behalf, model, seal, hue, left }) => {
   const agent = kind === "agent", said = agent && behalf ? ui.say(fill(["{owner}的 {agent}", "{owner}’s {agent}"], { owner: behalf, agent: name })) : name;
   return createElement("span", ui.at(undefined, { kind, left }),
     agent ? createElement("svg", { class: "orbit orbit-person-mark-orbit", viewBox: "0 0 20 20", "aria-hidden": "true" }, createElement("circle", { cx: 10, cy: 10, r: 3.2 }), createElement("ellipse", { cx: 10, cy: 10, rx: 8.6, ry: 4.6, transform: "rotate(-32 10 10)" }))
-      : seal && createElement("i", { ...ui.at("seal"), "aria-hidden": "true" }, [...name][0]),
+      : seal && createElement("i", { ...ui.at("seal", { hue: hue !== undefined }), ...hue !== undefined && { style: { "--orbit-person-hue": String(hue) } }, "aria-hidden": "true" }, [...name][0]),
     createElement("span", { class: "orbit" }, said),
     (model || left) && createElement("span", ui.at("more"), " ", left ? ui.say("left") : model));
 });

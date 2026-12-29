@@ -47,6 +47,7 @@ export interface NamedAuthor {
   readonly model?: string | undefined;
   readonly you: boolean;
   readonly otherDevice: boolean;
+  readonly hue?: number | undefined;
 }
 
 export function authorOf(stamp: Stamped | null | undefined): Author | null {
@@ -294,7 +295,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   }
 
   const kind = you || (context.workspace === "solo" && otherDevice) ? "me" : "person";
-  return { kind, name: personName, you, otherDevice };
+  return { kind, name: personName, you, otherDevice, ...(line?.hue !== undefined ? { hue: line.hue } : {}) };
 }
 
 export function authorLabel(named: NamedAuthor): AuthorWords {
