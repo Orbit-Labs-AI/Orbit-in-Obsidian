@@ -2878,7 +2878,11 @@
             "logs"
           ],
           "owns": [
-            "agent.activity-credit"
+            "agent.activity-credit",
+            "logs.acts",
+            "logs.report",
+            "logs.runs",
+            "logs.state"
           ]
         }
       ]
@@ -4773,6 +4777,7 @@
         "comment.agent-write",
         "editor.find-drafts",
         "genui.skill",
+        "logs.agent-read",
         "mention.places",
         "review.list",
         "search.agent-find",
