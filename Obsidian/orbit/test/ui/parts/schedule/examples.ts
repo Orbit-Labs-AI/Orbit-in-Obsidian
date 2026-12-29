@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { Day } from "../../../../src/shared/day.ts";
-import { state, type Example } from "../../../../src/ui/component.ts";
+import { type Example } from "../../../../src/ui/component.ts";
 import { CN_HOLIDAYS } from "../../../../src/ui/parts/date-field/calendar.ts";
 import { Schedule, type ScheduleGroup, type ScheduleItem, type ScheduleMove, type ScheduleMoveOutcome } from "../../../../src/ui/parts/schedule/schedule.ts";
 
@@ -184,7 +184,6 @@ const monthLive = liveSchedule("gallery-schedule-month");
 const weekLive = liveSchedule("gallery-schedule-week", current);
 const timelineLive = liveSchedule("gallery-schedule-timeline");
 const narrowLive = liveSchedule("gallery-schedule-narrow", current);
-const overdueOnly = state(false);
 
 const LOCKED_ITEMS: readonly ScheduleItem[] = current.slice(0, 6).map(item => ({
   ...item,
@@ -198,12 +197,11 @@ export const examples: readonly Example[] = [
     draw: () => createElement(Schedule, {
       label: ["项目日程", "Project schedule"],
       place: monthLive.place,
-      items: overdueOnly.value ? monthLive.items.value.filter(i => (i.due ?? i.day ?? i.at ?? "9999-12-31") < "2026-12-29" && !i.done && i.state !== "done") : monthLive.items.value,
+      items: monthLive.items.value,
       groups: GROUPS,
       today: "2026-12-29",
       initialMode: "month",
       mark: cnMark,
-      filters: [{ id: "overdue", label: ["仅看逾期", "Overdue only"], count: 2, on: overdueOnly, tone: "crit" }],
       onMove: monthLive.onMove,
       onOpen: () => {},
       onAdd: () => {},
