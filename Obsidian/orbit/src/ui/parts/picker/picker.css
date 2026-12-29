@@ -166,6 +166,10 @@
     line-height: 1.45;
   }
 
+  .orbit-picker-list-title :is(.orbit-person-mark-seal, .orbit-person-mark-orbit) {
+    vertical-align: top;
+  }
+
   .orbit-picker-list-title > .orbit-icon {
     margin-inline-end: 8px;
   }

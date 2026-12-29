@@ -96,7 +96,7 @@ async function begin(device: Device, startNames: readonly string[] = ["project",
   };
 }
 
-function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
+function viewOf(desk: Desk, page: Page, openedNotes: { path: string; how: unknown }[] = []) {
   const screen = {
     desk,
     places: () => [],
@@ -105,7 +105,7 @@ function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
       again: () => {},
       pressed: (e: unknown) => desk.ports.pressed(e),
       stay: (signal: AbortSignal) => desk.ports.during(signal),
-      notes: { show: async (path: string) => { openedNotes.push(path); } },
+      notes: { show: async (path: string, _place?: unknown, how?: unknown) => { openedNotes.push({ path, how }); } },
     },
     say: (words: readonly string[]) => words[1],
     close: () => { desk.stage.close(); },
@@ -435,12 +435,15 @@ test("task.documents & task.documents-follow: atomic attachPaths, rename follow,
   strictEqual(rows3[2]!.mark, "canceled");
   strictEqual(rows3[2]!.under?.words.en, "Deleted");
 
-  // Row.path opens note via ui.notes.show, and PageView.add uses shared Notes picker
-  const opened: string[] = [];
+  // Row.path opens note via ui.notes.show, ordinary and with beside as a fresh tab, and PageView.add uses shared Notes picker
+  const opened: { path: string; how: unknown }[] = [];
   const view = viewOf(desk, page, opened);
   const filesPart = page.parts.find(one => one.name === "files")!;
   await view.rows(filesPart).onOpen!(rows3[0]!, false);
-  deepStrictEqual(opened, ["notes/moved.md"]);
+  deepStrictEqual(opened, [{ path: "notes/moved.md", how: undefined }]);
+  opened.length = 0;
+  await view.rows(filesPart).onOpen!(rows3[0]!, true);
+  deepStrictEqual(opened, [{ path: "notes/moved.md", how: { fresh: true } }]);
   const pickerEl = view.add(filesPart, Object.assign(() => {}, { hold: () => () => {} })) as any;
   ok(pickerEl?.props?.spec?.onApply && pickerEl?.props?.spec?.linked, "PageView.add renders shared notes(spec, close) picker");
 
@@ -583,12 +586,15 @@ test("detail.place: detail.open-note passes line, block and words to the notes s
   stop();
 });
 
-// Tab dispatch for known, current and new is asserted in beside.app.check.ts:102 ("the note opens in the tab that shows it, in the current one or in a new one, as chosen"); this case checks the device values, old openIn remap and the modifier path.
 test("detail.open-mode: open-notes offers known, current and new device values, remaps old openIn, and beside requests a fresh tab", { tags: ["detail.open-mode"] }, async () => {
   strictEqual(openNotes.id, "detail.open-notes");
   strictEqual(openNotes.for, "device");
   strictEqual(openNotes.normal, "known");
-  deepStrictEqual(Object.keys((openNotes.type as unknown as { readonly options: object }).options), ["known", "current", "new"]);
+  for (const value of ["known", "current", "new"]) {
+    const checked = openNotes.type.check(value);
+    ok(checked.ok && checked.value === value, "open-notes accepts " + value);
+  }
+  strictEqual(openNotes.type.check("other").ok, false);
   deepStrictEqual(openNotes.replaces?.map(one => [one.read!("reuse"), one.read!("tab"), one.read!("current"), one.read!("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
   const world = new World(23);
   const vdev = new VaultDevice(world, baseModules, "ada");

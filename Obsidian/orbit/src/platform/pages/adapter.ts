@@ -287,7 +287,7 @@ export function createObsidianPages(options: {
   });
 
   const looseOf = (cleanPath: string): LooseWords[] => [...cards].flatMap(card => {
-    if (!shows(card, cleanPath) || editorOfCard(card)) return [];
+    if (!shows(card, cleanPath) || editorOfCard(card) || card.dirty === false) return [];
     const text = plain(card.data);
     const base = plain(card.lastSavedData ?? "");
     if (text === base) return [];
@@ -419,7 +419,7 @@ export function createObsidianPages(options: {
     },
     panesOf: path => collectOpen(path).map(({ owner, cm }) => isCard(owner) ? cardPane(owner, cm) : viewPane(owner, cm)),
     looseOf,
-    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
+    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ pane: view.editor?.cm, base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
     outlived: options.outlived,
@@ -595,16 +595,17 @@ export function createObsidianPages(options: {
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
     if (options.protection.excluded(file.path, { is: "typed" })) return await native.apply(owner, args);
     owner.lastSavedData = before;
+    const pane = isCard(owner) ? editorOfCard(owner) : (owner as InternalMarkdownView).editor?.cm;
     const modify = async () => {
       if (isGone(file)) return;
       const isCard = cards.has(owner as Card);
       if (isCard || (owner.file === file && shows(owner, normalizeVaultPath(file.path)))) {
-        if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before) : engine.saveOpen(file.path))) saveLater(owner);
+        if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before, pane) : engine.saveOpen(file.path))) saveLater(owner);
         return;
       }
       let base = before;
       for (let text = plain(data); text !== plain(base) && !isGone(file); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
-        await engine.onPaneClosing(file.path, text, base);
+        await engine.onPaneClosing(file.path, text, base, pane);
         base = text;
         if (typeof owner.lastSavedData === "string") owner.lastSavedData = text;
       }
@@ -663,8 +664,11 @@ export function createObsidianPages(options: {
       wrap<Card>(cardProto, "writeData", saveThroughPages(owner => plain((owner as Card).data)));
       wrap<Card>(cardProto, "loadFileInternal", (card, native, args) => {
         const [raw] = args;
-        const isAround = card.subpath && card.editMode && !card.dirty && typeof card.lastSavedData === "string" && typeof raw === "string";
-        return isAround && bringAround(card, plain(card.data), plain(raw)) ? undefined : native.apply(card, args);
+        const clean = card.dirty === false && typeof raw === "string";
+        if (clean && card.subpath && card.editMode && typeof card.lastSavedData === "string" && bringAround(card, plain(card.data), plain(raw))) return;
+        const result = native.apply(card, args);
+        if (clean && !card.dirty && card.lastSavedData === raw) card.data = raw;
+        return result;
       });
     }
     cards.add(card);
