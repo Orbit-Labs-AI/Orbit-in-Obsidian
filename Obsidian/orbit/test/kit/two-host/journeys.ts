@@ -1,5 +1,6 @@
+import { buildDayOfWorkSteps, DAY_OPEN_NOTE, DAY_OPEN_QUOTE, evaluateDayOfWork } from "./day-of-work.ts";
 import type {
-  BlameLine, Capability, Comment, JourneyId, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
+  BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
 } from "./types.ts";
 
 export const TARGET_NOTE = "产品与研发/协作测试/并发编辑.md";
@@ -25,6 +26,7 @@ export interface JourneyDefinition {
   requiredWords: Record<Side, readonly (keyof SideWords)[]>;
   makeWords: (token: () => string) => Record<Side, SideWords>;
   steps: Record<Side, readonly Step[]>;
+  buildSteps?: (order: JourneyOrder) => Record<Side, readonly Step[]>;
   checkPreconditions?: (reports: Record<Side, Report>) => string | null;
   check: (plan: Plan, reports: Record<Side, Report>) => JourneyEvaluation;
 }
@@ -602,6 +604,15 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         checks.push(isoDiff ? fail("isolation", isoDiff) : pass("isolation", "both paused editors kept only their own local-only wording"));
       }
 
+      const held = sides.find(side => reports[side].looks.after!.sync.state.includes("held:clash"));
+      const other = held === "here" ? "mini" : "here";
+      const separate = held && sides.every(side => {
+        const after = reports[side].looks.after!, own = plan.words[side].note!;
+        return after.note.includes(own) && after.noteShown?.includes(own);
+      });
+      const heldReason = held && separate
+        ? `${plan.people[held]}'s wording on ${held} is held in a clash; ${plan.people[other]}'s wording remains on ${other}. Both are saved and visible in their own editors`
+        : null;
       const foundPlaces: Record<Side, Record<Side, string[]>> = {
         here: { here: [], mini: [] },
         mini: { here: [], mini: [] },
@@ -622,6 +633,10 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           const author = plan.people[authorSide];
           const matches = findWordingPlaces(after, words);
           if (!matches.length) {
+            if (heldReason && authorSide !== side) {
+              keptUnproven ||= heldReason + "; the two alternatives were not shown together on both Macs";
+              continue;
+            }
             if (after.note.includes(otherWords) && (conflictGap || (authorSide !== side && incomingGap))) {
               keptUnproven ||= (conflictGap ?? incomingGap)!.reason;
               continue;
@@ -648,7 +663,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
 
       const conv = checkNoteConvergence(reports, "at the end");
       checks.push(
-        conv.word === "failed" ? fail("convergence", conv.reason)
+        conv.word === "failed" ? fail("convergence", heldReason ?? conv.reason)
           : conv.word === "unproven" ? unproven("convergence", conv.reason)
           : pass("convergence", "both Macs showed identical final note text matching each open editor")
       );
@@ -1356,5 +1371,29 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
 
       return { checks };
     },
+  },
+
+  "day-of-work": {
+    id: "day-of-work",
+    title: "Two people make ten changes each in turn with the lid closed once on each side",
+    note: DAY_OPEN_NOTE,
+    openQuote: DAY_OPEN_QUOTE,
+    moments: {
+      here: ["before", "afterHereWake", "afterMiniWake", "after"],
+      mini: ["before", "afterHereWake", "afterMiniWake", "after"],
+    },
+    requiredWords: {
+      here: [],
+      mini: [],
+    },
+    makeWords: () => ({ here: {}, mini: {} }),
+    steps: { here: [], mini: [] },
+    buildSteps: buildDayOfWorkSteps,
+    checkPreconditions(reports) {
+      if (reports.here.checks?.hereLidClosed !== true) return "here did not close and reopen Obsidian during the day of work";
+      if (reports.mini.checks?.miniLidClosed !== true) return "mini did not close and reopen Obsidian during the day of work";
+      return null;
+    },
+    check: evaluateDayOfWork,
   },
 };

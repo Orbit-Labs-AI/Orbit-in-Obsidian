@@ -34,7 +34,7 @@ async function desk() {
   return { a, world, task, decision, meet, open };
 }
 
-test("a task and its board card wait, become ready, wait again and follow a replacement through trash and archive", { tags: ["decision.waits","decision.archive","decision.delete"] }, async () => {
+test("a task and its board card wait, become ready, wait again and follow a replacement through trash and archive", { tags: ["decision.waits","decision.archive","decision.delete","store.record-flags"] }, async () => {
   const { a: { me, orbit, get, call, decide }, task, decision, world } = await desk();
   const ties = new TieSources(me);
   await world.run();
@@ -98,7 +98,7 @@ test("alone, a draft survives a background edit but never follows a new question
   assert.equal((await a.get(decision)).proposal, undefined);
 });
 
-test("a person answers only the wording shown; corrections keep the answer and the reason can be found after restart", { tags: ["decision.edit","decision.query","decision.outcome"] }, async () => {
+test("a person answers only the wording shown; corrections keep the answer and the reason can be found after restart", { tags: ["decision.edit","decision.query","decision.outcome","store.choice-records"] }, async () => {
   const { a, open, world, decision } = await desk(), { wording } = await a.get(decision);
   await a.call(updateDecision, { decision, set: { question: "Which press?" }, closes: "2027-02-10" });
   await assert.rejects(a.call(conclude, { decision, wording, words: "North" }), only("reworded"));
@@ -118,7 +118,7 @@ test("a person answers only the wording shown; corrections keep the answer and t
   await assert.rejects(world.finish(b.orbit.as({ person: b.me.me, agent: { id: "alphaino" } }, "agent").call(undo, { act: act! })), only("person-only|forbidden"));
 });
 
-test("concurrent options and points survive, and two decisions still offer both answers", { tags: ["decision.record","decision.outcome"] }, async () => {
+test("concurrent options and points survive, and two decisions still offer both answers", { tags: ["decision.record","decision.outcome","store.choice-records"] }, async () => {
   const { a, open, world, decision, meet } = await desk(), b = await open();
   await meet(b);
   const option = (await a.get(decision)).options[0]!.id;
@@ -177,7 +177,7 @@ test("two devices can add equal options and still edit the question, but not add
   await assert.rejects(a.call(updateDecision, { decision, options: { words: [{ id: options[0]!.id, words: " East " }] } }), only("same-option"));
 });
 
-test("the earlier answer names what was chosen even when the option disappeared on the other device", { tags: ["decision.record"] }, async () => {
+test("the earlier answer names what was chosen even when the option disappeared on the other device", { tags: ["decision.record","store.choice-records"] }, async () => {
   const { a, open, decision, meet } = await desk(), b = await open();
   await meet(b);
   await a.call(updateDecision, { decision, options: { remove: [(await a.get(decision)).options[0]!.id] } });
@@ -336,7 +336,7 @@ test("the line after Delete names the tasks that no longer wait, and Restore bri
   stop();
 });
 
-test("an agent prepares points, a deadline is local, and the list finds a due decision and pages by priority", { tags: ["decision.create","decision.browse","decision.query"] }, async () => {
+test("an agent prepares points, a deadline is local, and the list finds a due decision and pages by priority", { tags: ["decision.create","decision.browse","decision.query","store.record-flags"] }, async () => {
   const { a, world, decision, task } = await desk();
   const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
   const { decisions: [key] } = (await world.finish(agent.call(createDecision, { question: "Binding?", options: [{ words: "Glue", against: ["Not flat"] }], closes: "2028-02-29", priority: "high" }))).out;
@@ -351,4 +351,20 @@ test("an agent prepares points, a deadline is local, and the list finds a due de
   await a.decide(decision, 0, "Ready");
   assert.deepEqual((await a.call(listDecisions, { due: true, about: task })).out.decisions.map(row => row.key), [decision]);
   await assert.rejects(a.call(updateDecision, { decision, closes: "2027-02-29" }), only("invalid"));
+});
+
+test("an agent can archive, delete, and restore decisions directly with Undo while conclude and reopen stay person-only", { tags: ["decision.archive", "decision.delete"] }, async () => {
+  const { a, world, decision } = await desk();
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
+  const { act: archAct } = await world.finish(agent.call(archiveDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal((await a.get(decision)).archived, true);
+  await world.finish(agent.call(undo, { act: archAct! }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal((await a.get(decision)).archived, false);
+  await world.finish(agent.call(archiveDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  await world.finish(agent.call(restoreDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal((await a.get(decision)).archived, false);
+  await world.finish(agent.call(deleteDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal(a.me.get(decisions, decision), undefined);
+  await world.finish(agent.call(restoreDecision, { decisions: [decision] }, { expect: a.orbit.store.table(decisions).revision(decision) }));
+  assert.equal((await a.get(decision)).archived, false);
 });

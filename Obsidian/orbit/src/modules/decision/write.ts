@@ -35,7 +35,7 @@ const counted: readonly string[] = ["asked", "closes", "question", "options", "s
 const added = (before: readonly Cast[] = [], next: readonly Cast[] = []) =>
   next.length > 0 && JSON.stringify(next.slice(0, -1)) === JSON.stringify(before.slice(1 - CASTS_KEPT));
 /** What an agent prepares while people vote. */
-const prepared: readonly string[] = ["points", "background", "related", "follows", "priority"];
+const prepared: readonly string[] = ["points", "background", "related", "follows", "priority", "question", "options", "asked", "several", "own", "closes"];
 
 export function mayChangeDecision(change: DecisionChange, by: Actor): May {
   const denied = (code: keyof typeof decisionRefusals) => ({ yes: false, code, says: decisionRefusals[code] } as const);
@@ -48,7 +48,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
     const row = change.before, field = change.is === "change" ? change.field : "archived";
     const personal = field === "ballots" || field === "objections";
     const count = { wrote: (_: unknown, _key: unknown, field: FieldOf<typeof decisions>, member?: string) => change.wrote(field, member) };
-    if (by.agent && field !== "archived" && (personal || field === "applied" || field === "same" || field === "outcome" || row.outcome ||
+    if (by.agent && field !== "archived" && field !== "applied" && (personal || field === "same" || field === "outcome" || row.outcome ||
       row.asked && !prepared.includes(field) || settled(row, count, by.now, !by.solo))) return denied("decided");
     if (personal) {
       if (field === "ballots" && !eligible(row, by.person)) return denied("not-a-voter");
@@ -262,11 +262,12 @@ export function writes(context: Context): Writes {
     },
     correctWording(tx, { decision, wording, question, options }) {
       const row = undecided(tx, owned(tx, active(tx, decision, wording)));
+      if (tx.by.agent && poll(row, tx, Date.parse(tx.now)).count.tally.ballots.length) refuse("ballots-cast");
       const change = alternatives(device, { options: { words: options ?? [] } }, row);
       tx.change(decisions, decision, { options: change.options, ...question !== undefined && { question: question.trim() } });
       const updated = tx.need(decisions, decision), to = wordingOf(updated);
       check(updated, change);
-      if (wording !== to) tx.change(decisions, decision, { same: { add: [correctionBetween(row, updated, wording, to)] } });
+      if (!tx.by.agent && wording !== to) tx.change(decisions, decision, { same: { add: [correctionBetween(row, updated, wording, to)] } });
       return said(decision);
     },
     reword(tx, { decision, wording, question, options, add, remove, several, own, closes }) {
@@ -294,6 +295,7 @@ export function writes(context: Context): Writes {
     updateDecision(tx, { decision: key, set, closes, options, points, rules }) {
       const row = owned(tx, editable(tx, key, team));
       for (const earlier of set?.replaces?.add ?? []) read(tx, earlier);
+      if (tx.by.agent && row.asked && closes !== undefined) refuse("not-voting");
       const fixed = set?.question !== undefined || set?.reason !== undefined || options || rules;
       if (team && (fixed || closes !== undefined) && undecided(tx, row).asked && (fixed || poll(row, tx, Date.parse(tx.now)).state !== "open")) refuse("not-voting");
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);

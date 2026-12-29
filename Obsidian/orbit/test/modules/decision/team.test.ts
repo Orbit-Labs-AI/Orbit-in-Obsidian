@@ -80,7 +80,7 @@ test("voters, owners and agents do not inherit each other's rights, including in
   await assert.rejects(b.call(archiveDecision, { decisions: [decision] }), only("not-owner"));
   const by = { person: "ann", agent: { id: "alphaino" } }, may = asks(a.me, decision, world.now);
   const agent = a.orbit.as(by, "agent"), shown = await a.get();
-  for (const field of ["ballots", "outcome", "same", "asked", "closes", "objections"] as const) assert.equal(may(by, field), false, field);
+  for (const field of ["ballots", "outcome", "same", "objections"] as const) assert.equal(may(by, field), false, field);
   await assert.rejects(world.finish(agent.call(vote, { decision, wording: shown.wording, options: [shown.options[0]!.id] }, { expect: shown.revision })), only("person-only"));
   await assert.rejects(world.finish(agent.call(conclude, { decision, wording: shown.wording, review: shown.revision })), only("person-only"));
   await assert.rejects(world.finish(agent.call(updateDecision, { decision, closes: "2028-01-01" }, { expect: shown.revision })), only("decided|not-voting"));
@@ -219,7 +219,7 @@ test("a plurality short of a requested strict majority waits for the owner", { t
   assert.equal((await a.get()).state, "decided");
 });
 
-test("carrying out an answer needs a reviewed plan; failed task updates roll back the entire act", { tags: ["decision.apply"] }, async () => {
+test("carrying out an answer binds the shown decision revision; failed task updates roll back the entire act", { tags: ["decision.apply"] }, async () => {
   const { a, decision, world, start } = await desk();
   await start();
   await a.cast(0);
@@ -230,7 +230,7 @@ test("carrying out an answer needs a reviewed plan; failed task updates roll bac
   const other = (await a.call(createTask, { title: "Unrelated" })).out.tasks[0]!;
   const dropped = (await a.call(createTask, { title: "Ask press B", prerequisites: [decision] })).out.tasks[0]!;
   const expected = { decision, review: shown.revision, checks: [task, dropped].map(key => taskRead(a.me.get(tasks, key)!)), start: [task], cancel: [dropped], assign: [{ task, add: [{ to: "person" as const, person: "bob" }] }], create: ["Order samples"] };
-  await assert.rejects(a.call(applyDecision, expected), only("plan-changed"));
+  await assert.rejects(a.call(applyDecision, { ...expected, review: a.me.get(tasks, other)!.$.revision }), only("changed"));
   await assert.rejects(a.call(applyDecision, { ...expected, cancel: [other] }, { dry: true }), only("unrelated"));
   await assert.rejects(a.call(applyDecision, { ...expected, create: ["Order samples", "  "] }, { dry: true }), only("untitled"));
   assert.equal([...a.me.all(tasks)].length, 3);
