@@ -15,6 +15,7 @@
     "check:settings": "node Obsidian/orbit/scripts/check-settings.ts",
     "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
     "build": "node Obsidian/orbit/scripts/build.ts",
+    "measure": "node Obsidian/orbit/scripts/measure.ts",
     "test": "node Obsidian/orbit/scripts/test.ts",
     "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
     "check:docs": "node --test --test-concurrency=2 \"Obsidian/orbit-collab-core/test/rule-docs-*.test.mjs\"",
