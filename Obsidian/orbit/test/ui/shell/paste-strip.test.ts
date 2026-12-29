@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
-import { EditorView, ViewPlugin } from "@codemirror/view";
+import { EditorView, runScopeHandlers, ViewPlugin } from "@codemirror/view";
 import { createCardPasting } from "../../../src/modules/card/paste.ts";
 import type { PastedAt, PasteOffer } from "../../../src/ui/host.ts";
 import { openLayer } from "../../../src/ui/layers.ts";
@@ -62,6 +62,7 @@ function makeFakeEditor(
     get state() { return state; },
     dom: editorEl,
     contentDOM: editorEl,
+    focus: () => editorEl.focus(),
     coordsAtPos: () => ({ left: 40, top: 80, right: 200, bottom: 100 }),
     domAtPos: () => ({ node: editorEl, offset: 0 }),
     dispatch(spec: TransactionSpec) {
@@ -130,6 +131,89 @@ function withDoc<T>(env: ReturnType<typeof domHost>, run: () => T): T {
   }
 }
 
+test("Alt+ArrowDown opens the current offer for keyboard selection, undo and Escape back to the caret", { tags: ["card.paste"] }, () => {
+  const env = domHost();
+  try {
+    withDoc(env, () => {
+      const registry = new PastingRegistry();
+      registry.register(createCardPasting({ enabled: () => true }));
+      const ed = makeFakeEditor(env, registry, "", 0);
+      const doc = env.dom.document;
+      const enter = () => runScopeHandlers(ed.view as unknown as EditorView, { key: "ArrowDown", altKey: true } as KeyboardEvent, "editor");
+      const key = (key: string) => doc.activeElement!.dispatchEvent(new env.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      const active = () => doc.activeElement?.getAttribute("data-offer");
+      try {
+        assert.equal(enter(), false);
+        ed.paste("https://arxiv.org/abs/2401.00001");
+        const card = ed.doc;
+        assert.equal(enter(), true);
+        assert.equal(doc.activeElement?.getAttribute("data-current"), "true");
+        assert.equal(doc.querySelector(".orbit-paste-strip")?.getAttribute("aria-label"), "Paste as");
+        key("End");
+        assert.equal(active(), "card.paste.plain");
+        key("Home");
+        key("ArrowLeft");
+        assert.equal(active(), "card.paste.plain");
+        key("Home");
+        key("ArrowRight");
+        assert.equal(active(), "card.paste.short");
+        assert.deepEqual([...doc.querySelectorAll<HTMLButtonElement>(".orbit-paste-strip-offer")].map(b => b.tabIndex), [-1, 0, -1]);
+        key("Enter");
+        assert.equal(ed.doc, '[arxiv.org · 2401.00001](https://arxiv.org/abs/2401.00001)');
+        assert.equal(enter(), false);
+        assert.equal(undo(ed.view as unknown as EditorView), true);
+        assert.equal(ed.doc, card);
+        ed.view.dispatch({ changes: { from: 0, to: ed.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
+        ed.paste("https://example.org/");
+        enter();
+        key("End");
+        key(" ");
+        assert.equal(ed.doc, "https://example.org/");
+        ed.view.dispatch({ changes: { from: 0, to: ed.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
+        ed.paste("https://example.org/again");
+        enter();
+        key("Escape");
+        assert.equal(enter(), false);
+        assert.ok(doc.activeElement === ed.editorEl);
+        assert.equal(ed.view.state.selection.main.head, ed.doc.length);
+      } finally {
+        ed.destroy();
+      }
+    });
+  } finally {
+    env.dispose();
+  }
+});
+
+test("a paste in a composer anchors below the Send row, while a note stays at the pasted line", { tags: ["card.paste"] }, () => {
+  const env = domHost();
+  try {
+    withDoc(env, () => {
+      const registry = new PastingRegistry();
+      registry.register(createCardPasting({ enabled: () => true }));
+      for (const inComposer of [false, true]) {
+        const ed = makeFakeEditor(env, registry, "", 0, inComposer ? null : "Note.md");
+        const container = env.dom.document.createElement("div");
+        if (inComposer) container.className = "orbit-composer";
+        container.getBoundingClientRect = () => ({ left: 20, top: 40, right: 320, bottom: 180, width: 300, height: 140, x: 20, y: 40, toJSON() {} });
+        env.dom.document.body.appendChild(container);
+        container.appendChild(ed.editorEl);
+        try {
+          ed.paste("https://example.org/");
+          const layer = env.dom.document.querySelector<HTMLElement>(".orbit-paste-strip")!.closest<HTMLElement>(".orbit-layer")!;
+          assert.equal(layer.style.top, inComposer ? "184px" : "104px");
+          env.pressKey("Escape");
+        } finally {
+          ed.destroy();
+          container.remove();
+        }
+      }
+    });
+  } finally {
+    env.dispose();
+  }
+});
+
 test("paste strip renders offers without stealing focus, highlights active form, swaps to plain address in one undo step, and keeps touch targets >= 44px", { tags: ["card.paste"] }, () => {
   const env = domHost();
   try {
@@ -152,9 +236,7 @@ test("paste strip renders offers without stealing focus, highlights active form,
             ["card.paste.plain", "", "Plain address"],
           ],
         );
-        for (const btn of buttons) {
-          assert.equal(btn.tabIndex, -1);
-        }
+        assert.deepEqual(buttons.map(b => b.tabIndex), [0, -1, -1]);
 
         const plainBtn = buttons[2]!;
         const mdEvent = new env.win.MouseEvent("mousedown", { bubbles: true, cancelable: true });

@@ -2,6 +2,7 @@
   .orbit-paste-strip {
     display: flex;
     flex-wrap: wrap;
+    max-inline-size: calc(100vw - 16px);
     align-items: center;
     gap: 2px;
   }
@@ -21,6 +22,11 @@
     white-space: nowrap;
     cursor: pointer;
     user-select: none;
+  }
+
+  .orbit-paste-strip-offer:focus-visible {
+    box-shadow: 0 0 0 2px var(--orbit-focus);
+    outline: none;
   }
 
   .orbit-paste-strip-offer:hover {

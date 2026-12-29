@@ -1,6 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Annotation, EditorSelection, Prec, type EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
-import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { EditorView, keymap, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { LINE_PREFIX, protectedLines } from "../../shared/markdown/link-line.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Host, Pasted, PastedAt, PasteOffer, Pasting } from "../host.ts";
@@ -29,6 +29,11 @@ export interface PasteStripSession {
   readonly dismiss: () => void;
 }
 
+export interface PasteStripHandle {
+  focus(): boolean;
+  close(): void;
+}
+
 export interface PastingEditorHost {
   readonly host: Host;
   readonly registry: PastingRegistry;
@@ -37,8 +42,8 @@ export interface PastingEditorHost {
     view: EditorView,
     place: PasteStripAnchor,
     session: PasteStripSession,
-    onClosed: () => void,
-  ): End;
+    onClosed: (escape: boolean) => void,
+  ): PasteStripHandle | null;
 }
 
 interface ActiveStrip {
@@ -46,8 +51,7 @@ interface ActiveStrip {
   readonly offers: readonly PasteOffer[];
   from: number;
   to: number;
-  close: End;
-  closed: boolean;
+  strip: PasteStripHandle | null;
 }
 
 interface PendingPaste {
@@ -319,7 +323,7 @@ function measurePastePlace(view: EditorView, from: number, to: number): PasteStr
 
 export function createPastingExtension(env: PastingEditorHost): Extension {
   const handledEvents = new WeakSet<Event>();
-  const controllers = new WeakMap<EditorView, { handlePaste(event: ClipboardEvent): boolean }>();
+  const controllers = new WeakMap<EditorView, { handlePaste(event: ClipboardEvent): boolean; focusStrip(): boolean }>();
 
   const plugin = ViewPlugin.fromClass(
     class {
@@ -332,7 +336,10 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
 
       constructor(view: EditorView) {
         this.#view = view;
-        controllers.set(view, { handlePaste: event => this.#onPaste(event) });
+        controllers.set(view, {
+          handlePaste: event => this.#onPaste(event),
+          focusStrip: () => this.#active?.strip?.focus() ?? false,
+        });
       }
 
       #clearPending() {
@@ -346,10 +353,7 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
         if (!this.#active) return;
         const cur = this.#active;
         this.#active = null;
-        if (!cur.closed) {
-          cur.closed = true;
-          cur.close();
-        }
+        cur.strip?.close();
       }
 
       #openWithPlace(
@@ -366,8 +370,7 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
           offers,
           from,
           to,
-          close: () => {},
-          closed: false,
+          strip: null,
         };
         this.#active = entry;
         const session: PasteStripSession = {
@@ -393,9 +396,10 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
           },
           dismiss: () => this.#closeActive(),
         };
-        entry.close = env.openStrip(this.#view, place, session, () => {
-          entry.closed = true;
-          if (this.#active === entry) this.#active = null;
+        entry.strip = env.openStrip(this.#view, place, session, escape => {
+          if (this.#active !== entry) return;
+          this.#active = null;
+          if (escape && !this.#destroyed) this.#view.focus();
         });
       }
 
@@ -529,5 +533,9 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
     }),
   );
 
-  return [plugin, handlers];
+  const shortcut = Prec.high(keymap.of([{
+    key: "Alt-ArrowDown",
+    run: view => controllers.get(view)?.focusStrip() ?? false,
+  }]));
+  return [plugin, handlers, shortcut];
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
-import { ViewPlugin } from "@codemirror/view";
+import { runScopeHandlers, ViewPlugin, type EditorView } from "@codemirror/view";
 import {
   createPastingExtension,
   isAloneOnLine,
@@ -202,6 +202,7 @@ test("offers-only paste measures strip placement via requestMeasure outside View
   });
 
   const opened: PasteStripSession[] = [];
+  let focused = 0;
   const clock = fakeClock();
   const ext = createPastingExtension({
     host: { clock } as unknown as Host,
@@ -209,7 +210,7 @@ test("offers-only paste measures strip placement via requestMeasure outside View
     pathOf: () => "Note.md",
     openStrip: (_view, _place, session) => {
       opened.push(session);
-      return () => {};
+      return { close() {}, focus() { focused++; return true; } };
     },
   });
 
@@ -261,12 +262,19 @@ test("offers-only paste measures strip placement via requestMeasure outside View
     view.dispatch({ changes: { from: head, to: head, insert: plain }, selection: EditorSelection.cursor(head + plain.length), userEvent: "input.paste" });
   };
 
+  const down = (altKey: boolean) => runScopeHandlers(view as unknown as EditorView, { key: "ArrowDown", altKey } as KeyboardEvent, "editor");
   triggerPaste("https://example.com/a");
+  assert.equal(down(true), false);
   assert.equal(opened.length, 0, "strip must wait for requestMeasure instead of reading layout during update");
   assert.equal(measureQueue.length, 1);
   const first = measureQueue.shift()!;
   first.write?.(first.read());
   assert.equal(opened.length, 1, "strip opens cleanly once requestMeasure runs");
+  assert.equal(down(false), false);
+  assert.equal(down(true), true);
+  assert.equal(focused, 1);
+  opened[0]!.dismiss();
+  assert.equal(down(true), false);
 
   view.dispatch({ changes: { from: 0, to: state.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
   triggerPaste("https://example.com/b");
