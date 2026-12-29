@@ -4,6 +4,7 @@ import {
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments } from "./comment.ts";
+import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
 
@@ -164,12 +165,12 @@ export interface Handoff {
   readonly ask: Ask;
   readonly terms: Terms;
   readonly signal: AbortSignal;
-  readonly as: Speaker;
+  readonly as: Reader;
   unread(replies: number): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
-  terms(request: NewRequest, as: Speaker): Promise<Terms>;
+  terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
 /** `sends`: the operation by which the driver reaches a model. The rules of the agent are asked about it as well as those of the person, who starts it. */

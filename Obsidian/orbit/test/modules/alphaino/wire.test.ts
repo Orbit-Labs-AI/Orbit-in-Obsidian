@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { stopRequest } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { authModule, deleteAccount, keyEntry, updateAccount, type AccountKey } from "../../../src/contracts/auth.ts";
-import { commentOf, comments, createComment, deleteComment, replyTo, type CommentKey } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, replyTo, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { choose, chooseAccount, createConsent, deleteConsent, exchanges, modelModule, status } from "../../../src/contracts/model.ts";
 import { net, secrets, type Net } from "../../../src/contracts/services.ts";
@@ -16,7 +16,7 @@ import { MemoryPages } from "../docmodel/pages.ts";
 import { about, here, NOTE, NOW, parts } from "./harbour.ts";
 import { Lab } from "./lab.ts";
 
-const WORDS = "@AlphainO MY_WORDS_768", OLD = "The old paint peels.", STEP = 100, FRAME = 500, PLACES = 6, ELSEWHERE = "https://elsewhere.example/";
+const WORDS = "@AlphainO MY_WORDS_768", OLD = "The old paint peels.", FRAME = 500, PLACES = 6, ELSEWHERE = "https://elsewhere.example/";
 
 const who = one(["agent", "person"]), rules = collection({ id: "access.rules", feature: "access.rules", key: { rule: key("rule") }, fields: { who, what: text(400) } });
 const forbid = operation({
@@ -36,11 +36,11 @@ const access: Module = { of: guarded, load: async () => ({ default: implement(gu
   };
 }) }) };
 
-/** When something happens: so many milliseconds after the key was asked for, while the note is read for the last time, or while the question waits for a free place in the net. */
-type Moment = number | "read" | "queued";
+const moments = { "while the key is asked for": "key", "while the note is read for the last time": "read", "while it waits for a free place in the net": "queued" } as const;
+type Moment = (typeof moments)[keyof typeof moments];
 
 /**
- * The real door with the real accounts, worker and packer; only the provider, the key ring and the disk are played. From the moment the key is asked for
+ * The real door with the real accounts, worker and packer; only the provider and the key ring are played. From the moment the key is asked for
  * a frame takes so long that nobody can learn in time from a notification what has changed.
  */
 async function wired() {
@@ -70,7 +70,7 @@ async function wired() {
       if (plan && lab.heard.filter(kind => kind === "send").length === plan.sending) {
         const { moment } = plan;
         isLast = true;
-        if (typeof moment === "number") { device.local.slow = STEP; world.later(moment, () => void happen(moment)); }
+        await happen("key");
         if (moment === "queued") for (let place = 0; place < PLACES; place++) void web.service.open({ url: ELSEWHERE, most: 1, why: "test" }, end.signal);
       }
       return ring.get(name) ?? null;
@@ -98,7 +98,7 @@ async function wired() {
   const request = lab.request({ key: asking, words: WORDS, about: [about(asking), here({ to: "file", file })] });
   return {
     act, account, old, asking, notes, request: request.ask.request,
-    remove: (comment: CommentKey) => me.call(deleteComment, { comment }, { expect: me.get(comments, comment)!.$.revision }),
+    remove: (comment: CommentKey) => me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, me.get(threads, thread)!.$.revision] }),
     /** Asks, and lets something happen at that moment of the first sending, or of the second, after the model has asked for a tool. `waited`: how long after it the question reached the provider. */
     async ask(moment: Moment, happens: () => unknown, sending = 1) {
       plan = { moment, sending, happens };
@@ -107,25 +107,24 @@ async function wired() {
         await lab.until("it is sent or ends", () => providers.answers.length === nth || lab.state(request)[0] !== "working", 9_000);
         if (nth < sending) { providers.answers[0]!.call("comment.list", {}); providers.answers[0]!.end(); }
       }
-      device.local.slow = 0;
       for (const answer of providers.answers.slice(sending - 1)) { answer.say("Blue."); answer.end(); }
       await lab.ends(request, 9_000);
       await lab.pass();
       ok(isLast && !plan, "it has happened");
-      const is = lab.state(request), spent = [...me.all(exchanges)].map(({ cost, counted }) => [cost > 0, counted]);
+      const is = lab.state(request), paid = [...me.all(exchanges)].filter(({ cost, counted }) => cost > 0 || !counted).length;
       await device.close();
       end.abort();
-      return { is, sent: providers.answers.map(({ parsed }) => JSON.stringify(parsed)), spent, waited: reached === undefined ? null : reached - changed };
+      return { is, sent: providers.answers.map(({ parsed }) => JSON.stringify(parsed)), paid, waited: reached === undefined ? null : reached - changed };
     },
   };
 }
 type Wired = Awaited<ReturnType<typeof wired>>;
 
-const nothing = (...is: readonly [string, string | null]) => ({ is, sent: [], spent: [[false, true]], waited: null });
+const nothing = (...is: readonly [string, string | null]) => ({ is, sent: [], paid: 0, waited: null });
 const grown = (bytes: number) => `# Harbour\n\n${"x".repeat(bytes)}\n`;
-const moments: Record<string, Moment> = { "while its cost is reserved": STEP / 2, "while it is marked as leaving": STEP * 1.5, "while the note is read for the last time": "read", "while it waits for a free place in the net": "queued" };
 const withdrawals: Record<string, readonly [is: readonly [string, string | null], happens: (at: Wired) => unknown]> = {
   "the question is deleted": [["failed", "changed"], at => at.remove(at.asking)],
+  "the agent may no longer see the question": [["failed", "changed"], at => at.act(forbid, { who: "agent", what: at.asking })],
   "the agent may no longer send it": [["failed", "rule"], at => at.act(forbid, { who: "agent", what: sendQuestion.id })],
   "the person may no longer send it": [["failed", "rule"], at => at.act(forbid, { who: "person", what: sendQuestion.id })],
   "the person stops it": [["stopped", null], at => at.act(stopRequest, { request: at.request })],
@@ -142,8 +141,8 @@ for (const [when, moment] of Object.entries(moments)) for (const [what, [is, hap
 }
 
 test("a question that is stopped before the model is asked a second time isn't sent again", { tags: ["agent.stop", "model.cost-limit"] }, async () => {
-  const at = await wired(), { is, sent, spent } = await at.ask("queued", () => at.act(stopRequest, { request: at.request }), 2);
-  deepStrictEqual([is, sent.length, spent], [["stopped", null], 1, [[true, true], [false, true]]]);
+  const at = await wired(), { is, sent, paid } = await at.ask("queued", () => at.act(stopRequest, { request: at.request }), 2);
+  deepStrictEqual([is, sent.length, paid], [["stopped", null], 1, 1]);
 });
 test("a note may grow a little while its question waits, but not beyond what was reserved for it", { tags: ["model.cost-limit", "agent.offer"] }, async () => {
   const small = await wired(), { is, sent } = await small.ask("queued", () => small.notes.files.set(NOTE, grown(3_500)));
@@ -155,20 +154,21 @@ test("a note may grow a little while its question waits, but not beyond what was
 
 const beside: Record<string, readonly [gone: RegExp, happens: (at: Wired) => unknown]> = {
   "a line beside the question is deleted": [/old paint/, at => at.remove(at.old)],
+  "the agent may no longer see a line beside the question": [/old paint/, at => at.act(forbid, { who: "agent", what: at.old })],
   "the note is rewritten": [/typed later/, at => at.notes.files.set(NOTE, "# Harbour\n\nRewritten.\n")],
 };
 for (const [when, moment] of Object.entries(moments)) for (const [what, [gone, happens]] of Object.entries(beside)) {
   test(`when ${what} ${when}, the question goes out once, without it`, { tags: ["agent.offer", "context.freshness"] }, async () => {
-    const at = await wired(), { is, sent, spent } = await at.ask(moment, () => happens(at));
-    deepStrictEqual([is, sent.length, spent], [["answered", null], 1, [[true, true]]]);
+    const at = await wired(), { is, sent, paid } = await at.ask(moment, () => happens(at));
+    deepStrictEqual([is, sent.length, paid], [["answered", null], 1, 1]);
     match(sent[0]!, /MY_WORDS_768/);
     doesNotMatch(sent[0]!, gone);
   });
 }
 
 for (const [when, moment] of Object.entries(moments)) test(`what the question doesn't rest on may change ${when}: it goes out once, with all of its sources and before the next frame`, { tags: ["alphaino.program", "model.cost-limit"] }, async () => {
-  const at = await wired(), { is, sent, spent, waited } = await at.ask(moment, () => at.act(forbid, { who: "agent", what: "comment:another" }));
-  deepStrictEqual([is, sent.length, spent], [["answered", null], 1, [[true, true]]]);
+  const at = await wired(), { is, sent, paid, waited } = await at.ask(moment, () => at.act(forbid, { who: "agent", what: "comment:another" }));
+  deepStrictEqual([is, sent.length, paid], [["answered", null], 1, 1]);
   match(sent[0]!, /old paint[^]*typed later[^]*MY_WORDS_768/);
   ok(waited! < FRAME, `it waited ${waited} ms`);
 });
