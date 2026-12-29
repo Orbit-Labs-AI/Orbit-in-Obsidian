@@ -1,8 +1,9 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
-import type { Caller, Of, Words } from "../kernel/index.ts";
+import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
+export const absentNote: Words = { en: "There is no such note.", zh: "没有这篇笔记。" };
 
 const noteAt = text(1_100, {
   en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)",
@@ -57,6 +58,7 @@ export const getOutline = operation({
     characters: whole(0, 100_000_000, { en: "Characters of the whole note", zh: "整篇字数" }),
     headings: list(heading, 100_000, { en: "Headings in order", zh: "按顺序排列的标题" }),
   }),
+  refuses: { "no-note": absentNote },
   example: { input: { file: "Projects/Delta.md" } },
 });
 
@@ -95,7 +97,7 @@ export const getBlocks = operation({
     next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
   }),
   refuses: {
-    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    "no-note": absentNote,
     stale: { en: "The note has changed since the first page of this reading.", zh: "读第一页之后笔记已有修改。" },
     unsure: { en: "The place can no longer be told apart from others.", zh: "无法确定是哪个位置。" },
     gone: { en: "The place is no longer in the note.", zh: "笔记中已没有这个位置。" },
@@ -154,7 +156,8 @@ export const patchNote = operation({
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
     reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
-    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    private: { en: "This run has read something private, so it can only write into notes that the same person alone reads.", zh: "本次运行读取过私密内容，只能写入仅本人可见的笔记。" },
+    "no-note": absentNote,
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });
@@ -183,7 +186,7 @@ export const keepIntent = operation({
   feature: "docmodel.patch",
   does: "write",
   silent: true,
-  agent: "may",
+  agent: "never",
   name: { en: "Keep what is about to be written", zh: "记下即将写入的内容" },
   what: { en: "Notes on this device which text a write into a note begins from and ends in, so that it never happens twice.", zh: "在这台设备上记下一次笔记写入前后的版本，避免重复写入。" },
   input: shape({
@@ -197,6 +200,18 @@ export const keepIntent = operation({
     state: receipt,
   }),
   writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "state"] })],
+});
+
+export const dropIntent = operation({
+  id: "docmodel.drop-intent",
+  feature: "docmodel.patch",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { en: "Forget a write that never happened", zh: "清除没有发生的写入记录" },
+  what: { en: "Takes back what was noted about a write into a note once it is certain that nothing was written.", zh: "确定没有写入笔记后，清除为这次写入留下的记录。" },
+  input: shape({ key: text(80, { en: "Whose key for which work", zh: "谁的哪项工作" }) }),
+  writes: [writes(intents, { delete: true })],
 });
 
 export type NoteWhy =
@@ -232,11 +247,11 @@ export interface GrowingRequest {
 /** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
 export interface GrowingAnswer {
   readonly text: string;
-  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. */
+  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. `dropped` also tells that its caller may no longer know the note. */
   readonly state: "open" | "homeless" | "written" | "dropped";
   /** Takes the next piece of Markdown. It is drawn once a frame, however many pieces come. */
   push(more: string): void;
-  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. */
+  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. Throws `private` if its run has read something private and others read the note. */
   finish(): Promise<NoteWritten | NoteRefused>;
   /** Takes it away; the note stays as it is. */
   drop(): void;
@@ -261,36 +276,46 @@ export interface NoteText {
   readonly headings: readonly { readonly level: number; readonly title: string; readonly from: number; readonly to: number }[];
 }
 export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
+/** For what a module writes: its own operation that is running, what it was asked for, and the caller that it got. */
+export interface ManagedWork<Input = any> {
+  readonly operation: Operation<Input, any, any>;
+  readonly input: Input;
+  readonly turn: Caller;
+}
 export interface ManagedWrite {
   /** Path of the note or its lasting key. */
   readonly file: string;
-  /** The module that writes. Of all regions that modules keep, only its own are open to it. */
-  readonly module: string;
-  /** As in docmodel.patch: with the same key it is written once. It belongs to the module and the caller. */
+  /** As in docmodel.patch: written once under one key. The same key with another operation, input or note is refused as `reused`. A call that writes several times needs a key for each. */
   readonly key?: string | undefined;
   /** `none` for upkeep that a person hasn't asked for: it is no step of his undo. */
   readonly undo: "own step" | "none";
-  /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: nothing is written. What it throws ends the call. */
+  /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: the note stays as it is. What it throws ends the call. */
   make(now: NoteText): readonly NoteChange[];
 }
 export interface ManagedCreate {
   /** Path in the vault, with `.md`. Missing folders are made. */
   readonly path: string;
-  readonly module: string;
   readonly key?: string | undefined;
   readonly text: string;
 }
-/** Notes for modules that work out by themselves what to write. The rights of `caller` count as in docmodel.get and docmodel.patch, and each call is refused as these are, with a Refusal. */
+/**
+ * Notes for one module, which works out by itself what to write. Each call is refused with a Refusal, as docmodel.patch is.
+ * The caller has to be alive, may read the note, and may call the operation: this is asked before a text is handed out and again when it is written.
+ * A run that has read something private writes only into notes that the same person alone reads, and is refused with `private` otherwise.
+ * Within the module's own regions that is enough. What it changes outside them is asked for as the same edits of docmodel.patch, and refused if they can't say it.
+ * Regions of other modules can be neither changed nor made.
+ */
 export interface ManagedNotes {
-  read(request: { readonly file: string }, caller: Caller): Promise<NoteText>;
-  write(request: ManagedWrite, caller: Caller): Promise<NoteWritten>;
-  /** Refused with `exists` if a note stands there by now. `back` is empty: nothing here deletes a note. */
-  create(request: ManagedCreate, caller: Caller): Promise<NoteWritten>;
+  read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
+  write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<NoteWritten>;
+  /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
+  create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;
 }
-export const managedNotes = point<Record<never, never>, ManagedNotes>({
+/** A module gives a function and gets its notes through it. With `needs: [docmodelModule]` in its contract they come soon after its start. They are its own: they end with it, and only its regions are open in them. */
+export const managedNotes = point<Record<never, never>, (notes: ManagedNotes) => void>({
   id: "docmodel.managed",
   feature: "docmodel.managed-regions",
-  name: { en: "Notes for modules", zh: "供模块读写笔记" },
+  name: { en: "Modules that write into notes", zh: "可写入笔记的模块" },
   eager: true,
 });
 
@@ -303,17 +328,29 @@ export const noteRegions = point<{ readonly use: string }, (text: string) => Ite
   eager: true,
 });
 
+/** What a note is at this moment, as something to compare with `===`: every edit, seen in an editor or in the file, gives another. Answers at once. */
+export interface NoteMoments {
+  /** Another value as soon as the note is another one. */
+  of(path: string): unknown;
+  /** The whole text as this caller may read it, with what isn't saved yet. */
+  readonly read: ManagedNotes["read"];
+}
+export const noteMoments = point<Record<never, never>, NoteMoments>({
+  id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
+});
+
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
+  guards: "shared",
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
-  operations: { getBlocks, getOutline, patchNote, keepIntent },
-  points: [growingAnswers, managedNotes, noteRegions],
+  operations: { dropIntent, getBlocks, getOutline, patchNote, keepIntent },
+  points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
-    give(managedNotes, { id: "docmodel.managed", feature: "docmodel.managed-regions", data: {} }),
+    give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
   ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",

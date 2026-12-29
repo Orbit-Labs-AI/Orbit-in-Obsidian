@@ -5,21 +5,26 @@
     align-items: center;
     justify-content: center;
     gap: 0.45em;
+    min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     padding: 3px 10px;
     border-radius: var(--orbit-round);
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
     font-size: var(--orbit-side);
     line-height: 1.4;
     text-align: start;
     cursor: pointer;
   }
 
+  .orbit-button[data-tone="quiet"] > .orbit-icon {
+    color: var(--orbit-soft);
+  }
+
   .orbit-button[data-tone="quiet"]:first-child {
     margin-inline-start: -10px;
   }
 
-  .orbit-button:hover {
+  .orbit-button:not([data-blocked]):not([aria-busy]):hover {
     background: var(--orbit-near);
   }
 
@@ -34,11 +39,11 @@
     background: var(--orbit-crit);
   }
 
-  .orbit-button:is([data-tone="main"], [data-tone="danger"]):is(:hover, :active) {
+  .orbit-button:is([data-tone="main"], [data-tone="danger"]):not([data-blocked]):not([aria-busy]):is(:hover, :active) {
     background: color-mix(in oklab, var(--orbit-here) 86%, var(--orbit-ink));
   }
 
-  .orbit-button[data-tone="danger"]:is(:hover, :active) {
+  .orbit-button[data-tone="danger"]:not([data-blocked]):not([aria-busy]):is(:hover, :active) {
     background: color-mix(in oklab, var(--orbit-crit) 86%, var(--orbit-ink));
   }
 
@@ -46,9 +51,13 @@
     cursor: default;
   }
 
-  .orbit-button[data-blocked] {
+  .orbit-button[data-blocked]:is(*, :hover) {
     background: var(--orbit-near);
     color: var(--orbit-soft);
+  }
+
+  .orbit-button:is([data-tone="main"], [data-tone="danger"])[data-blocked] {
+    box-shadow: inset 0 0 0 1px var(--orbit-line);
   }
 
   .orbit-button[data-slow]::after {
@@ -65,5 +74,11 @@
 
   @keyframes orbit-run {
     from { scale: 0.12 1; }
+  }
+
+  @media (hover: none) {
+    .orbit-button {
+      min-inline-size: var(--orbit-target);
+    }
   }
 }

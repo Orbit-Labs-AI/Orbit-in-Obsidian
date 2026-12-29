@@ -1,6 +1,6 @@
 import { register } from "./location.ts";
 import { database, local, type Local } from "./local.ts";
-import { blocked, busy, lost, rebuilt, unavailable, type Tell } from "./messages.ts";
+import { blocked, busy, lost, unavailable, type Tell } from "./messages.ts";
 import { projection } from "./storage.ts";
 import type { Storage } from "./disk.ts";
 
@@ -23,6 +23,8 @@ async function claim(image: string, signal: AbortSignal, tell: Tell) {
 
 export interface Owner {
   local: Local;
+  checkDevice?: boolean;
+  area(name: string): Local;
   versions?: Local;
   registration?: Awaited<ReturnType<typeof register>>;
   writable(): boolean;
@@ -44,10 +46,9 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId
     try {
       if (!await registration.current()) throw new Error("This vault has moved");
       if (movedTo) tell({ en: "Your drafts and device moved to " + movedTo + ". This copy has a new device.", zh: "草稿和设备身份已移至 " + movedTo + "。此副本使用新的设备身份。" });
-      else if (!registration.offer && devices.length && !(await local(db, image, fail).read(["device"])).size) tell(rebuilt);
     } catch (error) { await release(); throw error; }
     return {
-      registration, local: local(db, image, fail),
+      registration, checkDevice: !movedTo && !registration.offer && !!devices.length, local: local(db, image, fail), area: name => local(db!, image + "/" + name, fail),
       ...(appId && { versions: local(db, "transfer/" + appId, error => { if (!(error instanceof DOMException) || error.name !== "QuotaExceededError") fail(); }) }),
       writable: () => active,
       close() { active = false; db!.close(); return release(); },
@@ -56,6 +57,6 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId
     db?.close();
     if (signal.aborted) throw error;
     tell(unavailable);
-    return { local: projection(), writable: () => false, close() {} };
+    return { local: projection(), area: projection, writable: () => false, close() {} };
   }
 }

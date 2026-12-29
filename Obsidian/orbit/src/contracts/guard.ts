@@ -5,13 +5,15 @@ import {
 
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
-  version?: string; device?: string | null; byOrbit?: true;
+  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
+export const portable = (part: string) => !!part && !/[\\/:*?"<>|\u0000-\u001f]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 export const validFolder = (name: unknown): name is string => typeof name === "string" && name.length <= 200
-  && name.trim() === name && !name.startsWith(".") && !name.endsWith(".") && !/[\\/:*?"<>|\u0000-\u001f]/.test(name);
-const folded = (name: string) => name.normalize("NFC").toLowerCase();
+  && (!name || name.trim() === name && !name.startsWith(".") && portable(name));
+export const ambiguousPart = (part: string) => !part || /^\.|[:\p{Cc}]|[.\s]$/u.test(part);
+const folded = (name: string) => name.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
   const parts = path.replaceAll("\\", "/").split("/");
@@ -20,7 +22,7 @@ export function pathPrivacy(path: string, { folder, additional = [], ignored }: 
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));
   })) return "private";
-  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(part => !part || part.startsWith(".") || part.includes("\0"))) return "unknown";
+  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(ambiguousPart)) return "unknown";
   return "shared";
 }
 
@@ -77,7 +79,7 @@ export const guardReasons = {
   excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
   unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
-  many: { zh: "这批删除触发了数量限额，请确认删除或恢复文件。", en: "This batch triggered the deletion limit. Review it and confirm or restore the files." },
+  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Review the files and confirm or restore." },
   unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
   restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
 } as const satisfies Record<string, Name>;
@@ -87,6 +89,7 @@ export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: R
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
+  readonly limit: number;
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
@@ -151,6 +154,7 @@ export const deletionLimit = setting({
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 
+export const rollback = { zh: "这批更改包含回退。确认将发送更改；恢复将采用服务器现状，包括已删除的文件。", en: "This batch includes earlier versions. Confirm to send the changes, or restore the server’s current state, including deletions." };
 const batch = text(160, { zh: "刚核对过的删除批次", en: "ID of the deletion batch just reviewed" });
 const words = shape({ zh: text(500), en: text(500) });
 const direction = one("going", "coming");
@@ -167,14 +171,15 @@ export const filesHeld = signal<readonly HeldFile[]>({
 export const guardStatus = operation({
   id: "guard.status", feature: "guard.private-folder", does: "read", agent: "may",
   name: { zh: "查看同步保护和待确认的删除", en: "Check sync protection and pending deletions" },
-  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began." },
+  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。智能体只能按原因查看数量。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began. Agents see counts by reason instead of file details." },
   input: shape({ offset: maybe(whole(0, Number.MAX_SAFE_INTEGER, { zh: "每个方向跳过的文件数", en: "Number of files to skip in each direction" })) }),
   output: shape({
     limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
+    counts: list(shape({ why: one(guardReasons), count }), Object.keys(guardReasons).length),
     setup: orNull(shape({ says: words, operation: text(80), input: shape({ for: one("team"), set: shape({ "guard.private-folder": text(200) }) }), role: one("maintainer") })),
     waiting: list(shape({
-      batch, direction, since: moment(), count, says: words, decided: orNull(action),
-      files: list(shape({ path: text(4096), device: orNull(text(256)), record: flag() }), 100),
+      batch, direction, since: moment(), count, earlier: maybe(count), says: words, decided: orNull(action),
+      files: list(shape({ path: text(4096), device: orNull(text(256)), record: flag(), earlier: maybe(flag()) }), 100),
     }), 2),
   }),
   example: { input: {} },

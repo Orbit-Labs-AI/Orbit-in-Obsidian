@@ -1,52 +1,128 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { releaseLine, verifyFiles, verifySource } from "./release-draft.mjs";
+import { packageRelease } from "../Obsidian/installer/package-release.mjs";
+import { releaseLine, releaseVersion, verifyFiles, verifySource } from "./release-draft.mjs";
 
-test("development tags name commits integrated on next, stable tags require a main merge", () => {
-  const tag = "0.1.0-dev.24";
-  assert.equal(releaseLine(tag), "next");
-  assert.equal(releaseLine("0.1.1"), "main");
-  for (const bad of ["next", "v0.1.0", "0.2.0", "0.1.0-dev.0", "0.1.0-rc.1"]) {
+const sha256 = data => createHash("sha256").update(data).digest("hex");
+
+function writeChecksums(dir) {
+  const files = readdirSync(dir).filter(file => file !== "SHA256SUMS").sort();
+  const lines = files.map(file => `${sha256(readFileSync(join(dir, file)))}  ${file}`);
+  writeFileSync(join(dir, "SHA256SUMS"), `${lines.join("\n")}\n`);
+}
+
+test("unified Orbit tags use orbit-v<version>: development tags target next, stable tags require a main merge", () => {
+  const devTag = "orbit-v0.1.0-dev.24";
+  const stableTag = "orbit-v0.1.1";
+  assert.equal(releaseVersion(devTag), "0.1.0-dev.24");
+  assert.equal(releaseVersion(stableTag), "0.1.1");
+  assert.equal(releaseLine(devTag), "next");
+  assert.equal(releaseLine(stableTag), "main");
+  assert.equal(releaseLine("orbit-v0.1.0"), "main");
+  for (const bad of ["0.1.0-dev.24", "0.1.1", "next", "v0.1.0", "orbit-v0.2.0", "orbit-v0.1.0-dev.0", "orbit-v0.1.0-rc.1", "orbit-collab-v0.1.0"]) {
     assert.throws(() => releaseLine(bad));
   }
   const read = (command, ...args) => {
     if (command === "rev-list") return args.at(-1).endsWith("/next") ? "tip\nhead\nbase" : "other";
     return "head";
   };
-  verifySource(tag, read);
-  assert.throws(() => verifySource("0.1.1", read), /first-parent/);
-  assert.throws(() => verifySource("0.1.1", () => "head"), /merge commit/);
-  assert.throws(() => verifySource(tag, (_, ref) => ref === "HEAD" ? "head" : "new"), /differs/);
-  verifySource("0.1.1", command => command === "show" ? "base topic" : "head");
+  verifySource(devTag, read);
+  assert.throws(() => verifySource(stableTag, read), /first-parent/);
+  assert.throws(() => verifySource(stableTag, () => "head"), /merge commit/);
+  assert.throws(() => verifySource(devTag, (_, ref) => ref === "HEAD" ? "head" : "new"), /differs/);
+  verifySource(stableTag, command => command === "show" ? "base topic" : "head");
 });
 
-test("only the matching unified plugin and installation files can leave the builder", t => {
-  const dir = mkdtempSync(join(tmpdir(), "orbit-draft-"));
-  t.after(() => rmSync(dir, { recursive: true }));
-  const write = (name, value) => writeFileSync(join(dir, name), value);
+test("packaged unified releases require all three plugin files, exact assets, SHA256SUMS and strict release.json schema", t => {
+  const root = mkdtempSync(join(tmpdir(), "orbit-draft-pkg-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const version = "0.1.0-dev.24";
-  write("manifest.json", JSON.stringify({ id: "orbit", version }));
-  assert.throws(() => verifyFiles(version, dir), /Missing main/);
-  write("main.js", "example");
-  verifyFiles(version, dir);
-  write("styles.css", "body {}");
-  verifyFiles(version, dir);
-  assert.throws(() => verifyFiles("0.1.1", dir), /Wrong plugin or version/);
-  write("manifest.json", JSON.stringify({ id: "another", version }));
-  assert.throws(() => verifyFiles(version, dir), /Wrong plugin/);
-  write("extra.txt", "private");
-  assert.throws(() => verifyFiles(version, dir), /Unexpected/);
+  const tag = `orbit-v${version}`;
+  const write = (dir, name, value) => writeFileSync(join(dir, name), value);
+
+  const buildDir = mkdtempSync(join(root, "src-"));
+  write(buildDir, "manifest.json", JSON.stringify({ id: "orbit", name: "Orbit in Obsidian", version, minAppVersion: "1.15.0" }));
+  write(buildDir, "main.js", "// orbit bundle\n");
+  write(buildDir, "styles.css", ".orbit {}\n");
+  assert.throws(() => verifyFiles(tag, buildDir), /Missing/);
+
+  const out = join(root, "release");
+  packageRelease({ out, label: version, from: buildDir, edition: "orbit" });
+  verifyFiles(tag, out);
+  assert.throws(() => verifyFiles("orbit-v0.1.1", out), /Unexpected|Missing|Wrong/);
+  assert.throws(() => verifyFiles(version, out), /orbit-v/);
+
+  const copy = name => {
+    const dir = join(root, name);
+    cpSync(out, dir, { recursive: true });
+    return dir;
+  };
+
+  const badSum = copy("bad-sum");
+  write(badSum, "main.js", "// tampered\n");
+  assert.throws(() => verifyFiles(tag, badSum), /SHA256SUMS mismatch/);
+
+  const extra = copy("extra");
+  write(extra, "extra.txt", "unexpected");
+  assert.throws(() => verifyFiles(tag, extra), /Unexpected/);
+
+  const missingDesc = copy("missing-desc");
+  rmSync(join(missingDesc, "release.json"));
+  assert.throws(() => verifyFiles(tag, missingDesc), /Missing release\.json/);
+
+  const missingStyles = copy("missing-styles");
+  rmSync(join(missingStyles, "styles.css"));
+  const noStylesDesc = JSON.parse(readFileSync(join(missingStyles, "release.json"), "utf8"));
+  delete noStylesDesc.pluginFiles["styles.css"];
+  delete noStylesDesc.assets["styles.css"];
+  write(missingStyles, "release.json", JSON.stringify(noStylesDesc, null, 2) + "\n");
+  writeChecksums(missingStyles);
+  assert.throws(() => verifyFiles(tag, missingStyles), /Missing styles\.css/);
+
+  const linked = copy("linked");
+  rmSync(join(linked, "styles.css"));
+  symlinkSync(join(buildDir, "styles.css"), join(linked, "styles.css"));
+  assert.throws(() => verifyFiles(tag, linked), /Unexpected, empty or linked asset: styles\.css/);
+
+  const tamperDescriptor = (name, mutate, pattern) => {
+    const dir = copy(`schema-${name}`);
+    const desc = JSON.parse(readFileSync(join(dir, "release.json"), "utf8"));
+    mutate(desc);
+    write(dir, "release.json", JSON.stringify(desc, null, 2) + "\n");
+    writeChecksums(dir);
+    assert.throws(() => verifyFiles(tag, dir), pattern, name);
+  };
+
+  tamperDescriptor("schema", d => { d.schema = 2; }, /Invalid schema in release\.json/);
+  tamperDescriptor("id", d => { d.id = "other"; }, /Invalid id in release\.json/);
+  tamperDescriptor("name", d => { d.name = "Wrong Product"; }, /Mismatched name in release\.json/);
+  tamperDescriptor("version", d => { d.version = "0.1.1"; }, /Invalid version in release\.json/);
+  tamperDescriptor("tag", d => { d.tag = version; }, /Invalid tag in release\.json/);
+  tamperDescriptor("minAppVersion", d => { d.minAppVersion = "1.0.0"; }, /Mismatched minAppVersion in release\.json/);
+  tamperDescriptor("prerelease", d => { d.prerelease = false; }, /Invalid prerelease in release\.json/);
+  tamperDescriptor("archive", d => { d.archive = "orbit.zip"; }, /Invalid archive in release\.json/);
+  tamperDescriptor("pluginFiles-keys", d => { delete d.pluginFiles["styles.css"]; }, /Mismatched pluginFiles entries in release\.json/);
+  tamperDescriptor("pluginFiles-digest", d => { d.pluginFiles["main.js"].size += 1; }, /Mismatched pluginFiles digest for main\.js in release\.json/);
+  tamperDescriptor("assets-digest", d => { d.assets["install.sh"].sha256 = "0".repeat(64); }, /Mismatched assets digest for install\.sh in release\.json/);
+  tamperDescriptor("pluginFiles-extra-key", d => { d.pluginFiles["styles.css"].extra = true; }, /Mismatched pluginFiles digest for styles\.css in release\.json/);
+  tamperDescriptor("assets-extra-key", d => { d.assets["install.sh"].extra = true; }, /Mismatched assets digest for install\.sh in release\.json/);
+  tamperDescriptor("extra-key", d => { d.extra = true; }, /Invalid release\.json keys/);
 });
 
-test("only a manual attested draft may use write permissions; the privileged job executes no checkout", () => {
+test("only a manual attested draft may use write permissions; build packages outside worktree and draft qualifies tag ref before attestation", () => {
   const text = readFileSync(new URL("../.github/workflows/draft-release.yml", import.meta.url), "utf8");
   const [build, draft] = text.split("\n  draft:\n");
   assert.match(build, /workflow_dispatch:/);
   assert.doesNotMatch(build, /(?:push|pull_request):|: write/);
+  assert.match(build, /package-release\.mjs --edition orbit --label "\$VERSION" --from "\$BUILD_DIR" --out "\$RELEASE_DIR"/);
+  assert.match(build, /RELEASE_DIR="\$RUNNER_TEMP\/orbit-release"/);
+  assert.match(build, /node scripts\/release-draft\.mjs files "\$GITHUB_REF_NAME" "\$RELEASE_DIR"/);
+  assert.match(build, /path: \$\{\{ runner\.temp \}\}\/orbit-release\//);
   assert.doesNotMatch(draft, /actions\/checkout|npm |--draft=false|gh release (?:edit|delete)/);
-  assert.match(draft, /actions\/attest@[a-f0-9]{40}[^]*flags=\(--draft --verify-tag --latest=false\)[^]*gh release create[^]*flags\[@\]/);
+  assert.match(draft, /commits\/refs\/tags\/\$GITHUB_REF_NAME[^]*actions\/attest@[a-f0-9]{40}[^]*commits\/refs\/tags\/\$GITHUB_REF_NAME[^]*flags=\(--draft --verify-tag --latest=false\)[^]*gh release create[^]*flags\[@\]/);
   for (const match of text.matchAll(/uses:\s*(\S+)/g)) assert.match(match[1], /^actions\/[a-z-]+@[a-f0-9]{40}$/);
 });

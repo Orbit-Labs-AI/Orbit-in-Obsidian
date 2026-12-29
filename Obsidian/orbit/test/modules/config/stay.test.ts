@@ -4,14 +4,14 @@ import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { firstLines } from "../../../src/modules/config/start.ts";
+import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -35,8 +35,9 @@ test("Features leaves out team-only modules and what depends on them, but not in
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
-  const { world, orbit, opened, pages } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "maintenance"]);
+  const { world, orbit, opened, pages, rows } = await open();
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "agents", "identity", "maintenance"]);
+  assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "document.excluded-folders"]]);
@@ -66,7 +67,7 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "export.pdf-custom-css"]);
+  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "writing.advanced"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
@@ -96,9 +97,21 @@ test("a page without any setting is over too when it is closed", async () => {
   assert.equal(await begin(), false);
 });
 
+test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+  const setting = { first: 10, id: "ui.language", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
+  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => introWords(again, lines).map(words => /带下划线的词|underlined word/.test(words));
+  for (const again of [false, true]) {
+    assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
+    assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
+  }
+  assert.notDeepEqual(introWords(true, [choice]), introWords(false, [choice]));
+});
+
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
   const { orbit } = await open(), stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
   const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
   assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["ui.language", "telemetry.send"]);
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
+  assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
+  assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
 });
