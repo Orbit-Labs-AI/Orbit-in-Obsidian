@@ -261,13 +261,15 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       footer: foot(), composer: { key: `${now} ${host.language.value} ${enter}`, mount: write(now, enter) },
     });
   };
+  /** Only the context of the module sees what was deleted; the records of a chat are private, so it is this person's own. */
+  const goneChat = (chat: ChatKey) => context.deleted(chats, chat);
   const deleted = (chat: ChatKey): Child => {
-    const gone = stay.deleted(chats, chat);
+    const gone = goneChat(chat);
     return h(EmptyState, { reason: gone ? words.deleted : words.absent, ...gone && { exits: [{ label: words.restore, onPress: () => attempt(() => stay.call(restoreChat, { chat }, { expect: gone.$.revision })) }] } });
   };
   const list = parts.list?.(around, chat => { open(chat ?? NEW); focus(); });
   return () => {
-    const now = shown.value, row = chat.value, isNew = now === NEW, title = row ? asWritten(row.title) : words.fresh;
+    const now = shown.value, row = chat.value, isNew = now === NEW, title = row ? asWritten(row.title) : isNew || now === null ? words.fresh : asWritten(goneChat(now)?.title ?? say(words.name));
     if (now === null) return null;
     return h(Page, {
       title: listing.value ? words.all : title,

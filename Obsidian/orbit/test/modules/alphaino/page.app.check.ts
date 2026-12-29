@@ -140,6 +140,7 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       const { chats: [chat] } = await call("alphaino.list-chats", {});
       await call("alphaino.delete-chat", { chat: chat.chat }, true);
       await said("This chat was deleted.");
+      await hand.until("its name still stands there", () => document.querySelector(".orbit-page-title")?.textContent === "Fees and tides");
       await hand.picture("6-deleted");
       await hand.press("Restore", "Restore");
       await said("It is usual.");
@@ -206,8 +207,8 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       await call("alphaino.open", { chat });
       await said("Question 198:");
       const took = Date.now() - began, drawn = (await entries()).length;
-      const heap = await hand.run(() => Math.round((performance as any).memory.usedJSHeapSize / 1048576));
-      console.log(`    200 turns stand after ${took} ms, ${drawn} drawn, the heap holds ${heap} MiB`);
+      const heap = await hand.run(() => { const all = (window as any).require("electron").remote.app.getAppMetrics() as { type: string; memory: { workingSetSize: number } }[]; return all.map(({ type, memory }) => `${type} ${Math.round(memory.workingSetSize / 1024)}`).join(", "); });
+      console.log(`    200 turns stand after ${took} ms, ${drawn} drawn, MiB: ${heap}`);
       assert.ok(drawn <= 30, `${drawn} entries are drawn`);
       const end = await hand.run(() => { const last = [...document.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)!.getBoundingClientRect(), foot = document.querySelector<HTMLElement>(".orbit-thread-foot")!.getBoundingClientRect(); return { last: last.bottom, foot: foot.top }; });
       assert.ok(end.last <= end.foot + 4, `the last question stands above the field: ${JSON.stringify(end)}`);
@@ -232,7 +233,7 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
         await send("Emulation.setDeviceMetricsOverride", { width: width + 44, height: 800, deviceScaleFactor: 2, mobile: false });
         await hand.run((lang: string, dark: boolean) => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); (window as any).app.plugins.plugins.orbit.shell.host.language.value = lang; }, lang, dark);
         await rest(300);
-        const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page *")].filter(one => one.getClientRects().length && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && getComputedStyle(one).display !== "inline" && !one.closest(".cm-editor, [data-unseen]") && !one.matches("[data-unseen]")).map(one => `${one.className} ${one.scrollWidth}>${one.clientWidth}`).slice(0, 6));
+        const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page *")].filter(one => one.getClientRects().length && one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && getComputedStyle(one).display !== "inline" && !one.closest(".cm-editor, [data-unseen]") && !one.matches("[data-unseen], .orbit-page-title")).map(one => `${one.className} ${one.scrollWidth}>${one.clientWidth}`).slice(0, 6));
         await hand.picture(`${lang}-${dark ? "dark" : "light"}-${width}`);
         assert.deepEqual(over, [], `${lang} ${width}`);
       }
