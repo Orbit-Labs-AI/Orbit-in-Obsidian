@@ -18,7 +18,7 @@ import {
   draftPlaces, editorModule, type DraftKey, type DraftPlaceCode, type DraftPlaceData,
 } from "../../../src/contracts/editor.ts";
 import {
-  approveReview, openReview, reviewModule, submitReview, type ReviewKey,
+  approveReview, openReview, reviewModule, submitReview, versionOf, type ReviewKey,
 } from "../../../src/contracts/review.ts";
 import {
   createTask, deleteTask, taskModule, tasks, type TaskKey,
@@ -394,7 +394,7 @@ test("review draft place names and opens active review step via review.open and 
   const badStepKey: DraftKey = ["review", h.me.me, "Harbour", review, "give-back"];
   assert.equal(await h.world.finish(Promise.resolve(place.open(badStepKey))), false);
 
-  await h.call(approveReview, { path: "Notes/Plan.md" });
+  await h.call(approveReview, { path: "Notes/Plan.md", version: versionOf(await h.vault.service.read("Notes/Plan.md")) });
   h.vault.remove("Notes/Plan.md");
   await h.world.run();
   const goneName = place.name?.(key);
