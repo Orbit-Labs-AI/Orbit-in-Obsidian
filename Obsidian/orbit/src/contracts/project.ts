@@ -1,5 +1,6 @@
 import { itemSources } from "./search.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
+import { nameSources as componentNames } from "./component.ts";
 import { reference } from "./reference.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
@@ -217,7 +218,7 @@ export const makeProject = operation({
 export const listSuggestions = operation({
   id: "project.list-suggestions", feature: "project.suggest", does: "read", agent: "may", uses: [files],
   name: { zh: "查看推荐的文件夹与仓库", en: "List suggested folders and repositories" },
-  what: { zh: "列出名称相配、还没有归属的文件夹：配还没有文件夹的项目，或配团队工作区文件里的仓库。由人决定是否采用。", en: "Lists folders that belong to nothing yet and whose name fits a project without a folder, or a repository of the workspace file. A person decides whether to take one." },
+  what: { zh: "列出名称相配、还没有归属的文件夹：配还没有文件夹的项目，或配团队工作空间文件里的仓库。由人决定是否采用。", en: "Lists folders that belong to nothing yet and whose name fits a project without a folder, or a repository of the workspace file. A person decides whether to take one." },
   input: shape({ project: maybe(which) }),
   output: shape({ suggestions: list(shape({ project: orNull(key("project")), folder, repository: orNull(perRepository), name: projects.fields.name }), 200) }),
 });
@@ -271,6 +272,10 @@ export const toBuild = {
   destination: { operations: { getDestination } },
 } as const;
 
+export const projectBlockNames = give(componentNames, {
+  id: "project.block-names", feature: "component.kinds", data: { space: "project" },
+});
+
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   collections: [projects],
@@ -280,6 +285,7 @@ export const projectModule = contract({
   },
   events: [created, deleted, restored, updated],
   gives: [
+    projectBlockNames,
     command(createProject, { icon: "folder-plus" }),
     give(itemSources, { id: "project.found", feature: "search.items", data: { kind: "project", name: projectItem.name, icon: projectItem.icon } }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),

@@ -153,7 +153,7 @@ test("thinking at Google needs room for an answer, and a limit without it is ref
   strictEqual(why({ ...google, longest: 1_536 }, { model, level: "high" }), null);
   strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
   const always = selection(facts({ ...google, longest: 1 })).models().find(({ provider, levels }) => provider === "google" && !levels.includes("off"))!;
-  match(always.blocked!.says.en, /With thinking on, choose 0 or at least 1536 tokens/);
+  match(always.blocked!.says.en, /With thinking enabled, choose 0 or at least 1536 tokens/);
 });
 
 test("the same catalogue omits computer-only Bedrock routes on a phone and tablet", { tags: ["model.choose"] }, () => {

@@ -34,7 +34,7 @@ const NOBODY: Requests = {
   offer: async () => ({ cannot: "unavailable" }),
   create: async () => "unavailable",
   known: () => "unsure",
-  stop: async () => { throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" }); },
+  stop: async () => { throw new Refusal("off", { zh: "Agent 模块尚未启用", en: "The agent module is disabled" }); },
 };
 
 export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly places: Places | undefined; readonly front?: Front } {
@@ -131,12 +131,12 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const around: Around = {
     offer,
     create(request, seal) {
-      if (request.ask.wish.at) return Promise.resolve("no-home");
       press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       const to = request.ask.wish.at;
-      if (to && stay) {
+      if (to) {
         const by = press;
         press = undefined;
+        if (!stay || !context.isOn(deliveryModule)) return Promise.resolve("off");
         return Promise.resolve(stay.call(send, { ...request, to }, { plan: seal, press: by })).then(() => null, error => {
           if (!(error instanceof Refusal)) throw error;
           return error.code === "plan-changed" ? "plan-changed" as const : { cannot: "unavailable" as const, says: error.says };

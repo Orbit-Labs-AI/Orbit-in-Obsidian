@@ -54,7 +54,7 @@ export function teamEntries(context: Context) {
   function owner(by: By) {
     if (by.person !== context.me || by.agent) refuse("own-act");
   }
-  const moving = new Map<MemoryKey, { source: Memory; copy: Memory }>();
+  const moving = new Map<MemoryKey, { source: Memory; copy: MemoryKey; unchanged: boolean }>();
   async function move(input: Move, turn: Turn) {
     owner(turn.by);
     const { entry } = input, share = "text" in input;
@@ -72,10 +72,14 @@ export function teamEntries(context: Context) {
     }, { key: "copy-" + key });
     const copy = turn.get(entries, result.out.entry);
     if (!copy || result.out.already || copy.$.private === share || moving.has(entry)) return refuse("not-moved");
-    moving.set(entry, { source: row, copy });
+    const proof = { source: row, copy: copy.key, unchanged: true };
+    const stop = context.live(entries, { where: one => one.key === copy.key }, ([current]) => {
+      if (current?.$.revision !== copy.$.revision) proof.unchanged = false;
+    });
+    moving.set(entry, proof);
     try {
       await turn.call(endCopy, { entry, copy: copy.key }, { key: "end-" + key, expect: row.$.revision });
-    } finally { moving.delete(entry); }
+    } finally { moving.delete(entry); stop(); }
     return { entry: copy.key };
   }
   return {
@@ -86,8 +90,7 @@ export function teamEntries(context: Context) {
       endCopy(tx: Tx, { entry, copy }: Of<typeof endCopy.input>) {
         owner(tx.by);
         const ready = moving.get(entry);
-        if (!ready || ready.copy.key !== copy || tx.visible.get(entries, entry)?.$.revision !== ready.source.$.revision ||
-          tx.visible.get(entries, copy)?.$.revision !== ready.copy.$.revision) refuse("not-moved");
+        if (!ready || ready.copy !== copy || !ready.unchanged || tx.visible.get(entries, entry)?.$.revision !== ready.source.$.revision) refuse("not-moved");
         tx.delete(entries, entry);
       },
       lendEntries(tx: Tx, { entries: which, lent }: Of<typeof lendEntries.input>) {

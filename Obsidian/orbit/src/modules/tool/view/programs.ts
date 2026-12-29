@@ -176,7 +176,7 @@ export function drawProgramsPart(context: Pick<Context, "has">): Lines {
       if (canCreate) {
         const mayCreate = stay.may(createAccess, { agent: "claude-code", name: "Claude Code" });
         if (!mayCreate.yes && mayCreate.code === "off") {
-          const says = mayCreate.says.en === "Unavailable here" ? localDoor.missing : mayCreate.says;
+          const says = !context.has(localDoor) || mayCreate.says.en === "Unavailable here" ? localDoor.missing : mayCreate.says;
           show([{ kind: "says", id: "tool.programs.computer-only", says, places: {} }]);
           return;
         }

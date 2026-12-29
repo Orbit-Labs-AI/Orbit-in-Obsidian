@@ -60,6 +60,7 @@ Creates a project without merging duplicate names; every change can be undone. I
 | `about` | `string (<= 20000)` | No | What is to come of it, in a few sentences |
 | `note` | `key(file)` | No | The note that says what it is for |
 | `files` | `array<string> (<= 500)` | No | Notes and files elsewhere that belong to it as well |
+| `repositories` | `array<string (<= 200)> (<= 50)` | No | Repositories to read on GitHub, as owner/name |
 | `again` | `boolean` | No | It is a former name of a project; make a new one all the same |
 
 #### Answer
@@ -133,6 +134,7 @@ Every field of a project.
 | `note` | `key(file) \| null` | Yes | — |
 | `folders` | `array<string (<= 1000)> (<= 50)` | Yes | — |
 | `files` | `array<key(file)> (<= 500)` | Yes | Notes and files elsewhere that belong to it as well |
+| `repositories` | `array<string (<= 200)> (<= 50)` | Yes | Repositories to read on GitHub, as owner/name |
 | `lead` | `string (<= 80) \| null` | Yes | — |
 | `members` | `array<string (<= 80)> (<= 100)` | Yes | Who works on it, and so is offered first |
 | `archived` | `boolean` | Yes | It is over |
@@ -264,7 +266,7 @@ Says whom to ask and who works on it; gives nobody a right.
 
 ### Change a project (`project.update`)
 
-Changes its name, its description, its note and other notes. After a new name the old one still finds it.
+Changes its name, its description, notes and repositories to read on GitHub. After a new name the old one still finds it.
 
 | Property | Value |
 | --- | --- |

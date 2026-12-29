@@ -164,12 +164,6 @@
     transition: opacity 120ms ease;
   }
 
-  .orbit-plane-card:hover .orbit-plane-port,
-  .orbit-plane-card:focus-within .orbit-plane-port,
-  .orbit-plane-card[data-chosen] .orbit-plane-port {
-    opacity: 1;
-  }
-
   @media (hover: none) {
     .orbit-plane-port {
       opacity: 0.9;

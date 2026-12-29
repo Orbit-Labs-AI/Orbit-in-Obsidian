@@ -34,6 +34,7 @@ export function reviewed(rule: Writes, of: AnyCollection): string[] {
 export class Tx {
   readonly by: By;
   readonly now: string;
+  readonly via: string;
   words = "";
   old?: string;
   readonly #expect = new Map<string, Viewed>();
@@ -56,12 +57,13 @@ export class Tx {
   readonly #saved: (() => void)[];
   readonly #shown: (() => Tx["shown"]) | undefined;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"]) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], via = "window") {
     this.#shared = shared;
     this.#saved = saved;
     this.#shown = shown;
     this.#store = store;
     this.by = by;
+    this.via = via;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
     this.#seed = seed;
     this.#random = random;
@@ -328,7 +330,7 @@ export class Tx {
     }, { in: of.id, id });
     if (row) for (const [path, heads] of covered.size ? row.heads : Object.keys(set).map(path => [path, row.heads.get(path)] as const)) {
       if ((Object.hasOwn(set, path) || covered.has(fieldOf(path))) && heads?.some(h => h.unreadable)) throw new Refusal("unreadable", {
-        en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "此字段由新版 Orbit 写入，请更新后先阅读内容再决定。",
+        en: "A newer Orbit wrote this field. Update Orbit to read it before deciding.", zh: "这个字段由更新版本的 Orbit 写入，请更新后先阅读内容再决定。",
       }, { in: of.id, id, field: path });
     }
     if (covered.size && table.rivals(id).some(r => covered.has(fieldOf(r.field)))) throw new Refusal("conflict", {

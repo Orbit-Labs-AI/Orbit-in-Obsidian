@@ -16,9 +16,9 @@ export interface ForToday {
 const LEVELS = 100
 
 export function partOf(task: ForToday, me: string): TodayPart | null {
-  if (!task.concerns.includes(me) || task.archived || task.status === "canceled") return null
+  if (task.archived || task.status === "canceled" || task.status === "done") return null
+  if (!task.concerns.includes(me)) return null
   if ((task.acceptance === "asked" || task.acceptance === "again") && task.acceptor === me) return null
-  if (task.status === "done") return null
   if (task.status === "in-review") return "waiting"
   if (task.overdue) return "overdue"
   if (task.status === "in-progress") return "going"

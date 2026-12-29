@@ -14,6 +14,7 @@ import { drawPrograms } from "./programs-view.ts";
 import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
+import { createAgentEraseCopy } from "./erase-copy.ts";
 import { once } from "./once.ts";
 import { ProgramDriver, Starts } from "./program-driver.ts";
 import { Programs } from "./programs.ts";
@@ -22,7 +23,8 @@ import { rpc } from "./rpc.ts";
 import { drawRequests, undoBeside } from "./view.ts";
 
 export default implement(agentModule, async context => {
-  const runs = new Runs(context, crypto.randomUUID());
+  const runs: Runs = new Runs(context, crypto.randomUUID(), request => answers.resumePlacement(request));
+  const answers = new Answers(context, runs);
   await runs.open();
   let allowed: ((request: NewRequest) => Permit | undefined) | undefined;
   context.defer(context.items(permission, items => { allowed = items.find(item => item.module === "delivery")?.code; }));
@@ -45,7 +47,6 @@ export default implement(agentModule, async context => {
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
     },
   });
-  const answers = new Answers(context, runs);
   let identity: IdentityReads | undefined;
   let identityItem: Item<Record<never, never>, IdentityReads> | undefined;
   context.defer(context.items(identityReads, items => {
@@ -67,6 +68,7 @@ export default implement(agentModule, async context => {
   return {
     gives: {
       "agent.programs": drawPrograms(known),
+      "agent.erase-copies": createAgentEraseCopy(context),
       "agent.rules": drawBounds,
       "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.counted": agentCounted(context),
@@ -119,6 +121,34 @@ export default implement(agentModule, async context => {
         const retired = runs.move(tx, input);
         if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
         answers.forget(retired);
+      },
+      purgeAnswers(tx, input) {
+        if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        let removed = 0;
+        const forgotten: (typeof input.answers)[number][] = [];
+        for (const req of input.answers) {
+          if (tx.get(kept, req)) {
+            tx.delete(kept, req);
+            forgotten.push(req);
+            removed++;
+          }
+        }
+        if (forgotten.length) answers.forget(forgotten);
+        return { removed };
+      },
+      purgeRequests(tx, input) {
+        if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        let removed = 0;
+        const forgotten: (typeof input.requests)[number][] = [];
+        for (const req of input.requests) {
+          if (tx.get(requests, req)) {
+            tx.delete(requests, req);
+            forgotten.push(req);
+            removed++;
+          }
+        }
+        if (forgotten.length) answers.forget(forgotten);
+        return { removed };
       },
     },
   };

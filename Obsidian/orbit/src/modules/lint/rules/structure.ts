@@ -65,7 +65,7 @@ function table(tree: MarkdownTree, block: Extract<Block, { kind: "table" }>): No
   const title = sample(tree.source(block.children[0]!));
   return { rule: "lint.table-cells", from, to,
     says: { en: `The rows in “${title}” have different numbers of cells.`, zh: `表格“${title}”各行的单元格数量不同。` },
-    repairs: total > 1_000_000 ? [] : [repair(`Fill empty cells up to ${width} columns`, `补空单元格至 ${width} 列`, add)] };
+    repairs: total > 1_000_000 ? [] : [repair(`Fill empty cells up to ${width} ${width === 1 ? "column" : "columns"}`, `补空单元格至 ${width} 列`, add)] };
 }
 
 function headings(tree: MarkdownTree): NoteFinding[] {
@@ -98,7 +98,7 @@ export function structure(tree: MarkdownTree): NoteFinding[] {
       const start = tree.text[from - 1] === " " ? from - 1 : from;
       results.push({ rule: "lint.duplicate-id", from, to,
         says: { en: `Another block already has the ID “${name}”.`, zh: `已有其他块使用 ID“${name}”。` },
-        repairs: [repair("Remove this duplicate ID", "去掉这里重复的 ID", [{ from: start, to, insert: "" }])] });
+        repairs: [repair("Remove this duplicate ID", "移除重复的 ID", [{ from: start, to, insert: "" }])] });
     } else if (issue.kind !== "table-width") results.push(openEnd(tree, issue.block));
   }
   if (/[|<]/.test(tree.text)) for (const block of tree.blocks()) {

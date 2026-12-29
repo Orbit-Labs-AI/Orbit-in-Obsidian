@@ -40,7 +40,7 @@ class Page {
     await this.screen.run((row: string, words: string) => {
       document.querySelector("[data-aim]")?.removeAttribute("data-aim");
       const place = row ? [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.innerText.startsWith(row)) : document.body;
-      const found = [...place?.querySelectorAll<HTMLElement>("button") ?? []].filter(one => one.getClientRects().length > 0).find(one => { const t = one.innerText.trim(); return t === words || one.getAttribute("aria-label") === words || t.startsWith(`${words}:`) || t.startsWith(`${words}：`); });
+      const found = [...place?.querySelectorAll<HTMLElement>("button") ?? []].filter(one => one.getClientRects().length > 0).find(one => { const t = one.innerText.trim(); return t === words || one.getAttribute("aria-label") === words || one.querySelector<HTMLElement>("[data-words]")?.dataset["words"] === words || t.startsWith(`${words}:`) || t.startsWith(`${words}：`); });
       if (!found) throw new Error(`no "${words}" in "${row}"`);
       found.dataset.aim = "";
     }, row, words);
@@ -113,19 +113,34 @@ describe("the page Identity and devices in a window, on real kernels with real s
     await screen.run(() => { identity.errors.length = 0; });
   });
 
-  for (const language of ["zh", "en"] as const) test(`starting anew keeps the person: the dialog says so, offers no other and gives this device a new code (${language})`, { timeout: 40_000, tags: ["identity.trust"] }, async t => {
+  for (const language of ["zh", "en"] as const) test(`starting anew lets the user keep their area or start as somebody new (${language})`, { timeout: 40_000, tags: ["identity.trust"] }, async t => {
     const page = await Page.open(t, language), { screen } = page, own = () => identity.rows("Mac").then(rows => rows.find(row => row.is === "this")!);
-    const before = await screen.run(own), words = language === "zh" ? { start: "重新开始…", go: "重新开始", keeps: "还不能换人" } : { start: "Start anew…", go: "Start anew", keeps: "can’t be handed to somebody else yet" };
+    const before = await screen.run(own), words = language === "zh"
+      ? { start: "重新开始…", go: "重新开始", me: "还是我", other: "新使用者" }
+      : { start: "Start anew…", go: "Start anew", me: "Still me", other: "Somebody new" };
     await page.press("", W[language].advanced);
     await page.press("", words.start);
-    await page.until("the dialog", (keeps: string) => document.querySelector('[role="alertdialog"]')?.textContent?.includes(keeps), words.keeps);
-    assert.equal(await screen.run(() => document.querySelectorAll('[role="alertdialog"] [role="radio"], [role="alertdialog"] input').length), 0);
+    await page.until("the dialog", (me: string, other: string) => {
+      const text = document.querySelector('[role="alertdialog"]')?.textContent ?? "";
+      return text.includes(me) && text.includes(other);
+    }, words.me, words.other);
+    assert.equal(await screen.run(() => document.querySelectorAll('[role="alertdialog"] [role="radio"]').length), 2);
     await page.press("", words.go);
     await page.until("the dialog closes", () => document.querySelector('[role="alertdialog"]') === null);
     await screen.run(() => identity.again());
-    const after = await screen.run(own);
-    assert.notEqual(after.source, before.source);
-    assert.equal(after.person, before.person);
+    const afterMe = await screen.run(own);
+    assert.notEqual(afterMe.source, before.source);
+    assert.equal(afterMe.person, before.person);
+
+    await page.press("", words.start);
+    await page.until("the dialog opens again", (other: string) => (document.querySelector('[role="alertdialog"]')?.textContent ?? "").includes(other), words.other);
+    await page.press("", words.other);
+    await page.press("", words.go);
+    await page.until("the dialog closes again", () => document.querySelector('[role="alertdialog"]') === null);
+    await screen.run(() => identity.again());
+    const afterOther = await screen.run(own);
+    assert.notEqual(afterOther.source, afterMe.source);
+    assert.notEqual(afterOther.person, afterMe.person);
     await page.clean();
   });
 
@@ -149,7 +164,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     ],
     renewed: [
       ["12-new", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /当作新设备|counts this device as a new one/],
-      ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /重新算作新设备之前|before this device counted as a new one/],
+      ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /被识别为新设备之前|before this device was treated as a new one/],
     ],
   };
   for (const [story, steps] of Object.entries(scenes)) for (const language of ["zh", "en"] as const) test(`${story}: each state says what holds, and no words are squeezed at 1100 and 360 px (${language})`, { timeout: 60_000, tags: ["identity.overview", "identity.devices"] }, async t => {

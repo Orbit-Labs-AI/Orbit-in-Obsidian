@@ -1,7 +1,8 @@
 import type { NoteSource, SourceList, SourceState, VersionInfo, VersionText } from "../../contracts/history.ts";
+import { abortError, decodeBytes, emptyList, enabledPlugin } from "./shared.ts";
 import type { Moment } from "../../kernel/index.ts";
+import { historyPath } from "./path.ts";
 
-const MAX_BYTES = 1_048_576;
 const PAGES_MAX = 20;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_CACHE_BYTES = 4 * 1024 * 1024;
@@ -56,10 +57,6 @@ export interface ObsidianSyncSource extends NoteSource {
   dispose(): void;
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
-}
-
 function toMoment(ms: number): Moment {
   return Number.isFinite(ms) && ms >= MIN_MS && ms <= MAX_MS ? new Date(ms).toISOString() : EPOCH;
 }
@@ -88,58 +85,26 @@ function numericUid(value: SyncUid | string): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+function isSyncPlugin(value: Record<string, unknown>): value is Record<string, unknown> & SyncPluginInstance {
+  return METHODS.every(name => typeof value[name] === "function");
 }
 
 export function probeSyncPlugin(app: unknown): PluginProbe {
-  const plugins = asRecord(asRecord(app)?.["internalPlugins"]);
-  if (!plugins) return { state: "off" };
-  let sync: Record<string, unknown> | undefined;
-  if (typeof plugins["getEnabledPluginById"] === "function") {
-    try {
-      sync = asRecord((plugins["getEnabledPluginById"] as (id: string) => unknown).call(plugins, "sync"));
-    } catch {
-      sync = undefined;
-    }
-  }
-  if (!sync) {
-    const entry = asRecord(asRecord(plugins["plugins"])?.["sync"]);
-    if (entry?.["enabled"] === true) sync = asRecord(entry["instance"]);
-  }
+  const sync = enabledPlugin(app, "sync");
   if (!sync) return { state: "off" };
-  if (METHODS.some(name => typeof sync[name] !== "function")) return { state: "not-here" };
+  if (!isSyncPlugin(sync)) return { state: "not-here" };
   let remote: unknown = null;
   try {
-    remote = (sync["getRemoteVaultId"] as () => unknown).call(sync);
+    remote = sync.getRemoteVaultId();
   } catch {
     remote = null;
   }
   if (!remote || (typeof remote === "string" && !remote.trim())) return { state: "off" };
-  return { state: "ok", sync: sync as unknown as SyncPluginInstance };
-}
-
-function decodeBytes(bytes: Uint8Array): VersionText {
-  if (bytes.byteLength > MAX_BYTES) return { is: "too-large" };
-  if (bytes.includes(0)) return { is: "unreadable" };
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return { is: "unreadable" };
-  }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  text = text.replace(/\r\n?/g, "\n");
-  if (text.length > MAX_BYTES) return { is: "too-large" };
-  return { is: "text", text };
-}
-
-function emptyList(state: SourceState, mark: string | null = null): SourceList {
-  return { state, versions: [], next: null, mark };
+  return { state: "ok", sync };
 }
 
 export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
-  const uids = new Map<string, SyncUid>();
+  const uids = new Map<string, { uid: SyncUid; path: string }>();
   const deletedIds = new Set<string>();
   const texts = new Map<string, { readonly value: VersionText; readonly bytes: number }>();
   const reading = new Map<string, Promise<VersionText>>();
@@ -193,10 +158,8 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
     if (deletedIds.has(id)) return { is: "deleted" };
     const cached = cacheGet(id);
     if (cached) return cached;
-    const rawPart = id.slice(PREFIX.length);
-    const knownUid = uids.get(id);
-    const uid: SyncUid | null = knownUid !== undefined ? knownUid : validUid(rawPart) ? rawPart : null;
-    if (uid === null) return { is: "gone" };
+    const uid = uids.get(id)?.uid;
+    if (uid === undefined) return { is: "gone" };
     const found = probeSyncPlugin(app);
     if (found.state !== "ok") return { is: "unreadable" };
     let pending = reading.get(id);
@@ -226,12 +189,13 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
     return result;
   }
 
-  return {
+  const source: ObsidianSyncSource = {
     id: "obsidian-sync",
 
     async list(path, ask, signal) {
       if (signal.aborted) throw abortError(signal);
       if (disposed) return emptyList("off");
+      if (!historyPath(path)) return emptyList("empty");
       const found = probeSyncPlugin(app);
       if (found.state !== "ok") return emptyList(found.state);
       const limit = Number.isFinite(ask.most) && ask.most >= 1 ? Math.floor(ask.most) : 50;
@@ -272,39 +236,48 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
         }
         if (signal.aborted) throw abortError(signal);
         pages++;
-        const rawItems = Array.isArray(page?.items) ? page.items : [];
-        const items = rawItems.filter((item): item is SyncHistoryItem => validItem(item) && !seenIds.has(String(item.uid)));
-        if (!items.length) {
-          more = false;
+        if (!Array.isArray(page?.items)) {
+          failed = true;
           break;
         }
-        const cut = items.findIndex(item => typeof item.relatedpath === "string" && item.relatedpath.length > 0 && !item.deleted);
-        const taken = cut === -1 ? items : items.slice(0, cut + 1);
-        for (const item of taken) {
-          const id = syncId(item.uid);
-          seenIds.add(String(item.uid));
-          uids.set(id, item.uid);
-          if (item.deleted) {
-            deletedIds.add(id);
-            buffer.push({ id, at: toMoment(item.ts), path: item.path, by: null, message: null, uid: item.uid });
-            if (topMark === null) topMark = id;
-          } else if (typeof item.relatedpath === "string" && item.relatedpath.length > 0) {
-            continue;
-          } else {
-            buffer.push({ id, at: toMoment(item.ts), path: item.path, by: null, message: null, uid: item.uid });
-            if (topMark === null) topMark = id;
+        let tail: SyncHistoryItem | undefined;
+        for (const item of page.items) {
+          if (!validItem(item) || item.path !== at) {
+            failed = true;
+            break;
           }
+          const id = syncId(item.uid);
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+          tail = item;
+          if (!item.deleted && item.relatedpath) break;
+          const known = uids.get(id);
+          if (known && known.path !== at) {
+            failed = true;
+            break;
+          }
+          uids.set(id, { uid: item.uid, path: at });
+          if (item.deleted) deletedIds.add(id);
+          buffer.push({ id, at: toMoment(item.ts), path: at, by: null, message: null, uid: item.uid });
+          topMark ??= id;
         }
-        const tail = taken[taken.length - 1]!;
-        const nextAt = cut !== -1 && typeof tail.relatedpath === "string" && tail.relatedpath ? tail.relatedpath : tail.path;
-        if (cut !== -1 && seenPaths.has(nextAt)) {
+        if (failed || !tail) {
+          failed ||= page.more === true;
           more = false;
           break;
         }
-        seenPaths.add(nextAt);
-        more = page?.more === true || cut !== -1;
+        const previous = !tail.deleted && tail.relatedpath;
+        if (previous) {
+          if (typeof previous !== "string" || !historyPath(previous) || seenPaths.has(previous)) {
+            failed = true;
+            more = false;
+            break;
+          }
+          at = previous;
+          seenPaths.add(at);
+        }
+        more = page.more === true || !!previous;
         last = tail.uid;
-        at = nextAt;
       }
 
       const slice = buffer.slice(0, limit);
@@ -343,7 +316,7 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
 
       if (failed) {
         const state: SourceState = versions.length > 0 || ask.after !== null ? "partial" : "unreadable";
-        return { state, versions, next: null, mark: topMark };
+        return { state, versions, next: null, mark: null };
       }
       if (!versions.length && ask.after === null) return emptyList("empty", topMark);
       return { state: "ready", versions, next, mark: topMark };
@@ -353,8 +326,31 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
       if (signal.aborted) throw abortError(signal);
       const out = new Map<string, VersionText>();
       if (!versions.length) return out;
-      const unique = [...new Set(versions.map(v => v.id))];
-      const results = await Promise.all(unique.map(async id => [id, await fetchOne(id, signal)] as const));
+      const missing = new Map<string, Set<string>>();
+      for (const { id, path } of versions) {
+        if (uids.has(id) || !id.startsWith(PREFIX) || !validUid(id.slice(PREFIX.length)) || !historyPath(path)) continue;
+        const ids = missing.get(path) ?? new Set<string>();
+        ids.add(id);
+        missing.set(path, ids);
+      }
+      for (const [path, ids] of missing) {
+        let after: string | null = null;
+        do {
+          const page: SourceList = await source.list(path, { most: 200, after, since: null }, signal);
+          for (const entry of page.versions) ids.delete(entry.id);
+          if (page.state !== "ready" && page.state !== "empty") {
+            for (const id of ids) out.set(id, { is: "unreadable" });
+            break;
+          }
+          after = page.next;
+        } while (after && ids.size);
+      }
+      const unique = new Set<string>();
+      for (const { id, path } of versions) {
+        if (historyPath(path) && uids.get(id)?.path === path) unique.add(id);
+        else if (!out.has(id)) out.set(id, { is: "gone" });
+      }
+      const results = await Promise.all([...unique].map(async id => [id, await fetchOne(id, signal)] as const));
       for (const [id, text] of results) out.set(id, text);
       return out;
     },
@@ -369,4 +365,5 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
       cachedBytes = 0;
     },
   };
+  return source;
 }

@@ -1,3 +1,4 @@
+import { orbitRoot, legacyOrbitRoot } from "../orbit-root.ts";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, PRINT_THEME, buildHeatmapPalette, mixHex, type RenderedSvg } from "./heatmap.ts";
 import { SVG_NS, escapeXml } from "./svg.ts";
 
@@ -17,7 +18,7 @@ export class FolderMapParseError extends Error {
   constructor(line: number, column: number, reason: string) { super(`L${line}:${column}: ${reason}`); this.name = "FolderMapParseError"; this.line = line; this.column = column; this.reason = reason; }
 }
 
-const NEVER_MAPPED = new Set(["archive", "私有"]), AGENT_ROOTS = new Set(["memory", "guides", "tools", "orbit"]);
+const NEVER_MAPPED = new Set(["archive", "私有"]), AGENT_ROOTS = new Set(["memory", "guides", "tools", orbitRoot.toLowerCase(), legacyOrbitRoot.toLowerCase()]);
 export const isAgentFolderPath = (path: string): boolean => AGENT_ROOTS.has(String(path ?? "").split("/")[0]?.toLowerCase() ?? "");
 export const isNeverMappedPath = (path: string): boolean => { const p = String(path ?? "").split("/").filter(Boolean); return p.length > 0 && (p.some(s => s.startsWith(".")) || NEVER_MAPPED.has(p[0]!.toLowerCase())); };
 

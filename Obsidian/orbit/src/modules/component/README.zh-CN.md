@@ -16,6 +16,7 @@
   - `listKinds`（`component.list-kinds`）：列出当前可用的块种类、行写法、示例与笔记可用操作；个人空间隐藏仅限团队的种类。
   - `checkBlocks`（`component.check`）：检查整篇笔记里的全部 `orbit` 块或单个独立块，返回与 `docmodel` 一致的位置和可执行的修复建议。
   - `getBlock`（`component.get`）：以调用方自身权限读取笔记里的单个交互块，返回带日期的静态 Markdown。
+  - `toText`（`component.to-text`）：通过一次可撤销的 `docmodel.patch` 把笔记里的交互块原地替换成此刻的静态 Markdown（已归档笔记拒绝修改）。
   - `addRow`（`component.add-row`）：用一次 `docmodel.patch` 在表格末尾加一行。这一行存进文件后才算成功，返回结果里带有撤回这一行所需的修改。
   - `keepDraft` 与 `dropDraft`（`component.keep-draft`、`component.drop-draft`）：在这台设备上保留或清掉没填完的表单。只有模块自己会调用，Agent 和工具列表里都没有。
 - 界面入口：
@@ -38,4 +39,3 @@
 ## 限制
 
 - 两台设备填写同一个表单时，各自保留自己的内容，每次点击各加一行。
-- 数字、图表与目录由 `block-figures`（第 4 块）补入；任务、决策块与旧围栏由第 6、7 块补入；插入、修改、转成文字与技能页由第 8 块补入。

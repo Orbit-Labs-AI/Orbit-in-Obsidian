@@ -26,6 +26,8 @@ test("sharing and taking back write the other copy first, hide private quotes, a
     assert.ok(row(mine)?.lent);
     const shared = (await call(shareEntry, { entry: mine, text: "Public text", about: ["person:me"] }, { key: "share-once", press: orbit.press() })).out.entry;
     assert.ok(!row(mine));
+    const repeated = await call(shareEntry, { entry: mine, text: "Public text", about: ["person:me"] }, { key: "share-once", press: orbit.press() });
+    assert.equal(repeated.out.entry, shared);
     assert.deepEqual(row(shared)?.about, ["person:ada"]);
     assert.equal(row(shared)?.$.private, false);
     assert.deepEqual(row(shared)?.sources.map(one => one.title), ["Catalogue"]);
@@ -36,5 +38,6 @@ test("sharing and taking back write the other copy first, hide private quotes, a
     assert.equal(row(back)?.text, "Public text");
     assert.ok(row(back)?.$.private);
     assert.ok(!row(shared));
+    assert.ok(!common().includes(back));
   } finally { await close(); }
 });

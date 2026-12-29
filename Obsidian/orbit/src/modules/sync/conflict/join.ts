@@ -1,17 +1,18 @@
+import { isOrbitRoot } from "../../../shared/orbit-root.ts";
 import {
-  conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
-  type JoinConflicts, type Landing,
+  checksum, conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
+  type JoinConflicts, type JoinTurn, type Landing,
 } from "../../../contracts/conflict.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { files as vaultFiles, Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
-import { checksum, sources } from "./sources.ts";
+import { sources } from "./sources.ts";
 import { taskPage, taskVersions } from "./tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
   "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base").split(" "));
-const store = /^(?:Orbit|Collaboration|Agent\/collaboration)\//i;
+const inStore = (path: string) => isOrbitRoot(path.split("/", 1)[0]!) || /^(?:Collaboration|Agent\/collaboration)\//i.test(path);
 const changed = () => new Refusal("changed", { en: "Both versions are kept. Check the file again.", zh: "两版内容均已保留，请重新核对文件。" });
 const fits = (s: string) => s.isWellFormed() && encoder.encode(s).length <= conflictLimits.passage;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -45,6 +46,7 @@ export type JoiningFiles = Pick<ConflictFiles, "preserve" | "inspect" | "replace
 export type CompareHooks = {
   current?: (created?: FileKey) => boolean;
   keepTarget?: boolean;
+  carrier?: JoinTurn;
   apply?: (bytes: Uint8Array | null) => Promise<boolean>;
   rollback?: (bytes: Uint8Array) => Promise<void>;
 };
@@ -74,7 +76,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     for (const side of [a, b]) if (side.bytes && await checksum(side.bytes) !== side.sum) return hold;
     if (!allowed()) return hold;
     if (a.sum === b.sum) return ready(a.bytes);
-    if (store.test(path) && path !== taskPage) return hold;
+    if (inStore(path) && path !== taskPage) return hold;
     const original = words(base), first = words(a.bytes), second = words(b.bytes);
     const binary = /\.excalidraw\.md$/i.test(path) || !!a.bytes && first === null || !!b.bytes && second === null ||
       !!base && original === null || [first, second].some(text => text && /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/.test(text));
@@ -99,7 +101,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     async function complete(side: ConflictVersion, text: string | null, copyNeeded: boolean): Promise<ConflictIssue["first"]> {
       if (!side.bytes) return { by: side.by, sum: null, words: null, copy: null };
       if (!stable()) throw changed();
-      const copy = side.copy ?? (copyNeeded ? await files.preserve(path, side, signal) : null);
+      const copy = side.copy ?? (copyNeeded ? await files.preserve(path, side, signal, hooks?.carrier?.copy) : null);
       if (copy) {
         const permittedCopy = permitted([copy.path], signal);
         if (!permittedCopy || copy.path === path || copy.sum !== side.sum) throw changed();
@@ -135,7 +137,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
         second: await complete(b, second, copy),
       };
     }
-    const targetBytes = joined && !hooks?.keepTarget ? bytes : null;
+    const targetBytes = hooks?.carrier || joined && !hooks?.keepTarget ? bytes : null;
     let wrote = false;
     if (hooks?.apply) {
       if (!await hooks.apply(targetBytes)) return hold;
@@ -148,7 +150,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       }
     };
     try {
-      if (!file && !store.test(path) && context.has(vaultFiles)) {
+      if (!file && !inStore(path) && context.has(vaultFiles)) {
         const target = context.use(vaultFiles, caller).get(path);
         if (target && !target.folder) {
           if (!register || !allowed() || current && !current()) {
@@ -162,7 +164,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
           }
         }
       }
-      const group = [generation, path.normalize("NFC"), common, a.sum, b.sum];
+      const group = [path.normalize("NFC"), common, a.sum, b.sum];
       const records: Key<"conflict">[] = [];
       const save = async (issue: ConflictIssue, at: unknown) => {
         const conflict: Key<"conflict"> = `conflict:${await checksum(encoder.encode(JSON.stringify([...group, at])))}`;
@@ -184,13 +186,17 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
   }
 
   sources(context, files, () => register, permitted, one);
-  return (batch, signal) => {
+  return (batch, signal, turn) => {
     const pending = batch.map(snapshot);
     return context.work.run({ keys: ["conflict-join"], signal }, async caller => {
       const done: Landing[] = [];
       for (const entry of pending) {
         if (done.length) await context.work.breathe(caller);
-        try { done.push(await one(entry, caller)); }
+        try {
+          done.push(await one(entry, caller, turn && {
+            current: turn.current, carrier: turn, apply: next => turn.land(entry.path, next),
+          }));
+        }
         catch {
           caller.signal.throwIfAborted();
           done.push({ path: entry.path, hold: "clash" });

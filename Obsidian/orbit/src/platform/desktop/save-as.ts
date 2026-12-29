@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { held } from "./busy.ts";
+import { replaceFile } from "./replace-file.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 export function createDesktopSaveAs(): (name: string, data: Uint8Array) => Promise<string | null> {
@@ -19,14 +18,14 @@ export function createDesktopSaveAs(): (name: string, data: Uint8Array) => Promi
     });
     if (result.canceled || !result.filePath) return null;
     const target = result.filePath;
-    const temp = join(dirname(target), `.orbit-save-${randomUUID()}.part`);
     try {
-      await writeFile(temp, data);
-      await rename(temp, target);
+      await replaceFile(target, data);
       return target;
-    } catch {
-      await unlink(temp).catch(() => undefined);
-      throw new Refusal("failed", {
+    } catch (error) {
+      throw new Refusal("failed", held(error) ? {
+        en: "Another program may have this file open. Save under another name or close the file and try again.",
+        zh: "其他程序可能正在使用这个文件。请换个名称保存，或关闭文件后重试。",
+      } : {
         en: "Could not save the file.",
         zh: "无法保存文件。",
       });

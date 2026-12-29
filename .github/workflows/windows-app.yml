@@ -1,19 +1,28 @@
-name: Windows Obsidian app check
+name: Packaged Obsidian app checks
 
 on:
   workflow_call:
+    inputs:
+      artifact_name:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-app-${{ github.event.pull_request.number || github.ref }}
+  group: packaged-app-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
-  windows-app:
-    name: Obsidian for Windows app check
-    runs-on: windows-latest
+  app:
+    name: Obsidian on ${{ matrix.os }} (shard ${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        shard: [1, 2, 3, 4, 5]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,18 +33,32 @@ jobs:
         with:
           node-version: '26'
           package-manager-cache: false
-      - name: Install dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run Orbit in real Obsidian for Windows
-        shell: pwsh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/orbit-next
+      - name: Verify and unpack the staged Orbit package and official Obsidian
+        shell: bash
         env:
-          SHOTS_DIR: ${{ runner.temp }}/orbit-windows-app-shots
-          WORK_DIR: ${{ runner.temp }}/orbit-windows-app-work
-        run: node Obsidian/orbit/test/e2e/windows-app.mjs --shots "$env:SHOTS_DIR" --work "$env:WORK_DIR"
+          STAGE_ARTIFACT: ${{ inputs.artifact_name }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node Obsidian/orbit/test/e2e/windows-app.mjs
+      - name: Run packaged app checks
+        timeout-minutes: 8
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}/5
+          ORBIT_E2E_VISIBLE: '1'
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
+          "${display[@]}" npm run test:apps -- --shard "$SHARD" --package-dir "$RUNNER_TEMP/orbit" --json \
+            "$RUNNER_TEMP/orbit-results/apps.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: windows-obsidian-app-${{ github.run_id }}
-          path: ${{ runner.temp }}/orbit-windows-app-shots
-          if-no-files-found: warn
+          name: orbit-app-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/orbit-results/
+          if-no-files-found: error
           retention-days: 7

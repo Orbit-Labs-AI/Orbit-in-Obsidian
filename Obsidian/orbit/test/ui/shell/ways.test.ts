@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { command, contract, dialog, flag, implement, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
+import { command, contract, dialog, flag, implement, list, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, type Module } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
-import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
+import { isQuiet, isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
 import { ask, frontOf, goes, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -15,15 +15,16 @@ const needy = operation({ ...read, id: "t.needy", name: words("Needy"), input: s
 const lost = operation({ ...read, id: "t.lost", name: words("Lost"), input: shape({ title: text(9) }) });
 const refuse = operation({ ...read, id: "t.refuse", name: words("Refuse"), input: shape({}) });
 const touch = operation({ ...read, id: "t.touch", name: words("Touch"), input: shape({ path: text(90) }) });
+const many = operation({ ...read, id: "t.many", name: words("Many"), input: shape({ paths: list(text(90), 50) }) });
 const team = operation({ ...read, id: "t.team", name: words("Team"), input: shape({}), when: { workspace: "team" } });
 const secret = operation({ ...read, id: "t.secret", name: words("Secret"), input: shape({ secret: flag() }) });
 const askView = dialog({ id: "t.ask", feature: "t.one", name: words("Ask"), icon: "plus", size: "small", input: shape({ title: maybe(text(9)) }), main: needy });
-const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret, touch }, gives: [askView, command(plain), command(needy), command(lost), command(team),
+const of = contract({ id: "t", name: words("T"), operations: { plain, needy, lost, refuse, team, secret, touch, many }, gives: [askView, command(plain), command(needy), command(lost), command(team),
   ...[plain, needy, lost, team].map(one => way("ribbon", one, { id: one.id + "-sign" })), way("menu", secret, { id: "t.yes", at: "secret", input: { secret: true } }), way("menu", secret, { id: "t.no", at: "secret", input: { secret: false } }),
   way("menu", plain, { id: "t.a", at: "task", order: 2 }), way("menu", plain, { id: "t.b", at: "task", order: 1, input: { id: "fixed" } }), way("menu", lost, { id: "t.c", at: "task" }), way("menu", plain, { id: "t.d", at: "note" })] });
 const did: unknown[] = [];
 const module: Module = { of, load: async () => ({ default: implement(of, () => ({
-  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, touch: input => { did.push(input); }, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
+  operations: { plain: input => { did.push(input); }, needy: input => { did.push(input); }, lost: () => {}, touch: input => { did.push(input); }, many: input => { did.push(input); }, team: () => {}, secret: () => {}, refuse: () => { throw new Refusal("not-allowed", { zh: "不行", en: "No" }); } },
   gives: { "t.ask": () => {} },
 })) }) };
 
@@ -131,6 +132,7 @@ test("input from a layout is taken only if the view still takes it", () => {
 
 test("words for developers are never shown, and an old command is found by its key", () => {
   assert.deepEqual([new Error("x"), new Refusal("failed", "raw"), new Refusal("name-taken", { zh: "重名", en: "Taken" })].map(isUnsaid), [true, true, false]);
+  assert.deepEqual([new Refusal("cancelled", "the job was stopped"), new Refusal("stopped", "stopped"), new Refusal("over", "over"), new Refusal("failed", "raw")].map(isQuiet), [true, true, true, false]);
   assert.deepEqual(["team/orbit-board/command/new-task", "x"].map(oldCommand), ["orbit-board:new-task", undefined]);
 });
 
@@ -185,4 +187,33 @@ test("a command begins with the hotkey of the person, else with its own, and wit
   assert.deepEqual(hotkeysOf(at, { "orbit-old:say": {} }), []);
   assert.deepEqual(hotkeysOf(at, {}, { "other:act": [nine, { modifiers: ["Shift", "Mod"], key: "m" }] }), []);
   assert.deepEqual(hotkeysOf(at, {}, { "other:act": [{ modifiers: ["Mod"], key: "M" }] }), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
+});
+
+test("fits hides a menu line when false or throwing, rechecks each open, requires all files, and commands still run to say why", async () => {
+  const { offers, named } = await open(), reported: string[] = [];
+  const baseReport = offers.orbit.report.bind(offers.orbit);
+  offers.orbit.report = (where, error) => { reported.push(where); baseReport(where, error); };
+  let allow = false, calls = 0;
+  const menuWay = { ...named("t.plain"), data: { kind: "menu", at: "file", invokes: touch, fits: (about, look) => { calls += 1; assert.equal(typeof look.all, "function"); return allow && (about as { path?: string })?.path !== "bad.md"; } } } as AnyWay;
+  assert.equal(linesOf(offers, [menuWay], "file", { path: "good.md" }, async () => {}).length, 0);
+  allow = true;
+  assert.equal(linesOf(offers, [menuWay], "file", { path: "good.md" }, async () => {}).length, 1);
+  assert.equal(calls, 2);
+  assert.equal(linesOf(offers, [menuWay], "file", { path: "bad.md" }, async () => {}).length, 0);
+  const multiWay = { ...menuWay, data: { ...menuWay.data, at: "files", invokes: many } } as AnyWay;
+  assert.equal(linesOf(offers, [multiWay], "files", { paths: ["good.md", "ok.md"] }, async () => {}).length, 1);
+  assert.equal(linesOf(offers, [multiWay], "files", { paths: ["good.md", "bad.md"] }, async () => {}).length, 0);
+  assert.equal(linesOf(offers, [multiWay], "files", { paths: [] }, async () => {}).length, 0);
+  const throwing = { ...menuWay, id: "t.boom", data: { ...menuWay.data, fits: () => { throw new Error("boom"); } } } as AnyWay;
+  assert.equal(linesOf(offers, [throwing], "file", { path: "good.md" }, async () => {}).length, 0);
+  assert.deepEqual(reported, ["t.boom"]);
+  const cmd = { ...named("t.plain"), data: { kind: "command", invokes: touch, needs: "note", fits: () => false } } as AnyWay;
+  const commands = new Map<string, { checkCallback(asks: boolean): boolean }>(), ran: string[] = [];
+  const plugin = { app: { commands: { commands: {} }, hotkeyManager: {} }, addCommand: (one: never) => { commands.set((one as { id: string }).id, one); }, removeCommand: (id: string) => { commands.delete(id); } };
+  const ways = new Ways(plugin as never, "en", () => ({ ...offers, note: "good.md" }), way => { ran.push(way.id); });
+  ways.show([cmd]);
+  const kept = commands.get("t.plain")!;
+  assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [true, true, ["t.plain"]]);
+  const why = goes({ ...offers, note: "good.md" }, cmd);
+  assert.ok(why instanceof Refusal && why.says.en.includes("does not apply here"));
 });

@@ -1,0 +1,25 @@
+@layer orbit.parts {
+  .orbit-embed-link {
+    border-radius: 4px;
+    padding-inline: 2px;
+    cursor: pointer;
+    text-decoration-line: underline;
+    text-decoration-style: solid;
+    text-decoration-color: var(--background-modifier-border-hover, var(--text-faint));
+    text-underline-offset: 2px;
+  }
+
+  .orbit-embed-card {
+    display: inline-flex;
+    max-inline-size: 100%;
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--background-secondary);
+    cursor: pointer;
+  }
+}

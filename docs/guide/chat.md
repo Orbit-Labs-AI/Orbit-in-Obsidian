@@ -28,6 +28,6 @@ If Orbit cannot tell whether an answer finished writing after an interruption, p
 
 ## Find a chat again, also on another device
 
-Orbit stores every chat, turn, and reading record as a private record in `Orbit/private/log/`, separate from shared records. Chats are ordered by their latest exchange and matched by title. You must stop active work before deleting a chat; restoring a deleted chat brings back its questions and answers.
+Orbit stores every chat, turn, and reading record as a private record in `Orbit-Ob/private/log/`, separate from shared records. Chats are ordered by their latest exchange and matched by title. You must stop active work before deleting a chat; restoring a deleted chat brings back its questions and answers.
 
-Anyone who can read the vault or its history can read copies of `Orbit/private/`. Before sharing a vault or its history, check how `Orbit/private/` is excluded.
+Anyone who can read the vault or its history can read copies of private files. Before sharing either, check that both `Orbit-Ob/private/` and the older `Orbit/private/` are excluded and that no copies remain in the history.

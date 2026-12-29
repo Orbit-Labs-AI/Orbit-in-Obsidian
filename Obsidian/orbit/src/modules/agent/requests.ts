@@ -50,7 +50,13 @@ export class Runs {
   #live: Run | undefined;
 
   readonly swarm: Swarm;
-  constructor(context: Context, session: string) { this.#context = context; this.session = session; this.swarm = new Swarm(context); }
+  readonly #finished: (request: RequestKey) => void;
+  constructor(context: Context, session: string, finished: (request: RequestKey) => void) {
+    this.#context = context;
+    this.session = session;
+    this.swarm = new Swarm(context);
+    this.#finished = finished;
+  }
 
   async open(): Promise<void> {
     this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
@@ -160,7 +166,9 @@ export class Runs {
       if (!tries) this.#report(error);
       await this.#pause(AGAIN, `end:${run.run}`);
     }
-    if (!this.#context.signal.aborted) this.#context.emit(requestEnded, null);
+    if (this.#context.signal.aborted) return;
+    this.#finished(run.request);
+    this.#context.emit(requestEnded, null);
   }
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {

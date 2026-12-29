@@ -4,7 +4,7 @@ import {
 } from "../kernel/index.ts";
 import { oldKinds, type OldDevice, type RecordHost } from "./old-records.ts";
 
-// Which version runs: one list, a restart, the way back
+
 
 export type LegacyEdition = "team" | "personal" | "mixed" | "none";
 export interface HotkeySpec {
@@ -34,10 +34,8 @@ export interface Yes {
 export const yesLasts = 30 * 86_400_000;
 
 export interface Kept {
-  list?: string[];
-  added?: HotkeysMap;
   sources?: string[];
-  /** The login that the old version had confirmed at GitHub. Only a running old version can tell, so the press writes it down. */
+  pendingKeys?: string[];
   login?: string;
   yes?: Yes;
 }
@@ -73,21 +71,11 @@ export interface TransferHost {
   readonly versions?: DeviceFiles;
   inspect(): Promise<{ installed: string[]; carrierRunning: boolean }>;
   open(): void;
-  handback(): Promise<void>;
 }
 
 export const transferHost = service<TransferHost>("transfer.host", {
   en: "Legacy plugin management is not available on this device.",
   zh: "这台设备无法管理旧版插件。",
-});
-
-export const handback = operation({
-  id: "transfer.handback", feature: "transfer.handoff-journal",
-  does: "reach", agent: "never", uses: [transferHost],
-  name: { zh: "切回旧版插件", en: "Switch back to legacy plugins" },
-  what: { zh: "恢复这台设备原来的插件列表并重新加载 Obsidian。", en: "Restore this device’s plugin list and reload Obsidian." },
-  input: shape({}), output: shape({}),
-  says: (_, language) => language === "zh" ? "切回旧版插件" : "Switch back to legacy plugins",
 });
 
 export const inspect = operation({
@@ -209,7 +197,7 @@ export const start = operation({
   },
   input: shape({
     trial: maybe(flag({ zh: "只数一遍，什么都不写", en: "Only count, write nothing" })),
-    late: maybe(flag({ zh: "以后同事在旧版里新写的内容也自动接管", en: "Go on with what colleagues on the old version write later" })),
+    late: maybe(flag({ zh: "以后团队成员在旧版里新写的内容也自动接管", en: "Go on with what team members on the old version write later" })),
   }),
   progress: shape({ now: text(80), counts: list(counted, 100) }),
   output: shape({ run: orNull(run), whole: flag({ zh: "全部读完，没有中断", en: "Everything was read, without a break" }), counts: list(counted, 100), looks: whole(0, 5_000, { zh: "有几条需要查看", en: "How many need a look" }) }),
@@ -409,13 +397,13 @@ export const transferToBuild = {
 export const transferModule = contract({
   id: "transfer", fixed: true,
   name: { zh: "迁移", en: "Migration" },
-  what: { zh: "检查旧版插件，或在重新加载后切回旧版。", en: "Check legacy plugins or switch back on reload." },
+  what: { zh: "检查旧版插件并在重新加载后切换到新版。", en: "Check legacy plugins and switch to the new Orbit on reload." },
   alarms: true,
   collections: [orbitDevices, personalDevices],
-  operations: { checkFormat, handback, inspect, listDevices, open: openTransfer, setDevice },
+  operations: { checkFormat, inspect, listDevices, open: openTransfer, setDevice },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {
-    zh: "先用 transfer.inspect 查看旧版插件；切回由本人确认。",
-    en: "Use transfer.inspect to check legacy plugins. Only the person can switch back.",
+    zh: "用 transfer.inspect 查看旧版插件，用 transfer.open 打开切换窗口。",
+    en: "Use transfer.inspect to check legacy plugins and transfer.open to open the switch dialog.",
   },
 });

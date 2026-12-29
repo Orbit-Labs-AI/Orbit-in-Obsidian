@@ -80,6 +80,7 @@ export const stepRowsProofs: readonly Proof[] = [
         range.selectNodeContents(openEl);
         const lineTops = new Set([...range.getClientRects()].filter(r => r.width > 1).map(r => Math.round(r.top / 4)));
         return {
+          step: box.querySelector('[data-step="2"] .orbit-step-rows-number')!.textContent,
           overflow: box.scrollWidth > box.clientWidth + 1,
           stacked: u15.top >= u7.bottom - 1,
           u15Lines: lineTops.size,
@@ -87,6 +88,7 @@ export const stepRowsProofs: readonly Proof[] = [
         };
       });
       assert.equal(narrow.overflow, false);
+      assert.equal(narrow.step, "第 2 步");
       assert.equal(narrow.stacked, true);
       assert.ok(narrow.u15Lines >= 2, `expected >= 2 wrapped lines at 360px/20px, got ${narrow.u15Lines}`);
       assert.equal(narrow.clipped, false);

@@ -1,4 +1,5 @@
 import {
+  isOrbitRoot,
   checked,
   collection,
   command,
@@ -38,7 +39,7 @@ export type FileKey = Key<"file">;
 
 export function canRegisterPath(path: string): boolean {
   const parts = vaultParts(path);
-  return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
+  return !parts.some(part => !part || part.startsWith(".")) && !isOrbitRoot(parts[0]!);
 }
 
 export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
@@ -260,7 +261,7 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
-  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "person", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },

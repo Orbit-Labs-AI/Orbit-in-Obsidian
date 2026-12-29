@@ -1,14 +1,17 @@
+import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
-import { merge } from "../../../shared/merge/index.ts";
+import { versions } from "./joins.ts";
 import { blobId, GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
-import { differences, noteRenames, type Rename } from "./renames.ts";
+import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
 import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
+import type { DesktopGuard } from "../guard-git.ts";
+import { untracked } from "./aside.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
@@ -25,6 +28,8 @@ interface Parts {
   readonly ignoreCase: boolean | undefined;
   readonly folder: Folder;
   readonly copy: WorkingCopy;
+  readonly team: DesktopGuard;
+  readonly signing: Pick<Settings, "signs" | "sshKey">;
   readonly guard: Guard;
   readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
@@ -55,7 +60,24 @@ export class Exchange {
   readonly held = new Map<string, HeldWhy>();
   readonly #is: Parts;
   readonly #there = new Map<string, string>();
+  readonly #roots = new Map<string, number>();
   readonly #links = new Set<string>();
+  readonly #executable = new Set<string>();
+  readonly #reported: { from: string; to: string; folder: boolean }[] = [];
+
+  renamed(from: string, to: string, folder: boolean) {
+    this.#reported.push({ from, to, folder });
+    if (this.#started) this.#collectMoves();
+  }
+
+  #collectMoves() {
+    const { moves } = this.#is.copy;
+    for (const { from, to, folder } of this.#reported.splice(0)) {
+      if (!folder) moves.note(from, to, this.#there);
+      else for (const path of this.#there.keys()) if (path.startsWith(from + "/")) moves.note(path, to + path.slice(from.length), this.#there);
+    }
+  }
+
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
   #refresh = true;
@@ -70,6 +92,8 @@ export class Exchange {
   readonly #renames = new Map<string, string>();
   #moves: readonly Rename[] = [];
   readonly #occupied = new Set<string>();
+  #aside = new Set<string>();
+  get copies() { return this.#is.folder.copies; }
   readonly #apart = new Map<string, string | null>();
   readonly #decisions = new Map<"going" | "coming", string[]>();
   #newLog = false;
@@ -112,10 +136,13 @@ export class Exchange {
     for (const path of this.#there.keys()) if (path.startsWith(folder + "/")) this.touch(path);
   }
 
-  async leave() { if (this.#is.copy.removed.size) await this.#is.copy.save(); }
+  async leave() {
+    const { copy } = this.#is;
+    if (copy.points.shared && (copy.removed.size || copy.moves.dirty)) await copy.save();
+  }
 
   place(path: string): FilePlace | null {
-    const why = neverMoves(path) ?? this.held.get(path);
+    const why = this.copies.has(path) ? "kept-copy" : neverMoves(path) ?? this.held.get(path);
     if (why) return { at: "held-back", why };
     const here = this.#is.folder.files.get(path)?.oid, there = this.#there.get(path);
     if (isPrivate(path)) return { at: "held-back", why: there ? "shared-before" : "private" };
@@ -147,8 +174,10 @@ export class Exchange {
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
         if (this.#started && !this.#refresh && policy !== folder.policy) this.invalidateRules();
         for (const [path, why] of folder.blocked) { this.#open.add(path); this.held.set(path, why); }
+        if (copy.points.shared && copy.moves.dirty) await copy.save();
         await this.#ask(signal);
         this.#started = true;
+        this.#collectMoves();
         this.#newLog = false;
         if (!await this.#plan(signal)) {
           await this.#bring(signal);
@@ -169,6 +198,7 @@ export class Exchange {
   async #begin(signal: AbortSignal) {
     const { repo, copy } = this.#is, { shared, common } = copy.points;
     this.#there.clear();
+    this.#roots.clear();
     this.#renames.clear();
     this.#apart.clear();
     for await (const { path, oid, mode } of repo.tree(shared, signal)) this.#set(path, mode, oid);
@@ -213,8 +243,14 @@ export class Exchange {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
     }
     if (why === "hidden") return false;
+    if (path.includes("/") && !!oid !== this.#there.has(path)) {
+      const root = path.slice(0, path.indexOf("/"));
+      const count = (this.#roots.get(root) ?? 0) + (oid ? 1 : -1);
+      if (count) this.#roots.set(root, count); else this.#roots.delete(root);
+    }
     if (oid) this.#there.set(path, oid); else this.#there.delete(path);
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
+    if (oid && mode === "100755") this.#executable.add(path); else this.#executable.delete(path);
     return true;
   }
 
@@ -222,16 +258,28 @@ export class Exchange {
     const { repo, remote, copy, passed } = this.#is;
     const tip = await repo.fetch(remote.fetch, remote.branch, { signal, head: copy.head }).catch(away);
     await passed("fetched");
-    if (!tip) throw new Trouble("no-branch");
     await copy.verify(signal);
+    if (!tip) {
+      if (!await copy.canStart(signal) || !await repo.emptyRemote(remote.fetch, { signal })) throw new Trouble("no-branch");
+      return;
+    }
     if (!copy.points.shared) {
-      await copy.begin(tip, this.#is.folder.files, this.#is.author, signal);
+      if (copy.pending?.from === "") {
+        const first = copy.pending.to;
+        if (!await repo.known(first, signal) || await repo.mergeBase(first, tip, signal) !== first) throw new Trouble("rewritten");
+        await copy.advance({ shared: first, common: first, track: first }, signal);
+      } else {
+        if (!copy.head) throw new Trouble("no-branch");
+        await copy.begin(tip, this.#is.folder.files, this.#is.author, signal);
+      }
       await this.#begin(signal);
     }
     const { shared } = copy.points, pending = copy.pending;
     if (tip !== shared && await repo.mergeBase(shared, tip, signal) !== shared) throw new Trouble("rewritten");
-    if (pending?.from === shared && await repo.known(pending.to, signal) && await repo.mergeBase(pending.to, tip, signal) === pending.to)
+    if (pending?.from === shared && await repo.known(pending.to, signal) && await repo.mergeBase(pending.to, tip, signal) === pending.to) {
       await this.#advance(pending.to, true, signal);
+      if (pending.moves) copy.moves.complete(pending.moves);
+    }
     await this.#advance(tip, false, signal);
     await this.#save(signal);
     if (pending) { copy.pending = undefined; await copy.save(); }
@@ -255,7 +303,7 @@ export class Exchange {
 
   choices(path: string) {
     const reason = this.held.get(path);
-    return reason === "clash" || reason === "emptied" || reason === "uncertain" || reason === "checkout"
+    return reason === "emptied" || reason === "uncertain" || reason === "checkout"
       ? { version: this.#version(path), actions: ["send", "take"] as const } : null;
   }
 
@@ -269,11 +317,12 @@ export class Exchange {
   #way(path: string) {
     const here = this.#is.folder.files.get(path)?.oid ?? null, there = this.#there.get(path) ?? null;
     const base = this.#apart.has(path) ? this.#apart.get(path)! : there;
+    if (this.#is.folder.joining.has(path)) return "clash";
     if (here === there) return "settled";
     const pick = this.#picks.get(path);
     if (pick?.version === this.#version(path)) return pick.action === "send" ? "out" : "in";
-    if (here === base || here === null && there !== base) return "in";
-    return there === base || there === null ? "out" : "clash";
+    if (this.#aside.has(path) || here === base) return "in";
+    return there === base ? "out" : "clash";
   }
 
   #list(way: "in" | "out" | "clash") {
@@ -331,11 +380,13 @@ export class Exchange {
   }
 
   async #plan(signal: AbortSignal) {
+    this.#aside.clear();
     this.#conversions = new Conversions();
     const { folder } = this.#is;
     const folding = new Set<string>();
-    if (this.#is.carriedMoves) {
-      this.#moves = noteRenames(this.#apart, this.#there, this.#renames);
+    {
+      const notes = this.#is.carriedMoves ? noteRenames(this.#apart, this.#there, this.#renames) : [];
+      this.#moves = notes.concat(caseRenames(this.#apart, this.#there, notes));
       this.#occupied.clear();
       for (const { from, to, seen } of this.#moves) {
         if (folder.files.has(from) && folder.files.get(to)?.oid === this.#there.get(to)) this.#occupied.add(to);
@@ -368,14 +419,17 @@ export class Exchange {
     for (const path of this.#open) {
       if (folder.doubtful(path)) this.held.set(path, "uncertain");
       const prior = this.held.get(path);
-      if ((prior === "clash" || prior === "uncertain") && this.#picks.get(path)?.version !== this.#version(path)) continue;
+      if (prior === "uncertain" && this.#picks.get(path)?.version !== this.#version(path)) continue;
       const why = this.#occupied.has(path) || names.conflicts(path) ? "name" : await pathIssue(folder, path, this.#links.has(path));
       if (why) this.held.set(path, why); else this.held.delete(path);
     }
     await this.#checkouts(signal);
+    const collisions = this.#list("clash").filter(path => this.#apart.get(path) === null && !path.startsWith(orbitFolder));
+    this.#aside = await untracked(this.#is.repo, this.#is.copy.head, collisions, signal);
+    for (const path of collisions) if (!this.#aside.has(path)) this.held.set(path, "busy");
     await this.#inspect(signal);
     const current = await this.#readLog(signal);
-    await this.#judge("coming", this.#list("in"), signal);
+    await this.#judge("coming", this.#list("in").concat(this.#list("clash")), signal);
     if (!current) {
       for (const path of this.#list("clash")) if (this.#pendingLog(path)) this.held.set(path, "clash");
       return false;
@@ -405,7 +459,7 @@ export class Exchange {
   }
 
   #pendingLog(path: string) {
-    return !!this.#is.receive && path.startsWith("Orbit/log/") && this.#there.has(path) && this.#apart.has(path);
+    return !!this.#is.receive && path.startsWith(logFolder) && this.#there.has(path) && this.#apart.has(path);
   }
 
   async #readLog(signal: AbortSignal) {
@@ -420,7 +474,7 @@ export class Exchange {
     for (const path of pending) if (!this.held.has(path) && !this.#touched.has(path) && this.#way(path) === "settled" && await folder.unchanged(path)) ready.push(path);
     if (ready.length) {
       try {
-        await receive(ready.map(path => path.slice(6)));
+        await receive(ready.map(path => path.slice(orbitFolder.length)));
         for (const path of ready) if (!this.#touched.has(path) && await folder.unchanged(path)) {
           this.#apart.delete(path);
           this.#dirty = true;
@@ -435,11 +489,11 @@ export class Exchange {
     return !pending.some(path => this.#pendingLog(path));
   }
 
-  async #inspect(signal: AbortSignal) {
+  async #inspect(signal: AbortSignal, extra?: readonly string[]) {
     const { folder, guard } = this.#is;
     this.#guard = guard;
     this.#generation = guard.generation;
-    const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
+    const candidates = extra ?? (this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open);
     const paths = [...candidates].filter(path => {
       const why = neverMoves(path);
       return !why || why === "name" && folder.blocked.has(path) && Buffer.from(path).toString() === path;
@@ -448,7 +502,7 @@ export class Exchange {
     const ignored = await ignoredPaths(this.#is, paths, this.#rules, signal);
     this.#authorized();
     for (const path of paths) this.#coverage.set(path, ignored && ignored.has(path));
-    this.#refresh = !ignored;
+    if (!extra) this.#refresh = !ignored;
   }
 
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {
@@ -465,11 +519,20 @@ export class Exchange {
     }
     const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out") : [];
     const earlier = await reversions(this.#is, this.#tip, candidates, guard.limit, signal);
+    const roots = new Map<string, number>();
+    if (way === "going") for (const path of list) {
+      if (this.held.has(path) || !path.includes("/")) continue;
+      const root = path.slice(0, path.indexOf("/"));
+      roots.set(root, (roots.get(root) ?? this.#roots.get(root) ?? 0) + Number(folder.files.has(path)) - Number(this.#there.has(path)));
+    }
     const files = list.filter(path => !this.held.has(path)).map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path);
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
+      const root = path.slice(0, path.indexOf("/"));
       return {
         path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
+        ...(way === "coming" && this.#tip && { tip: this.#tip }),
+        ...(roots.has(root) && (!this.#roots.has(root) || !roots.get(root)) && { topLevelChange: true }),
         ...(version && { version }), ...(arriving && !current && { created: true }),
         ...(earlier.has(path) && { earlier: true }), ...(!arriving && current && copy.removed.get(path) === current && { byOrbit: true }),
       };
@@ -498,12 +561,12 @@ export class Exchange {
 
   async #logs(files: Moving[], signal: AbortSignal) {
     const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && /^Orbit\/log\/[^/]+\/[^/]+\.jsonl$/.test(file.path)
+    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
       ? [[file.path, file.version] as const] : []));
     if (!missing.size) return;
     const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
     const versions = new Map(missing);
-    for (const [path, oid] of this.#there) if (path.startsWith("Orbit/log/") && devices.has(path.split("/")[2])
+    for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
       && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
     const removed = new Map<string, string>(), kept = new Map<string, string>();
     const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
@@ -570,38 +633,66 @@ export class Exchange {
     return names;
   }
 
-  async #send(signal: AbortSignal) {
+  async #send(signal: AbortSignal): Promise<boolean> {
     const { repo, folder, copy, remote, author, now, passed, port } = this.#is;
-    const paths = this.#list("out");
+    const move = await copy.moves.plan(repo, this.#is.guard, this.#there, folder.files, new Set(this.#list("out")),
+      this.#open, this.held, this.ignored, this.#conversions, this.#executable, signal);
+    if (copy.points.shared && copy.moves.dirty) await copy.save();
+    const moving = move.pages.length > 0, paths = moving ? [] : this.#list("out");
     let history: string[] | undefined;
-    if (await copy.unpublished(signal)) {
+    if (!moving && await copy.unpublished(signal)) {
       const result = await this.#history(signal);
       if (typeof result === "string") copy.refuse(result);
       else history = result;
     }
-    for (let offset = 0; offset < paths.length || history;) {
-      const batch = await freezeBatch(this.#is, this.#conversions, paths, offset, this.held,
+    for (let offset = 0; offset < paths.length || history || moving && !offset;) {
+      const batch = moving ? { pages: move.pages, offset: 1 } : await freezeBatch(this.#is, this.#conversions, paths, offset, this.held,
         path => this.#there.has(path) && this.#picks.get(path)?.version !== this.#version(path), signal);
       const { pages } = batch;
       offset = batch.offset;
       if (!pages.length && !history) continue;
-      const checked = history;
+      const plan = await this.#is.team.prepare(repo, this.#is.signing, [...pages.map(page => page.path), ...history ?? []], signal);
+      const selected = plan.sign ? pages : pages.filter(({ path }) => {
+        if (!plan.required.has(path)) return true;
+        this.held.set(path, "unsigned");
+        return false;
+      });
+      if (moving && selected.length !== pages.length) {
+        for (const { path } of selected) this.held.set(path, "move-blocked");
+        continue;
+      }
+      const checked = !plan.sign && history?.some(path => plan.required.has(path)) ? undefined : history;
       history = undefined;
-      const names = pages.map(page => page.path);
+      if (!selected.length && !checked) continue;
+      const names = selected.map(page => page.path);
       await copy.verify(signal);
       if (!await this.#approved(names, signal, checked)) continue;
       this.#authorized();
       const at = now(), message = commitTitle("sync", at, names);
+      const first = !this.#tip;
       let commit;
       try {
-        commit = await repo.build(this.#tip, pages, { author, message, at }, signal, {
-          remote: remote.push, branch: remote.branch, expected: this.#tip, ...checked && { include: copy.head }, approve: async to => {
+        commit = await repo.build(this.#tip || null, selected, { author, message, at }, signal, {
+          sign: plan.sign && (async (draft, env) => {
+            const signed = await plan.sign!(draft, env);
+            if (!signed) {
+              for (const path of plan.required) this.held.set(path, "unsigned");
+              const remaining = names.filter(name => !plan.required.has(name));
+              if (moving) for (const path of remaining) this.held.set(path, "move-blocked");
+              else paths.splice(offset, 0, ...remaining);
+            }
+            return signed;
+          }),
+          remote: remote.push, branch: remote.branch,
+          ...first ? { expected: null, create: "empty" as const } : { expected: this.#tip, ...checked && { include: copy.head } },
+          approve: async to => {
             await passed("built");
             if (!await this.#approved(names, signal, checked)) return false;
             await copy.publishing(signal);
-            if (checked && await repo.staged(copy.head, signal)) return false;
+            if ((first || checked) && await repo.staged(copy.head || null, signal)) return false;
+            if (first) copy.firstHead = copy.head;
             this.#authorized();
-            copy.pending = { from: this.#tip, to };
+            copy.pending = { from: this.#tip, to, ...moving && { moves: move.selected } };
             await copy.save();
             this.#authorized();
             for (const path of names) this.#sending.add(path);
@@ -615,10 +706,17 @@ export class Exchange {
       } finally { this.#sending.clear(); }
       if (!commit) continue;
       await passed("pushed");
-      for (const path of names) {
+      if (moving) copy.moves.complete(move.selected);
+      for (const { path, bytes, mode } of selected) {
+        if (moving) {
+          this.#set(path, mode ?? "100644", bytes && blobId(repo.objectFormat, bytes));
+          this.#apart.delete(path);
+          this.#open.add(path);
+          continue;
+        }
         const pick = this.#picks.get(path);
         if (pick?.version === this.#version(path) && pick.action === "send") pick.applied = true;
-        this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
+        this.#newLog ||= path.startsWith(logFolder) && folder.files.has(path);
         this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
         this.#apart.delete(path);
       }
@@ -628,6 +726,12 @@ export class Exchange {
       await this.#save(signal);
       this.#delivered();
       port.proven?.();
+      if (moving) {
+        await copy.save();
+        if (!await this.#plan(signal)) throw new Trouble("unread-log");
+        return this.#send(signal);
+      }
+      if (first && copy.head) return this.#send(signal);
     }
     return true;
   }
@@ -653,7 +757,7 @@ export class Exchange {
 
   async #moveNotes(list: string[], signal: AbortSignal, verify: () => Promise<void>, brought: { path: string; gone?: true }[]) {
     const { carriedMoves, folder, repo } = this.#is;
-    if (!carriedMoves || !this.#moves.length || !list.some(isNote)) return list;
+    if (!this.#moves.length || !list.length) return list;
     const pending = new Set(list);
     const targets = this.#moves.filter(({ to }) => pending.has(to));
     let at = 0;
@@ -674,7 +778,7 @@ export class Exchange {
       }
     }
     if (pairs.length) {
-      const moved = await carriedMoves(pairs, verify, folder.moveJournal);
+      const moved = carriedMoves ? await carriedMoves(pairs, verify, folder.moveJournal) : await folder.respell(pairs, verify);
       const paths = new Set<string>();
       for (const { from, to, seen } of pairs) {
         const why = moved.get(from);
@@ -722,7 +826,8 @@ export class Exchange {
           await folder.put(path, seen, bytes, async () => {
             if (bytes) await passed("written");
             await verify();
-          }, ready);
+            if (this.#aside.has(path) && await repo.staged(copy.head, signal)) throw new Trouble("locked");
+          }, ready, undefined, this.#aside.has(path));
         };
         if (note && isNote(path)) {
           if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return; }
@@ -732,7 +837,7 @@ export class Exchange {
         }
         if (chosen) { pick.applied = true; folder.resolved(path); }
         await passed("landed");
-        this.#newLog ||= path.startsWith("Orbit/log/") && !!bytes;
+        this.#newLog ||= path.startsWith(logFolder) && !!bytes;
         brought.push(bytes ? { path } : { path, gone: true });
       } catch (error) {
         this.held.set(path, fileIssue(error));
@@ -778,95 +883,81 @@ export class Exchange {
 
   async #clashes(signal: AbortSignal) {
     const { repo, copy, folder, port, waits, note, guard, passed } = this.#is;
-    const mergedPaths: { path: string }[] = [];
-    const verify = async () => {
-      await copy.verify(signal);
-      this.#authorized();
-    };
-    const decode = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("utf8");
-    for (const path of await this.#objects(this.#list("clash"), signal)) {
-      let ours: Buffer | null;
-      try { ours = await folder.frozen(path); }
-      catch (error) { this.held.set(path, fileIssue(error)); continue; }
-      const baseOid = this.#apart.get(path);
-      if (!ours) throw new GitError("damaged");
-      const found: Uint8Array[] = [];
-      for await (const object of repo.objects([this.#there.get(path)!, ...baseOid ? [baseOid] : []].map(oid => ({ oid })), { signal })) {
-        if (!object) throw new GitError("damaged");
-        found.push(object.bytes);
-      }
-      this.#authorized();
-      const theirs = found[0]!, base = found[1] ?? null;
-      const kind = /\.(?:md|markdown)$/i.test(path) ? "note" : /\.canvas$/i.test(path) ? "canvas" : null;
-      if (kind && (await this.#conversions.changes(repo, path, theirs, signal) || await this.#conversions.changes(repo, path, ours, signal))) {
-        this.held.set(path, "type-off");
+    const merged: { path: string; gone?: true }[] = [];
+    const verify = async () => { await copy.verify(signal); this.#authorized(); };
+    for (const path of this.#list("clash")) {
+      if (!port.join) { this.held.set(path, "clash"); continue; }
+      const base = this.#apart.get(path) ?? null, peer = this.#there.get(path) ?? null;
+      const pending = folder.joining.get(path);
+      const oid = () => folder.files.get(path)?.oid ?? null;
+      const seen = oid();
+      if (pending && (pending.base !== base || pending.peer !== peer || pending.result !== seen)) {
+        this.held.set(path, "clash");
         continue;
       }
-      if (kind && isUtf8(ours) && isUtf8(theirs) && (!base || isUtf8(base))) {
-        const result = merge(kind, { base: base ? decode(base) : null, ours: decode(ours), theirs: decode(theirs) });
-        if (result.clashes.length === 0) {
-          const later = waits(path);
-          if (later) { this.held.set(path, later); continue; }
-          if ((await folder.inUse([path])).size) { this.held.set(path, "busy"); continue; }
-          const incoming: Moving = { path, gone: false, ignored: this.ignored(path), tracked: true, version: this.#there.get(path)! };
-          const judged = await guard.coming([incoming], signal);
-          this.#authorized();
-          const refused = judged.get(path);
-          if (refused && refused !== "restore") { this.held.set(path, refused); continue; }
-          if (this.#touched.has(path)) continue;
-          const mergedBytes = Buffer.from(result.text, "utf8");
-          const mergedOid = blobId(repo.objectFormat, mergedBytes);
-          if (Buffer.compare(mergedBytes, ours) === 0) {
-            this.#apart.delete(path);
-            this.#dirty = true;
-            mergedPaths.push({ path });
-            continue;
+      const current = () => !signal.aborted && !this.#touched.has(path) && guard === this.#is.guard &&
+        guard.generation === this.#generation && guard.privacy(path) === "shared" && !waits(path);
+      const allowCopy = async (name: string) => {
+        if (!current() || neverMoves(name) || !await folder.eligible(name)) return false;
+        await this.#inspect(signal, [name]);
+        return current() && this.ignored(name) === false && guard.privacy(name) === "shared";
+      };
+      let installed = false;
+      try {
+        const ours = await folder.prior(path);
+        const entry = await versions(repo, path, ours, base, peer, signal);
+        if (!entry) { this.held.set(path, "too-large"); continue; }
+        if (ours && await this.#conversions.changes(repo, path, ours, signal) ||
+            entry.theirs.bytes && await this.#conversions.changes(repo, path, entry.theirs.bytes, signal)) {
+          this.held.set(path, "type-off"); continue;
+        }
+        const land = async (name: string, bytes: Uint8Array | null) => {
+          if (name !== path || installed || !current() || !await this.#approved([path], signal)) return false;
+          const expected = bytes && blobId(repo.objectFormat, bytes);
+          if (pending && pending.result !== expected) return false;
+          if (bytes && (bytes.length > most || await this.#conversions.changes(repo, path, bytes, signal))) return false;
+          await verify();
+          if (!current()) return false;
+          if (expected === seen) return installed = true;
+          const install = async (ready?: () => boolean) => {
+            await folder.put(path, seen, bytes, async () => { await passed("written"); await verify(); },
+              () => current() && (!ready || ready()), { base, peer });
+          };
+          if (note && isNote(path)) {
+            if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return false; }
+          } else {
+            if (ours) await guard.beforeWrite(path, ours, "carrier");
+            await install();
           }
-          const seen = folder.files.get(path)?.oid ?? null;
-          try {
-            await copy.verify(signal);
-            this.#authorized();
-            const install = async (ready?: () => boolean) => {
-              await folder.put(path, seen, mergedBytes, async () => {
-                await passed("written");
-                await verify();
-              }, ready);
-            };
-            if (note && isNote(path)) {
-              if (!await note(path, seen, mergedBytes, install, guard)) { this.held.set(path, "open"); continue; }
-            } else {
-              if (seen) await guard.beforeWrite(path, ours, "carrier");
-              await install();
-            }
-            await passed("landed");
-            const { doubtful } = await folder.recover();
-            this.#uncertain(doubtful);
-            await folder.look([path], signal, failedPath => this.held.set(failedPath, "busy"), this.#there);
-            this.#uncertain(await folder.finish());
-            if (!this.held.has(path) && folder.files.get(path)?.oid === mergedOid) {
-              this.#touched.delete(path);
-              this.#apart.delete(path);
-              this.#dirty = true;
-              mergedPaths.push({ path });
-            }
-          } catch (error) {
-            if (folder.pending) {
-              const { doubtful } = await folder.recover();
-              this.#uncertain(doubtful);
-              this.#uncertain(await folder.finish());
-            }
-            this.held.set(path, fileIssue(error));
-          }
+          await passed("landed");
+          this.#uncertain((await folder.recover()).doubtful);
+          await folder.look([path], signal, failed => this.held.set(failed, "busy"), this.#there);
+          if (this.held.has(path) || oid() !== expected || !await folder.unchanged(path)) return false;
+          this.#touched.delete(path);
+          return installed = current();
+        };
+        const [result] = await port.join([entry], signal, { land, current, copy: allowCopy });
+        if (!result || result.path !== path || "hold" in result || !installed || !current() ||
+            (result.bytes && blobId(repo.objectFormat, result.bytes)) !== oid() || !await this.#approved([path], signal)) {
+          if (!this.held.has(path)) this.held.set(path, result && "hold" in result ? result.hold : "clash");
           continue;
         }
+        await verify();
+        await folder.confirmJoin(path);
+        this.#apart.delete(path);
+        this.#dirty = true;
+        merged.push(result.bytes ? { path } : { path, gone: true });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (folder.pending) this.#uncertain((await folder.recover()).doubtful);
+        this.held.set(path, fileIssue(error));
       }
-      this.held.set(path, "clash");
-      port.clashed?.(path, base, ours, theirs);
     }
-    if (mergedPaths.length) {
+    if (merged.length) {
       this.#settle();
+      await this.#judge("going", this.#list("out"), signal);
       await this.#save(signal);
-      port.brought(mergedPaths, true);
+      port.brought(merged, true);
     }
   }
 
@@ -874,7 +965,7 @@ export class Exchange {
     if (!this.#dirty) return;
     const { repo, author, now, copy, passed } = this.#is, shared = this.#tip;
     const common = await repo.project(shared, this.#apart, { author, message: "Retain pending versions", at: now() }, signal);
-    await copy.advance({ common, shared }, signal);
+    await copy.advance({ common, shared, ...!copy.points.shared && { track: shared } }, signal);
     this.#dirty = false;
     await passed("saved");
   }

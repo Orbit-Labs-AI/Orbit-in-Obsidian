@@ -21,6 +21,8 @@ import type { AnyWay } from "./ways.ts";
 export interface Declared { readonly module: string; readonly what: Given & { readonly name: { readonly en: string; readonly zh: string }; readonly icon: string } }
 export interface Kernel {
   readonly orbit: Live<Orbit | Words | null>;
+  readonly sessionHost?: () => Host;
+  /** What the modules that are on give now; null until the kernel has said it once. */
   readonly given: Live<ReadonlySet<string> | null>;
   readonly broken: Live<ReadonlySet<string>>;
   readonly turn: Live<unknown>;
@@ -45,6 +47,7 @@ export interface Seat {
   readonly density?: "page" | "inline";
   readonly picture?: SeatPicture;
   title(words: string): void;
+  heading?(draw: (() => unknown) | null): void;
   close(): void;
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
@@ -272,7 +275,12 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       if (hadPicture) dropPictureCover();
       scheduleCapture();
     };
-    await seat.draw(code as (...all: any[]) => unknown, { el: target, signal, input: seat.input, host, ...seat.places && { places: seat.places }, pressed, title: seat.title, close: seat.close }, stay);
+    const activeHost = kernel.sessionHost ? kernel.sessionHost() : host;
+    await seat.draw(code as (...all: any[]) => unknown, {
+      el: target, signal, input: seat.input, host: activeHost, pressed, title: seat.title, close: seat.close,
+      ...seat.places && { places: seat.places },
+      ...seat.heading && { heading: seat.heading },
+    }, stay);
     if (turn.ended) return;
     if (hadPicture) turn.frame(finishReveal);
     else finishReveal();
