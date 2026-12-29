@@ -83,7 +83,7 @@
     opacity: 0.6;
   }
 
-  .orbit-checkbox-input:focus-visible + .orbit-checkbox-box {
+  .orbit-checkbox-input:is(:focus-visible, [data-show-focus]:focus) + .orbit-checkbox-box {
     outline: 2px solid var(--orbit-focus);
     outline-offset: 2px;
   }

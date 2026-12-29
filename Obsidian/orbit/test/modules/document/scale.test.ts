@@ -20,6 +20,7 @@ import {
 import { writeWhole } from "../../../src/kernel/store/host.ts";
 import { stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
+import { assertLocalBudget } from "../../kit/timing.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { RegisterIndex } from "../../../src/modules/document/index-state.ts";
 import { documentEntry, VaultFiles } from "./harness.ts";
@@ -121,7 +122,7 @@ test("10,000 files start in under 20 ms beyond loading the image and perform zer
   const elapsedMs = performance.now() - startedAt;
   void code;
 
-  ok(elapsedMs < 20, `expected document start for 10,000 files beyond image under 20 ms, got ${elapsedMs.toFixed(2)} ms`);
+  assertLocalBudget(t, elapsedMs, 20, "document start for 10,000 files beyond image");
 
   let reg: FileRegister | undefined;
   const stop = orbit.me.items(fileRegister, items => { reg = items[0]?.code; });
@@ -137,7 +138,7 @@ test("10,000 files start in under 20 ms beyond loading the image and perform zer
     strictEqual(state.path, path);
   }
   const lookupMs = performance.now() - lookupStart;
-  ok(lookupMs < 5, `expected instant O(1) lookups, got ${lookupMs.toFixed(2)} ms`);
+  assertLocalBudget(t, lookupMs, 5, "instant O(1) lookups");
   strictEqual(vault.counts.reads, 0);
   strictEqual(vault.counts.bytes, 0);
   strictEqual(vault.counts.writes, 0);
