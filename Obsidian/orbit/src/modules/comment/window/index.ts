@@ -1,8 +1,9 @@
 import { moveAnchor, passages, quoteOf, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
-  addPassage, below, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
-  type BelowCode, type BelowComment, type CommentAct, type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
+  addPassage, below, commentRefusals, comments, deleteComment, deleteThread, discussionPrivacy, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, threads,
+  type BelowCode, type BelowComment, type CommentAct, type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type ThreadKey,
 } from "../../../contracts/comment.ts";
+import type { Selections } from "../selections.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
@@ -48,6 +49,7 @@ export interface Around {
   choose(meant: Meant): Promise<void>;
   show(on: Key, span: Evidence["span"], version?: string | null): Promise<void>;
   release(selection: SelectionKey): void;
+  readonly picks: Selections;
   snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
@@ -70,7 +72,7 @@ const both = ({ zh, en }: Name): Words => [zh, en];
 const writeKey = (about: Around["about"], on: Key, eye?: Look) => about(on, eye)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, identity, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
+  { host, fields, about, same, device, privacy, trash, identity, passages: marks, choose, show: goTo, release, picks, snapshot, versionOf, asker, fileOf }: Around,
   { stay, life, title, live, watch, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
@@ -88,7 +90,7 @@ function windowOf(
   const ids = derived(() => all.value.map(row => row.thread).join(" "));
   const said = live<CommentRow>(comments, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: CommentRow) => row.thread !== null && mine.has(row.thread) }; });
   const saved = live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" });
-  const picked = live<SelectionRow>(selections, { where: (row: SelectionRow) => row.$.made.by?.person === stay.me }), pointed = live<PassageRow>(passages, () => { const mine = new Set(all.value.flatMap(row => row.anchors)); return { where: (row: PassageRow) => mine.has(row.key) }; });
+  const picked = picks.rows, pointed = live<PassageRow>(passages, () => { const mine = new Set(all.value.flatMap(row => row.anchors)); return { where: (row: PassageRow) => mine.has(row.key) }; });
   const places = state<ReadonlyMap<string, NotePassage>>(new Map());
   const writingAt = state<ReadonlyMap<Evidence, { version: string; span: Evidence["span"]; changed: boolean }>>(new Map());
   life.effect(() => { on.value ??= all.value.find(row => row.thread === wanted)?.on ?? null; });
@@ -153,6 +155,7 @@ function windowOf(
   };
   const note = derived(() => on.value && about(on.value));
   const name = derived(() => note.value?.name ?? taskRow.value?.title ?? "");
+  const unknown = () => both(discussionPrivacy(note.value?.path));
   title(derived(() => name.value ? fill(shown.value ? words.thread : writing.value ? words.passages : words.about, { name: name.value }) : words.bare));
 
   let pressed = false;
@@ -376,7 +379,7 @@ function windowOf(
     const reads = row?.reads ?? [], scope = privacy(about), allowed = scope === "shared";
     return [
       trouble(),
-      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
+      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : unknown() }),
       h(Thread, {
         key: selection, label: fill(words.passages, { name: name.value }), entries: [],
         empty: {
@@ -390,10 +393,10 @@ function windowOf(
           return {
             key: String(index), text: drawnQuote(quoteOf(read)), ...now?.changed ? { says: words.whileWriting } : {},
             ...now?.span ? { onJump: () => away(() => goTo(about, now.span, now.version)) } : {},
-            ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
+            ...row && reads.length > 1 ? { onRemove: () => attempt(async () => picks.set({ selection, file: row.file, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
         }),
-        composer: { key: `${selection} ${host.language.value}`, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
+        composer: { key: `${selection} ${host.language.value}`, mount: writer(asks => startOnPassages(stay, picks, selection, show, asks), words.placeholder, words.send, 0) },
       }),
     ];
   };
@@ -401,7 +404,7 @@ function windowOf(
   const unsentList = (about: Key) => {
     void saved.value;
     void picked.value;
-    const unsent = unsentOn(stay, about, same);
+    const unsent = unsentOn(stay, picks, about, same);
     return unsent.length > 0 && h(Disclosure, { key: "unsent", label: words.unsent, place: "comment.unsent", folds: [{ id: "unsent", waits: true, says: fill(words.counted, { name: words.unsent, n: unsent.length }), draw: () =>
       unsent.map(({ selection, preview }) => h(ItemLink, { key: selection, title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => { writing.value = selection; } })) }] });
   };
@@ -427,7 +430,7 @@ function windowOf(
     return [
       trouble(),
       scope === "private" && h(AlertBar, { key: "private", text: keeping.privateStart }),
-      readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
+      readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: unknown() }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
         : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
       unsentList(aboutKey),
@@ -443,7 +446,7 @@ function windowOf(
     if (!selection || !row || !first) return false;
     const { version: since, span } = first;
     const take = () => attempt(async () => {
-      if (!row.file || privacy(row.file) !== "shared") throw new Refusal("private", commentRefusals.private);
+      if (privacy(row.file) !== "shared") throw new Refusal("private", discussionPrivacy(about(row.file)?.path));
       if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file, since, ...span ? { span } : {} } });
       else await stay.call(addPassage, { thread, on: { selection } });
       offered.value = null;
@@ -502,7 +505,7 @@ function windowOf(
         ...(canDeleteThread ? { onDelete: () => doDelete("thread", row) } : {}),
       }),
       !barrier.value && !writable && (scope === "unknown"
-        ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
+        ? h(AlertBar, { key: "unknown", tone: "warn", text: unknown() })
         : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : scope === "private" ? keeping.formerlyShared : words.earlierLocation,
             exits: [{ label: scope === "private" ? words.startPrivate : words.startShared, onPress: () => attempt(async () => { on.value = page ? await fileOf(page.path) : target; show(null); }) }] })),
       writable && row.$.private && h(AlertBar, { key: "private", text: keeping.privateHere }),

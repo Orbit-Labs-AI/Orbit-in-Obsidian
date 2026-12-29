@@ -3,7 +3,7 @@ import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
-import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { createAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
@@ -95,15 +95,6 @@ export const comments = collection({
   },
 });
 
-export const selections = collection({
-  id: "comment.selections",
-  feature: "comment.drafts",
-  name: { zh: "尚未发出的评论所选的原文", en: "Passages of comments that aren’t sent yet" },
-  key: { selection: key("selection") },
-  place: "device",
-  fields: { file: maybe(key("file")), reads: list(evidence, mostPassages) },
-});
-
 export type Thread = Rec<typeof threads>;
 export type Comment = Rec<typeof comments>;
 
@@ -158,7 +149,6 @@ export function visibleComment(look: CommentLookup, id: CommentKey): Comment | u
   const row = look.get(comments, id);
   return row?.thread && !visibleThread(look, row.thread) ? undefined : row;
 }
-export type SelectionRow = Rec<typeof selections>;
 
 const threadKey = key("thread", { zh: "哪段讨论", en: "Which thread" });
 const commentKey = key("comment", { zh: "哪条评论", en: "Which comment" });
@@ -172,6 +162,11 @@ const start = (value: string): string => {
   return chars.length > 80 ? chars.slice(0, 79).join("") + "…" : value;
 };
 
+export const discussionPrivacy = (path?: string) => ({
+  zh: `Orbit 无法确认${path ? `“${path}”` : "这篇笔记"}的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。`,
+  en: `Orbit can’t confirm who can see this discussion on ${path ? `“${path}”` : "this note"}. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device.`,
+});
+
 export const commentRefusals = {
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
   taken: { zh: "这个编号下已有另一条评论，这次没有写入；你的文字还在", en: "Another comment stands under this key. Nothing was written, and your words are still here" },
@@ -179,9 +174,8 @@ export const commentRefusals = {
   ...notSelected,
   "other-note": { zh: "一段讨论里的原文都要在同一篇笔记里", en: "All passages of a thread stand in one note" },
   "other-passage": { zh: "这段讨论没有指向这处原文", en: "This thread doesn’t point at that passage" },
-  "person-only": { zh: "窗口中的选择只由人来定", en: "Only a person chooses in the window" },
   "too-many": { zh: "一段讨论最多指向 20 处原文", en: "A thread points at 20 passages at most" },
-  private: { zh: "无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。", en: "Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again." },
+  private: discussionPrivacy(),
   privatePassage: { zh: "私密笔记暂不支持标注原文。可以改为评论整篇笔记。", en: "Passages are not available on private notes yet. You can comment on the whole note." },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
   "not-yours": { zh: "只有写评论的人或其 Agent 的主人可以删除或恢复", en: "Only the author or the owner of the agent that wrote it can delete or restore this" },
@@ -282,33 +276,6 @@ export const addPassage = operation({
   refuses: notChosen,
   says: (_, language) => language === "zh" ? "给讨论补充原文" : "Add a passage to the thread",
   example: { input: { thread: "thread:k7m2q9xd4p", on: { passages: [{ at: "file:k7m2q9xd4p/p/k3f9x2ab", since: "a1b2c3d4e5" }] } } },
-});
-
-export const setSelection = operation({
-  id: "comment.set-selection",
-  feature: "comment.drafts",
-  does: "write",
-  silent: true,
-  agent: "may",
-  name: { zh: "记住所选的原文", en: "Remember the passages that were chosen" },
-  what: { zh: "由 Orbit 自己调用，只留在本机，重启后草稿仍指向当时读到的文字。", en: "Called by Orbit itself; stays on this device, so that a draft still points at the words that were read after a restart." },
-  input: shape({ selection: maybe(key("selection")), file: key("file"), reads: list(evidence, mostPassages) }),
-  output: shape({ selection: key("selection") }),
-  writes: [writes(selections, { create: true, fields: ["file", "reads"] })],
-  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"], private: commentRefusals.private },
-});
-
-export const forgetSelection = operation({
-  id: "comment.forget-selection",
-  feature: "comment.drafts",
-  does: "write",
-  silent: true,
-  agent: "may",
-  name: { zh: "放下未使用的选区", en: "Release an unused selection" },
-  what: { zh: "只移除本机上没有草稿的选区。", en: "Remove a selection on this device only if no draft uses it." },
-  input: shape({ selection: key("selection") }),
-  writes: [writes(selections, { delete: true })],
-  refuses: { "person-only": commentRefusals["person-only"] },
 });
 
 export const resolveThread = operation({
@@ -875,14 +842,13 @@ export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
-  collections: [comments, selections, threads],
+  collections: [comments, threads],
   reads: [passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,
     deleteComment,
     deleteThread,
-    forgetSelection,
     getThread,
     importTeamComments: oldCommentsWriter.team,
     importSoloComments: oldCommentsWriter.solo,
@@ -896,7 +862,6 @@ export const commentModule = contract({
     resolveThread,
     restoreComment,
     restoreThread,
-    setSelection,
   },
   points: [below, commentPassages, itemRules],
   events: [created, deleted, reopened, resolved, restored, updated],
