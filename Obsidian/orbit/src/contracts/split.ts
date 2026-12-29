@@ -2,16 +2,17 @@ import {
   collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
   operation, orNull, property, service, setting, settingsPart, shape, signal, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Of } from "../kernel/index.ts";
+import type { Json, Key, Of, Words } from "../kernel/index.ts";
+import {
+  continueMove, copyFiles, fileSection as sectionType, keepMove, movedLinks, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
+} from "./split-moves.ts";
 
 export type FileSection = "human" | "agent";
 export type AgentItemKind = "record" | "audit";
 export type PaneId = "upper" | "middle" | "agent" | Key<"pane">;
 export type SortOrder = Of<typeof sortOrderType>;
 
-const pathText = text(1_000, { zh: "仓库内的相对路径", en: "Vault-relative path" });
 const paneIdText = text<PaneId>(80, { zh: "栏编号", en: "Pane ID" });
-const sectionType = one({ human: { zh: "人工分区", en: "Human section" }, agent: { zh: "Agent 分区", en: "Agent section" } }, { zh: "目标分区", en: "Target file section" });
 const kindType = one({ record: { zh: "Agent 日志", en: "Agent log" }, audit: { zh: "Agent 笔记", en: "Agent note" } }, { zh: "标记类型", en: "Agent item kind" });
 const placeKind = one(["record", "audit", "ordinary"]);
 const ruleScopeType = one({ vault: { zh: "仓库共享规则", en: "Shared vault rules" }, device: { zh: "仅这台设备", en: "This device only" } }, { zh: "保存位置", en: "Where to save" });
@@ -789,6 +790,105 @@ export const splitStatusPart = settingsPart({
   icon: "folder-tree",
   at: "files/file-list", order: 20,
 });
+
+export interface ListPlace { readonly folder: string | null; readonly at: "row" | "room" | "icon" }
+export type Dragged =
+  | { readonly from: "here"; readonly paths: readonly string[] }
+  | { readonly from: "outside"; readonly names: readonly string[] };
+export interface DropAnswer { readonly takes: boolean; readonly says: Words }
+export interface ListRow { readonly path: string; readonly folder: boolean; readonly name: string }
+export interface ListHears {
+  over?(pane: PaneId, place: ListPlace, what: Dragged): DropAnswer | null;
+  drop?(pane: PaneId, place: ListPlace, what: Dragged): void;
+  paste?(pane: PaneId, place: ListPlace, what: { readonly paths: readonly string[]; readonly cut: boolean }): Promise<readonly string[]>;
+  order?(rows: readonly ListRow[]): readonly ListRow[];
+}
+export interface ListHost {
+  dropTarget(el: HTMLElement, place: ListPlace, hears: ListHears): () => void;
+  watchReveal(route: (path: string) => Promise<boolean>): () => void;
+  select(pane: PaneId, paths: readonly string[]): void;
+  unfold(pane: PaneId, folder: string, open: boolean): void;
+}
+export const listHost = service<ListHost>("split.list-host", {
+  zh: "Obsidian 的文件列表现在不可用。",
+  en: "Obsidian's file list isn't available now.",
+});
+
+export const revealFile = operation({
+  id: "split.reveal", feature: "split.reveal-in-pane", does: "reach", agent: "may",
+  name: { zh: "在文件列表中显示", en: "Show in the file list" },
+  what: {
+    zh: "在文件所属的栏中找到它：展开这一栏，切换到它的文件夹，必要时显示收起的 Agent 日志或笔记。",
+    en: "Finds a file in the pane that holds it: unfolds the pane, switches to its folder and, if need be, shows Agent logs or Agent notes that were folded away.",
+  },
+  input: shape({ path: pathText }),
+  output: shape({ pane: orNull(paneIdText), why: orNull(one({
+    hidden: { zh: "它是隐藏文件，列表现在不显示这类文件。", en: "It is a hidden file, and the list doesn't show those now." },
+    extension: { zh: "列表设为不显示这种文件。", en: "The list is set to leave out files of this type." },
+    missing: { zh: "找不到这个文件。", en: "There is no such file." },
+  })) }),
+  says: (_, lang) => lang === "zh" ? "在文件列表中显示" : "Show in the file list",
+  example: { input: { path: "Notes/Plan.md" } },
+});
+
+export const settingNewestFirst = setting({
+  id: "split.newest-first", feature: "split.hidden-extensions-and-sort",
+  type: flag(), normal: true, for: "person", level: "main",
+  at: "files/file-list", order: 30,
+  name: { zh: "日期最新的在前", en: "Newest dates first" },
+  what: { zh: "只影响名称以日期开头的文件和文件夹，例如 2026-12-29。", en: "Only files and folders whose name begins with a date, such as 2026-12-29." },
+  says: {
+    on: { zh: "名称以日期开头的文件，{最新的排在前面}。", en: "Files whose name begins with a date are listed {newest first}." },
+    off: { zh: "名称以日期开头的文件，{和其他文件一样排序}。", en: "Files whose name begins with a date are {sorted like all others}." },
+  },
+  words: [
+    { zh: "日期 排序 倒序 最新 日记 周报", en: "date order newest first sort daily weekly notes" },
+    { zh: "最新的日记总在列表最下面", en: "latest daily note is at the bottom of the list" },
+  ],
+  replaces: fromBoth("newestFirst", oldFlag),
+});
+
+export const settingMemberFolders = setting({
+  id: "split.member-folders", feature: "split.member-folders",
+  type: flag(), normal: true, for: "person", level: "advanced", when: { workspace: "team" },
+  at: "files/file-list-more", order: 5,
+  name: { zh: "展开自己的成员文件夹", en: "Unfold your own member folder" },
+  what: { zh: "每个成员的文件夹在“成员”设置中指定。", en: "Which folder belongs to whom is set under Members." },
+  says: {
+    on: { zh: "文件列表打开时，{展开你的成员文件夹，收起其他成员的}。", en: "When the file list opens, {your member folder is unfolded and those of the others are folded}." },
+    off: { zh: "文件列表打开时，{成员文件夹保持原样}。", en: "When the file list opens, {member folders stay as they were}." },
+  },
+  words: [
+    { zh: "成员 文件夹 自动展开 我的文件夹", en: "member folder expand mine automatically" },
+    { zh: "每次都要自己找到我的文件夹", en: "have to look for my own folder every time" },
+  ],
+});
+
+export const dialogMoveTo = dialog({
+  id: "split.move-to", feature: "split.move-to-folder",
+  name: { zh: "移动到文件夹", en: "Move to a folder" }, icon: "folder-input", size: "small",
+  main: moveFiles, input: shape({ paths: list(pathText, 10_000) }),
+});
+
+export const splitToBuild = {
+  moving: {
+    collections: [moves, movedLinks], operations: { continueMove, keepMove, moveFiles, undoLast, undoMove },
+    gives: [command(undoLast, { replaces: replaces("undo-last-change") })],
+  },
+  copying: { operations: { copyFiles } },
+  dragging: {
+    gives: [
+      dialogMoveTo,
+      way("menu", openFolderPicker, {
+        id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input",
+        name: { zh: "移动到文件夹…", en: "Move to a folder…" },
+      }),
+    ],
+  },
+  finding: { operations: { revealFile }, settings: [settingMemberFolders] },
+  ordering: { settings: [settingNewestFirst] },
+  takingOver: { operations: { takeOver } },
+} as const;
 
 export const splitModule = contract({
   id: "split",
