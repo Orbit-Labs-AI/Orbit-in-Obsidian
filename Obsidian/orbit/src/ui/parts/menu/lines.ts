@@ -18,10 +18,11 @@ export type Line = {
   readonly section?: Section | undefined;
   /** Where it stands in its section, the smaller the earlier. Lines of one module without it stay as they are written. */
   readonly order?: number | undefined;
-  /** For a line that switches something on and off. */
+  /** For a line that switches something on and off. What is on has a check at its end, as what is chosen has; the sign stays what it is. */
   readonly checked?: boolean | undefined;
   /** One step in, as a note below its project. */
   readonly level?: 1 | undefined;
+  /** What is chosen now, where one line leads to another view, place or value. */
   readonly current?: boolean | undefined;
   /** How many wait there. A page shows a place that counts as a tool of its own. */
   readonly count?: number | undefined;

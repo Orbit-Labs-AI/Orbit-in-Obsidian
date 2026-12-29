@@ -29,24 +29,34 @@
   .orbit-chat-writing {
     --orbit-field-min: 1lh;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 12px;
+    column-gap: 4px;
   }
 
   .orbit-chat-writing > .orbit-composer {
     display: contents;
   }
 
-  .orbit-chat-writing > .orbit-composer > .orbit-composer-foot {
-    grid-column: 2;
-    grid-row: 4;
+  .orbit-chat-writing > .orbit-composer > :not(.orbit-composer-foot) {
+    grid-column: 1 / -1;
   }
 
-  .orbit-chat-line {
-    grid-column: 1;
-    grid-row: 4;
+  .orbit-chat-writing > .orbit-composer > .orbit-composer-foot {
+    grid-area: 4 / 3;
+    padding: 4px 0;
+  }
+
+  .orbit-chat-clip {
+    grid-area: 4 / 1;
+    /* What is mounted here measures itself by this width. */
+    inline-size: var(--orbit-target);
+  }
+
+  .orbit-chat-writing > .orbit-chat-line {
+    grid-area: 4 / 2;
     min-inline-size: 0;
+    margin: 0;
   }
 
   .orbit-chat-line .orbit-unfolding-action {

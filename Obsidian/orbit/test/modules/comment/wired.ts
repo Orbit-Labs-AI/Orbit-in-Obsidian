@@ -33,6 +33,7 @@ export interface HarnessOptions {
   readonly noteMargin?: Screens["noteMargin"];
   readonly menuLines?: Screens["lines"];
   readonly texts?: Readonly<Record<string, string>>;
+  readonly services?: Setup["services"];
 }
 
 export class WiredDevice extends Device {
@@ -157,9 +158,9 @@ export async function createHarness(options: HarnessOptions = {}) {
   const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
   if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
   device = new WiredDevice(world, modules, "me", () => {
-    const extraServices = options.withUi === false
+    const extraServices = [...(options.services ?? []), ...options.withUi === false
       ? []
-      : [offer(screens, makeScreens()), offer(fields, options.drawnIn?.fields ?? fakeFields)];
+      : [offer(screens, makeScreens()), offer(fields, options.drawnIn?.fields ?? fakeFields)]];
     return servicesKit.setup({
       workspace,
       services: extraServices,

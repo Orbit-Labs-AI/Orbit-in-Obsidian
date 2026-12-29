@@ -36,7 +36,7 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<EntryLayout>) {
   const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
   return [
     title(
-      [...entryName(row, how, say), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
+      [...entryName(row, how, say, doing.host), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
       !isNothing(belongs) && createElement("span", at("belongs"), drawCell(say, belongs)),
     ),
     how.facts.map(fact => factCell(at, fact, drawCell(say, fact.draw(row)))),
@@ -87,7 +87,7 @@ const DenseTable = component({
     guess: derived(() => Math.round(em.value * (outer.value.dense ? 2 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
   }), { steps } = set;
-  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
+  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen, formatted } = outer.value; return { name, title, sign, after, belongs, unread, actions, formatted, facts: facts.value, picks: chosen !== undefined }; });
   const grid = entryGrid(set, at, host.language, how, Cells, false);
 
   life.own(() => { if (edges.peek() !== "none") edges.value = "none"; });
@@ -193,7 +193,7 @@ const DenseTable = component({
     const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value;
     const { before, body, after } = grid(chosen, props.moves), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const names = [{ id: TITLE, name: props.titleName ?? WORDS.title as Words, end: false }, ...own];
-    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
+    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, picked: (chosen?.value.size ?? 0) > 0, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
       before,
       createElement("div", {

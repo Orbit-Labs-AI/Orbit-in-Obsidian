@@ -125,36 +125,39 @@ export const schedule: readonly Proof[] = [
     async run({ screen }) {
       await screen.run(mountSample, { useUgly: true, mode: "month", place: "proof-overdue-persist" });
       await screen.rest(80);
-      const summary = await screen.run(() => ({
-        hasOverdueFirst: Boolean(document.querySelector(".orbit-schedule-overdue")),
-        overdueBeforeGrid: Boolean(
-          document.querySelector(".orbit-schedule-overdue") &&
-          document.querySelector(".orbit-schedule-grid") &&
-          (document.querySelector(".orbit-schedule-overdue")!.compareDocumentPosition(document.querySelector(".orbit-schedule-grid")!) & Node.DOCUMENT_POSITION_FOLLOWING),
-        ),
-        overdueCollapsed: document.querySelector(".orbit-schedule-overdue .orbit-disclosure-word")?.getAttribute("aria-expanded"),
-        hasFootLine: Boolean(document.querySelector(".orbit-foot-line")),
-        undatedCollapsed: document.querySelector(".orbit-schedule-undated .orbit-disclosure-word")?.getAttribute("aria-expanded"),
-        ranges: heldSched.ranges.length,
-        hasGrid: document.querySelectorAll(".orbit-schedule-cell").length >= 28,
-      }));
-      assert.equal(summary.hasOverdueFirst, true);
-      assert.equal(summary.overdueBeforeGrid, true);
-      assert.equal(summary.overdueCollapsed, "false");
+      const summary = await screen.run(() => {
+        const chip = document.querySelector(".orbit-schedule-toolbar .orbit-filter-chip"), grid = document.querySelector(".orbit-schedule-grid");
+        return {
+          overdueSays: chip?.querySelector(".orbit-filter-chip-words")?.textContent ?? null,
+          overdueCount: Number(chip?.querySelector(".orbit-filter-chip-count")?.textContent ?? 0),
+          chipBeforeGrid: Boolean(chip && grid && (chip.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          overduePressed: chip?.getAttribute("aria-pressed"),
+          overdueShown: document.querySelectorAll(".orbit-schedule-overdue .orbit-schedule-agenda-item").length,
+          hasFootLine: Boolean(document.querySelector(".orbit-foot-line")),
+          undatedCollapsed: document.querySelector(".orbit-schedule-undated .orbit-disclosure-word")?.getAttribute("aria-expanded"),
+          ranges: heldSched.ranges.length,
+          hasGrid: document.querySelectorAll(".orbit-schedule-cell").length >= 28,
+        };
+      });
+      assert.equal(summary.overdueSays, "逾期");
+      assert.ok(summary.overdueCount > 0);
+      assert.equal(summary.chipBeforeGrid, true);
+      assert.equal(summary.overduePressed, "false");
+      assert.equal(summary.overdueShown, 0);
       assert.equal(summary.hasFootLine, false);
       assert.equal(summary.undatedCollapsed, "false");
       assert.ok(summary.ranges >= 1);
       assert.equal(summary.hasGrid, true);
 
-      await screen.click(await screen.at(".orbit-schedule-overdue .orbit-disclosure-word"));
+      await screen.click(await screen.at(".orbit-schedule-toolbar .orbit-filter-chip"));
       await screen.rest(60);
       assert.ok(await screen.run(() => document.querySelectorAll(".orbit-schedule-overdue .orbit-schedule-agenda-item").length > 0));
       await screen.run(mountSample, { useUgly: true, mode: "month", place: "proof-overdue-persist" });
       await screen.rest(60);
-      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-word")?.getAttribute("aria-expanded")), "true");
-      await screen.click(await screen.at(".orbit-schedule-overdue .orbit-disclosure-word"));
+      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-toolbar .orbit-filter-chip")?.getAttribute("aria-pressed")), "true");
+      await screen.click(await screen.at(".orbit-schedule-toolbar .orbit-filter-chip"));
       await screen.rest(40);
-      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-word")?.getAttribute("aria-expanded")), "false");
+      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-toolbar .orbit-filter-chip")?.getAttribute("aria-pressed")), "false");
 
       await screen.click(await screen.at(".orbit-schedule-undated .orbit-disclosure-word"));
       await screen.rest(60);
@@ -226,13 +229,12 @@ export const schedule: readonly Proof[] = [
 
       await screen.run(mountSample, { mode: "month" });
       await screen.rest(50);
-      const beforeTitle = await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-word")?.textContent ?? "");
-      assert.match(beforeTitle, /1 项已逾期/);
+      const overdueCount = () => screen.run(() => document.querySelector(".orbit-schedule-toolbar .orbit-filter-chip .orbit-filter-chip-count")?.textContent ?? "");
+      assert.equal(await overdueCount(), "1");
       await screen.run(() => { heldSched.today.value = "2026-12-30"; });
       await screen.rest(50);
-      const afterTitle = await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-word")?.textContent ?? "");
-      assert.match(afterTitle, /4 项已逾期/);
-      await screen.click(await screen.at(".orbit-schedule-overdue .orbit-disclosure-word"));
+      assert.equal(await overdueCount(), "4");
+      await screen.click(await screen.at(".orbit-schedule-toolbar .orbit-filter-chip"));
       await screen.rest(50);
       const afterMidnight = await screen.run(() => document.querySelector(".orbit-schedule-overdue")?.textContent ?? "");
       assert.equal(afterMidnight.includes("当天任务二"), true);

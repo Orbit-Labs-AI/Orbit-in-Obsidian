@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
   getIdentity,
+  identityModule,
   identityChanged,
   known,
   linkRecords,
@@ -12,7 +13,8 @@ import {
   updateAgent,
 } from "../../../src/contracts/identity.ts";
 import { oldName, readOldAuthors } from "../../../src/modules/identity/rules.ts";
-import { offer, questions } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, questions, type Module } from "../../../src/kernel/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Seat } from "./seats.ts";
@@ -220,4 +222,34 @@ test("writes recheck live device identity instead of relying on cached status, a
   await mac.restart();
   await mac.press(update, { called: "Lin" });
   assert.equal(mac.identity.here().called, "Lin");
+});
+
+test("closing Orbit while an identity write is in flight announces nothing to modules that are already stopping", { tags: ["identity.me"] }, async t => {
+  const world = new World(1), gate = Promise.withResolvers<void>();
+  let heard = 0;
+  const hearer = contract({ id: "hearer", name: { en: "Hearer", zh: "听者" }, needs: [identityModule] });
+  const module: Module = { of: hearer, load: async () => ({ default: implement(hearer, context => {
+    context.hear(identityChanged, () => { heard += 1; });
+    context.defer(() => gate.promise);
+    return {};
+  }) }) };
+  const device = new Device(world, [module, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }], "me");
+  const orbit = await device.open();
+  await world.finish(orbit.caughtUp());
+  await world.finish(orbit.part("identity").start());
+  await world.finish(orbit.part("hearer").start());
+  const write = orbit.me.call(update, { called: "Lin", device: "Mac" });
+  let written = false;
+  void write.then(() => { written = true; }, () => { written = true; });
+  for (let i = 0; i < 200 && !written; i++) await world.run(world.now);
+  const closing = orbit.close();
+  let closed = false;
+  void closing.then(() => { closed = true; }, () => { closed = true; });
+  await world.run(world.now + 5);
+  const during = orbit.problems.map(p => [p.where, String((p.error as Error).message)]);
+  gate.resolve();
+  for (let i = 0; i < 200 && !closed; i++) await world.run(world.now + 20);
+  t.after(() => assert.equal(closed, true));
+  assert.deepEqual(during, []);
+  assert.equal(heard, 0);
 });
