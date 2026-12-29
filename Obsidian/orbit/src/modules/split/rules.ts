@@ -1,9 +1,11 @@
 import type { AgentItemKind, FileSection, GlobRule } from "../../contracts/split.ts";
+import { dateKey } from "./newest.ts";
+
+export { dateKey };
 import { compileGlob, isRegexPattern, matchGlob, type CompiledGlob } from "./glob.ts";
 
 export const KIND_LINE = /^(record|audit):\s*(.*)$/i;
 export const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
-export const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_.-])/;
 
 export interface RuleTargetItem {
   readonly path: string;
@@ -133,19 +135,7 @@ export function ruleSection(compiled: CompiledRuleSet, item: RuleTargetItem): Fi
   return match?.glob.literal ? match.section ?? null : item.legacySection ?? match?.section ?? null;
 }
 
-const DATE_CACHE = new Map<string, string | null>();
 
-export function dateKey(name: string): string | null {
-  const s = typeof name === "string" ? name : String(name ?? "");
-  if (s.length < 7 || s.charCodeAt(0) < 48 || s.charCodeAt(0) > 57) return null;
-  let cached = DATE_CACHE.get(s);
-  if (cached !== undefined) return cached;
-  const match = DATED_NAME.exec(s);
-  cached = match ? `${match[1]}${match[2] ?? match[4] ?? match[6]}${match[3] ?? match[5] ?? "00"}` : null;
-  if (DATE_CACHE.size >= 8_192) DATE_CACHE.clear();
-  DATE_CACHE.set(s, cached);
-  return cached;
-}
 
 export function newestFirst<T>(items: readonly T[], isFolder: (item: T) => boolean, nameOf: (item: T) => string): T[] {
   if (items.length < 2) return items.slice();

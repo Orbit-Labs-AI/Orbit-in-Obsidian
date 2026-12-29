@@ -11,14 +11,19 @@ import { deviceHands, joinBack } from "./program.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
-let hosts = 0;
 
-function brand(life: Life) {
-  if (hosts++ === 0) for (const [name, drawing] of Object.entries(signs)) addIcon(name, drawing);
-  life.own(() => {
-    if (--hosts === 0) for (const name of Object.keys(signs)) removeIcon(name);
-  });
+class BrandIcons {
+  #hosts = 0;
+
+  mount(life: Life): void {
+    if (this.#hosts++ === 0) for (const [name, drawing] of Object.entries(signs)) addIcon(name, drawing);
+    life.own(() => {
+      if (--this.#hosts === 0) for (const name of Object.keys(signs)) removeIcon(name);
+    });
+  }
 }
+
+const brands = new BrandIcons();
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
 const BARS = ".mobile-navbar, .mobile-toolbar", DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
@@ -32,7 +37,7 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
 export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
-  if (!life.ended) brand(life);
+  if (!life.ended) brands.mount(life);
   const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0)), css = signal(0);
   const cssRef = app.workspace.on("css-change", () => { css.value += 1; });
   life.own(() => app.workspace.offref(cssRef));

@@ -504,8 +504,7 @@ export interface EditorMountedHost {
   syncNotePanels?(): void;
   focusPanel?(): boolean;
   flush(): Promise<void>;
-  forgetDraft?(key: DraftKey): void;
-  syncDrafts?(): Promise<void>;
+  forgetDraft?(key: DraftKey): void; syncDrafts?(): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;

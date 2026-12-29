@@ -5,10 +5,28 @@ import type { Unsent } from "./frame.ts";
 import type { Host } from "./host.ts";
 
 type Content = Pick<DraftRecord, "text" | "base">;
-const active = new WeakMap<object, DeviceWords>();
+
+class UnsentRegistry {
+  readonly #active = new WeakMap<object, DeviceWords>();
+  readonly #receipts = new WeakMap<Unsent, Map<string, Receipt>>();
+
+  get(app: object): Unsent | undefined { return this.#active.get(app); }
+  attach(app: object, words: DeviceWords): () => void {
+    this.#active.set(app, words);
+    return () => { if (this.#active.get(app) === words) this.#active.delete(app); };
+  }
+  receiptsOf(unsent: Unsent): Map<string, Receipt> {
+    let found = this.#receipts.get(unsent);
+    if (!found) this.#receipts.set(unsent, found = new Map());
+    return found;
+  }
+  existingReceipts(unsent: Unsent): Map<string, Receipt> | undefined { return this.#receipts.get(unsent); }
+}
+
+const registry = new UnsentRegistry();
 
 export function deviceWords(app: object): Unsent | undefined {
-  return active.get(app);
+  return registry.get(app);
 }
 
 export class DeviceWords implements Unsent {
@@ -32,8 +50,7 @@ export class DeviceWords implements Unsent {
   }
 
   attach(app: object) {
-    active.set(app, this);
-    return () => { if (active.get(app) === this) active.delete(app); };
+    return registry.attach(app, this);
   }
 
   read(key: DraftKey) { return this.#latest.get(JSON.stringify(key)); }
@@ -87,7 +104,7 @@ export class DeviceWords implements Unsent {
 
   async flush() {
     await this.ready;
-    for (const receipt of receipts.get(this)?.values() ?? []) receipt.retry();
+    for (const receipt of registry.existingReceipts(this)?.values() ?? []) receipt.retry();
     while (this.#writing.size) await Promise.all(this.#writing.values());
   }
 }
@@ -99,7 +116,7 @@ type Receipt = {
   wait(): Promise<void>;
   retry(): void;
 };
-const receipts = new WeakMap<Unsent, Map<string, Receipt>>();
+
 
 function without(held: Held, secret: readonly string[]): Held | null {
   const safe = (part: Record<string, Plain>) => Object.fromEntries(Object.entries(part).filter(([name]) => !secret.includes(name)));
@@ -155,8 +172,7 @@ export function keepWords(
       write: (_, held) => keep.write(slotKey, safe(held)),
     };
   }
-  let states = receipts.get(unsent);
-  if (!states) receipts.set(unsent, states = new Map());
+  const states = registry.receiptsOf(unsent);
   const receipt: Receipt = states.get(id) ?? {
     state: signal("kept"), waiting: Promise.resolve(), wait() { return this.waiting; },
     retry() { if (this.state.peek() === "failed") send(unsent!.read(key) ?? null); },
