@@ -249,32 +249,28 @@ function metadataLines(item: Item): Line[] {
   const lines: Line[] = [];
   const pull = item.facts?.pull;
   if (pull) {
-    lines.push({
-      words: { zh: `分支 ${pull.branch} → ${pull.base}`, en: `${pull.branch} → ${pull.base}` },
-      icon: "git-branch",
-    });
+    lines.push({ words: { zh: `分支 ${pull.branch} → ${pull.base}`, en: `${pull.branch} → ${pull.base}` } });
     lines.push({
       words: {
         zh: `+${pull.added} -${pull.removed}（${pull.files} 个文件）`,
         en: `+${pull.added} -${pull.removed} (${pull.files} files)`,
       },
-      icon: "file-diff",
     });
-    if (pull.decision === "approved") lines.push({ words: pair(words.approved), icon: "check" });
-    else if (pull.decision === "changes") lines.push({ words: pair(words.changes), icon: "alert-circle", tone: "warn" });
-    else if (pull.decision === "waiting") lines.push({ words: pair(words.waiting), icon: "clock" });
+    if (pull.decision === "approved") lines.push({ words: pair(words.approved) });
+    else if (pull.decision === "changes") lines.push({ words: pair(words.changes), tone: "warn" });
+    else if (pull.decision === "waiting") lines.push({ words: pair(words.waiting) });
     if (pull.asked.length) {
       const asked = pull.asked.map(u => "@" + u).join(", ");
-      lines.push({ words: { zh: `等待审阅：${asked}`, en: `Reviewers: ${asked}` }, icon: "users" });
+      lines.push({ words: { zh: `等待审阅：${asked}`, en: `Reviewers: ${asked}` } });
     }
   }
   const assignees = item.facts?.assignees ?? [];
   if (assignees.length) {
     const names = assignees.map(u => "@" + u).join(", ");
-    lines.push({ words: { zh: `负责人：${names}`, en: `Assignees: ${names}` }, icon: "user" });
+    lines.push({ words: { zh: `负责人：${names}`, en: `Assignees: ${names}` } });
   }
   if (item.labels.length) {
-    lines.push({ words: { zh: `标签：${item.labels.join("、")}`, en: `Labels: ${item.labels.join(", ")}` }, icon: "tag" });
+    lines.push({ words: { zh: `标签：${item.labels.join("、")}`, en: `Labels: ${item.labels.join(", ")}` } });
   }
   return lines;
 }
@@ -379,10 +375,8 @@ export function detail(ctx: Context, session: Session): ItemCode {
       if (!point) { show({ fate: "unknown" }); return () => {}; }
       const answer = state<Reading | undefined>(undefined);
       const ac = new AbortController();
-      const onStayAbort = () => ac.abort();
-      if (stay.signal.aborted) ac.abort();
-      else stay.signal.addEventListener("abort", onStayAbort, { once: true });
-      const reader: Observer = observe(ctx, stay, ac.signal, reading => {
+      const scope = AbortSignal.any([stay.signal, ac.signal]);
+      const reader: Observer = observe(ctx, stay, scope, reading => {
         answer.value = reading;
         const item = reading?.items[0], title = item?.title ?? key.slice(7);
         const pull = item?.facts?.pull;
@@ -418,7 +412,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
       });
       current.set(stay, { reader, answer });
       reader.start(point);
-      return () => { stay.signal.removeEventListener("abort", onStayAbort); ac.abort(); current.delete(stay); };
+      return () => { ac.abort(); current.delete(stay); };
     },
     parts: {
       conversation: { draw(screen, stay) {

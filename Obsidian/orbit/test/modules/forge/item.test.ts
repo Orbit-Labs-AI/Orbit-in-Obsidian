@@ -31,7 +31,6 @@ async function start() {
     bytes: async path => new TextEncoder().encode(notes.get(path) ?? ""),
     write: async (path, _s, text) => { notes.set(path, text); return true; },
     move: async (from, to) => { const t = notes.get(from); if (t === undefined) return false; notes.delete(from); notes.set(to, t); return true; },
-    remove: async path => { notes.delete(path); return true; },
     folder: async () => true,
     watch: () => () => {},
   };
@@ -63,7 +62,7 @@ async function start() {
   return { world, device, fake, me, change, project, notes, memFiles };
 }
 
-test("parseUnifiedPatch reconstructs before and after text for Diff and noteReferencesItem detects URL and short refs", { tags: ["forge.changes", "forge.back-links"] }, () => {
+test("parseUnifiedPatch reconstructs before and after text for Diff and noteReferencesItem detects URL and short refs", { tags: ["forge.item", "forge.back-links"] }, () => {
   const patch = "@@ -1,3 +1,3 @@\n keep\n-old line\n+new line\n end";
   assert.deepEqual(parseUnifiedPatch(patch), { before: "keep\nold line\nend", after: "keep\nnew line\nend" });
   assert.equal(noteReferencesItem("See https://github.com/Orbit-Labs/Guide/pull/12 for details", "orbit-labs/guide", 12), true);

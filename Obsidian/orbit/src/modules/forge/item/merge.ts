@@ -58,7 +58,7 @@ export function openMergeDialog(
 
   let stopWatch: (() => void) | undefined;
 
-  openDialog(ui.here, {
+  openDialog(ui.here, ui.host.life, {
     key: `forge:merge:${repo.toLowerCase()}#${item.number}`,
     title: words.title,
     width: "small",

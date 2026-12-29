@@ -5,7 +5,7 @@ import {
 } from "../../../contracts/forge-act.ts";
 import { Refusal, type Context, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, FilterChip, Native, PlainField, StateMark, Thread,
+  ActionRow, AlertBar, Button, Native, PlainField, StateMark, Thread,
   asWritten, h, screens, sentence, state, toast,
   type Child, type From, type Life, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
@@ -213,9 +213,11 @@ export function createTalkPart(
         actError.value = null;
         const ui = ctx.use(screens);
         const text = draftText.peek();
+        const press = ui.pressed(event);
+        const sending = press ? { key: sendToken, press } : { key: sendToken };
         const outcome = kind === "comment"
-          ? await commentSender(nowAcc)(text, { key: sendToken, press: ui.pressed(event) })
-          : await reviewSender(nowAcc, pull!.head, pull!.base, kind)(text, { key: sendToken, press: ui.pressed(event) });
+          ? await commentSender(nowAcc)(text, sending)
+          : await reviewSender(nowAcc, pull!.head, pull!.base, kind)(text, sending);
         if (outcome.ok) {
           draftText.value = "";
           reviewDrift.value = null;
@@ -264,16 +266,15 @@ export function createTalkPart(
                       { id: "changes", label: say(words.requestChanges), icon: "message-square-warning" },
                     ] : [],
                     send: async (text, sending) => {
+                      const press = ui.pressed(latestEvent);
+                      const payload = press ? { key: sending.key, press } : { key: sending.key };
                       if (sending.action === "approve" || sending.action === "changes") {
                         if (!pull || reviewDrift.peek()) return { failed: say(reviewDrift.peek() ?? words.commitChanged) };
-                        const out = await reviewSender(account, pull.head, pull.base, sending.action)(text, {
-                          key: sending.key,
-                          press: ui.pressed(latestEvent),
-                        });
+                        const out = await reviewSender(account, pull.head, pull.base, sending.action)(text, payload);
                         if (out.ok) { reviewDrift.value = null; return { done: true }; }
                         return { failed: lang === "zh" ? out.failed.zh : out.failed.en };
                       }
-                      const out = await sender(text, { key: sending.key, press: ui.pressed(latestEvent) });
+                      const out = await sender(text, payload);
                       if (out.ok) return { done: true };
                       return { failed: lang === "zh" ? out.failed.zh : out.failed.en };
                     },
@@ -293,9 +294,10 @@ export function createTalkPart(
 
       const editTagsBlock: Child = account && item.state !== "merged" ? [
         h(ActionRow, { label: words.addLabel },
-          ...item.labels.map(name => h(FilterChip, {
+          ...item.labels.map(name => h(Button, {
             key: name,
             label: asWritten(name),
+            icon: "x",
             onPress: applyLabel(item, name, false),
           })),
           h(PlainField, { label: words.addLabel, placeholder: words.addLabel, value: labelInput, place: "cell", kind: "words" }),
@@ -315,11 +317,11 @@ export function createTalkPart(
           ...REACTION_KEYS.map(key => {
             const existing = reactionMap.get(key);
             const mine = !!existing?.mine;
-            return h(FilterChip, {
+            const count = existing?.count ?? 0;
+            return h(Button, {
               key,
-              label: asWritten(reactions[key]),
-              count: existing?.count ?? 0,
-              on: mine,
+              label: asWritten(count ? `${reactions[key]} ${count}` : reactions[key]),
+              tone: mine ? "main" : "quiet",
               onPress: toggleReaction(key, mine),
             });
           })),

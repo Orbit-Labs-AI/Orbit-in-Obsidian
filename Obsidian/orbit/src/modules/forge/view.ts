@@ -71,7 +71,7 @@ function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: st
   const body = state("");
   const err = state<Words | null>(null);
   const token = `${ctx.now()}:${Math.random().toString(36).slice(2, 10)}`;
-  openDialog(ui.here, {
+  openDialog(ui.here, ui.host.life, {
     key: `forge:new-issue:${repo.toLowerCase()}`,
     title: extra.newIssue,
     width: "medium",
@@ -278,27 +278,28 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const folder = current ? Object.values(current.folders).find(f => f.trim().length > 0) : undefined;
 
       const tools: ToolbarAction[] = [
-        ...(name && login && activeTab === "issue" ? [{ id: "new-issue", label: extra.newIssue, icon: "plus", main: true as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }] : []),
+        ...(name && login && activeTab === "issue" ? [{ id: "new-issue", label: extra.newIssue, icon: "plus", tone: "here" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }] : []),
         ...(name && login && activeTab === "pull" ? [{ id: "new-pull", label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name), "_blank", "noopener,noreferrer"); } }] : []),
         ...(name && login ? [{ ...refresh(reader), onPress: refreshAll }] : []),
         ...(current ? [{ id: "add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } }] : []),
         ...(login ? [{ id: "disconnect", label: words.disconnect, icon: "log-out", onPress: connect(true) }] : []),
       ];
 
-      const healthStrip: Child = (repoInfo?.branch || folder) ? h(ActionRow, { label: extra.health },
-        repoInfo?.branch && h(StateMark, { state: repoCheckMark[repoInfo.checks], label: words[repoInfo.checks], words: "none" }),
-        repoInfo?.branch && h(Button, {
-          label: asWritten(repoInfo.branch),
+      const branchName = repoInfo?.branch || null;
+      const healthStrip: Child = (branchName || folder) ? h(ActionRow, { label: extra.health },
+        branchName ? h(StateMark, { state: repoCheckMark[repoInfo!.checks], label: words[repoInfo!.checks], words: "none" }) : null,
+        branchName ? h(Button, {
+          label: asWritten(branchName),
           icon: "git-branch",
           onPress: () => {
-            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: repoInfo.branch! }), "_blank", "noopener,noreferrer");
+            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }), "_blank", "noopener,noreferrer");
           },
-        }),
-        folder && h(Button, {
+        }) : null,
+        folder ? h(Button, {
           label: asWritten(folder),
           icon: "folder",
           onPress: () => { ctx.use(screens).notes.show(folder); },
-        })) : null;
+        }) : null) : null;
 
       const saysSlot: Child = [
         healthStrip,
@@ -324,8 +325,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           }),
           listed && activeTab !== "published" && h(FilterChip, {
             label: words.mine,
-            on: mine.value,
-            onPress: () => { mine.value = !mine.peek(); },
+            on: mine,
           }),
           listed && activeTab !== "published" && h(Segmented, {
             label: words.status,

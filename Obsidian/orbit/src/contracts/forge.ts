@@ -106,7 +106,7 @@ const details = on.item({
   parts: {
     conversation: on.part({ name: { zh: "正文与讨论", en: "Description and thread" }, place: "centre", order: 1, as: "own" }),
     changes: on.part({ name: { zh: "文件与检查", en: "Files and checks" }, place: "centre", order: 2, as: "own" }),
-    tasks: on.part({ name: { zh: "关联任务与笔记", en: "Related tasks and notes" }, place: "folded", order: 1, as: "own" }),
+    tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "folded", order: 1, as: "own" }),
   },
 });
 /**
