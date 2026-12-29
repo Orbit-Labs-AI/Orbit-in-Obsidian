@@ -97,7 +97,7 @@ test("a key goes to its own server only, and without it, or with another, nothin
   const { account, blocked } = await it.world.finish(it.got.entry!.connect({ provider: server, label: "Server key", key: ownKey }, { caller: it.here.orbit.me, press: it.here.orbit.press() }));
   strictEqual(blocked, null);
   await it.press(checkServer, { server });
-  strictEqual((await way())?.act, "choose");
+  deepStrictEqual([(await way())?.act, (await way())?.key], ["choose", server]);
   await it.press(choose, { model: `${server}/${LLAMA}` });
   strictEqual((await it.ask()).blocked?.why, "which-account");
   await it.press(chooseAccount, { account });

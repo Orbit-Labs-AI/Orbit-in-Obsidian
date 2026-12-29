@@ -38,7 +38,7 @@ export function serverWay({ key: provider, name: providerName, address, keyed, m
     : trouble === "refused" ? [`上次检查时，“${providerName}”拒绝了请求。`, `“${providerName}” turned the last check away.`, keyed ? "connect" : "check"]
     : models.length ? [`“${providerName}”（${place}）有 ${models.length} 个模型。`, `“${providerName}” (${place}) has ${models.length} ${models.length === 1 ? "model" : "models"}.`, "choose"]
     : [checked ? `“${providerName}”没有列出它的模型。` : `还没有检查过“${providerName}”。`, checked ? `“${providerName}” doesn't list its models.` : `“${providerName}” hasn't been checked yet.`, "check"];
-  return { provider, providerName, method: "server", name: { zh: "自己的模型服务", en: "Own model server" }, says: { zh, en }, act, blocked: null, ...(keyed && { keyAt: address }) };
+  return { provider, providerName, key: provider, method: "server", name: { zh: "自己的模型服务", en: "Own model server" }, says: { zh, en }, act, blocked: null, ...(keyed && { keyAt: address }) };
 }
 
 export function serverOperations(context: Context, { keys, accounts }: Ring) {
