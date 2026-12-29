@@ -32,7 +32,7 @@ async function setup(more: kernel.Module[] = [], bounds: Bounds = allow) {
   return { ...desk, context, entry, run, stop, host };
 }
 
-function receipts() {
+function receipts(wait?: Promise<void>) {
   const rows = kernel.collection({ id: "mail.receipts", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
   const shared = kernel.collection({ id: "mail.letters", feature: "mail.letters", key: { id }, fields: { note: id } });
   const save = operation({ ...base("save"), id: "mail.save", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(rows, { create: true })] });
@@ -51,10 +51,15 @@ function receipts() {
       },
       peek: ({ id }) => id === "all" ? [...ctx.own.all(rows)].map(row => row.note).sort().join(",") : ctx.own.get(rows, id)?.note ?? "",
       publish(tx, { id }) { tx.create(shared, { note: id }); },
-      deliver: { async run({ id }) {
+      deliver: { async run({ id }, sender) {
         await ctx.work.run({ lane: "now", from: ctx.own }, async turn => {
           await turn.call(id === "publish" ? publish : save, { id });
-          if (id === "notify") ctx.emit(saved, id);
+          if (id === "notify") {
+            ctx.emit(saved, "explicit", sender);
+            ctx.emit(saved, "before");
+            await wait;
+            ctx.emit(saved, "after");
+          }
         });
       } },
     } };
@@ -171,14 +176,81 @@ test("a pending module receipt does not change the caller of a separate save or 
   }
 });
 
-test("an implicit notification during a receipt belongs to the active agent, not the module", { tags: ["ops.operator-attribution"] }, async () => {
-  const mail = receipts(), { world, orbit, run } = await setup([mail.module]);
+test("a receipt job notifies in the module voice even after the run stops, unless it names a caller", { tags: ["ops.operator-attribution"] }, async () => {
+  const hold = Promise.withResolvers<void>(), mail = receipts(hold.promise);
+  const { world, orbit, run, stop, me } = await setup([mail.module]);
   await world.finish(orbit.part("mail").start());
   const heard: string[] = [];
-  mail.context.hear(mail.saved, (_, by) => { heard.push(by.by.agent?.id ?? "person"); });
-  await world.finish(run.call(mail.deliver, { id: "notify" }));
-  assert.deepEqual(heard, [agent.id]);
+  mail.context.hear(mail.saved, async (id, by) => {
+    heard.push([id, by.via, by.by.agent?.id, by.may(mail.save).yes, by.may(mail.publish).yes].join(":"));
+    if (id !== "explicit") {
+      await by.call(mail.save, { id: "heard-" + id });
+      await by.call(mail.publish, { id }).then(() => heard.push("published"), error => heard.push(error.code));
+    }
+  });
+  const views: boolean[] = [];
+  me.on(mail.saved, (_, by) => views.push(by.may(mail.publish).yes));
+  const pending = run.call(mail.deliver, { id: "notify" });
+  await world.run(world.now + 100);
+  stop.abort();
+  hold.resolve();
+  await settle(world, pending);
+  assert.deepEqual(heard, [
+    "explicit:automatic:assistant:true:true", "before:module::true:false", "not-allowed",
+    "after:module::true:false", "not-allowed",
+  ]);
+  assert.deepEqual(views, [true, false, false]);
+  assert.ok(me.get(mail.rows, "heard-after"));
+  assert.equal([...me.all(mail.shared)].length, 0);
   assert.throws(() => mail.context.emit(mail.saved, "wrong", mail.context.own), { code: "not-allowed" });
+});
+
+test("the receiving module can keep a device receipt, not borrow the writer's authority", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), local = kernel.collection({ id: "seen.local", feature: "seen.receipts", place: "device", key: { id }, fields: { note: id } });
+  const mark = operation({ ...base("mark"), id: "seen.mark", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(local, { create: true })] });
+  const of = contract({ id: "seen", collections: [local], reads: [mail.rows], operations: { mark } });
+  const heard: string[] = [];
+  const observer: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
+    const remember = (id: string, caller: kernel.Speaker) => {
+      heard.push([id, caller.via, caller.may(mark).yes, caller.may(mail.save).yes, caller.may(add).yes].join(":"));
+      void ctx.work.run({ lane: "now", from: caller }, async turn => {
+        await turn.call(mark, { id });
+        await turn.call(add, { title: id }).then(() => heard.push("published"), error => heard.push(id + ":" + error.code));
+      });
+    };
+    ctx.live(mail.rows, {}, (rows, _, by) => { if (rows.length) remember("watch", by); });
+    ctx.hear(mail.saved, (id, by) => remember(id, by));
+    return { operations: { mark(tx, { id }) { tx.create(local, { note: id }, { key: id }); } } };
+  }) }) };
+  const { world, orbit, run, me, stop } = await setup([mail.module, observer]);
+  await world.finish(orbit.part("seen").start());
+  await world.run();
+  await world.finish(run.call(mail.deliver, { id: "row" }));
+  stop.abort();
+  await world.finish(mail.context.work.run({ from: mail.context.own }, () => mail.context.emit(mail.saved, "event")));
+  await world.run();
+  assert.deepEqual(heard.sort(), ["event:module:true:false:false", "event:not-allowed", "watch:module:true:false:false", "watch:not-allowed"]);
+  assert.deepEqual([...me.all(local)].map(row => row.note).sort(), ["event", "watch"]);
+  assert.equal(me.get(mail.rows, "row")?.$.made.by, undefined);
+  assert.equal([...me.all(notes)].length, 0);
+});
+
+test("a watcher writing through the module counts the same automatic steps as an ordinary watcher", { tags: ["ops.dispatch"] }, async () => {
+  const writes = async (voice: boolean) => {
+    const mail = receipts(), { world, orbit, me } = await setup([mail.module]);
+    await world.finish(orbit.part("mail").start());
+    let n = 0;
+    const errors: string[] = [], ctx = mail.context;
+    ctx.live(mail.rows, {}, () => {
+      if (++n > 20) return;
+      void ctx.work.run({ lane: "now", ...(voice && { from: ctx.own }) }, turn => turn.call(mail.save, { id: "r" + n }))
+        .catch(error => errors.push(error.code));
+    });
+    await world.run();
+    assert.deepEqual(errors, ["loop"]);
+    return [...me.all(mail.rows)].length;
+  };
+  assert.equal(await writes(true), await writes(false));
 });
 
 test("only agent and tool can obtain the declared entry, and only a live caller of this Orbit can launch it", { tags: ["ops.operator-attribution"] }, async () => {
