@@ -6,23 +6,23 @@ import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
 type Row = { readonly id: string; readonly name: string; readonly of?: string; readonly under?: string; readonly done?: true };
-type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; opened: string[]; chosen: { value: ReadonlySet<string> }; drawn: string[]; end(): void };
+type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; opened: string[]; chosen: { value: ReadonlySet<string> }; locked: { value: ReadonlySet<string> }; drawn: string[]; end(): void };
 declare const held: Held;
 
 /** Rows of our own whose drawing is counted, below a heading of 200 px in a place that scrolls. */
 const long = (count: number, more: { picks?: true; groups?: true; actions?: true; style?: string } = {}) => {
   const rows = orbit.state<readonly Row[]>(Array.from({ length: count }, (_, index) => ({ id: `r${index}`, name: `Row ${index}`, under: index % 2 ? "odd" : "even", ...index % 5 ? { of: `r${index - index % 5}` } : {} })));
-  const opened: string[] = [], drawn: string[] = [], chosen = orbit.state<ReadonlySet<string>>(new Set()), { createElement, Button } = orbit;
+  const opened: string[] = [], drawn: string[] = [], chosen = orbit.state<ReadonlySet<string>>(new Set()), locked = orbit.state<ReadonlySet<string>>(new Set()), { createElement, Button } = orbit;
   const facts = [{ id: "act", name: ["操作", "Act"] as const, width: 90, draw: (row: Row) => { drawn.push(row.id); return createElement(Button, { label: ["改", "Change"], onPress: () => { opened.push(`change ${row.id}`); } }); } }, { id: "id", name: ["编号", "Number"] as const, width: 60, draw: (row: Row) => row.id }];
   const id = (row: Row) => row.id, name = (row: Row) => row.name, of = (row: Row) => row.of ?? null, under = (row: Row) => row.under ?? null, done = (row: Row) => row.done === true;
-  const act = (row: Row) => [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, onPress: () => { opened.push(`accept ${row.id}`); } }, { id: "b", icon: "archive", label: ["归档", "Archive"] as const, onPress: () => { opened.push(`archive ${row.id}`); } }];
+  const act = (row: Row) => [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, ...locked.value.has(row.id) ? { blocked: ["已锁定", "Locked"] as const } : {}, onPress: () => { opened.push(`accept ${row.id} ${row.name}`); } }, { id: "b", icon: "archive", label: ["归档", "Archive"] as const, onPress: () => { opened.push(`archive ${row.id} ${row.name}`); } }];
   const groups = [{ id: "even", name: ["双", "Even"] as const }, { id: "odd", name: ["单", "Odd"] as const }];
   const mounted = orbit.stand("list", () => [
     createElement("div", { class: "orbit", style: "height:200px" }, createElement("button", { class: "orbit before", type: "button" }, "before")),
     orbit.list<Row>({ label: ["行", "Rows"], empty: ["没有", "None"], place: "proof", rows: rows.value, id, name, facts, done, onOpen: (row, beside) => { opened.push(`${row.id}${beside ? " beside" : ""}`); }, ...more.groups ? { group: under, groups } : { parent: of }, ...more.picks ? { chosen } : {}, ...more.actions ? { actions: act } : {} }),
     createElement("button", { class: "orbit after", type: "button" }, "after"),
   ], more.style ?? "height:400px;width:700px;padding-inline-start:24px;overflow:auto");
-  Object.assign(window, { held: { rows, opened, chosen, drawn, end: () => { mounted.end(); document.querySelector("#list")!.remove(); } } });
+  Object.assign(window, { held: { rows, opened, chosen, locked, drawn, end: () => { mounted.end(); document.querySelector("#list")!.remove(); } } });
 };
 const ids = () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].map(row => row.dataset.id!);
 const focus = () => (document.activeElement as HTMLElement).dataset.id ?? document.activeElement!.className.replaceAll("orbit ", "").trim();
@@ -314,13 +314,20 @@ export const list: readonly Proof[] = [
     await screen.rest(30);
     await screen.click(await screen.at('[data-id="r1"] .orbit-list-actions .orbit-icon'));
     await screen.rest(30);
-    assert.deepEqual(await screen.run(() => [held.opened, document.querySelector(".orbit-layer[data-kind=popover]") === null]), [["accept r1"], true]);
+    assert.deepEqual(await screen.run(() => [held.opened, document.querySelector(".orbit-layer[data-kind=popover]") === null]), [["accept r1 Row 1"], true]);
     await asked("r2");
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.textContent)), ["通过", "归档"]);
     assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-layer") !== null), true);
     await screen.key("Escape");
     await screen.rest(300);
     assert.equal(await screen.run(() => document.activeElement!.closest<HTMLElement>("[data-id]")?.dataset.id), "r2");
+    await asked("r1");
+    await screen.run(() => { held.opened.length = 0; held.rows.value = held.rows.peek().map(row => row.id === "r1" ? { ...row, name: "New name" } : row); held.locked.value = new Set(["r1"]); });
+    await screen.rest(50);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.getAttribute("aria-disabled") === "true")), [true, false], "the open menu follows the row: Accept is locked now");
+    await screen.click(await screen.run(() => { const box = [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].find(button => getComputedStyle(button).visibility === "visible" && button.textContent?.includes("归档"))!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }));
+    await screen.rest(30);
+    assert.deepEqual(await screen.run(() => held.opened), ["archive r1 New name"], "the press runs the action of the row as it is now");
     await asked("r1");
     await screen.run(() => { held.rows.value = held.rows.peek().filter(row => row.id !== "r1"); });
     await screen.rest(50);

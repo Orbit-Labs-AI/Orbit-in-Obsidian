@@ -11,7 +11,7 @@ import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
-import { focusDialog } from "../layers.ts";
+import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -415,7 +415,7 @@ export class Shell extends Component {
     if (!this.#belongs(declared)) throw this.#running ? gone() : notReady();
     const type = (what.data as ViewData | DialogData).input, found = taken(type, input);
     if (!found.ok) throw lacking(declared.what.name);
-    if (what.to === views) await reveal(this.#plugin.app, declared, found.value, activeWindow);
+    if (what.to === views) { closeDialogs(this.here); await reveal(this.#plugin.app, declared, found.value, activeWindow); }
     else this.#dialog(declared, found.value);
   }
 

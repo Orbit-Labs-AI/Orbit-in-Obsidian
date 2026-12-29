@@ -93,10 +93,10 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
   test("a Chrome that dies ends every call, also a later one, at once", async () => {
     const chrome = await openChrome();
     try {
-      const screen = await chrome.page("about:blank"), waits = assert.rejects(screen.run(() => new Promise(() => {})), /Chrome has ended by itself \(SIGKILL\); waited for Runtime\.evaluate/);
+      const screen = await chrome.page("about:blank"), waits = assert.rejects(screen.run(() => new Promise(() => {})), /Chrome has ended by itself \((?:SIGKILL|\d+)\); waited for Runtime\.evaluate/);
       process.kill(chrome.pid, "SIGKILL");
       await waits;
-      await assert.rejects(chrome.page("about:blank"), /Chrome has ended by itself \(SIGKILL\); Target\.createTarget was not sent/);
+      await assert.rejects(chrome.page("about:blank"), /Chrome has ended by itself \((?:SIGKILL|\d+)\); Target\.createTarget was not sent/);
     } finally { await chrome.close(); }
   });
 

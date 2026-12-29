@@ -383,7 +383,7 @@ export const Columns = component({
       said.value = WORDS.back;
     }
   });
-  /** Re-resolves row, target lane and verdict by ID at the moment of the act, and announces success only after onMove settles without error. */
+  /** Re-resolves row, target lane and verdict by ID at the moment of the act, and puts back what was said when the move fails; what came of it is said by the operation. */
   const move = (id: string, to: string, event: Event, expectedFrom?: string, toBand?: string | null, expectedFromBand?: string | null) => {
     const current = byId.peek().get(id), target = lanes.peek().find(one => one.id === to), { onMove, moves } = ui.props.peek();
     if (!current || !target || (!onMove && !moves) || expectedFrom !== undefined && current.lane !== expectedFrom) { said.value = WORDS.back; return; }
