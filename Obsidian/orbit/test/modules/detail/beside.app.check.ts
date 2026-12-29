@@ -17,11 +17,13 @@ const titles = () => hand.run(() => [...document.querySelectorAll<HTMLElement>("
 const count = (n: number) => hand.until(n + " dialogs", (n: number) => [...document.querySelectorAll(".orbit-dialog")].filter(one => one.getClientRects().length).length === n, n);
 const glows = () => hand.until("the place is marked", () => [...((window as any).CSS.highlights.get("orbit-place") ?? [])].length === 1);
 const marked = () => hand.run(() => { const [range] = [...((window as any).CSS.highlights.get("orbit-place") ?? [])] as Range[]; const box = range?.getBoundingClientRect(); return range && box ? { words: range.toString(), seen: box.top >= 0 && box.bottom <= innerHeight && box.height > 0 } : null; });
+const side = (words: string) => hand.until("at the side: " + words, (words: string) => document.querySelector('.workspace-leaf-content[data-type*="detail"]')?.textContent?.includes(words), words);
 let one = "", two = "", file = "";
 
 const steps: [string, () => Promise<void>][] = [
   ["a second item opens beside the first, and both can be read", async () => {
     await wide(1440);
+    await hand.run(() => { const said: string[] = (window as any).said = [], old = console.error; console.error = (...all: unknown[]) => { said.push(all.map(one => one instanceof Error ? one.stack : String(one)).join(" ")); old(...all); }; });
     [one] = (await call("task.create", { title: "Print the plates" })).tasks;
     [two] = (await call("task.create", { title: "Order the paper" })).tasks;
     assert.equal((await call("detail.open", { item: one })).shown, "dialog");
@@ -62,12 +64,12 @@ const steps: [string, () => Promise<void>][] = [
     await hand.key("k", "KeyK", 75, process.platform === "darwin" ? 4 : 2);
     await hand.press("hold", "Hold at the side");
     await count(0);
-    await hand.until("the side", () => document.querySelector(".mod-right-split")?.textContent?.includes("Print the plates"));
+    await side("Print the plates");
     assert.equal((await call("detail.open", { item: two })).shown, "side");
-    await hand.until("the next", () => document.querySelector(".mod-right-split")?.textContent?.includes("Order the paper"));
+    await side("Order the paper");
     await new Promise(done => setTimeout(done, 300));
     await hand.picture("2-side");
-    await hand.run(() => { document.querySelector<HTMLElement>('.mod-right-split [aria-label="Back to a dialog"]')!.click(); });
+    await hand.press("back to a dialog", "Back to a dialog");
     await count(1);
     assert.match((await titles())[0]!, /Order the paper/);
     assert.equal((await call("detail.open", { item: one })).shown, "dialog");
@@ -107,4 +109,6 @@ const steps: [string, () => Promise<void>][] = [
     void choose;
   }],
 ];
+const { onlyErrors } = { onlyErrors: async () => { const said = await hand.run(() => (window as any).said as string[]); if (said?.length) console.log(said.join("\n").slice(0, 3000)); } };
+steps.splice(4, 0, ["nothing was reported on the way", async () => { await onlyErrors(); assert.deepEqual(await hand.run(() => (window as any).said.length), 0); }]);
 await walk(session, hand, "two items and a place", () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), steps);
