@@ -3,13 +3,16 @@ import { test } from "node:test";
 import { device, logKeys } from "../../src/platform/host/device.ts";
 import { projection } from "../../src/platform/host/storage.ts";
 import { decode } from "../kernel/store/adapter.ts";
+import { privateFolder } from "../../src/contracts/guard.ts";
+import { updateSettings } from "../../src/kernel/index.ts";
 import { orbitFolder } from "../../src/shared/orbit-root.ts";
 import { carrier } from "../kit/world/carriers.ts";
 import { team } from "../modules/store/erase-team.ts";
 
 test("Git transfers a shared erase before dropping the original and both endpoint guards accept the second phase", { tags: ["store.erase-shared", "store.erase-private"] }, async t => {
   const open = team(t), arrived = new Set<string>();
-  const ann = await open("ann", { carrier: { ...carrier(path => arrived.has(path)), kind: "git" } }), bob = await open("bob");
+  const ann = await open("ann", { admin: "ann", carrier: { ...carrier(path => arrived.has(path)), kind: "git" } }), bob = await open("bob", { admin: "ann" });
+  await ann.orbit.me.call(updateSettings, { set: { [privateFolder.id]: "" }, for: "team" });
   const id = await ann.create("old words"), [old, body] = ann.piece(id);
   arrived.add(old);
   await bob.receive(ann.files());

@@ -1,12 +1,15 @@
 import { equal } from "node:assert/strict";
 import { test } from "node:test";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { updateSettings } from "../../../src/kernel/index.ts";
 import { orbitFolder } from "../../../src/shared/orbit-root.ts";
 import { decode, encode } from "../../kernel/store/adapter.ts";
 import { hash } from "../../kernel/store/disk.ts";
 import { team } from "../store/erase-team.ts";
 
 test("guard requires a proven erase of that exact target and an unchanged redaction, even under a fresh valid seal", { tags: ["store.erase-shared", "guard.mass-deletion"] }, async t => {
-  const open = team(t), ann = await open("ann"), bob = await open("bob");
+  const open = team(t), ann = await open("ann", { admin: "ann" }), bob = await open("bob", { admin: "ann" });
+  await ann.orbit.me.call(updateSettings, { set: { [privateFolder.id]: "" }, for: "team" });
   const id = await ann.create("remove only me"), [old, body] = ann.piece(id);
   await bob.receive([[old, body]]);
   await ann.erase(id);
