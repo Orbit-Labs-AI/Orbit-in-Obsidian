@@ -277,6 +277,7 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
 
     await screen.key("Control+z");
     await until(screen, "Mod+Z undoes move", (id: string) => board.get(id).status === "todo", movableId);
+    await until(screen, "card back in todo column", (sel: string) => Boolean(document.querySelector(`[data-lane="todo"] ${sel}`)), movableSel);
 
     await screen.run((sel: string) => {
       const card = document.querySelector<HTMLElement>(sel)!;
