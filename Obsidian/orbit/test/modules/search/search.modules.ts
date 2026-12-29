@@ -16,7 +16,7 @@ const search = contract({
 });
 const note = (n: number): Found => ({
   kind: "note", file: `Harbour/${n}.md`, item: null, title: n === 199 ? "岛".repeat(300) : ["灯塔值班表", "码头维修记录", "北岸航线"][n] ?? `航海日志 · ${n}`,
-  where: "Harbour", state: null, version: "v1", changed: null, matches: n === 1 ? 2 : 1,
+  where: "Harbour", state: null, version: "v1", changed: null, matches: n === 1 ? 2 : 1, reached: null,
   places: [
     { at: "/key", in: "text", excerpt: "旧港口的船只在清晨出发。", marks: [{ from: 1, to: 3 }], under: ["航行记录"] },
     ...n === 1 ? [{ at: "/other", in: "text" as const, excerpt: "港口入口处需要增设照明。", marks: [{ from: 0, to: 2 }], under: ["待办"] }] : [],
