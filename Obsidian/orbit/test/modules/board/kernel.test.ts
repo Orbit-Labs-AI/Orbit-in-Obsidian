@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../../src/contracts/board.ts"
-import { detailModule } from "../../../src/contracts/detail.ts"
+import { detailModule, type Act } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
@@ -59,13 +59,13 @@ test("a card with open subtasks goes to Done only together with those that were 
 })
 
 test("when a task was closed is one value for its heading and its card, also in the archive: canceled today is not an earlier one, and what is finished is never late again", async () => {
-  const { world, orbit, me, make, row, seen } = await desk(), due = "2024-03-07", closed: Record<string, readonly (typeof finishTask | typeof archiveTask)[]> = {
+  const { world, orbit, me, make, row, seen } = await desk(), due = "2024-03-07", closed: Record<string, readonly Act["by"][]> = {
     "Finished Today": [finishTask], "Finished Today, archived": [finishTask, archiveTask], "Canceled Today": [cancelTask], "Canceled Today, archived": [cancelTask, archiveTask],
   }
   for (const [title, acts] of Object.entries(closed)) {
     const key = await make({ title, due })
     for (const by of acts) await world.finish(me.call(by, { tasks: [key] }, { expect: row(key).$.revision, press: orbit.press() }))
-    const day = localDay(me.wrote(tasks, key, "status")!.at), item = seen(day).byKey.get(key)!, said = title.split(",")[0]!
+    const day = localDay(me.wrote(tasks, key, "status")!.at!), item = seen(day).byKey.get(key)!, said = title.split(",")[0]!
     deepStrictEqual([title, whenOf(item, day), whenOf(item, addDays(day, 6)), whenOf(item, addDays(day, 7)), dueOf(item, day)], [title, "just", "just", "before", { said: [said.startsWith("Finished") ? "今天完成" : "今天取消", said], late: false }])
     deepStrictEqual([title, dueOf(item, day, true), item.finished !== null], [title, { said: dayWords(due, day), late: false }, said.startsWith("Finished")])
   }
