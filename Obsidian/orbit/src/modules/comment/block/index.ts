@@ -3,7 +3,7 @@ import type { Name } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { minimalChange, type Block, type Span } from "../../../shared/markdown/tree.ts";
 import {
-  ActionRow, asWritten, Button, counted, fill, h, mount, sentence, state, Toolbar, UnfoldingAction,
+  ActionRow, Button, counted, fill, h, mount, sentence, state, Toolbar, UnfoldingAction,
   type Child, type Host, type NotePointing, type Words,
 } from "../../../ui/index.ts";
 import { Blocks, type Chosen, type Step } from "./choose.ts";
