@@ -5,16 +5,18 @@ import {
 } from "../../../src/contracts/context.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
-import { documentModule, ensureFile, files } from "../../../src/contracts/document.ts";
+import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
+import { documentModule, ensureFile, files, type FileKey } from "../../../src/contracts/document.ts";
 import { asks, type Handle } from "../../../src/contracts/mention.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import {
-  contract, digest, give, implement, offer,
+  contract, digest, give, implement, offer, pages,
   type Guard, type Key, type Module, type Operation, type Options, type Setup,
 } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { MemoryPages } from "../docmodel/pages.ts";
 import { VaultFiles } from "../document/harness.ts";
 
 export async function openHarness(options: {
@@ -27,6 +29,7 @@ export async function openHarness(options: {
   const world = new World(77);
   const person = options.person ?? "me";
   const workspace = options.workspace ?? "solo";
+  const notes = new MemoryPages();
   const vault = new VaultFiles(() => Math.floor(world.now), () => undefined);
 
   const extra: Module[] = [];
@@ -66,6 +69,7 @@ export async function openHarness(options: {
   const allModules: Module[] = [
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
     { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
     { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
@@ -79,7 +83,7 @@ export async function openHarness(options: {
       return {
         ...super.setup(),
         workspace: { kind: workspace, name: workspace === "solo" ? "Solo" : "Team" },
-        services: [offer(files, vault.service)],
+        services: [offer(files, vault.service), offer(pages, notes)],
       };
     }
   }
@@ -91,6 +95,7 @@ export async function openHarness(options: {
   const call = <I, O>(op: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
     world.finish(orbit.me.call(op, input, callOptions));
   const addNote = async (path: string, text: string) => {
+    notes.files.set(path, text);
     vault.seed(path, text);
     return (await call(ensureFile, { path })).out.file;
   };
@@ -106,7 +111,12 @@ export async function openHarness(options: {
     contextPacket.check(result, "packet");
     return result;
   };
-  return { world, device, orbit, vault, call, pack, bot, addNote, close: () => device.close() };
+  const edit = (path: string, body: string) => {
+    notes.files.set(path, body);
+    vault.edit(path, body);
+  };
+  const version = async (file: FileKey) => (await call(getBlocks, { file, budget: 200 })).out.version;
+  return { world, device, orbit, vault, notes, edit, version, call, pack, bot, addNote, close: () => device.close() };
 }
 
 export function makeAsk(

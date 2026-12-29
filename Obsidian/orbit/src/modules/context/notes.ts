@@ -1,7 +1,8 @@
 import type { InclusionReason } from "../../contracts/context.ts";
-import { digest } from "../../kernel/index.ts";
+import { getBlocks } from "../../contracts/docmodel.ts";
+import { Refusal, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { find, hashOf, placeOf, spanOf, type FileKey, type Place, type Spot } from "../../shared/markdown/place.ts";
+import { find, placeOf, spanOf, type FileKey, type Place, type Spot } from "../../shared/markdown/place.ts";
 import type { Block, Heading, MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { Citation, Packet } from "./budget.ts";
 
@@ -53,10 +54,27 @@ export class Note {
   readonly #headings = new Set<Heading>();
   #whole = false;
 
-  constructor(file: FileKey, path: string, text: string, privateNote: boolean) {
+  static async read(as: Speaker, file: FileKey, path: string, privateNote: boolean): Promise<Note> {
+    const blocks: string[] = [];
+    const page = (after?: string) => as.call(getBlocks, { file, budget: 200_000, ...(after && { after }) });
+    let { out } = await page();
+    const version = out.version;
+    for (;;) {
+      if (out.path !== path || version !== out.version) throw new Refusal("changed", "Note changed");
+      for (const block of out.blocks) {
+        if (block.cut) throw new Refusal("too-long", "The block is incomplete");
+        blocks.push(block.text);
+      }
+      if (!out.next) break;
+      out = (await page(out.next)).out;
+    }
+    return new Note(file, path, version, blocks.join("\n\n"), privateNote);
+  }
+
+  private constructor(file: FileKey, path: string, version: string, text: string, privateNote: boolean) {
     this.#file = file;
     this.#tree = parse(text);
-    this.#version = digest(text);
+    this.#version = version;
     this.#title = path.split("/").at(-1)!.replace(/\.md$/i, "") || path;
     this.#private = privateNote;
   }
@@ -70,17 +88,17 @@ export class Note {
       packet.add({ ...base, kind: "note", changed }, tree.roots.map(b => tree.source(b)));
       return;
     }
-    const found = find(tree, address as Place, seen === revision || !!seen?.startsWith(revision + ":"));
+    const found = find(tree, address as Place, seen === revision);
     if (found.state === "gone" || found.state === "unsure") {
       packet.omit("passage", address, found.state === "gone" ? "gone" : "changed", found.state, seen);
       return;
     }
-    const spot = found.at, hash = hashOf(tree, spot), current = revision + ":" + hash;
+    const spot = found.at;
     const { from, to } = spanOf(tree, spot), text = tree.text.slice(from, to);
     const first = spot.blocks[0], last = spot.blocks.at(-1)!;
-    const changed = found.state === "changed" || (!!seen && ![hash, current, revision].includes(seen))
+    const changed = found.state === "changed" || (!!seen && seen !== revision)
       || (!!words && words !== text && words !== tree.plainText(first));
-    const at = { ...base, address: placeOf(tree, this.#file, spot), revision: current, changed };
+    const at = { ...base, address: found.state === "same" ? address : placeOf(tree, this.#file, spot), changed };
     const start = first.kind === "cell" ? tree.locate(first).parent! : first;
     const end = last.kind === "cell" ? tree.locate(last).parent! : last;
     if (start.kind === "table" || start.kind === "row") {
