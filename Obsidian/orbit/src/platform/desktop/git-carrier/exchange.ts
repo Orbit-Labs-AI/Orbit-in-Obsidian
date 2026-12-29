@@ -598,7 +598,7 @@ export class Exchange {
           remote: remote.push, branch: remote.branch, expected: this.#tip, ...checked && { include: copy.head }, approve: async to => {
             await passed("built");
             if (!await this.#approved(names, signal, checked)) return false;
-            await copy.verify(signal);
+            await copy.publishing(signal);
             if (checked && await repo.staged(copy.head, signal)) return false;
             this.#authorized();
             copy.pending = { from: this.#tip, to };

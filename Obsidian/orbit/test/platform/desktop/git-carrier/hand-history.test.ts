@@ -107,6 +107,7 @@ test("rewinding or rewording local history cannot restore a colleague's older no
   const mine = await commit(a, "write a page");
   await a.now();
   const b = await add("Ben");
+  await b.now();
   await b.write("Plan.md", "a newer plan\n");
   await b.now();
   await a.now();
@@ -125,11 +126,11 @@ test("rewinding or rewording local history cannot restore a colleague's older no
     await a.now();
     assert.equal(await there("Plan.md"), "a newer plan", edit);
     if (await a.read("Plan.md") !== "a newer plan\n") assert.equal(a.carrier.place("Plan.md")?.at, "held-back", edit);
+    await a.now();
+    await b.now();
+    assert.equal(await there("Plan.md"), "a newer plan", edit + " on the next round");
+    assert.equal(await b.read("Plan.md"), "a newer plan\n", edit);
   }
-  await a.now();
-  await b.now();
-  assert.equal(await there("Plan.md"), "a newer plan");
-  assert.equal(await b.read("Plan.md"), "a newer plan\n");
 });
 
 test("Follow again preserves both the branch and a discarded file without silently choosing to send it", { tags }, async t => {
