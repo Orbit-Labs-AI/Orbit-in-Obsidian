@@ -57,8 +57,8 @@ export interface ManyOptions {
 }
 
 export const ACCOUNT_CHANGED: Name = {
-  zh: "账号已切换，这项待保存的修改已取消，未写入任何人名下。",
-  en: "The account changed; this pending edit was canceled and written for nobody.",
+  zh: "账号已切换，这项待保存的修改已取消，未写入任何内容。",
+  en: "The account changed; this pending edit was canceled and nothing was written.",
 }
 
 const NONE_VISIBLE: Name = {

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { BUILD_FILES, CHECKSUMS_FILE } from "../Obsidian/installer/editions.mjs";
 import { zipArchive } from "../Obsidian/installer/package-release.mjs";
+import { isOrbitVersion } from "./release-draft.mjs";
 
-const REQUIRED_DIST_FILES = ["main.js", "manifest.json", "styles.css"];
 const NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
-const CHECKSUMS_FILE = "SHA256SUMS";
 const SHORT_SHA = /^[0-9a-f]{7,40}$/;
 
 function isRegularFile(file) {
@@ -16,9 +16,13 @@ function isRegularFile(file) {
 }
 
 function insideGitWorkTree(folder) {
-  for (let at = resolve(folder); ; at = resolve(at, "..")) {
+  for (let at = folder; ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return at;
-    if (resolve(at, "..") === at) return null;
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      const workTree = insideGitWorkTree(realpathSync(at));
+      if (workTree) return workTree;
+    }
+    if (dirname(at) === at) return null;
   }
 }
 
@@ -47,7 +51,8 @@ export function stageNextPackage({
     const workTree = insideGitWorkTree(target);
     if (workTree) throw new Error(`${target} is inside the Git work tree ${workTree}; stage artifacts outside the repository`);
   }
-  if (existsSync(target) && readdirSync(target).length) {
+  const targetStat = lstatSync(target, { throwIfNoEntry: false });
+  if (targetStat && (!targetStat.isDirectory() || readdirSync(target).length)) {
     throw new Error(`Expected an empty staging folder: ${target}`);
   }
 
@@ -56,7 +61,7 @@ export function stageNextPackage({
   const zipName = `${artifactName}.zip`;
 
   const staged = new Map();
-  for (const name of REQUIRED_DIST_FILES) {
+  for (const name of BUILD_FILES) {
     const source = join(resolve(from), name);
     if (!isRegularFile(source)) throw new Error(`Missing built package file: ${source}`);
     const data = readFileSync(source);
@@ -71,14 +76,13 @@ export function stageNextPackage({
   staged.set(NOTICES_FILE, noticeData);
 
   const manifest = JSON.parse(staged.get("manifest.json").toString("utf8"));
-  if (manifest.id !== "orbit" || typeof manifest.version !== "string" || !manifest.version.trim()) {
+  if (manifest?.id !== "orbit" || !isOrbitVersion(manifest.version)) {
     throw new Error(`Unexpected manifest metadata in ${join(resolve(from), "manifest.json")}`);
   }
 
-  const packageEntries = [...REQUIRED_DIST_FILES, NOTICES_FILE];
   const zipData = zipArchive([
     { name: "orbit/" },
-    ...packageEntries.map(name => ({ name: `orbit/${name}`, data: staged.get(name) }))
+    ...Array.from(staged, ([name, data]) => ({ name: `orbit/${name}`, data }))
   ]);
   staged.set(zipName, zipData);
 

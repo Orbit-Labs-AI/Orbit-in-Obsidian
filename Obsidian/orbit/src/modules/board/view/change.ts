@@ -12,7 +12,7 @@ const words = {
   whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
   cancel: ["取消", "Cancel"], delete: ["删除", "Delete"],
-  overtaken: ["刚在别处改过，请看过再决定。", "It has just been changed elsewhere. Look at it before you decide."], over: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], seen: ["我看过了", "I have seen it"],
+  overtaken: ["刚在别处改过，请看过再决定。", "It has just been changed elsewhere. Look at it before you decide."], over: ["现在无法执行这项操作，因为它的状态已经变化。", "This can’t be done anymore because its state has changed."], seen: ["我看过了", "I have seen it"],
 } as const satisfies Record<string, Words>
 
 export const StepSlip = component({
