@@ -2,7 +2,9 @@ import type { CatalogueSnapshot } from "./catalogue.ts";
 import type { ModelRoute, RouteFailureReason, WorkerModelSend, WorkerModelUsed, WorkerRefusalReason, WorkerStreamRead, WorkerStreamReply } from "./exchange.ts";
 
 export type Listing = { snapshot: CatalogueSnapshot; missing: readonly string[] };
-export type Call = { callId: string; revision: string; model: string; text: string; route?: ModelRoute; answerOnly?: true };
+export type Picture = { name: string; mimeType: string };
+export type Call = {
+  pictures?: readonly Picture[]; callId: string; revision: string; model: string; text: string; route?: ModelRoute; answerOnly?: true };
 export type Operation<Input = object> = { operation: string; input: Input };
 export type Receipt = { callId: string; submissionId: number };
 export type Decision = { callId: string; taskId: number; ticket: string };

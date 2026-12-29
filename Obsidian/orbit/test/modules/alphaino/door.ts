@@ -38,7 +38,7 @@ export class StandInDoor implements ModelDoor {
     const opened: Opened = { input, took: [], closed: 0 };
     this.opened.push(opened);
     const answer: ModelAnswer = {
-      route: { handle: "handle:1", model: MODEL, level: "high", longest: 2_000, method: "api-key" },
+      route: { handle: "handle:1", model: input.model ?? MODEL, level: "high", longest: 2_000, method: "api-key" },
       take: (event, last) => {
         opened.took.push(event.kind);
         if (event.kind !== "send" || input.signal.aborted) return;

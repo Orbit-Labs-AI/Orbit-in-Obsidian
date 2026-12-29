@@ -24,7 +24,7 @@ export type {
 } from "../../shared/model/exchange.ts";
 
 export type { Call, Decision, Receipt, Uncertain } from "../../shared/model/session.ts";
-export type Route = Omit<Wire.Call, "text">;
+export type Route = Omit<Wire.Call, "text" | "pictures">;
 export type Operation = Wire.Operation<JsonObject>;
 export type HostReply = Wire.HostReply<JsonObject>;
 export type Reply = HostReply | WorkerStreamReply;

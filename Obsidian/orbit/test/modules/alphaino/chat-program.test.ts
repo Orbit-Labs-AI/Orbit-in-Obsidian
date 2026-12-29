@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createQuestion, readingOf, readings, turns, type Brought } from "../../../src/contracts/alphaino.ts";
 import { privateFiles } from "../../../src/contracts/services.ts";
 import { offer, updateSettings } from "../../../src/kernel/index.ts";
+import { forModel } from "../../../src/modules/alphaino/history.ts";
 import { MODEL } from "./door.ts";
 import { about } from "./harbour.ts";
 import { Lab } from "./lab.ts";
@@ -41,7 +42,7 @@ for (const model of [MODEL, "anthropic/claude-opus-5-6", "openai/gpt-5.4"]) {
     strictEqual(lab.door.sent.length, 1, String(lab.state(request)));
     const { body } = lab.door.sent[0]!.event;
     const disk = JSON.stringify([...lab.disks.values()].map(d => d.writes));
-    for (const once of [words, instructions, "Keep the answer short", bytes.toBase64()]) {
+    for (const once of [words, instructions, "Keep the answer short", btoa(String.fromCharCode(...bytes))]) {
       strictEqual(body.split(once).length, 2, once);
       strictEqual(disk.includes(once), false, once);
     }
@@ -60,4 +61,15 @@ test("a chat confirms its own words and records what the model read before finis
   await lab.ends(request);
   deepStrictEqual(lab.orbit.me.get(readings, readingOf(request.ask.request))?.sources, []);
   strictEqual(lab.door.sent.length, 1);
+});
+
+test("the model sees only the newest whole pairs that fit, without stray answers or interrupted text", { tags: ["alphaino.program"] }, () => {
+  const row = (word: string, after: string | null = null, whole = true) => ({
+    turn: `turn:${word}` as const, after: after ? `turn:${after}` as const : null, words: word, at: null, cut: 0, about: [], files: [], whole,
+  });
+  const page = { title: "", about: null, model: null, thinking: null, left: 4, turns: [
+    row("q0"), row("a0", "q0"), row("q1"), row("a1", "q1"), row("a2", "q1"), row("q3"), row("a3", "q3", false), row("a4", "q4"),
+  ] };
+  deepStrictEqual(forModel(page, 7), { exchanges: [["q1", "a2"]], earlier: 10 });
+  deepStrictEqual(forModel(page, 8), { exchanges: [["q0", "a0"], ["q1", "a2"]], earlier: 8 });
 });
