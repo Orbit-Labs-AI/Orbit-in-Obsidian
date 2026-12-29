@@ -24,12 +24,12 @@ export interface Desk {
 const words = { zh: "替身", en: "Stand-in" };
 const stage = operation({
   id: "agent.stage", feature: "agent.progress", does: "write", silent: true, agent: "asks", name: words, what: words,
-  input: shape({ request: key("request"), on: list(text<Key>(400), 100), state: one(["working", "answered", "failed", "stopped"]) }),
+  input: shape({ request: key("request"), on: list(text<Key>(400), 100), state: one(["working", "publishing", "answered", "failed", "stopped"]) }),
   writes: [writes(requests, { create: true, fields: ["state", "why"] })],
 });
 const settle = operation({
   id: "agent.settle", feature: "agent.progress", does: "write", silent: true, agent: "asks", name: words, what: words,
-  input: shape({ request: key("request"), text: text(1_000_000), whole: flag(), act: text(400) }), writes: [writes(answers, { create: true })],
+  input: shape({ request: key("request"), text: text(1_000_000), whole: flag(), state: one(["writing", "placed", "dropped"]), act: text(400) }), writes: [writes(answers, { create: true, fields: ["state", "answer", "inverse"] })],
 });
 const agent = contract({
   id: "agent", collections: [answers, requests], operations: { settle, stage, stopRequest }, points: [belowAnswer, desk, requestsView],
@@ -41,22 +41,25 @@ const mention = contract({ id: "mention", points: [asking], gives: [give(asking,
 type Work = { readonly request: RequestKey; readonly on: readonly Key[]; text: string; readonly heard: Set<(whole: string | null) => void> };
 const open = new Map<RequestKey, Work>(), undos = new Map<RequestKey, ActId>(), tick = state(0);
 const page = globalThis as { desk?: Desk; app?: { plugins: { plugins: { orbit: { running: { orbit: Orbit } } } } } };
+const runOf = (request: RequestKey): Key<"run"> => request.replace("request:", "run:") as Key<"run">;
 const orbitNow = (): Orbit => page.app!.plugins.plugins.orbit.running.orbit;
-type Stage = { readonly request: RequestKey; readonly on: readonly Key[]; readonly state: "working" | "answered" | "failed" | "stopped" };
-type Settled = { readonly request: RequestKey; readonly text: string; readonly whole: boolean; readonly act: string };
+type Stage = { readonly request: RequestKey; readonly on: readonly Key[]; readonly state: "working" | "publishing" | "answered" | "failed" | "stopped" };
+type Settled = { readonly request: RequestKey; readonly text: string; readonly whole: boolean; readonly state: "writing" | "placed" | "dropped"; readonly act: string };
 let staged: ((input: Stage) => PromiseLike<unknown>) | undefined, settled: ((input: Settled) => PromiseLike<unknown>) | undefined;
 const end = async (request: RequestKey, how: "answered" | "failed" | "stopped", whole: boolean): Promise<void> => {
   const work = open.get(request);
   if (!work) return;
   open.delete(request);
-  let act = "";
+  const kept = { request, text: work.text, whole };
+  await staged!({ request, on: work.on, state: how === "answered" ? "publishing" : how });
   if (work.text) {
-    const orbit = orbitNow(), run = orbit.as({ person: orbit.me.me, agent: { id: BUILT_IN, session: work.request.replace("request:", "run:") } } as never, "agent", new AbortController().signal);
-    const done = await run.call(addAnswer, { request, words: work.text, whole });
-    if (done.act) { undos.set(request, done.act); act = done.act; }
-  }
-  await settled!({ request, text: work.text, whole, act });
-  await staged!({ request, on: work.on, state: how });
+    await settled!({ ...kept, state: "writing", act: "" });
+    const orbit = orbitNow(), run = orbit.as({ person: orbit.me.me, agent: { id: BUILT_IN, session: runOf(request) } } as never, "agent", new AbortController().signal);
+    const { act = "" } = await run.call(addAnswer, { request, words: work.text, whole });
+    if (act) undos.set(request, act as ActId);
+    await settled!({ ...kept, state: "placed", act });
+  } else await settled!({ ...kept, state: "dropped", act: "" });
+  if (how === "answered") await staged!({ request, on: work.on, state: how });
   for (const tell of work.heard) tell(null);
 };
 const answeringHere: Pick<Answering, "follow" | "undoing"> = {
@@ -93,11 +96,13 @@ export const modules: readonly Module[] = [
       gives: { "agent.here": { session: "here" }, "agent.requests-here": { draw: drawRequests(answeringHere as Answering, () => ({ host: context.use(screens).host, fields: context.use(fields) })) } },
       operations: {
         stage(tx, { request, on, state: is }) {
-          if (!tx.get(requests, request)) tx.create(requests, { state: is, on, digest: "", session: "here", until: "2099-01-01T00:00:00Z", run: request.replace("request:", "run:") as Key<"run"> }, { key: request });
+          if (!tx.get(requests, request)) tx.create(requests, { state: is, on, digest: "", session: "here", until: "2099-01-01T00:00:00Z", run: runOf(request) }, { key: request });
           else tx.change(requests, request, { state: is, ...is === "failed" && { why: "model" } });
         },
-        settle(tx, { request, text: said, whole, act }) {
-          tx.create(answers, { text: said, whole, state: said ? "placed" : "dropped", agent: { id: BUILT_IN, model: null, session: null }, session: "here", drew: false, answer: said ? answerOf(request) : null, inverse: act ? { act, plan: "" } : null }, { key: request });
+        settle(tx, { request, text: said, whole, state: is, act }) {
+          const now = { state: is, answer: is === "placed" ? answerOf(request) : null, inverse: act ? { act, plan: "" } : null };
+          if (tx.get(answers, request)) tx.change(answers, request, now);
+          else tx.create(answers, { ...now, text: said, whole, agent: { id: BUILT_IN, model: null, session: runOf(request) }, session: "here", drew: false }, { key: request });
         },
         stopRequest(tx, { request }) { if (!tx.get(requests, request)) throw new Refusal("late", stopRequest.refuses.late); void Promise.resolve().then(() => end(request, "stopped", false)); },
       },
