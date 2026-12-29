@@ -1,11 +1,13 @@
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
+import { parts } from "./detail.ts";
+import { tasks } from "./task.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -491,6 +493,18 @@ export const commentWindowDialog = dialog({
   input: placeInput,
 });
 
+export interface BelowComment { readonly on: CommentKey }
+/** What one can do with a comment, shown beside its name. */
+export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; run(press: Gesture | undefined): Promise<void> }
+export interface BelowCode {
+  readonly draw: Draw;
+  /** `on`: the comments that are shown; it is asked again when others are. */
+  acts?(stay: Stay, on: readonly CommentKey[], show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
+}
+export const below = point<Record<never, never>, BelowCode>({
+  id: "comment.below", feature: "comment.reply", name: { zh: "评论下方的内容", en: "What stands below a comment" }, eager: true,
+});
+
 export interface NotePassage {
   readonly thread: ThreadKey;
   readonly anchor: AnchorKey;
@@ -842,7 +856,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, registeredFiles],
+  reads: [passages, registeredFiles, tasks],
   operations: {
     addPassage,
     createComment,
@@ -858,7 +872,7 @@ export const commentModule = contract({
     restoreThread,
     setSelection,
   },
-  points: [commentPassages],
+  points: [below, commentPassages],
   events: [created, deleted, reopened, resolved, restored, updated],
   settings: [showResolved],
   gives: [
@@ -880,6 +894,7 @@ export const commentModule = contract({
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "main", order: 300, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

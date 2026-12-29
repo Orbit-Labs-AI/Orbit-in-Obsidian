@@ -166,6 +166,7 @@ export async function otherWindow(session: OrbitAppSession, open: () => Promise<
     if (!target) continue;
     const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
     for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     return new Hand((method, params) => cdp.send(method, params), shots);
   }
   throw new Error("Obsidian opened no second window");
