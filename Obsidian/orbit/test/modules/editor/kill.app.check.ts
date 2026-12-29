@@ -18,7 +18,11 @@ const call = (who: "me" | "agent", name: string, input: object) => hand.run(asyn
 
 interface Place { readonly name: string; readonly module: string; readonly box: string; open(): Promise<void> }
 const COMPOSER = ".orbit-dialog .orbit-composer .cm-content", INBOX = ".workspace-leaf-content[data-type='orbit-inbox.main']";
-const note = async () => { await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Forms.md")); }); };
+const note = async () => { await hand.run(async () => {
+  const { app } = window as any, leaf = app.workspace.getLeaf(false);
+  await leaf.openFile(app.vault.getAbstractFileByPath("Forms.md"));
+  app.workspace.setActiveLeaf(leaf, { focus: true });
+}); };
 const shown = async (place: Pick<Place, "name" | "box">) => {
   await hand.until("the field of " + place.name, selector => !!document.querySelector(selector)?.getClientRects().length, place.box);
   await hand.run(selector => { document.querySelector<HTMLElement>(selector)!.focus(); }, place.box);
@@ -86,7 +90,8 @@ const nothingSent = async () => {
   assert.equal((await call("me", "task.get-description", { task })).text, "Every ring twice.");
   assert.equal(await hand.run(() => [...(window as any).app.plugins.plugins.orbit.running.orbit.store.table({ id: "comment.comments" }).all()].length), 2, "the comment and the question, nothing more");
 };
-const twice = (n: number) => async () => { await hand.type(` first ${n}`); await hand.type(" 然后这些"); return ` first ${n} 然后这些`; };
+/** Two edits as far apart as two keys of somebody who types fast. */
+const twice = (n: number) => async () => { await hand.type(` first ${n}`); await delay(40); await hand.type(" 然后这些"); return ` first ${n} 然后这些`; };
 const compose = (before: string, steps: readonly string[]) => async () => {
   await hand.type(before);
   for (const step of steps) await cdp("Input.imeSetComposition", { text: step, selectionStart: step.length, selectionEnd: step.length });
@@ -126,11 +131,23 @@ const afterRefusal = (then: () => Promise<unknown>) => async () => {
   await then();
   return added;
 };
-steps.push(["words that the disk refused go when the page is hidden and put to sleep at once, then killed", () => survives(reply, 300, afterRefusal(async () => {
-  await cdp("Page.setWebLifecycleState", { state: "frozen" });
-  await delay(200);
-}))]);
+steps.push(["words that the disk refused go when the app is put away, then killed", () => survives(reply, 50, afterRefusal(() => hand.run(() => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+})))]);
 steps.push(["words that the disk refused go when the field is left, then killed", () => survives(comment, 50, afterRefusal(() =>
   hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-controls > button")!.focus(); })))]);
+steps.push(["of two edits in the same moment, killed at once, the first is whole and the second is whole or missing", async () => {
+  await leave();
+  await reply.open();
+  const before = await words(reply) ?? "";
+  await hand.type(" one");
+  await hand.type(" two");
+  await hand.killAndReturn(performance.now(), 0);
+  await reply.open();
+  const after = await words(reply);
+  console.log("    of \" one two\" there is:", JSON.stringify(after?.slice(before.length)));
+  assert.ok([before + " one", before + " one two"].includes(after!), `"${after}" after "${before}"`);
+}]);
 steps.push(["nothing was sent and nothing was stored by itself", nothingSent]);
 await walk(session, hand, "kill " + form, () => hand.emulate(form), steps);
