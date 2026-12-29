@@ -1,4 +1,5 @@
-import { changed, connection, forgeModule, github } from "../../contracts/forge.ts";
+import { oldPublications } from "./old.ts";
+import { changed, connection, forgeModule, github, oldPublicationWriter } from "../../contracts/forge.ts";
 import { projects } from "../../contracts/project.ts";
 import { createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
@@ -25,6 +26,7 @@ export default implement(forgeModule, ctx => {
   ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
     operations: {
+      importTeamPublications: oldPublicationWriter.take, importSoloPublications: oldPublicationWriter.take,
       ...doings,
       ...wordsActs(session.lineOf, afterAct),
       ...stateActs(session.lineOf, afterAct),
@@ -101,6 +103,7 @@ export default implement(forgeModule, ctx => {
       "forge.entry": { change: session.change },
       "forge.github": view(ctx, session),
       "forge.item": detail(ctx, session),
+      "forge.old": oldPublications,
       "forge.ties": {
         address: key => address(key) ? key.slice(7) : undefined,
         watch(_, refresh) { observers.add(refresh); return () => { observers.delete(refresh); }; },
