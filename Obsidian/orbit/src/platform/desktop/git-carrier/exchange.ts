@@ -9,6 +9,7 @@ import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
 import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
+import { verifyRetirement } from "./retirement.ts";
 import type { DesktopGuard } from "../guard-git.ts";
 import { untracked } from "./aside.ts";
 import type { WorkingCopy } from "./working-copy.ts";
@@ -751,7 +752,9 @@ export class Exchange {
     const allowed = (path: string) => neverMoves(path) === "excluded" && !this.held.has(path) && !waits(path) && !shareIssue(path, false, guard);
     return reviewCleanup({
       read: async (stop, wanted) => {
-        const before = generation(), tracked = await retiredBlobs(repo, this.#tip, wanted, stop);
+        const before = generation(), tip = this.#tip;
+        await verifyRetirement(repo, tip, view, now(), stop);
+        const tracked = await retiredBlobs(repo, tip, wanted, stop);
         const ignored = await ignoredPaths(this.#is, [...tracked.keys()], this.#rules, stop);
         if (!ignored) throw new Trouble("policy");
         for (const path of tracked.keys()) if (ignored.has(path) || !allowed(path)) tracked.delete(path);

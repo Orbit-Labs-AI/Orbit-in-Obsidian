@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { careContract, cleanDevice, cleanShared, deviceIndexes, inspectShared } from "../../../../src/contracts/system-care.ts";
 import { diagnostic, systemModule } from "../../../../src/contracts/system.ts";
-import { syncStatus, transport, type Transport } from "../../../../src/contracts/sync.ts";
+import { syncRelease, syncStatus, transport, type Transport } from "../../../../src/contracts/sync.ts";
 import { oldVersion, start, transferHost } from "../../../../src/contracts/transfer.ts";
 import { agentEntry, contract, implement, offer, settingsParts, updateSettings, type AgentEntry } from "../../../../src/kernel/index.ts";
 import { modules } from "../../../../src/modules/index.ts";
@@ -61,7 +61,11 @@ function workspace() {
       if (state.locked || generation !== state.generation) return false;
       state.locked = true;
       try {
-        if (state.delay) await world.pause(state.delay);
+        if (state.delay) await new Promise<void>(resolve => {
+          const cancel = world.later(state.delay, resolve);
+          signal.addEventListener("abort", () => { cancel(); resolve(); }, { once: true });
+        });
+        signal.throwIfAborted();
         if (state.interrupt) throw new Error("interrupted");
         if (!await approve() || signal.aborted || generation !== state.generation) return false;
         commits.push(selected.map(file => file.path));
@@ -228,9 +232,12 @@ async function team(t: TestContext, kind: "solo" | "team" = "team", supported = 
   const preview = async () => (await world.finish(orbit.me.call(inspectShared, {}, { press: orbit.press() }))).out;
   const accept = (id: string, confirm = true) => world.finish(orbit.me.call(cleanShared, { preview: id, confirm }, { press: orbit.press() }));
   const migrate = () => world.finish(orbit.me.call(start, {}, { press: orbit.press() }));
-  const openAgent = async () => {
+  const openAgent = async (restricted = false) => {
     await world.finish(orbit.part("agent").start());
-    return entry.open({ from: orbit.me, agent: { id: "helper" }, signal: life.signal, bounds: () => ({ yes: true }) });
+    return entry.open({ from: orbit.me, agent: { id: "helper" }, signal: life.signal,
+      bounds: ({ operation }) => restricted && operation === syncRelease
+        ? { yes: false, code: "not-allowed", says: syncRelease.name } : { yes: true },
+    });
   };
   return { world, orbit, local, state, preview, accept, migrate, commits, openAgent, visible: () => visible };
 }
@@ -268,6 +275,28 @@ test("a concurrent agent rebuild cannot take over the maintainer's sync release 
   equal(local.held, false);
   ok(removed.status === "fulfilled" && removed.value.out.removed === 2);
   ok(rebuilt.status === "fulfilled" && rebuilt.value.out.read === 1);
+});
+
+test("a restricted agent cannot inherit sync release when the maintainer's cleanup expires", { tags: ["system.clean-shared"] }, async t => {
+  const { world, orbit, local, state, preview, migrate, commits, openAgent } = await team(t);
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  local.old = true;
+  await migrate();
+  const id = (await preview()).preview!, agent = await openAgent(true);
+  state.delay = 65_000;
+  const finished = Promise.withResolvers<void>();
+  local.rebuild = async () => { await finished.promise; return 1; };
+  const cleanup = Promise.resolve(orbit.me.call(cleanShared, { preview: id, confirm: true }, { press: orbit.press() }));
+  const rebuild = world.pause(5_000).then(() => agent.call(cleanDevice, {}));
+  const [result, other] = await world.finish(Promise.allSettled([cleanup.finally(() => world.pause(1_000).then(finished.resolve)), rebuild]));
+  equal(result.status, "rejected");
+  equal(other.status, "fulfilled");
+  equal(commits.length, 0);
+  const { out } = await world.finish(orbit.me.call(syncStatus, {}));
+  equal(out.phase, "settled");
+  equal(out.holds, undefined);
+  equal(local.held, false);
 });
 
 test("a commit stalled past the job deadline releases its own sync hold and lets the next cleanup run", { tags }, async t => {
