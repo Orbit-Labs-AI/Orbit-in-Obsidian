@@ -86,7 +86,8 @@
     --orbit-small: var(--orbit-side);
     /* The height of one line, 20 px at 14, in the letters of the place that uses it. */
     --orbit-lead: 1.4286em;
-    --orbit-step: calc(var(--orbit-text) * 1.625);
+    /* A level goes in as far as in a list of Obsidian. */
+    --orbit-step: var(--list-indent, 2.25em);
     /* A control is 32 px high, 40 under a finger; what can be hit there is never below 44. */
     --orbit-control: calc(var(--orbit-text) * 2.2857);
     --orbit-target: var(--orbit-control);

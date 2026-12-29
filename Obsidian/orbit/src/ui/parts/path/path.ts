@@ -22,6 +22,8 @@ export const Path = component({
     steps: s.own<readonly Step[]>(),
     /** How many of the inner steps stand beside the outermost one: 3 in a list, 1 on a card or in a narrow place. */
     most: s.preset(s.number({ min: 1 }), 3),
+    /** On a card or below a name it keeps to one line, and each long step gives way a little. */
+    line: s.preset(s.flag(), false),
   },
   words: { label: ["属于", "Belongs to"], more: ["显示中间的上级", "Show what lies between"] },
   role: "navigation",
@@ -39,10 +41,10 @@ export const Path = component({
     onClick: (event: MouseEvent) => { if (!step.missing) onOpen?.(event.metaKey || event.ctrlKey); },
     onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing && onOpen && !step.missing) { event.preventDefault(); onOpen(event.metaKey || event.ctrlKey); } },
   }, ui.say(step.name), step.missing && createElement("span", { class: "orbit", id: ui.id(`why-${step.id}`), hidden: true }, ui.say(step.missing)));
-  return ({ steps, most }) => {
+  return ({ steps, most, line }) => {
     const hidden = open.value ? 0 : Math.max(0, steps.length - 1 - most), rest = steps.slice(1 + hidden), [first] = steps;
     const item = (key: string, kid: unknown, last: boolean, first = false) => createElement("li", { ...ui.at("item"), key, ref: first ? next : undefined }, kid as null, !last && createElement(Icon, { name: "chevron-right" }));
-    return first && createElement("nav", { ...ui.at(), "aria-labelledby": ui.id("label") },
+    return first && createElement("nav", { ...ui.at(undefined, { line }), "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say("label")),
       createElement("ol", ui.at("steps"),
         item(first.id, draw(first), steps.length === 1),

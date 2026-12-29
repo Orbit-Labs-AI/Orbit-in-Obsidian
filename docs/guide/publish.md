@@ -27,4 +27,4 @@ Choose **Issue** instead. Check the title and read the body in the preview. Atta
 
 Open the note and run the same command. Choose the same repository and form of publication. For an issue, this updates the original. If the text on GitHub has changed, compare it first: publishing replaces the issue body.
 
-If publishing stopped partway through and the note is unchanged, **Go on** lets you resume the attempt.
+If publishing stopped and the note is unchanged, press **Continue last publish**.

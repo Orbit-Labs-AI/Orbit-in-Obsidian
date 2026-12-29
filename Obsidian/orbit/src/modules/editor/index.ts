@@ -74,7 +74,7 @@ export default implement(editorModule, context => {
 
   let identityNow: IdentityReads | undefined;
   watchPoint(context, identityReads, code => { identityNow = code; });
-  const language = (): "zh" | "en" => (context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh");
+  const language = (): "zh" | "en" => (context.say({ zh: "中文", en: "English" }) === "English" ? "en" : "zh");
   const actor = () => {
     const label = authorLabel(nameAuthor({ person: context.me, device: context.device }, {
       me: context.me,

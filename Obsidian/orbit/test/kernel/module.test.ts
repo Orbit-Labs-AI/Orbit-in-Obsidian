@@ -9,6 +9,17 @@ import { Device, World } from "../kit/world/world.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
 
+test("an existing caller speaks the current language without reopening the kernel", async () => {
+  let language: "zh" | "en" = "en";
+  const world = new World(9), mac = new Device(world, modules);
+  const orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), language: () => language }));
+  const words = { zh: "你好，{name}", en: "Hello, {name}" };
+  strictEqual(orbit.me.say(words, { name: "Lin" }), "Hello, Lin");
+  language = "zh";
+  strictEqual(orbit.me.say(words, { name: "Lin" }), "你好，Lin");
+  await world.finish(orbit.close());
+});
+
 test("a part starts on first need, and switched off it leaves nothing behind", { tags: ["runtime.local-readiness"] }, async () => {
   const world = new World(3), mac = new Device(world, modules), orbit = await mac.open();
   await world.finish(orbit.me.call(createTask, { title: "Before" }));
