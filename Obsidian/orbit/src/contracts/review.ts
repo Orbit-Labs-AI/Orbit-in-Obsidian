@@ -1,4 +1,5 @@
-import { comments, itemRules, threads } from "./comment.ts";
+import { itemRules } from "./comment-items.ts";
+import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
 import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { itemRules, type ItemRule } from "../../../src/contracts/comment-items.ts";
 import {
-  comments, createComment, deleteComment, deleteThread, getThread, itemRules, listThreads, replyTo,
-  resolveThread, restoreComment, restoreThread, threads, type ItemRule,
+  comments, createComment, deleteComment, deleteThread, getThread, listThreads, replyTo,
+  resolveThread, restoreComment, restoreThread, threads,
 } from "../../../src/contracts/comment.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { contract, give, implement, resolveConflict, undo, type Module } from "../../../src/kernel/index.ts";
