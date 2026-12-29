@@ -25,7 +25,7 @@ type Book = { orbit: { errors: string[]; settings: Record<"page" | "language" | 
 
 test("the gallery carries each icon named literally by a source", t => {
   const dom = createDom({ language: "en" }), { host } = pageHost("en", dom.window as unknown as Win);
-  t.after(() => { host.life.end(); dom.dispose(); });
+  t.after(() => { host.life.end(); dom.dispose?.(); });
   const src = new URL("../../src/", import.meta.url), names = new Set<string>();
   for (const file of globSync("**/*.ts", { cwd: src })) {
     const text = readFileSync(new URL(file, src), "utf8");
