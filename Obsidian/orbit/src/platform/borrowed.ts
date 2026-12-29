@@ -28,7 +28,12 @@ export interface DesktopProbes {
   readonly print?: unknown;
 }
 
+export interface NewMarkdown {
+  createNewMarkdownFile(...args: unknown[]): Promise<import("obsidian").TFile>;
+}
+
 export interface BorrowedMap {
+  readonly newMarkdown: NewMarkdown;
   readonly customCss: CustomCssApi;
   readonly vaultConfig: VaultConfigApi;
   readonly syncPlugin: SyncPluginApi;
@@ -55,6 +60,20 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 export const BORROWED: readonly BorrowedEntry[] = [
+  {
+    id: "newMarkdown",
+    path: "app.fileManager.createNewMarkdownFile",
+    feature: "document.auto-attribution",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit can record the creator automatically only when you use Orbit's New note command.",
+      zh: "只有使用 Orbit 的“新建笔记”命令时，才能自动记录创建者。",
+    },
+    read(app) {
+      const manager = asRecord(asRecord(app)?.["fileManager"]);
+      if (typeof manager?.["createNewMarkdownFile"] === "function") return manager as unknown as NewMarkdown;
+    },
+  },
   {
     id: "customCss",
     path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",
