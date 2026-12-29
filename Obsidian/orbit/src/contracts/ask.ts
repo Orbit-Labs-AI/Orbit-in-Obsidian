@@ -59,7 +59,7 @@ export interface Instruction {
 
 export interface NewRequest { readonly ask: Ask; readonly until: string }
 
-export type CannotAsk = "off" | "no-home" | "left" | "not-trusted" | "rule" | "limit" | "loop" | "unavailable" | "reused" | "over" | "too-long" | "ask-first";
+export type CannotAsk = "off" | "no-home" | "left" | "not-trusted" | "rule" | "limit" | "day-limit" | "loop" | "unavailable" | "reused" | "over" | "too-long" | "ask-first";
 
 export interface Runs {
   readonly model: string;

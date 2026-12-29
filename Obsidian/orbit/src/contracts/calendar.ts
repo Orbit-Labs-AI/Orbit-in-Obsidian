@@ -33,7 +33,7 @@ const datedEntry = shape(has);
 export type Dated = Of<typeof datedEntry>;
 
 /** `late`: today lies between the two days, so what is still open from before belongs to it as well. */
-export interface Span { readonly from: Day; readonly to: Day; readonly today: Day; readonly late: boolean; readonly undated: boolean }
+export interface Span { readonly from: Day; readonly to: Day; readonly today: Day; readonly late: boolean; readonly undated: boolean; readonly visibility?: "shared" | undefined }
 export interface DatedSource {
   /** What this module has on a day of the span, one date once; with `undated` also what is open and has none. Writes nothing. */
   read(look: Eye, span: Span): readonly Dated[] | Promise<readonly Dated[]>;

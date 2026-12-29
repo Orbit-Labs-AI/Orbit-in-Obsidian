@@ -25,6 +25,17 @@ test("only a project's own repositories accept destinations; removing one keeps 
   assert.equal(at.vault.service.get(path)?.folder, false);
 });
 
+test("creating a project at the vault root requires approval and a refused call leaves the root free", { tags: ["project.binding"] }, async t => {
+  const at = await open({});
+  t.after(() => at.device.close());
+  const agent = at.orbit.as({ person: "ada", agent: { id: "writer" } }, "agent");
+  const input = { name: "Whole vault", folders: [""] };
+  await assert.rejects(at.world.finish(agent.call(createProject, input)), { code: "ask-first" });
+  assert.equal([...at.me.all(projects)].length, 0);
+  const { project } = (await at.call(createProject, input)).out;
+  assert.deepEqual(Object.values(at.me.get(projects, project)!.folders), [""]);
+});
+
 test("the deepest project wins, a personal root supplies defaults, and an agent proposes rather than changing the branch", { tags: ["project.binding"] }, async t => {
   const path = "Book/Chapter/Intro.md", at = await open({ notes: { "Book/": 0, "Book/Chapter/": 0, [path]: 1, "Other.md": 1 } });
   t.after(() => at.device.close());

@@ -166,5 +166,5 @@ export function bindings(context: Context) {
       }
     }
   }));
-  return { home, additions, connect, relocate, move, exists, forbidden, register };
+  return { home, connect, relocate, move, exists, forbidden, register };
 }

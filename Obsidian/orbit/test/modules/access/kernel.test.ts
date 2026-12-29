@@ -369,7 +369,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "decision.drafts", "decision.placements", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
     "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "export.memory", "flow.automations", "flow.runs", "forge.attempts",
     "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves",
-    "guard.signer-pin", "history.looks", "identity.folder-moves", "identity.groups", "identity.known",
+    "guard.signer-pin", "history.looks", "identity.earlier-names", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
     "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes",
     "lint.aside", "logs.incidents", "logs.runs", "memory.looks",
@@ -378,6 +378,6 @@ test("only access guards, and each shared collection is accounted for by its own
     "ops.questions", "review.seen", "search.recent", "search.saved",
     "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops",
     "template.runs", "tool.approvals", "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
+    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
 });

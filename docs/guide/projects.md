@@ -14,7 +14,7 @@ If another project had this name before, Orbit names that project. **Create it a
 
 ## Give it folders and a repository
 
-Choose a shared folder. Orbit checks that it is shared before looking for it. In a team, only maintainers can link folders or add, remove or reorder GitHub repositories. An agent needs your confirmation for these changes, even when it creates the project.
+Choose a shared folder. Orbit checks that it is shared before looking for it. In a team, only maintainers can link folders or add, remove or reorder GitHub repositories. An agent needs your confirmation for these changes, even when it creates the project or links the whole vault in a personal workspace.
 
 The first repository is the default. If two projects claim the same folder, or devices disagree about the selected repository, branch or publishing folder, resolve the conflict before publishing there.
 
