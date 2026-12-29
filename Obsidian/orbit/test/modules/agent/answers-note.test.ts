@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { requestsOn } from "../../../src/contracts/agent.ts";
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import type { AnswerPlace, NewRequest } from "../../../src/contracts/mention.ts";
@@ -54,6 +55,17 @@ test("the answer stands once below the passage, as one step of undo that leaves 
   assert.equal(pane.text, typed);
   const [origin] = desk.notes.origins.slice(-1);
   assert.deepEqual(origin?.is === "orbit" && origin.by.agent?.id, "alphaino");
+});
+
+test("a note finds the request about a paragraph by its file, while it works and when its answer is kept because the paragraph is gone", { tags: ["agent.progress", "agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  const { out: { file } } = await desk.soon(desk.orbit.me.call(ensureFile, { path: NOTE })), found: unknown[] = [];
+  requestsOn(desk.orbit.me, file, all => { found.push(all.map(({ request, state }) => [request, state])); });
+  await desk.pass();
+  pane.type({ from: pane.text.indexOf(LINE), to: pane.text.indexOf(LINE) + LINE.length + 2, insert: "" });
+  await desk.go();
+  assert.deepEqual([found[0], found.at(-1)], [[[sent.ask.request, "working"]], [[sent.ask.request, "failed"]]]);
+  assert.equal(desk.kept(sent)?.text, TEXT);
 });
 
 test("a passage that changed since the question gets nothing; each further edit asks for another look, and the new text is shown", { tags: ["agent.answer-in-note"] }, async () => {

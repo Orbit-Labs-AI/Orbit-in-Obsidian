@@ -1,6 +1,7 @@
 import { BUILT_IN, cannot, isActive, requests, standsAs, type Terms } from "../../contracts/agent.ts";
 import { isWhole, type NewRequest } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Tx } from "../../kernel/index.ts";
+import { read, type Place } from "../../shared/markdown/place.ts";
 
 const SHOWN = 500;
 
@@ -26,5 +27,9 @@ export function keepsWish({ ask: { wish } }: NewRequest, terms: Terms): void {
   if ((wish.model !== null && wish.model !== terms.model) || (wish.thinking !== null && wish.thinking !== terms.thinking)) throw cannot("unavailable");
 }
 
+const noteOf = (place: string): readonly Key[] => {
+  const file = read(place as Place)?.file;
+  return file?.startsWith("file:") ? [file as Key] : [];
+};
 export const itemsOf = ({ ask }: NewRequest): readonly Key[] =>
-  [...new Set(ask.about.flatMap(({ on }): Key[] => on.to === "item" ? [on.item] : on.to === "file" ? [on.file] : []))];
+  [...new Set(ask.about.flatMap(({ on }): readonly Key[] => on.to === "item" ? [on.item] : on.to === "file" ? [on.file] : on.to === "place" ? noteOf(on.place) : []))];
