@@ -3,7 +3,7 @@ import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
-import { transferDevice } from "./platform/services/transfer.ts";
+import { legacyVault, transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -228,7 +228,11 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      const legacy = legacyVault(this.app, () => {
+        const person = this.#home?.orbit.me;
+        return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
+      });
+      return { start, modules: allModules, setup: { ...setup, services: [...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       this.#clearWarning?.();

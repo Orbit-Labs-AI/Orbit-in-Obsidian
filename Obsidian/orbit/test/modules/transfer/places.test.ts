@@ -29,7 +29,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
 const toBuild = new Set([
   "decision.old", "review.old", "graph.old", "identity.old", "access.old", "guard.old", "message.old", "inbox.take-over",
   "activity.old", "activity.take-over", "metrics.old", "document.old", "lifecycle.old", "forge.old", "sync.old-conflicts", "split.take-over", "card.take-over", "split",
-  "transfer.start", "transfer.retry",
+  "transfer.retry",
 ]);
 
 function namesOf(store: ReturnType<typeof kit.readStore>): [OldPlace["in"], string][] {
