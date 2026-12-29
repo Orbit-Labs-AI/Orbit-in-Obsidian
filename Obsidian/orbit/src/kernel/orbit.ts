@@ -231,6 +231,7 @@ export class Orbit {
   readonly #diagnostics = new Set<(event: ProblemEvent) => void>();
   readonly #gate: Gate;
   readonly #stop = new AbortController();
+  readonly #privateSettings = new Set<string>();
   readonly #parts = new Map<string, Part>();
   readonly #parentsFirst: Part[] = [];
   readonly #follows: Follows;
@@ -336,7 +337,7 @@ export class Orbit {
       return checked;
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo", who => this.#soloPerson === who, this.work);
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", who => this.#soloPerson === who, this.#privateSettings, this.work);
       const baseSwitch = handlers.get(own.operations.switchModule.id)!;
       handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
@@ -362,6 +363,10 @@ export class Orbit {
       for (const of of module.of.collections ?? []) {
         if (collections.has(of.id)) throw new Error(`two collections are called ${of.id}`);
         collections.set(of.id, of);
+      }
+      for (const [id, option] of options(module.of)) if ("private" in option && option.private) {
+        if (option.for !== "person") throw new Error(`private setting ${id} must be personal`);
+        this.#privateSettings.add(id);
       }
       freeze(module.of);
       const part = new Part(around, module);
@@ -629,7 +634,7 @@ export class Orbit {
 
   #guardSettingLoop(module: string, name: string, layer: "team" | "person" | "device", value: Json, lock: boolean | undefined): void {
     const table = layer === "device" ? deviceSettings : settings;
-    const rowId = layer === "device" ? module : layer === "person" ? personSettings(module, this.#workspace.kind === "solo", this.person) : module;
+    const rowId = layer === "device" ? module : layer === "person" ? personSettings(module, this.#workspace.kind === "solo", this.person, this.#privateSettings.has(name)) : module;
     if (!rowId) return;
     const checkPath = (path: string, next: unknown) => {
       const key = this.#settingLoopKey(table.id, rowId, path);
@@ -717,9 +722,9 @@ export class Orbit {
       || this.#settingLoop.isHeld(this.#settingLoopKey(deviceSettings.id, module, `values/${name}`));
   }
 
-  #resolve<T>(of: Setting<T>, person: string): Explained<T> {
+  #resolve<T>(of: Setting<T>, person: string, observe?: Caller["observe"]): Explained<T> {
     const module = of.id.split(".")[0]!, solo = this.#workspace.kind === "solo";
-    const mineId = personSettings(module, solo, person);
+    const hidden = this.#privateSettings.has(of.id), mineId = personSettings(module, solo, person, hidden);
     const readLayer = (table: typeof settings | typeof deviceSettings, id: string, field: "values" | "locks") => {
       const path = `${field}/${of.id}`, layerKey = this.#settingLoopKey(table.id, id, path);
       const heads = this.store.has(table) ? this.store.table(table).heads(id, path) : [];
@@ -740,6 +745,13 @@ export class Orbit {
       return fallback;
     };
     const held = this.#isSettingHeld(module, of.id, mineId) ? { held: true as const } : {};
+    if (hidden) {
+      const mine = mineId && person === this.person && observe?.(settings.id, mineId) !== false && this.store.lookUp.get(settings, mineId)?.$.private
+        ? readLayer(settings, mineId, "values") : undefined;
+      return mine
+        ? { value: mine.value, from: "person", locked: false, wrote: mine.wrote, reset: { for: "person", to: of.normal, from: "normal" }, ...held }
+        : { value: of.normal, from: "normal", locked: false, wrote: null, ...held };
+    }
     if (of.for === "device") {
       const local = readLayer(deviceSettings, module, "values");
       return local
@@ -795,9 +807,14 @@ export class Orbit {
     return { along: along.map(p => p.id), says };
   }
 
-  #value(module: string, name: string): unknown {
+  #value(module: string, name: string, person = this.person, observe?: Caller["observe"]): unknown {
     const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
-    const solo = this.#workspace.kind === "solo", id = personSettings(module, solo, this.person);
+    const solo = this.#workspace.kind === "solo", hidden = this.#privateSettings.has(name), id = personSettings(module, solo, this.person, hidden);
+    if (hidden) {
+      if (!id || person !== this.person || observe?.(settings.id, id) === false) return undefined;
+      const row = this.store.lookUp.get(settings, id);
+      return row?.$.private ? row.values[name] : undefined;
+    }
     return read(deviceSettings, module) ?? (id && read(settings, id))
       ?? (!solo && this.#soloPerson === this.person ? read(settings, `${module}@me`) : undefined) ?? read(settings, module);
   }
@@ -991,8 +1008,8 @@ export class Orbit {
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
         tell();
       }),
-      setting: of => this.#resolve(of, by.person).value,
-      explain: of => this.#resolve(of, by.person),
+      setting: of => this.#resolve(of, by.person, observe).value,
+      explain: of => this.#resolve(of, by.person, observe),
       isOn: of => this.#parts.get(of.id)?.on ?? false,
       live: (of, query, show) => watch(scope => {
         if (owner.run?.shared) observe?.(of.id);
@@ -1023,7 +1040,7 @@ export class Orbit {
         let previous: unknown[] | undefined;
         const tell = (_: unknown, act?: Act) => {
           const next = list.map(one => {
-            const exp = this.#resolve(one, by.person);
+            const exp = this.#resolve(one, by.person, observe);
             return [exp.value, exp.from, exp.locked, exp.wrote?.act ?? null, exp.team ?? null, exp.reset?.for ?? null, exp.reset?.to ?? null];
           });
           if (previous && next.every((value, index) => same(value, previous![index]))) return;

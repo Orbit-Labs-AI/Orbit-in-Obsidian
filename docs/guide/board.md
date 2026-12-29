@@ -4,7 +4,7 @@ English | [简体中文](board.zh-CN.md)
 
 The board shows the same tasks in **Today**, **List**, **Table**, and **Columns**. Choose the layout that fits what you are doing, then keep that arrangement as a saved view. For creating, editing, and archiving tasks, see [Keep track of tasks](tasks.md).
 
-On a wide board, hover over the magnifying glass to reveal the search box. Click it, tab to it, or press `/` to start typing. The box stays open while it contains text. On a narrow screen, tap the magnifying glass to search across the whole toolbar. If the icon is hidden, open **More** and choose **Search tasks**.
+On a wide board, hover over the magnifying glass to reveal the search box. Click it, tab to it, or press `/` to start typing. The box stays highlighted while a search is active. If the view name needs more room, the search box folds into the magnifying glass before **Filter** and **Display** lose their labels. Click or tap the glass to search across the whole toolbar. If the icon is hidden, open **More** and choose **Search tasks**.
 
 Type words from the task title, tags, or project. Only tasks matching every word remain. Press Escape to clear the search, then Escape again to leave the box.
 

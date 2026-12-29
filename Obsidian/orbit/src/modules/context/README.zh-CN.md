@@ -10,6 +10,7 @@
 
 - `ContextPacket` 包含 `request`、`words`、`limit`、`used`、`hasPrivate`、`sources` 和 `omitted`。字数限额覆盖序列化后的整个包。`used` 是 `JSON.stringify(packet)` 的长度，包含标题、地址、版本、转义字符和遗漏清单。
 - 每个来源都有 `S1` 这样的引用编号、类型、地址、易读标题、正文和正文字数。收录原因是 `here`、`chosen`、`parent`、`beside` 或 `around`。本人提问时，`context.beside` 在上级条目之后、周围文字之前提供相关记忆。将 `revision` 与下次打包时同一地址的版本比对即可核对变化。发生变化的来源携带当前正文、原先的 `seen` 值和 `changed: true`。
+- `context.check-sources` 按查看回答的人或 Agent 的权限逐项核对保存的版本。无权读取的来源不会在回答的来源列表中显示标题或地址。尚未保存的编辑也计入变更。
 - 遗漏原因有 `gone`、`changed`、`too-long`、`not-allowed`、`unsupported` 和 `unavailable`。看不到的记录与不存在的记录给出同样的结果。读取被拒绝时不透露标题或私密状态。逐项列出遗漏会挤掉问题时，包内按原因和类型汇总数量。
 
 ## 行为

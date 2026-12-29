@@ -1,5 +1,7 @@
+export { isOrbitRoot, isPrivateVaultPath, orbitFolder, orbitRoot } from "../shared/orbit-root.ts";
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
+export { sha256, sha256Url, uuidOf } from "./sha256.ts";
 export { same } from "./store/table.ts";
 export type { Clock, Disk, Host, Keys, Profile } from "./store/host.ts";
 export { anonymous, markUnpublished, profile, profilePrefix, wasUnpublished, writeWhole } from "./store/host.ts";

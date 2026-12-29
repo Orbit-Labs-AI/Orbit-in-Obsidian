@@ -37,6 +37,37 @@ interface Privacy {
   scope(path: string): Visibility;
 }
 
+export function classifier(context: Context, classifiers: Privacy["classifiers"], holds?: <T>(now: () => T, was: T) => void) {
+  return async function classify(key: Key, path?: string): Promise<boolean> {
+    const teamNote = !!path && context.workspace.kind === "team";
+    const rules = classifiers();
+    if (path && holds) holds(classifiers, rules);
+    if (teamNote && !rules.length) return true;
+    for (const item of rules) {
+      if (!item.code) {
+        try { await item.load(); }
+        catch { return true; }
+      }
+      const verdict = () => {
+        try {
+          const value = item.code?.classify(key, path) ?? "private";
+          return typeof value === "string" ? value : value.catch(() => "private" as const);
+        } catch {
+          return "private" as const;
+        }
+      };
+      const initial = verdict();
+      if (path && holds) {
+        if (typeof initial !== "string") return true;
+        holds(verdict, initial);
+      }
+      const visibility = await initial;
+      if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
+    }
+    return false;
+  };
+}
+
 export interface Moments {
   /** Says at once what a note is at this moment. */
   of(path: string): unknown;
@@ -81,37 +112,11 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
+  const focus = new Map<FileKey, Place>();
   const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
 
-  async function classify(key: Key, path?: string): Promise<boolean> {
-    const teamNote = !!path && context.workspace.kind === "team";
-    const rules = classifiers();
-    if (path) holds(classifiers, rules);
-    if (teamNote && !rules.length) return true;
-    for (const item of rules) {
-      if (!item.code) {
-        try { await item.load(); }
-        catch { return true; }
-      }
-      const verdict = () => {
-        try {
-          const value = item.code?.classify(key, path) ?? "private";
-          return typeof value === "string" ? value : value.catch(() => "private" as const);
-        } catch {
-          return "private" as const;
-        }
-      };
-      const initial = verdict();
-      if (path) {
-        if (typeof initial !== "string") return true;
-        holds(verdict, initial);
-      }
-      const visibility = await initial;
-      if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
-    }
-    return false;
-  }
+  const classify = classifier(context, classifiers, holds);
 
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
@@ -159,7 +164,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
     await stays(file, path);
     const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
-    value.add(packet, pick);
+    value.add(packet, pick, focus.get(file));
   }
 
   /** What a thread stands on: each passage as it was chosen and as it stands today, with the rights and the privacy of its own note. */
@@ -188,6 +193,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
       for (const { anchor, was, now } of out.passages) {
         const { row, file } = found.get(anchor)!, { path, hidden } = opened.get(file)!, words = row.chosen ?? row.read ?? was;
         if (!words || !quoteOf(words)) continue;
+        if (now.is === "here" && now.target && !focus.has(file)) focus.set(file, now.target.at as Place);
         const text = passageText(words, now, anchors.indexOf(anchor) + 1, anchors.length);
         packet.add({
           address: anchor, why, seen: null, kind: "passage", title: titleOf(path), private: hidden || row.$.private,

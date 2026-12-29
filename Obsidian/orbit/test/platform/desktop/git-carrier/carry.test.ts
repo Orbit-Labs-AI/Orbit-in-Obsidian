@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { createHash } from "node:crypto";
 import { shared, type Side } from "./two.ts";
 
-const line = (n: number) => `Orbit/log/device-a/abcdefghijkl-${n}-${n}.${"0".repeat(20)}.jsonl`;
+const line = (n: number) => `Orbit-Ob/log/device-a/abcdefghijkl-${n}-${n}.${"0".repeat(20)}.jsonl`;
 const sum = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
 
 test("both write at once, and each has what the other wrote", { tags: ["sync.delivery-status"] }, async t => {
@@ -159,13 +159,13 @@ test("private folders, hidden and ignored files and the old records never go out
   const { add, server } = await shared(t, { "Plan.md": "one\n", ".gitignore": "*.tmp\n", "Collaboration/a.json": "{}\n" });
   const ann = await add("Ann");
   await ann.now();
-  for (const path of ["Orbit/private/secret.json", "私有/日记.md", "Work/Private/x.md", ".obsidian/app.json", "x.tmp", "Collaboration/b.json", "Fine.md"]) await ann.write(path, "words\n");
+  for (const path of ["Orbit-Ob/private/secret.json", "私有/日记.md", "Work/Private/x.md", ".obsidian/app.json", "x.tmp", "Collaboration/b.json", "Fine.md"]) await ann.write(path, "words\n");
   await ann.write("Collaboration/a.json", "changed\n");
   await ann.now();
   const names = (await ann.git("-c", "core.quotePath=false", "--git-dir", server, "ls-tree", "-r", "--name-only", "main")).split("\n");
   assert.deepEqual(names, [".gitignore", "Collaboration/a.json", "Fine.md", "Plan.md"]);
   assert.equal(await ann.git("--git-dir", server, "show", "main:Collaboration/a.json"), "{}");
-  assert.deepEqual(["Orbit/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "excluded"]);
+  assert.deepEqual(["Orbit-Ob/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "excluded"]);
 });
 
 test("nothing starts beside the old Orbit Sync, without somebody who says what may leave, or past the repository's own checks", { tags: ["sync.second-window-lock"] }, async t => {

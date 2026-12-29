@@ -1,0 +1,132 @@
+import { approvals, deleteApproval, type Approval } from "../../../contracts/tool.ts";
+import type { AnyOperation, Key, Line, Lines, ModuleState, Name, Stay } from "../../../kernel/index.ts";
+import { operationsMap } from "./list.ts";
+import { agentLabel, clipText } from "./words.ts";
+
+const DEFAULT_SOLO: Name = {
+  zh: "可撤销的修改会直接执行并可随时撤销；永久删除、发到 Orbit 之外、改变权限或限额，以及来自外部链接的修改仍会先问你。",
+  en: "Reversible changes go ahead with Undo; permanent deletion, sending outside Orbit, changing rights or limits, and external links still ask first.",
+};
+
+const DEFAULT_TEAM: Name = {
+  zh: "可撤销的修改会直接执行并可随时撤销；永久删除、发到 Orbit 之外、改变权限或限额、涉及私密内容对外写入，以及来自外部链接的修改仍会先问你。",
+  en: "Reversible changes go ahead with Undo; permanent deletion, sending outside Orbit, changing rights or limits, sharing private reads with others, and external links still ask first.",
+};
+
+const RESTORE_DEFAULT: Name = { zh: "恢复默认", en: "Restore default" };
+const ASK_AGAIN: Name = { zh: "以后先问我", en: "Ask again" };
+
+function placeLabel(stay: Stay, raw: string): string {
+  if (raw.includes(":")) {
+    const named = stay.nameOf(raw as Key);
+    if (named && named !== raw) return clipText(named, 40);
+  }
+  return clipText(raw, 40);
+}
+
+function describeApproval(
+  row: Approval,
+  stay: Stay,
+  operations: ReadonlyMap<string, AnyOperation>,
+): { readonly name: Name; readonly beside: Name; readonly action: Name } {
+  const { agent, rule } = row.decision;
+  const [agentZh, agentEn] = agentLabel(agent);
+  if (rule.kind === "private") {
+    return {
+      name: { zh: "私密内容写入", en: "Sharing private reads" },
+      beside: {
+        zh: `${agentZh} · 本次对话已同意`,
+        en: `${agentEn} · Allowed for this conversation`,
+      },
+      action: ASK_AGAIN,
+    };
+  }
+  const op = operations.get(rule.operation);
+  const opName: Name = op ? op.name : { zh: rule.operation, en: rule.operation };
+  if (rule.kind === "ask") {
+    return {
+      name: opName,
+      beside: {
+        zh: `${agentZh} · 每次先问我`,
+        en: `${agentEn} · Ask me first`,
+      },
+      action: RESTORE_DEFAULT,
+    };
+  }
+  const place = placeLabel(stay, rule.place);
+  return {
+    name: opName,
+    beside: {
+      zh: `${agentZh} · 已在“${place}”记住同意`,
+      en: `${agentEn} · Allowed in “${place}”`,
+    },
+    action: ASK_AGAIN,
+  };
+}
+
+function sortApprovals(rows: readonly Approval[]): readonly Approval[] {
+  return [...rows].sort((a, b) => {
+    const aFirst = a.decision.agent === "alphaino" ? 0 : 1;
+    const bFirst = b.decision.agent === "alphaino" ? 0 : 1;
+    if (aFirst !== bFirst) return aFirst - bFirst;
+    const byAgent = a.decision.agent.localeCompare(b.decision.agent);
+    if (byAgent !== 0) return byAgent;
+    const byKind = a.decision.rule.kind.localeCompare(b.decision.rule.kind);
+    if (byKind !== 0) return byKind;
+    return a.approval.localeCompare(b.approval);
+  });
+}
+
+export function drawApprovalsPart(seedOperations?: () => ReadonlyMap<string, AnyOperation>): Lines {
+  return (stay, show) => {
+    let operations: ReadonlyMap<string, AnyOperation> = seedOperations?.() ?? new Map();
+    let rows: readonly Approval[] = [...stay.all(approvals)];
+
+    const emit = () => {
+      const lines: Line[] = [
+        {
+          kind: "says",
+          id: "tool.approvals.default",
+          says: stay.workspace.kind === "team" ? DEFAULT_TEAM : DEFAULT_SOLO,
+          places: {},
+        },
+      ];
+      for (const row of sortApprovals(rows)) {
+        const shown = describeApproval(row, stay, operations);
+        lines.push({
+          kind: "item",
+          id: `tool.approval.${row.approval}`,
+          icon: row.decision.rule.kind === "ask" ? "shield-question" : "check",
+          name: shown.name,
+          beside: shown.beside,
+          acts: [
+            {
+              by: deleteApproval,
+              input: { approval: row.approval },
+              expect: row.$.revision,
+              icon: "rotate-ccw",
+              name: shown.action,
+            },
+          ],
+        });
+      }
+      show(lines);
+    };
+
+    emit();
+
+    const stopApprovals = stay.live(approvals, {}, next => {
+      rows = next;
+      emit();
+    });
+    const stopModules = stay.modules((parts: readonly ModuleState[]) => {
+      operations = operationsMap(parts);
+      emit();
+    });
+
+    return () => {
+      stopApprovals();
+      stopModules();
+    };
+  };
+}

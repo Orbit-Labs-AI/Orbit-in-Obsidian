@@ -10,6 +10,7 @@ The [context contract](../../contracts/context.ts) exposes the `context.packer` 
 
 - `ContextPacket` contains `request`, `words`, `limit`, `used`, `hasPrivate`, `sources` and `omitted`. The limit covers the whole serialized packet. `used` is the length of `JSON.stringify(packet)`, including titles, addresses, revisions, escaping and omissions.
 - Each source has a citation such as `S1`, a kind, an address, a plain title, the text and its character count. The reason is `here`, `chosen`, `parent`, `beside` or `around`. When the owner asks, `context.beside` supplies fitting memories after parents and before surrounding text. Compare `revision` with a later packet for the same address. A changed source carries the current text, the earlier `seen` value and `changed: true`.
+- `context.check-sources` checks each saved revision as the person or agent viewing the answer. If a source is off limits, neither its title nor its address appears in the answer’s source list. An unsaved edit counts as a change.
 - An omission says `gone`, `changed`, `too-long`, `not-allowed`, `unsupported` or `unavailable`. A hidden record looks like a missing one. A refused read discloses no title or private flag. When individual omissions would crowd out the question, the packet groups them by reason and kind.
 
 ## Behaviour

@@ -2,12 +2,12 @@ import { passages } from "./anchor.ts";
 import { comments, mostPassages, threads } from "./comment.ts";
 import { privacy } from "./context-privacy.ts";
 import { registeredFiles } from "./document.ts";
-import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./mention.ts";
+import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./ask.ts";
 import { projects } from "./project.ts";
 import { tasks } from "./task.ts";
 import {
   contract, flag, give, key, list, one, operation, orNull, point, shape, text, whole,
-  type Key, type Look, type Of, type Speaker, type Words,
+  type Eye, type Key, type Look, type Of, type Speaker, type Words,
 } from "../kernel/index.ts";
 
 export type { Ask, Handle, Reference, RequestKey };
@@ -91,7 +91,43 @@ export type ContextPacket = Of<typeof contextPacket>;
 /** What gives this is asked at the beginning of each reading, the function about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
 export type Takes = () => (line: Discussion["lines"][number]) => boolean;
 /** Somebody who reads: what he may do, and at once what he sees at this moment. */
-export type Reader = Speaker & Pick<Look, "get">;
+export type Reader = Speaker & Pick<Look, "get"> & { readonly speaker?: Speaker };
+export const sourceStates = {
+  same: { zh: "没有变化", en: "Unchanged" },
+  changed: { zh: "读过之后改过", en: "Changed since it was read" },
+  gone: { zh: "已经不在了", en: "No longer there" },
+  "not-here": { zh: "还没有同步到这台设备", en: "Not on this device yet" },
+  "not-allowed": { zh: "你现在不能查看", en: "You may not see it now" },
+} as const;
+export type SourceState = keyof typeof sourceStates;
+
+const sourceCheck = shape({
+  address: text(contextLimits.maxAddress),
+  revision: text(contextLimits.maxRevision),
+});
+export type SourceCheck = Of<typeof sourceCheck>;
+
+const sourceStanding = shape({
+  title: orNull(text(contextLimits.maxTitle)),
+  state: one(sourceStates),
+});
+export type SourceStanding = Of<typeof sourceStanding>;
+
+export const checkSources = operation({
+  id: "context.check-sources",
+  feature: "context.freshness",
+  does: "read",
+  agent: "may",
+  name: { zh: "核对来源的现状", en: "Check how sources stand now" },
+  what: {
+    zh: "按调用者的权限检查各来源现在的标题和是否变化；无权查看的来源不返回标题。",
+    en: "Checks each source as the caller and returns its current title and state; a source that the caller may not see comes without a title.",
+  },
+  input: shape({ sources: list(sourceCheck, contextLimits.maxSources) }),
+  output: shape({ sources: list(sourceStanding, contextLimits.maxSources) }),
+  example: { input: { sources: [{ address: "file:k7m2q9xd4p", revision: "a1b2c3d4e5" }] } },
+});
+
 export interface Beside {
   find(as: Reader, ask: Ask, near: readonly string[]): Promise<{
     readonly sources: readonly Omit<ContextSource, "id" | "chars">[];
@@ -108,6 +144,7 @@ export interface Packer {
   pack(as: Reader, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
   /** Whether the reader of this packet may still read everything that it was made of, sees it, and it stands as it was read. Answers at once, from the store and not from a notification. */
   isCurrent(packet: ContextPacket, phase?: "publishing"): boolean;
+  check?(as: Eye, sources: readonly SourceCheck[]): Promise<readonly SourceStanding[]>;
 }
 
 export const packer = point<Record<never, never>, Packer>({
@@ -146,7 +183,7 @@ export const contextModule = contract({
     en: "Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests.",
   },
   reads: [comments, passages, projects, registeredFiles, tasks, threads],
-  operations: { readDiscussion, recordPrivacy },
+  operations: { checkSources, readDiscussion, recordPrivacy },
   points: [privacy, packer, beside],
   gives: [give(packer, { id: "context.pack", feature: "context.pack", data: {} })],
   skill: {

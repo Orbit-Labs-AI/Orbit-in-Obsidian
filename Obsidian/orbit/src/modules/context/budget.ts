@@ -20,6 +20,11 @@ const tooLong = () => new Refusal("too-long", contextRefusals["too-long"]);
 const omission = (kind: ContextOmitted["kind"], address: string, why: OmissionReason, detail: string, seen: string | null): ContextOmitted =>
   ({ kind, address, title: null, why, seen, private: false, detail });
 
+function* oneByOne(units: Iterable<string>): Generator<GroupBatch> {
+  let order = 0;
+  for (const text of units) yield { group: 0, parts: [{ order: order++, text }] };
+}
+
 export class Packet {
   readonly #sources: ContextSource[] = [];
   readonly #omitted: ContextOmitted[] = [];
@@ -35,6 +40,8 @@ export class Packet {
     if (this.#left < 0) throw tooLong();
   }
 
+  get remaining() { return this.#left; }
+
   get full() {
     return this.#left <= summaryReserve || this.#sources.length >= contextLimits.maxSources;
   }
@@ -47,36 +54,9 @@ export class Packet {
     this.#omitted.push({ ...omission(kind, address, why, detail, seen), title });
   }
 
-  add(source: Citation, units: Iterable<string>, separator = "\n\n", detail = source.kind + " remainder") {
-    const { address, kind, seen } = source;
-    const id = "S" + (this.#sources.length + 1);
-    const cost = size({ ...source, id, text: "", chars: 0 }) + Number(this.#sources.length > 0);
-    const budget = this.#sources.length >= contextLimits.maxSources ? 0 : this.#left - cost - (this.#omitted.length ? summaryReserve : 0);
-    const parts: string[] = [], costs: number[] = [], sep = size(separator) - 2;
-    let used = 0, chars = 0;
-    for (const part of units) {
-      if (!part) continue;
-      const length = part.length + (parts.length ? separator.length : 0);
-      const bytes = length > budget - used ? length : size(part) - 2 + (parts.length ? sep : 0);
-      if (used + bytes + String(chars + length).length - 1 > budget) {
-        const missing = omission(kind, address, "too-long", detail, seen);
-        this.#omitted.push(missing);
-        const available = budget - Math.max(size(missing), summaryReserve);
-        while (parts.length && used + String(chars).length - 1 > available) {
-          used -= costs.pop()!;
-          chars -= parts.pop()!.length + (parts.length ? separator.length : 0);
-        }
-        break;
-      }
-      parts.push(part);
-      chars += length;
-      costs.push(bytes);
-      used += bytes;
-    }
-    if (parts.length) {
-      this.#sources.push({ ...source, id, text: parts.join(separator), chars });
-      this.#left -= cost + used + String(chars).length - 1;
-    }
+  add(citation: Citation, units: Iterable<string>, separator = "\n\n", detail = citation.kind + " remainder") {
+    const { address, kind, seen } = citation;
+    this.addGroups([{ citation, separator }], oneByOne(units), { kind, address, seen }, detail);
   }
 
   addGroups(
@@ -210,7 +190,8 @@ export class Packet {
       const last = this.#sources.pop();
       if (!last) throw tooLong();
       this.#left += size(last) + Number(this.#sources.length > 0);
-      this.omit(last.kind, last.address, "too-long");
+      this.omit(last.kind, last.private ? "" : last.address, "too-long");
+      omitted = left;
     }
     const packet = { ...this.#packet, omitted, hasPrivate: this.#sources.some(s => s.private) };
     const base = this.#packet.limit - this.#left + size(omitted) - 2 - Number(packet.hasPrivate) - String(packet.limit).length;
