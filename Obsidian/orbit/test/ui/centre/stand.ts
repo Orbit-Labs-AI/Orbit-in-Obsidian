@@ -108,7 +108,7 @@ export const places: readonly Place[] = [
   { id: "dialog/new-task", owner: "work", of: "dialog", open: command("task.new"), there: ".orbit-dialog" },
   page("board/list", "work", at => at.call("board.open", { view: { layout: "list" } })), page("board/today", "work", at => at.call("board.open", {})),
   page("board/columns", "work", at => at.call("board.open", { view: { layout: "columns" } })), page("board/table", "work", at => at.call("board.open", { view: { layout: "table" } })),
-  page("board/causes", "work", at => at.call("board.open", { view: { layout: "causes" } })),
+  { ...page("board/causes", "work", command("graph.open")), there: ".workspace-leaf.mod-active .orbit-view .orbit-dependency-graph" },
   page("decisions", "work", command("decision.open")),
   page("identity", "talk", command("identity.open")),
   ...["general", "sync", "writing", "notify", "files", "agents", "maintenance"].map(id => settings(id)),

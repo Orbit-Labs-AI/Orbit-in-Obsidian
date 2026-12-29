@@ -45,7 +45,6 @@ export function followNews(context: Context, changed: () => void) {
       changed();
     });
   };
-  context.defer(() => { stop?.(); stop = undefined; });
   context.defer(context.items(happened, items => {
     settings.clear();
     for (const item of items) settings.set(item.id, item.data.tells);
