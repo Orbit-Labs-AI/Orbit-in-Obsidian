@@ -15,6 +15,7 @@ export const Foot = component({
   purpose: ["一句话打开没有显示的任务；表格里它在“更多”里。", "One action to see tasks that are not shown; in a table it waits under More."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
 }, () => ({ board }) => {
+  if (board.phone.value) return null
   const today = board.layout.value === "today"
   if (today && !board.shown.value?.count && !board.tasks.value?.items.some(item => item.today === "later")) return null
   const extra = !today && unsupportedLine(board)

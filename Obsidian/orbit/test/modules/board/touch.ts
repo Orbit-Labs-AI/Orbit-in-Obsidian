@@ -6,7 +6,7 @@ const row = line + " .orbit-list-words";
 const menu = '.orbit-toolbar[aria-orientation="vertical"]';
 const today = '.orbit-page button[role="radio"]:has([data-words="Today"])';
 const list = '.orbit-page button[role="radio"]:has([data-words="List"])';
-const showDone = ".orbit-page-foot .orbit-button";
+const showDone = '[data-line="board.extra"]';
 
 export const board: TouchStep = ["a tap opens a task, a long press opens only its menu, and a swipe scrolls the list", async hand => {
   await hand.run(async () => {
@@ -28,12 +28,16 @@ export const board: TouchStep = ["a tap opens a task, a long press opens only it
   await hand.dismiss(menu);
   await hand.tap(".orbit-page-more button");
   await hand.action('[data-line="page.view.list"]', "switch to List", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
+  await hand.tap(".orbit-page-more button");
   await hand.target("board show finished button on List", showDone);
+  await hand.dismiss(".orbit-menu");
   await hand.tap(".orbit-page-more button");
   await hand.action('[data-line="page.view.today"]', "switch back to Today", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", today);
   await hand.tap(".orbit-page-more button");
   await hand.action('[data-line="page.view.list"]', "switch to List again", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
+  await hand.tap(".orbit-page-more button");
   await hand.target("board show finished button after Today to List", showDone);
+  await hand.dismiss(".orbit-menu");
   await hand.until("the list fills more than one screen", () => {
     const body = document.querySelector(".orbit-page-body")!;
     return body.scrollHeight > body.clientHeight;

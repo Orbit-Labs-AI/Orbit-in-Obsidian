@@ -152,7 +152,7 @@ export class PageView extends View {
       name: label,
       icon: "folder",
       quiet: false,
-      draw: item ? h(ItemLink, { title, to: kindOf(item), bare: true, onOpen: beside => { this.go(item, beside); } }) : asWritten(title),
+      draw: item && !this.isCompact() ? h(ItemLink, { title, to: kindOf(item), bare: true, onOpen: beside => { this.go(item, beside); } }) : asWritten(title),
     };
   }
   /** The one line that puts it somewhere else, among what can be added while it is nowhere yet. */
@@ -387,7 +387,10 @@ export class PageView extends View {
     if (now?.fate !== "here") return [];
     const offered = this.offered(now.steps);
     const act = (steps: readonly Step[]) => steps.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), left = now.steps.filter(step => !offered.includes(step));
+    const where = this.isCompact() ? shownOf(now)?.path.at(-1) : undefined;
     return [
+      ...where?.item ? [{ id: "detail.where.open", icon: "folder", label: fill(words.openWhere, { title: asWritten(where.title) }), onPress: () => { this.go(where.item!); } }] : [],
+      ...this.addLines(this.arranged.value.add, page.parts, (part, close) => this.add(part, close), this.moves(false)),
       ...act(left.filter(step => !step.destroys)),
       ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "pencil", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
       ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }).filter(line => !(shownOf(now)?.private && line.id === copyLinkMenu.id)),
@@ -636,7 +639,7 @@ export class PageView extends View {
         const count = this.countOf(only);
         return {
           id: group.id, name: group.name, says: this.says(only), ...(count !== undefined && { count }), ...(end && { end }),
-          waits: only.data.waits && (page.rows[only.name]?.value ?? []).some(row => row.tick && !row.tick.done),
+          waits: this.isPhone() && Boolean(only.data.waits) && (page.rows[only.name]?.value ?? []).some(row => row.tick && !row.tick.done),
           draw: () => this.part(only, inlineAdd),
         };
       }
@@ -645,7 +648,7 @@ export class PageView extends View {
       const says: Words = told.length ? [told.map(one => one[0]).join("，"), told.map(one => one[1]).join(", ")] : group.name;
       return {
         id: group.id, name: group.name, says, ...(total > 0 && { count: total }), ...(end && { end }),
-        waits: group.parts.some(part => part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done)),
+        waits: this.isPhone() && group.parts.some(part => part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done)),
         draw: () => [
           ...group.parts.flatMap(part => [group.parts.length > 1 && sentence(pair(part.data.name), {}, "side"), this.part(part, false)]),
           inlineAdd && addable.length > 0 && h(ActionRow, { key: "add", label: group.name }, this.#tabAdd(addable, "add")),
@@ -726,15 +729,14 @@ export class PageView extends View {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
-    const { words: said, centre, facts, add } = this.arranged.value, main = this.main(), editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
+    const { words: said, centre, facts } = this.arranged.value, main = this.main(), editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
     const stateProp: Property = !shown.state.whole && this.states().length
       ? { id: "state", name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }
       : { id: "state", name: words.state, quiet: false, draw: h(StateMark, { state: shown.state.mark, label: pair(shown.state.words) }) };
     const extraProps: readonly Property[] = this.workspace === "team" && shown.private
       ? [{ id: "private", name: pair(privateWords.onlyForMe), quiet: false, draw: h(Chip, { key: "private", icon: "lock", label: pair(privateWords.onlyForMe) }) }]
       : [];
-    const adding = now.fate === "here" ? this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false)) : undefined;
-    const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line), extraProps, this.settled(facts).row, adding);
+    const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line), extraProps, this.settled(facts).row);
     const unattached = shown.lines.filter(line => !line.of || !attached.has(line.of));
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
@@ -745,7 +747,14 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds: this.folds(attached), open: this.#unfolded }),
+      h(Native, { key: "rest-tune", mount: (el: HTMLElement) => {
+        el.hidden = true;
+        const at = el.nextElementSibling?.classList.contains("orbit-disclosure") ? el.nextElementSibling as HTMLElement : el.parentElement?.querySelector<HTMLElement>(".orbit-disclosure");
+        at?.style.setProperty("--orbit-here", "var(--orbit-ink)");
+        at?.style.setProperty("--orbit-side", "var(--orbit-text)");
+        at?.style.setProperty("--orbit-soft", "var(--orbit-ink)");
+      } }),
+      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: this.isPhone() ? "line" : "tabs", folds: this.folds(attached), open: this.#unfolded }),
       page.report.value && this.line(page.report.value, -1),
       page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : main && this.#typing.value === main.name ? this.typing(main) : this.steps(),
     ];

@@ -88,7 +88,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   const edit = say("编辑选项和优缺点", "Edit options and points");
   const newOptionLabel = say("新选项，按回车添加", "New option, Enter to add");
   for (const text of [north, south]) {
-    if (text === south) { await hand.press("what can be added", say("补充信息", "Add details")); await hand.press("edit options", edit); }
+    if (text === south) { await hand.press("all actions", say("全部操作", "All actions")); await hand.press("edit options", edit); }
     await hand.until("new option field", (selector, label) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim() === label), field, newOptionLabel);
     const box = await hand.run((selector, label) => {
       const el = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim() === label)!;

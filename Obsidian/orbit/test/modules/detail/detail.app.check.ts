@@ -72,7 +72,7 @@ step("a title is written, and the next task comes at once: the words are those o
 });
 step("it is put into a new project by its name, and taken out again", async () => {
   await call("detail.open", { item: made });
-  await hand.press("add", "Add");
+  await hand.press("all", "All actions");
   await hand.press("place", "Put it in a project or task");
   await hand.press("project", "Project");
   await hand.type("Guide");
@@ -183,7 +183,7 @@ const judged: typeof steps = [
     await hand.until("the text stands", rests, 1);
     const [text, frame] = await hand.run(() => [document.querySelectorAll(".orbit-dialog .orbit-text")[1]!, document.querySelector(".orbit-dialog")!].map(one => one.getBoundingClientRect().width)) as [number, number];
     assert.ok(text > Math.min(690, frame - 80), `the text is ${text} px wide in ${frame}`);
-    await hand.press("add", "Add");
+    await hand.press("all", "All actions");
     await hand.press("agent", "Agent");
     await hand.press("AlphainO", "AlphainO");
     await hand.until("it is given", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify(orbit.store.table({ id: "task.tasks" }).get(task).assignees).includes("alphaino"); }, given);

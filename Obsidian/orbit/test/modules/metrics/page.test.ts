@@ -86,7 +86,8 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
       document.documentElement.scrollWidth <= innerWidth,
     ]), [1, 1, 0, 1, true]);
     assert.equal((await page.asked()).some(q => q.startsWith("371 ")), false);
-    await page.press("完成的任务", ".orbit-action-row", narrow);
+    if (narrow) { await page.press("更多", ".orbit-page-more", true); await page.press("完成的任务", ".orbit-layer", true); }
+    else await page.press("完成的任务", ".orbit-action-row");
     await page.until("the new subject", () => statistics.look().centre === "tasks" && document.querySelector(".orbit-metric-label")?.textContent === "完成的任务");
     await page.press("现在", ".orbit-disclosure", narrow);
     await page.until("daily details", () => !!document.querySelector(".orbit-disclosure-body [role=gridcell]"));
@@ -275,7 +276,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.equal(await page.tile("comments"), null);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector<HTMLElement>('[data-tile="daily"] [role=row]')!.innerText), /评论/);
     assert.match(await page.above(), /暂时无法读取Git历史，已有统计数据保持不变。重试$/);
-    assert.doesNotMatch(await page.screen.run(() => document.querySelector(".orbit-page-foot")?.textContent ?? ""), /读不了 Git 历史/, "it is said once");
+    assert.equal(await page.screen.run(() => (document.body.innerText.match(/暂时无法读取Git历史/g) ?? []).length), 1, "it is said once");
     const words = await page.tile("words");
     await page.screen.run(() => { statistics.breaks(true); });
     await page.until("the error replaces the warning", () => !!document.querySelector('.orbit-alert-bar[role="alert"]'));
@@ -287,7 +288,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.screen.run(() => { statistics.breaks(false); });
     await page.until("the history warning returns", () => !!document.querySelector('.orbit-alert-bar[role="status"]'));
     await page.screen.run(() => { statistics.vault("first"); });
-    await page.until("only coverage remains", () => !document.querySelector(".orbit-alert-bar") && document.querySelector(".orbit-page-foot")?.textContent?.includes("写作从"));
+    await page.until("only coverage remains", () => !document.querySelector(".orbit-alert-bar") && document.querySelector(".orbit-page-title")?.textContent?.includes("写作从"));
     assert.equal(await page.above(), "");
   }));
 
