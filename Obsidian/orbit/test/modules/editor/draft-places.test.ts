@@ -96,7 +96,8 @@ async function startHarness(options: {
     lines: () => [],
   };
 
-  const customModules: Module[] = registered.map(mod => {
+  const subjects = new Set<string>([documentModule, editorModule, taskModule, detailModule, decisionModule, commentModule, reviewModule].map(module => module.id));
+  const customModules: Module[] = registered.filter(mod => mod.of.id === "access" || subjects.has(mod.of.id)).map(mod => {
     if (mod.of.id === commentModule.id && options.commentWindow) {
       const win = options.commentWindow;
       return {

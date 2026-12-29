@@ -1,7 +1,7 @@
 import type { Here, KindCode, ListRow, NamedChoice, Shown, ValueType, Values } from "../../contracts/component.ts";
 import { openItem } from "../../contracts/detail.ts";
 import { finishTask, getTask, reopenTask, statuses, tasks, type Assignee, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import type { Context, Stay, Stop } from "../../kernel/index.ts";
+import type { Context, Stop, Watch } from "../../kernel/index.ts";
 import { both, dayOnPaper, dayText, now, say } from "../../shared/block/say.ts";
 import { bare, unquote } from "../../shared/block/values.ts";
 import { words } from "../../shared/block/words.ts";
@@ -114,8 +114,8 @@ export const taskKindCode: KindCode<Values, TaskProfile> = {
   },
 };
 
-export function taskTagNamesSource(context: Context): (stay: Stay, show: (names: readonly NamedChoice[]) => void) => Stop {
-  return (_stay, show) => context.live(tasks, {}, rows => {
+export function taskTagNamesSource(context: Context): (watch: Watch, show: (names: readonly NamedChoice[]) => void) => Stop {
+  return (_watch, show) => context.live(tasks, {}, rows => {
     const tags = new Set<string>();
     for (const row of rows) for (const tag of row.tags) if (tag) tags.add(tag);
     const sorted = [...tags].sort((a, b) => a.localeCompare(b));

@@ -44,7 +44,10 @@ export default implement(detailModule, context => {
     return row !== undefined;
   };
   return {
-    gives: { "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); } },
+    gives: {
+      "detail.draft-place": detailDraftPlace(context),
+      "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); },
+    },
     operations: {
       copyLink: { async run(input, turn) { return await copyItemLink(context, input, turn.by); } },
       keepBlank(tx, { blank, by, values, sent }) {
@@ -68,9 +71,6 @@ export default implement(detailModule, context => {
         return { shown: "offered" as const };
       },
       async openNew({ by, with: values }, eye) { return { shown: await start().used.desk.openNew(by, (values ?? {}) as Values, eye.by.agent !== undefined) }; },
-    },
-    gives: {
-      "detail.draft-place": detailDraftPlace(context),
     },
   };
 });
