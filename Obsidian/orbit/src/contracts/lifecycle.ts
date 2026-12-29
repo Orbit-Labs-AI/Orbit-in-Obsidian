@@ -305,6 +305,7 @@ export interface NoteLinks {
   uses(path: string): readonly string[];
   /** Where a link leads from a note; null if nowhere. */
   leads(link: string, from: string): string | null;
+  write(path: string, from: string): string | null;
   watch(changed: () => void): Stop;
 }
 export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "此设备无法检查链接。" });

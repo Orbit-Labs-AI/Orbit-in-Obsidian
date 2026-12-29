@@ -11,7 +11,7 @@ interface FakeFile {
   basename: string;
 }
 
-function makeFakeApp() {
+function makeFakeApp(write = (file: { path: string }, _from: string) => `[[${file.path}]]`) {
   const contents = new Map<string, string>();
   const unreadable = new Set<string>();
   const folders = new Set<string>();
@@ -98,6 +98,7 @@ function makeFakeApp() {
   };
 
   const app: LinksAppLike = {
+    fileManager: { generateMarkdownLink: write },
     vault: {
       getFiles: () => [...contents.keys()].map(fileOf),
       getAbstractFileByPath: (path: string) => {
@@ -158,6 +159,25 @@ function makeFakeApp() {
     },
   };
 }
+
+test("vault.links writes the target through Obsidian with the source path and the current link format", { tags: ["compose.links"] }, () => {
+  let result = "[[Sea Level]]";
+  const from = "Data/Plan.md", path = "Notes/Sea Level.md";
+  const fake = makeFakeApp((file, source) => {
+    assert.equal(file.path, path);
+    assert.equal(source, from);
+    return result;
+  });
+  fake.put(path, "Sea");
+  const stop = new AbortController();
+  const { service } = createObsidianLinks({ app: fake.app, signal: stop.signal });
+  try {
+    for (result of ["[[Sea Level]]", "[[../Notes/Sea Level]]", "[Sea Level](Notes/Sea%20Level.md)"])
+      assert.equal(service.write(path, from), result);
+    assert.equal(service.write("Notes", from), null);
+    assert.equal(service.write("Missing.md", from), null);
+  } finally { stop.abort(); }
+});
 
 test("extractExtraLinks finds reference links and HTML media while ignoring code, comments, math and external URLs", { tags: ["lifecycle.link-marks"] }, () => {
   const md = [

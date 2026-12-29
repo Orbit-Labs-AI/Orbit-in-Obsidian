@@ -201,6 +201,7 @@ test("marks clear within a second after archived or deleted notes return, and fo
   let vaultRef!: VaultDevice["vault"];
   const fakeLinks: NoteLinks = {
     complete: true,
+    write: path => vaultRef.service.get(path) ? `[[${path}]]` : null,
     usedBy: () => [],
     uses: () => [],
     leads(link) {
