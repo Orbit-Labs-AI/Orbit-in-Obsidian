@@ -10,9 +10,10 @@ const attempts = "orbit:attempt", rollback = "orbit:rollback";
 
 function storage(app: App, supports: BuildStorage["supports"], desktop: boolean, signal: AbortSignal, id: string): BuildStorage {
   const { adapter, configDir } = app.vault;
+  const folder = configDir + "/plugins/orbit/", beside = folder + partial();
   const path = async (name: BuildFile) => {
-    requireBuild(/^[^/\\:\0]+$/.test(configDir) && configDir !== ".." && configDir !== ".");
-    const file = configDir + "/plugins/orbit/" + name;
+    requireBuild(buildFiles.includes(name) && /^[^/\\:\0]+$/.test(configDir) && configDir !== ".." && configDir !== ".");
+    const file = folder + name;
     if (desktop) {
       const { requirePlainFile } = await import("../desktop/paths.ts");
       await requirePlainFile((adapter as FileSystemAdapter).getBasePath(), file);
@@ -27,32 +28,33 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     try { return await run(local(db, "system-build:" + id, () => {})); }
     finally { db.close(); }
   }
-  async function read(name: BuildFile) {
+  async function readProgram(name: BuildFile, staged = false) {
     signal.throwIfAborted();
-    const bytes = await adapter.readBinary(await path(name));
+    const installed = await path(name);
+    requireBuild(!staged || !desktop);
+    const bytes = await adapter.readBinary(staged ? beside : installed);
     requireBuild(bytes.byteLength > 0 && bytes.byteLength <= 8_000_000);
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   }
   return {
-    supports, read,
+    supports, read: readProgram,
     load: () => use(async area => (await area.read(["working"])).get("working") as Snapshot | undefined),
     save: value => use(area => area.write(new Map([["working", value]]))),
     wait: ms => new Promise(done => setTimeout(done, ms)),
     async change(name, before, after) {
       const file = await path(name);
       const confirm = async () => {
-        requireBuild(await read(name) === before);
+        requireBuild(await readProgram(name) === before);
         signal.throwIfAborted();
       };
       if (desktop) {
         const { replacePlainFile } = await import("../desktop/paths.ts");
         return replacePlainFile((adapter as FileSystemAdapter).getBasePath(), file, after, confirm);
       }
-      const beside = file.slice(0, file.lastIndexOf("/") + 1) + partial();
       requireBuild(!await adapter.exists(beside));
       try {
         await adapter.write(beside, after);
-        requireBuild(await adapter.read(beside) === after);
+        requireBuild(await readProgram(name, true) === after);
         await confirm();
         await adapter.rename(beside, file);
       } catch (error) {
