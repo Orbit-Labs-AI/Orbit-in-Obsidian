@@ -2,14 +2,16 @@ import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { act, amongOf, cameOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen, type Values } from "../../../src/contracts/detail.ts";
 import { decisionItem } from "../../../src/contracts/decision.ts";
+import { projectItem } from "../../../src/contracts/project.ts";
+import { reviewItem } from "../../../src/contracts/review.ts";
 import { taskItem } from "../../../src/contracts/task.ts";
 import { repeat } from "../../../src/contracts/repeat.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
-import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf, ticked } from "../../../src/modules/detail/rules.ts";
+import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, rowOf, sentenceOf, ticked } from "../../../src/modules/detail/rules.ts";
 import { seeded } from "../../kit/world/world.ts";
 
 const chance = seeded(7), pick = <T>(from: readonly T[]): T => from[Math.floor(chance() * from.length)]!;
-const words = (en: string) => ({ zh: "中" + en.replace(/[^{}a-z]|\b[a-z]+\b(?![^{]*\})/g, ""), en });
+const words = (en: string) => ({ zh: en.replace(/, /g, "，").replace(/\.$/, "。").replace(/[^{}，。a-z]|\b[a-z]+\b(?![^{]*\})/g, ""), en });
 const name = (en: string) => ({ zh: "名", en });
 const lamp = itemKind("lamp");
 const set = operation({ id: "lamp.update", feature: "lamp.edit", does: "read", agent: "may", name: name("Change"), what: name("Change"), input: shape({ lamp: key("lamp"), title: maybe(text(80)) }) });
@@ -40,6 +42,7 @@ test("a page that could not be drawn is refused where it is declared", () => {
   throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{color}", en: "{color}" } }] }), /no word of a sentence/);
   throws(() => lamp.item({ ...spec, sentences: [{ has: ["due"], words: { zh: "{due}", en: "{due}" } }] }), /no sentence without values/);
   throws(() => lamp.item({ ...spec, creates: { by: set, name: name("New lamp"), needs: ["shade"], asks: { zh: "叫什么？", en: "What is it called?" }, missing: name("Shade"), made: () => "lamp:a", act: () => act(set, { lamp: "lamp:a" }, []) } }), /a new one needs shade/);
+  throws(() => lamp.item({ ...spec, sentences: [{ has: ["due"], words: { zh: "{state}，{who} {due}。", en: "{state}, {who} {due}." } }, { words: { zh: "{state}。", en: "{state}." } }] }), /more than one editable place/);
 });
 
 test("every field stands in exactly one place or is offered, whatever has a value, and only what he may change is offered", () => {
@@ -97,7 +100,7 @@ test("a list of any length hands over the neighbours of its item, and that is al
 });
 
 test("a key belongs to the input method first, then to the text, then to the row that is moved with it, then to the page", () => {
-  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "z", mod: true }, "undo"]] as const;
+  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "ArrowRight", alt: true }, "forward"], [{ key: "z", mod: true }, "undo"]] as const;
   for (const [press, command] of keys) {
     strictEqual(commandOf(press, "page"), command);
     strictEqual(commandOf(press, "row"), command === "next" ? "down" : command === "previous" ? "up" : command);
@@ -114,6 +117,7 @@ test("a key belongs to the input method first, then to the text, then to the row
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
   ok(openItem.input.check(openItem.example.input).ok && openNew.input.check(openNew.example.input).ok);
+  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["reach", "write", "write", "read", "read", "read"]);
   // @ts-expect-error an input of another operation
   act(set, { decision: "decision:wrong" }, []);
   // @ts-expect-error the revision is missing
@@ -143,6 +147,54 @@ test("a text that stands there only with words waits under Add until then, and w
   deepStrictEqual(of([]), { centre: ["options"], folded: [], add: ["background", "options"] });
   deepStrictEqual(of(["background", "options"]), { centre: ["background", "options"], folded: [], add: ["options"] });
   deepStrictEqual(of(["options"], name => name !== "options" && name !== "background"), { centre: ["options"], folded: [], add: [] });
+});
+
+test("rowOf splits every sentence of task, decision, project and review in both languages without losing words or places", () => {
+  for (const item of [taskItem, decisionItem, projectItem, reviewItem]) {
+    const editable = new Set(Object.entries(item.fields).filter(([, f]) => Boolean(f.write)).map(([k]) => k));
+    for (const { words: sentence } of item.sentences) {
+      for (const language of ["zh", "en"] as const) {
+        const row = rowOf(sentence, language, editable);
+        const raw = sentence[language].trim().replace(/[。.]$/, "");
+        const expectedPlaces = placesOf(raw).toSorted();
+        const actualPlaces = [...row.controls.flatMap(c => placesOf(c.text)), ...row.quiet ? placesOf(row.quiet) : []].toSorted();
+        deepStrictEqual(actualPlaces, expectedPlaces, `${item.kind} ${language}: ${raw}`);
+        const sep = language === "zh" ? "，" : ", ";
+        const rawTail = raw.startsWith("{state}") ? raw.slice("{state}".length).replace(/^(?:[，,：:]\s*|\s+)/, "") : raw;
+        const rawClauses = rawTail ? rawTail.split(sep).map(s => s.trim()).filter(Boolean) : [];
+        const quietClauses = row.quiet ? row.quiet.split(sep).map(s => s.trim()) : [];
+        const controlTexts = row.controls.filter(c => c.field !== "state").map(c => c.text);
+        if (language === "en") {
+          for (const text of [...controlTexts, ...row.quiet ? [row.quiet] : []]) {
+            if (/^[a-zA-Z]/.test(text)) ok(/^[A-Z]/.test(text), `English clause must start with capital: ${text}`);
+          }
+        }
+        const norm = (s: string) => language === "en" ? s.toLowerCase() : s;
+        deepStrictEqual([...controlTexts, ...quietClauses].map(norm).toSorted(), rawClauses.map(norm).toSorted(), `${item.kind} ${language}: ${raw}`);
+      }
+    }
+  }
+  const decEditable = new Set(Object.entries(decisionItem.fields).filter(([, f]) => Boolean(f.write)).map(([k]) => k));
+  const voteSentence = decisionItem.sentences.find(s => s.has?.includes("hour"))!.words;
+  deepStrictEqual(rowOf(voteSentence, "en", decEditable), {
+    controls: [{ field: "state", text: "{state}" }, { field: "closes", text: "Open until {hour} on {closes}" }],
+    quiet: "Asked by {owner}",
+  });
+  deepStrictEqual(rowOf(voteSentence, "zh", decEditable), {
+    controls: [{ field: "state", text: "{state}" }, { field: "closes", text: "{closes} {hour} 截止" }],
+    quiet: "{owner}发起",
+  });
+  const tieSentence = decisionItem.sentences.find(s => s.has?.includes("choosing") && s.has?.includes("anyway"))!.words;
+  deepStrictEqual(rowOf(tieSentence, "zh", decEditable), {
+    controls: [{ field: "state", text: "{state}" }],
+    quiet: "请你在票数相同的选项中选定一个，不必过半数",
+  });
+  const taskEditable = new Set(Object.entries(taskItem.fields).filter(([, f]) => Boolean(f.write)).map(([k]) => k));
+  const doneSentence = taskItem.sentences.find(s => s.for === "team" && s.has?.includes("finished"))!.words;
+  deepStrictEqual(rowOf(doneSentence, "en", taskEditable), {
+    controls: [{ field: "state", text: "{state}" }, { field: "assignees", text: "Done by {assignees}" }],
+    quiet: "On {finished}",
+  });
 });
 
 test("the line that says a step is done names what went along and what stayed", () => {

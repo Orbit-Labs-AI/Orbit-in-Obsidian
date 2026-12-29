@@ -1254,7 +1254,7 @@ test("gitattributes enforces LF on source/markdown/jsonl fixtures while preservi
   }
 });
 
-test("stageNextPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", t => {
+test("stageNextPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", async t => {
   const root = mkdtempSync(join(tmpdir(), "orbit-stage-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dist = join(root, "dist");
@@ -1304,6 +1304,13 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
     "staged zip must be reproducible byte for byte"
   );
   assert.equal(readFileSync(join(out1, "SHA256SUMS"), "utf8"), readFileSync(join(out2, "SHA256SUMS"), "utf8"));
+  const { extractPackage } = await import("../Obsidian/orbit/test/e2e/windows-app.mjs");
+  const work = join(root, "hosted");
+  await extractPackage(out1, res1.artifactName, work);
+  assert.deepEqual(readFileSync(join(work, "orbit", "main.js")), readFileSync(join(dist, "main.js")));
+  assert.deepEqual(readFileSync(join(work, "orbit", "THIRD_PARTY_NOTICES.txt")), readFileSync(notices));
+  writeFileSync(join(out2, res2.zipName), "modified archive");
+  await assert.rejects(extractPackage(out2, res2.artifactName, join(root, "bad")), /SHA-256 mismatch/);
 
   assert.throws(
     () => stageNextPackage({ out: out1, from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
@@ -1333,7 +1340,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context));
   assert.deepEqual(requiredContexts, ["Verify"]);
 
-  function auditWorkflow(name, text, expectedCheckouts, expectedRuns, maxTimeout = 6) {
+  function auditWorkflow(name, text, expectedCheckouts, expectedRuns, maxTimeout = 6, stepTimeouts = 0) {
     const actions = [...text.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]);
     assert.ok(actions.length > 0, name);
     for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/, `${name}: ${ref}`);
@@ -1376,7 +1383,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     );
     const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
     const runners = Object.values(jobBlocks).filter(job => !/^    uses: /m.test(job));
-    assert.equal(timeouts.length, runners.length, name);
+    assert.equal(timeouts.length, runners.length + stepTimeouts, name);
+    for (const job of runners) assert.match(job, /^    timeout-minutes: \d+$/m, name);
     for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= maxTimeout, `${name} timeout ${minutes} exceeds ${maxTimeout} min`);
     return { actions, jobBlocks };
   }
@@ -1450,7 +1458,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
-  assert.match(appWorkflow, /^on:\n  workflow_call:\n\n/m);
+  auditWorkflow("windows-app.yml", appWorkflow, 1, 2, 10, 1);
+  assert.match(appWorkflow, /- name: Run packaged app checks\n        timeout-minutes: 8\n/);
+  assert.match(appWorkflow, /^on:\n  workflow_call:\n    inputs:\n      artifact_name:\n        required: true\n        type: string\n\n/m);
+  assert.match(appWorkflow, /actions\/download-artifact@[a-f0-9]{40}[^\n]*\n        with:\n          name: \$\{\{ inputs\.artifact_name \}\}/);
+  assert.match(packageWorkflow, /outputs:\n      artifact_name: \$\{\{ steps\.stage\.outputs\.artifact_name \}\}/);
+  assert.match(packageWorkflow, /uses: \.\/\.github\/workflows\/windows-app\.yml\n    with:\n      artifact_name: \$\{\{ needs\.package\.outputs\.artifact_name \}\}/);
   assert.doesNotMatch(appWorkflow, /^  (?:workflow_dispatch|push|schedule|pull_request):/m);
   const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1);
   assert.deepEqual(Object.keys(pkg.jobBlocks), ["package", "app"]);

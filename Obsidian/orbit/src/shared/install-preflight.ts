@@ -191,6 +191,7 @@ function folderListValid(value: unknown): value is string[] {
 export function evaluateInstallPreflight(
   snapshot: VaultPreflightSnapshot,
   options: InstallPreflightOptions,
+  productName: string,
 ): InstallPreflightReport {
   const issues: InstallPreflightIssue[] = [];
   const targetEdition = options.targetEdition ?? "orbit";
@@ -414,7 +415,7 @@ export function evaluateInstallPreflight(
       }
       if (plugin.id === "orbit-identity" && plugin.hasProgram) {
         const parsed = plugin.manifestText ? parseJson(plugin.manifestText) : { ok: false as const };
-        const isOldPersonal = parsed.ok && isRecord(parsed.value) && parsed.value.name === "Orbit in Obsidian Personal";
+        const isOldPersonal = parsed.ok && isRecord(parsed.value) && parsed.value.name === `${productName} Personal`;
         issues.push({
           code: "mixed-edition",
           path: base,

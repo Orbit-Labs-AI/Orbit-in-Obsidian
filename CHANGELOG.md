@@ -25,6 +25,10 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - After migration, team maintainers can review obsolete indexes and silent device markers in Maintenance and remove the approved files in one Git commit. A changed preview stops cleanup.
 
+### Changed
+
+- On wide boards, search now shows only a magnifying glass until you hover over it, click it, or focus it with Tab or `/`. The search box opens without covering the view name or moving the other tools.
+
 ### Fixed
 
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.

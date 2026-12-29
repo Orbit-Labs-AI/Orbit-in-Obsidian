@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
 import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } from "./store/record.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
@@ -202,6 +202,8 @@ export interface Way {
   readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
+  /** Asked synchronously when a menu opens or a command runs; never cached, and says only whether the line is shown. */
+  readonly fits?: (about: Json | undefined, look: Look) => boolean;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");
@@ -285,8 +287,13 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
-  trash(path: string): Promise<void>;
+  move(from: string, to: string, options?: { readonly links: "stay"; readonly evidence?: string }): Promise<boolean>;
+  trashDestination?(): "vault" | "system" | "gone" | undefined;
+  trash(path: string, review?: {
+    readonly evidence: string;
+    readonly copy: string | null;
+    readonly goes: "vault" | "system" | "gone" | "unknown";
+  }): Promise<void>;
 }
 
 export const files: Service<Files> = service<Files>("files", {

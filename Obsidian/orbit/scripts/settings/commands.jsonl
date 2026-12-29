@@ -41,6 +41,8 @@
 {"id":"project.open","name":{"zh":"打开项目","en":"Open projects"}}
 {"id":"property.tidy","name":{"zh":"整理这篇笔记的属性","en":"Tidy the properties of this note"},"when":"a note with properties is open","replaces":["team/orbit-identity/command/normalize-document-properties","personal/orbit-personal/command/normalize-document-properties"]}
 {"id":"review.approve","name":{"zh":"通过","en":"Approve"},"when":"a note is open"}
+{"id":"review.open-list","name":{"zh":"在分栏中查看待审阅的笔记","en":"Show notes to review in the panes"},"replaces":["team/orbit-split-explorer/command/show-review","personal/orbit-split-explorer/command/show-review"]}
+{"id":"review.open-new","name":{"zh":"请人审阅","en":"Ask for a review"},"when":"a note is open"}
 {"id":"review.reopen","name":{"zh":"重新打开审阅","en":"Reopen review"},"when":"a note is open"}
 {"id":"review.submit","name":{"zh":"提交审阅","en":"Submit for review"},"when":"a note is open"}
 {"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent section"},"when":"split view is on; the file is in the other section","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
@@ -66,10 +68,8 @@
 {"old":"personal/orbit-split-explorer/command/save-split","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
 {"old":"team/orbit-split-explorer/command/show-records","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"team/orbit-split-explorer/command/show-audits","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"team/orbit-split-explorer/command/show-review","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"personal/orbit-split-explorer/command/show-records","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"personal/orbit-split-explorer/command/show-audits","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"personal/orbit-split-explorer/command/show-review","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
 {"old":"team/orbit-split-explorer/command/toggle-section-upper","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
 {"old":"team/orbit-split-explorer/command/toggle-section-middle","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
 {"old":"team/orbit-split-explorer/command/toggle-section-agent","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}

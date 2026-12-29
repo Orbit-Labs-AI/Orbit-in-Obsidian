@@ -61,7 +61,7 @@ function reason(one: NoteRefusal, version: string | null): Words {
     case "no-note": return { en: "there is no such note.", zh: "没有这篇笔记。" }
     case "exists": return { en: "a note with this name is there already. Read it and change it, or take another name.", zh: "已有同名的笔记。请读取后修改，或换一个名称。" }
     case "homeless": return one.candidates?.length ? {
-      en: "the block that the answer belongs to can't be told any more. Blocks that may be it:" + list(one) + "\nPut the answer beside the right one with docmodel.patch and " + since + ".",
+      en: "the block that the answer belongs to can no longer be identified. Blocks that may be it:" + list(one) + "\nPut the answer beside the right one with docmodel.patch and " + since + ".",
       zh: "无法再确定回答所属的块。可能的有：" + list(one) + "\n请修改笔记，按版本 " + since + " 把回答写到正确的块旁边。",
     } : { en: "the block that the answer belongs to is no longer in the note.", zh: "笔记中已没有回答所属的块。" }
     case "closed": return { en: "this answer has already ended.", zh: "这个回答已经结束。" }

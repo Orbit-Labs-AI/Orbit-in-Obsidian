@@ -44,6 +44,7 @@
 @import "./parts/dialog/dialog.css";
 @import "./parts/list/list.css";
 @import "./parts/step-rows/step-rows.css";
+@import "./parts/timeline/timeline.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
 @import "./ties.css";
@@ -73,6 +74,8 @@
 @import "../modules/export/dialog.css";
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
+@import "../modules/review/ask-dialog.css";
+@import "../modules/review/panes.css";
 @import "../modules/diagram/styles.css";
 @import "../modules/mention/buttons.css";
 @import "../modules/system/reader/styles.css";
