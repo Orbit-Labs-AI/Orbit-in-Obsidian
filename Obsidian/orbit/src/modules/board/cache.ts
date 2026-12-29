@@ -93,8 +93,6 @@ export class BoardCache {
   readonly ties: TieSources
   readonly #watch: Watch
   readonly #stops: Stop[] = []
-  readonly #taskListeners = new Set<(rows: readonly Task[]) => void>()
-  readonly #projectListeners = new Set<(rows: readonly Project[]) => void>()
   readonly #tieListeners = new Set<() => void>()
   #attached = false
   #disposed = false
@@ -133,7 +131,6 @@ export class BoardCache {
       this.#taskRows = rows
       this.#tasksRev += 1
       this.#clearAll()
-      for (const tell of [...this.#taskListeners]) tell(rows)
     }))
     this.#stops.push(this.#watch.live(projectRecords, {}, rows => {
       if (this.#disposed) return
@@ -141,7 +138,6 @@ export class BoardCache {
       this.#projectRows = rows
       this.#projectsRev += 1
       this.#clearAll()
-      for (const tell of [...this.#projectListeners]) tell(rows)
     }))
     this.#stops.push(this.#watch.rights(() => {
       if (this.#disposed) return
@@ -155,20 +151,6 @@ export class BoardCache {
       for (const tell of [...this.#tieListeners]) tell()
     }))
     readyTies = true
-  }
-
-  onTasks(tell: (rows: readonly Task[]) => void): Stop {
-    this.attach()
-    this.#taskListeners.add(tell)
-    if (this.#taskRows) tell(this.#taskRows)
-    return () => { this.#taskListeners.delete(tell) }
-  }
-
-  onProjects(tell: (rows: readonly Project[]) => void): Stop {
-    this.attach()
-    this.#projectListeners.add(tell)
-    if (this.#projectRows) tell(this.#projectRows)
-    return () => { this.#projectListeners.delete(tell) }
   }
 
   onTies(tell: () => void): Stop {
@@ -339,8 +321,6 @@ export class BoardCache {
     this.#disposed = true
     for (const stop of this.#stops) stop()
     this.#stops.length = 0
-    this.#taskListeners.clear()
-    this.#projectListeners.clear()
     this.#tieListeners.clear()
     this.#taskRows = null
     this.#projectRows = null
