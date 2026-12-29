@@ -7,7 +7,7 @@ import { W } from "./words.ts";
 
 export function cardOperations(context: Context, reads: IdentityReads, around: (eye: Eye) => Around) {
   let lines: readonly Item<CardLineData, CardLine>[] = [];
-  context.items(cardLines, now => { lines = now; });
+  context.defer(context.items(cardLines, now => { lines = now; }));
   const say = ([zh, en]: Words): string => context.say({ zh, en });
   const named = ({ person, agent, model, device, old }: CardOf) => nameAuthor(
     { person, ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(device ? { device } : {}), ...(old ? { device: device ?? null, old: { from: old } } : {}) },

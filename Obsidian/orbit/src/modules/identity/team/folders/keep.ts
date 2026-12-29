@@ -131,7 +131,7 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
 /** Only my own device moves my folders. Where somebody has moved a folder by hand, whoever sees it notes the new place, for everybody. */
 export function folders(context: Context, me: () => Member | undefined, changed: (caller: Speaker) => void) {
   let waits: Waiting | null = null, register: FileRegister | undefined;
-  context.items(fileRegister, ([item]) => { register = item?.code; });
+  context.defer(context.items(fileRegister, ([item]) => { register = item?.code; }));
   const has = context.has(files);
   const again = () => { if (has && me()) context.work.once("folders", "soon", turn => turn.call(keepFolders, {}).then(() => undefined)); };
   const seen = new Map<PersonId, Partial<Record<WhichFolder, string>>>();
@@ -146,8 +146,8 @@ export function folders(context: Context, me: () => Member | undefined, changed:
       if (folders.length) await turn.call(updateFolders, { folders });
     });
   };
-  context.live(memberFolders, {}, again);
-  context.settings([memberFolder, weeklyFolder], again);
+  context.defer(context.live(memberFolders, {}, again));
+  context.defer(context.settings([memberFolder, weeklyFolder], again));
   context.hear(filesChanged, ({ moved }) => {
     if (waits) again();
     const whole = moved.filter(one => one.folder);

@@ -6,11 +6,10 @@ export type Tool = "gh" | "git";
 export type Method = "token" | Tool;
 export const validLogin = (login: string) => /^[a-z0-9][a-z0-9-]{0,38}$/i.test(login);
 export const validToken = (token: unknown): token is string => typeof token === "string" && /^[\x21-\x7e]{8,1024}$/.test(token);
-let serial = 0;
 
 export async function probe(service: Processes, work: Context["work"], source: Tool, login: string, signal: AbortSignal): Promise<string | undefined> {
   const program = source + (service.windows ? ".exe" : ""), user = validLogin(login) ? login : "";
-  const deadline = new AbortController(), key = "github-source-" + ++serial;
+  const deadline = new AbortController(), key = "github-source-" + crypto.randomUUID();
   work.after(3000, key, async () => { deadline.abort(); });
   try {
     const { code, out } = await work.run({ signal: AbortSignal.any([signal, deadline.signal]), lane: "now" }, caller => service.run(

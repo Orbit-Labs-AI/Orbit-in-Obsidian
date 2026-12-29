@@ -53,8 +53,8 @@ export function fromNote(context: Context, changed: (caller: Speaker) => void): 
       tell({ path, people: [], trouble: "missing" }, turn);
     }
   });
-  context.settings([rosterNote], again);
-  context.items(noteMoments, ([item]) => { reader = item; if (item && noteAt(context.setting(rosterNote))) again(); });
+  context.defer(context.settings([rosterNote], again));
+  context.defer(context.items(noteMoments, ([item]) => { reader = item; if (item && noteAt(context.setting(rosterNote))) again(); }));
   context.hear(filesChanged, ({ files, moved }) => {
     const path = noteAt(context.setting(rosterNote)), same = (one: string) => folded(one) === folded(path);
     if (path && (files.some(one => same(one.path)) || moved.some(({ from, to }) => same(from) || same(to)))) again();

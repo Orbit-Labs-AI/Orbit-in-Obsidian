@@ -25,7 +25,6 @@ export class Failure extends Error {
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 type Timing = Pick<Context, "work" | "now" | "signal">;
 const no = (why: Exclude<ActRefusal, "unsure">, wait: { readonly says?: string; readonly until?: number } = {}): Reply => ({ is: "refused", why, ...wait });
-let serial = 0;
 
 function messageOf(text: string, secret: string): string | undefined {
   if (!text) return undefined;
@@ -65,6 +64,7 @@ export class Wire {
   readonly base: string;
   readonly graph: string;
   readonly #current: () => boolean;
+  #serial = 0;
 
   constructor(ctx: Timing, net: Net, token: string, api: string, current: () => boolean) {
     this.base = api;
@@ -131,7 +131,7 @@ export class Wire {
       if (!current() || life.aborted) return no("account");
       if (!/^\/(?!\/)/.test(path) || /[\\#\s]/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return no("refused");
       const url = path === "/graphql" ? this.graph : this.base + path;
-      const clock = new AbortController(), key = "forge-send-" + ++serial;
+      const clock = new AbortController(), key = "forge-send-" + ++this.#serial;
       const scope = AbortSignal.any([signal, life, clock.signal]);
       let sent = false;
       try {
