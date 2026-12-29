@@ -512,6 +512,15 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     tested: result.rows.filter(r => r.state === "tested").length,
     proven: result.rows.filter(r => r.state === "proven").length,
   };
+  const platformsMissingByModule: Record<string, number> = {};
+  let platformsMissing = 0;
+  for (const m of [...modules].sort((a, b) => a.id.localeCompare(b.id))) {
+    const missing = m.features.filter(f => f.platforms === undefined).length;
+    if (missing > 0) {
+      platformsMissingByModule[m.id] = missing;
+      platformsMissing += missing;
+    }
+  }
 
   return {
     input,
@@ -525,6 +534,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       contractsLoaded: contractsByModule.size + (orbitByModule.size ? 1 : 0),
       features: result.rows.length,
       ...counts,
+      platformsMissing,
+      platformsMissingByModule,
       originsOwned: ownedOrigins,
       originsUnmapped: origins.size - ownedOrigins,
       originsTotal: origins.size,

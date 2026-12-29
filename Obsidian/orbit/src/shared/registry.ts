@@ -2,11 +2,25 @@ export type Name = { readonly zh: string; readonly en: string };
 export type FeatureId<Module extends string = string> = `${Module}.${string}`;
 export type Solo = "hidden" | `changed: ${string}`;
 
+export const platforms = ["mac", "windows", "linux", "tablet", "phone"] as const;
+export type Platform = typeof platforms[number];
+export type PlatformKey = Platform | "mobile";
+export type PlatformNote = `another way: ${string}` | `no: ${string}`;
+export type PlatformExceptions =
+  | (Partial<Record<Platform, PlatformNote>> & { readonly mobile?: never })
+  | (Partial<Record<"mac" | "windows" | "linux", PlatformNote>> & {
+      readonly mobile: PlatformNote;
+      readonly tablet?: never;
+      readonly phone?: never;
+    });
+export type Platforms = "all" | PlatformExceptions;
+
 export type Feature<Module extends string = string> = Name & {
   readonly id: FeatureId<Module>;
   readonly what: string;
   readonly solo?: Solo;
   readonly level?: "advanced";
+  readonly platforms?: Platforms;
 };
 
 export const kinds = [
