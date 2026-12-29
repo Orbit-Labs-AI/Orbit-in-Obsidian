@@ -26,6 +26,11 @@ export const margin: readonly Proof[] = [
     await screen.rest(80);
     const open = await now(screen);
     assert.deepEqual([open.open, open.at, Math.round(open.all[1]!.top), open.text], ["c1", "c1", 8 * ROW, before.text]);
+    assert.ok(await screen.run(() => {
+      const card = getComputedStyle(document.querySelector(".orbit-margin-card[data-open]")!);
+      return card.boxShadow.includes("inset") && !card.boxShadow.includes("), ")
+        && getComputedStyle(document.querySelector(".orbit-margin-text")!).unicodeBidi === "plaintext";
+    }), "the open card has only an inset mark, and each passage follows its own direction");
     await screen.key("Escape");
     await screen.rest(80);
     const shut = await now(screen);
