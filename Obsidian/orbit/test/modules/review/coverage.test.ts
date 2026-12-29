@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { privateFolder } from "../../../src/contracts/guard.ts";
+import { noteLinks, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
 import {
   approveReview, checkReview, freeProperties, listReviews, reviews, reviewTexts, submitReview, versionOf,
   type ReviewCheckOutput,
 } from "../../../src/contracts/review.ts";
-import { updateSettings, type Module, type Operation, type Setup } from "../../../src/kernel/index.ts";
+import { offer, updateSettings, type Module, type Operation, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { changesOf, comparedWith } from "../../../src/modules/review/diff.ts";
+import { changesOf, comparedWith, shownWords } from "../../../src/modules/review/diff.ts";
+import { asked } from "../../../src/modules/review/follow.ts";
+import { Versions } from "../../../src/modules/review/versions.ts";
 import { reviewFor } from "../../../src/modules/review/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -24,10 +27,20 @@ const team = modules.filter(m => m.of.id !== "document").map((m): Module => {
 
 function desk(t: TestContext, body: string, assets: Record<string, string> = {}) {
   const world = new World(173), hub = new Hub(world);
-  const open = async (person: string) => {
+  const open = async (person: string, resolveNames = false) => {
     const device = new VaultDevice(world, team, person), { vault } = device;
     const setup = device.setup.bind(device);
-    device.setup = (): Setup => ({ ...setup(), workspace: { kind: "team", name: "Maps" } });
+    const links: NoteLinks = {
+      complete: true, usedBy: () => [], uses: () => [], watch: () => () => {},
+      leads(target) {
+        const filename = target.includes(".") ? target : target + ".md";
+        return [...vault.service.all()].find(file => file.path.endsWith("/" + filename))?.path ?? null;
+      },
+    };
+    device.setup = (): Setup => {
+      const base = setup();
+      return { ...base, workspace: { kind: "team", name: "Maps" }, services: [...base.services ?? [], ...resolveNames ? [offer(noteLinks, links)] : []] };
+    };
     for (const [file, words] of Object.entries({ [path]: body, ...assets })) vault.seed(file, words, 1000);
     const start = async () => {
       const orbit = await device.open();
@@ -50,6 +63,7 @@ function desk(t: TestContext, body: string, assets: Record<string, string> = {})
     const list = async () => (await call(listReviews, {})).out.reviews.find(r => r.path === path)!;
     return {
       device, vault, call, configure, check, submit, approve, sign, list, get me() { return orbit.me; },
+      colleague: (who: string) => world.finish(orbit.as({ person: who }, "window").call(checkReview, { path })),
       restart: async () => { await device.close(); orbit = await start(); },
     };
   };
@@ -63,14 +77,26 @@ function desk(t: TestContext, body: string, assets: Record<string, string> = {})
 const comparison = (row: ReviewCheckOutput) => JSON.stringify(changesOf(row, true));
 
 test("a synced picture with unchanged size and time is checked independently of the list; restoring the bytes restores approval", { tags: ["review.shown", "review.check"] }, async t => {
-  const { open, meet } = desk(t, caption, { [picture]: "north" }), a = await open(alice), b = await open(bob);
+  const { open, meet, world } = desk(t, caption, { [picture]: "north" }), a = await open(alice), b = await open(bob);
   await a.sign();
   await meet(a, b);
   await b.restart();
   assert.equal((await b.check()).approved, true);
   assert.equal((await b.list()).state, "approved");
+  const versions = new Versions(() => b.vault.service);
+  await versions.read([path], b.me, await b.device.register());
+  const states: (ReviewCheckOutput | null)[] = [];
+  const watcher = asked(versions, b.me, () => ({ path }), out => states.push(out));
+  t.after(() => watcher.end());
+  await world.run();
+  assert.equal(states.at(-1)?.approved, true);
   b.vault.seed(picture, "south", 1000);
   await b.list();
+  b.vault.edit(picture, "south", { is: "carrier" }, 1000);
+  await world.run();
+  const line = states.at(-1);
+  assert.equal(line?.state, "changed");
+  assert.match(JSON.stringify(shownWords(line!, true)), /Map\.png/);
   const changed = await b.check();
   assert.equal(changed.approved, false);
   assert.equal(changed.state, "changed");
@@ -78,6 +104,8 @@ test("a synced picture with unchanged size and time is checked independently of 
   assert.match(comparison(changed), /Map\.png/);
   assert.equal((await a.check()).approved, true);
   b.vault.edit(picture, "north", { is: "carrier" });
+  await world.run();
+  assert.equal(states.at(-1)?.approved, true);
   assert.equal((await b.check()).approved, true);
 });
 
@@ -124,11 +152,15 @@ test("a note embed is not a code example: edits, restoration, a missing note and
   a.vault.create(name, old + "![[Brief]]\n");
   const loop = await a.check();
   assert.equal(loop.approved, false);
-  assert.match(comparison(loop), /cycle|circle|recursive|循环|互相|嵌套/i);
+  await a.approve(loop.currentVersion!);
+  await a.restart();
+  const circular = await a.check();
+  assert.equal(circular.approved, false, "the back-reference must not silently pass the publishing check");
+  assert.ok(circular.unchecked?.length, "name the part that could not be checked");
 });
 
 test("the free list matches exact top-level property names, not spelling variants or body text; changing it never rewrites an answer", { tags: ["review.what-counts"] }, async t => {
-  const base = "---\nFee: 20\n---\nOpen\n", withStatus = "---\nStatus: Ready\nFee: 20\n---\nOpen\n";
+  const base = "---\nupdated: Initial\nFee: 20\n---\nOpen\n", withStatus = base.replace("Fee:", "Status: Ready\nFee:");
   const { open } = desk(t, base), a = await open(alice);
   const original = await a.sign();
   const stamp = () => [a.me.get(reviews, original.review)!.$.revision, ...[...a.me.all(reviewTexts)].map(r => r.$.revision)];
@@ -140,6 +172,7 @@ test("the free list matches exact top-level property names, not spelling variant
     assert.equal(now.approvedVersion, original.version);
   };
   assert.notEqual(versionOf(withStatus), versionOf(base));
+  await verify(base.replace("updated: Initial\n", ""), true);
   await verify(withStatus, true);
   await verify(withStatus.replace("Ready", "Done"), true);
   await verify(withStatus.replace("Status", "status"), false);
@@ -155,25 +188,30 @@ test("the free list matches exact top-level property names, not spelling variant
 });
 
 test("a private embed and an absent one give the same public answer without probing the private note or image", { tags: ["review.shown", "ops.check-access"] }, async t => {
-  const hidden = "Private/Forecast.md", image = "Private/Seal.png", secret = "not for circulation";
-  const body = "![[Private/Forecast]]\n![[Private/Seal.png]]\n";
-  const { open, meet } = desk(t, body), a = await open(alice), b = await open(bob);
+  const hidden = "Private/Acquisition/Forecast.md", image = "Private/Acquisition/Seal.png", secret = "not for circulation";
+  const body = "![[Forecast]]\n![[Seal.png]]\n";
+  const { open, meet } = desk(t, body), a = await open(alice), b = await open(bob, true);
   await a.submit([bob]);
   await meet(a, b);
   const read = b.vault.service.read, bytes = b.vault.service.bytes, opened: string[] = [];
   t.mock.method(b.vault.service, "read", (p: string) => { if (p !== path) opened.push(p); return read(p); });
   t.mock.method(b.vault.service, "bytes", (p: string) => { opened.push(p); return bytes(p); });
-  const absent = await b.check(false);
+  const absent = (await b.colleague(alice)).out;
   b.vault.seed(hidden, secret);
   b.vault.seed(image, secret);
-  const present = await b.check(false);
-  assert.deepEqual(opened, []);
-  assert.equal(present.currentVersion, absent.currentVersion);
-  assert.doesNotMatch(JSON.stringify(present), /Forecast|Seal\.png|not for circulation/);
+  const present = (await b.colleague(alice)).out;
+  assert.deepEqual(present, absent);
+  assert.doesNotMatch(JSON.stringify(present), /Acquisition|Private|not for circulation/);
   await b.approve(present.currentVersion!);
+  b.vault.edit(hidden, "revised private forecast");
+  b.vault.edit(image, "new private seal");
+  const after = (await b.colleague(alice)).out;
+  assert.equal(after.currentVersion, absent.currentVersion);
+  assert.equal(after.approved, false);
+  assert.deepEqual(opened, []);
   await meet(b, a);
   assert.equal((await a.check(false)).approved, false);
-  assert.doesNotMatch([...b.device.disk.names("log/")].map(key => b.device.disk.peek(key)).join(""), /not for circulation/);
+  assert.doesNotMatch(b.device.disk.names("log/").map(key => b.device.disk.peek(key)).join(""), /Acquisition|not for circulation/);
 });
 
 test("unverified parts beyond either budget are reported instead of passing an exact publishing check", { tags: ["review.shown", "review.check"] }, async t => {
@@ -189,7 +227,8 @@ test("unverified parts beyond either budget are reported instead of passing an e
     assert.ok(a.vault.counts.bytes - before <= (large ? 0 : 500));
     const answer = await a.check();
     assert.equal(answer.approved, false);
-    assert.match(comparison(answer), /500|50 MB|too many|too large|limit|无法|未能|超出|超过/i);
+    assert.ok(answer.unchecked?.includes(names.at(-1)!));
+    assert.match(comparison(answer), /couldn.t be checked|无法核对/i);
   }
 });
 
@@ -201,5 +240,6 @@ test("a live task block without its provider is described as unchecked and the t
   const later = await a.check();
   assert.equal(later.currentVersion, before.currentVersion);
   assert.equal(later.approved, false);
-  assert.match(comparison(later), /live|block|orbit|动态|组件|内容块/i);
+  assert.ok(later.unchecked?.includes("orbit"));
+  assert.match(comparison(later), /couldn.t be checked|无法核对/i);
 });
