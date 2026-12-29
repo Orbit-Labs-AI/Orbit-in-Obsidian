@@ -1,4 +1,5 @@
 import { alphainoModule } from "../../contracts/alphaino.ts";
+import { undoSteps } from "../../contracts/tool.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { chatHandlers } from "./chats.ts";
@@ -23,6 +24,12 @@ export default implement(alphainoModule, async context => {
       "alphaino.erase-copies": createAlphainoEraseCopy(context),
       "alphaino.erase-turn-dependents": createAlphainoTurnDependents(context),
     },
-    operations: { ...chatHandlers(context.me, context.workspace.kind === "team"), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) } },
+    operations: {
+      ...chatHandlers(context.me, context.workspace.kind === "team"),
+      ...page.operations,
+      ...sourceHandlers(context),
+      sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) },
+      undoRun: { run: async (input, from) => (await from.call(undoSteps, input)).out },
+    },
   };
 });

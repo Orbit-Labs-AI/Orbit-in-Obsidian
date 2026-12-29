@@ -1,4 +1,4 @@
-import { belowAnswer, BUILT_IN, isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { answerAskBack, askBacks, belowAnswer, BUILT_IN, desk, isActive, reasons, requests, requestsBy, requestsOn, resumeRequest, states, stopRequest, type AskBackRow, type RequestRow, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
 import { programKinds, stopPart, swarmParts, type ProgramKind, type SwarmPartRow } from "../../contracts/crew.ts";
 import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
@@ -6,7 +6,7 @@ import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Item, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Contribution, Disclosure, Native, StateMark, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Screens, type Surface, type Words,
+  ActionRow, Button, Contribution, Disclosure, Native, StateMark, TextField, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type KernelScreen, type Life, type Screens, type State, type Surface, type Words,
 } from "../../ui/index.ts";
 import { totalCost } from "./cost.ts";
 import { partRows } from "./swarm-view.ts";
@@ -23,6 +23,11 @@ const words = {
   about: ["{agent} 的请求", "Request to {agent}"],
   noBelow: ["回答下方的内容未能显示，回答已保留。", "What belongs below the answer could not be shown. The answer is still here."],
   stop: ["停止", "Stop"],
+  resume: ["继续", "Resume"],
+  resumeQuestionLabel: ["重新输入问题", "Re-enter question"],
+  resumeQuestionPlaceholder: ["请输入问题以继续", "Enter question to resume"],
+  cancel: ["取消", "Cancel"],
+  answerNow: ["立即回答", "Answer now"],
   undo: ["撤销回答", "Undo the answer"],
   copy: ["复制回答", "Copy the answer"],
   copied: ["回答已复制", "Answer copied"],
@@ -36,6 +41,8 @@ const words = {
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
+  askBackLabel: ["你的回答", "Your answer"],
+  askBackSend: ["回答并继续", "Answer and continue"],
   unreadOne: ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"],
   unread: ["有 {n} 条更新的回复没有读到", "{n} newer replies weren’t read"],
   partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
@@ -110,12 +117,18 @@ const isProgram = (agent: string): agent is ProgramKind => Object.hasOwn(program
 const agentOf = (agent: string): Words => isProgram(agent) ? both(programKinds[agent]) : agent === BUILT_IN ? ["AlphainO", "AlphainO"] : [agent, agent];
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
-function requestsView({ fields, screens }: Around, answering: Answering, { screen, stay, life, watch, live, ground, items }: Surface<any, Stay>): () => Child {
+function requestsView({ fields, screens }: Around, answering: Answering, { screen, stay, life, watch, live, ground, items }: Surface<KernelScreen, Stay>): () => Child {
   const { on, done, stops, beside, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const contributions = items<Item<{ readonly order: number }, { readonly draw: Draw }>>(belowAnswer);
   const below = (request: RequestKey): Child[] => !screens ? [] : contributions.value.toSorted((a, b) => a.data.order - b.data.order).map(item =>
     h(Contribution, { key: `${item.id} ${request}`, of: { module: item.module, load: async () => (await item.load()).draw }, ui: screens, input: { request }, cause: words.noBelow, density: "inline" }));
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
+  const currentSession = watch<string | null>(show => stay.items(desk, ([here]) => show(here?.code?.session ?? null)), null);
+  const otherWorking = live<RequestRow>(requests, () => {
+    const activeSession = currentSession.value;
+    const mine = new Set(found.value.map(r => r.request));
+    return { where: (row: RequestRow) => activeSession !== null && row.session === activeSession && row.state === "working" && !mine.has(row.request) };
+  });
   const became = live<KeptAnswer>(answers, () => {
     const mine = new Map(found.value.map(({ request, state }) => [request, state]));
     return { where: (row: KeptAnswer) => mine.has(row.request) && (row.whole || mine.get(row.request) !== "working") };
@@ -124,10 +137,31 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
     const roots = new Set(found.value.map(row => row.request));
     return { where: (row: SwarmPartRow) => roots.has(row.root) && !!row.title };
   });
+  const waitingQuestions = live<AskBackRow>(askBacks, () => {
+    const mine = new Set(found.value.map(row => row.request));
+    return { where: (row: AskBackRow) => mine.has(row.request) && row.state === "waiting" };
+  });
+  const askDrafts = new Map<string, State<string>>();
+  const askDraftFor = (row: AskBackRow): State<string> => {
+    let draft = askDrafts.get(row.askBack);
+    if (!draft) {
+      draft = state(row.defaultAnswer);
+      askDrafts.set(row.askBack, draft);
+    }
+    return draft;
+  };
   const kept = derived(() => became.value.filter(({ state }) => state === "kept"));
   const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
   const inspection = state<{ readonly request: RequestKey; readonly revision: string; readonly note: Awaited<ReturnType<typeof checkNote>> } | null>(null);
   const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
+  const reenter = state<ReadonlyMap<RequestKey, State<string>>>(new Map());
+  const setReenter = (request: RequestKey, open: boolean): void => {
+    const cur = reenter.peek();
+    if (cur.has(request) === open) return;
+    const next = new Map(cur);
+    if (open) next.set(request, state("")); else next.delete(request);
+    reenter.value = next;
+  };
 
   const el: HTMLElement = screen.el, keepFocus = (): void => {
     const { activeElement, body } = el.ownerDocument;
@@ -171,7 +205,7 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
   };
   /** At the end of a question there is no room for a reason: it is told like every other act that is done or not done at once. */
   const takeBack = (request: RequestKey) => async ({ event }: From): Promise<void> => {
-    try { await undoAt(answering, request, stay, retire(request))(screen.pressed(event)); } catch (error) {
+    try { await undoAt(answering, request, stay, retire(request))(screen.pressed(event) as Gesture | undefined); } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       return void toast(ground, { key: `undo ${request}`, text: [error.says.zh, error.says.en], tone: "warn" });
     }
@@ -253,12 +287,32 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     const canAgain = Boolean(again && is === "failed" && !answer && why !== "unclear" && (!again.ready || again.ready()));
+    const canResumeNow = row.resumable && is === "failed" && !pending;
+    const runningOther = is === "waiting" ? otherWorking.value[0] : undefined;
     return [
       h(ActionRow, { key: request, label: about, end: end && h(UnfoldingAction, { icon: "x", words: "icon", label: both(end.name), onPress: ({ event }: From) => { end.run(event); } }) },
         h(StateMark, { state: mark, label: fill(words.is, { agent, state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
+        runningOther && h(Button, { key: "answer-now", tone: "main", label: words.answerNow, onPress: act(request, async () => {
+          for (;;) try {
+            await stay.call(stopRequest, { request: runningOther.request, next: request });
+            return;
+          } catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
+        }) }),
         (is === "waiting" || is === "working" && !stops) && h(Button, { key: "stop", icon: "circle-stop", label: progress ? ["全部停止", "Stop all"] : words.stop, onPress: act(request, () => port.stop(request)) }),
+        canResumeNow && !reenter.value.has(request) && h(Button, { key: "resume", tone: "main", label: words.resume, onPress: act(request, async press => {
+          try {
+            await stay.call(resumeRequest, { request }, { press });
+          } catch (error) {
+            if (error instanceof Refusal && error.code === "need-question") {
+              setReenter(request, true);
+              trouble.value = { request, says: [error.says.zh, error.says.en] };
+              return;
+            }
+            throw error;
+          }
+        }) }),
         undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, () => {
           const remaining = new Set(undos.peek());
           remaining.delete(request);
@@ -267,6 +321,30 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
         canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
       ),
       progress,
+      ...(canResumeNow && reenter.value.has(request) ? (() => {
+        const draft = reenter.value.get(request)!;
+        return [
+          h(TextField, { key: `reenter-field ${request}`, label: words.resumeQuestionLabel, value: draft, placeholder: words.resumeQuestionPlaceholder }),
+          h(ActionRow, { key: `reenter-act ${request}`, label: words.resumeQuestionLabel },
+            h(Button, { key: "resume-submit", tone: "main", label: words.resume, onPress: act(request, async press => {
+              await stay.call(resumeRequest, { request, question: draft.peek() }, { press });
+              setReenter(request, false);
+            }) }),
+            h(Button, { key: "resume-cancel", label: words.cancel, onPress: () => { setReenter(request, false); trouble.value = null; } }),
+          ),
+        ];
+      })() : []),
+      ...waitingQuestions.value.filter(q => q.request === request).flatMap(q => {
+        const draft = askDraftFor(q);
+        return [
+          sentence(["{question}", "{question}"], { question: [q.question, q.question] }),
+          h(TextField, { key: `ask-field ${q.askBack}`, label: words.askBackLabel, value: draft, placeholder: [q.defaultAnswer, q.defaultAnswer] }),
+          h(ActionRow, { key: `ask-act ${q.askBack}`, label: words.askBackLabel },
+            ...q.options.map(option => h(Button, { key: `opt-${option}`, label: [option, option], onPress: () => { draft.value = option; } })),
+            h(Button, { key: "answer", tone: "main", label: words.askBackSend, onPress: act(request, press => stay.call(answerAskBack, { askBack: q.askBack, answer: draft.peek() }, { press })) }),
+          ),
+        ];
+      }),
       isActive(is) && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer, about) : [],
       ...done && answer?.state === "placed" && !row.answer?.startsWith("turn:") && !row.answer?.startsWith("comment:") ? below(request) : [],

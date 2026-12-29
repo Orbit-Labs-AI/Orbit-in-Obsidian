@@ -205,6 +205,11 @@ export const storeStatus = operation({
   input: shape({}),
   output: storeStatusOutput,
   example: { input: {} },
+  replaces: [
+    "team/orbit-identity/operation/store.status",
+    "team/orbit-identity/operation/journal.held",
+    "team/orbit-identity/operation/journal.capacity",
+  ],
 });
 
 export const storeCatalog = operation({
@@ -221,6 +226,7 @@ export const storeCatalog = operation({
   input: shape({}),
   output: storeCatalogOutput,
   example: { input: {} },
+  replaces: ["team/orbit-identity/operation/store.catalog"],
 });
 
 export const storeLayout = operation({

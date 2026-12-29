@@ -156,7 +156,7 @@ export function drawBelowAnswer(
                   onError: error => { trouble.value = errorWords(error); },
                   onToggleAsk: toggleAsk,
                 }),
-                drawUndoControls(surface, finishedRows, { request }, stayed, undoSummary, trouble),
+                drawUndoControls(surface, finishedRows, { request, plans: finishedRows.map(row => row.plan) }, stayed, undoSummary, trouble),
               ],
             }],
           }));
