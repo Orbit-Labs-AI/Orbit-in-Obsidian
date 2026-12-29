@@ -1,14 +1,14 @@
 import { journeys } from "./journeys.ts";
 import type {
-  AdapterName, BlameLine, Capability, Comment, JourneyId, Look, NamedCheck, Plan, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, Verdict, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Capability, Comment, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
 } from "./types.ts";
 
-export type { AdapterName, BlameLine, Capability, Comment, JourneyId, Look, NamedCheck, Plan, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, Verdict, VisibleComment, WordingPlace };
+export type { AdapterName, BlameLine, Capability, Comment, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace };
 export const sides = ["here", "mini"] as const;
 
 type Fields = Record<string, unknown>;
 
-const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments", "incoming-notes"]);
+const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments", "incoming-notes", "tasks", "decisions"]);
 const ADAPTERS = new Set<string>(["dev23", "orbit"]);
 
 const fields = (value: unknown): Fields => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : {});
@@ -57,8 +57,23 @@ function isUnprovenGap(value: unknown): value is UnprovenGap {
   return isText(capability) && CAPABILITIES.has(capability) && (step === undefined || isText(step)) && isNonEmpty(reason);
 }
 
+function isVaultFileEntry(value: unknown): value is VaultFileEntry {
+  const { path, sha256, size } = fields(value);
+  return isText(path) && isText(sha256) && isInt(size);
+}
+
+function isRecordSummary(value: unknown): value is RecordSummary {
+  const { id, text, author } = fields(value);
+  return [id, text, author].every(isText);
+}
+
+function isNotesMap(value: unknown): value is Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value as Fields).every(isText);
+}
+
 function isLook(value: unknown): value is Look {
-  const { threads, comments, shown, shownComments, note, noteShown, blame, places, conflictCards, sync } = fields(value);
+  const { threads, comments, shown, shownComments, note, noteShown, blame, places, conflictCards, sync, vaultFiles, notes, tasks, decisions } = fields(value);
   return (
     isInt(threads) &&
     Array.isArray(comments) && comments.every(isComment) &&
@@ -69,17 +84,23 @@ function isLook(value: unknown): value is Look {
     Array.isArray(blame) && blame.every(isBlameLine) &&
     Array.isArray(places) && places.every(isWordingPlace) &&
     isTexts(conflictCards) &&
-    isSyncSnapshot(sync)
+    isSyncSnapshot(sync) &&
+    (vaultFiles === undefined || (Array.isArray(vaultFiles) && vaultFiles.every(isVaultFileEntry))) &&
+    (notes === undefined || isNotesMap(notes)) &&
+    (tasks === undefined || (Array.isArray(tasks) && tasks.every(isRecordSummary))) &&
+    (decisions === undefined || (Array.isArray(decisions) && decisions.every(isRecordSummary)))
   );
 }
 
 function isChecks(value: unknown): value is ReportChecks {
   if (value === undefined) return true;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const { remoteUnchangedBeforeReopen, cutOffReachedRemote } = value as Fields;
+  const { remoteUnchangedBeforeReopen, cutOffReachedRemote, hereLidClosed, miniLidClosed } = value as Fields;
   return (
     (remoteUnchangedBeforeReopen === undefined || isBool(remoteUnchangedBeforeReopen)) &&
-    (cutOffReachedRemote === undefined || isBool(cutOffReachedRemote))
+    (cutOffReachedRemote === undefined || isBool(cutOffReachedRemote)) &&
+    (hereLidClosed === undefined || isBool(hereLidClosed)) &&
+    (miniLidClosed === undefined || isBool(miniLidClosed))
   );
 }
 
@@ -115,6 +136,12 @@ function planDoubt(plan: Plan): string | null {
       if (!isNonEmpty(plan.words?.[side]?.[field])) {
         return `the plan is incomplete: missing ${side} ${field}`;
       }
+    }
+  }
+  if (plan.journey === "day-of-work") {
+    if (!isNonEmpty(plan.orderSeed)) return "the plan is incomplete: missing orderSeed for day-of-work";
+    if (!Array.isArray(plan.dayActions) || plan.dayActions.length !== 20) {
+      return "the plan is incomplete: day-of-work requires 20 planned actions (10 per side)";
     }
   }
   return null;
