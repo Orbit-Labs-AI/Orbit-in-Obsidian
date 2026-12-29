@@ -1,7 +1,7 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
 import type { Operation, Writes } from "../declare.ts";
-import type { AnyCollection, FieldOf, KeyOf, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
-import { plain, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
+import type { AnyCollection, FieldOf, KeyOf, Look, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
+import { plain, privateRead, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
 import type { Store } from "./store.ts";
 import { freeze, GONE, ORDER, same, type Table } from "./table.ts";
 
@@ -41,12 +41,14 @@ export class Tx {
   readonly #seed: string | undefined;
   readonly #random: (length: number) => string;
   readonly #within: Within;
+  readonly #visible: (() => Look) | undefined;
+  readonly #read: Omit<Look, "by">;
   readonly #edits = new Map<string, Edit>();
   #made = 0;
   #open = true;
   #settling = false;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp) {
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -54,10 +56,18 @@ export class Tx {
     this.#random = random;
     this.#owned = owned;
     this.#within = within;
+    this.#visible = visible;
+    this.#read = read;
+  }
+
+  get visible(): Look {
+    this.#check();
+    if (!this.#visible) throw new Refusal("failed", "a caller is required");
+    return this.#visible();
   }
 
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }
-  nameOf(key: string): string { this.#check(); return this.#store.nameOf(key); }
+  nameOf(key: string): string { this.#check(); return this.visible.nameOf(key); }
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
   expect(revision: Revision): void {
     this.#check();
@@ -69,24 +79,24 @@ export class Tx {
     this.#settling ||= operation.id === "ops.resolve-conflict";
     this.#required.push(...operation.writes ?? []);
   }
-  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
-  deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.deleted(of, key); }
-  deletedOf<C extends AnyCollection>(of: C) { return this.#store.lookUp.deletedOf(of); }
-  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#store.lookUp.wrote(of, key, field, member); }
+  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read.fate(of, key); }
+  deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read.deleted(of, key); }
+  deletedOf<C extends AnyCollection>(of: C) { return this.#read.deletedOf(of); }
+  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#read.wrote(of, key, field, member); }
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
     this.#check();
     const edit = this.#edits.get(of.id + "/" + id);
-    return (edit ? edit.shown : this.#store.table(of).get(id)) as Rec<C> | undefined;
+    return edit ? edit.shown as Rec<C> | undefined : this.#read.get(of, id);
   }
   need<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> {
     const found = this.get(of, id);
     if (found) return found;
-    throw new Refusal("missing", "the record is not here", { in: of.id, id, fate: this.fate(of, id) });
+    throw privateRead();
   }
   *all<C extends AnyCollection>(of: C): Iterable<Rec<C>> {
     this.#check();
     const table = this.#store.table(of);
-    for (const row of table.all()) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    for (const row of this.#read.all(of)) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
     for (const edit of this.#edits.values()) if (edit.table === table && edit.shown) yield edit.shown as Rec<C>;
   }
   #edit(of: AnyCollection, id: string): Edit {
@@ -95,7 +105,7 @@ export class Tx {
     if (typeof id !== "string" || !id || id.length > 200) throw new Refusal("invalid", "an ID has 1 to 200 characters");
     const key = of.id + "/" + id, table = this.#store.table(of);
     let edit = this.#edits.get(key);
-    if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: table.get(id), force: new Set() });
+    if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: this.#read.get(of, id), force: new Set() });
     return edit;
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
@@ -253,9 +263,18 @@ export class Tx {
     const current = viewed(table.revision(id));
     for (const key of covered) fields.add(key);
     if (judges || fields.has(GONE)) fields.add("$incomplete");
-    const changed = [...fields].filter(key => differs(expected[2], current[2], key));
+    const changed = [...fields].filter(field => {
+      const member = of.fields[field]?.merges === "persons" && !covered.has(field);
+      return differs(expected[2], current[2], member ? field + "/" + this.by.person : field);
+    });
     if (changed.length || (fields.has(GONE) && expected[3] !== current[3])) throw new Refusal("changed", "the record changed since it was shown", { in: of.id, id, fields: changed });
     return true;
+  }
+
+  get device(): string | undefined {
+    const first = this.#edits.values().next().value?.table.of, declared = this.#required[0];
+    if (!first && declared?.place === "device" && this.#required.every(rule => rule.in === declared.in)) return declared.in;
+    return first?.place === "device" && [...this.#edits.values()].every(e => e.table.of === first) ? first.id : undefined;
   }
 
   async end(): Promise<Change[]> {
@@ -271,7 +290,11 @@ export class Tx {
         if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
         if (!seen && heads.length > 1 && table.rivals(id).some(r => r.field === path)) throw new Refusal("conflict", "review every value before replacing it", { in: table.of.id, id, field: path, values: heads.map(h => h.stamp.act) });
       }
-      if ((!made && !old && !Object.keys(set).length) || (made && set[GONE])) continue;
+      if (!made && !old && !Object.keys(set).length) {
+        if (this.#visible?.().fate(table.of, id) === "unknown") throw privateRead();
+        continue;
+      }
+      if (made && set[GONE]) continue;
       const change = table.change(id, set, made, original);
       if (old) {
         const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);

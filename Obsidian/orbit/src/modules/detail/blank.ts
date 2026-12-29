@@ -1,5 +1,5 @@
-import { blanks, dropBlank, keepBlank, type Act, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
-import type { Gesture, Key, Name, Stay } from "../../kernel/index.ts";
+import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
+import type { Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
@@ -22,6 +22,7 @@ export class Blank {
   readonly trouble = state<Name | null>(null);
   readonly busy = state(false);
   readonly #ports: Ports;
+  readonly #send: Send;
   readonly #end = new AbortController();
   readonly #takes: ReadonlySet<string>;
   readonly #first: string;
@@ -29,13 +30,14 @@ export class Blank {
   #timer: (() => void) | null = null;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
-  #making: Promise<unknown> = Promise.resolve();
+  #making: Promise<Name | null> = Promise.resolve(null);
   #creating: Promise<Key | null> | null = null;
   #full = false;
   mayLeave = false;
 
   constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, wait: Wait, kept = false) {
     this.#ports = ports;
+    this.#send = sends(ports.stay, event => ports.pressed(event));
     this.key = key;
     this.data = data;
     this.code = code;
@@ -67,27 +69,35 @@ export class Blank {
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
   make(name: string, words: string, event?: unknown): Promise<boolean> {
     if (this.busy.peek()) return Promise.resolve(false);
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
-    const making = this.#ports.stay.call(by, input, press && { press }).then(({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return true; }, (error: unknown) => { this.trouble.value = reasonOf(error); return false; });
-    this.#making = Promise.all([this.#making, making]);
-    return making;
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    const making = Promise.resolve(this.#send({ by, input }, event)).then(
+      ({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return null; },
+      (error: unknown) => this.trouble.value = reasonOf(error),
+    );
+    const chain = Promise.all([this.#making, making]).then(([before, now]) => {
+      if (this.#making === chain) this.#making = Promise.resolve(null);
+      return now ?? before;
+    });
+    this.#making = chain;
+    return making.then(failed => failed === null);
   }
 
   create(event: unknown): Promise<Key | null> {
     if (this.busy.peek()) return Promise.resolve(null);
-    const { by, missing } = this.data.creates!, press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
+    const { missing } = this.data.creates!;
     if (this.missing) { this.trouble.value = missing; return Promise.resolve(null); }
     this.busy.value = true;
     this.trouble.value = null;
-    return this.#creating = this.#create(press);
+    return this.#creating = this.#create(event);
   }
-  async #create(press: Gesture | undefined): Promise<Key | null> {
+  async #create(event: unknown): Promise<Key | null> {
     const { by, act, made } = this.data.creates!;
     try {
-      await this.#making;
+      const failed = await this.#making;
+      if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
       const values = given(this.values.peek());
-      const { out } = await this.#ports.stay.call(by, (act as unknown as (values: Values) => Act)(values).input, { key: this.key, ...(press && { press }) });
+      const { out } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
       return (made as (out: unknown) => Key)(out);
     } catch (error) {

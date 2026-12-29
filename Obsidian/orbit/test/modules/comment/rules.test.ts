@@ -277,6 +277,10 @@ test("authorship edit rules keep personal words out of agent reach", { tags: ["c
   assert.equal(mayChange(stamped(me), me, () => false, "dev-1"), true);
   assert.equal(mayChange(stamped(me), me, () => true, "dev-other"), true);
   assert.equal(mayChange(stamped(myAgent), myAgent, () => true, "dev-other"), false);
+  const missingAuthor = { $: { made: { act: "w.2", n: 2, at: "2026-12-29T00:00:00.000Z", device: "dev-1" } } };
+  const nullDevice = { $: { made: { act: "w.3", n: 3, at: "2026-12-29T00:00:00.000Z", by: ann, device: null } } };
+  assert.equal(mayChange(missingAuthor as any, ann, () => true, "dev-1"), false);
+  assert.equal(mayChange(nullDevice as any, ann, () => true, "dev-1"), false);
 });
 
 test("standingOf distinguishes open, resolved and resolved before an unseen reply", { tags: ["comment.resolve"] }, () => {

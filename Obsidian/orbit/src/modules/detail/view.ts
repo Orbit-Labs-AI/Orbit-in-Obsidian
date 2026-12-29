@@ -1,6 +1,8 @@
-import { placesOf, type Choice, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
+import { newsOf, questionWords } from "../../shared/question.ts";
 import {
   ActionRow, Advanced, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type PickerOption, type Property, type State, type ToolbarAction, type Words,
@@ -24,14 +26,13 @@ const words = {
   loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
   deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
   since: ["打开之后，别人改了：{names}。", "Since you opened it, others have changed: {names}."], sinceAlone: ["打开之后，在别处改过：{names}。", "Since you opened it, this was changed elsewhere: {names}."],
-  anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"], seen: ["我看过了", "I have seen it"], again: ["提问之后又有变化：{what}。看过再决定。", "Something changed after the question was asked: {what}. Look at it before you decide."],
-  gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], drop: ["先不", "Not now"], withThis: ["{name}，连同这 1 项", "{name}, with this one"], withThese: ["{name}，连同这 {n} 项", "{name}, with these {n}"], withChosen: ["{name}，连同选中的 {n} 项", "{name}, with the {n} chosen"], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
-  changed: ["“{title}”改了", "{title} changed"], came: ["“{title}”是新加的", "{title} was added"], went: ["“{title}”不在了", "{title} is gone"], many: ["还有 {n} 项", "{n} more"],
+  anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
+  withThis: ["{name}，连同这 1 项", "{name}, with this one"], withThese: ["{name}，连同这 {n} 项", "{name}, with these {n}"], withChosen: ["{name}，连同选中的 {n} 项", "{name}, with the {n} chosen"], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
-  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], yes: ["是", "Yes"],
+  keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null }
@@ -60,7 +61,6 @@ abstract class View {
   readonly screen: Screen;
   readonly source: Source;
   readonly workspace: Workspace;
-  readonly typed: Readonly<Record<string, State<string>>>;
   readonly asked: Readonly<Record<string, State<string>>>;
   readonly life: Life;
 
@@ -70,9 +70,7 @@ abstract class View {
     this.workspace = workspace;
     this.life = life;
     const names = Object.keys(source.data.fields);
-    this.typed = Object.fromEntries(names.map(name => [name, state("")]));
     this.asked = Object.fromEntries([...names, ...parts].map(name => [name, state("")]));
-    life.effect(() => { const values = source.values(); for (const name of names) this.typed[name]!.value = text(values[name]); });
   }
 
   nameOf(name: string): Words { return pair(nameOfField(this.source.data.fields[name]!, this.workspace)); }
@@ -86,7 +84,7 @@ abstract class View {
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(this.source.data.fields[name]!.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
-  async commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { if (await this.source.change(name, value, event, seen) === false) this.typed[name]!.value = text(this.source.values()[name]); }
+  commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { return this.source.change(name, value, event, seen); }
 
   picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => void } = {}): Child {
     const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
@@ -105,7 +103,7 @@ abstract class View {
   hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen() }; }
   opened(name: string, close: () => void): Child { return h(Opened, { hold: () => this.hold(name), draw: held => this.control(name, close, held) }); }
   control(name: string, close: () => void, held = this.hold(name)): Child {
-    const { type } = this.source.data.fields[name]!, label = this.nameOf(name), typed = this.typed[name]!, control = controlOf(type), value = () => this.source.values()[name];
+    const { type } = this.source.data.fields[name]!, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.commit(name, id, event, held.seen); close(); } });
     if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.commit(name, day || null, undefined, held.seen); }, onClose: close });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => { void this.commit(name, had ? null : one, event, held.seen); }, close,
@@ -114,22 +112,22 @@ abstract class View {
       return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }, event); }, close,
         { multiple: true, ...(control === "words" && { make: (words: string, event: Event) => { void this.commit(name, { add: [words] }, event); } }) });
     }
-    return h(PlainField, { label, value: typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null); close(); } });
+    return h(PlainField, { label, value: held.typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen); close(); } });
   }
 
-  word(name: string): Child {
+  word(name: string): Child | Words {
     const field = this.source.data.fields[name]!, said = this.said(name, this.source.values()[name]), missing = pair(field.empty ?? nameOfField(field, this.workspace));
-    if (!field.write || !this.source.may(name)) return sentence(said ?? missing, {});
+    if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
-  sentence(words: Name, stateWord: Child): Child {
+  sentence(words: Name, stateWord: Child | Words): Child {
     return sentence(pair(words), Object.fromEntries(placesOf(words.en).map(place => [place, place === "state" ? stateWord : this.word(place)])) as never);
   }
   facts(names: readonly string[], label: Words = words.facts): Child {
     const values = this.source.values(), properties = names.map((name): Property => {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
       return field.write && this.source.may(name) ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
-        : { id: name, name: this.nameOf(name), draw: said ?? words.nothing };
+        : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }
@@ -146,6 +144,12 @@ abstract class View {
   }
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", stay.me, stay.workspace.name, this.source.key, field]; }
 }
+
+function arrangedOf(page: Page) {
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
+}
+export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
 
 export class PageView extends View {
   readonly page: Page;
@@ -216,8 +220,14 @@ export class PageView extends View {
 
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
-    const { by, at } = stamp, time = new Date(at), when = both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    return !by.agent && this.workspace === "solo" ? when : fill(words.wroteBy, { who: asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)), when });
+    const by = authorOf(stamp), at = writtenAt(stamp);
+    const when = at ? (() => {
+      const time = new Date(at);
+      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+    })() : null;
+    if (this.workspace === "solo" && !by?.agent) return when ?? words.unknownOrigin;
+    const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
+    return when ? fill(words.wroteBy, { who, when }) : who;
   }
   version({ path, field }: Rival, { value }: Version): Words {
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
@@ -268,27 +278,31 @@ export class PageView extends View {
       add,
       this.rare().length > 0 && h(Button, { key: "all", icon: "ellipsis", label: words.all, onPress: menu(() => this.rare()) }));
   }
+  states(): readonly MenuLine[] {
+    const now = this.page.now.value;
+    return now?.fate !== "here" ? [] : now.steps.filter(step => !step.destroys).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) }));
+  }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
-    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
   question(): Child {
     const question = this.page.question.value;
     if (!question) return undefined;
-    const { step, again, gone, differs, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
-    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: words.gone, exits: [{ label: words.close, onPress: drop }] });
-    const along = step.along?.items ?? [], what = differs.map(one => fill(words[one.is], { title: one.title })), few = what.slice(0, 5), rest = what.length - few.length;
-    const changes: Words = [[...few.map(one => one[0]), ...rest ? [fill(words.many, { n: rest })[0]] : []].join("、"), [...few.map(one => one[1]), ...rest ? [fill(words.many, { n: rest })[1]] : []].join(", ")];
+    const { step, again, gone, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
+    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: drop }] });
+    const along = step.along?.items ?? [];
     return [
-      again ? h(AlertBar, { key: "question", tone: "warn", text: fill(words.again, { what: changes }), exits: [{ label: words.seen, onPress: () => { this.page.look(); } }, { label: words.drop, onPress: drop }] })
+      again ? h(AlertBar, { key: "question", tone: "warn", text: pair(newsOf(question)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }, { label: pair(questionWords.drop), onPress: drop }] })
         : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
       along.length > 0 && sentence(pair(step.along!.name), {}),
       along.length > 0 && list<Seen>({ ...this.along(step), rows: along, ...(!step.along!.whole && { chosen: this.chosen }) }),
+      ...(step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       !again && (step.words ? this.reason(step) : h(ActionRow, { key: "answer", label: name },
-        h(Button, { key: "yes", icon: step.icon, tone: "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
-        h(Button, { key: "no", label: words.drop, onPress: drop }))),
+        h(Button, { key: "yes", icon: step.icon, tone: step.destroys ? "danger" : "main", label: this.yes(name, step), onPress: (from: From) => this.page.confirm("", this.chosen.peek(), from.event) }),
+        h(Button, { key: "no", label: pair(questionWords.drop), onPress: drop }))),
     ];
   }
   answer(event: unknown): boolean {
@@ -312,7 +326,7 @@ export class PageView extends View {
       const label = screen.say(pair(asked!.name));
       const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? { zh: words.gone[0], en: words.gone[1] })) },
+        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
       });
       life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
       composer.field.focus();
@@ -368,21 +382,17 @@ export class PageView extends View {
     }, this.mark(name), list({ ...this.rows(part), rows }));
   }
 
-  readonly arranged = derived(() => {
-    const { page } = this, values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
-    return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), this.workspace);
-  });
+  readonly arranged = derived(() => arrangedOf(this.page));
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
-    const { main, facts, add, advanced, sentence: said } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" }), steps = now.fate === "here" ? now.steps : [];
-    const stateWord = steps.length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => steps.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), onPress: (from: From) => this.take(step, from) }))) as never } }) : sentence(pair(shown.state.words), {});
+    const { main, facts, add, advanced, sentence: said } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
+    const stateWord = this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     const parts = (names: readonly string[]) => names.map(name => this.part(page.parts.find(part => part.name === name)!));
     return [
       this.sentence(said.words, stateWord),
-      now.fate === "deleted" && h(AlertBar, { key: "deleted", tone: "warn", text: words.deleted }),
-      ...shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
+      now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
       this.rivals(),
       this.troubles(),
       page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
@@ -390,6 +400,9 @@ export class PageView extends View {
       ...parts(main),
       advanced.length > 0 && h(Advanced, { key: "advanced", holds: words.advanced, place: `detail.${page.data.kind}` }, this.facts(advanced, words.advanced)),
     ];
+  }
+  gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {
+    return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && !this.page.question.value && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
   }
   aside(): Child {
     const { beside } = this.arranged.value;

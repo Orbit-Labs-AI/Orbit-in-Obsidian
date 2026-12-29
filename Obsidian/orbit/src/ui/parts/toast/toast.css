@@ -9,6 +9,31 @@
     inline-size: min(26em, calc(100vw - 24px));
   }
 
+  .orbit-toast[data-corner$="start"] {
+    inset-inline: 16px auto;
+    justify-items: start;
+  }
+
+  .orbit-toast[data-corner^="above"] {
+    inset-block: 40px auto;
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+
+  .orbit-toast[data-corner="above-start"] {
+    align-items: flex-start;
+  }
+
+  .orbit-toast[data-asks] * {
+    pointer-events: none;
+  }
+
+  .orbit-toast:not([data-asks]) > .orbit-toast-card[data-waits] {
+    position: absolute;
+    visibility: hidden;
+  }
+
   .orbit-toast-card {
     display: flex;
     align-items: center;
@@ -55,6 +80,7 @@
     background: var(--orbit-ground);
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+    pointer-events: auto;
   }
 
   .orbit-toast[data-place="foot"] {
@@ -83,6 +109,10 @@
       inset-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
       inset-inline: 12px;
       inline-size: auto;
+    }
+
+    .orbit-toast[data-place="corner"][data-corner^="above"] {
+      inset-block: calc(12px + env(safe-area-inset-top, 0px)) auto;
     }
 
     .orbit-toast-card {

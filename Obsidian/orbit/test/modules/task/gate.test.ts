@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cancelTask, createTask, deleteTask, finishTask, submitTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { contract, implement, operation, resolveConflict, undo, writes } from "../../../src/kernel/index.ts";
-import { Device, module, only, two } from "./fixture.ts";
+import { Device, detail, editor, module, only, two } from "./fixture.ts";
 
 for (const [label, op] of [["finish", finishTask], ["delete", deleteTask]] as const) {
   test(`#1994: even without a prior submission, ${label} needs expect`, async () => {
@@ -91,7 +92,7 @@ for (const [id, from, to] of [
     legacy(tx: any, { tasks: ids }: any) { tx.change(tasks, ids[0], { status: to }); return { tasks: ids }; },
   } })) }) };
   const world = new World(41), hub = new Hub(world);
-  const a = new Device(world, [module], "gh-alice"), b = new Device(world, [old], "gh-bob");
+  const a = new Device(world, [module, detail, editor], "gh-alice"), b = new Device(world, [old], "gh-bob");
   const meet = async () => { for (let n = 0; n < 2; n++) for (const device of [a, b]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
   for (const device of [a, b]) { await device.open(); await world.finish(device.orbit.part("task").start()); }
   const key = (await world.finish(a.orbit.me.call(module.of.operations.createTask, { title: "Old and new" }))).out.tasks[0]!;
@@ -101,7 +102,7 @@ for (const [id, from, to] of [
   await world.finish(agent.call(legacy, { tasks: [key] }, { expect: b.orbit.me.get(tasks, key)!.$.revision }));
   assert.equal(b.orbit.me.get(tasks, key)!.status, to);
   await meet();
-  assert.deepEqual([a.orbit.me.get(tasks, key)!.status, a.orbit.me.wrote(tasks, key, "status")!.by.agent?.id], [to, "alphaino"]);
+  assert.deepEqual([a.orbit.me.get(tasks, key)!.status, authorOf(a.orbit.me.wrote(tasks, key, "status"))?.agent?.id], [to, "alphaino"]);
   for (const device of [a, b]) await device.close();
 });
 
@@ -118,4 +119,16 @@ test("undo cannot bypass the current editing policy or delete a task made by som
   await meet();
   await assert.rejects(bob.me(undo, { act: create }, { expect: bob.get(other).$.revision, press: bob.orbit.press() }), only("not-allowed|forbidden"));
   assert.equal(bob.get(other).title, "Another");
+});
+
+test("work-13: undo cannot restore an open subtask below a finished parent", { skip: "Awaits module access registering mayChangeTask via access.record-rules (finding work-13, #4310)" }, async () => {
+  const { alice, bob, key: parent, meet } = await two();
+  const child = (await alice.me(createTask, { title: "Child", parent })).out.tasks[0]!;
+  await meet();
+  const { act } = await alice.me(deleteTask, { tasks: [child] }, { expect: alice.get(child).$.revision });
+  await meet();
+  await bob.me(finishTask, { tasks: [parent] }, { expect: bob.get(parent).$.revision, press: bob.orbit.press() });
+  await meet();
+  await assert.rejects(alice.me(undo, { act: act! }, { press: alice.orbit.press() }), only("parent-closed"));
+  assert.equal(alice.orbit.me.fate(tasks, child), "deleted");
 });

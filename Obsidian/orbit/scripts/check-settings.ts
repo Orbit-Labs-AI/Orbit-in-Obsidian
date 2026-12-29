@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { speaksOf } from "../src/modules/config/pages.ts";
+import { speaksOf } from "../src/modules/config/speaks.ts";
 
 export interface RegisterSetting {
   readonly id: string;
@@ -518,7 +518,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
       if (place.group.as === "checks" && s.type.kind !== "flag") fail(`${ctx}: a list of checks holds only switches`);
       const alone = s.when?.workspace !== "team" && place.page.when?.workspace !== "team";
       if (alone) {
-        for (const entry of [s.name, s.what, ...Object.values(s.says ?? {})]) {
+        for (const entry of [s.name, s.what, ...s.words ?? [], ...Object.values(s.says ?? {})]) {
           if (/成员|团队|维护者/.test(entry.zh) || /\b(members?|team|maintainers?)\b/i.test(entry.en)) {
             fail(`${ctx}: somebody who works alone would read ${JSON.stringify(entry)}`);
           }

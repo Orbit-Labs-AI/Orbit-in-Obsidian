@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { checkDocs, codeOf, documents, markdown, read, repoFiles } from "./helpers/docs.mjs";
 
-const sourceFile = file => /\.(?:[cm]?js|css|json|sh|ps1|command|cmd|ya?ml)$/.test(file)
+const sourceFile = file => /\.(?:[cm]?[jt]s|css|json|sh|ps1|command|cmd|ya?ml)$/.test(file)
   && !/(?:^|\/)(?:main\.js|docs-allowlist\.json)$|\/(?:allowlists|locales\/personal)\//.test(file);
 const filename = /^(?:[\w@.-]+\/)*[\w@.-]+\.(?:[cm]?js|css|sh|ps1|cmd|command|ya?ml|json|md)$/;
 const builds = /(?<![\d.])(?:v?(?:0\.\d+\.\d+(?:-dev\.\d+)?|\d+\.\d+\.\d+-dev\.\d+)|dev\.\d+)(?![\d.]?\d)/gi;

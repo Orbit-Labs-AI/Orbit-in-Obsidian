@@ -1,6 +1,13 @@
 import { command, contract, flag, implement, list, one, operation, setting, shape, text, view, way, whole, type Module, type Setting, type Type } from "../../../src/kernel/index.ts";
 import { screens } from "../../../src/ui/host.ts";
 
+const access = contract({ id: "access", name: { zh: "权限", en: "Access" }, when: { workspace: "team" } });
+const roster = contract({ id: "roster", name: { zh: "名单", en: "Roster" }, needs: [access] });
+export const teamModules: readonly Module[] = [
+  { of: access, load: async () => ({ default: implement(access, () => ({})) }) },
+  { of: roster, load: async () => ({ default: implement(roster, () => ({})) }) },
+];
+
 type Row = { readonly id: string; readonly page: string; readonly group: string; readonly type: { readonly kind: string; readonly options?: any; readonly min?: number; readonly max?: number } } & Record<string, unknown>;
 const typed = ({ kind, options, min = 0, max = 200 }: Row["type"]): Type<any> =>
   kind === "flag" ? flag() : kind === "one" ? one(options) : kind === "whole" ? whole(min, max) : kind === "list" ? list(text(200), max) : text(max);

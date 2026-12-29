@@ -1,7 +1,7 @@
 import { state, type Ground, type Live, type State } from "../../component.ts";
 import type { End, Life } from "../../life.ts";
 import type { From } from "../../press.ts";
-import type { Words } from "../../words.ts";
+import { fill, type Words } from "../../words.ts";
 
 export type ToastSpec = {
   /** What it is about, such as `task:T-42`. A newer message about the same takes the place of the older one. */
@@ -20,6 +20,8 @@ export type Note = {
   /** Its action is under way. */
   readonly busy: State<boolean>;
   work: Promise<void>;
+  /** Whether a screen reader has heard it. */
+  told: boolean;
   /** Where it stands now; null when it is gone. */
   shelf: Shelf | null;
   left: number; since: number; end: End | null;
@@ -27,16 +29,23 @@ export type Note = {
 
 /** Where messages stand: a corner of the window, or the last line of a view. */
 export type Stand = {
-  /** So many stand there at once; the older ones wait behind them, and their time waits too. */
-  readonly most: Live<number>;
+  /** So many stand there at once at most. */
+  readonly cap: Live<number>;
+  /** So many have room there now; the older ones wait behind them, and their time waits too. */
+  readonly most: State<number>;
   /** Shows the place; its life counts the time of the messages. */
   open(): Life | null;
   /** Nothing is left to show. */
   close(): void;
 };
 
-const SHORT_MS = 4_000, LONG_MS = 10_000, READ_MS = 70;
+/** Said aloud once; after SAID_MS it would only stand in the page a second time for a screen reader. */
+const SHORT_MS = 4_000, LONG_MS = 10_000, READ_MS = 70, SAID_MS = 3_000;
+const FAILED: Words = ["“{what}”没有完成，可以再试一次。", "“{what}” did not work. You can try again."];
 let serial = 0;
+
+/** What the message says now, and how. */
+export const saying = ({ spec: { action, text, tone = "ink" }, failed }: Note) => failed.value ? { text: fill(FAILED, { what: action!.label }), tone: "crit" } as const : { text, tone };
 
 const timeOf = ({ text, action, tone, lasting }: ToastSpec) => lasting ? Infinity : Math.max(action || tone === "crit" ? LONG_MS : SHORT_MS, Math.max(...text.map(words => words.length)) * READ_MS);
 const same = (a: Words, b: Words) => a[0] === b[0] && a[1] === b[1];
@@ -45,20 +54,23 @@ const same = (a: Words, b: Words) => a[0] === b[0] && a[1] === b[1];
 export function act(note: Note, run: () => unknown, report: (error: unknown) => void): Promise<void> {
   if (note.busy.peek()) return note.work;
   const work = async () => {
-    try { await run(); note.shelf?.close(note); } catch (error) { note.failed.value = true; report(error); } finally { note.busy.value = false; note.shelf?.settle(); }
+    try { await run(); note.shelf?.close(note); } catch (error) { note.failed.value = true; note.told = false; report(error); } finally { note.busy.value = false; note.shelf?.settle(); }
   };
   note.busy.value = true;
   note.shelf?.settle();
   return note.work = work();
 }
 
-/** The messages of one place. A note counts down only while it can be seen, its action rests, nobody points at it, nothing in it has the focus and the place is in sight. */
+/** The messages of one place. A note counts down only while it can be used, its action rests, nobody points at it and nothing in it has the focus. */
 export class Shelf {
   readonly notes = state<readonly Note[]>([]);
+  /** What a screen reader is told now. */
+  readonly said = state<readonly ReturnType<typeof saying>[]>([]);
   readonly stand: Stand;
   readonly #ground: Ground;
   readonly #held = new Set<string>();
   #life: Life | null = null;
+  #silence: End = () => {};
 
   constructor(ground: Ground, stand: (shelf: Shelf) => Stand) {
     this.#ground = ground;
@@ -67,7 +79,7 @@ export class Shelf {
 
   add(spec: ToastSpec): Note {
     const notes = this.notes.peek(), other = notes.find(note => spec.key !== undefined ? note.spec.key === spec.key : note.spec.key === undefined && !spec.action && !note.spec.action && same(note.spec.text, spec.text));
-    const note: Note = { spec, id: ++serial, times: other && spec.key === undefined ? other.times + 1 : 1, failed: state(false), busy: state(false), work: Promise.resolve(), shelf: null, left: timeOf(spec), since: 0, end: null };
+    const note: Note = { spec, id: ++serial, times: other && spec.key === undefined ? other.times + 1 : 1, failed: state(false), busy: state(false), work: Promise.resolve(), told: false, shelf: null, left: timeOf(spec), since: 0, end: null };
     this.#put(note, other);
     return note;
   }
@@ -90,7 +102,9 @@ export class Shelf {
     if (!this.notes.peek().includes(note)) return;
     this.#drop(note);
     this.notes.value = this.notes.peek().filter(one => one !== note);
-    if (this.notes.peek().length) this.settle(); else this.stand.close();
+    if (this.notes.peek().length) return this.settle();
+    this.#say([]);
+    this.stand.close();
   }
 
   /** The place is gone. What still stood there goes with whoever has another one for it. */
@@ -103,20 +117,41 @@ export class Shelf {
     return left;
   }
 
-  /** While anything holds it, no time passes. */
-  hold(why: "pointer" | "focus" | "hidden", held: boolean) {
+  /** While anything holds it, no time passes; a dialog in front holds only what has an action. */
+  hold(why: "pointer" | "focus" | "hidden" | "dialog", held: boolean) {
     if (held) this.#held.add(why); else this.#held.delete(why);
     this.settle();
   }
 
   settle() {
-    const notes = this.notes.peek(), life = this.#life, { clock } = this.#ground;
-    for (const [index, note] of notes.entries()) {
-      if (!life || life.ended || this.#held.size || note.busy.peek() || index < notes.length - this.stand.most.peek() || note.left === Infinity) { this.#stop(note); continue; }
+    const life = this.#life, { clock } = this.#ground, usable = this.#usable(), rests = this.#held.has("pointer") || this.#held.has("focus");
+    if (usable.some(note => !note.told)) life!.frame(() => this.#tell());
+    for (const note of this.notes.peek()) {
+      if (!usable.includes(note) || rests || note.busy.peek() || note.left === Infinity) { this.#stop(note); continue; }
       if (note.end) continue;
       note.since = clock.now();
-      note.end = life.after(note.left, () => { note.end = null; this.close(note); });
+      note.end = life!.after(note.left, () => { note.end = null; this.close(note); });
     }
+  }
+
+  /** Those that have room in sight, and whose action no dialog keeps from the keyboard. */
+  #usable(): readonly Note[] {
+    if (!this.#life || this.#life.ended || this.#held.has("hidden")) return [];
+    const notes = this.notes.peek();
+    return notes.slice(Math.max(0, notes.length - this.stand.most.peek())).filter(note => !note.spec.action || !this.#held.has("dialog"));
+  }
+
+  #tell() {
+    const fresh = this.#usable().filter(note => !note.told);
+    if (!fresh.length) return;
+    for (const note of fresh) note.told = true;
+    this.#say(fresh.map(saying));
+    this.#silence = this.#life!.after(SAID_MS, () => this.#say([]));
+  }
+
+  #say(what: Shelf["said"]["value"]) {
+    this.#silence();
+    this.said.value = what;
   }
 
   #drop(note: Note) {

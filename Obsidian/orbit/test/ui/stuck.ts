@@ -9,4 +9,4 @@ provePages({ stuck: [
   } },
   { name: "sound beside them", async run({ screen }) { await screen.rest(); } },
   { name: "sound after them", async run({ screen, popout }) { await (await popout()).rest(); } },
-] });
+] }, { patience: 4000 });

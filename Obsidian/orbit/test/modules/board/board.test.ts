@@ -1,13 +1,14 @@
 import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put } from "../../../src/contracts/board.ts"
-import { finishTask, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { finishTask, limits, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { askedOf, countedIn, lookOf } from "../../../src/modules/board/looks.ts"
 import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
 import { knownIn, lateIn, Tasks } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
+import { older } from "../../../src/modules/board/view/trash.ts"
 import { data, reading } from "./world.ts"
 
 const all = Object.keys(statuses) as Status[], key = "task:one" as TaskKey
@@ -87,7 +88,7 @@ for (const name of ["ugly", "solo", "broken"] as const) for (const me of name ==
 const one = (key: string, more: Partial<ForToday> = {}): ForToday => ({ key, parent: null, status: "todo", archived: false, concerns: ["ada"], acceptor: "bob", acceptance: null, overdue: false, waits: false, ...more })
 const parts = (...tasks: ForToday[]) => Object.fromEntries(partsOfToday(tasks, "ada"))
 
-test("which part a task stands in", () => {
+test("which part a task stands in", { tags: ["board.today"] }, () => {
   deepEqual(parts(
     one("mine-to-accept", { status: "in-review", acceptance: "asked", acceptor: "ada", overdue: true }), one("changed-since", { status: "done", acceptance: "again", acceptor: "ada" }),
     one("submitted", { status: "in-review", acceptance: "asked", overdue: true }), one("late", { overdue: true, waits: true }), one("begun", { status: "in-progress", waits: true }), one("free"), one("held", { waits: true }), one("someday", { status: "backlog" }),
@@ -95,7 +96,7 @@ test("which part a task stands in", () => {
   ), { "mine-to-accept": "for-me", "changed-since": "for-me", submitted: "waiting", late: "overdue", begun: "going", free: "ready", held: "waiting", someday: "later" })
 })
 
-test("a parent steps back for its open subtask, however deep, but never when it is late or waits for me", () => {
+test("a parent steps back for its open subtask, however deep, but never when it is late or waits for me", { tags: ["board.today"] }, () => {
   deepEqual(parts(one("book"), one("chapter", { parent: "book", concerns: ["bob"] }), one("page", { parent: "chapter" })), { page: "ready" })
   deepEqual(parts(one("book", { overdue: true }), one("page", { parent: "book" })), { book: "overdue", page: "ready" })
   deepEqual(parts(one("book", { status: "in-review", acceptance: "asked", acceptor: "ada" }), one("page", { parent: "book" })), { book: "for-me", page: "ready" })
@@ -150,12 +151,12 @@ test("a drop is refused before it is let go", () => {
   deepEqual(done.set, { status: "done" })
 })
 
-test("one changed record makes one new row, and every row that nothing happened to is the same object", () => {
+test("one changed record makes one new row, and every row that nothing happened to is the same object", { tags: ["board.long-lists"] }, () => {
   const { asking, rows, tasks } = reading(data("ugly")), next = new Tasks(rows.map(row => row.key === "task:U-020" ? { ...row, title: "Another name" } as Task : row), asking, tasks)
   deepEqual(next.items.filter((item, at) => item !== tasks.items[at]).map(item => item.key), ["task:U-020"])
 })
 
-test("the search finds every word of what was typed in title, tags and project, whatever its case and width", () => {
+test("the search finds every word of what was typed in title, tags and project, whatever its case and width", { tags: ["board.search"] }, () => {
   const { items, source } = reading(data("ugly")), found = (search: string) => boardRows(items, source, { search, done: "all", showCanceled: true }).count
   ok(found("tidelog") > 40)
   equal(found("ＴＩＤＥＬＯＧ"), found("tidelog"))
@@ -182,4 +183,10 @@ test("alone, no word of the board names a colleague and no field of the team can
   for (const chip of Object.values(taskKind.chips)) if (!("for" in chip)) ok(!team.test(chip.name.zh + chip.name.en), chip.name.en)
   const { source } = reading(data("solo"))
   deepEqual(["acceptor", "concerns"].filter(name => name in source.fields), [])
+})
+
+test("the trash asks for older ones up to what the operation gives, and offers no more than that", () => {
+  const asked = [200]
+  for (let next; (next = older(asked.at(-1)!, true)) !== null;) asked.push(next)
+  deepEqual([asked.at(-1), Math.max(...asked) <= limits.trash, older(200, false)], [limits.trash, true, null])
 })

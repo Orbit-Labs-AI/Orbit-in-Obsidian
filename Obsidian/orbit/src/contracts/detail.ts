@@ -1,12 +1,23 @@
 import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
-import type { AnyOperation, Day, Draw, Each, Key, ListChange, Name, Of, Open, Operation, Revision, Stay, Stop, Type } from "../kernel/index.ts";
+import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }
 export const act = <I>(by: Operation<I, any, any>, input: NoInfer<I>, expect: readonly Revision[]) => ({ by, input, expect }) as unknown as Act;
+
+export type Send = <O>(act: { readonly by: Operation<any, O, any>; readonly input: unknown; readonly expect?: readonly Revision[] }, event: unknown, options?: Omit<Options, "press" | "expect">) => PromiseLike<Done<O>>;
+/** The press of a person goes with every act that is made of it. The gate takes a press only once, so of several acts it goes with the first. */
+export function sends(speaker: Pick<Speaker, "call">, pressed: (event: unknown) => Gesture | undefined): Send {
+  const spent = new WeakSet<Gesture>();
+  return ({ by, input, expect }, event, options) => {
+    const press = pressed(event), first = press && !spent.has(press);
+    if (first) spent.add(press);
+    return speaker.call(by, input, { ...options, ...expect && { expect }, ...first && { press } });
+  };
+}
 
 export type Change<T> = T extends Each<infer M> ? ListChange<M> : Of<T> | null;
 export type Workspace = "solo" | "team";
@@ -20,6 +31,7 @@ export interface FieldData {
   readonly shown?: "always" | "set";
   readonly for?: Workspace;
   readonly empty?: Name;
+  readonly fits?: (value: never, workspace: Workspace) => boolean;
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
 }
@@ -74,7 +86,7 @@ function sound(data: ItemData): ItemData {
 }
 
 export const itemKind = <const K extends string>(kind: K) => ({
-  field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write"> & { readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
+  field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
   part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
     readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, one: Seen<Key<C>>, rank: string) => Act };
     readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;
@@ -87,6 +99,7 @@ export type Said = string | number | { readonly item: Key; readonly title: strin
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
+export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number>> }
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -94,6 +107,8 @@ export interface Step {
   readonly icon: string;
   readonly item: Seen;
   readonly rare?: true;
+  readonly destroys?: true;
+  readonly says?: readonly Told[];
   readonly words?: { readonly name: Name; readonly needed?: true };
   readonly along?: { readonly name: Name; readonly items: readonly Seen[]; readonly whole?: true };
   readonly act: (answer: Answer) => Act;
@@ -110,7 +125,8 @@ interface Shown {
 }
 export type ItemNow =
   | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly open: readonly Open[] }
-  | Shown & { readonly fate: "damaged" | "deleted" }
+  | Shown & { readonly fate: "damaged" }
+  | Shown & { readonly fate: "deleted"; readonly steps: readonly Step[] }
   | { readonly fate: "on-its-way" | "unknown" };
 
 export interface Row {
@@ -131,6 +147,7 @@ export interface PartCode {
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark }
 export interface ItemCode {
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
+  readonly now?: (item: Key, stay: Stay) => ItemNow;
   readonly parts: Readonly<Record<string, PartCode>>;
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;

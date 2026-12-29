@@ -166,6 +166,19 @@ test("inline footnotes, link labels, and wikilink edges match Obsidian", () => {
     return cost(t).steps + cost(t).characters
   }
   assert.ok(hostile(10000) <= hostile(5000) * 2.2 + 40)
+  for (const make of [
+    (k: number) => "<a x=\"".repeat(k),
+    (k: number) => "<a x='".repeat(k),
+    (k: number) => "<code>".repeat(k),
+    (k: number) => "<span a=b ".repeat(k),
+  ]) {
+    const run = (k: number) => {
+      const t = parse(make(k))
+      for (const b of t.blocks()) t.inline(b)
+      return cost(t).steps + cost(t).characters
+    }
+    assert.ok(run(10000) <= run(5000) * 2.2 + 80)
+  }
 })
 
 test("duplicate block IDs with a first ID on the line below, plus plainText stripping", () => {

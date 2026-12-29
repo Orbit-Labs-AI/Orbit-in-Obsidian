@@ -42,6 +42,7 @@ export interface DraftRecord {
   readonly key: DraftKey;
   readonly text: string;
   readonly picks?: readonly PickedItem[];
+  readonly lapsed?: readonly PickedItem[];
   readonly at: string;
   readonly base?: DraftBase;
   readonly sending?: string;
@@ -100,13 +101,23 @@ export type FieldOptions =
       readonly onSubmit?: () => void;
     });
 
-export interface Sending {
-  readonly key: string;
-  readonly picks: readonly PickedItem[];
-  readonly base: DraftBase | undefined;
-  readonly action: string;
-  readonly question: SendingQuestion;
-}
+export type Sending =
+  | {
+      readonly key: string;
+      readonly picks: readonly PickedItem[];
+      readonly lapsed: readonly PickedItem[];
+      readonly base: DraftBase | undefined;
+      readonly action: string;
+      readonly question: "none" | "agreed";
+    }
+  | {
+      readonly key: string;
+      readonly picks: readonly [];
+      readonly lapsed: readonly [];
+      readonly base: DraftBase | undefined;
+      readonly action: string;
+      readonly question: "skipped";
+    };
 
 export type Sent =
   | { readonly done: true; readonly base?: DraftBase; readonly made?: string }
@@ -165,6 +176,11 @@ export interface ShownHandle {
   unload(): void;
 }
 
+export interface MarkdownHandle extends ShownHandle {
+  /** Shows other Markdown in the same place; the old one stays until the new one is drawn. */
+  update(text: string): Promise<void>;
+}
+
 export interface FieldHandle extends ShownHandle {
   readonly el: HTMLElement;
   text: string;
@@ -197,7 +213,7 @@ export interface BoundFields {
   field(parent: HTMLElement, options: FieldOptions): FieldHandle;
   composer(parent: HTMLElement, options: ComposerOptions): ComposerHandle;
   text(parent: HTMLElement, options: TextOptions): TextHandle;
-  show(parent: HTMLElement, options: ShowOptions): ShownHandle;
+  show(parent: HTMLElement, options: ShowOptions): MarkdownHandle;
 }
 
 export type FieldsService = (life: FieldLife) => BoundFields;
@@ -357,6 +373,7 @@ export const drafts = collection({
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
     text: long(200_000, { zh: "草稿正文", en: "Draft body" }),
     picks: list(pickedSchema, 200, { zh: "草稿中的主动选取条目", en: "Explicit picks inside the draft" }),
+    lapsed: maybe(list(pickedSchema, 200, { zh: "草稿中已失效的主动选取条目", en: "Lapsed picks inside the draft" })),
     base: maybe(baseSchema),
     sending: maybe(text(120, { zh: "发送中的幂等键", en: "Idempotency key of an in-flight send" })),
     question: maybe(questionSchema),
@@ -448,6 +465,7 @@ export const setDraft = operation({
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
     text: text(200_000, { zh: "草稿正文", en: "Draft text" }),
     picks: maybe(list(pickedSchema, 200, { zh: "主动选取列表", en: "Explicit picks" })),
+    lapsed: maybe(list(pickedSchema, 200, { zh: "已失效的主动选取列表", en: "Lapsed picks" })),
     base: maybe(orNull(baseSchema)),
     sending: maybe(orNull(text(120, { zh: "发送幂等键", en: "Send idempotency key" }))),
     question: maybe(orNull(questionSchema)),
@@ -456,7 +474,7 @@ export const setDraft = operation({
   writes: [
     writes(drafts, {
       create: true,
-      fields: ["module", "parts", "preview", "text", "picks", "base", "sending", "question", "at"],
+      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at"],
     }),
   ],
   refuses: {

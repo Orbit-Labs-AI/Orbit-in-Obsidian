@@ -306,6 +306,180 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
   } })),
+  { name: "a long thread inside a mounted root scrolls its own stream while keeping actions and composer in view at each size", async run({ screen }) {
+    const check = async (label: string) => {
+      const state = await screen.run(() => {
+        const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+        const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body")!;
+        const inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+        const actions = dialog.querySelector<HTMLElement>(".orbit-action-row")!;
+        const stream = dialog.querySelector<HTMLElement>(".orbit-thread-stream")!;
+        const foot = dialog.querySelector<HTMLElement>(".orbit-thread-foot")!;
+        const dr = dialog.getBoundingClientRect(), ar = actions.getBoundingClientRect(), fr = foot.getBoundingClientRect();
+        return {
+          streamScrollable: stream.scrollHeight > stream.clientHeight + 20,
+          bodyScrollable: body.scrollHeight > body.clientHeight + 2,
+          insideScrollable: inside.scrollHeight > inside.clientHeight + 2,
+          actionsInView: ar.top >= dr.top - 1 && ar.bottom <= dr.bottom + 1 && ar.top >= 0 && ar.bottom <= innerHeight,
+          footInView: fr.top >= dr.top - 1 && fr.bottom <= dr.bottom + 1 && fr.top >= 0 && fr.bottom <= innerHeight,
+          streamH: Math.round(stream.clientHeight),
+          streamScrollH: Math.round(stream.scrollHeight),
+          bodyH: Math.round(body.clientHeight),
+          bodyScrollH: Math.round(body.scrollHeight),
+        };
+      });
+      assert.equal(state.streamScrollable, true, `${label}: stream must scroll (${JSON.stringify(state)})`);
+      assert.equal(state.bodyScrollable, false, `${label}: dialog body must not scroll (${JSON.stringify(state)})`);
+      assert.equal(state.insideScrollable, false, `${label}: dialog inside must not scroll (${JSON.stringify(state)})`);
+      assert.equal(state.actionsInView, true, `${label}: actions must stay in view (${JSON.stringify(state)})`);
+      assert.equal(state.footInView, true, `${label}: composer must stay in view (${JSON.stringify(state)})`);
+      const pinned = await screen.run(() => {
+        const stream = document.querySelector<HTMLElement>(".orbit-thread-stream")!;
+        const actions = document.querySelector<HTMLElement>(".orbit-action-row")!;
+        const foot = document.querySelector<HTMLElement>(".orbit-thread-foot")!;
+        const beforeA = Math.round(actions.getBoundingClientRect().top), beforeF = Math.round(foot.getBoundingClientRect().bottom);
+        stream.scrollTop = 0;
+        return {
+          scrolled: stream.scrollTop === 0,
+          aMoved: Math.abs(Math.round(actions.getBoundingClientRect().top) - beforeA),
+          fMoved: Math.abs(Math.round(foot.getBoundingClientRect().bottom) - beforeF),
+        };
+      });
+      assert.deepEqual(pinned, { scrolled: true, aMoved: 0, fMoved: 0 }, `${label}: head and composer stay pinned`);
+    };
+    for (const [width, height, touch] of [[1100, 800, false], [360, 760, true], [360, 420, true]] as const) {
+      await screen.size(width, height, touch);
+      await screen.run(() => {
+        orbit.stand("thread-dlg", (ground, life) => orbit.createElement(orbit.UnfoldingAction, {
+          icon: "message-square", label: ["评论", "Comments"], words: "shown",
+          onPress: () => {
+            const entries = Array.from({ length: 16 }, (_, i) => ({
+              id: `c${i}`,
+              author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i % 2 === 0 ? "我" : "林澈" },
+              at: new Date(Date.UTC(2026, 9, 10, 9, i)).toISOString(),
+              body: {
+                key: `c${i}`,
+                draw: (el: HTMLElement) => { el.textContent = `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll inside their stream while head and composer remain pinned.`; },
+              },
+            }));
+            orbit.openDialog(ground, life, {
+              key: "proof-thread-root",
+              title: ["讨论", "Discussion"],
+              start: {},
+              width: "medium",
+              draw: () => orbit.createElement("div", { class: "orbit orbit-root" },
+                orbit.createElement(orbit.ActionRow, {
+                  label: ["操作", "Actions"],
+                  end: orbit.createElement(orbit.Button, { icon: "check", label: ["解决", "Resolve"], onPress: () => {} }),
+                }, orbit.createElement(orbit.Button, { icon: "arrow-left", label: ["全部讨论", "All threads"], onPress: () => {} })),
+                orbit.createElement(orbit.Thread, {
+                  label: ["讨论", "Discussion"],
+                  entries,
+                  composer: {
+                    key: "reply",
+                    mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
+                      const area = el.ownerDocument.createElement("textarea");
+                      area.className = "orbit";
+                      area.rows = 2;
+                      el.append(area);
+                      own.own(() => el.replaceChildren());
+                    },
+                  },
+                }),
+              ),
+            });
+          },
+        }), "padding:20px");
+      });
+      await screen.click(await screen.at("#thread-dlg .orbit-unfolding-action"));
+      await screen.rest(120);
+      await check(`${width}x${height}`);
+      if (touch) {
+        const composerAt = await screen.at(".orbit-thread-foot textarea");
+        await screen.touch("touchStart", composerAt);
+        await screen.touch("touchEnd");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: finger tap reaches pinned composer`);
+      } else {
+        await screen.run(() => { document.querySelector<HTMLElement>(".orbit-thread-stream [data-entry]")!.focus(); });
+        await screen.key("r");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: keyboard r reaches pinned composer`);
+      }
+      await screen.key("Escape");
+      await screen.rest(50);
+      await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
+    }
+    await screen.size(360, 780, true);
+    for (const count of [2, 200] as const) {
+      await screen.run((n: number) => {
+        orbit.stand("disc-thread", (ground, life) => orbit.createElement(orbit.UnfoldingAction, {
+          icon: "message-square", label: ["任务", "Task"], words: "shown",
+          onPress: () => {
+            const entries = Array.from({ length: n }, (_, i) => ({
+              id: `t${i}`,
+              author: { kind: "person" as const, name: "林澈" },
+              at: new Date(Date.UTC(2026, 9, 10, 9, i % 60)).toISOString(),
+              body: { key: `t${i}`, draw: (el: HTMLElement) => { el.textContent = `Task comment ${i + 1}`; } },
+            }));
+            orbit.openDialog(ground, life, {
+              key: `proof-disc-thread-${n}`,
+              title: ["任务详情", "Task detail"],
+              start: {},
+              width: "medium",
+              draw: () => orbit.createElement(orbit.Disclosure, { title: ["讨论", "Discussion"], open: orbit.state(true) },
+                orbit.createElement("div", { class: "orbit orbit-native" },
+                  orbit.createElement("div", { class: "orbit orbit-root" },
+                    orbit.createElement(orbit.Thread, {
+                      label: ["讨论", "Discussion"],
+                      entries,
+                      composer: {
+                        key: "reply",
+                        mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
+                          const area = el.ownerDocument.createElement("textarea");
+                          area.className = "orbit";
+                          area.rows = 2;
+                          el.append(area);
+                          own.own(() => el.replaceChildren());
+                        },
+                      },
+                    }),
+                  ),
+                ),
+              ),
+            });
+          },
+        }), "padding:20px");
+      }, count);
+      await screen.click(await screen.at("#disc-thread .orbit-unfolding-action"));
+      await screen.rest(120);
+      const info = await screen.run(() => {
+        const thread = document.querySelector<HTMLElement>(".orbit-dialog .orbit-thread")!;
+        const stream = thread.querySelector<HTMLElement>(".orbit-thread-stream")!;
+        const foot = thread.querySelector<HTMLElement>(".orbit-thread-foot")!;
+        const tr = thread.getBoundingClientRect(), fr = foot.getBoundingClientRect();
+        return {
+          threadH: Math.round(tr.height),
+          streamScrollable: stream.scrollHeight > stream.clientHeight + 4,
+          drawn: stream.querySelectorAll("[data-entry]").length,
+          footPinned: fr.bottom <= tr.bottom + 2 && fr.top >= tr.top,
+        };
+      });
+      if (count === 2) {
+        assert.equal(info.streamScrollable, false, `short thread in Disclosure should not scroll: ${JSON.stringify(info)}`);
+        assert.ok(info.threadH < 360, `short thread should shrink-wrap: ${JSON.stringify(info)}`);
+      } else {
+        assert.equal(info.streamScrollable, true, `long thread in Disclosure must scroll: ${JSON.stringify(info)}`);
+        assert.ok(info.threadH <= Math.round(780 * 0.6) + 2, `long thread bounded to ~60% viewport: ${JSON.stringify(info)}`);
+        assert.ok(info.drawn < 40, `200-entry thread in Disclosure must virtualize: ${JSON.stringify(info)}`);
+        assert.equal(info.footPinned, true, `composer pinned inside bounded thread: ${JSON.stringify(info)}`);
+      }
+      await screen.key("Escape");
+      await screen.rest(50);
+      await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
+    }
+    await screen.size(1100, 800, false);
+  } },
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
     await openIt(screen);
