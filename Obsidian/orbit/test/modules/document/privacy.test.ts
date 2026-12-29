@@ -1,9 +1,10 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { privacy, type PrivacyClassifier } from "../../../src/contracts/context.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
-import { ensureFile, fileKey, fileRegister, getFile, pagePrivacy, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
-import { contract, files, implement, offer, operation, shape, text, writes, type Module } from "../../../src/kernel/index.ts";
+import { ensureFile, fileKey, fileRegister, getFile, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
+import { agentEntry, contract, files, implement, offer, operation, shape, text, updateSettings, writes, type AgentEntry, type Module } from "../../../src/kernel/index.ts";
+import { guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { documentEntry, expectState, VaultDevice, VaultFiles } from "./harness.ts";
 import preview from "./preview-a9fef3178.json" with { type: "json" };
@@ -326,4 +327,109 @@ test("the packet classifier follows the live file into a private folder and neve
   await world.run();
   strictEqual(await provider.classify(file, end), "unknown");
   await d.close();
+});
+
+test("first lookup right after startup with lazy guard classifies solo and configured team notes without waiting for a frame", { tags: ["document.move-tracking", "guard.private-folder"] }, async t => {
+  const guardEntry: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+  for (const kind of ["solo", "team"] as const) {
+    const world = new World(8301), vault = new VaultFiles(() => world.now, () => {});
+    const note = kind === "solo" ? "Notes/Private/Chart.md" : "Notes/Harbour.md";
+    vault.seed(note, "# Note\n", 1_000);
+    vault.seed("Notes/Plain.md", "# Plain\n", 1_000);
+    const makeDevice = () => new class extends Device {
+      override host() { return { ...super.host(), privacy: { tell: () => {} } }; }
+      override setup() { return { ...super.setup(), workspace: { kind, name: "Harbour" }, services: [offer(files, vault.service)] }; }
+    }(world, [guardEntry, documentEntry], "ada");
+    const device = makeDevice();
+    await device.open();
+    if (kind === "team") {
+      await world.finish(device.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+      await device.close();
+      await device.open();
+    }
+    t.after(() => device.close());
+    strictEqual(device.orbit.part(guardModule.id).state, "idle");
+    strictEqual(device.orbit.part("document").state, "idle");
+    const { out } = await world.finish(device.orbit.me.call(ensureFile, { path: note }));
+    ok(out.file);
+    strictEqual(device.orbit.me.get(registeredFiles, out.file)?.$.private, kind === "solo");
+    let found: FileRegister | undefined;
+    const stop = device.orbit.me.items(fileRegister, items => { found = items[0]?.code; });
+    stop();
+    ok(found);
+    strictEqual(found.privacy(note, device.orbit.me), kind === "solo" ? "private" : "shared");
+    strictEqual(found.privacy("Notes/Plain.md", device.orbit.me), "shared");
+  }
+});
+
+test("when the guard has not answered, privacy stays unknown, stores nothing as private, hides from others, and self-corrects when the guard arrives", { tags: ["document.move-tracking", "guard.private-folder"] }, async t => {
+  const world = new World(8302), vault = new VaultFiles(() => world.now, () => {});
+  const sharedPath = "Notes/Harbour.md";
+  vault.seed(sharedPath, "# Shared\n", 1_000);
+  let ready = false;
+  let realGuard: Guard | undefined;
+  let agentApi!: AgentEntry;
+  const agentContract = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, uses: [agentEntry] });
+  const agentMod: Module = {
+    of: agentContract,
+    load: async () => ({ default: implement(agentContract, ctx => { agentApi = ctx.use(agentEntry); return {}; }) }),
+  };
+  const flakyGuard: Module = {
+    of: guardModule,
+    load: async () => {
+      if (!ready) throw new Error("guard not ready yet");
+      const mod = await import("../../../src/modules/guard/index.ts");
+      return {
+        default: (ctx, caller) => {
+          const handlers = mod.default(ctx, caller);
+          return Promise.resolve(handlers).then(h => {
+            realGuard = h.gives?.["guard.check"] as Guard;
+            return h;
+          });
+        },
+      };
+    },
+  };
+  const device = new class extends Device {
+    override host() { return { ...super.host(), privacy: { tell: () => {} } }; }
+    override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Harbour" }, services: [offer(files, vault.service)] }; }
+  }(world, [flakyGuard, documentEntry, agentMod], "ada");
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  await world.finish(orbit.part("agent").start());
+  await world.finish(orbit.part("document").start());
+  let register: FileRegister | undefined;
+  const stop = orbit.me.items(fileRegister, items => { register = items[0]?.code; });
+  t.after(stop);
+  ok(register);
+  let notifications = 0;
+  const stopWatch = register.watch(() => { notifications++; });
+  t.after(stopWatch);
+
+  strictEqual(register.privacy(sharedPath, orbit.me), "unknown");
+  await rejects(world.finish(orbit.me.call(ensureFile, { path: sharedPath })), { code: "private" });
+  strictEqual(device.disk.names("private/log/").length, 0);
+  strictEqual(device.local.names("private/log/").length, 0);
+  strictEqual([...orbit.me.all(registeredFiles)].length, 0);
+
+  const sharedRun = agentApi.open({
+    from: orbit.me,
+    agent: { id: "reader" },
+    signal: new AbortController().signal,
+    bounds: () => ({ yes: true }),
+    answer: { at: "comment:shared" },
+  });
+  strictEqual((await world.finish(sharedRun.call(getFile, { path: sharedPath }))).out.is, "unknown");
+
+  ready = true;
+  (orbit.part(guardModule.id) as { failure?: unknown }).failure = undefined;
+  await world.finish(orbit.part(guardModule.id).start());
+  await world.finish(orbit.still());
+  ok(realGuard);
+  ok(notifications > 0);
+  strictEqual(register.privacy(sharedPath, orbit.me), "shared");
+  const created = (await world.finish(orbit.me.call(ensureFile, { path: sharedPath }))).out.file;
+  strictEqual(orbit.me.get(registeredFiles, created)?.$.private, false);
+  strictEqual((await world.finish(sharedRun.call(getFile, { file: created }))).out.is, "here");
 });
