@@ -13,7 +13,7 @@ import type { Work } from "./work.ts";
 
 type Bound = Parameters<AgentEntry["open"]>[0]["bounds"];
 interface AgentRun { readonly id: string; readonly signal: AbortSignal; readonly bounds: readonly Bound[]; readonly reads: AbortController }
-export interface Caller { readonly own?: Home; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
+export interface Caller { readonly observing?: true; readonly own?: Home; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
 export type OperationEnd = {
   readonly op: string;
   readonly who: "person" | "agent" | "module" | "automatic";
@@ -510,7 +510,7 @@ export class Gate {
     if (run) caller = { ...caller, external: caller.external || operation.does === "reach",
       observe: (name, id) => { if (id) this.#private(name, id, caller); } };
     const call = new Call<O, P>(until && options.signal ? AbortSignal.any([until, options.signal]) : until ?? options.signal, String(++this.#next));
-    const ended = this.ended, start = ended ? this.#host.clock.now() : 0;
+    const ended = caller.observing ? undefined : this.ended, start = ended ? this.#host.clock.now() : 0;
     const work = this.#once<O>(operation, input, caller, { ...options }, call);
     if (ended && this.#homes.get(operation.id)?.operation === operation) {
       const who = caller.own ? "module" : caller.by.agent || ["agent", "mcp", "another-device"].includes(caller.via) ? "agent" : caller.via === "automatic" ? "automatic" : "person";
@@ -624,7 +624,7 @@ export class Gate {
     const step = <T>(work: () => T): T => {
       try { return work(); } catch (error) {
         if (error instanceof Refusal) throw error;
-        this.#report(operation.id, error);
+        this.#report(operation.id, error, caller.observing ? caller : undefined);
         if (shared) separate();
         throw new Refusal("failed", error instanceof Error ? error.message : String(error));
       }
@@ -756,7 +756,7 @@ export class Gate {
     try { out = (reaching ? undefined : step(() => doing.do(tx, input, seen))) as O; }
     finally { this.#deciding = undefined; }
     if (typeof (out as any)?.then === "function") {
-      void Promise.resolve(out).catch(error => this.#report(operation.id, error));
+      void Promise.resolve(out).catch(error => this.#report(operation.id, error, caller.observing ? caller : undefined));
       throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
     }
     if (!reaching && !("legacy" in operation)) out = freeze(operation.output.check(out, "out")) as O;

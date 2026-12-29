@@ -37,7 +37,7 @@ The person layer of a solo workspace uses `module@me` on every device. The act s
 
 ## What happens later
 
-After a call returns, `operationEnded` reports its declared operation ID, caller kind, duration in milliseconds and result. A refusal includes a code, never the input, record, request key or message. `thrown` carries the original error and where Orbit caught it. Keep both on this device. The kernel schedules neither signal without a listener. A listener that fails adds a local problem without triggering another signal.
+After a call returns, `operationEnded` reports its declared operation ID, caller kind, duration in milliseconds and result. A refusal includes a code, never the input, record, request key or message. `thrown` carries the original error and where Orbit caught it. Keep both on this device. The kernel schedules neither signal without a listener. Calls the listener starts, including its module’s own device writes, do not trigger either signal again. Listener failures still appear in the local problems.
 
 Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, `give`, `show`, jobs and services across asynchronous steps. The chain ends after eight automatic steps.
 

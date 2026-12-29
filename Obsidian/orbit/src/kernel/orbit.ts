@@ -186,6 +186,7 @@ export class Orbit {
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
+      if (unheard?.observing) return this.#record(where, error);
       this.report(where, error);
       if (unheard?.via === "window") refused?.(error);
     }, find, (caller, eye, key) => {
@@ -376,14 +377,18 @@ export class Orbit {
 
   readonly #handling = new WeakMap<AbortSignal, Caller>();
   #source(owner: Caller): Caller {
-    const active = owner.own ? owner : this.#handling.get(owner.signal);
+    if (owner.own) {
+      for (const turn of this.#turns.get(owner.signal) ?? []) if (turn.observing) return { ...owner, observing: true };
+      return owner;
+    }
+    const active = this.#handling.get(owner.signal);
     if (active) return active;
     let from: Caller | undefined;
     for (const turn of this.#turns.get(owner.signal) ?? []) {
       if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
-    if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0 };
+    if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0, ...(from.observing && { observing: true }) };
     return from ?? owner;
   }
 
@@ -439,7 +444,7 @@ export class Orbit {
   #observe(heard: Signal<any>, value: object, all: Set<Hear>): void {
     const listeners = [...all];
     this.work.frame(value, () => {
-      const from = { by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
+      const from: Caller = { observing: true, by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
       for (const hear of listeners) if (all.has(hear)) {
         void hear(Object.freeze(value), from).catch(error => this.#record(heard.id, error));
       }
