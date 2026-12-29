@@ -205,15 +205,21 @@ export const Thread = component({
     watching.on(page, "pointerdown", outside, { capture: true });
     if (bar) {
       const before = page.style.scrollPaddingBottom;
+      const reset = () => { page.style.scrollPaddingBottom = before; };
+      const pad = () => {
+        if (!rows.body.current?.contains(page.ownerDocument.activeElement)) return reset();
+        page.style.scrollPaddingBottom = `calc(${bar.getBoundingClientRect().height}px + 2lh)`;
+      };
       const measure = () => {
-        const inset = ui.ground.win.peek().getComputedStyle(page).paddingBottom;
-        bar.style.setProperty("--orbit-thread-inset", inset);
-        page.style.scrollPaddingBottom = `${bar.getBoundingClientRect().height}px`;
+        bar.style.setProperty("--orbit-thread-inset", ui.ground.win.peek().getComputedStyle(page).paddingBottom);
+        pad();
         rows.settle();
       };
+      watching.on(page, "focusin", pad, { capture: true });
+      watching.on(page, "focusout", reset, { capture: true });
       watching.size(page, measure);
       watching.size(bar, measure);
-      watching.own(() => { page.style.scrollPaddingBottom = before; });
+      watching.own(reset);
     }
     return () => watching.end();
   });

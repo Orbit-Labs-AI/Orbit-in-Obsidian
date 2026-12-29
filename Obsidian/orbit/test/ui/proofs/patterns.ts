@@ -750,7 +750,7 @@ export const patterns: readonly Proof[] = [
         }));
         orbit.stand("paging", () => orbit.h(orbit.Thread, {
           label: ["讨论", "Discussion"], entries, at: "61",
-          composer: { mount(el: HTMLElement) { el.textContent = "Reply"; el.style.height = "140px"; } },
+          composer: { mount(el: HTMLElement) { el.append(document.createElement("textarea")); el.style.height = "140px"; } },
         }), "width:420px;height:480px;overflow:auto;padding-bottom:20px;box-sizing:border-box");
       });
       await screen.rest(100);
@@ -763,12 +763,14 @@ export const patterns: readonly Proof[] = [
         await screen.key(key);
         await screen.rest(450);
         const now = await position(), distance = (now.y - before.y) * (key === "PageUp" ? -1 : 1);
-        assert.ok(now.inside && distance > 0 && distance <= before.free + 2, JSON.stringify({ key, before, now }));
+        assert.ok(now.inside && distance > 0 && distance <= before.free - 30, JSON.stringify({ key, before, now }));
         before = now;
       }
       await screen.key("Home");
       await screen.rest(600);
       assert.equal((await position()).y, 0);
+      await screen.key("r");
+      assert.equal(await screen.run(() => document.querySelector<HTMLElement>("#paging")!.style.scrollPaddingBottom), "");
     },
   },
   {

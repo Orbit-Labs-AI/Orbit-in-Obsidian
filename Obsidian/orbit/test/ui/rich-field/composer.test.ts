@@ -32,7 +32,7 @@ import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 class FakeDomElement {
   readonly tagName: string;
   readonly ownerDocument: {
-    readonly defaultView: { readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
+    readonly defaultView: { readonly Event: typeof Event; readonly localStorage: { getItem(k: string): string | null }; readonly document: { readonly documentElement: { readonly lang: string } } };
     createElement(tag: string): FakeDomElement;
   };
   readonly classes = new Set<string>();
@@ -55,6 +55,7 @@ class FakeDomElement {
     this.tagName = tagName.toUpperCase();
     this.ownerDocument = {
       defaultView: {
+        Event,
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
       },
@@ -200,7 +201,8 @@ class FakeDomElement {
     if (at >= 0) list.splice(at, 1);
   }
 
-  dispatchEvent(type: string, event: unknown = {}): void {
+  dispatchEvent(input: string | Event, event: unknown = {}): void {
+    const type = typeof input === "string" ? input : input.type;
     const list = [...(this.#listeners.get(type) ?? [])];
     for (const entry of list) {
       if (entry.once) {
@@ -210,7 +212,7 @@ class FakeDomElement {
           if (at >= 0) cur.splice(at, 1);
         }
       }
-      entry.fn(event);
+      entry.fn(typeof input === "string" ? event : input);
     }
   }
 
@@ -831,6 +833,8 @@ test("recovered interrupted draft never auto-sends or auto-asks, shows what happ
   assert.equal(beforeCalls, 0);
   assert.equal(sendCalls, 0);
   assert.equal(sentHookCalls, 0);
+  const confirmations: boolean[] = [];
+  composer.el.addEventListener("orbit-sent", event => confirmations.push(event.bubbles));
   assert.equal(composer.headlessField.text, "@AlphainO interrupted words");
   assert.ok(composer.barText.includes("Previous send was interrupted"));
   assert.ok(composer.root.findButton("Throw away"));
@@ -840,6 +844,7 @@ test("recovered interrupted draft never auto-sends or auto-asks, shows what happ
   assert.equal(beforeCalls, 1);
   assert.equal(sendCalls, 1);
   assert.equal(sentKeys[0], "idem-before-crash");
+  assert.deepEqual(confirmations, [true]);
   assert.equal(sentHookCalls, 1);
   composer.unload();
 });
