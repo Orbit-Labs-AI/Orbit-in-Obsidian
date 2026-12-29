@@ -1,5 +1,7 @@
 # Module `tool`
 
+English | [简体中文](README.zh-CN.md)
+
 ## Changes
 
 An agent passes the changes for one answer to `tool.steps` in one call. A connected program uses the same path. Reversible changes start at once unless the person has asked to be consulted first. A change that needs a decision waits, as does one that needs its result. Independent changes can proceed. A person’s final decision, such as accepting finished work, is not an agent operation.
