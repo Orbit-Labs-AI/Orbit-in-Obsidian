@@ -75,7 +75,6 @@ export interface CellTable { readonly columns: readonly string[]; readonly rows:
 export type TableSource =
   | { readonly table: "above" | "below" }
   | { readonly link: string }
-  | { readonly notes: "in" | "tagged"; readonly name: string }
   | { readonly statistics: true };
 /** The one table that was read. */
 export interface TableTarget {
@@ -89,7 +88,8 @@ export interface BlockWorld {
   /** Null where this workspace doesn't know the space; then nothing is claimed about a name. */
   names(space: NameSpace, reading: Reading): readonly NamedChoice[] | null;
   act(id: string): NoteAct | null;
-  table(source: TableSource): { readonly table: CellTable; readonly target: TableTarget | null } | null;
+  /** `none`: this note has no such table. Null where nobody can know, as for text that stands in no note yet; then nothing is claimed. */
+  table(source: TableSource): { readonly table: CellTable; readonly target: TableTarget | null } | "none" | null;
 }
 export interface Placed extends Reading { readonly table: CellTable | null; readonly bound: Bound | null; readonly target: TableTarget | null }
 
@@ -403,9 +403,10 @@ export const addRow = operation({
   }),
   says: ({ table: { file: note, at }, row }, language, nameOf) => {
     const zh = language === "zh", called = nameOf(at), name = note.startsWith("file:") ? nameOf(note) : note;
-    const filled = Object.entries(row).filter(([, value]) => value.trim()).map(([column, value]) => zh ? `${column}：${value}` : `${column}: ${value}`).join(zh ? "，" : ", ");
-    if (called !== at) return zh ? `在${called}末尾加一行（${filled}）` : `Add a row to ${called} (${filled})`;
-    return zh ? `在“${name}”的一张表格末尾加一行（${filled}）` : `Add a row to a table in "${name}" (${filled})`;
+    const cells = Object.entries(row).filter(([, value]) => value.trim()).map(([column, value]) => zh ? `${column}：${value}` : `${column}: ${value}`);
+    const filled = !cells.length ? "" : zh ? `（${cells.join("，")}）` : ` (${cells.join(", ")})`;
+    if (called !== at) return zh ? `在${called}末尾加一行${filled}` : `Add a row to ${called}${filled}`;
+    return zh ? `在“${name}”的一张表格末尾加一行${filled}` : `Add a row to a table in "${name}"${filled}`;
   },
   refuses: {
     "no-note": noNote,
