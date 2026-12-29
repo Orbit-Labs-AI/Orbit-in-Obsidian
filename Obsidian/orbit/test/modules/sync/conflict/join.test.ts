@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import type { ConflictFiles, ConflictUpdate, ConflictVersion, Divergence, Landing } from "../../../../src/contracts/conflict.ts";
+import type { ConflictFiles, ConflictUpdate, ConflictVersion, Divergence, JoinTurn, Landing } from "../../../../src/contracts/conflict.ts";
 import { ensureFile, fileRegister, registerChanged } from "../../../../src/contracts/document.ts";
 import { transferGuard } from "../../../../src/contracts/guard.ts";
 import { getVersion, listVersions } from "../../../../src/contracts/history.ts";
@@ -126,6 +126,7 @@ function bench(deviceTag = "") {
   } }, files);
   return { saves, switches, keys, disk, history, checked, writes, subscriptions, close: () => life.abort(),
     async merge(input: Divergence) { return (await run([input], signal))[0]!; },
+    async turn(input: Divergence, turn: JoinTurn) { return (await run([input], signal, turn))[0]!; },
     async move(from: string, to: string, key = keys.get(from)!) {
       keys.delete(from);
       keys.set(to, key);
@@ -176,6 +177,52 @@ test("both devices see the same wording, authors, occurrence and ID; a failed sa
   assert.ok(a.switches.jobs);
   a.switches.fail = true;
   assert.deepEqual(await a.merge(entry), { path: "Trip.md", hold: "clash" });
+});
+
+test("a carrier clash lands the shared draft and keeps the other version one choice away", { tags: ["sync.merge-text", "sync.conflict-records"] }, async () => {
+  const d = bench(), decoder = new TextDecoder();
+  let at: string | null = "Ben’s version.\n";
+  const landed: (string | null)[] = [];
+  const result = await d.turn(row("Together.\n", "Ben’s version.\n", "Ann’s version.\n", "Both.md"), {
+    current: () => true,
+    copy: async () => true,
+    async land(path, bytes) {
+      assert.equal(path, "Both.md");
+      at = bytes && decoder.decode(bytes);
+      landed.push(at);
+      return true;
+    },
+  });
+  assert.equal(read(result), "Ann’s version.\n");
+  assert.deepEqual(landed, ["Ann’s version.\n"]);
+  assert.equal(d.saves.size, 1);
+  const saved = [...d.saves.values()][0]!;
+  assert.ok(saved && "issue" in saved);
+  assert.deepEqual([saved.issue.first.words, saved.issue.second.words], ["Ann’s version.\n", "Ben’s version.\n"]);
+  const review = await alternatives(saved.issue, side(at!, "a"), new Map());
+  assert.equal(decoder.decode(review.options.get("second")!.bytes!), "Ben’s version.\n");
+  assert.equal(decoder.decode(review.options.get("both")!.bytes!), "Ann’s version.\n\nBen’s version.\n");
+});
+
+test("a carrier join keeps the edit over deletion and records the deleted side", { tags: ["sync.merge-text", "sync.conflict-records"] }, async () => {
+  const d = bench(), decoder = new TextDecoder();
+  let at: string | null = "Ben kept writing.\n";
+  const input: Divergence = {
+    path: "Stay.md", generation: "initial", base: encode("Before deletion.\n"),
+    ours: side("Ben kept writing.\n", "a"), theirs: side(null, "b"),
+  };
+  const result = await d.turn(input, {
+    current: () => true,
+    copy: async () => true,
+    async land(path, bytes) { assert.equal(path, "Stay.md"); at = bytes && decoder.decode(bytes); return true; },
+  });
+  assert.equal(read(result), "Ben kept writing.\n");
+  assert.equal(at, "Ben kept writing.\n");
+  const saved = [...d.saves.values()][0]!;
+  assert.ok(saved && "issue" in saved);
+  assert.deepEqual([saved.issue.kind, saved.issue.first.words, saved.issue.second.words], ["deleted", "Ben kept writing.\n", null]);
+  const review = await alternatives(saved.issue, side(at!, "a"), new Map());
+  assert.deepEqual([decoder.decode(review.options.get("first")!.bytes!), review.options.get("second")!.bytes], ["Ben kept writing.\n", null]);
 });
 
 test("a quoted property, a new body and two numbered insertions survive the same merge", { tags: ["sync.merge-lists", "sync.merge-properties", "sync.merge-text"] }, async () => {
