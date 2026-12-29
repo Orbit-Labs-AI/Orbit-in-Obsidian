@@ -675,6 +675,35 @@ test("stopped moves, twice notes, unused attachments with NoteLinks complete gat
   await device.close();
 });
 
+test("only the requested task families expand into deletion details, with child rights and revisions intact", { tags: ["lifecycle.health-check"] }, async t => {
+  const { world, device, me } = await openFull();
+  t.after(() => device.close());
+  const { file } = (await world.finish(me.call(ensureFile, { path: "Plans/Launch.md" }))).out;
+  for (const title of ["First", "Second"]) {
+    await world.finish(me.call(createTask, { title, files: [file], subtasks: [{ title: title + " child" }] }));
+  }
+  let read: References | undefined;
+  const stop = me.items(reference, items => { read = items.find(item => item.module === "task")?.code; });
+  await world.run();
+  stop();
+  assert.ok(read);
+  const checked = new Set<string>();
+  const look = Object.create(me, { wrote: { value: (...args: Parameters<typeof me.wrote>) => {
+    checked.add(args[1]);
+    return me.wrote(...args);
+  } } }) as typeof me;
+  const children = [...me.all(tasks)].filter(row => row.parent);
+  const first = children.find(row => row.title === "First child")!, second = children.find(row => row.title === "Second child")!;
+  const rows = read([file], look, "delete");
+  assert.equal(rows.length, 2);
+  assert.equal(checked.has(first.key), false);
+  const shown = rows.find(row => row.title.en === "First")!;
+  assert.deepEqual(shown.along?.map(one => one.en), ["First child"]);
+  assert.ok(shown.revisions.includes(first.$.revision));
+  assert.ok(checked.has(first.key));
+  assert.equal(checked.has(second.key), false);
+});
+
 async function checkTaskScale(t: TestContext, linked: number) {
   const paths = Array.from({ length: 500 }, (_, i) => `Gone/Note-${i}.md`);
   const { world, device, me } = await openFull({ seed: 108 });
