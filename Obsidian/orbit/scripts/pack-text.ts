@@ -90,6 +90,7 @@ interface Entry {
   readonly uses: Use[];
   binding?: string;
   index?: number;
+  reader?: string;
 }
 
 interface Use {
@@ -98,6 +99,7 @@ interface Use {
   readonly entry: Entry;
   readonly place: Place;
   readonly width: number;
+  readonly nested: boolean;
 }
 
 export function packText(source: string, replaced?: (offset: number, bytes: number) => void) {
@@ -108,8 +110,9 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   }
   let prefix = "orbitText";
   while (source.includes(prefix)) prefix += "_";
-  const table = prefix + "Table", copy = prefix + "Copy", install = prefix + "Install";
+  const eager = prefix + "Eager", lazy = prefix + "Lazy", install = prefix + "Install";
   const entries = new Map<string, Entry>(), edits: Use[] = [];
+  let deferred = false;
   function record(pos: number, end: number, value: unknown, place: Place) {
     const width = Buffer.byteLength(source.slice(pos, end)) - (place === "key" ? 2 : place === "template" || place === "fields" ? 3 : 0);
     if (width <= 2) return;
@@ -119,7 +122,7 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       entry = { value, key, uses: [] };
       entries.set(key, entry);
     }
-    const use = { pos, end, entry, place, width };
+    const use = { pos, end, entry, place, width, nested: deferred };
     edits.push(use);
     entry.uses.push(use);
   }
@@ -187,13 +190,17 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
           }
           if (ts.isObjectLiteralExpression(node)) return fields(node);
         }
-        node.forEachChild(visit);
+        if (!deferred && (ts.isMethodDeclaration(node) || ts.isThrowStatement(node))) {
+          deferred = true;
+          node.forEachChild(visit);
+          deferred = false;
+        } else node.forEachChild(visit);
       }
       visit(tree);
     } finally { file.dispose(); }
   } finally { api.close(); }
 
-  const constants: string[] = [], values: unknown[] = [];
+  const constants: string[] = [], immediate: unknown[] = [], nested: unknown[] = [];
   const ranked = [...entries.values()].sort((a, b) => b.uses.length - a.uses.length || (a.key < b.key ? -1 : 1));
   for (const entry of ranked) {
     const { uses, key, value } = entry;
@@ -208,6 +215,8 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       }
     }
     if (uses.some(use => use.pos > start && use.place !== "key" && use.width >= 14)) {
+      const values = uses.every(use => use.nested) ? nested : immediate;
+      entry.reader = values === nested ? lazy : eager;
       entry.index = values.length;
       values.push(value);
     }
@@ -220,7 +229,7 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     if (place === "directive") name = "";
     else if (!name) {
       if (entry.index === undefined || place === "key" || pos < start || width < 14) continue;
-      name = typeof entry.value === "string" ? table + "[" + entry.index + "]" : copy + "(" + entry.index + ")";
+      name = entry.reader + "(" + entry.index + ")";
     }
     replaced?.(pos, width);
     chunks.push(source.slice(offset, pos));
@@ -230,8 +239,8 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     else chunks.push(" ", name, " ");
     offset = end;
   }
-  chunks.push(source.slice(offset), `\nvar ${table},${copy};function ${install}(t,c){${table}=t;${copy}=c}\n`);
-  const packed = packBytes(JSON.stringify(values));
+  chunks.push(source.slice(offset), `\nvar ${eager},${lazy};function ${install}(t,c){${eager}=t;${lazy}=c}\n`);
+  const packed = [immediate, nested].map(values => packBytes(JSON.stringify(values)));
   const code = chunks.join("").replace(assignment, () => install).replace(payload, () => JSON.stringify(packed));
   return source.slice(0, header) + transformSync(code, {
     target: "es2022", format: "cjs", charset: "utf8", minify: true, legalComments: "inline",

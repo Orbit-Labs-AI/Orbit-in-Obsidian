@@ -84,12 +84,21 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
     unusual(): [{ value: number }, [number], number[], Record<string, number>];
   };
   const module = { exports };
-  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  let inflations = 0;
+  const decoder = class extends TextDecoder {
+    override decode(bytes?: AllowSharedBufferSource) {
+      if (bytes?.byteLength) inflations++;
+      return super.decode(bytes);
+    }
+  };
+  runInNewContext(main.toString(), { module, atob, TextDecoder: decoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  assert.equal(inflations, 0, "unread data does not inflate on import");
   const api = module.exports;
   const rows = Array.from({ length: 8 }, () => []);
   api.mixed(rows).label.en = "Changed";
   const fresh = api.mixed(rows);
   assert.equal(fresh.label.en, "Contents");
+  assert.equal(inflations, 1, "the same data inflates once");
   assert.equal(fresh.count, rows.length);
   assert.deepEqual(Object.keys(fresh), ["value", "label", "kind", "enabled", "count"]);
   const first = api.read(1);
