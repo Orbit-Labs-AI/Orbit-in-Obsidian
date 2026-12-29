@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
+  collection, command, contract, dialog, digest, each, event, flag, key, list, maybe, named, number, one,
   operation, orNull, property, service, setting, settingsPart, shape, signal, text, updateSettings, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Json, Key, Of } from "../kernel/index.ts";
@@ -115,7 +115,6 @@ export interface SplitHostAdapter {
   watchLegacyRules?(changed: () => void): () => void;
   watchMeta?(changed: (path: string) => void): () => void;
   createFile?(path: string, kind: "note" | "folder"): Promise<string>;
-  isPrivatePath?(path: string): boolean;
   isProtectedPath?(path: string): boolean;
 }
 
@@ -134,6 +133,7 @@ export const deviceRules = collection({
     patterns: list(globRuleShape, 500),
     hiddenExceptions: list(pathText, 500),
     history: list(deviceHistoryEntryShape, 100),
+    privateChoice: maybe(key("choice")),
   },
 });
 
@@ -174,6 +174,7 @@ export const places = collection({
   key: { path: pathText },
   fields: {
     ...placeEntryShape.fields,
+    file: maybe(pathText),
     alternatives: maybe(list(placeEntryShape, 256)),
     prior: maybe(shape({ choice: key("choice"), before: placeEntryShape, origin: maybe(pathText) })),
   },
@@ -205,7 +206,7 @@ export const vaultRules = collection({
   name: { zh: "仓库分区规则", en: "Vault file section rules" },
   key: { key: one(["default"]) },
   fields: {
-    patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500),
+    patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500, line => digest(line)),
     alternatives: maybe(list(list(globRuleShape, 500), 256)),
     legacy: maybe(legacyShape),
   },
@@ -260,7 +261,7 @@ export const restoreStep = operation({
   output: shape({ token: key("restore") }),
   writes: [
     writes(panes, { create: true, fields: ["panes", "alternatives"] }),
-    writes(places, { create: true, fields: ["section", "kind", "alternatives"] }),
+    writes(places, { create: true, fields: ["file", "section", "kind", "alternatives"] }),
     writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["patterns", "places", "hiddenExceptions"] }),
     writes(deviceState, { create: true, fields: ["pending", ...Object.keys(layoutFields) as (keyof typeof layoutFields)[]] }),
@@ -344,12 +345,12 @@ export const markKind = operation({
   id: "split.mark-kind", feature: "split.mark-logs-and-agent-notes", does: "write", agent: "asks",
   name: { zh: "设为或取消 Agent 日志与笔记", en: "Mark or unmark Agent log or Agent note" },
   what: {
-    zh: "将笔记或文件夹标记或取消标记为 Agent 日志或 Agent 笔记；当 Agent 栏不可见时拒绝。",
-    en: "Marks or clears notes or folders as Agent logs or Agent notes; refused while no Agent pane is visible.",
+    zh: "标记或取消标记 Agent 日志或 Agent 笔记。只要一个路径未确认可共享，整组选中项的标记就只保存在本机。",
+    en: "Marks or clears Agent logs and Agent notes. If any selected path is not confirmed as shareable, the whole selection stays on this device.",
   },
   input: shape({ paths: list(pathText, 10_000), kind: one(["record", "audit", "ordinary", "inherit"]), marked: maybe(flag()), scope: maybe(ruleScopeType) }),
-  output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, fields: ["kind", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  output: shape({ updated: list(pathText, 10_000), localOnly: maybe(flag()) }),
+  writes: [writes(places, { create: true, fields: ["file", "kind", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history", "privateChoice"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，无法标记为 Agent 日志或笔记。", en: "No Agent pane is visible; cannot mark items as Agent logs or Agent notes." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
@@ -384,7 +385,7 @@ export const undoLastChange = operation({
   name: { zh: "撤销上次分区修改", en: "Undo the last file section change" },
   what: { zh: "撤销这台设备上最近一次分区修改。", en: "Undo the latest section change on this device." },
   input: emptyInput, output: shape({ undone: flag() }),
-  writes: [writes(places, { fields: ["section", "kind", "prior", "alternatives"] }), writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] })],
+  writes: [writes(places, { fields: ["file", "section", "kind", "prior", "alternatives"] }), writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] })],
   says: (_, lang) => lang === "zh" ? "撤销上次分区修改" : "Undo the last file section change",
 });
 
@@ -457,12 +458,12 @@ export const switchSection = operation({
   id: "split.switch-section", feature: "split.move-section", does: "write", agent: "asks",
   name: { zh: "切换文件所属分区", en: "Switch file section" },
   what: {
-    zh: "不移动磁盘文件，在仓库规则或本机规则中切换归属分区；撤销时若他人也修改了同一路径，会保留该路径并说明。",
-    en: "Switches items between Human and Agent file sections in vault or device rules; undo leaves a place alone where somebody else set it too and names it.",
+    zh: "切换文件所属分区而不移动文件。只要一个路径未确认可共享，整组选中项的修改就只保存在本机。",
+    en: "Switches file sections without moving files. If any selected path is not confirmed as shareable, the whole selection stays on this device.",
   },
   input: shape({ paths: list(pathText, 10_000), section: sectionType, scope: maybe(ruleScopeType) }),
-  output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, fields: ["section", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  output: shape({ updated: list(pathText, 10_000), localOnly: maybe(flag()) }),
+  writes: [writes(places, { create: true, fields: ["file", "section", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history", "privateChoice"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，不能将文件切入不可见分区。", en: "No Agent pane is visible; cannot switch items out of view." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
@@ -535,9 +536,9 @@ export const followPaths = operation({
   input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
   output: shape({}),
   writes: [
-    writes(panes, { fields: ["panes", "alternatives"] }), writes(places, { create: true, fields: ["section", "kind", "prior", "alternatives"] }),
+    writes(panes, { fields: ["panes", "alternatives"] }), writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }),
     writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy", "alternatives"] }),
-    writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] }),
+    writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "history"] }),
     writes(deviceState, { fields: ["scope", "reveals"] }),
     writes(snapshots, { fields: ["layout", "panes", "vaultPlaces", "devicePlaces", "vaultPatterns", "devicePatterns", "vaultHidden", "deviceHidden"] }),
   ],
@@ -569,7 +570,7 @@ export const updateRules = operation({
   writes: [
     writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "history"] }),
-    writes(places, { create: true, fields: ["section", "kind", "alternatives"] }),
+    writes(places, { create: true, fields: ["file", "section", "kind", "alternatives"] }),
   ],
   refuses: {
     "private-in-vault": { zh: "仓库规则不能包含私有或被忽略路径。", en: "Vault rules may not reference private or ignored paths." },
@@ -592,9 +593,9 @@ export const settingDefaultMoveScope = setting({
   type: ruleScopeType, normal: "vault", for: "device", level: "advanced",
   at: "files/file-list-more", order: 50,
   name: { zh: "分区移动保存位置", en: "Where file section moves save" },
-  what: { zh: "分区只决定文件在哪里列出，文件本身不移动。", en: "A section only decides where a file is listed; the file itself isn't moved." },
+  what: { zh: "分区只决定文件在哪里列出。未确认可共享的路径只保存在本机。", en: "A file section changes the listing, not the file. Paths not confirmed as shareable stay on this device." },
   says: {
-    vault: { zh: "在这台设备上给文件换分区，{所有设备都跟着换}。", en: "When a file changes its section on this device, {all devices follow}." },
+    vault: { zh: "给可以共享的文件换分区时，{所有设备都跟着换}。", en: "When a shareable file changes section on this device, {all devices follow}." },
     device: { zh: "在这台设备上给文件换分区，{其他设备不变}。", en: "When a file changes its section on this device, {the others stay as they are}." },
   },
   words: [

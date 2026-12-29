@@ -12,6 +12,8 @@ import { isHiddenPath, normalizeExtensions, parseShowList, visibilityOf } from "
 import { defaultPanes, resolvePanes, type ResolvedPanes } from "./panes.ts";
 import { lineToGlobRule, validateGlobRules } from "./rules.ts";
 import { legacyUnion } from "./legacy.ts";
+import { Sharing } from "./privacy.ts";
+import { pagePrivacy } from "../../contracts/document.ts";
 
 export const LEGACY_VAULT_RULES_FILE = ".split-explorer";
 
@@ -25,10 +27,12 @@ export class SplitEngine {
   readonly classifier: Classifier;
   readonly files: Files | undefined;
   readonly #host: SplitHostAdapter | undefined;
+  readonly sharing: Sharing;
   localLegacy: readonly GlobRule[] = [];
   #rulesSignature = "";
 
-  constructor(context: Context, files: Files | undefined, host: SplitHostAdapter | undefined) {
+  constructor(context: Context, files: Files | undefined, host: SplitHostAdapter | undefined, privacy = pagePrivacy) {
+    this.sharing = new Sharing(context, privacy);
     this.context = context;
     this.files = files;
     this.#host = host;
@@ -68,7 +72,7 @@ export class SplitEngine {
   }
 
   isPrivate(path: string): boolean {
-    return Boolean(this.#host?.isPrivatePath?.(path));
+    return this.sharing.local(path, this.files?.get(path)?.folder);
   }
 
   isProtected(path: string): boolean {
@@ -92,7 +96,7 @@ export class SplitEngine {
     const out: Record<string, PlaceEntry> = {};
     for (const row of look.all(places)) {
       if (row.section || row.kind) {
-        out[row.path] = {
+        out[row.file ?? row.path] = {
           ...(row.section ? { section: row.section } : {}),
           ...(row.kind ? { kind: row.kind } : {}),
         };
@@ -112,7 +116,7 @@ export class SplitEngine {
     this.classifier.updateOptions({ sectionProperty: this.sectionProperty() });
     this.classifier.setState({
       vaultPlaces: this.readVaultPlaces(look), devicePlaces: device.places,
-      vaultPatterns: [...(vault.legacy?.patterns ?? this.localLegacy), ...vault.patterns],
+      vaultPatterns: [...(vault.legacy?.patterns ?? []), ...this.localLegacy, ...vault.patterns],
       devicePatterns: [...configured, ...device.patterns],
     });
     this.#rulesSignature = stamp;
@@ -197,7 +201,7 @@ export class SplitEngine {
   pushDeviceHistory(
     tx: Tx,
     summary: { readonly zh: string; readonly en: string },
-    before: typeof defaultRules,
+    before: Omit<typeof defaultRules, "privateChoice">,
   ): readonly DeviceHistoryEntry[] {
     if (!this.context.setting(settingKeepHistory)) return before.history;
     const now = Date.parse(tx.now) || 0;

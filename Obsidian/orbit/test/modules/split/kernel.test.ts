@@ -5,117 +5,14 @@ import {
   listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, scopePane,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
-  type SplitHostAdapter,
 } from "../../../src/contracts/split.ts";
-import { contract, files, filesChanged, implement, offer, Orbit, undo, updateSettings, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
+import { files, offer, Orbit, undo, updateSettings, ways as waysPoint } from "../../../src/kernel/index.ts";
 import { ask, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const splitMod: Module = { of: splitModule, load: () => import("../../../src/modules/split/index.ts") };
-
-function memoryFiles(initial: Record<string, string>, folders: readonly string[] = []): { service: Files; map: Map<string, string>; set(path: string, content: string): void } {
-  const map = new Map<string, string>(Object.entries(initial));
-  const folderSet = new Set<string>(folders);
-  for (const p of map.keys()) {
-    const parts = p.split("/");
-    for (let i = 1; i < parts.length; i += 1) folderSet.add(parts.slice(0, i).join("/"));
-  }
-  const infoOf = (path: string, folder: boolean): FileInfo => ({
-    path,
-    bytes: folder ? 0 : (map.get(path)?.length ?? 0),
-    changed: 1_700_000_000_000,
-    folder,
-  });
-  const service: Files = {
-    *all() {
-      for (const f of folderSet) yield infoOf(f, true);
-      for (const p of map.keys()) yield infoOf(p, false);
-    },
-    get(path) {
-      if (map.has(path)) return infoOf(path, false);
-      if (folderSet.has(path)) return infoOf(path, true);
-      return undefined;
-    },
-    async read(path) { return map.get(path) ?? ""; },
-    async bytes(path) { return new TextEncoder().encode(map.get(path) ?? ""); },
-    async write(path, _seen, text) { map.set(path, text); return true; },
-    async move(from, to) {
-      const content = map.get(from);
-      if (content === undefined) return false;
-      map.delete(from);
-      map.set(to, content);
-      return true;
-    },
-    async trash(path) { map.delete(path); },
-  };
-  return { service, map, set: (p, c) => { map.set(p, c); } };
-}
-
-function makeHost(extra: Partial<SplitHostAdapter> = {}): SplitHostAdapter {
-  return {
-    configDir: ".obsidian",
-    storeRoot: "Orbit",
-    noteMeta: () => null,
-    isPrivatePath: p => p.startsWith("Private/"),
-    ...extra,
-  };
-}
-
-async function openSplit(options: {
-  files?: Record<string, string>;
-  host?: Partial<SplitHostAdapter>;
-  workspace?: { kind: "solo" } | { kind: "team"; name: string };
-  world?: World;
-  device?: Device;
-  teamSettings?: (person: string) => boolean;
-  person?: string;
-} = {}) {
-  const world = options.device?.world ?? options.world ?? new World(10);
-  const mem = memoryFiles(options.files ?? {
-    "Notes/plan.md": "# Plan",
-    "Notes/log.md": "# Log",
-    "Drafts/idea.md": "# Idea",
-    "Orbit/state.jsonl": "{}",
-    "Private/diary.md": "secret",
-    "Team/Members/alice/me.md": "hi",
-    "Team/Members/bob/other.md": "hi",
-  });
-  const host = makeHost(options.host);
-  let emitterCtx: Context | null = null;
-  const emitterContract = contract({ id: "test-files-emitter" });
-  const emitterMod: Module = {
-    of: emitterContract,
-    load: async () => ({ default: implement(emitterContract, ctx => { emitterCtx = ctx; return {}; }) }),
-  };
-  const mods = [splitMod, emitterMod];
-  if (options.teamSettings) {
-    const rights = contract({ id: "test-team-permissions", guards: true });
-    mods.push({ of: rights, load: async () => ({ default: implement(rights, () => ({
-      guard: {
-        may({ by, operation, input }) {
-          if (operation === updateSettings && (input as { for?: string })?.for === "team" && !options.teamSettings!(by.person)) {
-            return { yes: false, code: "forbidden", says: { zh: "无权修改团队设置。", en: "Cannot change team settings." } };
-          }
-          return { yes: true };
-        },
-        sees() { return true; },
-      },
-    })) }) });
-  }
-  const dev = options.device ?? new Device(world, mods, options.person ?? "alice");
-  const orbit = await world.finish(Orbit.open(dev.host(), mods, {
-    ...dev.setup(),
-    workspace: options.workspace ? { kind: options.workspace.kind, name: options.workspace.kind === "team" ? options.workspace.name : "Solo" } : { kind: "solo", name: "Solo" },
-    services: [offer(files, mem.service), offer(splitHost, host)],
-  }));
-  await world.finish(orbit.part("test-files-emitter").start());
-  await world.finish(orbit.settled);
-  const emitFilesChanged = (change: FileChange) => {
-    emitterCtx!.emit(filesChanged, change);
-  };
-  return { world, dev, orbit, mem, emitFilesChanged };
-}
+import { splitMod, openSplit, memoryFiles, makeHost } from "./kit.ts";
+import { sharedKey } from "../../../src/modules/split/privacy.ts";
 
 test("status, path inspection and signals agree on the current sections", { tags: ["split.api", "split.inspect-path"] }, async () => {
   const { world, orbit } = await openSplit();
@@ -204,7 +101,7 @@ test("two-device concurrent switchSection undo keeps place where the other perso
   await world.finish(orbitB.still());
 
   await world.finish(orbitA.me.call(undo, { act: actA.act! }));
-  assert.equal(orbitA.me.get(places, "Drafts")?.section, "agent");
+  assert.equal(orbitA.me.get(places, sharedKey("Drafts"))?.section, "agent");
 
   assert.equal((await world.finish(orbitA.me.call(listHistory, {}))).out.entries.some(e => e.id === snap.out.snapshot), true);
   assert.equal((await world.finish(orbitB.me.call(listHistory, {}))).out.entries.some(e => e.id === snap.out.snapshot), false);
@@ -926,7 +823,8 @@ test("a rival pin or mark cannot strand the folder, and the next explicit choice
   await rename();
   assert.equal((await inspect("Papers/x.md")).section, "agent");
   assert.ok((await inspect("Papers/x.md")).kind);
-  const place = ann.orbit.me.get(places, "Papers/x.md")!;
+  const key = sharedKey("Papers/x.md");
+  const place = ann.orbit.me.get(places, key)!;
   assert.deepEqual([place.kind, ...place.alternatives!.map(other => other.kind)].sort(), ["audit", "record"]);
   const layout = ann.orbit.me.get(panes, "default")!;
   assert.deepEqual([...layout.panes, ...layout.alternatives!].flatMap(p => p.folders.map(f => f.path)).sort(), ["Drafts", "Papers"]);
@@ -935,8 +833,8 @@ test("a rival pin or mark cannot strand the folder, and the next explicit choice
   await meet();
   assert.equal((await inspect("Papers/x.md")).kind, null);
   assert.equal(ben.orbit.me.get(panes, "default")!.$.open.length, 0);
-  assert.equal(ben.orbit.me.get(places, "Papers/x.md")!.$.open.length, 0);
-  assert.ok(!ben.orbit.me.get(places, "Papers/x.md")!.alternatives?.length);
+  assert.equal(ben.orbit.me.get(places, key)!.$.open.length, 0);
+  assert.ok(!ben.orbit.me.get(places, key)!.alternatives?.length);
   assert.ok(!ben.orbit.me.get(panes, "default")!.alternatives?.length);
 });
 

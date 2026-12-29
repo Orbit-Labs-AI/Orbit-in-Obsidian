@@ -8,7 +8,7 @@ const [scenario = "ground", shots] = process.argv.slice(2);
 assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
-  ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
+  ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide", "Private/brief.md": "# Private" },
   "Notes/plan.md": "# Q4 Plan\n",
   "Notes/2026-12-28-brief.md": "# Brief\n",
   "Drafts/idea.md": "# Draft idea\n",
@@ -190,11 +190,26 @@ if (scenario === "legacy") {
     await sidebar();
     const team = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind);
     assert.equal(team, scenario);
-    await hand.run(async () => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      await orbit.me.call(orbit.named("split.update-pane"), { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] });
-    });
-    await hand.until("Notes moved into Pinned", () => document.querySelector('[data-orbit-pane="upper"] [data-path="Notes"]'));
+    if (scenario === "team") {
+      const local = await hand.run(async language => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const path = "Private/brief.md";
+        const op = language === "en" ? "split.switch-section" : "split.mark-kind";
+        const choice = language === "en" ? { section: "agent" } : { kind: "audit" };
+        const { out } = await orbit.me.call(orbit.named(op), { paths: [path], scope: "vault", ...choice });
+        return out.localOnly;
+      }, language);
+      assert.equal(local, true);
+      await hand.until("the person sees where the change was saved", words => document.body.innerText.includes(words),
+        language === "en" ? "This change stays on this device" : "这次修改只保存在这台设备上");
+      await hand.picture(language + "-device-only");
+    } else {
+      await hand.run(async () => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        await orbit.me.call(orbit.named("split.update-pane"), { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] });
+      });
+      await hand.until("Notes moved into Pinned", () => document.querySelector('[data-orbit-pane="upper"] [data-path="Notes"]'));
+    }
     for (const dark of [false, true]) {
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       for (const width of [1100, 760, 360]) {

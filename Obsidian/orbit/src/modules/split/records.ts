@@ -48,27 +48,30 @@ export function savePanes(tx: Tx, next: readonly PaneConfig[], settle?: string, 
   });
 }
 
-export function savePlaces(tx: Tx, next: Places, replace = false) {
+export function savePlaces(engine: SplitEngine, tx: Tx, next: Places, replace = false) {
   if (replace) {
     for (const row of [...tx.all(places)]) {
-      if (!Object.hasOwn(next, row.path)) {
+      if (!Object.hasOwn(next, row.file ?? row.path)) {
         tx.expect(row.$.revision);
-        tx.change(places, row.path, { section: null, kind: null, alternatives: null });
+        tx.change(places, row.path, { file: null, section: null, kind: null, alternatives: null });
       }
     }
   }
   for (const [path, entry] of Object.entries(next)) {
-    const old = tx.get(places, path);
-    if (!old) tx.create(places, entry, { key: path });
+    const id = engine.sharing.key(path), old = tx.get(places, id);
+    const value = { ...engine.sharing.address(path), ...entry };
+    if (!old) tx.create(places, value, { key: id });
     else {
       tx.expect(old.$.revision);
-      tx.change(places, path, { ...replace && { section: null, kind: null }, ...entry, alternatives: null });
+      tx.change(places, id, { ...replace && { section: null, kind: null }, ...value, alternatives: null });
     }
   }
 }
 
 export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readonly Move[]) {
-  const device = engine.context.device;
+  const device = engine.context.device, { sharing } = engine;
+  const local = (from: string, to: string, folder = false) =>
+    sharing.team && (sharing.local(from, folder) || sharing.local(to, folder));
   const byPath = new Map(moves.map(m => [m.from.toLowerCase(), m.to]));
   const rename = (path: string) => {
     for (let n = path.length; n > 0; n = path.lastIndexOf("/", n - 1)) {
@@ -82,7 +85,10 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
   const patterns = (rules: readonly GlobRule[]) => rules.map(r => ({ ...r, pattern: relocate(r.pattern) }));
   if (scope === "device" && engine.localLegacy.length) engine.localLegacy = patterns(engine.localLegacy);
   const arranged = (rows: readonly PaneConfig[]) => rows.map(p => ({
-    ...p, folders: p.folders.map(f => ({ ...f, path: rename(f.path) })),
+    ...p, folders: p.folders.flatMap(f => {
+      const path = rename(f.path);
+      return scope === "vault" && local(f.path, path, true) ? [] : [{ ...f, path }];
+    }),
   }));
   const hidden = (lines: readonly string[]) => lines.map(line => line.replace(/^(!?\/?)(.+)$/, (_, prefix, path) => prefix + rename(path)));
   const mapped = (entries: Places) => Object.fromEntries(Object.entries(entries).map(([p, value]) => [rename(p), value]));
@@ -91,6 +97,11 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
     scope: Object.fromEntries(Object.entries(row.scope).map(([k, p]) => [k, p && rename(p)])),
     reveals: row.reveals.map(k => k.replace(/^([^:]+:(?:pane:)?[^:]+:)(.+)$/, (_, prefix, p) => prefix + rename(p))),
   });
+
+  const shared = scope === "vault" || scope === "device" ? tx.get(vaultRules, "default") : undefined;
+  const legacy = shared && legacyUnion(shared);
+  const reserved = (r: GlobRule) => sharing.team && (sharing.rule(r) || sharing.rule({ ...r, pattern: relocate(r.pattern) }));
+  const reservedLine = (line: string) => sharing.team && (sharing.hidden(line) || sharing.hidden(hidden([line])[0]!));
 
   if (scope === "state") {
     const row = tx.get(deviceState, device);
@@ -106,24 +117,41 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
       ...(row.deviceHidden && { deviceHidden: hidden(row.deviceHidden) }),
     });
   } else if (scope === "device") {
-    const row = tx.get(deviceRules, device);
+    const kept: Record<string, PlaceEntry> = {};
+    if (sharing.team) for (const entry of tx.all(places)) {
+      if (!entry.file || !entry.section && !entry.kind) continue;
+      const to = rename(entry.file);
+      if (local(entry.file, to)) kept[to] = {
+        ...entry.section && { section: entry.section }, ...entry.kind && { kind: entry.kind },
+      };
+    }
+    const keepRules = [...legacy?.patterns ?? [], ...shared?.patterns ?? []].filter(reserved)
+      .map(({ pattern, target, negated, foldersOnly }) => ({ pattern, target, negated, foldersOnly }));
+    const keepLines = shared?.hiddenExceptions.filter(reservedLine) ?? [];
+    const carry = Object.keys(kept).length || keepRules.length || keepLines.length;
+    const row = carry ? engine.ensureDeviceRules(tx) : tx.get(deviceRules, device);
     if (row) tx.change(deviceRules, device, {
-      places: replaceMap(row.places, mapped(row.places)), patterns: patterns(row.patterns), hiddenExceptions: hidden(row.hiddenExceptions),
+      places: replaceMap(row.places, { ...kept, ...mapped(row.places) }),
+      patterns: patterns([...keepRules, ...row.patterns]), hiddenExceptions: hidden([...keepLines, ...row.hiddenExceptions]),
       history: row.history.map(h => ({ ...h, beforePlaces: mapped(h.beforePlaces),
         beforePatterns: patterns(h.beforePatterns), beforeHiddenExceptions: hidden(h.beforeHiddenExceptions) })),
     });
   } else {
     const configs = tx.get(panes, "default");
-    const rules = tx.get(vaultRules, "default");
-    const changed = new Map<string, PlaceEntry & { prior?: Rec<typeof places>["prior"]; alternatives?: readonly PlaceEntry[] }>();
+    const rules = shared;
+    const changed = new Map<string, PlaceEntry & { file?: string; prior?: Rec<typeof places>["prior"]; alternatives?: readonly PlaceEntry[] }>();
     for (const row of tx.all(places)) {
-      if (!row.section && !row.kind) continue;
-      const to = rename(row.path);
-      if (to === row.path) continue;
+      if (!row.file && !row.section && !row.kind) continue;
+      const from = row.file ?? row.path, to = rename(from);
+      if (local(from, to)) {
+        if (!changed.has(row.path)) changed.set(row.path, { prior: null });
+        continue;
+      }
+      if (to === from) continue;
       const prior = row.prior && tx.wrote(places, row.path, "prior")?.act === row.$.last.act
         ? { ...row.prior, origin: row.prior.origin ?? row.path } : null;
       const other = alternatePlaces(row);
-      changed.set(to, { ...(row.section && { section: row.section }), ...(row.kind && { kind: row.kind }), prior,
+      changed.set(sharing.key(to), { ...sharing.address(to), ...(row.section && { section: row.section }), ...(row.kind && { kind: row.kind }), prior,
         ...(other.length && { alternatives: other }) });
       if (!changed.has(row.path)) changed.set(row.path, {});
     }
@@ -131,26 +159,35 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
       const old = tx.get(places, path);
       if (old) {
         tx.expect(old.$.revision);
-        tx.change(places, path, { section: null, kind: null, alternatives: null, ...entry });
+        tx.change(places, path, { file: null, section: null, kind: null, alternatives: null, ...entry });
       } else tx.create(places, entry, { key: path });
     }
     if (configs) savePanes(tx, arranged(configs.panes), undefined, arranged(alternatePanes(configs)));
     if (!rules) return;
-    const legacy = legacyUnion(rules);
     const alternatives = [...rules.alternatives ?? [], ...rules.$.open.flatMap(r => {
       if (r.is !== "other-value" || r.field !== "patterns") return [];
       const parsed = vaultRules.fields.patterns.check(r.value);
       return parsed.ok ? [parsed.value] : [];
-    })].map(patterns);
-    tx.expect(rules.$.revision);
-    tx.change(vaultRules, "default", {
+    })].map(group => patterns(group.filter(rule => !reserved(rule))));
+    const next = {
       ...alternatives.length && { alternatives },
-      patterns: patterns(rules.patterns), hiddenExceptions: { remove: rules.hiddenExceptions, add: hidden(rules.hiddenExceptions) },
-      ...(legacy && { legacy: { ...legacy, patterns: legacy.patterns.map(rule => {
+      patterns: patterns(rules.patterns.filter(rule => !reserved(rule))),
+      hiddenExceptions: { remove: rules.hiddenExceptions, add: hidden(rules.hiddenExceptions.filter(line => !reservedLine(line))) },
+      ...(legacy && { legacy: { ...legacy, patterns: legacy.patterns.filter(rule => !reserved(rule)).map(rule => {
         const pattern = relocate(rule.pattern);
         return pattern === rule.pattern ? rule : { ...rule, original: rule.original ?? rule.pattern, pattern };
       }) } }),
-    });
+    };
+    tx.expect(rules.$.revision);
+    for (const item of rules.$.open) {
+      if (item.is !== "other-value") continue;
+      if (item.field === "patterns" || item.field === "legacy" || item.field === "alternatives") {
+        tx.resolve(vaultRules, "default", item.field, next[item.field] ?? null, rules.$.revision);
+      } else if (item.field.startsWith("hiddenExceptions/") && typeof item.value === "string" && reservedLine(item.value)) {
+        tx.resolve(vaultRules, "default", item.field, null, rules.$.revision);
+      }
+    }
+    tx.change(vaultRules, "default", next);
   }
 }
 
@@ -158,7 +195,7 @@ export function promotedPlaces(engine: SplitEngine, local: Places, rules: readon
   const sections = compileRules(rules);
   const next = { ...local };
   for (const row of engine.context.all(places)) {
-    const path = row.path, item = { path, name: path.slice(path.lastIndexOf("/") + 1), folder: !!engine.files?.get(path)?.folder };
+    const path = row.file ?? row.path, item = { path, name: path.slice(path.lastIndexOf("/") + 1), folder: !!engine.files?.get(path)?.folder };
     const section = row.section && ruleSection(sections, item);
     if (section) next[path] = { section, ...local[path] };
   }

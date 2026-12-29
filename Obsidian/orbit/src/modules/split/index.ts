@@ -6,7 +6,10 @@ import {
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import { digest, files, filesChanged, implement, key, Refusal, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
-import { screens, type Screens } from "../../ui/index.ts";
+import { pagePrivacy } from "../../contracts/document.ts";
+import { policyChanged } from "../../contracts/guard.ts";
+import { localNotice, privateRefusal } from "./privacy.ts";
+import { screens, toast, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
@@ -26,10 +29,11 @@ const maintainers = {
 };
 const denied = () => new Refusal("forbidden", maintainers);
 
-export default implement(splitModule, (context, owner) => {
+export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(splitModule, (context, owner) => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
-  const engine = new SplitEngine(context, vaultFiles, host);
+  const engine = new SplitEngine(context, vaultFiles, host, privacy);
+  const { sharing } = engine;
 
   const paneKey = key("pane"), choiceKey = key("choice");
   const dots = host?.dots;
@@ -57,7 +61,10 @@ export default implement(splitModule, (context, owner) => {
       if (reason === "rules" || reason === "place") engine.markDirty();
       if (reason === "rules") syncDots();
       const changedKeys = "all" in change ? [] : [...change.came, ...change.changed, ...change.went].map(String);
-      engine.notify(reason, changedKeys.length ? changedKeys : "all");
+      const paths = reason === "place" && sharing.team
+        ? changedKeys.map(id => context.get(places, id)?.file).filter((path): path is string => !!path)
+        : changedKeys;
+      engine.notify(reason, paths.length && paths.length === changedKeys.length ? paths : "all");
     });
     context.defer(stop);
   };
@@ -67,7 +74,15 @@ export default implement(splitModule, (context, owner) => {
   watchChanged(deviceRules, "rules");
   watchChanged(deviceState, "unified");
 
-  const team = context.workspace.kind === "team";
+  const team = sharing.team;
+  if (team && context.has(screens)) {
+    let last = context.get(deviceRules, context.device)?.privateChoice;
+    context.defer(context.live(deviceRules, {}, () => {
+      const next = context.get(deviceRules, context.device)?.privateChoice;
+      if (next && next !== last) toast(context.use(screens).here, { key: "split.device", text: [localNotice.zh, localNotice.en] });
+      last = next;
+    }));
+  }
   const canManage = (caller: Speaker) => !team || caller.may(updateSettings, teamSettings).yes;
   const checkTeam = (tx: Tx) => {
     if (!team) return;
@@ -87,14 +102,13 @@ export default implement(splitModule, (context, owner) => {
       : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
     const seen = context.get(deviceState, context.device)?.legacySource;
     if (text === null && !seen && !engine.localLegacy.length) return;
-    const { patterns } = takeoverLegacyRules(text ?? "");
-    if (!canManage(caller)) {
-      engine.localLegacy = patterns;
-      engine.markDirty();
-      engine.notify("rules");
-      return;
-    }
-    engine.localLegacy = [];
+    const all = takeoverLegacyRules(text ?? "").patterns;
+    const manage = canManage(caller);
+    const patterns = manage ? all.filter(r => !sharing.rule(r)) : [];
+    engine.localLegacy = manage ? all.filter(r => sharing.rule(r)) : all;
+    engine.markDirty();
+    engine.notify("rules");
+    if (!manage || !seen && !patterns.length) return;
     const source = digest(JSON.stringify(patterns));
     const current = context.get(vaultRules, "default");
     const rival = current?.$.open.some(f => f.is === "other-value" && f.field === "legacy");
@@ -113,30 +127,42 @@ export default implement(splitModule, (context, owner) => {
     if (ready && canManage(caller)) context.work.once("legacy", "soon", resume);
   }));
 
+  type Moves = Of<typeof followPaths.input>["moves"];
+  const followChanges = async (caller: Speaker, moves: Moves, shared: Moves, policy = false) => {
+    engine.classifier.invalidate();
+    const key = batch(shared);
+    const publish = policy || !!shared.length;
+    if (publish) observed.add(key);
+    try {
+      const scopes = policy ? ["device"] as const : ["device", "state", "snapshots"] as const;
+      const results = await Promise.allSettled(scopes.map(scope => caller.call(followPaths, { scope, moves })));
+      if (publish) await caller.call(followPaths, { scope: "vault", moves: shared });
+      const failures = results.flatMap(r => r.status === "rejected" ? [r.reason] : []);
+      if (failures.length) throw new AggregateError(failures, "Could not follow every file rename");
+    } finally {
+      observed.delete(key);
+      engine.notify("place", policy ? "all" : moves.flatMap(m => [m.from, m.to]));
+    }
+  };
+
+  if (team) context.hear(policyChanged, async (_, caller) => {
+    await followChanges(caller, [], [], true);
+    refreshRules();
+  });
   context.hear(filesChanged, async (change, caller) => {
     for (const file of change.files) {
       engine.classifier.forgetPath(file.path);
       if (file.path === LEGACY_VAULT_RULES_FILE) refreshRules();
     }
-
     if (change.moved.length) {
-      engine.classifier.invalidate();
       const moves = change.moved.map(({ from, to }) => ({ from, to }));
-      const shared = moves.filter((m, i) => change.moved[i]!.origin.is !== "carrier" && !engine.isPrivate(m.to));
-      const key = batch(shared);
-      if (shared.length) observed.add(key);
-      try {
-        const results = await Promise.allSettled((["device", "state", "snapshots", "vault"] as const)
-          .filter(scope => scope !== "vault" || shared.length)
-          .map(scope => caller.call(followPaths, { scope, moves: scope === "vault" ? shared : moves })));
-        const failures = results.flatMap(r => r.status === "rejected" ? [r.reason] : []);
-        if (failures.length) throw new AggregateError(failures, "Could not follow every file rename");
-      } finally {
-        observed.delete(key);
-        engine.notify("place", moves.flatMap(m => [m.from, m.to]));
-      }
+      const shared = moves.filter((move, i) => {
+        const { folder, origin } = change.moved[i]!;
+        if (origin.is !== "carrier") return team || !engine.isPrivate(move.to);
+        return team && (sharing.local(move.from, folder) || sharing.local(move.to, folder));
+      });
+      await followChanges(caller, moves, shared);
     }
-
     if (change.files.length) engine.notify("place", change.files.map(f => f.path));
   });
 
@@ -160,7 +186,8 @@ export default implement(splitModule, (context, owner) => {
       !("section" in input) || engine.classifier.sectionOf(path, vaultFiles?.get(path)?.folder) !== input.section);
     const devicePlaces = engine.readDeviceRules(tx).places;
     const ownMark = "kind" in input && updated.some(path => devicePlaces[path]?.kind);
-    const scope = input.scope ?? (ownMark ? "device" : engine.defaultMoveScope());
+    const localOnly = team && input.paths.some(path => engine.isPrivate(path));
+    const scope = localOnly ? "device" : input.scope ?? (ownMark ? "device" : engine.defaultMoveScope());
     if (!updated.length) throw new Refusal("missing", { zh: "请先选择文件。", en: "Select at least one file." });
     if (scope === "vault" && updated.some(path => engine.isPrivate(path))) {
       throw new Refusal("private-in-vault", switchSection.refuses!["private-in-vault"]!);
@@ -170,7 +197,8 @@ export default implement(splitModule, (context, owner) => {
     const choice = tx.fresh(choiceKey);
     for (const path of updated) {
       const folder = vaultFiles?.get(path)?.folder ?? false;
-      const old = local ? local.places[path] : tx.get(places, path);
+      const id = sharing.key(path);
+      const old = local ? local.places[path] : tx.get(places, id);
       const before: PlaceEntry = { ...(old?.section && { section: old.section }), ...(old?.kind && { kind: old.kind }) };
       const prior = { choice, before }, next = { ...before };
       const blocked = (why: string) => new Refusal("stronger-rule", {
@@ -189,24 +217,25 @@ export default implement(splitModule, (context, owner) => {
         else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
       if (local) patch[path] = next.section || next.kind ? next : null;
-      else if (!old) tx.create(places, { ...next, prior }, { key: path });
+      else if (!old) tx.create(places, { ...sharing.address(path), ...next, prior }, { key: id });
       else {
-        const row = tx.need(places, path);
+        const row = tx.need(places, id);
         const field = "kind" in input ? "kind" : "section";
         const rival = row.$.open.some(r => r.is === "other-value" && r.field === field);
         if (!rival && !row.alternatives && before.kind === next.kind && before.section === next.section) continue;
         tx.expect(row.$.revision);
-        if (rival) tx.resolve(places, path, field, next[field] ?? null, row.$.revision);
+        if (rival) tx.resolve(places, id, field, next[field] ?? null, row.$.revision);
         const keep = row.alternatives?.filter(r => field === "kind" ? r.section : r.kind);
-        tx.change(places, path, { ...next, kind: next.kind ?? null, prior, alternatives: keep?.length ? keep : null });
+        tx.change(places, id, { ...sharing.address(path), ...next, kind: next.kind ?? null, prior, alternatives: keep?.length ? keep : null });
       }
     }
     if (local) {
       const what = "section" in input ? switchSection.name : markKind.name;
-      tx.change(deviceRules, context.device, { places: patch, history: engine.pushDeviceHistory(tx, what, local) });
+      tx.change(deviceRules, context.device, { places: patch, history: engine.pushDeviceHistory(tx, what, local),
+        ...localOnly && { privateChoice: choice } });
     }
     engine.markDirty();
-    return { updated };
+    return { updated, ...localOnly && { localOnly: true } };
   };
 
   async function resume(caller: Speaker) {
@@ -227,6 +256,7 @@ export default implement(splitModule, (context, owner) => {
     alarms: caller => context.work.run({ keys: ["legacy"], from: caller }, resume),
     guard: {
       may(asked) {
+        if (!asked.past && asked.changes?.some(change => sharing.unsafe(change))) return { yes: false, ...privateRefusal };
         if (team && asked.operation === undo && asked.changes?.some(c => c.in === panes.id || c.in === vaultRules.id)
             && (asked.by.person !== context.me || !canManage(owner))) {
           return { yes: false, code: "forbidden", says: maintainers };
@@ -295,6 +325,9 @@ export default implement(splitModule, (context, owner) => {
           tx.change(deviceState, id, { pending: null });
           return { token: pending.token };
         }
+        if (team && (stage === "begin" || stage === "vault")) {
+          sharing.require(Object.keys(rec.vaultPlaces), rec.vaultPatterns, rec.vaultHidden ?? [], rec.panes);
+        }
         if (stage === "begin" && !pending) {
           const token = tx.fresh(key("restore"));
           engine.ensureDeviceState(tx);
@@ -306,7 +339,7 @@ export default implement(splitModule, (context, owner) => {
         }
         if (stage === "vault") {
           savePanes(tx, rec.panes, "all");
-          savePlaces(tx, rec.vaultPlaces, true);
+          savePlaces(engine, tx, rec.vaultPlaces, true);
           const old = tx.get(vaultRules, "default");
           if (old) tx.expect(old.$.revision);
           if (old) tx.change(vaultRules, "default", {
@@ -386,9 +419,9 @@ export default implement(splitModule, (context, owner) => {
       },
 
       followPaths(tx, { scope, moves }) {
-        if (scope === "vault" && !observed.has(batch(moves))) checkTeam(tx);
-        if (scope === "vault" && moves.some(m => engine.isPrivate(m.to))) {
-          throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
+        if (scope === "vault" && !observed.has(batch(moves))) {
+          checkTeam(tx);
+          sharing.require(moves.flatMap(m => [m.from, m.to]));
         }
         follow(engine, tx, scope, moves);
         engine.markDirty();
@@ -402,9 +435,7 @@ export default implement(splitModule, (context, owner) => {
           return {};
         }
         checkTeam(tx);
-        if (patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
-          throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
-        }
+        sharing.require([], patterns);
         const rules = tx.get(vaultRules, "default");
         const state = tx.get(deviceState, context.device);
         const current = rules && legacyUnion(rules);
@@ -481,9 +512,7 @@ export default implement(splitModule, (context, owner) => {
           if (!canManage(caller)) throw denied();
           const dRec = engine.readDeviceRules(caller);
           const allDevicePaths = Object.keys(dRec.places);
-          if (allDevicePaths.some(p => engine.isPrivate(p)) || dRec.patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
-            throw new Refusal("private-in-vault", splitModule.operations.moveDeviceRulesToVault.refuses!["private-in-vault"]!);
-          }
+          sharing.require(allDevicePaths, dRec.patterns, dRec.hiddenExceptions);
           const vRec = engine.readVaultRules(caller);
           const already = dRec.patterns.length && JSON.stringify(vRec.patterns.slice(-dRec.patterns.length)) === JSON.stringify(dRec.patterns);
           const mergedPatterns = already ? vRec.patterns : [...vRec.patterns, ...dRec.patterns];
@@ -690,6 +719,7 @@ export default implement(splitModule, (context, owner) => {
             ...p, folders: p.folders.filter(f => !assigned.has(f.path.toLowerCase())),
           });
         }
+        if (team) sharing.require([], [], [], next);
         savePanes(tx, next, pane);
         engine.markDirty();
         return { panes: next };
@@ -704,9 +734,7 @@ export default implement(splitModule, (context, owner) => {
         if (scope === "vault") {
           checkTeam(tx);
           const placeKeys = nextPlaces ? Object.keys(nextPlaces) : [];
-          if (placeKeys.some(p => engine.isPrivate(p)) || patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
-            throw new Refusal("private-in-vault", splitModule.operations.updateRules.refuses!["private-in-vault"]!);
-          }
+          sharing.require(placeKeys, patterns, hiddenExceptions);
           const existing = tx.get(vaultRules, "default");
           if (existing) {
             tx.expect(existing.$.revision);
@@ -723,7 +751,7 @@ export default implement(splitModule, (context, owner) => {
               hiddenExceptions: hiddenExceptions ? [...hiddenExceptions] : [],
             }, { key: "default" });
           }
-          if (nextPlaces) savePlaces(tx, nextPlaces);
+          if (nextPlaces) savePlaces(engine, tx, nextPlaces);
         } else {
           const rec = engine.ensureDeviceRules(tx);
           const history = engine.pushDeviceHistory(tx, { zh: "保存本机分区规则", en: "Save device section rules" }, rec);
@@ -749,3 +777,5 @@ export default implement(splitModule, (context, owner) => {
     },
   };
 });
+
+export default splitWithPrivacy(pagePrivacy);

@@ -23,6 +23,8 @@ Open **Files** in the sidebar. In an older Agent or middle tab, choose **Open Fi
 
 Choose **Pane options**, then **Manage panes**. Select a name to rename the pane or choose its top-level folders. When a pane is hidden, its files stay in the catch-all pane. Drag a divider or focus it and use the arrow keys. **Use one list** returns to the original file tree. Run **Switch between panes and one list** to bring the panes back.
 
+In a team, moving or marking a selection stays on this device unless every path is confirmed as shareable. Orbit tells you when that happens. Shared panes, rules, snapshot restores and undo cannot publish private paths. Making a previously shared path private removes it from the current arrangement, not from earlier history.
+
 On supported desktop versions, turn on **Show dot-prefixed items** to let Obsidian index hidden files. Configuration, Git, trash and split-rule files stay out. Turning this option off removes the extra entries from the index without deleting the files.
 
 ## Decisions in a solo workspace
