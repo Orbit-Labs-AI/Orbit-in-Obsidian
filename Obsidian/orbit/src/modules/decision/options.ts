@@ -13,7 +13,7 @@ import { effects } from "./effects.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
 import { poll, showPoll } from "./poll.ts";
-import { proposalKey, suggestion, turn } from "./proposal.ts";
+import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
   other: ["写下别的答案", "Something else"], edit: ["编辑选项和优缺点", "Edit options and points"], ready: ["编辑完了", "Done editing"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
@@ -25,7 +25,7 @@ const words = {
 const OTHER = "other", OWN = "own:";
 type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
 
-export const options = (context: Context, people: People): Draw => (screen, stay) => {
+export const options = (context: Context, people: People, receipts: ProposalReads): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface, team = stay.workspace.kind === "team";
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
@@ -69,9 +69,9 @@ export const options = (context: Context, people: People): Draw => (screen, stay
       const row = current(), incoming = available.value[0], last = prepared.peek();
       const now = row && team ? poll(row, stay, context.now()) : null;
       const mayUse = row && !nearby.value.some(one => one.key !== item) && turn(row, now, stay.me);
-      if (last && (!incoming || !mayUse || !suggestion(context, row, now, stay, last))) clear();
+      if (last && (!incoming || !mayUse || !receipts.suggestion(row, now, stay, last))) clear();
       if (!mayUse || !incoming || incoming.$.revision === offered) return;
-      const answer = suggestion(context, row, now, stay, incoming);
+      const answer = receipts.suggestion(row, now, stay, incoming);
       if (!answer) return;
       offered = incoming.$.revision;
       if (choice.peek().length || editing.peek()) return;

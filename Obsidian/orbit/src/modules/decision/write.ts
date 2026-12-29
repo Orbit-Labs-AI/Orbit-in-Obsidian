@@ -4,7 +4,7 @@ import {
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
-import { countSeen, isTied, proposalKey, reviewed, taskRead } from "./proposal.ts";
+import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -227,7 +227,7 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
   for (const title of create) tx.do(createTask, { title, related: [row.key] });
 }
 
-export function writes(context: Context): Writes {
+export function writes(context: Context, receipts: ProposalReads): Writes {
   const { device } = context, team = context.workspace.kind === "team";
   const owned = (tx: Tx, row: Decision) => {
     if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
@@ -371,7 +371,7 @@ export function writes(context: Context): Writes {
         clean(tx, row);
       }
       const chosen = checkChoice(row, outcome, words);
-      const version = (useDraft || preparedVersion) && reviewed(context, row, team ? poll(row, tx, Date.parse(tx.now)) : null, tx, preparedVersion);
+      const version = (useDraft || preparedVersion) && receipts.reviewed(row, team ? poll(row, tx, Date.parse(tx.now)) : null, tx, preparedVersion);
       if (preparedVersion && !version) refuse("changed");
       const result: Outcome = { options: outcome, wording, chosen, ...version && { preparedBy: { agent: version.agent } }, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
       tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });

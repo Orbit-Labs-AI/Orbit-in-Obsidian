@@ -1,7 +1,7 @@
 import type { MayChange } from "../../contracts/access.ts";
 import type { Task } from "../../contracts/task.ts";
 import { decisions, proposals, standing, wordingOf, type Decision, type DecisionKey } from "../../contracts/decision.ts";
-import { digest, type Context, type Key, type Look, type Rec } from "../../kernel/index.ts";
+import { digest, type Key, type Look, type Rec } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { blocked, type Poll } from "./poll.ts";
 
@@ -38,31 +38,32 @@ export function isTied(current: Poll, options: readonly string[], words?: string
 type Receipt = Pick<Rec<typeof proposals>, "wording" | "count"> & Pick<Rec<typeof proposals>["answer"], "checks"> & {
   readonly key: Key<"proposal">; readonly agent: string | null;
 };
-const shown = new WeakMap<Context, Map<string, Receipt>>();
+export class ProposalReads {
+  readonly #reads = new Map<string, Receipt>();
 
-export function reviewed(context: Context, row: Decision, current: Poll | null, look: Pick<Look, "by" | "wrote">, version?: string) {
-  const key = proposalKey(row.key, look.by.person), reads = shown.get(context);
-  const receipt = version ? reads?.get(version) : reads?.get(key);
-  if (receipt?.key === key && receipt.wording === wordingOf(row) && receipt.count === countSeen(row, current, look) && turn(row, current, look.by.person)) return receipt;
-  return undefined;
-}
-
-export function suggestion(context: Context, row: Decision, current: Poll | null, eye: Look, source?: Rec<typeof proposals>) {
-  const { person, agent } = eye.by;
-  if (agent || !turn(row, current, person)) return;
-  const draft = source ?? eye.get(proposals, proposalKey(row.key, person));
-  if (!draft?.$.private || draft.$.open.length || draft.decision !== row.key) return;
-  const { by, outcome = [], words } = draft.answer;
-  if (by.person !== person || draft.wording !== wordingOf(row) || draft.count !== countSeen(row, current, eye)) return;
-  if (current?.state === "tie" && !isTied(current, outcome, words)) return;
-  const { checks, ...answer } = draft.answer, version = digest(draft.$.revision);
-  let reads = shown.get(context);
-  if (!reads) { reads = new Map(); shown.set(context, reads); }
-  const receipt = { key: draft.key, wording: draft.wording, count: draft.count, agent: by.agent, checks };
-  for (const id of [version, draft.key]) {
-    reads.delete(id);
-    reads.set(id, receipt);
-    if (reads.size > 128) reads.delete(reads.keys().next().value!);
+  reviewed(row: Decision, current: Poll | null, look: Pick<Look, "by" | "wrote">, version?: string) {
+    const key = proposalKey(row.key, look.by.person), reads = this.#reads;
+    const receipt = version ? reads.get(version) : reads.get(key);
+    if (receipt?.key === key && receipt.wording === wordingOf(row) && receipt.count === countSeen(row, current, look) && turn(row, current, look.by.person)) return receipt;
+    return undefined;
   }
-  return { ...answer, version };
+
+  suggestion(row: Decision, current: Poll | null, eye: Look, source?: Rec<typeof proposals>) {
+    const { person, agent } = eye.by;
+    if (agent || !turn(row, current, person)) return;
+    const draft = source ?? eye.get(proposals, proposalKey(row.key, person));
+    if (!draft?.$.private || draft.$.open.length || draft.decision !== row.key) return;
+    const { by, outcome = [], words } = draft.answer;
+    if (by.person !== person || draft.wording !== wordingOf(row) || draft.count !== countSeen(row, current, eye)) return;
+    if (current?.state === "tie" && !isTied(current, outcome, words)) return;
+    const { checks, ...answer } = draft.answer, version = digest(draft.$.revision);
+    const reads = this.#reads;
+    const receipt = { key: draft.key, wording: draft.wording, count: draft.count, agent: by.agent, checks };
+    for (const id of [version, draft.key]) {
+      reads.delete(id);
+      reads.set(id, receipt);
+      if (reads.size > 128) reads.delete(reads.keys().next().value!);
+    }
+    return { ...answer, version };
+  }
 }

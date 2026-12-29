@@ -7,7 +7,7 @@ import { Refusal, type Context, type Implementation, type Key, type Look } from 
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 
-import { suggestion } from "./proposal.ts";
+import type { ProposalReads } from "./proposal.ts";
 import { poll, settled, showPoll } from "./poll.ts";
 
 export const answer = (row: Decision, result: Outcome | null = standing(row)): string[] =>
@@ -61,7 +61,7 @@ export function source(context: Context): TieSource {
 
 export const waiting = (look: Look, key: DecisionKey) => [...look.all(tasks)].filter(one => one.prerequisites.includes(key));
 
-export function reads(context: Context): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
+export function reads(context: Context, receipts: ProposalReads): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
   const team = context.workspace.kind === "team";
   const due = (row: Decision) => !row.archived && !!row.again && row.again <= addDays(localDay(context.now()), 3);
   return {
@@ -77,7 +77,7 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
       const stamp = eye.wrote(decisions, decision, "outcome") ?? row.$.last;
       const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
-      const proposal = !replacedBy.length && suggestion(context, row, current, eye);
+      const proposal = !replacedBy.length && receipts.suggestion(row, current, eye);
       const related = new Set(row.related);
       for (const task of eye.all(tasks)) if (task.related.includes(decision)) related.add(task.key);
       return {

@@ -12,6 +12,7 @@ import { screens } from "../../ui/index.ts";
 import { cast, nothing } from "./ballots.ts";
 import { hourOf } from "./dated.ts";
 import { options } from "./options.ts";
+import type { ProposalReads } from "./proposal.ts";
 import { people } from "./people.ts";
 import { ownerOf, poll, showPoll, type Poll } from "./poll.ts";
 import { answer, links, stateOf, waiting } from "./read.ts";
@@ -77,7 +78,7 @@ function follow(stay: Stay, tell: () => void) {
   return () => { for (const end of stop) end(); };
 }
 
-export function page(context: Context): ItemCode {
+export function page(context: Context, receipts: ProposalReads): ItemCode {
   const team = context.workspace.kind === "team";
   const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
   const watchers = new Map<DecisionKey, Set<() => void>>();
@@ -147,7 +148,7 @@ export function page(context: Context): ItemCode {
       return () => { generation++; stop(); };
     },
     parts: {
-      options: { draw: options(context, who) },
+      options: { draw: options(context, who, receipts) },
       votes: {
         draw: votes(context, who),
         says: (item, stay, show) => told(item as DecisionKey, stay, () => {
