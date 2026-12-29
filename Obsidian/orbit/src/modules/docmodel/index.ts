@@ -36,7 +36,8 @@ export default implement(docmodelModule, context => {
     return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))) }
   }
   const registers = listed(fileRegister), regions = listed(noteRegions)
-  const due = new Set<string>(), arrived = new Set<Pane>()
+  const due = new Set<string>(), arrived = new Set<Pane>(), moments = new WeakMap<object, string>()
+  let moment = 0
   const vault = context.has(files) ? context.use(files) : undefined
   const notes = context.has(pages) ? new Notes({
     pages: context.use(pages), signal: context.signal, guards: () => guards,
@@ -138,7 +139,13 @@ export default implement(docmodelModule, context => {
     guard: { may: () => ({ yes: true }), sees: () => false },
     gives: {
       "docmodel.moment": {
-        of: path => (notes ? context.use(pages).panes(path)[0]?.state.doc : undefined) ?? JSON.stringify(vault?.get(path)),
+        /** Something to compare and nothing to read: nobody says here who wants to know it. */
+        of(path) {
+          const doc = notes && context.use(pages).panes(path)[0]?.state.doc
+          if (!doc) return digest(JSON.stringify(vault?.get(path) ?? null))
+          if (!moments.has(doc)) moments.set(doc, digest(`${path} ${++moment}`))
+          return moments.get(doc)
+        },
         read: doorFor(docmodelModule.id, house, () => true).read,
       },
       "docmodel.growing": {

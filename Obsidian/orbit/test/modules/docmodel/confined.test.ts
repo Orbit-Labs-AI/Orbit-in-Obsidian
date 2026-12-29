@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
-import { docmodelModule, getBlocks, getOutline, intents, managedNotes, patchNote } from "../../../src/contracts/docmodel.ts"
-import type { GrowingAnswer, ManagedNotes } from "../../../src/contracts/docmodel.ts"
+import { docmodelModule, getBlocks, getOutline, intents, managedNotes, noteMoments, patchNote } from "../../../src/contracts/docmodel.ts"
+import type { GrowingAnswer, ManagedNotes, NoteMoments } from "../../../src/contracts/docmodel.ts"
 import { registeredFiles } from "../../../src/contracts/document.ts"
 import { contract, flag, give, implement, operation, Refusal, shape } from "../../../src/kernel/index.ts"
 import type { Key, Module, Speaker } from "../../../src/kernel/index.ts"
@@ -59,6 +59,23 @@ for (const place of ["own chat", "private note"] as const) for (const way of ["p
   await write(run, DIARY)
   assert.equal(everything() !== before, way !== "preview")
   assert.equal(shared(), log, "a colleague's device hears nothing of it")
+})
+
+test("the moment of a note can be compared and tells nothing of its text", { tags: ["docmodel.read-by-places"] }, async t => {
+  const { one, read, open } = await start(t)
+  let moments!: NoteMoments
+  one.orbit.me.items(noteMoments, items => { moments = items[0]!.code ?? moments })
+  await one.world.run()
+  const pane = one.pages.open(DIARY), then = moments.of(DIARY)
+  assert.ok(then !== undefined && then === moments.of(DIARY))
+  assert.ok(!String(then).includes("Medical") && !(JSON.stringify(then) ?? "").includes("Medical"))
+  pane.type({ from: 0, to: 0, insert: "x" })
+  assert.notEqual(moments.of(DIARY), then)
+  one.pages.close(pane)
+  assert.ok(!String(moments.of(DIARY)).includes("Diary"))
+  assert.equal(typeof moments.of(RIVER), typeof moments.of("Never/Existed.md"))
+  await assert.rejects(one.world.finish(moments.read({ file: DIARY }, open("comment:shared").speaker)), refusal("no-note"))
+  assert.equal((await read(open().speaker)).path, DIARY)
 })
 
 test("what a run reads while its answer grows counts when the answer is finished", { tags: ["docmodel.drafts"] }, async t => {
