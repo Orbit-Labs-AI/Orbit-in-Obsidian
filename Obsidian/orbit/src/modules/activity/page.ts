@@ -8,7 +8,7 @@ import {
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
-import type { Things } from "./things.ts";
+import { GIT, type Things } from "./things.ts";
 
 type Filters = Of<typeof openActivity.input>;
 /** One line of the list: what has happened, or one of several that make a line. */
@@ -112,6 +112,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     };
     const nameOf = (by: Listed["by"]): Words => {
       if (!by) return words.unknown;
+      if (by.person.startsWith(GIT)) return asWritten(by.person.slice(GIT.length));
       return authorLabel(nameAuthor({ person: by.person, agent: by.agent }, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity: identity.value, nameOf: id => stay.nameOf(id) }));
     };
     const who = (line: Listed): Words | null => line.by ? line.from === "mine" && !line.by.agent ? OTHER_DEVICE_WORDS : nameOf(line.by) : line.from === "outside" ? words.outside : line.from === "away" && team ? pair(origins.away) : null;

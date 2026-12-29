@@ -11,6 +11,8 @@ type Seen = Pick<Look, "nameOf"> & { get(of: AnyCollection, key: string): Row | 
 export type Thing = Pick<Happened, "item" | "part" | "path" | "title" | "under" | "place" | "private">;
 
 const PARENTS = 40;
+/** Whoever has written a commit and is nobody whom Orbit knows stands as this and the name that he gave Git. */
+export const GIT = "git:";
 const kindOf = (key: string) => key.slice(0, key.indexOf(":"));
 export const prefixOf = (of: AnyCollection): string => Object.values(of.key ?? {})[0]?.prefix ?? "";
 export const short = (words: string): string => { const all = [...words.replace(/\s+/g, " ").trim()]; return all.length > limits.title ? `${all.slice(0, limits.title - 1).join("")}…` : all.join(""); };
@@ -51,6 +53,7 @@ export class Things {
   /** What has a name of its own is told of, and the comments on it. The rest are records behind the scenes, such as the tabs of another device. */
   tells({ of }: Event<any>): boolean { return of === comments || of === threads || of.shownAs !== undefined; }
   isMine(person: string): boolean { return this.#mine.has(person); }
+  knows(person: string): boolean { return this.isMine(person) || (this.#identity?.code?.byline({ by: { person }, device: null }).person ?? null) !== null; }
   /** Files that Orbit keeps for itself and folders that somebody has left out are told of nowhere. */
   tellsOf(path: string): boolean { return canRegisterPath(path) && !this.#context.setting(excludedFolders).some(name => path.startsWith(`${name}/`)); }
   /** How far a note may be told of: as the register says, or by its folder alone while there is none. */

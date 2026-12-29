@@ -27,7 +27,7 @@ const person = text(80), agent = orNull(text(80));
 const has = {
   line: text(300, { zh: "这一条的编号，所有来源中只有一条用它", en: "The key of this line, which no other source uses for another one" }),
   at: moment({ zh: "什么时候，按当时那台设备的时钟", en: "When, by the clock of the device where it was done" }),
-  by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空", en: "Who did it, an agent together with the person he works for; empty if it isn’t known" }),
+  by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空。Orbit 还不认识的提交作者写成 git: 加上他在 Git 中的名字", en: "Who did it, an agent together with the person he works for; empty if it isn’t known. An author of a commit whom Orbit doesn’t know stands as git: and the name he gave Git" }),
   from: one(origins),
   event: text(100, { zh: "哪一种事，如 task.finished、comment.created；点号前是模块", en: "What kind of thing it is, such as task.finished or comment.created; the part before the dot is the module" }),
   says: shape({ zh: text(300), en: text(300) }, { zh: "发生了什么", en: "What happened" }),

@@ -55,7 +55,7 @@ export class NoteLog {
   async catchUp(): Promise<void> {
     const { own } = this.#context, now = this.#context.now(), { upTo } = span(own), changes: Change[] = [];
     if (upTo) for (const { path, folder, changed } of this.#context.use(files).all()) {
-      if (!folder && changed > Date.parse(upTo) && isNote(path) && this.#things.tellsOf(path)) changes.push({ path, is: "changed", from: "outside", at: new Date(Math.min(changed, now)).toISOString() });
+      if (!folder && Math.floor(changed) > Date.parse(upTo) && isNote(path) && this.#things.tellsOf(path)) changes.push({ path, is: "changed", from: "outside", at: new Date(Math.min(changed, now)).toISOString() });
     }
     changes.sort((a, b) => a.at < b.at ? 1 : -1);
     await own.call(noteChanged, { changes: changes.slice(0, limits.notes), noted: new Date(now).toISOString() });
@@ -139,13 +139,13 @@ export function noteDown(tx: Tx, { changes, noted, began }: Of<typeof noteChange
   }
 }
 
-/** What the days say of each note as a whole: which ones the person made himself, and when something came in from elsewhere. */
+/** What the days say of each note as a whole: which ones the person made himself, and when something came in that wasn’t done here. */
 export function ofNotes(look: Pick<Look, "all">): { readonly made: ReadonlySet<string>; readonly came: ReadonlyMap<string, readonly Note[]> } {
   const made = new Set<string>(), came = new Map<string, Note[]>();
   for (const { notes } of look.all(noteDays)) for (const [key, note] of Object.entries(notes)) {
     const way = wayOf(key), path = pathOf(key);
     if (note.is === "created" && note.by && !note.by.agent) made.add(path);
-    if (way === "away" || way === "outside") came.set(path, [...came.get(path) ?? [], note]);
+    if (way !== "here") came.set(path, [...came.get(path) ?? [], note]);
   }
   return { made, came };
 }

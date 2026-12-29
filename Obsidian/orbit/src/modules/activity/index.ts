@@ -50,20 +50,26 @@ export default implement(activityModule, context => {
         await things.ready();
         const arrived = eye.by.agent ? "" : (await eye.past({ most: 1, acts: [] })).arrived;
         const kept = eye.get(here, thisDevice), days = DAYS[filters.period ?? "all"], until = [since, days === undefined ? undefined : morning(context.now(), days)].filter(one => one !== undefined && one !== null).sort().at(-1) ?? null;
-        const pace = soon ? "soon" : "whole", began = Math.floor(context.now()), alarm = `activity.late.${++turns}`, { promise: late, resolve } = Promise.withResolvers<void>();
-        const who = new Map<string, NonNullable<Happened["by"]>>(), what = new Map<string, Name>();
-        context.work.after(PATIENCE[pace], alarm, async () => { resolve(); });
-        try {
-          const found = await read(sources, eye, {
-            before: before ? spotOf(before) : null, limit, late, fits: fitting(eye, filters), slow: context.say(words.late),
-            ask: { until, record: record ?? null, git: git ?? Boolean(eye.by.agent), visit: kept?.arrived && kept.visited ? { arrived: kept.arrived, at: kept.visited } : null },
-            met: one => { if (one.by) who.set(whoOf(one), one.by); what.set(one.event, one.says); },
-            spent: () => context.now() - began >= READING[pace],
-            why: error => error instanceof Refusal ? context.say(error.says) : String(error),
-          });
-          const lines = each ? found.lines : gathered(found.lines, weigh(things.events, eye)).map(({ parts: _, key: __, ...line }) => line);
-          return { ...found, lines, arrived, partial: found.since !== null && Date.parse(found.since) >= began, who: [...who].map(([id, by]) => ({ id, ...by })), what: [...what].map(([event, name]) => ({ event, name })) };
-        } finally { context.work.forget(alarm); }
+        const pace = soon ? "soon" : "whole", who = new Map<string, NonNullable<Happened["by"]>>(), what = new Map<string, Name>(), now = Math.floor(context.now());
+        const round = async (git: boolean) => {
+          const began = context.now(), alarm = `activity.late.${++turns}`, { promise: late, resolve } = Promise.withResolvers<void>();
+          context.work.after(PATIENCE[pace], alarm, async () => { resolve(); });
+          try {
+            return await read(sources, eye, {
+              before: before ? spotOf(before) : null, limit, late, fits: fitting(eye, filters), slow: context.say(words.late),
+              ask: { until, record: record ?? null, git, visit: kept?.visited ? { arrived: kept.arrived ?? "", at: kept.visited } : null },
+              met: one => { if (one.by) who.set(whoOf(one), one.by); what.set(one.event, one.says); },
+              spent: () => context.now() - began >= READING[pace],
+              why: error => error instanceof Refusal ? context.say(error.says) : String(error),
+            });
+          } finally { context.work.forget(alarm); }
+        };
+        let found = await round(git ?? Boolean(eye.by.agent));
+        // Git would have said who it was. Without it stands what this device has noted itself.
+        const stuck = found.missing.filter(one => one.source === "activity.commits");
+        if (stuck.length) { const rest = await round(false); found = { ...rest, missing: [...stuck, ...rest.missing] }; }
+        const lines = each ? found.lines : gathered(found.lines, weigh(things.events, eye)).map(({ parts: _, key: __, ...line }) => line);
+        return { ...found, lines, arrived, partial: found.since !== null && Date.parse(found.since) >= now, who: [...who].map(([id, by]) => ({ id, ...by })), what: [...what].map(([event, name]) => ({ event, name })) };
       },
       markSeen(tx, { arrived }) {
         if (tx.by.agent) throw new Refusal("not-looked", markSeen.refuses["not-looked"]);

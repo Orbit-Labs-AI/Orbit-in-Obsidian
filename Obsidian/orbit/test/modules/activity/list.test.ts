@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { here, thisDevice } from "../../../src/contracts/activity.ts";
+import { noteDays } from "../../../src/contracts/activity.ts";
 import { comments, createComment, deleteComment, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, reopenTask, tasks, updateTask } from "../../../src/contracts/task.ts";
@@ -21,7 +21,7 @@ test("what has happened stands newest first, in the words of whoever declared it
   await finish(task!);
   const { lines, next, since, missing } = await list({ each: true });
   assert.deepEqual(told(lines), ["ada | Task finished | Order the labels", "alphaino | Task changed | Order the labels", "ada | New task | Order the labels", "ada | New project | Harbour guide"]);
-  assert.deepEqual([next, missing, since], [null, [], orbit.me.get(here, thisDevice)!.began], "changes of notes are known only since this device notes them");
+  assert.deepEqual([next, missing, since], [null, [], [...orbit.me.all(noteDays)][0]!.began], "changes of notes are known only since this device notes them");
   assert.deepEqual([lines[0]!.item, lines[0]!.under, lines[0]!.place, lines[0]!.from], [task, "Harbour guide", project, "here"]);
   assert.deepEqual(lines.map(one => one.concerns), [false, true, false, false], "only what an agent did to his task concerns him");
 });

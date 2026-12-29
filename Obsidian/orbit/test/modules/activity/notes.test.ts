@@ -116,6 +116,7 @@ test("a computer that wakes doesn’t count twice, and closing Obsidian loses no
   await rest();
   assert.deepEqual(told(await list()), [["Created", "Tides.md", "here", null, 1]]);
   files.create("Last words.md", "a", typed);
+  await world.finish(orbit.leaving());
   await world.finish(orbit.close());
   assert.deepEqual(told(await (await vault(world, device)).list()), [["Created", "Last words.md", "here", null, 1], ["Created", "Tides.md", "here", null, 1]]);
 });
