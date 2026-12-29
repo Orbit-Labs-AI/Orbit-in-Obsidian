@@ -125,8 +125,8 @@ test("a passage comes later, on two devices apart: both stay, each chosen anew f
   assert.deepEqual([...one.words(thread)].sort(), ["words 1", "words 20", "words 30"]);
   assert.equal(one.words(thread)[0], "words 1");
   assert.deepEqual(one.thread(thread).$.open, []);
-  await one.call(moveAnchor, { anchor: mine! });
-  assert.equal(one.device.orbit.me.get(passages, mine!)!.chosen?.words, "chosen anew");
+  await one.call(moveAnchor, { anchor: mine!, to: place(50) });
+  assert.equal(one.device.orbit.me.get(passages, mine!)!.chosen?.words, "words 50");
   assert.equal(one.device.orbit.me.get(passages, theirs!)!.chosen, null);
   await assert.rejects(one.call(addPassage, { thread, on: { passages: [place(1, OTHER)] } }), refused("other-note"));
   const full = Array.from({ length: 18 }, (_, at) => place(100 + at));
