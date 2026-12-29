@@ -11,7 +11,7 @@ function resources({ orbit, disk, local, world }: Desk) {
   const files = [disk, local].map(folder => Object.fromEntries(folder.names().map(path => [path, Buffer.byteLength(folder.peek(path)!)])));
   const rows = [tasks, threads, comments].map(of => Buffer.byteLength(orbit.store.table(of).toText()));
   return {
-    files, rows, ...orbit.work.open, waiting: world.waiting,
+    files, rows, ...orbit.count(), waiting: world.waiting,
     listeners: getEventListeners(orbit.me.signal, "abort").length,
     watchers: disk.watchers + local.watchers,
   };
