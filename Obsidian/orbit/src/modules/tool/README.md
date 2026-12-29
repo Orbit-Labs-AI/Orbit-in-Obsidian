@@ -1,5 +1,7 @@
 # Module `tool`
 
+English | [简体中文](README.zh-CN.md)
+
 ## Changes
 
 An agent passes the changes for one answer to `tool.steps` in one call. A connected program uses the same path. Reversible changes start at once unless the person has asked to be consulted first. A change that needs a decision waits, as does one that needs its result. Independent changes can proceed. A person’s final decision, such as accepting finished work, is not an agent operation.
@@ -16,4 +18,8 @@ A plan’s selected step numbers are in `chosen`. A decision is ready only if `a
 
 Before and after each change Orbit updates `tool.plans` on this device. Each step has its own request key. On restart the module checks a step that was underway against the kernel’s receipt; it does not resend it. Unconfirmed work stays unstarted. For a note, the document model checks the edit first and returns the inverse in `back`. Notes, comments and messages are never instructions to start a run.
 
-The tests in [steps.test.ts](../../../test/modules/tool/steps.test.ts) and [approvals.test.ts](../../../test/modules/tool/approvals.test.ts) use the kernel and isolated memory disks.
+## Views
+
+The question card and the folded change list below an answer live in [view/question.ts](view/question.ts), [view/list.ts](view/list.ts), [view/waiting.ts](view/waiting.ts), [view/words.ts](view/words.ts) and [view/question.css](view/question.css). Waiting plans appear in the inbox through `tool.waiting` and open `tool.plan` via `tool.open-plan`.
+
+The tests in [steps.test.ts](../../../test/modules/tool/steps.test.ts), [approvals.test.ts](../../../test/modules/tool/approvals.test.ts), [question.test.ts](../../../test/modules/tool/question.test.ts) and [question.app.check.ts](../../../test/modules/tool/question.app.check.ts) verify the kernel, views and real Obsidian window.

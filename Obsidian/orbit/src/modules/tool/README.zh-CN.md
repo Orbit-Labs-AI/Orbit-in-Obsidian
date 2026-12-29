@@ -1,5 +1,7 @@
 # 模块 `tool`
 
+[English](README.md) | 简体中文
+
 ## 修改
 
 Agent 把一次回答要做的修改放在同一次 `tool.steps` 调用里。已连接的程序也走这条路径。能撤销的修改直接开始，除非本人要求先问。需要本人决定的修改会等待，依赖其结果的修改也等待，独立的修改可以继续。验收已完成的工作等最终决定不能由 Agent 代做。
@@ -16,4 +18,8 @@ Agent 把一次回答要做的修改放在同一次 `tool.steps` 调用里。已
 
 每项修改开始前和结束后，Orbit 都会更新本机的 `tool.plans`。每一步都有自己的请求键。重新启动后，模块根据内核回执核对中断时正在做的那一步，不会重发。未经确认的工作不会开始。修改笔记时，文档模型先检查修改，再用 `back` 返回反向操作。笔记、评论和消息里的文字都不是启动运行的指令。
 
-[steps.test.ts](../../../test/modules/tool/steps.test.ts) 和 [approvals.test.ts](../../../test/modules/tool/approvals.test.ts) 使用内核和隔离的内存磁盘测试。
+## 界面
+
+询问卡片与回答下方的折叠修改列表位于 [view/question.ts](view/question.ts)、[view/list.ts](view/list.ts)、[view/waiting.ts](view/waiting.ts)、[view/words.ts](view/words.ts) 和 [view/question.css](view/question.css)。等待决定的方案通过 `tool.waiting` 进入收件箱，并通过 `tool.open-plan` 打开 `tool.plan`。
+
+[steps.test.ts](../../../test/modules/tool/steps.test.ts)、[approvals.test.ts](../../../test/modules/tool/approvals.test.ts)、[question.test.ts](../../../test/modules/tool/question.test.ts) 和 [question.app.check.ts](../../../test/modules/tool/question.app.check.ts) 验证内核、界面和真实 Obsidian 窗口。

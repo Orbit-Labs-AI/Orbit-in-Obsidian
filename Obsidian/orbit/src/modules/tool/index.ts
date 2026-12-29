@@ -35,8 +35,8 @@ export default implement(toolModule, async context => {
     gives: {
       "tool.steps-here": changes,
       "tool.waiting": waitingPlans(context, () => operations),
-      [planDialog.id]: drawPlanDialog(context),
-      "tool.changes": { draw: drawBelowAnswer(context) },
+      [planDialog.id]: drawPlanDialog(context, () => operations),
+      "tool.changes": { draw: drawBelowAnswer(context, () => operations) },
     },
   };
 });

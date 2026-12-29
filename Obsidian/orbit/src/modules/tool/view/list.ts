@@ -64,12 +64,13 @@ export function errorWords(error: unknown): Words {
 export interface AskListOptions {
   readonly plan: Plan;
   readonly operations: ReadonlyMap<string, AnyOperation>;
+  readonly nameOf?: (key: Key) => string;
   readonly checkboxFor: (stepNumber: number, checked: boolean) => State<boolean>;
   readonly onToggle: (stepNumber: number, next: boolean) => void;
   readonly busy: boolean;
 }
 
-export function drawAskSteps({ plan, operations, checkboxFor, onToggle, busy }: AskListOptions): Child {
+export function drawAskSteps({ plan, operations, nameOf, checkboxFor, onToggle, busy }: AskListOptions): Child {
   const deps = directDependencies(plan.steps);
   const doneBefore = plan.steps.filter(step => step.state === "done").length;
   const rows: Child[] = [];
@@ -90,7 +91,7 @@ export function drawAskSteps({ plan, operations, checkboxFor, onToggle, busy }: 
     const box = checkboxFor(stepNumber, isChecked);
     const reqs = deps.get(stepNumber);
     const reason = reasonsLine(step.because);
-    const fields = fieldsOfStep(step, operations);
+    const fields = fieldsOfStep(step, operations, nameOf);
     const properties: readonly Property[] = fields.map(field => ({
       id: field.id,
       name: field.label,
@@ -354,7 +355,10 @@ export function drawWorkingPlan(
   ];
 }
 
-export function drawBelowAnswer(context: Context): Draw {
+export function drawBelowAnswer(
+  context: Context,
+  initialOperations?: () => ReadonlyMap<string, AnyOperation>,
+): Draw {
   return (screen, stay) => {
     const host = screen.host ?? (context.has(screens) ? context.use(screens).host : undefined);
     if (!host) return;
@@ -372,7 +376,7 @@ export function drawBelowAnswer(context: Context): Draw {
       const myPlans = surface.live<Plan>(plans, { where: (row: Plan) => row.on === request });
       const myApprovals = surface.live<Approval>(approvals, {});
       const modules = surface.modules<ModuleState>();
-      const ops = derived(() => operationsMap(modules.value));
+      const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
       const open = state(false);
       const stayed = state<ReadonlyMap<StayedKey, StayedReason>>(new Map());
       const undoSummary = state<Words | null>(null);
@@ -384,7 +388,7 @@ export function drawBelowAnswer(context: Context): Draw {
         try {
           const press = screen.pressed(from.event) as Gesture | undefined;
           if (existing) {
-            await stay.call(deleteApproval, { approval: existing.approval }, { ...press && { press } });
+            await stay.call(deleteApproval, { approval: existing.approval }, { expect: existing.$.revision, ...press && { press } });
           } else {
             await stay.call(createApproval, { agent: plan.agent.id, rule: { kind: "ask", operation: step.operation } }, { ...press && { press } });
           }
@@ -484,7 +488,7 @@ export function drawPlanReportBody(
     try {
       const press = screen.pressed(from.event) as Gesture | undefined;
       if (existing) {
-        await stay.call(deleteApproval, { approval: existing.approval }, { ...press && { press } });
+        await stay.call(deleteApproval, { approval: existing.approval }, { expect: existing.$.revision, ...press && { press } });
       } else {
         await stay.call(createApproval, { agent: row.agent.id, rule: { kind: "ask", operation: step.operation } }, { ...press && { press } });
       }

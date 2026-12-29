@@ -281,7 +281,11 @@ function schemaFieldsOf(type: Type<unknown> | undefined, input: Record<string, u
   return {};
 }
 
-function formatFieldValue(value: unknown, fieldType: Type<unknown> | undefined): Words {
+function formatFieldValue(
+  value: unknown,
+  fieldType: Type<unknown> | undefined,
+  nameOf?: (key: Key) => string,
+): Words {
   if (isRef(value)) return fill(words.fromStep, { step: value.$step, get: [value.get, value.get] });
   if (value === null) return words.cleared;
   if (typeof value === "boolean") return value ? words.yes : words.no;
@@ -289,11 +293,16 @@ function formatFieldValue(value: unknown, fieldType: Type<unknown> | undefined):
   if (typeof value === "string") {
     const inner = fieldType?.of ?? fieldType;
     const option = inner?.options?.[value];
-    return option ? both(option) : [value, value];
+    if (option) return both(option);
+    if (nameOf && findRecordKey(value)) {
+      const named = nameOf(value as Key);
+      if (named && named !== value) return [named, named];
+    }
+    return [value, value];
   }
   if (Array.isArray(value)) {
     const inner = (fieldType?.of ?? fieldType)?.of;
-    const items = value.map(item => formatFieldValue(item, inner));
+    const items = value.map(item => formatFieldValue(item, inner, nameOf));
     return [items.map(([zh]) => zh).join("、"), items.map(([, en]) => en).join(", ")];
   }
   if (typeof value === "object") {
@@ -302,7 +311,7 @@ function formatFieldValue(value: unknown, fieldType: Type<unknown> | undefined):
     const parts = entries.map(([key, val]) => {
       const sub = subFields?.[key];
       const name = sub?.says ? both(sub.says) : [key, key] as Words;
-      const shown = formatFieldValue(val, sub);
+      const shown = formatFieldValue(val, sub, nameOf);
       return [`${name[0]}：${shown[0]}`, `${name[1]}: ${shown[1]}`] as Words;
     });
     return [parts.map(([zh]) => zh).join("；"), parts.map(([, en]) => en).join("; ")];
@@ -311,7 +320,7 @@ function formatFieldValue(value: unknown, fieldType: Type<unknown> | undefined):
   return [text, text];
 }
 
-const SKIP_WITH_DIFF = new Set(["edits", "dryRun", "key", "since"]);
+const SKIP_WITH_DIFF = new Set(["edits", "dryRun", "file", "key", "since"]);
 
 export interface StepField {
   readonly id: string;
@@ -319,7 +328,11 @@ export interface StepField {
   readonly value: Words;
 }
 
-export function fieldsOfStep(step: Step, operations: ReadonlyMap<string, AnyOperation>): readonly StepField[] {
+export function fieldsOfStep(
+  step: Step,
+  operations: ReadonlyMap<string, AnyOperation>,
+  nameOf?: (key: Key) => string,
+): readonly StepField[] {
   if (!step.input || typeof step.input !== "object" || Array.isArray(step.input)) return [];
   const record = step.input as Record<string, unknown>;
   const op = operations.get(step.operation);
@@ -330,7 +343,7 @@ export function fieldsOfStep(step: Step, operations: ReadonlyMap<string, AnyOper
     if (step.texts && SKIP_WITH_DIFF.has(key)) continue;
     const fieldType = declared[key];
     const label: Words = fieldType?.says ? both(fieldType.says) : [key, key];
-    rows.push({ id: key, label, value: formatFieldValue(val, fieldType) });
+    rows.push({ id: key, label, value: formatFieldValue(val, fieldType, nameOf) });
   }
   return rows;
 }

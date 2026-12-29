@@ -157,7 +157,15 @@ test("fieldsOfStep reads declared bilingual field labels, formats $step referenc
     input: { file: "file:harbour", edits: [{ at: "p1", text: "new" }], since: "v1", key: "k1" },
     texts: { before: "old", after: "new" },
   }), ops);
-  assert.deepEqual(withDiff.map(field => field.id), ["file"]);
+  assert.deepEqual(withDiff.map(field => field.id), []);
+
+  const namedFields = fieldsOfStep(makeStep({
+    operation: "task.create",
+    input: { parent: "task:harbour-1" },
+  }), ops, key => key === "task:harbour-1" ? "Harbour overhaul" : key);
+  assert.deepEqual(namedFields, [
+    { id: "parent", label: ["上级任务", "Parent task"], value: ["Harbour overhaul", "Harbour overhaul"] },
+  ]);
 });
 
 test("reasons, always-ask detection, rewrite mark, and target extraction work in both languages", { tags: ["tool.changes", "agent.approval", "tool.rewrite-warning"] }, () => {
@@ -606,6 +614,45 @@ test("50 waiting changes and a long note diff render cleanly with every tick lab
     ac.abort();
     await desk.pass();
     await desk.world.finish(running);
+  } finally {
+    desk.dispose();
+  }
+});
+
+test("toggling ask-first preference on and off in below-answer deletes approval with its revision", { tags: ["tool.without-asking", "tool.changes"] }, async () => {
+  const desk = await openDesk();
+  try {
+    const run = desk.actor();
+    const became = await desk.world.finish(desk.entry.run({
+      run, key: "k-pref-toggle", on: "request:pref1",
+      steps: [{ operation: add.id, input: { title: "Check fenders" } }],
+    }, new AbortController().signal));
+    assert.equal(became.state, "done");
+
+    const below = desk.mountBelow("request:pref1");
+    await desk.pass();
+    desk.dom.flushFrames();
+
+    const disclosureBtn = [...below.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-expanded") === "false");
+    assert.ok(disclosureBtn);
+    disclosureBtn.click();
+    await settle(desk.dom.flushFrames);
+
+    const askFirstBtn = [...below.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Ask me first"));
+    assert.ok(askFirstBtn, "Ask me first action present on reversible step");
+    askFirstBtn.click();
+    await desk.pass();
+    desk.dom.flushFrames();
+    assert.equal([...desk.me.all(approvals)].length, 1, "created ask approval");
+
+    const withoutAskingBtn = [...below.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("without asking"));
+    assert.ok(withoutAskingBtn, "Without asking action replaces Ask me first");
+    withoutAskingBtn.click();
+    await desk.pass();
+    desk.dom.flushFrames();
+    assert.equal([...desk.me.all(approvals)].length, 0, "deleted ask approval with its revision");
+    assert.equal(below.el.querySelector(".orbit-alert-bar"), null, "no error alert bar");
+    below.close();
   } finally {
     desk.dispose();
   }

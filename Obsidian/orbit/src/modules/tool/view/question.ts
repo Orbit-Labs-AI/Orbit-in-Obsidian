@@ -234,7 +234,7 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
               trouble.value = null;
               try {
                 const press = screen.pressed(from.event) as Gesture | undefined;
-                await stay.call(deleteApproval, { approval: askRule.approval }, { ...press && { press } });
+                await stay.call(deleteApproval, { approval: askRule.approval }, { expect: askRule.$.revision, ...press && { press } });
                 toast(ground, { key: `tool-pref-${op.id}`, text: words.savedPreference });
               } catch (error) {
                 trouble.value = errorWords(error);
@@ -416,6 +416,7 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
         drawAskSteps({
           plan,
           operations: ops,
+          nameOf: key => stay.nameOf(key),
           checkboxFor,
           onToggle: onToggleStep,
           busy: toggling.value,
@@ -425,7 +426,10 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
   };
 }
 
-export function drawPlanDialog(context: Context): Draw {
+export function drawPlanDialog(
+  context: Context,
+  initialOperations?: () => ReadonlyMap<string, AnyOperation>,
+): Draw {
   return (screen, stay) => {
     const host = screen.host ?? (context.has(screens) ? context.use(screens).host : undefined);
     if (!host) return;
@@ -443,7 +447,7 @@ export function drawPlanDialog(context: Context): Draw {
       const rows = surface.live<Plan>(plans, { where: (row: Plan) => row.plan === planKey });
       const rules = surface.live<Approval>(approvals, {});
       const modules = surface.modules<ModuleState>();
-      const ops = derived(() => operationsMap(modules.value));
+      const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
       const current = derived(() => rows.value[0]);
 
       surface.title(words.dialogTitle);
