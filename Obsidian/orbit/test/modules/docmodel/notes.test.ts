@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { Edit } from "../../../src/modules/docmodel/types.ts"
-import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts"
+import { nameOf, placeOf, spotOf } from "../../../src/shared/markdown/place.ts"
 import { FileText } from "../../../src/shared/markdown/text.ts"
 import { unitsOf } from "../../../src/shared/markdown/units.ts"
 import { FILE } from "../../shared/markdown/world.ts"
@@ -76,15 +76,22 @@ for (const beside of [false, true]) test(`a crash after the write, then a collea
   assert.equal(file(pages).split("The answer is about").length, 2)
 })
 
-test("a write that was answered is known for good, also after others have changed the note", { tags: ["docmodel.patch"] }, async () => {
-  const { pages, notes, at, version } = await desk(0, SHORT), patch = { path: PATH, since: version, edits: [{ do: "insert", at: at("Alice"), where: "after", text: "New order" } as const], by: AGENT, key: "k" }
-  const first = await notes.patch(patch)
-  assert.ok(first.ok && !first.already)
-  pages.outside(PATH, file(pages).replace("New order", "Approved order"))
-  const again = await notesOn(pages).patch(patch)
-  assert.ok(again.ok && again.already && again.saved)
-  assert.deepEqual(again.back, first.back)
-  assert.equal(file(pages).match(/order/g)!.length, 1)
+test("a write that was saved is known for good: the answer names its version and the fresh one, and gives edits to undo only while exactly its text stands", { tags: ["docmodel.patch"] }, async () => {
+  for (const later of [null, SHORT, SHORT.replace("Bob", "New order\n\nBob").replace("Alice", "Ann")]) {
+    const { pages, notes, open: [pane], at, version } = await desk(1, SHORT), patch = { path: PATH, since: version, edits: [{ do: "insert", at: at("Alice"), where: "after", text: "New order" } as const], by: AGENT, key: "k" }
+    const first = await notes.patch(patch)
+    assert.ok(first.ok && first.saved && !first.already && first.wrote === undefined)
+    if (later === SHORT) { pane!.undo(); pages.save(PATH) } else if (later) pages.outside(PATH, later)
+    const text = pane!.text
+    for (const service of [notes, notesOn(pages)]) {
+      const again = await service.patch(patch)
+      assert.ok(again.ok && again.already && again.saved, JSON.stringify(again))
+      assert.deepEqual(again.back, later === null ? first.back : [])
+      assert.equal(again.wrote === again.version, later === null)
+      assert.equal(again.wrote, first.version)
+    }
+    assert.ok(pane!.text === text && file(pages) === text, "who has undone it since keeps his will")
+  }
 })
 
 test("a note that comes back to an old text: who reads it now can write, and who read it then is asked again", { tags: ["docmodel.patch"] }, async () => {
@@ -120,26 +127,68 @@ test("an ^id names the block that carries it: cut and put elsewhere it is found,
   assert.equal(pane!.text, "Bob waits ^b\n\nAlice paid today ^a\n")
 })
 
-test("a key belongs to one note and one request", { tags: ["docmodel.patch"] }, async () => {
-  const { pages, notes, at, version } = await desk(0, SHORT), edits = (text: string) => [{ do: "insert", at: at("Alice"), where: "after", text } as const], patch = { path: PATH, since: version, edits: edits("New order"), by: AGENT, key: "k" }
-  assert.ok((await notes.patch(patch)).ok)
-  pages.files.set("Other.md", SHORT)
-  for (const other of [{ ...patch, edits: edits("Other order") }, { ...patch, path: "Other.md" }]) {
-    const no = await notesOn(pages).patch(other)
-    assert.ok(!no.ok && no.refused[0]!.why === "reused")
+test("a key belongs to one note and one request, and what is refused leaves the first receipt as it was", { tags: ["docmodel.patch"] }, async () => {
+  for (const moment of ["never", "decided", "replaced"]) {
+    const { pages, notes, at, version } = await desk(0, SHORT), edits = (text: string, start = "Alice") => [{ do: "insert", at: at(start), where: "after", text } as const], patch = { path: PATH, since: version, edits: edits("New order"), by: AGENT, key: "k" }
+    pages.meanwhile = now => { if (now === moment) throw new Crash("quit") }
+    const first = notes.patch(patch)
+    if (moment === "never") assert.ok((await first).ok); else await assert.rejects(first, Crash)
+    pages.meanwhile = () => {}
+    pages.files.set("Other.md", SHORT)
+    const receipt = pages.intents.get("k"), text = file(pages)
+    for (const other of [{ ...patch, edits: edits("Other order") }, { ...patch, edits: edits("New order", "Bob") }, { ...patch, since: "another" as never }, { ...patch, path: "Other.md" }]) {
+      const no = await notesOn(pages).patch(other)
+      assert.ok(!no.ok && no.refused[0]!.why === "reused", moment + JSON.stringify(no))
+    }
+    assert.ok(pages.intents.get("k") === receipt && file(pages) === text && pages.files.get("Other.md") === SHORT)
   }
-  assert.equal(pages.files.get("Other.md"), SHORT)
 })
 
-test("saved is said only of what the file has", { tags: ["docmodel.patch"] }, async () => {
-  const { pages, notes, open: [pane], at, version } = await desk(1, SHORT), patch = { path: PATH, since: version, edits: [words(at("Bob"), "waits", "goes")], by: AGENT, key: "k" }
+test("asked for at once under one key: the same work is done once, and other work is refused", { tags: ["docmodel.patch"] }, async () => {
+  for (const panes of [0, 2]) {
+    const { pages, notes, at, version } = await desk(panes, SHORT), patch = (text: string) => notes.patch({ path: PATH, since: version, edits: [{ do: "insert", at: at("Alice"), where: "after", text }], by: AGENT, key: "k" })
+    const [first, same, other, last] = await Promise.all([patch("New order"), patch("New order"), patch("Other order"), patch("New order")])
+    assert.ok(first!.ok && !first!.already && !other!.ok && other!.refused[0]!.why === "reused")
+    for (const again of [same!, last!]) assert.ok(again.ok && again.already && again.saved && again.wrote === first!.version)
+    assert.equal(file(pages), SHORT.replace("^a\n", "^a\n\nNew order\n"))
+    assert.equal(pages.intents.get("k")!.state, "saved")
+  }
+})
+
+test("saved is said only of what the file has: until then the same key has it saved, or can't tell", { tags: ["docmodel.patch"] }, async () => {
+  for (const isBack of [true, false]) {
+    const { pages, notes, open: [pane], at, version } = await desk(1, SHORT), patch = { path: PATH, since: version, edits: [words(at("Bob"), "waits", "goes")], by: AGENT, key: "k" }
+    pages.meanwhile = moment => { if (moment === "decided") pages.files.set(PATH, SHORT.replace("Alice", "Ann")) }
+    const done = await notes.patch(patch)
+    assert.ok(done.ok && !done.saved && pane!.text.includes("goes") && !file(pages).includes("goes"))
+    assert.equal(pages.intents.get("k")!.state, "pending")
+    pages.meanwhile = () => {}
+    if (isBack) pages.files.set(PATH, SHORT)
+    const again = await notesOn(pages).patch(patch)
+    if (isBack) {
+      assert.ok(again.ok && again.already && again.saved && pages.intents.get("k")!.state === "saved")
+      assert.equal(file(pages), SHORT.replace("waits", "goes"))
+      continue
+    }
+    assert.ok(!again.ok && again.refused[0]!.why === "conflict" && again.version !== null)
+    assert.equal(pages.intents.get("k")!.state, "pending")
+    pages.close(pane!)
+    assert.equal(file(pages), "Ann due today ^a\n\nBob goes ^b\n")
+  }
+})
+
+test("a write that stood only in the open note is lost with the power: the same key says neither that it stands nor writes it again", { tags: ["docmodel.patch"] }, async () => {
+  const { pages, notes, at, version } = await desk(1, SHORT), patch = { path: PATH, since: version, edits: [words(at("Bob"), "waits", "goes")], by: AGENT, key: "k" }
   pages.meanwhile = moment => { if (moment === "decided") pages.files.set(PATH, SHORT.replace("Alice", "Ann")) }
-  const done = await notes.patch(patch)
-  assert.ok(done.ok && !done.saved && pane!.text.includes("goes") && !file(pages).includes("goes"))
-  pages.meanwhile = () => {}
-  const again = await notesOn(pages).patch(patch)
-  assert.ok(again.ok && again.already && again.saved)
-  assert.equal(file(pages), "Ann due today ^a\n\nBob goes ^b\n")
+  assert.ok((await notes.patch(patch)).ok)
+  for (const text of [file(pages), SHORT]) {
+    const after = new MemoryPages()
+    after.files.set(PATH, text)
+    after.intents.set("k", pages.intents.get("k")!)
+    const again = await notesOn(after).patch(patch)
+    assert.ok(!again.ok && again.refused[0]!.why === "conflict")
+    assert.equal(file(after), text)
+  }
 })
 
 test("the same place changed in the editor and on the disk: refused, and the disk keeps its words", { tags: ["docmodel.patch"] }, async () => {
@@ -211,20 +260,26 @@ test("a character is never cut in two, and one of several signs is changed as a 
   }
 })
 
-test("a change that came from the disk carries a block only between the same neighbours; every other write is refused with what stands there now", { tags: ["docmodel.patch"] }, async () => {
-  const text = "- Owner: Bo\n- Status: open\n\nThe plan of the delta.\n\nThe end of it.\n"
-  for (const [later, holds] of [
-    [text.replace("The end", "The very end"), true],
-    ["- Status: open\n\nThe plan of the delta.\n\nThe end of it.\n\n- Owner: Bo\n", false],
-    [text.replace("- Status: open", "- Status: open\n- Owner: Bo"), false],
-    [text.replace("- Owner: Bo", "- Owner: Bob"), false],
-  ] as const) {
-    const { pages, notes, open: [pane], at, version } = await desk(1, text)
-    pages.outside(PATH, later)
-    const done = await notes.patch({ path: PATH, since: version, edits: [words(at("- Owner"), "Bo", "Eve")], by: AGENT, key: "k" })
+test("a change that came from the disk proves nothing, however alike the note looks: only an ^id that stands once is written, everything else is refused with what stands there now", { tags: ["docmodel.patch"] }, async () => {
+  const text = "# Original\n\nshared a\n\n- Owner: Bo\n- Status: open\n\nshared b\n\n# End\n", withId = text.replace("Bo", "Bo ^o")
+  for (const [was, later, holds] of [
+    [text, text.replace("Original", "New topic").replace("End", "Different end"), false],
+    [text, text.replace("End", "The very end"), false],
+    [text, text.replace("- Owner: Bo\n", "").replace("# End\n", "# End\n\n- Owner: Bo\n"), false],
+    [text, text.replace("Bo", "Bob"), false],
+    [withId, withId.replace("Original", "New topic").replace("End", "Different end"), true],
+    [withId, withId.replace("- Owner: Bo ^o\n", "").replace("# End\n", "# End\n\n- Owner: Bo ^o\n"), true],
+    [withId, withId.replace("# End\n", "# End\n\n- Owner: Bo ^o\n"), false],
+  ] as const) for (const isTyped of [false, true]) for (const isShort of [false, true]) {
+    const { pages, notes, open: [pane], at, version } = await desk(1, was), { tree } = await reading(notes)
+    const owner = isShort ? nameOf(tree, unitsOf(tree).all.find(({ block }) => tree.source(block).startsWith("- Owner"))!.block) : at("- Owner")
+    if (isTyped) { typeAfter(pane!, "shared a", "!"); pages.save(PATH) }
+    pages.outside(PATH, isTyped ? later.replace("shared a", "shared a!") : later)
+    if (isTyped) typeAfter(pane!, "shared b", "!")
+    const { text: stands } = pane!, done = await notes.patch({ path: PATH, since: version, edits: [words(owner, "Bo", "Eve")], by: AGENT, key: "k" })
     assert.equal(done.ok, holds, later)
-    if (done.ok) continue
-    assert.equal(pane!.text, later)
+    if (done.ok) { assert.equal(pane!.text, stands.replace("Bo", "Eve")); continue }
+    assert.equal(pane!.text, stands)
     const { candidates } = done.refused[0]!, again = await notes.patch({ path: PATH, since: done.version!, edits: [words(candidates![0]!.at as never, "Bo", "Eve")], by: AGENT, key: "again" })
     assert.ok(again.ok, "the second try gets through")
   }

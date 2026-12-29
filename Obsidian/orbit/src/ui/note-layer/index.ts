@@ -1,4 +1,4 @@
-import { isolateHistory } from "@codemirror/commands";
+import { invertedEffects, isolateHistory } from "@codemirror/commands";
 import { StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { ChangeSet, EditorState, Extension, StateEffectType, Text, TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
@@ -8,16 +8,19 @@ import type { Pane } from "../../kernel/index.ts";
 const KEPT = 10_000;
 const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
 
-/** One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts. */
-export interface Edited { readonly doc: Text; readonly changes: ChangeSet | null; readonly isExact: boolean; readonly count: number; before: Edited | null }
-const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, count: 0, before: null });
+/**
+ * One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts.
+ * `answers`: whose block this change took away or, as the undo of just that, brought back.
+ */
+export interface Edited { readonly doc: Text; readonly changes: ChangeSet | null; readonly isExact: boolean; readonly answers: readonly Growing["mount"][]; readonly count: number; before: Edited | null }
+const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, answers: [], count: 0, before: null });
 
 const edited = StateField.define<Edited>({
   create: ({ doc }) => start(doc),
   update(last, tr) {
     if (!tr.docChanged) return last;
     const from = last.count < KEPT ? last : start(tr.startState.doc);
-    return { doc: tr.newDoc, changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), count: from.count + 1, before: from };
+    return { doc: tr.newDoc, changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
   },
 });
 
@@ -39,10 +42,10 @@ function pressed(pane: Pane, from: Text, to: Text): Edited[] | null {
 }
 
 /** What was changed in the first editor since then, first to last. What another editor of the note has handed on counts as it was typed there. null: that can't be told. */
-export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly { readonly changes: ChangeSet; readonly isExact: boolean }[] | null {
+export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
   const steps: Edited[][] = [];
   for (let at = pane ? lastEdit(pane) : null; at; at = at.before) {
-    if (at === mark) return steps.reverse().flat().map(({ changes, isExact }) => ({ changes: changes!, isExact }));
+    if (at === mark) return steps.reverse().flat().map(({ changes, isExact, answers }) => ({ changes: changes!, isExact, answers }));
     const { before, doc, isExact } = at;
     let keys: Edited[] | null = null;
     if (!isExact && before) for (const other of others) if ((keys = pressed(other, before.doc, doc))) break;
@@ -66,6 +69,11 @@ export interface Growing {
 }
 const show: StateEffectType<Growing> = StateEffect.define<Growing>();
 const hide: StateEffectType<string> = StateEffect.define<string>();
+const taken = ({ docChanged, startState, changes }: Transaction): Growing["mount"][] => (docChanged ? startState.field(answers, false)?.growing ?? [] : [])
+  .filter(({ from, to, isLost }) => !isLost && to > from && changes.mapPos(to, -1) <= changes.mapPos(from, 1)).map(({ mount }) => mount);
+/** The history of the editor keeps this with a deletion, so that its undo can be told from the same words written anew. A change from elsewhere in between takes it away. */
+const returned: StateEffectType<Growing["mount"]> = StateEffect.define<Growing["mount"]>({ map: () => undefined });
+const deletions = invertedEffects.of(tr => taken(tr).map(mount => returned.of(mount)));
 
 class Answer extends WidgetType {
   readonly of: Growing;
@@ -140,4 +148,4 @@ export const asMirror = (changes: TransactionSpec["changes"], ends?: string): Tr
   ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited, answers, arrivals];
+export const noteLayer: Extension = [edited, answers, deletions, arrivals];

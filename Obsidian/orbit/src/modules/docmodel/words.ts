@@ -38,10 +38,13 @@ function reason(one: NoteRefusal, version: string | null): Words {
     }
     case "managed": return { en: "Orbit keeps this part of the note by itself. Use " + one.use + " for it.", zh: "这一部分由 Orbit 自行维护，请改用 " + one.use + "。" }
     case "conflict": return {
-      en: "an earlier attempt with this key was cut off, and the note has changed since, so nobody can tell whether it was written. Read the note; if your text is not there, call again with a new key.",
-      zh: "使用这个 key 的上一次写入中途中断，之后笔记又有修改，无法判断当时是否已写入。请先读取笔记；如果没有你的内容，换一个新的 key 再调用。",
+      en: "an earlier attempt with this key was never confirmed to be in the file, and the note reads otherwise now, so nobody can tell what became of it. Read the note; if your text is not there, call again with a new key.",
+      zh: "使用这个 key 的上一次写入没有确认存入文件，而笔记现在又是另一个样子，无法判断当时的结果。请先读取笔记；如果没有你的内容，换一个新的 key 再调用。",
     }
-    case "reused": return { en: "this key was used for another change. Leave it out or take a new one.", zh: "这个 key 已用于另一次修改。请不填，或换一个新的。" }
+    case "reused": return {
+      en: "this key was used for another call. If it was for the same change, read the note first: it may stand there already. Take a new key for a new change.",
+      zh: "这个 key 已用于另一次调用。如果当时是同一处修改，请先读取笔记，看是否已经写入；新的修改请换一个新的 key。",
+    }
     case "busy": return { en: "the note is being changed at this very moment. Call again in a few seconds.", zh: "笔记正在被修改。请过几秒再调用。" }
     case "stopped": return { en: "Orbit is closing or was stopped.", zh: "Orbit 正在关闭，或操作已停止。" }
     case "no-note": return { en: "there is no such note.", zh: "没有这篇笔记。" }

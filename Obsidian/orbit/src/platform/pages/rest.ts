@@ -1,5 +1,6 @@
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
+import { hash } from "../../shared/markdown/units.ts";
 import type { Origin, PageChange } from "./contract.ts";
 
 interface PendingChange {
@@ -26,6 +27,10 @@ function mergeBurstOrigin(current: Origin, incoming: Origin): Origin {
   return { is: "other" };
 }
 
+function mark(text: string): string {
+  return text.length + hash(text, 10);
+}
+
 export class PageRestEmitter {
   readonly #clock: Clock;
   readonly #emit: (change: PageChange) => void;
@@ -33,8 +38,11 @@ export class PageRestEmitter {
   readonly #restMs: number;
   readonly #known = new Map<string, string>();
   readonly #pending = new Map<string, PendingChange>();
+  readonly #settled = new Map<string, string>();
+  readonly #isOpen: (path: string) => boolean;
 
   constructor(options: {
+    readonly isOpen?: (path: string) => boolean;
     readonly clock: Clock;
     readonly emit: (change: PageChange) => void;
     readonly signal: AbortSignal;
@@ -44,6 +52,7 @@ export class PageRestEmitter {
     this.#emit = options.emit;
     this.#signal = options.signal;
     this.#restMs = options.restMs ?? 300;
+    this.#isOpen = options.isOpen ?? (() => true);
     options.signal.addEventListener("abort", () => this.clear(), { once: true });
   }
 
@@ -58,6 +67,26 @@ export class PageRestEmitter {
     if (!this.#known.has(clean)) this.#known.set(clean, text);
   }
 
+  missed(path: string, text: string): boolean {
+    const settled = this.#settled.get(path);
+    return settled !== undefined && settled !== mark(text);
+  }
+
+  release(path: string): void {
+    const text = this.#known.get(path);
+    if (text !== undefined && !this.#pending.has(path)) this.#settle(path, text);
+  }
+
+  #settle(path: string, text: string): void {
+    if (this.#isOpen(path)) {
+      this.#known.set(path, text);
+      this.#settled.delete(path);
+    } else {
+      this.#known.delete(path);
+      this.#settled.set(path, mark(text));
+    }
+  }
+
   forget(path: string): void {
     const clean = normalizeVaultPath(path);
     const pending = this.#pending.get(clean);
@@ -66,6 +95,7 @@ export class PageRestEmitter {
       this.#pending.delete(clean);
     }
     this.#known.delete(clean);
+    this.#settled.delete(clean);
   }
 
   rename(from: string, to: string): void {
@@ -76,6 +106,11 @@ export class PageRestEmitter {
     if (known !== undefined) {
       this.#known.delete(cleanFrom);
       this.#known.set(cleanTo, known);
+    }
+    const settled = this.#settled.get(cleanFrom);
+    if (settled !== undefined) {
+      this.#settled.delete(cleanFrom);
+      this.#settled.set(cleanTo, settled);
     }
     const pending = this.#pending.get(cleanFrom);
     if (pending) {
@@ -124,7 +159,7 @@ export class PageRestEmitter {
     }
 
     const before = beforeHint !== undefined ? beforeHint : (this.#known.get(clean) ?? null);
-    if (before !== null && before === after) return;
+    if (before === after || (before === null && this.#settled.get(clean) === mark(after))) return;
     this.#pending.set(clean, { before, after, origin, saved, waitStop: null });
     this.#arm(clean);
   }
@@ -146,7 +181,7 @@ export class PageRestEmitter {
       this.#pending.delete(clean);
       if (this.#signal.aborted) return;
       if (pending.before !== null && pending.before === pending.after) return;
-      this.#known.set(clean, pending.after);
+      this.#settle(clean, pending.after);
       this.#emit({
         path: clean,
         origin: pending.origin,
@@ -162,6 +197,8 @@ export class PageRestEmitter {
   clear(): void {
     for (const pending of this.#pending.values()) pending.waitStop?.abort();
     this.#pending.clear();
+    this.#known.clear();
+    this.#settled.clear();
   }
 
   #arm(clean: string): void {

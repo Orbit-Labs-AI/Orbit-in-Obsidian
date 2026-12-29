@@ -235,6 +235,7 @@ function createObsidianHarness(): PagesHarness {
     origins,
     clashes: deviceClashes(() => undefined),
     keptAside: () => {},
+    outlived: () => {},
   });
 
   const path = (view: FakeMarkdownView) => view.file?.path ?? "";
@@ -306,7 +307,7 @@ function createObsidianHarness(): PagesHarness {
         windowId,
         onEdit: (target, nextText, typed) => {
           if (!ctrl.engine.isInTurn(path)) {
-            ctrl.engine.onPaneEdited(path, target, nextText, typed);
+            ctrl.engine.onPaneEdited(path, target, nextText, typed, false);
           }
         },
         onComposeEnd: () => ctrl.engine.onCompositionEnd(path),
@@ -319,6 +320,7 @@ function createObsidianHarness(): PagesHarness {
         pane: mp,
         view,
         text: () => mp.text,
+        holds: () => true,
         isComposing: () => mp.composing,
         apply: () => true,
       }, diskRaw);
@@ -982,6 +984,7 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
     kit.engine.onPaneOpened("notes/rank.md", {
       pane: p3,
       text: () => p3.text,
+      holds: () => true,
       isComposing: () => false,
       apply: () => true,
     }, "A\n");
