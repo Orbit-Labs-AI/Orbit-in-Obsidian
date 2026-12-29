@@ -241,6 +241,7 @@ export function launchArgs({ userdata, port, platform = process.platform }) {
   if (platform === 'darwin') args.push('-ApplePersistence', 'NO', '-ApplePersistenceIgnoreState', 'YES');
   args.push(`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`);
   if (platform !== 'win32') args.push('--use-mock-keychain');
+  if (platform === 'linux') args.push('--no-sandbox');
   args.push(
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
@@ -414,7 +415,7 @@ export class Host {
       if (!this.pid) await sleep(PROCESS_POLL_MS);
     }
     if (!this.pid) {
-      const tail = (await readFile(log, 'utf8').catch(() => '')).trim().slice(-1200);
+      const tail = await this.deviceLogTail();
       throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log})${tail ? `: ${tail}` : '.'}`);
     }
     const version = await this.devtoolsVersion();
@@ -438,13 +439,17 @@ export class Host {
     }
     return false;
   }
-  async devtoolsVersion() {
+  async deviceLogTail() {
+    return (await readFile(this.device.log, 'utf8').catch(() => '')).trim().slice(-1200);
+  }
+  async devtoolsVersion(wait = DEVTOOLS_WAIT_MS) {
     const { port } = this.device;
     let failure = null;
-    for (const end = Date.now() + DEVTOOLS_WAIT_MS; Date.now() < end;) {
+    for (const end = Date.now() + wait; Date.now() < end;) {
       try { return await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch (error) { failure = error; await sleep(PROCESS_POLL_MS); }
     }
-    throw new Error(`${this.name}: the DevTools endpoint on port ${port} did not answer within ${DEVTOOLS_WAIT_MS} ms (${failure?.message || 'no answer'}).`);
+    const tail = await this.deviceLogTail();
+    throw new Error(`${this.name}: the DevTools endpoint on port ${port} did not answer within ${wait} ms (${failure?.message || 'no answer'}) (see ${this.device.log})${tail ? `: ${tail}` : '.'}`);
   }
   async attachEarly(browserUrl) {
     const browser = await Cdp.connect(browserUrl), pages = new Map(), source = this.documentScript;
