@@ -17,7 +17,7 @@ import type {
 } from "../../contracts/config.ts";
 import { derived, modOf, state, type Host, type Language, type Line, type State } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
-import { drawFoldRow, drawHeadRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
+import { drawFoldRow, drawHeadRow, drawPartHead, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import { featureRows, switchable, switchOn } from "./switches.ts";
 import { drawSearch, type Search } from "./search.ts";
 import {
@@ -259,7 +259,6 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
         ...(group.name ? { heading: sayName(group.name, language) } : {}),
         ...(group.says ? { says: sayName(group.says, language) } : {}),
         ...(group.scope && (group.scope !== "team" || options.stay.workspace.kind === "team") ? { scope: sayName(SCOPES[group.scope], language) } : {}),
-        ...(group.level === "advanced" ? { look: "advanced" as const } : {}),
         rows,
       };
       if (group.level === "advanced") {
@@ -297,7 +296,11 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
 
     if (advancedGroups.length > 0) {
       const count = () => advancedSettings.filter(s => isChanged(s, readExplain(options.stay, s))).length, open = foldOf(options.folds ?? new Map(), page.id), says = lineOf(page.advanced ?? [], here);
-      groups.push({ id: `${page.id}.fold`, look: "plain", rows: [bare(`${page.id}.advanced`, drawn.draw(`${page.id}.advanced`, [page, open, says.zh, count()], () => drawFoldRow(options.host, open, toWords(says), count())))] }, ...advancedGroups);
+      const inside = advancedGroups.flatMap(({ id, heading, says: about, scope, rows }) => [
+        ...advancedGroups.length > 1 && heading ? [bare(`${id}.heading`, drawn.draw(`${id}.heading`, [heading, about, scope], () => drawPartHead(options.host, heading, about, scope)))] : [],
+        ...rows,
+      ]);
+      groups.push({ id: `${page.id}.fold`, look: "advanced", rows: [bare(`${page.id}.advanced`, drawn.draw(`${page.id}.advanced`, [page, open, says.zh, count()], () => drawFoldRow(options.host, open, toWords(says), count()))), ...inside] });
     }
 
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;

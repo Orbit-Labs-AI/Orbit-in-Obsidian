@@ -1,5 +1,6 @@
 import { PRODUCT_NAME } from "../kernel/brand.ts";
 import {
+  type Point,
   collection,
   command,
   contract as declare,
@@ -219,6 +220,8 @@ export interface Setting<T = any> {
   readonly words?: readonly Name[];
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
+  /** What a list chooses from: all that modules give to this point, by its name. Then each of them stands there with a switch, and nobody has to know a name. */
+  readonly among?: { readonly of: Point; readonly listed: "on" | "off" };
   /** What the two sides of a switch are called where they are two ways and not on and off. */
   readonly optionName?: Readonly<Record<string, Name>>;
   /** What each option does. With it the choice stands on the page as a list in which one compares them. */
@@ -356,6 +359,8 @@ export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
   update(id: string, value: Json, scope: "team" | "person" | "device"): Promise<void>;
   restart?(moduleId: string): Promise<void>;
+  /** What there is to choose from for a setting that says so. */
+  among?(of: Setting, show: (all: readonly { readonly id: string; readonly name: Name }[]) => void): Stop | void;
   /** What the check of a module finds, or nothing where the package does not have it. */
   check?(id: string): Promise<readonly Finding[] | undefined>;
   /** `from` is the press, for what only a person may start. */
@@ -445,7 +450,7 @@ export interface TabGroup {
   /** A sentence below the heading, and for whom all of it counts, at its right. */
   readonly says?: string;
   readonly scope?: string;
-  /** "plain" has no box around its rows; "advanced" stands behind the fold before it. */
+  /** "plain" has no box around its rows; "advanced" shows its first row alone until that one is opened. */
   readonly look?: "plain" | "advanced";
   readonly rows: readonly (TabRow | TabPage)[];
 }

@@ -10,12 +10,19 @@
 
   .orbit-text-field-input {
     inline-size: 100%;
-    min-block-size: calc(var(--orbit-target) + 4px);
-    padding: 4px 8px;
-    border: 1px solid var(--orbit-line);
-    border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
+    min-block-size: var(--orbit-target);
+    padding: 4px 0;
+    border: 0;
+    border-block-end: 1px solid var(--orbit-edge);
+    border-radius: 0;
+    background: none;
     color: var(--orbit-ink);
+  }
+
+  .orbit-text-field > .orbit-text-field-input:focus {
+    outline: none;
+    border-block-end-color: var(--orbit-here);
+    box-shadow: 0 1px 0 var(--orbit-here);
   }
 
   .orbit-text-field[data-wrong] > .orbit-text-field-input {

@@ -133,6 +133,7 @@ describe("text width", { tags: ["layout.text-width"] }, () => {
     const entry = () => { const { sign, words } = env.getVisible().find(e => e.id === "layout.text-width-status")!; return { sign, words }; };
     assert.deepEqual(entry(), { sign: true, words: "700 像素" });
     env.setNoteWidth(75);
+    await env.world.finish(env.orbit.me.call(setTextWidth, { delta: 0 }));
     assert.deepEqual(entry(), { sign: false, words: "本篇 1450 像素" }, "only a width that belongs to the note is said in words");
     env.setNoteWidth(null);
 

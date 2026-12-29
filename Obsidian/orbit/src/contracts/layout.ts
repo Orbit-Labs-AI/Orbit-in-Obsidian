@@ -349,10 +349,10 @@ const legacyWidthToPx = (old: Json): number | undefined => typeof old === "numbe
 const legacySliderToHidden = (old: Json): readonly string[] | undefined => old === false ? ["Text width"] : old === true ? [] : undefined;
 
 export const settingStatusBarEntries = setting({
-  id: "layout.status-bar-entries", feature: "layout.status-bar", type: list(idText, 64), normal: [],
+  id: "layout.status-bar-entries", feature: "layout.status-bar", type: list(idText, 64), normal: [], among: { of: statusItems, listed: "off" },
   for: "device", level: "advanced", agent: "may", when: { device: "computer" }, at: "general/window", order: 20,
-  name: { zh: "隐藏的状态栏条目", en: "Hidden status bar items" },
-  what: { zh: "列出不在窗口底部状态栏中显示的 Orbit 条目，例如“正文宽度”。仅影响这台设备的显示，对应功能仍可通过命令面板使用。", en: "Lists the items of Orbit that the status bar at the bottom of the window leaves out, such as “Text width”. It affects this device only; the functions remain available from the command palette." },
+  name: { zh: "状态栏条目", en: "Status bar items" },
+  what: { zh: "选择在窗口底部的状态栏中显示哪些 Orbit 条目。仅影响这台设备的显示，隐藏后对应功能仍可通过命令面板使用。", en: "Choose which items of Orbit the status bar at the bottom of the window shows. It affects this device only; what is hidden remains available from the command palette." },
   says: {
     none: { zh: "这台设备的状态栏{显示 Orbit 的全部条目}。", en: "The status bar of this device {shows everything from Orbit}." },
     one: { zh: "这台设备的状态栏{不显示“<first>”}。", en: "The status bar of this device {leaves out “<first>”}." },

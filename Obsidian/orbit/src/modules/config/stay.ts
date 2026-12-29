@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Name, type Stay } from "../../kernel/index.ts";
+import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Name, type Point, type Stay } from "../../kernel/index.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
@@ -94,6 +94,9 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       };
         }));
       });
+    },
+    among(of, show) {
+      return of.among && stay.items(of.among.of as Point<{ readonly name: Name }>, items => { show(items.map(({ id, data }) => ({ id, name: data.name }))); });
     },
     async check(id) {
       const of = operations.get(id);

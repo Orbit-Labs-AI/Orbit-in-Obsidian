@@ -69,24 +69,36 @@
     --orbit-room-bottom: 0px;
     --orbit-room-left: 0px;
     --orbit-near: color-mix(in srgb, var(--text-normal) 4.5%, var(--orbit-ground));
+    /* The accent as a ground: below the pointer, and below what is chosen. */
+    --orbit-touched: color-mix(in oklab, var(--orbit-here) 8%, var(--orbit-ground));
+    --orbit-chosen: color-mix(in oklab, var(--orbit-here) 14%, var(--orbit-ground));
     --orbit-line: var(--background-modifier-border);
     --orbit-pen: color-mix(in oklab, var(--orbit-soft) 74%, var(--orbit-ground));
     --orbit-cover: var(--background-modifier-cover);
     --orbit-ink: var(--text-normal);
     --orbit-shadow: var(--shadow-l);
     --orbit-round: var(--radius-m);
-    --orbit-text: var(--font-text-size);
-    --orbit-title: calc(var(--orbit-text) * 1.625);
-    --orbit-part: calc(var(--orbit-text) * 1.1875);
-    --orbit-side: calc(var(--orbit-text) * 0.875);
-    --orbit-small: calc(var(--orbit-text) * 0.8125);
-    --orbit-step: calc(var(--orbit-text) * 1.625);
-    --orbit-target: calc(var(--orbit-text) * 2);
-    --orbit-quick: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    /* Four sizes and no more, as shares of the size a person has set: 14 for text and, at 600, for the heading of a part, 22 for the title of a page, 12.5 for what is small. */
+    --orbit-text: calc(var(--font-text-size) * 0.875);
+    --orbit-title: calc(var(--orbit-text) * 1.5714);
+    --orbit-part: var(--orbit-text);
+    --orbit-side: calc(var(--orbit-text) * 0.8929);
+    --orbit-small: var(--orbit-side);
+    /* The height of one line, 20 px at 14, in the letters of the place that uses it. */
+    --orbit-lead: 1.4286em;
+    /* A level goes in as far as in a list of Obsidian. */
+    --orbit-step: var(--list-indent, 2.25em);
+    /* A control is 32 px high, 40 under a finger; what can be hit there is never below 44. */
+    --orbit-control: calc(var(--orbit-text) * 2.2857);
+    --orbit-target: var(--orbit-control);
+    /* In a toolbar and in a row of a list it is 28. */
+    --orbit-bar: calc(var(--orbit-text) * 2);
+    --orbit-quick: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    --font-ui-medium: var(--orbit-text);
     color: var(--orbit-ink);
     font-family: var(--font-text);
     font-size: var(--orbit-text);
-    line-height: 1.6;
+    line-height: 1.4286;
     text-align: start;
   }
 
@@ -97,8 +109,12 @@
     }
   }
 
-  :is(.mod-sidedock, .workspace-drawer) .orbit-root {
+  .mod-sidedock .orbit-root {
     --orbit-ground: var(--background-secondary);
+  }
+
+  .workspace-drawer .orbit-root {
+    --orbit-ground: var(--mobile-sidebar-background, var(--background-secondary));
   }
 
   .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {
@@ -231,8 +247,12 @@
   @media (hover: none) {
     .orbit-root,
     .orbit-layer {
-      --orbit-text: max(16px, var(--font-text-size));
-      --orbit-target: max(44px, calc(var(--orbit-text) * 2));
+      --orbit-text: calc(var(--font-text-size) * 0.9375);
+      --orbit-title: calc(var(--orbit-text) * 1.4667);
+      --orbit-side: calc(var(--orbit-text) * 0.8667);
+      --orbit-control: calc(var(--orbit-text) * 2.6667);
+      --orbit-target: max(44px, var(--orbit-control));
+      --orbit-bar: var(--orbit-target);
     }
 
     .orbit-broken-again {
