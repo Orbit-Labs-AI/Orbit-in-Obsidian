@@ -452,7 +452,7 @@ test("first window never opens over a dialog that is already open", { tags: ["co
   } finally { await run.close(); }
 });
 
-test("coming from dev.23 (installed old plugins or old store) is no first start", { tags: ["config.first-start"] }, async () => {
+test("coming from dev.23 (installed old plugins or old store) is no first start, and a failure checking it keeps the window closed and reports", { tags: ["config.first-start"] }, async () => {
   const fromPlugins = await bootFirstWindow({ installed: ["orbit-board"] });
   try { assert.equal(fromPlugins.firstSheet(), null); } finally { await fromPlugins.close(); }
 

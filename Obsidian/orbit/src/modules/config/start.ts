@@ -117,15 +117,11 @@ async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T>
 }
 
 async function cameFromEarlier(me: Stay): Promise<boolean> {
-  try {
-    if (me.may(inspectTransfer, {}).yes && (await me.call(inspectTransfer, {})).out.installed.length > 0) return true;
-  } catch {}
-  try {
-    if (me.may(transferStatus, {}).yes) {
-      const { store, first, later } = (await me.call(transferStatus, {})).out;
-      if (store !== null || first !== null || later.length > 0) return true;
-    }
-  } catch {}
+  if (me.may(inspectTransfer, {}).yes && (await me.call(inspectTransfer, {})).out.installed.length > 0) return true;
+  if (me.may(transferStatus, {}).yes) {
+    const { store, first, later } = (await me.call(transferStatus, {})).out;
+    if (store !== null || first !== null || later.length > 0) return true;
+  }
   return false;
 }
 
