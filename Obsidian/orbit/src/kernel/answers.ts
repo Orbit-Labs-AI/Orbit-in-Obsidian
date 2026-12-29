@@ -47,7 +47,7 @@ class Answer {
 
   #run(act?: Act, local = false): void {
     const next = this.#pending = new Set<string>();
-    const observe: NonNullable<Caller["observe"]> = (of, id) => { if (typeof of === "string") next.add(id === undefined ? of : of + "/" + id); };
+    const observe: NonNullable<Caller["observe"]> = (of, id) => { if (typeof of === "string" && !next.has(of)) next.add(id === undefined ? of : of + "/" + id); };
     const publish = (value: unknown, error?: unknown) => {
       if (this.#pending !== next || this.#end.signal.aborted) return;
       if (error === undefined) this.#reads = next;

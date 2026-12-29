@@ -226,7 +226,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
   get next(): ReadonlySet<string> { return this.#next ??= new Set(this.graph.next().map(row => row.id)); }
 
   waiting(key: Key): Waiting[] {
-    const read = this.graph.task(key), result: Waiting[] = [];
+    const read = this.graph.waits(key), result: Waiting[] = [];
     if (!read) return result;
     const seen = new Set<Key[]>();
     for (const { id, reason, inheritedFrom } of read.waitingFor) {

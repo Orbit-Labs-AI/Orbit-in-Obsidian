@@ -90,7 +90,7 @@ export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIss
     const compareValues = valueOrder(field, direction === "desc")
     const key = (item: T, id: string) => {
       const raw = field.order ? field.order(item) : field.read(item)
-      return name === "rank" ? positionOf(raw, id) : first(raw)
+      return name === "rank" && !field.order ? positionOf(raw, id) : first(raw)
     }
     return [{ key, compareValues }]
   })
