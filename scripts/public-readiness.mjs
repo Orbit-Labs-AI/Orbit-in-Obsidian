@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { checkDistribution } from "../Obsidian/orbit/scripts/distribution.ts";
 import { checkProvenance } from "./provenance-guard.mjs";
@@ -46,7 +47,7 @@ async function run(argv) {
   const errors = [];
   const checks = {
     provenance: () => checkProvenance({ ledgerPath: values.ledger }),
-    distribution: checkDistribution,
+    distribution: () => checkDistribution(resolve(import.meta.dirname, "../Obsidian/orbit")),
     rulesets: checkRulesets,
   };
   for (const [name, check] of Object.entries(checks)) {
