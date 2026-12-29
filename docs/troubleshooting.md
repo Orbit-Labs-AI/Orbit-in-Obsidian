@@ -23,21 +23,18 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 ## Asking `@AlphainO` fails or shows a vague message
 
-- The preview can show misleading provider errors. A message to try again later may mean your balance is too low. If the agent says it cannot continue, the key may be invalid or the model unavailable.
-- Open Settings → Orbit in Obsidian → Agent and click Check again (“再检查一次”). It distinguishes offline, invalid key, and permission errors, though it cannot show remaining account balance.
-- Verify these four items on the Agent page: an API key is connected (subscription logins are not supported), a model is selected, a paying account is chosen, and consent (“同意发送”) is granted.
-- Check the monthly estimated cost limit (`20` USD by default); requests that could exceed it are blocked before sending.
+- For a hosted model, open Settings → Orbit in Obsidian → Agents and check the account and key. **Check again** cannot show the remaining balance. Check your balance with the provider.
+- If you use your own model server, check the address and whether it requires a key. Choose a model and [review who receives your text](guide/models.md) before sending.
+- Check the monthly estimated cost limit for hosted models. Requests that could exceed it are blocked before sending.
 
 ## Replacing note text with an AlphainO answer asks to compare first
 
 - If the original text changed after you asked AlphainO, Orbit refuses to overwrite it silently.
 - Click Compare and replace (“核对后替换”), review what will be removed and inserted, and confirm Replace current text (“替换现在的文字”). You can also undo an inserted answer without deleting your question.
-- In this preview, inserting an answer below the question has been tested. Replacing text in place has not.
 
-## PDF export defaults to US Letter instead of A4
+## The PDF preview shows US Letter instead of A4
 
-- On systems set to English, the preview defaults to US Letter. Choose A4 in the export dialog before exporting. This default has been fixed on `next`.
-- Chinese font selection for PDF and Word exports on Windows and Linux has not yet been verified.
+- Orbit defaults to A4, but a saved paper size may differ. Select A4 in the [export window](guide/export.md) and check the preview.
 
 ## Notes sync, but tasks or comments do not appear on another device
 
@@ -48,16 +45,15 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 ## Lower-right notices stack up and cover a dialog title
 
-- In the preview, several quick actions can stack notifications in the lower-right corner and cover dialog titles. Dismiss the notifications or wait for them to clear. This is fixed on `next`.
+- Dismiss the notices or wait for them to clear before choosing a dialog action.
 
 ## Dialogs or buttons are hidden on a phone or tablet
 
-- On Android (emulator-observed; physical hardware untested; active Android work is currently deferred), the status bar and Obsidian's floating bars can overlap the top or bottom of dialogs, and task dialogs opened from the right sidebar can mount behind the sidebar panel.
-- On a phone, close the right sidebar before opening a task, and note that real iPhone and iPad hardware testing is still incomplete.
+- Close the right sidebar before opening a task. Check [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for mobile device coverage.
 
 ## You cannot edit a posted comment
 
-- The preview does not support editing posted comments. Delete the comment and write a new one.
+- If you cannot change the original, [reply in the same thread](guide/comment.md) with the correction so that readers can follow the discussion.
 
 ## Avoid bulk changes to notes in the preview
 
@@ -71,4 +67,4 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 ## Reporting a problem
 
-Include your operating system, Obsidian version, Orbit version (from `manifest.json` in the installed plugin folder), preview archive name, the steps to reproduce the problem, and whether the vault is personal or shared. Never include API keys, passwords, or private notes. See [CONTRIBUTING.md](../CONTRIBUTING.md) for issue guidelines.
+Include your operating system, Obsidian version, Orbit version (from `manifest.json` in the installed plugin folder), the exact name of the file you downloaded, the steps to reproduce the problem, and whether the vault is personal or shared. Never include API keys, passwords, or private notes. See [CONTRIBUTING.md](../CONTRIBUTING.md) for issue guidelines.
