@@ -77,6 +77,35 @@ function validateAskReply(
   return out.length ? out : undefined;
 }
 
+function expandAgentsOf(
+  personId: string,
+  by: By,
+  alone: boolean,
+  identity: IdentityReads | undefined,
+  mineIds: ReadonlySet<string> | undefined,
+): Recipient[] {
+  const out: Recipient[] = [];
+  const isMine = alone || personId === by.person || Boolean(mineIds?.has(personId));
+  if (isMine) {
+    for (const local of identity?.localAgents() ?? []) {
+      const id = local.id.trim();
+      if (id) out.push({ to: "agent", person: alone ? by.person : personId, agent: id });
+    }
+    for (const remote of identity?.places() ?? []) {
+      const id = remote.agent.trim();
+      if (remote.mine && id) out.push({ to: "agent", person: alone ? by.person : remote.person, agent: id });
+    }
+  } else {
+    for (const remote of identity?.places() ?? []) {
+      const id = remote.agent.trim();
+      if (remote.person === personId && id) out.push({ to: "agent", person: remote.person, agent: id });
+    }
+  }
+  const deduped = dedupeRecipients(out, alone);
+  if (!deduped.length) throw new Refusal("not-here", messageRefusals["not-here"]);
+  return deduped;
+}
+
 function validateRecipients(
   raw: readonly Recipient[] | undefined,
   by: By,
@@ -94,9 +123,11 @@ function validateRecipients(
     list = raw;
   }
   const mineIds = identity ? new Set(identity.mine()) : undefined;
+  const expanded: Recipient[] = [];
   for (const one of list) {
     if (one.to === "everyone") {
       if (alone) throw new Refusal("not-here", messageRefusals["not-here"]);
+      expanded.push(one);
       continue;
     }
     if (!one.person.trim()) throw new Refusal("not-here", messageRefusals["not-here"]);
@@ -104,8 +135,15 @@ function validateRecipients(
     if (alone && one.person !== by.person && !mineIds?.has(one.person)) {
       throw new Refusal("not-here", messageRefusals["not-here"]);
     }
+    if (one.to === "agents-of") {
+      expanded.push(...expandAgentsOf(one.person, by, alone, identity, mineIds));
+    } else {
+      expanded.push(one);
+    }
   }
-  return dedupeRecipients(list, alone);
+  const deduped = dedupeRecipients(expanded, alone);
+  if (deduped.length > limits.to) throw new Refusal("too-many", messageRefusals["too-many"]);
+  return deduped;
 }
 
 function checkItem(

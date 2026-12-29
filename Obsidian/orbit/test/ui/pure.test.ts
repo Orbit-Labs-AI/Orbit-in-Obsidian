@@ -11,7 +11,7 @@ const room: Box = { left: 0, top: 0, width: 1000, height: 800 };
 const want: Want = { anchor: { left: 100, top: 100, width: 80, height: 30 }, size: { width: 200, height: 300 }, room, side: "below", align: "start", gap: 4, edge: 8 };
 
 test("the mark of Orbit is the round O of the brand, drawn into the box of a sign", () => {
-  const svg = readFileSync(new URL("../../../../docs/assets/readme/orbit-o-icon.svg", import.meta.url), "utf8"), mark = signs["orbit-mark"], pathOf = (text: string) => / d="([^"]+)"/.exec(text)![1]!;
+  const svg = readFileSync(new URL("./orbit-o-icon.svg", import.meta.url), "utf8"), mark = signs["orbit-mark"], pathOf = (text: string) => / d="([^"]+)"/.exec(text)![1]!;
   assert.equal(pathOf(mark), pathOf(svg));
   const [, x, y, scale] = /translate\((\S+) (\S+)\) scale\((\S+)\)/.exec(mark)!.map(Number), numbers = pathOf(mark).match(/-?\d+(?:\.\d+)?/g)!.map(Number);
   const across = numbers.filter((_, index) => index % 2 === 0).map(one => x! + one * scale!), along = numbers.filter((_, index) => index % 2 === 1).map(one => y! + one * scale!);

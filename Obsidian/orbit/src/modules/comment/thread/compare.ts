@@ -112,10 +112,11 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
     }) : undefined;
   });
 
+  /** An open story ends when there is nothing left to tell of the passage. An answer that a later one supersedes, as the one in the middle of an edit that says the passage is lost, keeps the story open. */
   life.effect(() => {
-    const stale = [...opened.value].filter(([anchor, fold]) => {
+    const stale = [...opened.value].filter(([anchor]) => {
       const shown = shownOf(anchor);
-      return shown !== undefined && shown.standing.is !== "looking" && story(anchor, shown) !== fold;
+      return shown !== undefined && shown.standing.is !== "looking" && !story(anchor, shown);
     }).map(([anchor]) => anchor);
     if (!stale.length) return;
     const drop = new Set(stale);

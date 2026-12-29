@@ -9,6 +9,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
 import { repo, response } from "./fake-github.ts";
 import { start } from "./fixture.ts";
+import { pressesOf } from "../../kit/lines.ts";
 
 const token = "synthetic-first-entry", custom = "https://source.example/api/v3";
 const setup = async (options: Parameters<typeof start>[0] = {}) => {
@@ -207,32 +208,33 @@ test("a connected GitHub account offers switch account beside disconnect and tel
   t.after(() => device.close());
   const shown = await linesOf(it);
   t.after(() => shown.stop());
-  const item = () => {
-    const line = shown.lines().find(line => line.kind === "item");
-    assert.ok(line && line.kind === "item");
+  const now = () => {
+    const [line, ...more] = shown.lines();
+    assert.ok(line?.kind === "state" && !more.length);
     return line;
   };
-  assert.deepEqual(item().name, { zh: "还没有连接 GitHub", en: "Not connected to GitHub" });
-  assert.deepEqual(item().acts?.map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
-  const firstAct = item().acts![0]!;
+  assert.deepEqual([now().tone, now().name], ["off", { zh: "还没有连接 GitHub", en: "Not connected to GitHub" }]);
+  assert.deepEqual(pressesOf(now()).map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
+  const unconnected = now().says, firstAct = pressesOf(now())[0]!;
   assert.ok("opens" in firstAct && firstAct.opens.id === connectGitHub.id);
   await change(token);
   await world.run();
-  assert.deepEqual(item().name, { zh: "@alice · github.com", en: "@alice · github.com" });
-  assert.deepEqual(item().beside, { zh: "访问令牌 · 钥匙串", en: "Token · keychain" });
-  assert.deepEqual(item().acts?.map(act => act.name), [
+  assert.deepEqual([now().tone, now().name], ["good", { zh: "@alice · github.com", en: "@alice · github.com" }]);
+  assert.deepEqual(now().says, { zh: "访问令牌 · 钥匙串", en: "Token · keychain" });
+  assert.deepEqual(pressesOf(now()).map(act => act.name), [
     { zh: "更换账号", en: "Switch account" },
     { zh: "断开连接", en: "Disconnect" },
   ]);
-  const [switchAct, disconnectAct] = item().acts!;
-  assert.ok(switchAct && "opens" in switchAct && switchAct.opens.id === connectGitHub.id && switchAct.icon === "repeat");
-  assert.ok(disconnectAct && "by" in disconnectAct && disconnectAct.by.id === disconnectGitHub.id && disconnectAct.icon === "log-out");
+  const [switchAct, disconnectAct] = pressesOf(now());
+  assert.ok(switchAct && "opens" in switchAct && switchAct.opens.id === connectGitHub.id);
+  assert.ok(disconnectAct && "by" in disconnectAct && disconnectAct.by.id === disconnectGitHub.id);
   fake.intercept = () => response(401);
   await read();
   await world.run();
-  assert.deepEqual(item().name, { zh: "GitHub 令牌已失效", en: "GitHub token rejected" });
-  assert.equal(item().beside, undefined);
-  assert.deepEqual(item().acts?.map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
+  assert.deepEqual([now().tone, now().name], ["warn", { zh: "GitHub 令牌已失效", en: "GitHub token rejected" }]);
+  assert.match(now().says!.en, /did not accept .*connect .*again/i);
+  assert.notDeepEqual(now().says, unconnected, "who was connected isn't told what a connection is good for");
+  assert.deepEqual(pressesOf(now()).map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
 });
 
 async function signInDialog(t: TestContext, { device, world }: Awaited<ReturnType<typeof setup>>) {

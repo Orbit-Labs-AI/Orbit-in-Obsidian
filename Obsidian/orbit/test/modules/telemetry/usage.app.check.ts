@@ -37,22 +37,16 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     assert.ok(zh
       ? sheet.includes("会向开发者发送") && sheet.includes("从不包含笔记内容、标题、路径和姓名") && sheet.includes("打开或关闭开关")
       : /sends its makers/.test(sheet) && /never note text, titles, paths or names/.test(sheet) && /turn it on or off/i.test(sheet));
-    const usageSwitch = (want: "true" | "false") => hand.until(`the usage switch is ${want}`, (want: string) => {
-      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => ["Send usage data", "发送使用数据"].includes(one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() ?? ""));
-      return row?.querySelector<HTMLElement>("[role=switch]")?.getAttribute("aria-checked") === want;
-    }, want);
-    const toggleUsage = () => hand.reach("the usage switch", () => {
-      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => ["Send usage data", "发送使用数据"].includes(one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() ?? ""));
-      return row?.querySelector<HTMLElement>("[role=switch]");
-    });
-    await usageSwitch("false");
-    await toggleUsage();
-    await usageSwitch("true");
+    const turn = async (on: boolean) => {
+      await hand.clickOn(".orbit-setting-sheet [role=switch]");
+      await hand.until(on ? "it is on" : "it is off", on => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === String(on), on);
+    };
+    assert.equal(await hand.run(() => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked")), "false");
+    await turn(true);
     await hand.press("back to the default", zh ? "恢复为“关”" : "Back to “Off”");
-    await usageSwitch("false");
+    await hand.until("the switch is off again", () => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === "false");
     assert.equal((await linesOf(place.folder)).length, 0);
-    await toggleUsage();
-    await usageSwitch("true");
+    await turn(true);
     await hand.press("start", zh ? "开始使用" : "Start");
     await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
     await hand.until("the first page was recorded and the sender began counting", async () => {
@@ -97,14 +91,14 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     const maintenance = await hand.run(() => document.body.innerText);
     assert.ok(zh ? maintenance.includes("打开或关闭开关") : /turn it on or off/i.test(maintenance));
     const see = zh ? "看看发送过什么" : "See what was sent";
-    await hand.until("the Maintenance action is fully on the page", text => {
-      const action = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].find(button => button.innerText.trim() === text);
+    await hand.until("the Maintenance action is fully on the page", name => {
+      const action = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(row => row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name)?.querySelector("button");
       if (!action) return false;
       const { left, right, top, height } = action.getBoundingClientRect();
       return left > 0 && right < innerWidth && action.contains(document.elementFromPoint(right - 5, top + height / 2));
     }, see);
     await hand.picture("maintenance");
-    await hand.press("open the receipts", see);
+    await hand.pressRow(see);
     await resize(360);
     await hand.until("the day in the list", () => !!document.querySelector('.orbit-dialog .orbit-list [data-id="1"]'));
     await hand.picture("days");

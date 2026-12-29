@@ -2,6 +2,7 @@ import { BUILT_IN, canDeliver, cannot, isActive, reasons, requests, standsAs, ty
 import { isTeamTurn, limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { messages, type MessageKey } from "../../contracts/message-records.ts";
 import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { holdsSecret } from "../../shared/secret.ts";
 import { remoteOnDay } from "../../shared/agent/day-limit.ts";
@@ -24,6 +25,15 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   const source = itemOf(ask.about[0]);
   if (source && isTeamTurn(source) && (permit || look.by.agent || ask.to.agent !== BUILT_IN || ask.answer !== "reply" ||
     ask.about.length !== 1 || ask.names.length || ask.about[0].words || holdsSecret(ask.words))) throw cannot("rule");
+  if (source?.startsWith("message:")) {
+    const id = source as MessageKey;
+    const msg = look.get(messages, id);
+    if (!msg && "fate" in look && typeof look.fate === "function" && look.fate(messages, id) === "deleted") throw cannot("over");
+    if (msg && (msg.$.made.by?.agent || msg.automatic || msg.$.made.old)) throw cannot("rule");
+    for (const row of look.all(requests)) {
+      if (row.on[0] === source && row.agent === ask.to.agent && row.request !== ask.request) throw cannot("reused");
+    }
+  }
   if (!knownAgent(ask.to.agent) || permit && !canDeliver(ask.to.agent, permit.from.person === me && ask.to.person === me)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");

@@ -174,7 +174,7 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly vault?: string;
   readonly home?: string;
-}): ProcessesController & { embeddingCommand: EmbeddingPrograms["command"] } {
+}): ProcessesController & { programs: EmbeddingPrograms } {
   const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]));
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
@@ -288,7 +288,7 @@ export function createDesktopProcesses(options: {
   });
   const dispose = controller.dispose;
   return Object.assign(controller, {
-    embeddingCommand: embeddings.command,
+    programs: embeddings,
     dispose() { end.abort(); return dispose(); },
   });
 }

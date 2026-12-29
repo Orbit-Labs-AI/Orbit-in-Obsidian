@@ -1,11 +1,35 @@
 [
   {
-    "page": "board/columns",
+    "page": "board/causes",
     "size": "1100x800",
     "owner": "work",
+    "metric": "bars",
+    "count": 3,
+    "limit": 2
+  },
+  {
+    "page": "board/causes",
+    "size": "1100x800",
+    "owner": "work",
+    "metric": "lineKinds",
+    "count": 5,
+    "limit": 4
+  },
+  {
+    "page": "board/causes",
+    "size": "390x844",
+    "owner": "work",
+    "metric": "bars",
+    "count": 3,
+    "limit": 2
+  },
+  {
+    "page": "board/causes",
+    "size": "390x844",
+    "owner": "work",
     "metric": "actions",
-    "count": 9,
-    "limit": 8
+    "count": 6,
+    "limit": 5
   },
   {
     "page": "board/columns",
@@ -68,7 +92,7 @@
     "size": "1100x800",
     "owner": "work",
     "metric": "lineKinds",
-    "count": 6,
+    "count": 5,
     "limit": 4
   },
   {
@@ -86,102 +110,6 @@
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
-  },
-  {
-    "page": "identity",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "identity",
-    "size": "390x844",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
-  },
-  {
-    "page": "board/causes",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "board/causes",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "actions",
-    "count": 9,
-    "limit": 8
-  },
-  {
-    "page": "board/causes",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 4,
-    "limit": 2
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "settings/agents",
-    "size": "1100x800",
-    "owner": "agent",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
-  },
-  {
-    "page": "settings/agents",
-    "size": "390x844",
-    "owner": "agent",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "settings/notify",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "settings/notify",
-    "size": "390x844",
-    "owner": "talk",
-    "metric": "accent",
-    "count": 4,
-    "limit": 2
   },
   {
     "page": "gallery/bar-chart#2",
@@ -870,5 +798,37 @@
     "metric": "columns",
     "count": 3,
     "limit": 1
+  },
+  {
+    "page": "identity",
+    "size": "390x844",
+    "owner": "talk",
+    "metric": "lineKinds",
+    "count": 5,
+    "limit": 4
+  },
+  {
+    "page": "settings/agents",
+    "size": "1100x800",
+    "owner": "agent",
+    "metric": "lineKinds",
+    "count": 6,
+    "limit": 4
+  },
+  {
+    "page": "settings/agents",
+    "size": "390x844",
+    "owner": "agent",
+    "metric": "lineKinds",
+    "count": 5,
+    "limit": 4
+  },
+  {
+    "page": "settings/notify",
+    "size": "1100x800",
+    "owner": "talk",
+    "metric": "lineKinds",
+    "count": 5,
+    "limit": 4
   }
 ]
