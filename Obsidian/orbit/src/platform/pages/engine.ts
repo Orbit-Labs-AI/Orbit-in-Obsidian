@@ -3,7 +3,7 @@ import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
-import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, type RecoveryReport, type WriteJournal } from "./journal.ts";
+import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
 import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
@@ -44,8 +44,9 @@ export interface PagesHostAdapter {
   read(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array | null>;
   writeBytes(path: string, bytes: Uint8Array | null): Promise<void>;
-  restoreText?(path: string, was: string, wanted: string): Promise<boolean>;
-  restoreBytes?(path: string, was: Uint8Array, wanted: Uint8Array): Promise<boolean>;
+  stamp?(path: string): Promise<FileStamp | undefined>;
+  restoreText?(path: string, was: string, wanted: string, stamp?: FileStamp, seen?: string): Promise<boolean>;
+  restoreBytes?(path: string, was: Uint8Array, wanted: Uint8Array, stamp?: FileStamp, seen?: Uint8Array): Promise<boolean>;
   process(path: string, origin: Origin, work: (found: string) => string | null, ownBase?: string): Promise<void>;
   panesOf(path: string): readonly ManagedPane[];
   looseOf(path: string): readonly LooseWords[];
@@ -334,63 +335,57 @@ export class PagesEngine {
         cleared++;
         continue;
       }
-      await this.#on(clean, async page => {
-        if (page.gone || this.#adapter.signal.aborted) return;
-        const diskBytes = await this.#adapter.readBytes(page.path);
-        const wasBytes = entry.kind === "bytes" ? decodeBytes(entry.was) : encodeUtf8(entry.was);
-        const wantedBytes = entry.kind === "bytes" ? decodeBytes(entry.wanted) : encodeUtf8(entry.wanted);
-        const needsRestore = diskBytes === null
-          ? wasBytes.byteLength > 0
-          : isTruncatedBytes(diskBytes, wasBytes, wantedBytes);
-        if (!needsRestore) {
-          await journal.clear(entry.id);
-          cleared++;
-          return;
-        }
-        if (this.#adapter.protection) {
-          try {
-            this.#adapter.protection.check(page.path);
-          } catch {
-            skipped.push(page.path);
+      try {
+        await this.#on(clean, async page => {
+          const { path } = page;
+          if (page.gone || this.#adapter.signal.aborted) return;
+          const stamp = await this.#adapter.stamp?.(path);
+          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) {
+            await journal.clear(entry.id);
+            cleared++;
             return;
           }
-        }
-        let restored = false;
-        try {
-          if (entry.kind === "text") {
-            if (this.#adapter.restoreText) {
-              restored = await this.#adapter.restoreText(page.path, entry.was, entry.wanted);
-            } else {
-              await this.#adapter.writeBytes(page.path, wasBytes);
-              restored = true;
-            }
+          const disk = await this.#adapter.readBytes(path);
+          const decode = entry.kind === "bytes" ? decodeBytes : encodeUtf8;
+          const was = decode(entry.was), wanted = entry.confirmed ? was : decode(entry.wanted);
+          if (disk ? !isTruncatedBytes(disk, was, wanted) : !was.byteLength) {
+            await journal.clear(entry.id);
+            cleared++;
+            return;
+          }
+          if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
+            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) {
+            skipped.push(path);
+            return;
+          }
+          if (page.gone || page.path !== path || this.#adapter.signal.aborted) return;
+          this.#adapter.protection?.check(path);
+          let restored: boolean;
+          if (entry.kind === "text" && this.#adapter.restoreText) {
+            restored = await this.#adapter.restoreText(path, entry.was, entry.wanted, stamp, disk ? decodeUtf8(disk) : undefined);
+          } else if (this.#adapter.restoreBytes) {
+            restored = await this.#adapter.restoreBytes(path, was, wanted, stamp, disk ?? undefined);
           } else {
-            if (this.#adapter.restoreBytes) {
-              restored = await this.#adapter.restoreBytes(page.path, wasBytes, wantedBytes);
-            } else {
-              await this.#adapter.writeBytes(page.path, wasBytes);
-              restored = true;
-            }
+            await this.#adapter.writeBytes(path, was);
+            restored = true;
           }
-        } catch {
-          skipped.push(page.path);
-          return;
-        }
-        const verify = await this.#adapter.readBytes(page.path);
-        if (verify === null || isTruncatedBytes(verify, wasBytes, wantedBytes)) {
-          skipped.push(page.path);
-          return;
-        }
-        page.torn = undefined;
-        await journal.clear(entry.id);
-        cleared++;
-        if (restored) {
-          recovered.push(page.path);
-          if (entry.kind === "text" && this.#adapter.panesOf(page.path).length) {
-            this.#take(page, bare(entry.was), OTHER);
+          const after = await this.#adapter.stamp?.(path);
+          const verify = await this.#adapter.readBytes(path);
+          if (!verify || (restored ? !bytesEqual(verify, was) : isTruncatedBytes(verify, was, wanted))) {
+            skipped.push(path);
+            return;
           }
-        }
-      });
+          page.torn = undefined;
+          if (restored) {
+            await journal.complete(entry.id, after, true);
+            recovered.push(path);
+            if (entry.kind === "text" && this.#adapter.panesOf(path).length) this.#take(page, bare(entry.was), OTHER);
+          } else await journal.clear(entry.id);
+          cleared++;
+        });
+      } catch {
+        skipped.push(clean);
+      }
     }
     return { recovered, cleared, skipped };
   }
@@ -640,6 +635,7 @@ export class PagesEngine {
         entryId = await journal.begin({
           path,
           kind: "bytes",
+          file: await this.#adapter.stamp?.(path),
           was: encodeBytes(found),
           wanted: encodeBytes(bytes),
           at: this.#adapter.clock.now(),
@@ -655,20 +651,7 @@ export class PagesEngine {
       }
       try {
         await this.#adapter.writeBytes(page.path, bytes);
-        if (entryId) {
-          const after = await this.#adapter.readBytes(page.path);
-          if (page.gone || (after !== null && !isTruncatedBytes(after, found!, bytes!))) {
-            if (page.gone) await journal!.clear(entryId);
-            else await journal!.removePath(page.path);
-            entryId = undefined;
-          } else {
-            if (!signal.aborted && await this.#mendBytes(page.path, found!, bytes!)) {
-              await journal!.clear(entryId);
-              entryId = undefined;
-            }
-            throw new Error("Write verification failed: note on disk is truncated or missing");
-          }
-        }
+        if (entryId && journal && bytes) await this.#verify(page, journal, entryId, bytes);
       } catch (error) {
         if (entryId) {
           if (page.gone) {
@@ -902,6 +885,23 @@ export class PagesEngine {
     }
   }
 
+  async #verify(page: Page, journal: WriteJournal, id: string, wanted: Uint8Array, was?: string): Promise<void> {
+    const path = page.path;
+    const stamp = await this.#adapter.stamp?.(path);
+    const after = await this.#adapter.readBytes(path);
+    if (!page.gone && page.path === path && after) {
+      if (bytesEqual(after, wanted)) return journal.complete(id, stamp);
+      if (was !== undefined && after.length && !isTruncatedBytes(after, encodeUtf8(was), wanted)) {
+        const now = decodeUtf8(after);
+        if (now !== was && bytesEqual(encodeUtf8(now), after)) {
+          const joined = this.#join(path, was, decodeUtf8(wanted), now);
+          if (joined.clean && joined.text === plain(now)) return journal.removePath(path);
+        }
+      }
+    }
+    throw new Error("Write verification failed: note on disk differs from the requested bytes");
+  }
+
   async #process(
     page: Page,
     origin: Origin,
@@ -923,6 +923,7 @@ export class PagesEngine {
         entryId = await journal.begin({
           path: page.path,
           kind: "text",
+          file: await this.#adapter.stamp?.(page.path),
           was: journalWas,
           wanted: journalWanted,
           at: this.#adapter.clock.now(),
@@ -957,24 +958,9 @@ export class PagesEngine {
           entryId = undefined;
           if (!wrote) page.torn = undefined;
         } else {
-          const after = await this.#adapter.readBytes(page.path);
-          const wasBytes = encodeUtf8(journalWas!);
-          const wantedBytes = encodeUtf8(journalWanted!);
-          if (after !== null && !isTruncatedBytes(after, wasBytes, wantedBytes)) {
-            page.torn = undefined;
-            await journal!.removePath(page.path);
-            entryId = undefined;
-          } else if (after === null && page.gone) {
-            page.torn = undefined;
-            await journal!.clear(entryId);
-            entryId = undefined;
-          } else {
-            if (!this.#adapter.signal.aborted && await this.#mend(page, journalWas!, journalWanted!)) {
-              await journal!.clear(entryId);
-              entryId = undefined;
-            }
-            throw new Error("Write verification failed: note on disk is truncated or missing");
-          }
+          await this.#verify(page, journal!, entryId, encodeUtf8(journalWanted!), journalWas);
+          page.torn = undefined;
+          entryId = undefined;
         }
       } else {
         page.torn = undefined;
