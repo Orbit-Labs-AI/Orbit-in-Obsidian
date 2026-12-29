@@ -1,4 +1,4 @@
-import type { Answer, Findable, FindInput, Place } from "../../contracts/search.ts";
+import type { Answer, Findable, FindInput, limits, Place } from "../../contracts/search.ts";
 
 /** A file that can be found by its name. Its words count only as long as `changed` and `bytes` are the same. */
 export interface NamedFile {
@@ -43,6 +43,7 @@ export interface ReadWords {
   readonly wrong: Wrong | null;
   /** The plain words, to be held against names with small typos and pinyin; empty if operators say more than words. */
   readonly names: string;
+  readonly linkedFrom?: readonly string[];
   /** `linkedFrom` gives the links of a note; only linked-from: asks for them. */
   test(sheet: Sheet, linkedFrom: (path: string) => readonly string[]): Fit | null;
 }
@@ -65,10 +66,10 @@ export type ToIndex =
    */
   | { readonly do: "items"; readonly set: string; readonly begins: boolean; readonly items: readonly (Findable & { readonly kind: string })[] | null }
   /** The words of a file, because the worker asked for them; null if they can't be read now. */
-  | { readonly do: "text"; readonly path: string; readonly changed: number; readonly text: string | null }
+  | { readonly do: "text"; readonly path: string; readonly changed: number; readonly bytes: number; readonly text: string | null }
   /** The room in characters, and whether all notes are to be read before anybody asks. */
   | { readonly do: "hold"; readonly room: number; readonly ahead: boolean }
-  | { readonly do: "ask"; readonly ask: number; readonly input: FindInput; readonly today: string; readonly set: string | null }
+  | { readonly do: "ask"; readonly ask: number; readonly input: FindInput; readonly limits: typeof limits; readonly today: string; readonly set: string | null }
   | { readonly do: "stop"; readonly ask: number };
 
 export type FromIndex =
