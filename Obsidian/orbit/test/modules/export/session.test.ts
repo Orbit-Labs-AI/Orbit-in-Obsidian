@@ -5,13 +5,13 @@ import { createGate, createMockPdfWorld, type MockPdfHostOptions } from "./helpe
 const NOTES = { "Set/One.md": "# One\n", "Set/Two.md": "# Two\n" };
 const PAGES: Readonly<Record<string, number>> = { A4: 3, A5: 6 };
 
-async function opened(paths: readonly string[] = ["Set/One.md"], options: MockPdfHostOptions = {}) {
+async function opened(paths: readonly string[] = ["Set/One.md"], options: MockPdfHostOptions = {}, format: "pdf" | "docx" = "pdf") {
   const world = await createMockPdfWorld({
     files: NOTES, existingOutFiles: { "/out/keep.txt": "" }, pagesFor: ({ pageSize }) => PAGES[String(pageSize)] ?? 3,
     saveDialog: async () => "/out/Result.pdf", folderDialog: async () => "/out", ...options,
   });
   await world.module.load();
-  return { world, ...await world.open(paths) };
+  return { world, ...await world.open(paths, { format }) };
 }
 const saved = ({ writtenFiles }: { writtenFiles: Map<string, Uint8Array> }) => [...writtenFiles.keys()].sort();
 
@@ -21,6 +21,52 @@ describe("one export to PDF", () => {
     try {
       assert.equal(await session.save(), false);
       assert.deepEqual([saved(world), session.failed.value, world.storedOwnData], [["/out/keep.txt"], null, null]);
+    } finally { world.dispose(); }
+  });
+
+  it("exports only page 2 after switching from Word to PDF on narrow Options without a preview", { tags: ["export.pdf-dialog"] }, async () => {
+    const { world, session } = await opened(undefined, {}, "docx");
+    try {
+      session.narrow.value = true;
+      session.tab.value = "options";
+      world.onBuild = job => { job.vaultLinks = () => 1; };
+      session.format.value = "pdf";
+      session.pages.value = "some";
+      session.range.value = "2";
+      assert.equal(await session.save(), true);
+      assert.equal(world.readJsonFile("/out/Result.pdf").pageRange, "2");
+      assert.equal(world.prints.at(-1)?.options.pageRanges, "2");
+      assert.equal(session.vaultLinks.value, 1);
+      assert.equal(world.dom.document.querySelectorAll("[data-page]").length, 0);
+    } finally { world.dispose(); }
+  });
+
+  it("keeps pages 1-3 when narrow Options changes a three-page A4 preview to six A5 pages", { tags: ["export.pdf-paper"] }, async () => {
+    const { world, session, hidePreview } = await opened();
+    try {
+      assert.equal(session.printed.value?.info.pages, 3);
+      session.narrow.value = true;
+      session.tab.value = "options";
+      hidePreview();
+      session.options.text("pageSize").value = "A5";
+      session.pages.value = "some";
+      session.range.value = "1–3";
+      assert.equal(await session.save(), true);
+      const { pageSize, pageRange } = world.readJsonFile("/out/Result.pdf");
+      assert.deepEqual([pageSize, pageRange, world.prints.at(-1)?.settings?.pageCount], ["A5", "1-3", 6]);
+    } finally { world.dispose(); }
+  });
+
+  it("refuses a page missing from the final layout before opening the file dialog", { tags: ["export.pdf-paper"] }, async () => {
+    const { world, session, hidePreview } = await opened(undefined, { settings: { pageSize: "A5" } });
+    try {
+      hidePreview();
+      session.options.text("pageSize").value = "A4";
+      session.pages.value = "some";
+      session.range.value = "5";
+      assert.equal(await session.save(), false);
+      assert.equal(session.refuse()?.[1], "These pages are not in the document.");
+      assert.deepEqual([world.asked.save, saved(world)], [[], ["/out/keep.txt"]]);
     } finally { world.dispose(); }
   });
 

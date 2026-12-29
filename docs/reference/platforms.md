@@ -16,6 +16,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`auth`](auth.md) | 13 | 11 | 2 | 0 |
 | [`board`](board.md) | 41 | 0 | 0 | 41 |
 | [`calendar`](calendar.md) | 13 | 11 | 2 | 0 |
+| [`card`](card.md) | 24 | 12 | 12 | 0 |
 | [`cite`](cite.md) | 17 | 16 | 1 | 0 |
 | [`comment`](comment.md) | 26 | 24 | 2 | 0 |
 | [`component`](component.md) | 10 | 10 | 0 | 0 |
@@ -31,7 +32,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`editor`](editor.md) | 10 | 8 | 2 | 0 |
 | [`embed`](embed.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
-| [`export`](export.md) | 17 | 3 | 14 | 0 |
+| [`export`](export.md) | 17 | 7 | 10 | 0 |
 | [`forge`](forge.md) | 38 | 34 | 4 | 0 |
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
@@ -69,7 +70,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1034 | 584 | 134 | 316 |
+| Total | 1058 | 600 | 142 | 316 |
 
 ## Differences by module
 
@@ -112,6 +113,23 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `calendar.dialog` | My reminders: a number in the status bar and a dialog | Tablet, Phone | Another way | there is no status bar; the command opens the dialog |
 | `calendar.file` | Save the calendar as an .ics file | Tablet, Phone | Another way | the file is put into the vault and shared from there |
+
+### Link cards (`card`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `card.agent` | Control link cards from an agent | Tablet, Phone | Another way | an agent marks the cards for renewal, and the person taps each one |
+| `card.github` | GitHub link cards | Tablet, Phone | Another way | it loads after a tap on the card |
+| `card.github-private` | Private GitHub repository link cards | Tablet, Phone | Not available | Orbit signs in to GitHub on a computer only; the card says so and opens the page |
+| `card.load-policy` | Lazy link card loading with concurrency and timeout | Tablet, Phone | Another way | a card that is not kept waits for a tap, because redirects cannot be checked there |
+| `card.menu` | Link card menu and switch commands | Tablet, Phone | Another way | hold the card or press its button; the menu comes from below on a phone |
+| `card.refresh` | Refresh link cards in the active note | Tablet, Phone | Another way | the cards are marked, and a tap renews each one |
+| `card.safe-fetch` | Block link card fetches to private addresses | Tablet, Phone | Another way | addresses cannot be checked there, so nothing is loaded without a tap on that card |
+| `card.web` | Web page link cards | Tablet, Phone | Another way | it loads after a tap on the card, and its picture after another |
+| `card.width` | Resize link cards and save width in Markdown | Phone | Another way | Wider and Narrower in the menu, since a card fills the width of a phone |
+| `card.x-article` | X articles, community notes and uncropped media | Tablet, Phone | Another way | each picture loads after a tap |
+| `card.x-fetch` | Fetch X posts without signing in | Tablet, Phone | Another way | one tap makes one request, so the text-only way needs a second tap |
+| `card.x-post` | X post link cards | Tablet, Phone | Another way | the post loads after a tap, and each picture after another |
 
 ### Citations (`cite`)
 
@@ -178,18 +196,14 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `export.markdown` | Export to Markdown | Tablet, Phone | Another way | one archive in the vault instead of a folder on the computer |
-| `export.pdf-batch` | Batch export notes to PDF | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-css` | Custom CSS for exported PDFs | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-dialog` | PDF export dialog with live preview | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-engine` | Print PDFs with live Obsidian styling | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-fonts` | Selectable CJK text and export fonts | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-header` | PDF headers and footers | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-links` | PDF bookmarks and internal links | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-paper` | PDF paper size, layout and page breaks | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-properties` | Include note properties in PDF | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-quick` | Quick PDF export and script API | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-replace` | Replace built-in PDF export and remember options | Tablet, Phone | Not available | Orbit needs a desktop print window for this PDF option |
-| `export.pdf-standalone` | Export with every other module off | Tablet, Phone | Another way | use Word without any other modules |
+| `export.pdf-batch` | Batch export notes to PDF | Tablet, Phone | Not available | Obsidian's mobile PDF call exports one note at a time; use Word for several notes |
+| `export.pdf-dialog` | PDF export dialog with live preview | Tablet, Phone | Another way | — |
+| `export.pdf-engine` | Print PDFs with live Obsidian styling | Tablet, Phone | Another way | — |
+| `export.pdf-header` | PDF headers and footers | Tablet, Phone | Not available | Obsidian's mobile native PDF export does not support CSS page headers or footers |
+| `export.pdf-links` | PDF bookmarks and internal links | Tablet, Phone | Another way | — |
+| `export.pdf-paper` | PDF paper size, layout and page breaks | Tablet, Phone | Another way | — |
+| `export.pdf-quick` | Quick PDF export and script API | Tablet, Phone | Another way | open the export dialog on mobile to send the note to Obsidian's PDF sheet |
+| `export.pdf-replace` | Replace built-in PDF export and remember options | Tablet, Phone | Another way | — |
 | `export.word` | Export to Word | Tablet, Phone | Another way | save Word files in the vault instead of a desktop folder |
 
 ### GitHub (`forge`)

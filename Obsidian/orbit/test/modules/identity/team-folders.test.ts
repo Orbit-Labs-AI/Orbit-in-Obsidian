@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { createMember, folderMoves, identityModule, identitySeed, join, memberFolder, memberFolders, members, takeFolder, thisDevice, updateFolders, type Members, type ThisDevice } from "../../../src/contracts/identity.ts";
 import { files, filesChanged, offer, Refusal, updateSettings, type FileInfo, type Files, type Module, type Setup } from "../../../src/kernel/index.ts";
-import { followed, foldersFor, MARKER, renamed } from "../../../src/modules/identity/team/folders/place.ts";
+import { followed, foldersFor, MARKER, renamed, standing } from "../../../src/modules/identity/team/folders/place.ts";
 import { device } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { World } from "../../kit/world/world.ts";
@@ -89,6 +89,17 @@ class Home extends Desk {
   get pending() { return [...this.orbit.me.all(folderMoves)].filter(one => one.to).length; }
 }
 const both = (name: string) => [`${ROOT}/${name}`, `${WEEKLY}/${name}`];
+
+test("a child alone preserves the full decomposed spelling of the member folder when joining", { tags: ["identity.member-folders"] }, async t => {
+  const parent = `${ROOT}/Cafe\u0301 (@alice)`, child = `${parent}/子文件夹`;
+  const home = new Home();
+  home.vault.all = function* () { yield { path: child, bytes: 0, changed: 1, folder: true }; };
+  await home.start();
+  t.after(() => home.close());
+  await home.named("Caf\u00e9");
+  assert.equal(standing(home.vault.all(), parent.normalize("NFC"))?.path, parent);
+  assert.equal(home.orbit.me.get(memberFolders, "gh-alice")?.own, parent);
+});
 
 test("the paths are those of dev.23; who has no username gets a folder under his name", { tags: ["identity.member-folders"] }, () => {
   assert.deepEqual(foldersFor("gh-alice", "Alice Chen", ROOT, `${WEEKLY}/{name}`), { own: `${ROOT}/Alice Chen (@alice)`, weekly: `${WEEKLY}/Alice Chen (@alice)` });
