@@ -54,7 +54,7 @@ function openTab(from: Awaited<ReturnType<typeof desk>>, input: { readonly start
   return { opened, close: () => { ctrl.abort(); for (const stop of stops) stop() } }
 }
 
-test("two tabs keep independent looks over restart via screen.look/screen.keep, back/forward restores filter and layout, and no search word enters workspace.json or kept look", async () => {
+test("two tabs keep independent looks over restart via screen.look/screen.keep, back/forward restores filter and layout, and no search word enters workspace.json or kept look", { tags: ["board.device-view"] }, async () => {
   const from = await desk(Member, "ada")
   const { out: { view: savedKey } } = await from.world.finish(from.me.call(createView, { name: "Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true }))
   const storage = new Map<string, unknown>(), keep = { read: (k: string) => storage.get(k) ?? null, write: (k: string, v: unknown) => { if (v === null) storage.delete(k); else storage.set(k, v); return true } }
@@ -87,7 +87,7 @@ test("two tabs keep independent looks over restart via screen.look/screen.keep, 
   reopenedB.close(); restoredB.end()
 })
 
-test("board.open with person visits that member's tasks in a team without touching kept tab look, and ignores person when alone", async () => {
+test("board.open with person visits that member's tasks in a team without touching kept tab look, and ignores person when alone", { tags: ["board.open"] }, async () => {
   const team = await desk(Member, "ada")
   const aliceTask = await team.make({ title: "Alice item" })
   await team.world.finish(team.me.call(assignTask, { tasks: [aliceTask], add: [{ to: "person", person: "gh-alice" }] }))

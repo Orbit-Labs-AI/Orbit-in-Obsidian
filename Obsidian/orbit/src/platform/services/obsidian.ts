@@ -6,6 +6,8 @@ import { offer, type Clock, type Module, type Orbit, type Pages, type Service, t
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { keptVersionPurge } from "../../contracts/erase.ts";
+import { localDoor, skillTexts, type LocalDoor, type SkillTexts } from "../../contracts/tool.ts";
+import { bundledSkillTexts } from "../skills.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -365,12 +367,15 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
+    offer<SkillTexts>(skillTexts, bundledSkillTexts),
     offer<TemplateHost>(templateHost, templates),
     offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
+    const doorSvc = (await import("../desktop/local-door.ts")).createLocalDoor();
+    entries.push(offer<LocalDoor>(localDoor, doorSvc));
   }
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));

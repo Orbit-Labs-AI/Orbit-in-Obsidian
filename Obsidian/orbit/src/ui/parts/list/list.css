@@ -5,6 +5,10 @@
     overflow-anchor: none;
   }
 
+  .orbit-list[data-folds] {
+    padding-inline-start: 18px;
+  }
+
   .orbit-list-top {
     position: sticky;
     z-index: 2;
@@ -56,10 +60,19 @@
   }
 
   /* Quiet words give way before the name does: shrink factors only share, and a hundredth of a pixel already cuts a letter off. */
-  .orbit-list-after,
-  .orbit-list-belongs {
+  .orbit-list-after {
     flex: 0 99999 auto;
     min-inline-size: 4em;
+  }
+
+  .orbit-list-belongs {
+    max-inline-size: 45%;
+  }
+
+  .orbit-list-belongs,
+  .orbit-list-cell {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
 
   .orbit-list-name > :is(.orbit-list-after, .orbit-list-belongs) {
@@ -73,11 +86,6 @@
 
   .orbit-list-cell {
     grid-row: 1;
-    min-inline-size: 0;
-    overflow: clip;
-    overflow-clip-margin: 6px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* Unread hangs as a mark beside the words, so that a list in which everything is new still reads as text. */

@@ -288,7 +288,7 @@ test("a visit by a link keeps nothing: neither reading, changing nor going back 
   await lost.close()
 })
 
-test("what was changed a moment before the board is closed is there when it is opened again", { tags: ["board.unsaved-guard"] }, async () => {
+test("what was changed a moment before the board is closed is there when it is opened again", { tags: ["board.unsaved-guard", "board.device-view"] }, async () => {
   const from = await desk(), end = new AbortController(), shown = boardOn(from.orbit, from.me, end.signal, [])
   await from.world.run()
   shown.show("columns")
@@ -314,7 +314,7 @@ test("Today waits for no saved view: its search opens All tasks, and the saved v
   await close()
 })
 
-test("a saved view that has only a filter opens alike on the board and in board.list", async () => {
+test("a saved view that has only a filter opens alike on the board and in board.list", { tags: ["board.list"] }, async () => {
   const from = await desk(), { world, me, make } = from
   for (const priority of ["high", "low"]) await make({ title: priority, priority })
   const key = await saved(from, "High", { filters: { priority: ["high"] } }), { board, close } = await open(from, { start: key }), { out } = await world.finish(me.call(listBoard, { start: key }))
@@ -352,7 +352,7 @@ async function seedDataset(orbit: Orbit, world: World, dataset: Data) {
 }
 
 for (const name of ["ugly", "solo", "broken"] as const) {
-  test(`board.list counts match slow direct counts and paginate cleanly on ${name}.json`, async () => {
+  test(`board.list counts match slow direct counts and paginate cleanly on ${name}.json`, { tags: ["board.list"] }, async () => {
     const dataset = data(name)
     const { world, orbit, me } = await desk(dataset.workspace.solo ? Alone : Member, dataset.workspace.me)
     await seedDataset(orbit, world, dataset)
@@ -393,7 +393,7 @@ for (const name of ["ugly", "solo", "broken"] as const) {
   })
 }
 
-test("what this device remembers of the board is written field by field, and by each person only for himself", async () => {
+test("what this device remembers of the board is written field by field, and by each person only for himself", { tags: ["board.device-view"] }, async () => {
   const { world, me, orbit } = await desk(Member), bob = orbit.as({ person: "bob" }, "window")
   await world.finish(me.call(updateLook, { opened: "all" }))
   await world.finish(me.call(updateLook, { changed: { layout: "columns", fields: [] } }))
@@ -405,7 +405,7 @@ test("what this device remembers of the board is written field by field, and by 
   deepStrictEqual(["ada/view:one", "bob/view:one"].map(place => me.get(looks, place)!.changed), [{ search: "mine" }, { search: "his" }])
 })
 
-test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", async () => {
+test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", { tags: ["board.list"] }, async () => {
   const { world, ada, bob, sync } = await teamPair()
   const { out: { tasks: [adaTask] } } = await world.finish(ada.orbit.me.call(createTask, {
     title: "Ada task", assignees: [{ to: "person", person: "ada" }],
@@ -452,7 +452,7 @@ test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent
   await rejects(world.finish(bobAgent.call(listBoard, { start: privKey })), code("no-view"))
 })
 
-test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", async () => {
+test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", { tags: ["board.list"] }, async () => {
   const world = new World(7), hidden = new Set<string>(), title = { en: "Access", zh: "权限" }, of = contract({ id: "access", name: title, what: title, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => !by.agent || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
   const device = new Member(world, [projectMod, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
