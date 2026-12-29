@@ -3,12 +3,13 @@ import { test, type TestContext } from "node:test";
 import { drivers, requests, type RequestRow } from "../../../src/contracts/agent.ts";
 import { alphainoModule, chatView, createQuestion, draftOf, listChats, NEW, nextOf, nexts, openChat, openNew, setNext, type Turn } from "../../../src/contracts/alphaino.ts";
 import { answers, type KeptAnswer } from "../../../src/contracts/answer.ts";
-import { drafts } from "../../../src/contracts/editor.ts";
+import { drafts, fields, type BoundFields } from "../../../src/contracts/editor.ts";
 import type { Handle, RequestKey } from "../../../src/contracts/mention.ts";
 import { privateFiles } from "../../../src/contracts/services.ts";
-import { contract, implement, offer, operation, Orbit, shape, text, writes, type Given } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, operation, Orbit, shape, text, writes, type Draw, type Given, type Json } from "../../../src/kernel/index.ts";
 import { askedOf, exchangesOf } from "../../../src/modules/alphaino/page/exchange.ts";
 import { screens, state, type Screens } from "../../../src/ui/index.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
 const HERE = "this-device";
@@ -53,22 +54,42 @@ const label = { en: "Write a draft", zh: "写草稿" }, write = operation({
   input: shape({ key: text(240), words: text(200) }), writes: [writes(drafts, { create: true })],
 });
 const agent = contract({ id: "agent", collections: [requests, answers], points: [drivers] }), editor = contract({ id: "editor", collections: [drafts], operations: { write } });
+const boundFields: BoundFields = {
+  field: () => { throw new Error("no plain field in this test"); },
+  text: () => { throw new Error("no text field in this test"); },
+  show: () => ({ unload() {}, async update() {} }),
+  composer: parent => {
+    const el = parent.ownerDocument.createElement("div");
+    parent.append(el);
+    return {
+      field: { el, text: "", empty: true, composing: false, locked: false, kind: "plain", focus() {}, insert() {}, unload() { el.remove(); } },
+      state: "empty", async send() {}, async discard() {}, changed() {}, async settle() { return {} as never; }, atWork() {}, unload() { el.remove(); },
+    };
+  },
+};
 async function open(t: TestContext) {
-  const opened: string[] = [], pick = random(3), disk = new Disk();
-  let orbit!: Orbit;
+  const opened: string[] = [], pick = random(3), disk = new Disk(), dom = domHost();
+  let orbit!: Orbit, page!: Draw;
   const ui = {
-    here: { win: state({} as never), host: { language: state("en") } }, note: state(null), notes: { picked: () => null },
+    host: dom.host, here: dom.ground, note: state(null), notes: { picked: () => null },
     stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), async open(what: Given, input?: unknown) { opened.push(`${what.id} ${JSON.stringify(input) ?? "without an input"}`); },
   } as unknown as Screens;
   orbit = await Orbit.open({ disk, local: new Disk(), clock: new Time(), hash: async s => hash(s), random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""), privacy: { tell() {} } }, [
     { of: agent, load: async () => ({ default: implement(agent, () => ({})) }) },
     { of: editor, load: async () => ({ default: implement(editor, () => ({ operations: { write(tx, { key, words }) { tx.create(drafts, { module: "alphaino", parts: JSON.parse(key), preview: words, text: words, picks: [] }, { key }); } } })) }) },
-    { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
-  ], { person: "ann", workspace: { kind: "solo", name: "" }, services: [offer(screens, ui)] });
-  t.after(() => orbit.close());
+    { of: alphainoModule, load: async () => {
+      const real = (await import("../../../src/modules/alphaino/index.ts")).default as unknown as (context: unknown, caller: unknown) => Promise<{ readonly gives: Record<string, unknown> }>;
+      return { default: implement(alphainoModule, async (context, caller) => {
+        const handlers = await real(context, caller);
+        page = handlers.gives["alphaino.chat"] as Draw;
+        return handlers as never;
+      }) };
+    } },
+  ], { person: "ann", workspace: { kind: "solo", name: "" }, services: [offer(screens, ui), offer(fields, () => boundFields)] });
+  t.after(() => { orbit.close(); dom.dispose(); });
   await orbit.caughtUp();
   await orbit.part("alphaino").start();
-  return { orbit, me: orbit.me, disk, opened };
+  return { orbit, me: orbit.me, disk, opened, dom, page: () => page };
 }
 const on = (item: string): Handle => ({ on: { to: "item", item: `task:${item}` }, seen: null, words: item, why: "here" });
 
@@ -109,4 +130,32 @@ test("a module that names a guarded service in its contract finds it outside an 
   await orbit.caughtUp();
   await Promise.all(["named", "other"].map(id => orbit.part(id).start()));
   assert.deepEqual(found.sort(), ["named this-device", "other nothing"]);
+});
+
+test("a tab keeps the chat it shows and which of the two views stands, and a copy of it begins there", { tags: ["alphaino.chat"] }, async t => {
+  const { orbit, me, dom, page } = await open(t);
+  const stops: AbortController[] = [];
+  t.after(() => { for (const stop of stops) stop.abort(); });
+  const kept: Json[] = [];
+  const turn = async () => { await orbit.still(); await Promise.resolve(); dom.flushFrames(); };
+  const until = async (done: () => boolean) => { for (let i = 0; i < 40 && !done(); i += 1) await turn(); assert.ok(done(), "the page never came"); };
+  const show = (look?: unknown) => {
+    const stop = new AbortController(), place = dom.win.document.createElement("div");
+    stops.push(stop);
+    dom.win.document.body.append(place);
+    const screen = { el: place, signal: stop.signal, input: undefined, title() {}, close() {}, pressed: () => undefined, look, keep: (value: Json) => { kept.push(value); } };
+    page()(screen as never, orbit.stay(me, stop.signal) as never);
+    return { stop, place, above: () => place.querySelectorAll(".orbit-page-top input").length };
+  };
+  const first = show();
+  await until(() => !!first.place.querySelector(".orbit-page-top"));
+  assert.equal(first.above(), 0, "the chat itself has no field above it");
+  const [, all] = [...first.place.querySelectorAll(".orbit-page-top [role=radiogroup] [role=radio]")];
+  (all as HTMLElement).click();
+  await until(() => first.above() === 1);
+  assert.deepEqual(kept.at(-1), { chat: NEW, view: "list" });
+  first.stop.abort();
+  const copy = show(kept.at(-1));
+  await until(() => !!copy.place.querySelector(".orbit-page-top"));
+  assert.equal(copy.above(), 1, "a copy of the tab begins in the list");
 });
