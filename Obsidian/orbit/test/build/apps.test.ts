@@ -208,8 +208,11 @@ test("measured-time shares keep every discovered case exactly once for five to t
   const rehearsalJob = subset[rehearsalShare - 1]!;
   assert.deepEqual(keys(rehearsalJob.cases), keys(rehearsal));
   const trying = workflowSettings("ci/package-try");
-  assert.ok(stepMinutes(rehearsalJob, "windows") <= trying.app_step_timeout);
-  assert.ok(stepMinutes(rehearsalJob, "windows") + 1 <= trying.app_job_timeout);
+  for (const job of [...trying.app_jobs, ...trying.rest_jobs]) {
+    const share = subset[job.index - 1]!;
+    assert.ok(stepMinutes(share, "windows") <= trying.app_step_timeout, "try share " + job.index);
+    assert.ok(stepMinutes(share, "windows") + 1 <= trying.app_job_timeout, "try job " + job.index);
+  }
 });
 
 test("shares split by measured seconds, not by position in the list", async () => {
@@ -223,39 +226,59 @@ test("shares split by measured seconds, not by position in the list", async () =
 });
 
 test("workflow settings choose shares and limits for try, package and package-all", async () => {
-  const { workflowSettings, parseShard, shareCounts } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const { workflowSettings, parseShard, shareCounts, rehearsalShare } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  assert.equal(rehearsalShare, 4);
   const trying = workflowSettings("ci/package-try");
-  assert.deepEqual(trying.app_jobs, [{ os: "windows-latest", index: 4, of: 8 }]);
-  assert.deepEqual(trying.installer_os, []);
+  assert.deepEqual(trying.app_jobs, [
+    { os: "windows-latest", index: 4, of: 8 },
+    { os: "windows-latest", index: 5, of: 8 },
+    { os: "windows-latest", index: 8, of: 8 },
+  ]);
+  assert.deepEqual(trying.rest_jobs, [
+    { os: "windows-latest", index: 1, of: 8, reserve: 16 },
+    { os: "windows-latest", index: 3, of: 8, reserve: 12 },
+    { os: "windows-latest", index: 6, of: 8, reserve: 12 },
+  ]);
+  assert.deepEqual(trying.installer_os, ["windows-latest"]);
   assert.equal(trying.installer_job_timeout, 4);
   assert.equal(trying.installer_step_timeout, 3);
-  assert.equal(trying.app_job_timeout, 7);
-  assert.equal(trying.app_step_timeout, 6);
-  assert.ok(1 + trying.app_job_timeout * 2 <= 16);
+  assert.equal(trying.app_job_timeout, 15);
+  assert.equal(trying.app_step_timeout, 13);
+  assert.equal(trying.budget_minutes, 88);
   const pkg = workflowSettings("ci/package");
   assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 0);
   assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, shareCounts.windows);
+  assert.deepEqual(pkg.rest_jobs, []);
   assert.deepEqual(pkg.installer_os, ["windows-latest", "ubuntu-latest"]);
   assert.equal(pkg.app_job_timeout, 15);
   assert.equal(pkg.app_step_timeout, 13);
+  assert.equal(pkg.budget_minutes, 0);
   const all = workflowSettings("ci/package-all");
   assert.equal(all.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 13);
   assert.equal(all.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, 13);
+  assert.deepEqual(all.rest_jobs, []);
   assert.equal(all.app_job_timeout, 19);
   assert.equal(all.app_step_timeout, 17);
+  assert.equal(all.budget_minutes, 0);
   assert.throws(() => parseShard("0/10"), /--shard/);
   assert.throws(() => parseShard("11/10"), /--shard/);
 });
 
-test("a dry run prints both package plans with billed minutes", () => {
+test("a dry run prints all three package plans with billed minutes", () => {
   const result = spawnSync(process.execPath, [new URL("../../scripts/apps.ts", import.meta.url).pathname, "--plan"], {
     encoding: "utf8", timeout: 30_000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /=== ci\/package-try ===/);
-  assert.match(result.stdout, /windows-latest 4\/8: 11 cases, 102\.0 s, step 4\.90 min, job 5\.90 min, billed 12/);
-  assert.match(result.stdout, /total expected billed: 13 \(build 1 \+ shares 12 \+ installer 0\)/);
+  assert.match(result.stdout, /wave 1 windows-latest 4\/8: 11 cases, 102\.0 s, step 4\.90 min, job 5\.90 min, billed 12/);
+  assert.match(result.stdout, /wave 1 windows-latest 5\/8: 7 cases, 88\.4 s, step 4\.24 min, job 5\.24 min, billed 12/);
+  assert.match(result.stdout, /wave 1 windows-latest 8\/8: 9 cases, 91\.3 s, step 4\.38 min, job 5\.38 min, billed 12/);
+  assert.match(result.stdout, /total expected billed: 41 \(build 1 \+ shares 36 \+ installer 4\)/);
+  assert.match(result.stdout, /budget cap 88 billed min; wave 2 runs in order while spent \+ reserve fits:/);
+  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 16 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 12 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 12 billed min/);
   assert.match(result.stdout, /=== ci\/package ===/);
   assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
   assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);

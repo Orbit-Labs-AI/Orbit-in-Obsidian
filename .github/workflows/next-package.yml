@@ -5,6 +5,7 @@ on:
     branches: [ci/package, ci/package-try, ci/package-all]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -21,6 +22,8 @@ jobs:
     outputs:
       artifact_name: ${{ steps.stage.outputs.artifact_name }}
       app_jobs: ${{ steps.stage.outputs.app_jobs }}
+      rest_jobs: ${{ steps.stage.outputs.rest_jobs }}
+      budget_minutes: ${{ steps.stage.outputs.budget_minutes }}
       installer_os: ${{ steps.stage.outputs.installer_os }}
       installer_job_timeout: ${{ steps.stage.outputs.installer_job_timeout }}
       installer_step_timeout: ${{ steps.stage.outputs.installer_step_timeout }}
@@ -58,6 +61,8 @@ jobs:
     with:
       artifact_name: ${{ needs.package.outputs.artifact_name }}
       app_jobs: ${{ needs.package.outputs.app_jobs }}
+      rest_jobs: ${{ needs.package.outputs.rest_jobs }}
+      budget_minutes: ${{ needs.package.outputs.budget_minutes }}
       installer_os: ${{ needs.package.outputs.installer_os }}
       installer_job_timeout: ${{ needs.package.outputs.installer_job_timeout }}
       installer_step_timeout: ${{ needs.package.outputs.installer_step_timeout }}

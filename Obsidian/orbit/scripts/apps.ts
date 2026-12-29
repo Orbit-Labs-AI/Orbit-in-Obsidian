@@ -262,13 +262,17 @@ function shardOf(cases: readonly AppCase[], shard: string | undefined, platform:
   return planShares(chosen, of)[index - 1]!.cases;
 }
 
+export type AppJob = { os: string; index: number; of: number };
+export type RestJob = AppJob & { reserve: number };
 export type WorkflowSettings = {
-  app_jobs: { os: string; index: number; of: number }[];
+  app_jobs: AppJob[];
+  rest_jobs: RestJob[];
   installer_os: string[];
   installer_job_timeout: number;
   installer_step_timeout: number;
   app_job_timeout: number;
   app_step_timeout: number;
+  budget_minutes: number;
 };
 
 export function modeOf(ref: string): Mode {
@@ -278,38 +282,55 @@ export function modeOf(ref: string): Mode {
 export function workflowSettings(ref: string): WorkflowSettings {
   const mode = modeOf(ref);
   const linux = "ubuntu-latest", windows = "windows-latest";
-  const app_jobs: WorkflowSettings["app_jobs"] = [];
   if (mode === "package-try") {
-    app_jobs.push({ os: windows, index: rehearsalShare, of: shareCounts.windows });
-    return { app_jobs, installer_os: [], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 7, app_step_timeout: 6 };
+    const wave1 = [4, 5, 8] as const;
+    const wave2 = [[1, 16], [3, 12], [6, 12]] as const;
+    return {
+      app_jobs: wave1.map(index => ({ os: windows, index, of: shareCounts.windows })),
+      rest_jobs: wave2.map(([index, reserve]) => ({ os: windows, index, of: shareCounts.windows, reserve })),
+      installer_os: [windows], installer_job_timeout: 4, installer_step_timeout: 3,
+      app_job_timeout: 15, app_step_timeout: 13, budget_minutes: 88,
+    };
   }
   const everything = mode === "package-all";
+  const app_jobs: AppJob[] = [];
   const windowsCount = everything ? shareCounts.linux : shareCounts.windows;
   if (everything) for (let index = 1; index <= shareCounts.linux; index += 1) app_jobs.push({ os: linux, index, of: shareCounts.linux });
   for (let index = 1; index <= windowsCount; index += 1) app_jobs.push({ os: windows, index, of: windowsCount });
   return {
-    app_jobs, installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3,
-    app_job_timeout: everything ? 19 : 15, app_step_timeout: everything ? 17 : 13,
+    app_jobs, rest_jobs: [], installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3,
+    app_job_timeout: everything ? 19 : 15, app_step_timeout: everything ? 17 : 13, budget_minutes: 0,
   };
 }
 
 export function planText(cases: readonly AppCase[]): string[] {
   const lines: string[] = [];
+  const shareFor = (job: AppJob) => {
+    const system: System = job.os === "windows-latest" ? "windows" : "linux";
+    const selected = system === "windows" && job.of === shareCounts.windows ? windowsCases(cases) : cases;
+    return { system, share: planShares(selected, job.of)[job.index - 1]! };
+  };
   for (const mode of ["package-try", "package", "package-all"] as const) {
     const ref = "ci/" + mode;
     const settings = workflowSettings(ref);
     lines.push("=== " + ref + " ===");
     let shareBilled = 0;
+    const wave1 = settings.rest_jobs.length > 0;
     for (const job of settings.app_jobs) {
-      const system: System = job.os === "windows-latest" ? "windows" : "linux";
-      const selected = system === "windows" && job.of === shareCounts.windows ? windowsCases(cases) : cases;
-      const share = planShares(selected, job.of)[job.index - 1]!;
+      const { system, share } = shareFor(job);
       const step = stepMinutes(share, system), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
       shareBilled += billed;
-      lines.push("  " + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, step " + step.toFixed(2) + " min, job " + jobMinutes.toFixed(2) + " min, billed " + billed);
+      lines.push("  " + (wave1 ? "wave 1 " : "") + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, step " + step.toFixed(2) + " min, job " + jobMinutes.toFixed(2) + " min, billed " + billed);
     }
     const installer = settings.installer_os.reduce((sum, os) => sum + (os === "windows-latest" ? 4 : 2), 0);
     lines.push("  total expected billed: " + (1 + shareBilled + installer) + " (build 1 + shares " + shareBilled + " + installer " + installer + ")");
+    if (wave1) {
+      lines.push("  budget cap " + settings.budget_minutes + " billed min; wave 2 runs in order while spent + reserve fits:");
+      for (const job of settings.rest_jobs) {
+        const { share } = shareFor(job);
+        lines.push("  wave 2 " + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, reserve " + job.reserve + " billed min");
+      }
+    }
   }
   return lines;
 }
