@@ -320,7 +320,7 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
     defer: () => {},
     use: () => ({}),
   };
-  const reads = new Reviews(fakeContext, async () => undefined);
+  const reads = new Reviews(fakeContext, async () => undefined, () => []);
   const names = new Names(fakeContext);
 
   const stopLine = attachReviewLine(fakeContext, fakeUi, reads, names);

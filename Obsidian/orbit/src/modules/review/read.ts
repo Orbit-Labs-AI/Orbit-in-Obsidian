@@ -33,7 +33,7 @@ export class Reviews {
   readonly #context: Context;
   readonly register: () => Promise<FileRegister | undefined>;
   readonly reviewers: Reviewers;
-  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster = () => []) {
+  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster) {
     this.reviewers = new Reviewers(context, members);
     this.#context = context;
     this.register = register;

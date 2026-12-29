@@ -16,5 +16,5 @@ test("dev.23 views are read one at a time: a bad record takes no other with it, 
   deepStrictEqual([migrated[0]!.name, weekly!.layout, weekly!.group, weekly!.search, weekly!.done], ["Weekly board", "columns", "assignees", "print", "all"])
   deepStrictEqual([migrated[1]!.name, canvas!.layout, canvas!.swimlane, canvas!.checkboxes, canvas!.density], ["Future canvas", "canvas", "priority", "marked", "compact"])
   for (const view of [weekly, canvas]) strictEqual(boardView.check(view).ok, true)
-  deepStrictEqual(unsupportedIn(canvas!).map(one => one.en), ["canvas layout", "swimlanes", "note checkboxes"])
+  deepStrictEqual(unsupportedIn(canvas!).map(one => one.en), ["canvas layout", "swimlanes"])
 })

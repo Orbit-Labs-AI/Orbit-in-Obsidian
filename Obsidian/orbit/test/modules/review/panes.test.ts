@@ -36,7 +36,7 @@ async function draw(spec: Spec): Promise<Drawn> {
   const stay = {
     workspace: { kind: spec.solo ? "solo" : "team" }, me: "u:alice", signal: { aborted: false },
     say: (words: { zh?: string; readonly 0?: string }) => words.zh ?? words[0]!, may: () => ({ yes: true }), call: async () => ({ out: { entries: spec.prs } }),
-    live: () => () => {}, rights: () => () => {}, items: () => () => {}, on: () => () => {},
+    live: () => () => {}, settings: () => () => {}, rights: () => () => {}, items: () => () => {}, on: () => () => {},
   };
   const Stand = orbit.component({ id: "bench-panes", name: ["台", "Stand"], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, (own: any) => {
     const pane = drawReviewPaneList({ now: () => now }, reads, names, stay, {}, own.life, own.ground, { firstPane: true, onExit: () => {} });
