@@ -2,16 +2,16 @@ import { layouts, type Layout } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
-  AlertBar, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
+  AlertBar, Button, columns, component, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
 import { edit, finishing, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
-import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
+import { controls, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
 import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
-import { besideOf, unsupportedLine, ViewHeading, ViewNews } from "./views.ts"
+import { unsupportedLine, ViewHeading, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -26,7 +26,7 @@ const words = {
   choose: ["打开“{title}”", "Open {title}"],
 } as const satisfies Record<string, Words>
 
-const NARROW = 510, KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
+const KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
 
 const First = component({
   id: "board-first", name: ["第一项任务", "The first task"], purpose: ["还没有任务时，写一行就能新建。", "Where there are no tasks yet, one line makes the first."],
@@ -128,8 +128,7 @@ const BoardPage = component({
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
   life.effect(() => { if (typed.value.trim() !== (board.view.peek().search ?? "").trim()) board.search(typed.value) })
 
-  const { el } = board.surface.screen, narrow = state(el.clientWidth < NARROW)
-  life.size(el, ({ width }) => { narrow.value = width < NARROW })
+  const { el } = board.surface.screen, { chips, faces } = controls(board)
   life.on(el, "keydown", event => {
     const at = event.target as HTMLElement, mod = event.metaKey || event.ctrlKey
     if (event.isComposing || event.defaultPrevented || at.closest("input, textarea, [contenteditable='true']")) return
@@ -137,7 +136,7 @@ const BoardPage = component({
     if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") { take(); void board.undo(event); return }
     if (mod || event.altKey) return
     if (board.trash.peek()) { if (event.key === "Escape") { take(); board.trash.value = 0 } return }
-    if (event.key === "/") { take(); el.querySelector("input")?.focus(); return }
+    if (event.key === "/") { take(); find(el); return }
     if (event.key === "f") { take(); filters(board)({ ...from, at: el.querySelector(".orbit-page-tools") ?? at }); return }
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
     if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
@@ -150,20 +149,20 @@ const BoardPage = component({
   const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
   return () => {
     if (board.trash.value) return h(Page, { title: trashWords.title, tools: h(Button, { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }), foot: h(TrashFoot, { board }) }, h(Trash, { board }))
-    const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0, found = some && !today ? [...chips(board), ...inEffect(board)] : [], who = some ? faces(board) : []
-    const beside = today ? date.value : besideOf(board)
+    const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0, found = some && !today ? [...chips(), ...inEffect(board)] : [], who = some ? faces() : undefined
     return h(Page, {
       title: board.name.value,
       heading: h(ViewHeading, { board }),
-      ...beside && { beside },
+      ...today && { beside: date.value },
       says: h(ViewNews, { board }),
+      ...some && { find: { label: words.search, value: typed } },
       tools: [
-        some && h(PlainField, { label: words.search, placeholder: words.search, value: typed, place: "cell", icon: "search", kind: "words" }),
         some && h(Button, { label: wordsOfFilter, icon: "list-filter", onPress: filters(board) }),
         some && !today && h(Button, { label: wordsOfDisplay, icon: "sliders-horizontal", onPress: display(board) }),
         h(Button, { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() }),
       ],
-      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found, !narrow.value && who.length > 0 && who] : [],
+      controls: some ? [h(Segmented, { label: words.layout, value: layout, options }), !today && found.length > 0 && found] : [],
+      ...who && { gathers: who },
       foot: h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }

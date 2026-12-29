@@ -11,13 +11,14 @@ import type { Back } from "./opened.ts"
 const NAME = 100, KEY = "board.view"
 const words = {
   views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], shared: ["团队共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
+  asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
   keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], rename: ["重命名…", "Rename…"], delete: ["删除视图…", "Delete view…"],
   deleteTitle: ["删除视图“{name}”？", "Delete view “{name}”?"], deleteSays: ["只删除这种看法，里面的任务不变。", "Deletes this way of looking; the tasks in it stay."], deleteAct: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
   name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请写名称", "It needs a name"], long: ["最多 {n} 个字", "At most {n} characters"],
   share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
   saved: ["已保存视图“{name}”", "Saved view “{name}”"], updated: ["已更新视图“{name}”", "Updated view “{name}”"], renamed: ["已重命名为“{name}”", "Renamed to “{name}”"], deleted: ["已删除视图“{name}”", "Deleted view “{name}”"],
-  changedMeanwhile: ["“{name}”刚被改过，这次没有动它，请再看一眼", "“{name}” has just been changed, so nothing was done; look at it again"], renamedMeanwhile: ["刚被改名为“{name}”，再按一次就改成你写的", "It has just been renamed to “{name}”; press again to use yours"],
+  changedMeanwhile: ["“{name}”刚被改过，这次没有动它，请再看一眼", "“{name}” has just been changed, so nothing was done; look at it again"], renamedMeanwhile: ["刚被改名为“{name}”，再按一次就改成你写的", "It has just been renamed to “{name}”; press again to use yours"], changedToo: ["刚在别处改过，名称没有变；再按一次就改名", "It has just been changed elsewhere, but not its name; press again to rename it"],
   gone: ["这个视图已不在这里，现在显示全部任务。", "This view isn’t here any more; All tasks is shown."], draft: ["把我的修改存为新视图…", "Save my changes as a new view…"],
   clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], clashHere: ["别处刚改过：{what}", "Just changed elsewhere: {what}"], theirs: ["用对方的", "Take theirs"], saveds: ["用保存的", "Use the saved one"], mine: ["保留我的", "Keep mine"],
   unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
@@ -65,8 +66,8 @@ const NameForm = component({
     try {
       if (shown) {
         const now = [...board.opened.all.peek().own, ...board.opened.all.peek().shared].find(one => one.view === shown!.view) ?? shown
-        if (now.name !== shown.name) { shown = now; problem.value = fill(words.renamedMeanwhile, { name: now.name }); return }
-        board.did(KEY, fill(words.renamed, { name: typed }), await board.opened.rename(now, typed, event))
+        if (now.$.revision !== shown.$.revision) { problem.value = now.name !== shown.name ? fill(words.renamedMeanwhile, { name: now.name }) : words.changedToo; shown = now; return }
+        board.did(KEY, fill(words.renamed, { name: typed }), await board.opened.rename(shown, typed, event))
       } else {
         board.did(KEY, fill(words.saved, { name: typed }), await board.opened.create(typed, view, shared.peek(), event))
       }
@@ -116,16 +117,17 @@ export const ViewHeading = component({
 }, () => ({ board }) => h(Button, { label: board.name.value, icon: "chevron-down", onPress: viewsMenu(board) }))
 
 export const ViewNews = component({
-  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["已保存的视图被自己或别人修改、或者不在了，说明情况并给出出路。", "Says that a saved view was changed, by oneself or by somebody else, or is gone, with the ways out."],
-  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
+  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["一行说明已保存的视图：谁能看到它；被自己或别人修改、或者不在了，则说明情况并给出出路。", "One line about a saved view: who sees it, or that it was changed, by oneself or by somebody else, or is gone, with the ways out."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["谁能看到它", "Who sees it"], changed: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
 }, () => ({ board }) => {
   const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
-  if (!row || opened.today.value || !opened.changed.value) return null
+  if (!row || opened.today.value) return null
+  if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))
   const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? null : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
   return [
     clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
-    h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keep, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.reset, onPress: () => opened.reset() })),
+    h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keepShort, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.resetShort, onPress: () => opened.reset() })),
   ]
 })
 
@@ -133,4 +135,3 @@ export function unsupportedLine(view: BoardView) {
   const missing = unsupportedIn(view)
   return missing.length > 0 && sentence(fill(words.unsupported, { parts: joined(missing.map(pair)) }), {})
 }
-export const besideOf = (board: Board): Words | undefined => { const row = board.opened.saved.value; return row && "shared" in row && row.shared ? words.shared : undefined }

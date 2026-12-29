@@ -3,6 +3,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    min-block-size: var(--orbit-target);
     gap: 4px 12px;
   }
 

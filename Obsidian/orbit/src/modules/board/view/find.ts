@@ -1,5 +1,5 @@
 import { taskKind, type BoardField, type Chip, type Filter } from "../../../contracts/board.ts"
-import { asWritten, component, derived, FilterChip, h, popover, PropertyList, s, state, type Live, type Opens, type Words } from "../../../ui/index.ts"
+import { asWritten, component, counted, derived, FilterChip, h, popover, PropertyList, s, state, type Gathers, type Live, type Opens, type Words } from "../../../ui/index.ts"
 import { valueOf } from "../tasks.ts"
 import { pair, type Board } from "./board.ts"
 import { fieldLabel } from "./words.ts"
@@ -9,25 +9,49 @@ const NAMED: Readonly<Record<string, Words>> = { me: ["我", "me"], "my-agents":
 const ASKED = ["status", "project", "priority", "assignees"] as const
 export const Toggle = component({
   id: "board-toggle", name: ["筛选条件", "Condition"], purpose: ["按一下只看符合的任务，再按一下取消。", "A press shows only what fits, a second one takes that back."],
-  props: { label: s.words(), count: s.optional(s.number()), on: s.own<Live<boolean>>(), press: s.own<() => void>(), tone: s.optional(s.own<Chip["tone"]>()) }, words: {}, role: "button", keys: [], states: { rest: ["平时", "At rest"], on: ["正在筛选", "On"] },
+  props: { label: s.words(), count: s.optional(s.number()), digits: s.optional(s.number()), on: s.own<Live<boolean>>(), press: s.own<() => void>(), tone: s.optional(s.own<Chip["tone"]>()) }, words: {}, role: "button", keys: [], states: { rest: ["平时", "At rest"], on: ["正在筛选", "On"] },
 }, ui => {
   const on = state(ui.props.peek().on.peek())
   ui.life.effect(() => { on.value = ui.props.value.on.value })
   ui.life.effect(() => { if (on.value !== ui.props.peek().on.peek()) ui.props.peek().press() })
-  return ({ label, count, tone }) => h(FilterChip, { label, count, on, tone: tone ?? "ink" })
+  return ({ label, count, digits, tone }) => h(FilterChip, { label, count, digits, on, tone: tone ?? "ink" })
 })
 
-export function chips(board: Board) {
-  const { chips: counts } = board.counts.value
-  return board.chips().filter(([id, chip]) => (counts[id] ?? 0) > 0 || board.isOn(chip)).map(([id, chip]) =>
-    h(Toggle, { key: id, label: pair(chip.name), count: counts[id] ?? 0, tone: chip.tone, on: derived(() => board.isOn(chip)), press: () => board.press(chip) }))
+type Counted = { readonly id: string; readonly count: number }
+/** While somebody types in the search, what stood in the line stays there in its order and with room for its number. */
+function standing(board: Board) {
+  let place = "", held: ReadonlyMap<string, number> = new Map()
+  return (now: readonly Counted[]): readonly (readonly [id: string, digits: number])[] => {
+    const at = `${board.opened.start.value}/${board.layout.value}`, wide = now.map(({ id, count }) => [id, String(count).length] as const)
+    held = new Map(board.view.value.search && at === place ? [...held, ...wide.filter(([id]) => !held.has(id))] : wide)
+    place = at
+    return [...held]
+  }
 }
 
-export function faces(board: Board) {
-  if (!board.people) return []
-  const shows = new Map(board.counts.value.values["assignees"]?.map(one => [one.value, one.count])), FACES = 8
-  return board.known.value.map(one => ({ one, id: valueOf(one), n: shows.get(valueOf(one)) ?? 0 })).filter(({ id, n }) => n > 0 || board.has("assignees", id)).sort((a, b) => b.n - a.n).slice(0, FACES).map(({ one, id, n }) =>
-    h(Toggle, { key: id, label: asWritten(board.person(one)), count: n, tone: one.to === "agent" ? "ai" : undefined, on: derived(() => board.has("assignees", id)), press: () => board.only("assignees", id) }))
+const FACES = 8
+/** What stands below the heading: the conditions with their numbers, and the faces, which go into one button when they need more than a line. */
+export function controls(board: Board) {
+  const chipsStand = standing(board), facesStand = standing(board)
+  const chips = () => {
+    const { chips: counts } = board.counts.value, all = new Map(board.chips())
+    return chipsStand([...all].map(([id, chip]) => ({ id, count: counts[id] ?? 0, on: board.isOn(chip) })).filter(({ count, on }) => count > 0 || on)).flatMap(([id, digits]) => {
+      const chip = all.get(id)
+      return chip ? [h(Toggle, { key: id, label: pair(chip.name), count: counts[id] ?? 0, digits, tone: chip.tone, on: derived(() => board.isOn(chip)), press: () => board.press(chip) })] : []
+    })
+  }
+  const faces = (): Gathers | undefined => {
+    if (!board.people) return undefined
+    const counts = new Map(board.counts.value.values["assignees"]?.map(one => [one.value, one.count])), all = new Map(board.known.value.map(one => [valueOf(one), one]))
+    const stand = facesStand([...all.keys()].map(id => ({ id, count: counts.get(id) ?? 0 })).filter(({ id, count }) => count > 0 || board.has("assignees", id)).sort((a, b) => b.count - a.count).slice(0, FACES)).filter(([id]) => all.has(id))
+    if (!stand.length) return undefined
+    const chosen = stand.filter(([id]) => board.has("assignees", id)).map(([id]) => board.person(all.get(id)!))
+    return {
+      icon: "users", label: chosen.length ? [chosen.join("、"), chosen.join(", ")] : board.alone ? counted(stand.length, "个 Agent", "agent", "agents") : counted(stand.length, "人", "person", "people"),
+      draw: () => stand.map(([id, digits]) => h(Toggle, { key: id, label: asWritten(board.person(all.get(id)!)), count: counts.get(id) ?? 0, digits, tone: all.get(id)!.to === "agent" ? "ai" : undefined, on: derived(() => board.has("assignees", id)), press: () => board.only("assignees", id) })),
+    }
+  }
+  return { chips, faces }
 }
 
 export function inEffect(board: Board) {

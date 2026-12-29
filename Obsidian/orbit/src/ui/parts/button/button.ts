@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component } from "../../component.ts";
-import { hint } from "../../hint.ts";
+import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { pressing, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -30,12 +30,12 @@ export const Button = component({
     long: ["文字很长，换行", "Long words wrap"],
   },
 }, ui => {
-  const button = createRef<HTMLButtonElement>(), { busy, slow, press, popup } = pressing(ui, () => ui.props.peek());
+  const button = createRef<HTMLButtonElement>(), words = createRef<HTMLElement>(), { busy, slow, press, popup } = pressing(ui, () => ui.props.peek());
   let told = false;
   ui.drawn(() => {
     if (told || !button.current) return;
     told = true;
-    hint(ui.ground, ui.life, button.current, { text: () => { const { blocked } = ui.props.peek(); return blocked ? ui.say(blocked) : null; } });
+    hint(ui.ground, ui.life, button.current, { text: () => { const { blocked } = ui.props.peek(); return blocked ? ui.say(blocked) : words.current && isCut(words.current) ? ui.say(ui.props.peek().label) : null; } });
   });
   return ({ label, tone, icon, blocked }) =>
     createElement("button", {
@@ -43,6 +43,6 @@ export const Button = component({
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
     },
     icon && createElement(Icon, { name: icon }),
-    createElement("span", ui.at("words"), ui.say(label)),
+    createElement("span", { ...ui.at("words"), ref: words }, ui.say(label)),
     blocked && createElement("span", { ...ui.at("why"), id: ui.id("why"), hidden: true }, ui.say(blocked)));
 });
