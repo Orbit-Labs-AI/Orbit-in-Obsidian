@@ -244,13 +244,17 @@ async function recovery(): Promise<void> {
     await session.host.eval(async () => {
       const { workspace } = (globalThis as any).app, original = workspace.getLeavesOfType("markdown")[0];
       const next = workspace.getLeaf("split");
-      await next.setViewState(original.getViewState(), { focus: true });
+      await next.openFile(original.view.file, { active: true, state: { mode: "preview" } });
+      await next.loadIfDeferred();
+      if (next.view.file !== original.view.file || next.view.getMode() !== "preview") throw new Error("split did not open the same note in Reading view");
       workspace.setActiveLeaf(original, { focus: true });
     });
     await drag(session, "The fee", "crowns");
     await session.host.eval(async () => {
-      const { workspace } = (globalThis as any).app, [first, second] = workspace.getLeavesOfType("markdown");
+      const { workspace } = (globalThis as any).app, first = workspace.activeLeaf;
+      const second = workspace.getLeavesOfType("markdown").find((one: any) => one !== first && one.view.file === first.view.file);
       if (!first.view.contentEl.contains(getSelection()!.anchorNode)) throw new Error("selection is not in the first pane");
+      if (!second) throw new Error("no second pane on the same file");
       workspace.setActiveLeaf(second, { focus: true });
       getSelection()!.removeAllRanges();
       await new Promise(done => requestAnimationFrame(done));
@@ -271,8 +275,22 @@ async function recovery(): Promise<void> {
     await until(session, "a passage in a note that will become private", now => now.ready && now.passages.length === 1);
     await session.host.type("Before the team");
     await send(session);
-    await until(session, "sent", now => now.entries === 1);
-    await close();
+    await until(session, "sent", now => now.entries === 1 && now.passages[0]?.text === "40 crowns");
+    await session.host.eval(async () => {
+      const { view } = (globalThis as any).app.workspace.activeLeaf, { editor } = view;
+      editor.replaceRange("New ", { line: 0, ch: 2 });
+      await view.save();
+      editor.replaceRange("Updated: ", { line: 0, ch: 2 });
+      editor.setCursor({ line: 0, ch: 0 });
+    });
+    await sleep(400);
+    const clickable = await session.host.eval(() => Boolean(document.querySelector('[role="dialog"] button.orbit-thread-passage-btn')));
+    if (clickable) {
+      await press(session, ["40 crowns"]);
+      await until(session, "a stale jump only opens the note", now => !now.open);
+      const words = await session.host.eval(() => (globalThis as any).app.workspace.activeLeaf.view.editor.getSelection());
+      assert.ok(!words || words === "40 crowns", "a position from before autosave must not select: " + words);
+    } else await close();
 
     await session.host.eval(async () => {
       const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
@@ -312,6 +330,9 @@ async function recovery(): Promise<void> {
     const privatePage = await seen(session);
     if (!/私密笔记|Private notes/.test(privatePage.text) || await session.host.eval((labels: readonly string[]) => [...document.querySelectorAll('[role="dialog"] button')].some(b => labels.includes(b.getAttribute("aria-label") ?? "") || labels.includes(b.textContent!.trim())), [...AGAIN, ...ADD])) failures.push("private thread still offers changes or gives no reason: " + privatePage.text);
     assert.deepEqual(failures, []);
+  } catch (error) {
+    console.error(await seen(session));
+    throw error;
   } finally {
     await session.close();
   }
