@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deleteProject, projects, updateProject } from "../../../../src/contracts/project.ts";
+import { deleteProject, oldProjectWriter, projects, updateProject } from "../../../../src/contracts/project.ts";
 import { tasks, type TaskKey } from "../../../../src/contracts/task.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { World } from "../../../kit/world/world.ts";
@@ -11,6 +11,22 @@ const bindings = "Tools/obsidian/projects.json";
 const key = (n: number): TaskKey => `task:${uuid(n)}`;
 const page = (...names: string[]) => Buffer.from(pageOf(names.map((project, i) => ({ data: old(80 + i, { project }) }))));
 const note = (name: string) => Buffer.from(`---\norbit_project: ${name}\n---\n`);
+
+test("project roles remain an explicit decision after the first import", { tags: ["project.legacy-records"] }, async () => {
+  const { files, run, device, orbit, world } = await setup("team-dev23", undefined, "linwei");
+  files.clear();
+  files.set(bindings, Buffer.from(JSON.stringify({ projects: { ref: { name: "Reference" } } })));
+  await run();
+  const key = "project:ref" as const;
+  const { key: _key, $: _about, ...values } = orbit.me.get(projects, key)!;
+  const result = await world.finish(orbit.me.call(oldProjectWriter.team, {
+    key, record: { from: "orbit-collab", place: bindings, values: { ...values, members: ["eve"], lead: "eve" } },
+  }, { press: orbit.press() }));
+  assert.equal(result.out, "review");
+  const row = orbit.me.get(projects, key)!;
+  assert.deepEqual([row.lead, row.members], [null, []]);
+  await device.close();
+});
 
 test("two maintainers import the same projects from bindings, tasks, journal and ordinary pages in either reader and file order", { tags: ["project.legacy-records", "task.legacy-records"] }, async () => {
   const world = new World(), hub = new Hub(world);
