@@ -8,9 +8,9 @@
 
 @layer orbit.base {
   body {
-    --orbit-here: color-mix(in oklab, var(--interactive-accent) 28%, var(--text-normal));
+    --orbit-here: color-mix(in oklab, var(--interactive-accent) 23%, var(--text-normal));
     --orbit-link: color-mix(in oklab, var(--link-color) 38%, var(--text-normal));
-    --orbit-soft: color-mix(in oklab, var(--text-muted) 36%, var(--text-normal));
+    --orbit-soft: color-mix(in oklab, var(--text-muted) 28%, var(--text-normal));
     --orbit-crit: color-mix(in srgb, var(--text-error) 52%, var(--text-normal));
     --orbit-warn: color-mix(in srgb, var(--text-warning) 34%, var(--text-normal));
     --orbit-good: color-mix(in srgb, var(--text-success) 34%, var(--text-normal));
@@ -69,9 +69,9 @@
     --orbit-room-bottom: 0px;
     --orbit-room-left: 0px;
     --orbit-near: color-mix(in srgb, var(--text-normal) 4.5%, var(--orbit-ground));
-    /* The accent as a ground: below the pointer, and below what is chosen. */
-    --orbit-touched: color-mix(in oklab, var(--orbit-here) 8%, var(--orbit-ground));
-    --orbit-chosen: color-mix(in oklab, var(--orbit-here) 14%, var(--orbit-ground));
+    /* The accent as a ground. Below the pointer every tone can be read, below what is chosen ink, soft and the accent itself. */
+    --orbit-touched: color-mix(in oklab, var(--orbit-here) 6%, var(--orbit-ground));
+    --orbit-chosen: color-mix(in oklab, var(--orbit-here) 12%, var(--orbit-ground));
     --orbit-line: var(--background-modifier-border);
     --orbit-pen: color-mix(in oklab, var(--orbit-soft) 74%, var(--orbit-ground));
     --orbit-cover: var(--background-modifier-cover);
@@ -86,8 +86,7 @@
     --orbit-small: var(--orbit-side);
     /* The height of one line, 20 px at 14, in the letters of the place that uses it. */
     --orbit-lead: 1.4286em;
-    /* A level goes in as far as in a list of Obsidian. */
-    --orbit-step: var(--list-indent, 2.25em);
+    --orbit-step: calc(var(--orbit-text) * 1.625);
     /* A control is 32 px high, 40 under a finger; what can be hit there is never below 44. */
     --orbit-control: calc(var(--orbit-text) * 2.2857);
     --orbit-target: var(--orbit-control);
@@ -109,12 +108,8 @@
     }
   }
 
-  .mod-sidedock .orbit-root {
+  :is(.mod-sidedock, .workspace-drawer) .orbit-root {
     --orbit-ground: var(--background-secondary);
-  }
-
-  .workspace-drawer .orbit-root {
-    --orbit-ground: var(--mobile-sidebar-background, var(--background-secondary));
   }
 
   .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {

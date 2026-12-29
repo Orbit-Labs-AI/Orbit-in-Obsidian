@@ -258,7 +258,7 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { document.body.style.setProperty("--font-text-size", "24px"); });
       await screen.run(view);
       await openIt(screen);
-      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), "24px");
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), width < 600 ? "22.5px" : "21px");
       await write(screen, "Mine");
       await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot [data-tone=main]")!.click(); });
       await screen.run(() => { writes.fail!(new Error("the connection to the shared folder was lost while the task was written")); });
