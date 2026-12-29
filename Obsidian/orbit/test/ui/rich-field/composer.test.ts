@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { App } from "obsidian";
+import { fakeKeep } from "../fakes.ts";
 import { installObsidianStub } from "./obsidian-stub.ts";
 import { deferred, FakeClock, MemoryDraftStore, standInMergeThree } from "./test-standins.ts";
 
@@ -447,6 +448,67 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
     ...hooks,
   };
 }
+
+for (const prefixSaved of [false, true]) test(`editor.composer: a crash before IME commit restores the latest preedit without sending (prefix saved: ${prefixSaved})`, async () => {
+  const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
+  const draft = ["comment", "forms"] as const;
+  const prefix = " 我们明天去";
+  let sent = 0;
+  const reopen = async (disk: MemoryDraftStore, person = "Lin", key: string = draft[1]) => {
+    const composer = new HeadlessComposer(
+      makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: [draft[0], key], send: async () => { sent++; return { done: true }; } },
+      { triggers: [], writings: new Writings(disk, clock, { keep, person }), clock },
+    );
+    composer.load();
+    await composer.ready;
+    return composer;
+  };
+  const original = await reopen(store);
+  const first = store.holdNextPut();
+  const field = original.headlessField;
+  field.append(prefix);
+  await clock.flushMicrotasks();
+  field.composing = true;
+  for (const step of ["h", "ha", "hai", "hai'b", "hai'bian"]) {
+    field.typeAt(prefix.length, field.text.length, step, "input.type.compose");
+  }
+  const blocked = prefixSaved ? store.holdNextPut() : first;
+  if (prefixSaved) {
+    first.resolve();
+    await clock.flushMicrotasks();
+  }
+  assert.equal(field.text, prefix + "hai'bian");
+  assert.equal((await reopen(new MemoryDraftStore(), "Yu")).headlessField.text, "");
+  assert.equal((await reopen(new MemoryDraftStore(), "Lin", "elsewhere")).headlessField.text, "");
+  const restarted = new MemoryDraftStore();
+  const before = await store.get(draft);
+  assert.equal(before?.text, prefixSaved ? prefix : undefined);
+  if (before) restarted.seed(before);
+  const restored = await reopen(restarted);
+  assert.equal(restored.headlessField.text, prefix + "hai'bian");
+  assert.equal((await restarted.get(draft))?.text, prefix + "hai'bian");
+  assert.equal(keep.size, 0);
+  field.typeAt(prefix.length, field.text.length, "海边", "input.type.compose");
+  field.endComposition();
+  blocked.resolve();
+  await clock.flushMicrotasks();
+  assert.equal(field.text, prefix + "海边");
+  assert.equal((await store.get(draft))?.text, prefix + "海边");
+  assert.equal(keep.size, 0);
+  assert.equal(sent, 0);
+
+  const held = restarted.holdNextPut();
+  restored.headlessField.composing = true;
+  restored.headlessField.append("an");
+  await clock.flushMicrotasks();
+  assert.equal(keep.size, 1);
+  const discarded = restored.discard();
+  assert.equal(keep.size, 0);
+  held.resolve();
+  await discarded;
+  assert.equal((await reopen(restarted)).headlessField.text, "");
+});
 
 test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock();
