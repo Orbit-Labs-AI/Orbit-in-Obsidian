@@ -1,0 +1,64 @@
+@layer orbit.parts {
+  /* What comes from below looks like Obsidian's own sheets, and its ground goes on behind the bar and the keyboard. */
+  .orbit-layer[data-stands="sheet"]:not([data-kind="dialog"]),
+  [data-stands="sheet"] > [data-pull-surface] {
+    border: 0;
+    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
+    box-shadow: 0 var(--orbit-room-bottom) var(--orbit-ground);
+  }
+
+  /* A menu has no cover of its own; the page behind it steps back all the same. */
+  .orbit-layer[data-stands="sheet"]:not([data-kind="dialog"]) {
+    padding: 0 12px 12px;
+    box-shadow: 0 var(--orbit-room-bottom) var(--orbit-ground), 0 0 0 200vmax var(--orbit-cover);
+  }
+
+  /* The sign goes out of sight with a list that is scrolled, just as long as a pull moves the list and not the sheet. */
+  .orbit-layer[data-stands="sheet"]:not([data-kind="dialog"])::before,
+  [data-stands="sheet"] > [data-pull-surface]::before {
+    content: "";
+    flex: none;
+    display: block;
+    inline-size: 15%;
+    max-inline-size: 60px;
+    block-size: 4px;
+    margin: 8px auto 4px;
+    border-radius: 2px;
+    background: var(--text-faint);
+  }
+
+  /* A finger on the strip below a dialog is on the dialog, not beside it. */
+  [data-stands="sheet"] > .orbit-dialog {
+    box-shadow: none;
+  }
+
+  [data-stands="sheet"] > .orbit-dialog::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    block-size: var(--orbit-room-bottom);
+    background: inherit;
+  }
+
+  [data-stands="sheet"] > .orbit-dialog .orbit-dialog-head {
+    padding-block-start: 6px;
+  }
+
+  [data-stands="sheet"] > .orbit-dialog[data-short]::before {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+  }
+
+  [data-stands="sheet"] > .orbit-dialog[data-short] .orbit-dialog-controls {
+    border-radius: inherit;
+  }
+
+  [data-stands="sheet"] > .orbit-confirm {
+    padding: 0 20px;
+  }
+
+  [data-stands="sheet"] > :is(.orbit-popover, .orbit-menu) {
+    max-inline-size: none;
+  }
+}

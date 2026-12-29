@@ -12,7 +12,7 @@ import { projection } from "../../../../src/platform/host/storage.ts";
 import { handClock } from "../git-carrier/two.ts";
 import { sourceSays } from "../../../../src/contracts/history.ts";
 import { gitSource } from "../../../../src/platform/desktop/history/git.ts";
-import { bindBackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
+import { BackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
 
 
 async function snapshotTree(dir: string, prefix = ""): Promise<string[]> {
@@ -307,9 +307,10 @@ test("a failed backup read with readable HEAD reports partial Git history and wo
   const { root, write, commit } = await lab(t);
   await write("note.md", "head\n");
   const head = await commit("head");
-  const detach = bindBackupHistory(root, async () => { throw new Error("backup unreadable"); });
+  const backupHistory = new BackupHistory();
+  const detach = backupHistory.bind(root, async () => { throw new Error("backup unreadable"); });
   t.after(detach);
-  const source = gitSource(root);
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const listed = await source.list("note.md", { most: 20, after: null, since: null }, t.signal);
   assert.equal(listed.state, "partial");
@@ -512,7 +513,8 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
   await git("switch", "-q", "main");
   await write(path, "head");
   const main = await save("main", 1700000002);
-  const source = gitSource(root);
+  const backupHistory = new BackupHistory();
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const ask = { most: 10, after: null, since: null };
   const initial = await source.list(path, ask, signal);
@@ -521,7 +523,7 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
   const options = { root, configDir: ".obsidian", clock: handClock().clock, deviceDir: async () => home };
   let failed = false;
   const desk = createDesk({
-    options, carrier: new GitCarrier(options), local: projection(), mixed: () => false, paused: () => false,
+    options, backupHistory, carrier: new GitCarrier(options), local: projection(), mixed: () => false, paused: () => false,
     scope: async () => "c".repeat(64), sign: async line => ({ line, key: "key", signature: "sig" }),
   }, () => ({
     async approved(_, request) {
@@ -533,6 +535,10 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
     async confirm() { return false; },
   }), catalogue);
   t.after(() => desk.close());
+  const independent = gitSource(root);
+  t.after(() => independent.dispose());
+  const separate = await independent.list(path, ask, signal);
+  assert.deepEqual(separate.versions.map(v => v.id), ["git:" + main], "an unrelated source at the same root has no approval");
   const page = await source.list(path, { ...ask, most: 2, since: initial.mark }, signal);
   assert.equal(page.state, "ready");
   assert.deepEqual(page.versions.map(v => [v.id, v.isNew]), [["git:" + deleted, true], ["git:" + empty, true]]);
@@ -583,9 +589,10 @@ test("a failed HEAD walk cannot grant later backup pages permanent access after 
   await git("switch", "-q", "main");
   await rename(join(root, ".git/objects", tree.slice(0, 2), tree.slice(2)), join(home, "removed-tree"));
 
-  const detach = bindBackupHistory(root, async () => binding);
+  const backupHistory = new BackupHistory();
+  const detach = backupHistory.bind(root, async () => binding);
   t.after(detach);
-  const source = gitSource(root);
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const first = await source.list(path, { most: 1, after: null, since: null }, t.signal);
   assert.equal(first.state, "partial");

@@ -359,7 +359,7 @@ export const openTidy = operation({
 
 export const auto = setting({
   id: "property.auto-author", feature: "property.edit-credit", type: flag(), normal: true, for: "team", agent: "may", level: "advanced", at: "files/into-notes", order: 30, when: { workspace: "team" },
-  name: { zh: "自动记录笔记作者", en: "Auto-record note authors" }, what: { zh: "撤销编辑时，这些信息也一起撤销。", en: "Undoing the edit takes this back too." },
+  name: { zh: "自动记录笔记作者", en: "Auto-record note authors" }, what: { zh: "新建或修改笔记时，自动在笔记属性中记录作者姓名与更新日期。执行撤销操作时，自动写入的作者与日期信息也会一并撤销。", en: "Automatically records the author and date in note properties when notes are created or edited. Undoing the edit reverts these property updates as well." },
   says: {
     on: { zh: "修改正文后，Orbit 在停笔后{记下作者和日期}。", en: "When the body changes, Orbit {records the author and date} after you stop typing." },
     off: { zh: "修改正文后，Orbit {不记作者和日期}。", en: "When the body changes, Orbit {doesn't record the author or date}." },
@@ -372,7 +372,7 @@ const words = [{ zh: "属性 元数据 日期 类型 不写属性 更新时间",
 export const ownScheme = setting({
   id: "property.own-scheme", ...scheme, name: { zh: "笔记的属性", en: "Properties of notes" }, for: "person", agent: "may", when: { workspace: "solo" }, words,
   type: one({ four: schemes.four, none: schemes.none }), normal: "four",
-  what: { zh: "不写属性时，Orbit 的其他功能不受影响。", en: "Without them, everything else in Orbit works on." },
+  what: { zh: "选择 Orbit 自动在笔记属性中维护日期、Agent 与类型信息，或完全不写入属性。停用后，Orbit 的其他功能仍正常使用。", en: "Choose whether Orbit maintains dates, agents, and note kinds in note properties, or writes no properties at all. All other Orbit features keep working if disabled." },
   says: {
     four: { zh: "Orbit 维护笔记的{日期、Agent 和类型}。", en: "Orbit keeps {the dates, the agents and the kinds} of a note." },
     none: { zh: "Orbit {不在笔记里写属性}。", en: "Orbit {writes no properties into notes}." },
@@ -381,7 +381,7 @@ export const ownScheme = setting({
 export const teamScheme = setting({
   id: "property.team-scheme", ...scheme, name: { zh: "共享笔记的属性", en: "Properties of shared notes" }, for: "team", agent: "may", when: { workspace: "team" }, words,
   type: one(schemes), normal: "seven",
-  what: { zh: "此设置对整个团队生效，不影响其他功能。", en: "This setting applies to the whole team without affecting other features." },
+  what: { zh: "对整个团队生效，决定 Orbit 自动在共享笔记属性中维护人员、日期、Agent 与类型等字段，或不写入属性。不写入属性时，其他功能不受影响。", en: "Applies to the whole team and controls which properties Orbit maintains in shared notes, or disables writing them. All other features keep working without these properties." },
   says: {
     seven: { zh: "Orbit 维护笔记的{日期、作者、所有者、审阅人、Agent 和类型}。", en: "Orbit keeps {the dates, authors, owner, reviewers, agents and kinds} of a note." },
     four: { zh: "Orbit 维护笔记的{日期、Agent 和类型}。", en: "Orbit keeps {the dates, the agents and the kinds} of a note." },

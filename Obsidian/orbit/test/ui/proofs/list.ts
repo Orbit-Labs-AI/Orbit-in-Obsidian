@@ -37,6 +37,28 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "deep rows stop at five steps or three on a phone and the fold misses the sign's touch target", async run({ screen }) {
+    for (const [width, touch, depth] of [[1100, false, 5], [390, true, 3]] as const) {
+      await screen.size(width, 800, touch);
+      await screen.run(() => {
+        const rows = Array.from({ length: 8 }, (_, i) => String(i));
+        orbit.stand("nested", () => orbit.list<string>({
+          place: "nested", label: ["层级", "Levels"], empty: ["空", "Empty"], rows, facts: [],
+          id: row => row, name: row => row, sign: () => orbit.createElement("span", {}, "•"), parent: row => row === "0" ? null : String(Number(row) - 1),
+        }), "height:750px;overflow:auto");
+      });
+      await screen.rest(60);
+      const layout = await screen.run(() => {
+        const rows = [...document.querySelectorAll<HTMLElement>("#nested .orbit-list-line[data-kind=row]")];
+        const widths = rows.map(one => Math.round(one.querySelector(".orbit-list-words")!.getBoundingClientRect().left));
+        const sign = rows[0]!.querySelector(".orbit-stem-sign")!.getBoundingClientRect(), fold = rows[0]!.querySelector(".orbit-list-under > .orbit-stem-fold:first-child")?.getBoundingClientRect();
+        return { count: widths.length, steps: new Set(widths).size - 1, gap: fold && fold.left - (sign.left + sign.width / 2 + 22) };
+      });
+      assert.deepEqual([layout.count, layout.steps], [8, depth]);
+      if (touch) assert.ok(layout.gap !== undefined && layout.gap >= 0, JSON.stringify(layout));
+      await screen.run(() => { orbit.clear(); });
+    }
+  } },
   { name: "a path and a short status have separate full touch targets on a phone", async run({ screen }) {
     for (const language of ["zh", "en"] as const) for (const width of [360, 390]) {
       await screen.size(width, 740, true);
@@ -80,29 +102,7 @@ export const list: readonly Proof[] = [
     await screen.rest(320);
     assert.equal(await screen.run(() => document.querySelector("#chosen")?.textContent), "Status");
   } },
-  { name: "deep rows stop at five steps or three on a phone and the fold misses the sign's touch target", async run({ screen }) {
-    for (const [width, touch, depth] of [[1100, false, 5], [390, true, 3]] as const) {
-      await screen.size(width, 800, touch);
-      await screen.run(() => {
-        const rows = Array.from({ length: 8 }, (_, i) => String(i));
-        orbit.stand("nested", () => orbit.list<string>({
-          place: "nested", label: ["层级", "Levels"], empty: ["空", "Empty"], rows, facts: [],
-          id: row => row, name: row => row, sign: () => orbit.createElement("span", {}, "•"), parent: row => row === "0" ? null : String(Number(row) - 1),
-        }), "height:750px;overflow:auto");
-      });
-      await screen.rest(60);
-      const layout = await screen.run(() => {
-        const rows = [...document.querySelectorAll<HTMLElement>("#nested .orbit-list-line[data-kind=row]")];
-        const widths = rows.map(one => Math.round(one.querySelector(".orbit-list-words")!.getBoundingClientRect().left));
-        const sign = rows[0]!.querySelector(".orbit-stem-sign")!.getBoundingClientRect(), fold = rows[0]!.querySelector(".orbit-list-under > .orbit-stem-fold:first-child")?.getBoundingClientRect();
-        return { count: widths.length, steps: new Set(widths).size - 1, gap: fold && fold.left - (sign.left + sign.width / 2 + 22) };
-      });
-      assert.deepEqual([layout.count, layout.steps], [8, depth]);
-      if (touch) assert.ok(layout.gap !== undefined && layout.gap >= 0, JSON.stringify(layout));
-      await screen.run(() => { orbit.clear(); });
-    }
-  } },
-  { name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
     for (const top of [0, 100, 333, 7000, 121_111, 1e9, 212, 0]) {
@@ -155,7 +155,7 @@ export const list: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await screen.run(focus), await screen.run(visible, "r3")], ["r3", true], "a row that was scrolled away comes back");
   } },
-  { name: "keys go through all rows and keep the focused one in sight, also far away", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "keys go through all rows and keep the focused one in sight, also far away", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
     await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());

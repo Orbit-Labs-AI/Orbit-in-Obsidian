@@ -3,23 +3,23 @@ import type { ObsidianSyncAdapter, ObsidianSyncReport } from "../../contracts/ob
 import { borrow, usesSync, type Reading } from "./borrowed.ts";
 
 const messages = {
-  "not-set-up": { en: "Obsidian Sync is not set up for this vault on this device.", zh: "本机还没有为此仓库设置 Obsidian Sync。" },
-  settled: { en: "Obsidian Sync is connected and idle on this device.", zh: "本机的 Obsidian Sync 已连接，当前没有同步任务。" },
-  working: { en: "Obsidian Sync is syncing on this device.", zh: "本机的 Obsidian Sync 正在同步。" },
-  offline: { en: "This device is offline.", zh: "本机已离线。" },
-  paused: { en: "Obsidian Sync is paused. New tasks and comments stay on this device.", zh: "Obsidian Sync 已暂停，新增的任务和评论只保存在本机。" },
+  "not-set-up": { en: "Obsidian Sync is not set up for this vault on this device.", zh: "这台设备还没有为此仓库设置 Obsidian Sync。" },
+  settled: { en: "Obsidian Sync is connected and idle on this device.", zh: "这台设备的 Obsidian Sync 已连接，当前没有同步任务。" },
+  working: { en: "Obsidian Sync is syncing on this device.", zh: "这台设备的 Obsidian Sync 正在同步。" },
+  offline: { en: "This device is offline.", zh: "这台设备已离线。" },
+  paused: { en: "Obsidian Sync is paused. New tasks and comments stay on this device.", zh: "Obsidian Sync 已暂停，新增的任务和评论只保存在这台设备上。" },
   failed: { en: "Obsidian Sync reports an error. Tasks and comments may not reach your other devices.", zh: "Obsidian Sync 报告了错误，其他设备可能收不到任务和评论。" },
-  "other-types-off": { en: "“Sync all other types” is off on this device. Obsidian Sync leaves out tasks and comments.", zh: "本机未开启“同步所有其他文件类型”，Obsidian Sync 不会同步任务和评论。" },
-  excluded: { en: "Obsidian Sync excludes records on this device. Some tasks and comments stay here.", zh: "Obsidian Sync 排除了部分记录，相应的任务和评论只保存在本机。" },
-  unknown: { en: "Orbit cannot confirm Sync status on this device. Check Obsidian Sync settings.", zh: "Orbit 无法确认本机的同步状态，请检查 Obsidian Sync 设置。" },
-  stopped: { en: "Orbit stopped checking Sync on this device.", zh: "Orbit 已停止检查本机的同步状态。" },
+  "other-types-off": { en: "“Sync all other types” is off on this device. Obsidian Sync leaves out tasks and comments.", zh: "这台设备未开启“同步所有其他文件类型”，Obsidian Sync 不会同步任务和评论。" },
+  excluded: { en: "Obsidian Sync excludes records on this device. Some tasks and comments stay here.", zh: "Obsidian Sync 排除了部分记录，相应的任务和评论只保存在这台设备上。" },
+  unknown: { en: "Orbit cannot confirm Sync status on this device. Check Obsidian Sync settings.", zh: "Orbit 无法确认这台设备的同步状态，请检查 Obsidian Sync 设置。" },
+  stopped: { en: "Orbit stopped checking Sync on this device.", zh: "Orbit 已停止检查这台设备的同步状态。" },
 } satisfies Record<string, Name>;
 
 function words(reading: Reading): Name {
   if (reading.reason !== "too-large") return messages[reading.reason];
   return {
     en: `“${reading.file}” is too large for Obsidian Sync. Tasks and comments in this file stay on this device.`,
-    zh: `“${reading.file}”过大，Obsidian Sync 无法同步。文件中的任务和评论只保存在本机。`,
+    zh: `“${reading.file}”过大，Obsidian Sync 无法同步。文件中的任务和评论只保存在这台设备上。`,
   };
 }
 

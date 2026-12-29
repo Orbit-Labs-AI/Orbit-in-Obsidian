@@ -1,17 +1,15 @@
 import {
   DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries,
-  type LayoutHost, type RenderedStatusEntry, type TextWidthSliderState,
+  type LayoutHost, type RenderedStatusEntry, type StatusBarOptions,
 } from "../../contracts/layout.ts";
-import { statusItems, type Context, type Item, type StatusData, type Stay, type Way } from "../../kernel/index.ts";
-import { menu, type Line, type Screens } from "../../ui/index.ts";
+import { statusItems, type Item, type StatusData, type Stay, type Way } from "../../kernel/index.ts";
+import type { Screens } from "../host.ts";
+import type { Line } from "../parts/menu/lines.ts";
+import { menu } from "../parts/menu/menu.ts";
 
 type StatusHandler = (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => unknown;
 export type StatusItem = Item<StatusData, StatusHandler>;
-export interface StatusBarSnapshot {
-  readonly visible: readonly RenderedStatusEntry[];
-  readonly overflow: readonly RenderedStatusEntry[];
-  readonly hiddenCount: number;
-}
+type StatusBarSnapshot = ReturnType<NonNullable<LayoutHost["statusBar"]>["snapshot"]>;
 interface LiveEntry {
   readonly item: StatusItem;
   readonly controller: AbortController;
@@ -29,7 +27,7 @@ export function isStatusItemHidden(item: Pick<StatusItem, "id" | "data">, hidden
 }
 
 export function planStatusBar(
-  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean; readonly slider?: TextWidthSliderState | undefined }[],
+  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean; readonly sign?: boolean }[],
   capacity: number,
   customOrder: readonly string[] = [],
 ): { readonly visible: readonly RenderedStatusEntry[]; readonly overflow: readonly RenderedStatusEntry[] } {
@@ -43,26 +41,38 @@ export function planStatusBar(
     })
     .map(({ entry }): RenderedStatusEntry => ({
       id: entry.item.id, name: entry.item.data.name, icon: entry.item.data.icon,
-      words: entry.words.trim(), tone: entry.tone, clickable: entry.clickable,
-      ...(entry.slider ? { slider: entry.slider } : {}),
+      words: entry.words.trim(), tone: entry.tone, clickable: entry.clickable, sign: entry.sign ?? false,
     }));
   const limit = Math.max(1, capacity);
   return active.length <= limit ? { visible: active, overflow: [] } : { visible: active.slice(0, limit), overflow: active.slice(limit) };
 }
 
-export interface StatusBarController { snapshot(): StatusBarSnapshot; refresh(): void; dispose(): void; }
+export class WindowStatusBar {
+  #options: StatusBarOptions | undefined;
+  #bar: ReturnType<typeof mountBar> | undefined;
 
-export function createStatusBarHost(options: {
-  readonly context: Context;
-  readonly host?: LayoutHost | undefined;
-  readonly ui?: Screens | undefined;
-  readonly maxVisible?: number | undefined;
-  readonly customOrder?: (() => readonly string[]) | undefined;
-  readonly sliderFor?: ((id: string) => TextWidthSliderState | undefined) | undefined;
-  readonly onPress?: ((id: string, event: Event) => boolean | Promise<boolean>) | undefined;
-}): StatusBarController {
-  const { context, host, ui, maxVisible = DEFAULT_STATUS_MAX_VISIBLE, customOrder, sliderFor, onPress } = options;
-  const desktop = host?.desktop ?? true;
+  attach(stay: Stay, host: LayoutHost, ui: Screens) {
+    const bar = this.#bar = mountBar(stay, host, ui, () => this.#options);
+    stay.leaving(() => {
+      if (this.#bar === bar) this.#bar = undefined;
+      bar.dispose();
+    });
+  }
+
+  configure(options: StatusBarOptions) {
+    this.#options = options;
+    this.refresh();
+    return () => {
+      if (this.#options === options) { this.#options = undefined; this.refresh(); }
+    };
+  }
+
+  refresh() { this.#bar?.refresh(); }
+  snapshot(): StatusBarSnapshot { return this.#bar?.snapshot() ?? { visible: [], overflow: [], hiddenCount: 0 }; }
+}
+
+function mountBar(context: Stay, host: LayoutHost, ui: Screens, options: () => StatusBarOptions | undefined) {
+  const { desktop } = host;
   const live = new Map<string, LiveEntry>();
   let declared: readonly StatusItem[] = [];
   let hiddenList: readonly string[] = context.setting(settingStatusBarEntries);
@@ -74,20 +84,21 @@ export function createStatusBarHost(options: {
     if (!entry) return;
     live.delete(id);
     entry.controller.abort();
-    try { entry.cleanup?.(); } catch {}
+    try { entry.cleanup?.(); } catch (error) { ui.host.report(error); }
   };
 
-  const openItem = (id: string, event: Event) => {
+  const openItem = (id: string, at: Element, event: Event) => {
     void (async () => {
       try {
-        if (onPress && await onPress(id, event)) return;
+        const width = options()?.actionFor(id);
+        if (width) { width.open(at, event); return; }
         const target = live.get(id)?.item.data.opens;
-        if (!target || !ui) return;
+        if (!target) return;
         if (target.kind === "command") {
           const { invokes, input } = target.data as Way;
           await ui.stay(context.signal).call(invokes, input ?? {}, { press: ui.pressed(event) });
-        } else await ui.open(target as never);
-      } catch (error) { ui?.host.report(error, ui.here); }
+        } else if (target.kind === "view" || target.kind === "dialog") await ui.open(target as Parameters<Screens["open"]>[0]);
+      } catch (error) { ui.host.report(error, ui.here); }
     })();
   };
 
@@ -95,7 +106,7 @@ export function createStatusBarHost(options: {
     lastSnapshot.overflow.map((entry, index): Line => ({
       id: `layout.status.${entry.id}`, icon: entry.icon, label: [entry.words, entry.words],
       section: entry.tone === "attention" ? "open" : "change", order: index,
-      onPress: ({ event }) => { openItem(entry.id, event); },
+      onPress: ({ at, event }) => { openItem(entry.id, at, event); },
     })),
   );
 
@@ -103,7 +114,7 @@ export function createStatusBarHost(options: {
     if (disposed) return;
     if (!desktop) {
       lastSnapshot = { visible: [], overflow: [], hiddenCount: declared.length };
-      host?.clearStatusBar();
+      host.clearStatusBar();
       return;
     }
     let hiddenCount = 0;
@@ -112,15 +123,15 @@ export function createStatusBarHost(options: {
       if (isStatusItemHidden(item, hiddenList)) { hiddenCount += 1; continue; }
       const entry = live.get(item.id);
       if (!entry) continue;
-      const slider = sliderFor?.(item.id);
-      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || onPress), ...(slider ? { slider } : {}) });
+      const action = options()?.actionFor(item.id);
+      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || action), sign: action?.sign ?? false });
     }
-    const planned = planStatusBar(candidates, Math.min(maxVisible, host?.statusBarCapacity() ?? maxVisible), customOrder?.() ?? []);
+    const planned = planStatusBar(candidates, Math.min(DEFAULT_STATUS_MAX_VISIBLE, host.statusBarCapacity()), options()?.order() ?? []);
     lastSnapshot = { ...planned, hiddenCount };
-    host?.renderStatusBar(planned.visible, planned.overflow, {
-      language: ui?.host.language.peek() ?? "zh",
+    host.renderStatusBar(planned.visible, planned.overflow, {
+      language: ui.host.language.peek(),
       onPress: openItem,
-      onMore: (anchor, event) => { if (ui && lastSnapshot.overflow.length) openMore({ at: anchor, ground: ui.here, life: ui.host.life, event }); },
+      onMore: (anchor, event) => { if (lastSnapshot.overflow.length) openMore({ at: anchor, ground: ui.here, life: ui.host.life, event }); },
     });
   };
 
@@ -132,8 +143,7 @@ export function createStatusBarHost(options: {
       try {
         const handler = item.code ?? await item.load();
         if (disposed || controller.signal.aborted || live.get(item.id) !== entry || typeof handler !== "function") return;
-        const stay = ui?.stay(controller.signal);
-        if (!stay) return;
+        const stay = ui.stay(controller.signal);
         const cleanup = handler(stay, next => {
           if (disposed || controller.signal.aborted || live.get(item.id) !== entry) return;
           const words = typeof next?.words === "string" ? next.words.trim() : "";
@@ -147,7 +157,7 @@ export function createStatusBarHost(options: {
           if (disposed || controller.signal.aborted) { cleanup(); return; }
           entry.cleanup = cleanup as () => void;
         }
-      } catch (error) { if (!disposed && !controller.signal.aborted) ui?.host.report(error); }
+      } catch (error) { if (!disposed && !controller.signal.aborted) ui.host.report(error); }
     })();
   };
 
@@ -175,7 +185,7 @@ export function createStatusBarHost(options: {
       stopLanguage?.();
       for (const id of [...live.keys()]) stopEntry(id);
       lastSnapshot = { visible: [], overflow: [], hiddenCount: 0 };
-      host?.clearStatusBar();
+      host.clearStatusBar();
     },
   };
 }

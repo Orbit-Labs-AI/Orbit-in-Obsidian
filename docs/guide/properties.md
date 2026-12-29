@@ -11,7 +11,7 @@ Orbit keeps at most four short properties at the top of your notes (`added`, `up
 
 In a personal workspace, Orbit uses `added`, `updated`, `Agent` and `Types` while keeping all other metadata in its own store. When you create a note locally, Orbit fills only missing fields and adds an agent name to `Agent` without overwriting values the note already carries. After 1.5 seconds of net edits to a note's body (when the note already has properties), Orbit refreshes `updated`; undoing back to the original text reverses Orbit's change.
 
-To keep a folder out of automatic updates, add it to **Excluded folders** in settings. To stop writing properties at all, set **Properties of notes** to **none**; other Orbit features keep working.
+To keep a folder out of automatic updates, add it to **Excluded folders** in the settings for files. To stop writing properties at all, set **Properties of notes** to **none**; other Orbit features keep working.
 
 ## Correct which agent is named
 

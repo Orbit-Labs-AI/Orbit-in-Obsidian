@@ -181,8 +181,8 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     const [pages, side] = await screen.run(() => [".orbit-export-look", ".orbit-disclosure-body"].map(find => { const { left, right, height } = document.querySelector(find)!.getBoundingClientRect(); return { left, right, height }; }));
     ok(pages!.right <= side!.left && pages!.right - pages!.left > 400 && Math.abs(pages!.height - side!.height) < 1, JSON.stringify([pages, side]));
     ok(await screen.run(() => {
-      const scale = document.querySelector(".orbit-disclosure-body .orbit-setting-line:has(input)")!;
-      return scale.getBoundingClientRect().height < 72 && scale.querySelectorAll(".orbit-setting-line-label").length === 1;
+      const scale = document.querySelector(".orbit-disclosure-body .orbit-setting-row:has(input)")!;
+      return scale.getBoundingClientRect().height < 72 && scale.querySelectorAll(".orbit-setting-row-name").length === 1;
     }), "a numeric setting has one label beside the stepper, not a second label wrapped down the column");
     await press("Normal");
     await press("Wide");
@@ -201,7 +201,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => bench.printed.at(-1)?.internalLinks === "plain");
     await press("All 5 pages");
     await press("Some pages");
-    await screen.click(await screen.at(".orbit-setting-line input[data-first]"));
+    await screen.click(await screen.at(".orbit-setting-row input[data-first]"));
     await screen.type("2");
     await press("Export");
     await until(() => !document.querySelector(".orbit-dialog"));
@@ -225,7 +225,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await press("Options");
     await press("Nothing");
     await press("Custom…");
-    await until(() => document.activeElement?.matches(".orbit-setting-line input") === true);
+    await until(() => document.activeElement?.matches(".orbit-setting-row input") === true);
     await screen.type("Draft {{date}}");
     await screen.rest(120);
     await screen.key("Enter");
@@ -263,13 +263,13 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     });
     deepStrictEqual(bar, { tabs: ["Preview", "Options"], picker: "PDF" });
     await press("Options");
-    await until(() => document.querySelector(".orbit-setting-line") !== null && document.querySelector(".orbit-export-look") === null);
+    await until(() => document.querySelector(".orbit-setting-row") !== null && document.querySelector(".orbit-export-look") === null);
     await press("Normal");
     await press("Wide");
     await press("Preview");
     await until(() => bench.printed.at(-1)?.margin === "wide" && document.querySelector(".orbit-export-page canvas") !== null);
     await press("Options");
-    await until(() => document.querySelector(".orbit-setting-line") !== null && document.querySelector(".orbit-export-look") === null);
+    await until(() => document.querySelector(".orbit-setting-row") !== null && document.querySelector(".orbit-export-look") === null);
     await press("Wide");
     await press("Narrow");
     await press("Export");

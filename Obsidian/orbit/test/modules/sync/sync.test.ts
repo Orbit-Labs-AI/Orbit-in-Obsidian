@@ -1,4 +1,5 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
+import { oldConflictWriter } from "../../../src/contracts/conflict.ts";
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
@@ -8,15 +9,17 @@ import {
   chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncNow, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
-import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
+import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { backupLine } from "../../../src/modules/sync/backup.ts";
+import { page } from "../../../src/modules/sync/page.ts";
 import { editingWords } from "../../../src/modules/sync/presence.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
 import { statusItem } from "../../../src/modules/sync/status-item.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { shared } from "../../platform/desktop/git-carrier/two.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 const settled: CarrierState = { phase: "settled", waiting: 0, since: "2026-12-29T10:04:00.000Z", says: null, cause: null };
 class Road implements Transport {
@@ -156,6 +159,32 @@ test("a local branch with separate commits and staged edits is neither Synced no
   deepStrictEqual(result.says, road.state.says);
 });
 
+test("the sync panel gives an apart branch one warning and releases its rights listeners when closed", { tags: ["sync.panel"] }, async t => {
+  const { world, road, orbit } = await open(t, { carrier: "git" });
+  const reason = { zh: "本地分支尚未跟上远端。", en: "The local branch has not followed the server." };
+  road.state = { ...settled, apart: true, says: reason };
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  let listeners = 0;
+  await page(screen, { ...base, rights(show) {
+    listeners++;
+    const stop = base.rights(show);
+    return () => { listeners--; stop(); };
+  } });
+  await world.run();
+  dom.flushFrames();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  dom.flushFrames();
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent, reason.en);
+  strictEqual(el.querySelectorAll(".orbit-state-mark").length, 0);
+  screen.close();
+  strictEqual(listeners, 0);
+});
+
 test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {
   const { road, call } = await open(t), head = "a".repeat(40);
   road.state = { ...settled, ownCommits: { head, reason: "private", kept: false } };
@@ -260,6 +289,67 @@ test("held files are never labelled Synced after a completed round", { tags: ["s
   strictEqual(said(status).mark, "waiting");
   deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "quiet" }, "it says so, and calls nobody who has nothing to decide");
   strictEqual(said(now({ waiting: 1 })).mark, "waiting");
+});
+
+test("settings stop saying Synced when a legacy conflict arrives without a transport hold", { tags: ["sync.delivery-status", "sync.conflict-records"] }, async t => {
+  const { world, orbit, call } = await open(t);
+  let entry: Item<PageData, Lines> | undefined;
+  orbit.me.items(settingsParts, items => { entry = items.find(one => one.id === "sync.state"); })();
+  ok(entry);
+  let line: Line | undefined;
+  const stop = (await entry.load())(orbit.me, rows => { line = rows[0]; });
+  try {
+    await world.finish(orbit.still());
+    ok(line?.kind === "state");
+    strictEqual(line.tone, "good");
+    const id = "01234567-89ab-4def-8123-456789abcdef";
+    const side = (words: string) => ({ words, sum: words, copy: null, by: { person: null, device: null, at: null } });
+    await world.finish(orbit.me.call(oldConflictWriter.solo, {
+      key: `conflict:old-${id}`, private: false,
+      record: {
+        from: "sync.old-conflicts:" + id, place: `Collaboration/state/conflicts/${id}.json`, edition: "team",
+        values: { path: "Plan.md", issue: { file: null, kind: "text", base: "Mon", anchor: null, first: side("Tue"), second: side("Wed") } },
+      },
+    }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    const status = await call(syncStatus, {});
+    deepStrictEqual([status.phase, status.held, status.conflicts, status.asks], ["settled", 0, 1, 1]);
+    strictEqual(line.tone, "warn");
+    strictEqual(line.says?.en, said(status).long[1]);
+  } finally { stop?.(); }
+});
+
+test("sync.state renders one state line with said(status).long and mark while Git carries the vault", { tags: ["sync.delivery-status"] }, async t => {
+  const { world, road, orbit } = await open(t);
+  let entry: Item<PageData, Lines> | undefined;
+  orbit.me.items(settingsParts, items => { entry = items.find(one => one.id === "sync.state"); })();
+  ok(entry);
+  let lines: readonly Line[] = [];
+  const stop = (await entry.load())(orbit.me, next => { lines = next; });
+  try {
+    await world.finish(orbit.still());
+    strictEqual(lines.length, 1);
+    strictEqual(lines[0]?.kind, "state");
+    if (lines[0]?.kind === "state") {
+      strictEqual(lines[0].tone, "good");
+      strictEqual(lines[0].says?.en, said(now({})).long[1]);
+      strictEqual(lines[0].act && "by" in lines[0].act ? lines[0].act.by.id : null, "sync.open");
+    }
+    road.state = { ...settled, phase: "working", waiting: 2 };
+    road.tell();
+    await world.finish(orbit.still());
+    strictEqual(lines[0]?.kind === "state" ? lines[0].tone : null, "busy");
+    road.state = { ...settled, phase: "stopped", cause: "authentication" };
+    road.tell();
+    await world.finish(orbit.still());
+    strictEqual(lines[0]?.kind === "state" ? lines[0].tone : null, "warn");
+    strictEqual(lines[0]?.kind === "state" ? lines[0].says?.en : null, said(now({ phase: "stopped", cause: "authentication" })).long[1]);
+    await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" }));
+    await world.finish(orbit.still());
+    strictEqual(lines.length, 0);
+  } finally {
+    stop?.();
+  }
 });
 
 test("sync.holds: ending one batch cannot release another, and a crash leaves its name until explicit release", { tags: ["sync.holds"] }, async t => {
