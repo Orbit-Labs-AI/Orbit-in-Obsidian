@@ -69,7 +69,7 @@ function policy(context: Context) {
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  if (prot && base?.values[privateFolder.id] === undefined) {
+  if (prot && base?.values[privateFolder.id] == null) {
     if (prot.unproven) known = false;
     add(privateFolder.id, prot.privateFolder);
     for (const rival of prot.$.open) {

@@ -268,7 +268,7 @@ export const Plane = component({
       };
     });
 
-    attachTies({ ground, life: own, root: el, getTies: () => props.peek().ties });
+    own.own(attachTies({ ground, life: own, root: el, getTies: () => props.peek().ties }));
   };
 
   ui.drawn(() => {
@@ -392,4 +392,26 @@ export const Plane = component({
   };
 });
 
-export const plane = <T>(props: PlaneProps<T>): Child => createElement(Plane, props as unknown as PlaneProps<Row>);
+export function plane<T>(props: PlaneProps<T>): Child {
+  const at = (row: Row): T => props.rows[typeof row === "number" ? row : 0]!;
+  const adapted: PlaneProps<Row> = {
+    label: props.label,
+    place: props.place,
+    rows: props.rows.map((_, idx) => idx),
+    id: row => props.id(at(row)),
+    name: row => props.name(at(row)),
+    ...(props.sign ? { sign: row => props.sign!(at(row)) } : {}),
+    facts: props.facts.map(fact => ({ ...fact, draw: row => fact.draw(at(row)) })),
+    ...(props.onOpen ? { onOpen: (row, beside) => props.onOpen!(at(row), beside) } : {}),
+    empty: props.empty,
+    positions: props.positions,
+    lines: props.lines,
+    chosen: props.chosen,
+    ties: props.ties,
+    notice: props.notice,
+    onMove: props.onMove,
+    onTidyPreview: props.onTidyPreview,
+    onTidyCommit: props.onTidyCommit,
+  };
+  return createElement(Plane, adapted);
+}

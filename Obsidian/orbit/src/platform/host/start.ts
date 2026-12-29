@@ -123,7 +123,7 @@ async function askSharing(language: Options["language"], signal: AbortSignal, te
   if (signal.aborted) return;
   const zh = language === "zh", fragment = document.createDocumentFragment();
   fragment.createDiv({ text: zh
-    ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
+    ? "这台设备的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用这个仓库。关闭提示可下次再选。"
     : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
   const actions = fragment.createDiv({ cls: "modal-button-container" });
   const notice = new Notice(fragment, 0);
@@ -291,7 +291,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       if (signal.aborted || lifetime.signal.aborted) return;
       options.restart();
       tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
+        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 Orbit/private/ 及其历史。" });
     });
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
     const gitHost = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });

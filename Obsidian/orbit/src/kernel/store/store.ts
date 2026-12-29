@@ -680,7 +680,7 @@ export class Store {
         }
         if (reason) {
           this.#deviceUnread.set(path, reason);
-          this.#work.report(path, new Refusal("failed", `${path}: ${reason}`));
+          if (readFailed !== undefined) this.#work.report(path, readFailed);
           if (text !== undefined) await writeWhole(local, asidePath, text).catch(error => this.#work.report(asidePath, error));
         }
         if (!table && (reason || files.includes(backupPath))) {

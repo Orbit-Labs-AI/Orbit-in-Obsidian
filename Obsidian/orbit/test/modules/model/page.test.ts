@@ -1,10 +1,12 @@
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
-import { accountsPart, choose, choosing, createConsent, modelModule, reading, status } from "../../../src/contracts/model.ts";
+import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, status } from "../../../src/contracts/model.ts";
+import { modelDoor, type ModelDoor } from "../../../src/contracts/door.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
+import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
@@ -24,10 +26,11 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
   const keychain = { get: async (name: string) => raw.get(name), set: async (name: string, value: string | null) => { if (value === null) raw.delete(name); else raw.set(name, value); } };
   const orbit = here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, form)] }));
   await world.finish(orbit.caughtUp());
-  let lines: readonly Line[] = [], entry: KeyEntry | undefined;
+  let lines: readonly Line[] = [], entry: KeyEntry | undefined, door: ModelDoor | undefined;
   const settle = async () => { for (let turn = 0; turn < 20; turn++) { await world.run(); await new Promise(setImmediate); } };
   const stay = orbit.stay(orbit.me, end.signal);
   stay.items(keyEntry, ([item]) => { void item?.load().then(one => { entry = one; }); });
+  stay.items(modelDoor, ([item]) => { void item?.load().then(one => { door = one; }); });
   stay.items(settingsParts, items => { void items.find(one => one.id === accountsPart.id)?.load().then(draw => { draw(stay, next => { lines = next; }); }); });
   await settle();
   const press = async (operation: AnyOperation, input: unknown, more: object = {}) => { await world.finish(orbit.me.call(operation, input, { press: orbit.press(), ...more })); await settle(); };
@@ -38,9 +41,12 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
     says: () => { const line = next(); return line?.kind === "todo" ? line.says.en : null; },
     names: () => ways().map(({ name }) => name?.en),
     sentences: () => lines.filter(one => one.kind === "says").map(({ id }) => id),
+    blocked: async () => (await world.finish(orbit.me.call(status, {}))).out.blocked,
+    payers: async () => (await world.finish(orbit.me.call(listAccounts, {}))).out.accounts,
     rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
     async take(way: Press) { if ("opens" in way) throw new Error("it opens a dialog"); await press(way.by, way.input); },
     async connect(label: string, key = google) { const made = await world.finish(entry!.connect({ provider: "google", label, key }, { caller: orbit.me, press: orbit.press() })); await settle(); return made.account; },
+    ask: () => world.finish(door!.terms({}, end.signal)),
     remove: (account: AccountKey) => press(deleteAccount, { account }),
     async agree() {
       const { terms } = (await world.finish(orbit.me.call(status, {}))).out, input = { account: terms!.account, model: terms!.model, notice: terms!.notice };
@@ -55,7 +61,7 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
   match(it.says()!, /No model account is connected yet/);
   const [first] = it.ways();
   ok(first && "opens" in first && first.opens === connecting);
-  strictEqual(it.lines().some(one => one.kind === "act"), false);
+  strictEqual(it.lines().length, 1);
   await it.connect("Work");
   deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);
   await it.press(choose, { model: neon.model, level: neon.level });
@@ -65,6 +71,35 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
   ok(read && "opens" in read && read.opens === reading);
   await it.agree();
   deepStrictEqual([it.next(), it.sentences(), it.rows()], [undefined, ["model.answers", "model.pays", "model.receives"], [["Work", "Google, in use"]]]);
+});
+
+test("connecting, choosing and agreeing follow each other, and only the one account there is pays without being chosen", { tags: ["model.why-not", "model.account-in-use", "model.disclosure"] }, async () => {
+  const it = await open(), next = async () => dialogFor(await it.blocked()), payer = async () => onlyPayer(await it.blocked(), "google", await it.payers(), account => [...it.orbit.me.all(consents)].some(row => row.account === account && row.notice));
+  const work = await it.connect("Work"), { models } = (await it.world.finish(it.orbit.me.call(listModels, {}))).out;
+  deepStrictEqual([...new Map(models.toReversed().map(({ provider, model }) => [provider, model])).values()].sort(), ["anthropic/claude-opus-5-5", "google/gemini-4-argon", "openai/gpt-6.2-sol"], "the usual model of each provider comes first");
+  deepStrictEqual([await next() === choosing, await payer()], [true, null]);
+  await it.press(choose, { model: neon.model, level: neon.level });
+  strictEqual(await payer(), work);
+  const home = await it.connect("Home", second);
+  strictEqual(await payer(), null, "between two the person chooses");
+  await it.remove(home);
+  const before = it.providers.asked.length;
+  await it.press(chooseAccount, { account: work });
+  strictEqual(await next(), reading);
+  await rejects(it.ask(), { code: "consent" });
+  deepStrictEqual([it.providers.asked.length, it.providers.answers.length], [before, 0], "nothing leaves the device before he agrees");
+  await it.agree();
+  strictEqual(await next(), null);
+  strictEqual((await it.ask()).account, work);
+  const other = await it.connect("Home", second);
+  await it.remove(work);
+  deepStrictEqual([await next(), await payer()], [null, other], "its terms are still to be read, and they name it");
+  await it.press(chooseAccount, { account: other });
+  await it.agree();
+  const third = await it.connect("Work");
+  await it.press(chooseAccount, { account: third });
+  await it.remove(third);
+  strictEqual(await payer(), null, "he agreed to it long ago, so nothing would tell him that it pays now");
 });
 
 test("after the account in use is removed the others are offered by name, and none pays by itself", { tags: ["auth.remove-account", "model.account-in-use"] }, async () => {

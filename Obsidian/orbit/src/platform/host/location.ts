@@ -173,7 +173,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
       question: {
         en: (samePath(from) ? "Did you restore the vault that was here?" : `Did this vault move here from ${from.folder}?`)
           + " Using the previous device brings back its drafts and key. Drafts and device settings saved here since then will be unavailable.",
-        zh: (samePath(from) ? "你恢复了原来位于这里的仓库吗？" : `此仓库是从 ${from.folder} 移来的吗？`)
+        zh: (samePath(from) ? "你恢复了原来位于这里的仓库吗？" : `这个仓库是从 ${from.folder} 移来的吗？`)
           + "接续原设备会恢复原来的草稿和密钥。此后在这里保存的草稿和设备设置将无法使用。",
       },
       decline: () => update(current => { delete current.pending; current.declined = from.image; }),
