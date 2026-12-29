@@ -1,3 +1,4 @@
+import { lifecyclePath } from "../../../contracts/old-lifecycle.ts";
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { canonical, oldTeamConfig, plain } from "../../../shared/old.ts";
@@ -153,25 +154,27 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
-        let id = host.file(path, at);
-        if (!id) {
+        let file = host.file(path, at);
+        if (!file || host.hasMoves?.(path)) {
           const moved = host.moved(path, at);
           if (moved) {
             if (host.private(moved)) privatePaths.add(path);
-            id = host.file(moved, at);
+            file = host.file(moved, at) ?? file;
           }
         }
-        resolved.set(key, id);
+        if (!file) return null;
+        resolved.set(key, file);
       }
       return resolved.get(key)!;
     },
-    async *files(accepts) {
+    async *files(accepts, missing) {
       for (const entry of files) {
         await pause();
         if (kind && !kind.accepts(entry.path, entry.event) && !kind.inspects?.(entry.path, entry.event) || accepts && !accepts(entry.path, entry.event)) continue;
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
-        if (text === undefined) continue;
+        if (text === undefined) { missing?.(entry.path); continue; }
+        if (lifecyclePath(entry.path)) entry.text = text;
         if (personalNotes && edition === "team" && !team.test(entry.path) && /\.md$/i.test(entry.path) && kinds.some(one => one.personalNote?.(text))) {
           personalNotes.set(entry.path, text);
         } else yield { ...entry, text };
@@ -201,8 +204,8 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   notes?.clear();
   const combined: OldSource = {
     ...stores[0]!.source(),
-    async *files(accepts) {
-      for (const { source } of stores) yield* source().files(accepts);
+    async *files(accepts, missing) {
+      for (const { source } of stores) yield* source().files(accepts, missing);
     },
   };
   const project = await projects[0]?.projects?.(combined, texts);

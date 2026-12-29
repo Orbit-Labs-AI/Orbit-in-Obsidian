@@ -20,11 +20,15 @@
 - `watchedFolders`（`document.watched-folders`）与 `excludedFolders`（`document.excluded-folders`）：位于“文件”页的高级目录范围设置；无效目录值会在保存时拒绝，绝不阻塞工作区运行。
 - `updateRegister`（`document.update-register`）：按日志分别批量记录改名、文件夹移动、删除、恢复与重复编号合并。
 - `registeredFiles`（`document.files`，`shownAs: "path"`）：记录集合，使 `nameOf(fileKey)` 自动返回当前路径。
-- `registerChanged`（`document.changed`）：路径或编号映射变化时发出的信号。
+- `registerChanged`（`document.changed`）：路径或编号映射变化时发出的信号。稍后启动的模块可以在登记表上调用 `startupMoves(eye)`，查看已经确认且调用者仍可见的共享文件移动记录。
 
 ## 新建笔记
 
 运行 **新建笔记** 命令，或从文件或文件夹菜单中选择它。输入标题时即可预览保存路径。选择已有的文件夹；如果在团队中工作，还可添加合著者。按回车键创建并打开笔记。按 Esc 键可将草稿保留在本机，重启 Obsidian 后仍可继续填写。
+
+首次通过 `document.create` 创建笔记成功，或 Obsidian 自带的新建笔记操作返回空白 Markdown 文件时，Orbit 才会签发短时有效的创建凭据（`document.birth`）。仅收到仓库的文件创建事件不会触发署名。署名调用结束后凭据失效；文件、扫描范围或设置发生变化时，Orbit 会重新检查凭据。属性模块负责写入，写入前还须再次比对原文。模板、已有署名的笔记、绘图、私密或排除的笔记以及归档文件夹均保持原样。
+
+团队通过**自动记录笔记作者**和**共享笔记的属性**控制初始署名。采用七项属性时，创建者是所有者；Agent 可以署名，但不能成为所有者。四项属性只保留日期、Agent 和类型。个人工作区的**笔记的属性**可选四项或不写。原有的 `document.author`、`document.authors` 和 `document.reviewers` 请求改用 `property.update-people`，`document.owner` 改用 `property.hand-over`。这两项操作都只适用于团队。
 
 ## 行为
 

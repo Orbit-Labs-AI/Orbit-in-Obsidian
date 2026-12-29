@@ -28,7 +28,14 @@ export interface DesktopProbes {
   readonly print?: unknown;
 }
 
+export interface NewMarkdown {
+  createNewMarkdownFile(...args: unknown[]): Promise<import("obsidian").TFile>;
+}
+
 export interface BorrowedMap {
+  readonly propertyRows: (view: unknown) => HTMLElement | undefined;
+  readonly templateFolders: () => readonly string[];
+  readonly newMarkdown: NewMarkdown;
   readonly customCss: CustomCssApi;
   readonly vaultConfig: VaultConfigApi;
   readonly syncPlugin: SyncPluginApi;
@@ -54,7 +61,60 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }
 
+function canCreateMarkdown(value: unknown): value is NewMarkdown {
+  return typeof asRecord(value)?.["createNewMarkdownFile"] === "function";
+}
+
 export const BORROWED: readonly BorrowedEntry[] = [
+  {
+    id: "propertyRows",
+    path: "MarkdownView.metadataEditor.containerEl (.metadata-property[data-property-key] > .metadata-property-value, .view-header-title-container)",
+    feature: "property.people-fields",
+    desktopOnly: false,
+    missing: {
+      en: "This version of Obsidian lays out its properties differently, so people stand there as plain names.",
+      zh: "此版本的 Obsidian 属性区结构不同，人员在那里只显示为文字。",
+    },
+    read(app) {
+      if (!asRecord(asRecord(app)?.["metadataTypeManager"])) return;
+      return (view: unknown) => {
+        const rows = asRecord(asRecord(view)?.["metadataEditor"])?.["containerEl"] as HTMLElement | undefined;
+        return typeof rows?.querySelectorAll === "function" ? rows : undefined;
+      };
+    },
+  },
+  {
+    id: "templateFolders",
+    path: "app.internalPlugins.plugins.templates.instance.options.folder, app.plugins.plugins[templater-obsidian].settings.templates_folder",
+    feature: "property.normalize-all",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit cannot see in which folder templates are kept, so it treats them as notes.",
+      zh: "Orbit 无法得知模板存放在哪个文件夹，会把模板当作普通笔记。",
+    },
+    read(app) {
+      const core = asRecord(asRecord(asRecord(app)?.["internalPlugins"])?.["plugins"]), added = asRecord(asRecord(asRecord(app)?.["plugins"])?.["plugins"]);
+      if (!core && !added) return;
+      return () => {
+        const templates = asRecord(core?.["templates"]), own = templates?.["enabled"] === true ? asRecord(asRecord(templates["instance"])?.["options"])?.["folder"] : undefined;
+        return [own, asRecord(asRecord(added?.["templater-obsidian"])?.["settings"])?.["templates_folder"]].filter((folder): folder is string => typeof folder === "string" && folder !== "");
+      };
+    },
+  },
+  {
+    id: "newMarkdown",
+    path: "app.fileManager.createNewMarkdownFile",
+    feature: "document.auto-attribution",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit can record the creator automatically only when you use Orbit's New note command.",
+      zh: "只有使用 Orbit 的“新建笔记”命令时，才能自动记录创建者。",
+    },
+    read(app) {
+      const manager = asRecord(app)?.["fileManager"];
+      if (canCreateMarkdown(manager)) return manager;
+    },
+  },
   {
     id: "customCss",
     path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",

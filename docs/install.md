@@ -2,123 +2,85 @@
 
 English | [简体中文](install.zh-CN.md)
 
-Orbit in Obsidian ships as one plugin for both personal and team vaults. This page covers requirements, exact file placement, one installation path for each platform, verification, and rollback. For your first tasks inside the plugin after installation, read [Start with Orbit](guide/start.md).
+The one-click offline installer for Orbit in Obsidian is not yet published. Once available, a single download, `orbit-installer.zip`, will include the `orbit` plugin with desktop PDF export. If you have a plugin-only preview or built from source, use [manual installation](#manual-installation).
 
-> Install the preview only in a new, empty test vault. It has not been released publicly and cannot yet import tasks, comments, or settings from earlier Orbit plugins. Never use it in a vault with real notes or install it alongside earlier Orbit plugins.
+> [!CAUTION]
+> Use a new, empty test vault, never a vault with real notes. For a test vault that already has Orbit, follow [Update and migrate](update.md) first. Never enable the old and new plugins together.
 
 ## What you need
 
-- Obsidian `1.15.0` or newer (declared in `manifest.json` as `minAppVersion`).
-- The release or preview zip archive, which unpacks to one folder named `orbit` containing exactly three files: `main.js`, `manifest.json`, and `styles.css`.
-- Optional for AlphainO: an API key from Anthropic, OpenAI, or Google. Subscription sign-ins (Claude, ChatGPT, Google AI Ultra) are not supported.
+Use Obsidian `1.15.0` or later. In “Manage vaults”, create `Orbit Test` outside any other vault, open it once, then quit Obsidian completely. The offline installer needs no Node.js. On Linux, have Bash and Python 3 available.
 
-Before unpacking, compare the archive's SHA-256 checksum with the one supplied for your download. For the fifth preview, use the [checksums in the release notes](release-notes/0.1.0-dev.24.md#download-checksums). If the values differ, do not install the plugin.
+Once published, download `orbit-installer.zip` from the [project releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). Before unpacking, compare the result below with the `orbit-installer.zip` entry in the same release’s published `SHA256SUMS`. Stop if the value is missing or differs. The copy inside the ZIP cannot verify the download itself.
 
-In the download folder, run the command for your system. Replace `orbit.zip` with the downloaded file's name.
+| System | Run in the download folder |
+| --- | --- |
+| macOS | `shasum -a 256 orbit-installer.zip` |
+| Windows (PowerShell) | `Get-FileHash -LiteralPath .\orbit-installer.zip -Algorithm SHA256` |
+| Linux | `sha256sum orbit-installer.zip` |
 
-macOS:
+## Install offline on a computer
+
+1. Extract the entire installer into a new folder outside the vault. Keep both launchers, `install.sh`, `install.ps1`, `SHA256SUMS`, `release.json` and `THIRD_PARTY_NOTICES.txt` together. Leave the inner plugin ZIP unopened. The installer checks it against the bundled `SHA256SUMS` and verifies the build against `release.json`.
+2. On macOS, double-click `Install-Orbit.command`. On Windows, double-click `Install-Orbit.cmd`. On Linux, open a terminal in the extracted folder and run `bash ./install.sh`.
+3. Check the full path in the list of vaults known to Obsidian. For one vault, press Enter at `Install into this vault? [Y/n]` to accept or type `n` to stop. For several, enter the number beside `Orbit Test` at `Number of the vault to install into`. There is no second confirmation prompt. If asked to quit Obsidian, quit and press Enter, or type `q` to stop.
+4. After `Installed Orbit in Obsidian` appears, reopen the test vault. In “Settings → Community plugins”, allow community plugins for this test vault if prompted. The installer has already added Orbit to the enabled list. Check that Orbit in Obsidian is on.
+
+If Gatekeeper or SmartScreen blocks the launcher, leave system protections on. Check the download source and checksum again. If you cannot verify the package, stop. If local policy allows only manual installation, use the verified plugin files below.
+
+### Preview the changes or choose a path
+
+If the vault is missing from the list, open it once in Obsidian and quit, or specify its existing folder. From the extracted folder, replace the example path and run the command for your system. An explicit path skips vault selection. A dry run checks the package and lists the changes without writing to the vault. Check the path before removing the dry-run flag.
 
 ```sh
-shasum -a 256 "orbit.zip"
+bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 ```
-
-Windows (PowerShell):
 
 ```powershell
-Get-FileHash -LiteralPath ".\orbit.zip" -Algorithm SHA256
+.\install.ps1 -Vault "C:\Vaults\Orbit Test" -DryRun
 ```
 
-## Where the files go
+By default, the bundled scripts look in the extracted folder for the plugin ZIP, checksums and release metadata. To use a different folder, specify it with `--offline` or `-Offline`. Keep all files from the same release. `--yes` and `-Yes` turn off prompts; if several vaults are listed, you must still supply `--vault` or `-Vault`. These flags do not bypass the [legacy plugin or team vault checks](update.md#moving-from-earlier-multi-plugin-setups).
 
-Put the unpacked `orbit` folder inside the test vault's plugins directory. Do not place it in a parent folder or copy only the loose files.
+## Manual installation
 
-```text
-Orbit Test/
-├── .obsidian/
-│   └── plugins/
-│       └── orbit/
-│           ├── main.js
-│           ├── manifest.json
-│           └── styles.css
-└── Welcome.md
-```
+For a plugin-only ZIP, use the checksum commands above with its actual filename and compare with the checksum for that exact file. The [fifth preview checksums](release-notes/0.1.0-dev.24.md#download-checksums) apply only to that preview, not to the installer. For a [source build](../README.md#install-in-a-test-vault), use `Obsidian/orbit/dist/`.
 
-After you enable Orbit and create data, Orbit writes its own records inside `Orbit Test/Orbit-Ob/`. Your notes stay ordinary Markdown files in the vault.
+1. In the test vault, open “Settings → Community plugins”. Use the folder icon beside “Installed plugins” to locate `.obsidian/plugins/`, then quit Obsidian. To see hidden folders, use `Cmd+Shift+.` in Finder, “View → Show → Hidden items” in File Explorer, or `Ctrl+H` on Linux.
+2. Unpack the verified plugin ZIP and copy its `orbit` folder into `.obsidian/plugins/`. For a source build, create that folder yourself. Place `main.js`, `manifest.json` and `styles.css` directly in `.obsidian/plugins/orbit/`, with no extra folder level.
+3. Reopen the test vault, allow community plugins, refresh “Installed plugins” and enable Orbit in Obsidian.
+
+## Verify that installation worked
+
+Close Settings. Orbit starts right away without changing your theme (if **Orbit is ready** appears for a setting that needs your choice, select **Start**). Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux. Run **Open the board**, create a test task and check that it returns after restarting Obsidian. Orbit stores its records in `Orbit-Ob/` at the vault root. Your notes stay in Markdown.
+
+## Install on iPhone and iPad
+
+These steps are unverified on physical iOS and iPadOS devices. Start with a disposable personal test vault on a computer. Choose one way to transfer the plugin; desktop launchers do not run on mobile.
+
+- Obsidian Sync: Connect the computer to a separate test remote vault. Connect a new local `Orbit Test` vault on the phone or tablet to that same remote. In “Settings → Sync” on both devices, enable “Installed community plugins”, “Active community plugins” and “Sync all other types” for Orbit records. Wait for sync to finish. Obsidian Sync is for personal vaults only. Team spaces require Git.
+- iCloud Drive: Create `Orbit Test` in iCloud Drive from Obsidian on the phone or tablet. If Files hides `.obsidian`, use Finder on a Mac (`Cmd+Shift+.`) to copy the verified plugin folder to `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`. Wait for all three files to arrive.
+
+Open the vault on the device. Under “Settings → Community plugins”, allow community plugins, refresh the list and enable Orbit in Obsidian.
 
 ## Platform status at a glance
+
+These checks concern earlier previews, not the unpublished installer.
 
 | Platform | Preview status | Notes |
 | --- | --- | --- |
 | macOS | Walked on Obsidian `1.16.2` | Install, notes, board, comments, export, and restart checked in English and Chinese. Finder folder step and system save dialog were not clicked interactively. |
 | Windows | Core path walked on Obsidian `1.16.2` | Clean install, Chinese note across restart, board List and Columns, subtasks, prerequisites, undo (`Ctrl+Z`), and relaunch after forced stop checked. Hidden-folder toggle, Chinese PDF/Word fonts, high contrast, and display scaling are not yet verified. |
 | Linux | Automated tests only | The real Obsidian desktop app on Linux has not been walked end to end yet. |
-| iPhone and iPad | Not yet walked on physical hardware | Install path below uses Obsidian Sync or a synced folder; real iOS/iPadOS devices, Chinese input, touch gestures, and exports remain unverified. |
-| Android | Not tested on physical hardware | Only an Android 15 emulator (Obsidian `1.16.2` APK) has been checked, and open UI overlap defects remain. Do not treat emulator checks as hardware verification. |
+| iPhone and iPad | Not yet walked on physical hardware | Sync, iCloud, touch input and exports remain unverified. |
 
-## Install on macOS
+## Older builds
 
-1. Open Obsidian, click the vault name at the lower left, and choose Manage vaults. Beside Create new vault, click Create, name the vault `Orbit Test`, choose an ordinary folder outside any existing vault, and click Create vault.
-2. Click the gear icon at the lower left to open Settings, select Community plugins, and turn off Restricted mode (click Turn on community plugins if shown).
-3. Beside Installed plugins, click the folder icon (Open plugins folder). Finder opens `.obsidian/plugins/` inside `Orbit Test`. If you navigate there manually in Finder, press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> to show dot-prefixed folders.
-4. Copy the whole unpacked `orbit` folder into `.obsidian/plugins/`, so `.obsidian/plugins/orbit/manifest.json` exists.
-5. Return to Obsidian, click the circular reload icon beside Installed plugins, find Orbit in Obsidian, and turn its toggle on. Close Settings.
-6. You will see a small opening dialog titled Orbit is ready (“Orbit 可以用了” in Chinese). Choose between Orbit's own appearance and your current Obsidian theme (light or dark mode follows Obsidian), then click Start (“开始使用”). The dialog appears once; press <kbd>Esc</kbd> to keep your current appearance.
-
-## Install on Windows
-
-1. Open Obsidian, click the vault name at the lower left, choose Manage vaults, and create a new empty vault named `Orbit Test` outside your existing vaults.
-2. Open Settings (gear icon at the lower left), open Community plugins, and turn off Restricted mode.
-3. Beside Installed plugins, click the folder icon to open `.obsidian\plugins\` in File Explorer. If you browse manually, turn on View → Show → Hidden items in File Explorer so `.obsidian` is visible.
-4. Copy the unpacked `orbit` folder into `.obsidian\plugins\`. Confirm that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian\plugins\orbit\`.
-5. Return to Obsidian, click the reload icon beside Installed plugins, and turn on Orbit in Obsidian. Close Settings.
-6. When Orbit is ready (“Orbit 可以用了”) opens, choose between Orbit's own appearance and your current Obsidian theme (light or dark mode follows Obsidian), then click Start (“开始使用”). On Windows, shortcuts use <kbd>Ctrl</kbd> instead of <kbd>Cmd</kbd> (for example, <kbd>Ctrl</kbd>+<kbd>P</kbd> for the command palette and <kbd>Ctrl</kbd>+<kbd>Z</kbd> for undo).
-
-## Install on Linux
-
-Follow the same steps as Windows, using your file manager's hidden-files toggle (commonly <kbd>Ctrl</kbd>+<kbd>H</kbd>) to inspect `.obsidian/plugins/orbit/`, and <kbd>Ctrl</kbd>+<kbd>P</kbd> for the command palette. Automated checks run on Linux, but the desktop app walkthrough on Linux has not been completed yet.
-
-## Install on iPhone and iPad
-
-Mobile installation has not been walked on a physical iPhone or iPad yet. Use only a disposable test vault and never your personal vault.
-
-### Path A: Obsidian Sync (personal vaults, recommended)
-
-Obsidian Sync is for personal vaults (team spaces require Git on desktop).
-
-1. Complete the macOS or Windows installation above in a disposable `Orbit Test` vault and verify it starts cleanly.
-2. Connect that desktop `Orbit Test` vault to a separate, disposable Obsidian Sync remote vault.
-3. On your iPhone or iPad, open Obsidian, create or connect a new local vault named `Orbit Test`, and connect it to the same disposable remote vault.
-4. On both the computer and the mobile device, open Settings → Sync and turn on:
-   - Installed community plugins (and Active community plugins) so `.obsidian/plugins/orbit/` arrives, and
-   - Sync all other types so Orbit's records inside `Orbit-Ob/` synchronize.
-5. Wait for sync to finish. Open Settings → Community plugins, turn off Restricted mode, reload if needed, and turn on Orbit in Obsidian.
-6. If Orbit asks whether to reuse a previous device (Use previous device), stop and do not confirm on a test device.
-
-### Path B: Folder kept in sync
-
-If you synchronize a disposable test vault folder with a folder-sync tool rather than Obsidian Sync (for example, iCloud Drive for a local test folder), make sure the tool copies hidden dot-prefixed folders so `.obsidian/plugins/orbit/` reaches the device intact. Then open the vault in Obsidian, disable Restricted mode under Settings → Community plugins, and turn on Orbit in Obsidian.
-
-To open the command palette on iPhone or iPad, pull down from the top of the note area or use the command palette icon in the mobile toolbar, then search for `orbit`. Exact toolbar layout depends on your Obsidian mobile toolbar configuration.
-
-## Android
-
-Active Android development and testing are currently deferred, and Orbit on Android is not tested on physical hardware yet. Only an Android 15 emulator running the official Obsidian `1.16.2` APK has been checked. Known open mobile defects include system status bars and Obsidian's floating bars overlapping dialogs, task dialogs mounting behind the right sidebar, narrow-screen footer buttons sitting under the floating bottom bar, and WebView storage clears creating a new device ID. Wait for a mobile-verified build before relying on Android.
-
-## Verify that installation worked
-
-Run these checks on your desktop test vault:
-
-1. Press <kbd>Cmd</kbd>+<kbd>P</kbd> (macOS) or <kbd>Ctrl</kbd>+<kbd>P</kbd> (Windows and Linux) and type `orbit`. Orbit commands appear in the command palette.
-2. Run Open the board (“打开看板”), click New task (“新建任务”), enter a title, and click Create (“新建”).
-3. Quit Obsidian completely and reopen `Orbit Test`. Open the board again and confirm the task is still there.
-4. Open Settings → Orbit in Obsidian and verify the settings home page opens with its search box and Features (“功能”) list.
-5. Check the vault folder on disk: your Markdown notes remain untouched, and Orbit has created its own `Orbit-Ob/` folder inside the test vault.
+The earlier plugin-only preview and the upcoming installer both use `0.1.0-dev.24`. Look for `orbit-installer.zip` with launchers and `orbit-0.1.0-dev.24.zip` inside. An archive containing only the `orbit` folder is for manual installation.
 
 ## How to go back or uninstall
 
-- Pause Orbit temporarily: open Settings → Community plugins and turn Orbit in Obsidian off. Your Markdown notes stay untouched, and your tasks, comments, and decisions inside `Orbit-Ob/` return when you turn Orbit back on.
-- Disconnect model accounts first: if you connected an Anthropic, OpenAI, or Google API key, open Settings → Orbit in Obsidian → Agent and remove the account before deleting the vault. Removing the account deletes the key from this device's keychain; revoke it separately in your provider's dashboard if you no longer need it.
-- Remove the plugin from the test vault: quit Obsidian, then delete `.obsidian/plugins/orbit/`. If you also want to discard the test data, close the test vault and delete the `Orbit Test` folder. Obsidian keeps a small amount of device-local WebView data for that vault; other vaults are never touched.
+To disable Orbit temporarily, turn it off under “Settings → Community plugins”. To preview removal, add `--uninstall` or `-Uninstall` to the dry-run command above. See [rollback and uninstall](update.md#roll-back-or-uninstall) before removing files.
 
 ## Related pages
 

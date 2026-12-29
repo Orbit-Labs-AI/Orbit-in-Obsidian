@@ -368,6 +368,41 @@ test("cancelling a parked tool is terminal and makes every late decision stale",
   await next.close();
 });
 
+for (const phase of ["submission", "recovery"]) {
+  test(`cancel before acceptance during ${phase} survives immediate close and reopen`, async () => {
+    const { worker, disks, locks } = lab();
+    if (phase === "recovery") {
+      const first = worker();
+      await first.open();
+      await park(first);
+      await first.close();
+    }
+
+    const peer = worker();
+    await peer.open();
+    if (phase === "submission") {
+      const disk = [...disks.values()][0]!;
+      const commit = disk.commit.bind(disk);
+      const started = Promise.withResolvers<void>();
+      disk.commit = (...args) => {
+        started.resolve();
+        return commit(...args);
+      };
+      peer.send({ kind: "submit", ...call });
+      await started.promise;
+    }
+    peer.send({ kind: "cancel", callId: call.callId });
+    await peer.close();
+    assert.equal(locks.size, 0);
+
+    const reopened = worker();
+    await reopened.open();
+    await reopened.submit();
+    assert.equal((await reopened.next("settled")).status, "cancelled");
+    await reopened.close();
+  });
+}
+
 test("a close immediately after cancel cannot revive a parked approval on reopen", async () => {
   const { worker, locks } = lab();
   const first = worker();

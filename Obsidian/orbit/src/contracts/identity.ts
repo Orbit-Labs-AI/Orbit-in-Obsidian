@@ -1,17 +1,15 @@
+import { touching } from "./access-touches.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
+import type { AgentId, DeviceId, GroupId, KeyText, OldName, PersonId, Source } from "./identity-team.ts";
+export { GITHUB_LOGIN, personOfLogin, type AgentId, type DeviceId, type GroupId, type KeyText, type OldName, type PersonId, type Source } from "./identity-team.ts";
+import { waiting } from "./inbox.ts";
 
 export type { By, Stamp };
-export type PersonId = By["person"];
-export const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
-export const personOfLogin = (login: string): PersonId => `gh-${login.trim().replace(/^@/, "").toLowerCase()}`;
-export type AgentId = NonNullable<By["agent"]>["id"];
 export type SessionId = NonNullable<NonNullable<By["agent"]>["session"]>;
-export type DeviceId = NonNullable<Stamp["device"]>;
-export type KeyText = string;
-export type GroupId = string;
 
 export type SigningPurpose = "identity" | "delivery";
 
@@ -76,8 +74,7 @@ export const devices = collection({
   replaces: ["team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json"],
 });
 
-export type OldName = `old:${string}`;
-export type Source = KeyText | OldName;
+
 
 export const known = collection({
   id: "identity.known",
@@ -88,6 +85,8 @@ export const known = collection({
   fields: {
     home: maybe(keyText),
     self: flag(),
+    autoName: maybe(flag()),
+    beforeJoin: maybe(text(80)),
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
     gone: flag(),
@@ -107,6 +106,7 @@ const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" 
 
 
 export const identityRefusals = {
+  "person-only": { zh: "只有你本人可以停止信任这台设备。", en: "Only you can stop trusting this device." },
   unknown: { zh: "这台设备的记录还没有到，或者签名对不上", en: "The record of this device hasn’t arrived, or its signature doesn’t fit" },
   gone: { zh: "这台设备已经移除，不能恢复；请在那台设备上重新开始，它会得到新的核对码", en: "This device was removed for good. Start it anew over there; it gets a new comparison code" },
   self: { zh: "这就是你正在使用的设备", en: "This is the device you are using" },
@@ -175,7 +175,10 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
-const editList = writes(known, { create: true, fields: ["home", "self", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
+const refreshed = ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] as const;
+const refreshList = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", null] } });
+const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
+const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
   id: "identity.confirm-device",
@@ -206,11 +209,11 @@ export const linkRecords = operation({
   id: "identity.link-records",
   feature: "identity.writer",
   does: "write",
-  agent: "never",
+  agent: "may",
   name: { zh: "是我写的", en: "I wrote that" },
   what: { zh: "那里写的内容显示为我写的。只改变名字，不给任何权限。", en: "What was written there shows my name. It changes the name only and gives no right." },
   input: shape({ source }),
-  writes: [editList],
+  writes: [creditRecords],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "把那里写的显示为我写的" : "Show what was written there under my name",
 });
@@ -238,6 +241,8 @@ export const listDevices = operation({
   output: list(deviceRow, 1000),
 });
 
+const invitationInput = shape({ source: maybe(source), invitedBy: maybe(text(80)) });
+
 export const openIdentity = operation({
   id: "identity.open",
   feature: "identity.overview",
@@ -245,7 +250,7 @@ export const openIdentity = operation({
   agent: "may",
   name: { zh: "打开身份与设备", en: "Open identity and devices" },
   what: { zh: "显示我、我的 Agent 和我的设备。", en: "Shows me, my agents and my devices." },
-  input: shape({ source: maybe(source) }),
+  input: invitationInput,
 });
 
 export const removeDevice = operation({
@@ -299,7 +304,7 @@ export const trustDevice = operation({
   agent: "never",
   name: { zh: "信任这台设备", en: "Trust this device" },
   what: { zh: "确认这台设备的归属：它可以请这里的 Agent 做事，在它上面写的按该身份标明作者。", en: "Confirms whose device this is: it may ask the agents here, and what is written on it is credited accordingly." },
-  input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person) }),
+  input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person), also: maybe(list(shape({ key, seen: list(keyText, 100) }), 99)) }),
   writes: [editList],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "信任这台设备" : "Trust this device",
@@ -309,11 +314,11 @@ export const unlinkRecords = operation({
   id: "identity.unlink-records",
   feature: "identity.writer",
   does: "write",
-  agent: "never",
+  agent: "may",
   name: { zh: "不是我写的", en: "I didn’t write that" },
   what: { zh: "那里写的内容不再显示为我写的；如果是一台设备，它也不再受信任。", en: "What was written there no longer shows my name; if it is a device, it isn’t trusted any more either." },
-  input: shape({ source }),
-  writes: [editList],
+  input: shape({ source, undecided: maybe(flag({ zh: "恢复为尚未认领", en: "Leave the author undecided" })) }),
+  writes: [creditRecords],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "那里写的不算我写的" : "What was written there isn’t mine",
 });
@@ -322,11 +327,11 @@ export const update = operation({
   id: "identity.update",
   feature: "identity.alias",
   does: "write",
-  agent: "never",
+  agent: "may",
   name: { zh: "修改名字", en: "Change a name" },
   what: { zh: "修改我的名字，或这台设备的名字。", en: "Changes my name, or the name of this device." },
   input: shape({ called: maybe(text(80)), device: maybe(text(40)) }),
-  writes: [editList],
+  writes: [refreshList],
   refuses: { over: identityRefusals.over },
   says: ({ called, device }, language) => language === "zh" ? `改名为“${called ?? device ?? ""}”` : `Change the name to "${called ?? device ?? ""}"`,
 });
@@ -358,7 +363,7 @@ export const updateKnown = operation({
   name: { zh: "读取设备记录", en: "Read the device records" },
   what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
   input: shape({}),
-  writes: [writes(known, { create: true, fields: ["home", "self", "card", "agents", "heard", "conflict"] })],
+  writes: [refreshList],
 });
 
 export type Verdict =
@@ -403,11 +408,18 @@ export interface Byline {
   readonly you: boolean;
   readonly name: string;
   readonly person: PersonId | null;
-  readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null;
+  readonly agent: { readonly name: string; readonly program?: string; readonly model: string | null; readonly mine: boolean } | null;
   readonly sure: "known" | "named" | "as-written" | "open";
+  /** The colour of a member; without it he has none. */
+  readonly hue?: number;
 }
 
-export type Wrote = { readonly by?: By | undefined; readonly device: DeviceId | null; readonly old?: unknown };
+export type WroteBy = {
+  readonly person: PersonId;
+  readonly agent?: { readonly id: AgentId; readonly program?: string; readonly model?: string; readonly session?: string };
+};
+
+export type Wrote = { readonly by?: WroteBy | undefined; readonly device: DeviceId | null; readonly old?: unknown };
 
 export interface IdentityReads {
   here(): Here;
@@ -486,13 +498,26 @@ export interface Candidate {
   readonly cannot: null | "not-here";
 }
 
+import {
+  cardDialog, cardLines, createGroup, createMember, deleteGroup, deleteMember, folderMoves, getCard, groups, invite, join, keepFolders,
+  memberFolders, members, openCard, openMembers, people, planFolder, takeFolder, updateFolders, updateGroup, updateMember,
+} from "./identity-team.ts";
+export {
+  cardDialog, cardFor, cardInput, cardLines, createGroup, createMember, deleteGroup, deleteMember, folderMoves, getCard, groups, idOfName,
+  idOfUsername, invite, join, keepFolders, memberFolders, memberRefusals, members, openCard, openMembers, people, planFolder, takeFolder,
+  teamLimits, updateFolders, updateGroup, updateMember, whichFolder,
+  type CardLine, type CardLineData, type CardOf, type CardShown, type Member, type MemberGroup, type Members, type Standing, type WhichFolder,
+} from "./identity-team.ts";
+const team = { workspace: "team" } as const;
+export const identityLink = way("link", openIdentity, { id: "identity.link", when: team });
+
 export const page = view({
   id: "identity.page",
   feature: "identity.overview",
   name: { zh: "身份与设备", en: "Identity and devices" },
   icon: "user-round",
   place: "main",
-  input: shape({ source: maybe(source) }),
+  input: shape({ source: maybe(source), invitedBy: maybe(text(80)), show: maybe(text(20)) }),
 });
 
 export const overview = settingsPart({
@@ -511,6 +536,8 @@ export const workspacePart = settingsPart({
   order: 30,
   tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
 });
+
+export const waitingDevices = give(waiting, { id: "identity.waiting", feature: "identity.status", data: {} });
 
 export const statusItem = give(statusItems, {
   id: "identity.status",
@@ -558,37 +585,87 @@ export const weeklyFolder = setting({
   replaces: [{ key: "team/orbit-identity/setting/weeklyFolder" }],
 });
 
+export const earlierNames = collection({
+  id: "identity.earlier-names", feature: "identity.alias", oldRights: {}, place: "device",
+  name: { zh: "旧版作者名", en: "Earlier bylines" }, key: { login: text(40) },
+  fields: { label: text(80), aliases: list(text(80), 100), device: maybe(text(64)) },
+  replaces: ["team/orbit-identity/record/Collaboration/team/members.json"],
+});
+export const oldNameWriter = oldWriter(earlierNames, "identity.alias");
+export const rosterNote = setting({
+  id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
+  type: text(200), normal: "",
+  name: { zh: "写有名单的笔记", en: "Note with member roster" },
+  what: { zh: "还没有加入的成员也能先列出来。", en: "So that members who haven't joined yet can be listed." },
+  says: {
+    none: { zh: "{没有笔记}另外列出团队成员。", en: "{No note} lists further members of the team." },
+    some: { zh: "笔记{<text>}另外列出团队成员。", en: "The note {<text>} lists further members of the team." },
+  },
+  words: [
+    { zh: "名单 成员表 通讯录 花名册 找不到成员", en: "roster member list directory expected people" },
+    { zh: "艾特时搜不到新加入的成员", en: "new member missing in mention picker" },
+  ],
+  replaces: [{ key: "team/orbit-board/setting/rosterSource" }],
+});
+
 export const identityModule = contract({
   id: "identity",
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
-  collections: [devices, known],
-  settings: [memberFolder, weeklyFolder],
-  points: [identityReads],
+  collections: [devices, earlierNames, folderMoves, memberFolders, groups, known, people],
+  settings: [memberFolder, rosterNote, weeklyFolder],
+  points: [cardLines, members, identityReads],
   signals: [identityChanged],
   operations: {
     confirmDevice,
+    createGroup,
+    createMember,
+    deleteGroup,
+    deleteMember,
     getIdentity,
+    getCard,
+    importNames: oldNameWriter.team,
+    invite,
+    join,
+    keepFolders,
     linkRecords,
     listAgents,
     listDevices,
     openIdentity,
+    openCard,
+    openMembers,
+    planFolder,
     removeDevice,
     renewDevice,
     setDevice,
+    takeFolder,
     trustDevice,
     unlinkRecords,
     update,
     updateAgent,
+    updateFolders,
+    updateGroup,
     updateKnown,
+    updateMember,
   },
   gives: [
+    cardDialog,
+    identityLink,
+    give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
+    give(oldKinds, { id: "identity.old", feature: "identity.alias", data: { feature: "identity.alias" }, when: team }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
+    command(openMembers, { id: "identity.open-groups", input: { groups: true }, name: { zh: "查看小组", en: "Show groups" }, when: team }),
+    command(openMembers, { when: team }),
     overview,
     page,
+    touching(planFolder, ({ from, to }) => from && to ? [
+      { does: "move", path: from, into: to.slice(0, Math.max(0, to.lastIndexOf("/"))) },
+      { does: "create", path: to },
+    ] : []),
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
+    waitingDevices,
     workspacePart,
   ],
 });

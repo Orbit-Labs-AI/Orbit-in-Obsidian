@@ -55,7 +55,7 @@ export function oldPassages(_look: Look): OldKind<typeof passages> {
       for (const item of remarks) if ("remark" in item && item.remark.path && hints.test(item.remark.path)) yield item;
       for (const item of hintRemarks) yield item;
       let work = 0;
-      for (const { root, place, on, hidden } of roots) {
+      for (const { root, place, on, hidden } of [...roots].sort((a, b) => a.root.id.localeCompare(b.root.id))) {
         if (++work % 64 === 0) await source.pause();
         const current = root.state.values.anchor;
         if (!plain(current) || current.kind !== "range") continue;

@@ -1,18 +1,19 @@
 import { fields } from "../../../contracts/editor.ts";
-import { copyLink, type Item, type Message, type Reading } from "../../../contracts/forge.ts";
+import type { Item, Message, Reading } from "../../../contracts/forge.ts";
 import {
   createComment, react, reactions, refusals, reviewPull, updateItem, type Account, type Reaction,
 } from "../../../contracts/forge-act.ts";
-import { Refusal, type Context, type Stay } from "../../../kernel/index.ts";
+import { Refusal, type Context, type Of, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Native, PlainField, StateMark, Thread,
-  asWritten, h, screens, sentence, state, toast,
-  type Child, type From, type Life, type ThreadEntry, type ThreadEntryAction, type Words,
+  ActionRow, AlertBar, Button, FilterChip, Native, PlainField, StateMark, Thread,
+  UnfoldingAction, asWritten, h, menu, pair, popover, screens, sentence, state,
+  type Child, type From, type Life, type State, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { commentAct, createComposerSender, reviewAct } from "../acts/words.ts";
-import { urlOf, type CopyTarget } from "../display.ts";
+import { copyItemLink, openWeb, urlOf, type CopyTarget } from "../display.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
+import { openMergeDialog } from "./merge.ts";
 
 const REACTION_KEYS = Object.keys(reactions) as readonly Reaction[];
 
@@ -29,12 +30,12 @@ const words = {
   requestChanges: ["要求修改", "Request changes"],
   placeholder: ["写下评论…", "Write a comment…"],
   copyLink: ["复制链接", "Copy link"],
-  copied: ["已复制链接", "Link copied"],
   openWeb: ["在浏览器中打开", "Open on GitHub"],
   approved: ["已通过", "Approved"],
   changesRequested: ["要求修改", "Changes requested"],
   commented: ["已评论", "Commented"],
-  addLabel: ["标签", "Label"],
+  labels: ["标签", "Labels"],
+  merge: ["合并拉取请求", "Merge pull request"],
   addLabelBtn: ["添加标签", "Add label"],
   requestReviewer: ["请人审阅", "Request reviewer"],
   reviewerHint: ["GitHub 用户名", "GitHub username"],
@@ -55,7 +56,8 @@ export function createTalkPart(
   ctx: Context,
   stay: Stay,
   session: Session,
-  _life: Life,
+  life: Life,
+  element: HTMLElement,
   repo: string,
   number: number,
   renderText: (el: HTMLElement, text: string, life: Life) => void,
@@ -105,57 +107,25 @@ export function createTalkPart(
     return fn;
   };
 
-  const toggleReaction = (reaction: Reaction, currentlyMine: boolean) => async ({ event }: From) => {
+  const failure = (err: unknown) => { actError.value = pair(err instanceof Refusal ? err.says : refusals.unsure); };
+  const toggleReaction = async (reaction: Reaction, on: boolean, event: Event) => {
     const account = session.account;
-    if (!account) { actError.value = [refusals.account.zh, refusals.account.en]; return; }
+    if (!account) { actError.value = pair(refusals.account); return; }
     actError.value = null;
-    const input = { account, repository: repo, number, reaction, on: !currentlyMine };
+    const input = { account, repository: repo, number, reaction, on };
     try {
-      const ui = ctx.use(screens);
-      await stay.call(react, input, {
-        key: keyOf(react, input, `${reaction}:${!currentlyMine}:${ctx.now()}`),
-        press: ui.pressed(event),
-      });
-    } catch (err) {
-      actError.value = err instanceof Refusal ? [err.says.zh, err.says.en] : [refusals.unsure.zh, refusals.unsure.en];
-    }
+      await stay.call(react, input, { key: keyOf(react, input, ctx.now()), press: ctx.use(screens).pressed(event) });
+    } catch (err) { failure(err); }
   };
 
-  const applyLabel = (item: Item, label: string, on: boolean) => async ({ event }: From) => {
-    const account = session.account;
-    const clean = label.trim();
-    if (!account || !clean) return;
-    actError.value = null;
-    const input = { account, repository: repo, number, title: item.title, change: { label: clean, on } };
-    try {
-      const ui = ctx.use(screens);
-      await stay.call(updateItem, input, {
-        key: keyOf(updateItem, input, `label:${clean}:${on}:${ctx.now()}`),
-        press: ui.pressed(event),
-      });
-      if (on) labelInput.value = "";
-    } catch (err) {
-      actError.value = err instanceof Refusal ? [err.says.zh, err.says.en] : [refusals.unsure.zh, refusals.unsure.en];
+  let chips: { reaction: Reaction; count: number; mine: boolean; on: State<boolean> }[] = [];
+  life.on(element, "click", event => {
+    for (const { reaction, mine, on } of chips) if (on.peek() !== mine) {
+      on.value = mine;
+      void toggleReaction(reaction, !mine, event);
+      break;
     }
-  };
-
-  const askReviewer = (item: Item) => async ({ event }: From) => {
-    const account = session.account;
-    const names = reviewerInput.peek().split(/[,\s]+/).map(s => s.replace(/^@/, "").trim()).filter(Boolean);
-    if (!account || !names.length) return;
-    actError.value = null;
-    const input = { account, repository: repo, number, title: item.title, change: { reviewers: names } };
-    try {
-      const ui = ctx.use(screens);
-      await stay.call(updateItem, input, {
-        key: keyOf(updateItem, input, `rev:${names.join(",")}:${ctx.now()}`),
-        press: ui.pressed(event),
-      });
-      reviewerInput.value = "";
-    } catch (err) {
-      actError.value = err instanceof Refusal ? [err.says.zh, err.says.en] : [refusals.unsure.zh, refusals.unsure.en];
-    }
-  };
+  });
 
   const entryActions = (item: Item, msg: Message): ThreadEntryAction[] => {
     const of: CopyTarget | undefined = msg.id ? (msg.review ? { review: msg.id } : { comment: msg.id }) : undefined;
@@ -165,19 +135,13 @@ export function createTalkPart(
         id: "copy",
         icon: "copy",
         label: words.copyLink,
-        onPress: async ({ event }) => {
-          const ui = ctx.use(screens);
-          await stay.call(copyLink, { repository: repo, number, of }, { press: ui.pressed(event) });
-          toast(ui.here, { key: "forge.copy", text: words.copied });
-        },
+        onPress: ({ event }) => copyItemLink(ctx, stay, event, repo, number, of),
       },
       {
         id: "open",
         icon: "external-link",
         label: words.openWeb,
-        onPress: () => {
-          ctx.use(screens).here.win.peek().open(urlOf(repo, item, of, session.host), "_blank", "noopener,noreferrer");
-        },
+        onPress: () => openWeb(ctx, urlOf(repo, item, of, session.host)),
       },
     ];
   };
@@ -198,10 +162,11 @@ export function createTalkPart(
       lastBase = curBase;
       lastState = item.state;
 
-      const canReview = !!account && item.kind === "pull" && item.state === "open" && !!pull
-        && item.author.toLowerCase() !== account.login.toLowerCase();
-
-      const reactionMap = new Map((item.facts?.reactions ?? []).map(r => [r.reaction, r]));
+      const openPull = item.kind === "pull" && item.state === "open" && pull;
+      const canReview = !!account && openPull && item.author.toLowerCase() !== account.login.toLowerCase();
+      const counts = item.facts?.reactions ?? [];
+      chips = counts.filter(r => r.count > 0).map(r => ({ ...r, mine: !!r.mine, on: state(!!r.mine) }));
+      const merge = account && openPull && !openPull.draft;
       const entries: ThreadEntry[] = reading.conversation.map((message, i) => {
         const badge = reviewLabel(message.review);
         return {
@@ -258,8 +223,9 @@ export function createTalkPart(
         : !account
           ? h(AlertBar, { text: words.signedOut, tone: "ink" })
           : [
-            sentence(words.commentHint, { login: asWritten(account.login), repo: asWritten(repo), n: asWritten(String(number)) }, "side"),
-            canReview && pull && sentence(words.reviewHint, { head: asWritten(pull.head.slice(0, 7)), base: asWritten(pull.base), login: asWritten(account.login) }, "side"),
+            canReview && pull
+              ? sentence(words.reviewHint, { head: asWritten(pull.head.slice(0, 7)), base: asWritten(pull.base), login: asWritten(account.login) }, "side")
+              : sentence(words.commentHint, { login: asWritten(account.login), repo: asWritten(repo), n: asWritten(String(number)) }, "side"),
             reviewDrift.value && h(AlertBar, { text: reviewDrift.value, tone: "warn" }),
             actError.value && h(AlertBar, { text: actError.value, tone: "warn" }),
             ctx.has(fields) && draftKey
@@ -304,26 +270,36 @@ export function createTalkPart(
               : [
                 h(PlainField, { label: words.comment, placeholder: words.placeholder, value: draftText, kind: "words" }),
                 h(ActionRow, { label: words.comment },
-                  h(Button, { label: words.comment, tone: "main", icon: "send", onPress: sendWith("comment"), ...(!draftText.value.trim() ? { blocked: words.placeholder } : {}) }),
+                  h(Button, { label: words.comment, tone: draftText.value.trim() ? "main" : "quiet", icon: "send", onPress: sendWith("comment"), ...(!draftText.value.trim() ? { blocked: words.placeholder } : {}) }),
                   canReview && h(Button, { label: words.approve, icon: "check", onPress: sendWith("approve"), ...(reviewDrift.value ? { blocked: reviewDrift.value } : {}) }),
                   canReview && h(Button, { label: words.requestChanges, icon: "message-square-warning", onPress: sendWith("changes"), ...(reviewDrift.value ? { blocked: reviewDrift.value } : !draftText.value.trim() ? { blocked: words.placeholder } : {}) })),
               ],
           ];
 
-      const editTagsBlock: Child = account && item.state !== "merged" ? [
-        h(ActionRow, { label: words.addLabel },
-          ...item.labels.map(name => h(Button, {
-            key: name,
-            label: asWritten(name),
-            icon: "x",
-            onPress: applyLabel(item, name, false),
-          })),
-          h(PlainField, { label: words.addLabel, placeholder: words.addLabel, value: labelInput, place: "cell", kind: "words" }),
-          h(Button, { label: words.addLabelBtn, icon: "tag", onPress: applyLabel(item, labelInput.peek(), true), ...(!labelInput.value.trim() ? { blocked: words.addLabel } : {}) })),
-        ctx.workspace.kind === "team" && item.kind === "pull" && item.state === "open" && h(ActionRow, { label: words.requestReviewer },
-          h(PlainField, { label: words.requestReviewer, placeholder: words.reviewerHint, value: reviewerInput, place: "cell", kind: "words" }),
-          h(Button, { label: words.askBtn, icon: "user-plus", onPress: askReviewer(item), ...(!reviewerInput.value.trim() ? { blocked: words.reviewerHint } : {}) })),
-      ] : null;
+      const edit = (review: boolean) => {
+        const label = review ? words.requestReviewer : words.labels, icon = review ? "user-plus" : "tag";
+        const value = review ? reviewerInput : labelInput, hint = review ? words.reviewerHint : words.addLabelBtn;
+        return h(Button, { label, icon, onPress: popover({ title: label, draw: close => {
+          const update = (change: Of<typeof updateItem.input>["change"]) => async ({ event }: From) => {
+            if (!account) return;
+            const input = { account, repository: repo, number, title: item.title, change };
+            actError.value = null;
+            try {
+              await stay.call(updateItem, input, { key: keyOf(updateItem, input, ctx.now()), press: ctx.use(screens).pressed(event) });
+              value.value = "";
+              close();
+            } catch (err) { failure(err); }
+          };
+          const typed = value.value.trim(), reviewers = typed.split(/[,\s]+/).map(s => s.replace(/^@/, "")).filter(Boolean);
+          return [
+            !review && item.labels.map(name => h(Button, { key: name, label: asWritten(name), icon: "x", onPress: update({ label: name, on: false }) })),
+            h(PlainField, { label, value, placeholder: hint }),
+            h(Button, { label: review ? words.askBtn : words.addLabelBtn, icon,
+              ...(!(review ? reviewers.length : typed) && { blocked: hint }),
+              onPress: update(review ? { reviewers } : { label: typed, on: true }) }),
+          ];
+        } }) });
+      };
 
       return [
         statusBar,
@@ -332,18 +308,15 @@ export function createTalkPart(
           ? h(Native, { key: `body:${reading.checked}`, mount: (el: HTMLElement, bLife: Life) => renderText(el, item.body!, bLife) })
           : sentence(words.noBody, {}, "side"),
         h(ActionRow, { label: words.reactions },
-          ...REACTION_KEYS.map(key => {
-            const existing = reactionMap.get(key);
-            const mine = !!existing?.mine;
-            const count = existing?.count ?? 0;
-            return h(Button, {
-              key,
-              label: asWritten(count ? `${reactions[key]} ${count}` : reactions[key]),
-              tone: mine ? "main" : "quiet",
-              onPress: toggleReaction(key, mine),
-            });
-          })),
-        editTagsBlock,
+          merge && h(Button, { label: words.merge, icon: "git-merge",
+            tone: pull.merges === "clean" && (ctx.workspace.kind === "solo" || pull.decision !== "changes") && !draftText.value ? "main" : "quiet",
+            onPress: () => openMergeDialog(ctx, stay, session, repo, item, account) }),
+          account && item.state !== "merged" && edit(false),
+          account && ctx.workspace.kind === "team" && openPull && edit(true),
+          ...chips.map(({ reaction, count, on }) => h(FilterChip, { key: reaction, label: asWritten(reactions[reaction]), count, on })),
+          h(UnfoldingAction, { label: words.reactions, icon: "smile-plus", words: "icon",
+            onPress: menu(REACTION_KEYS.map(id => ({ id, label: asWritten(reactions[id]),
+              onPress: ({ event }) => toggleReaction(id, !counts.find(r => r.reaction === id)?.mine, event) }))) })),
         !!entries.length && h(Thread, { label: words.description, entries }),
         composerBlock,
       ];

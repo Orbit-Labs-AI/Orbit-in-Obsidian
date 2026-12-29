@@ -1,9 +1,9 @@
 import { createElement, createRef } from "preact";
-import { component, derived, state, type State } from "../../component.ts";
+import { component, derived, state, type State, type Ui } from "../../component.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, composing, openLayer, type Layer } from "../../layers.ts";
+import { claimKeys, composing, openLayer, type Layer, type LayerOptions } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import type { PickerDraft } from "./draft.ts";
@@ -22,6 +22,10 @@ export type Matches = { readonly rows: readonly PickerOption[]; readonly total: 
 const ROW_ESTIMATE_PX = 42;
 const BUFFER_ROWS = 6;
 const MAX_RECENT = 5;
+const CREATE_OPTION = "__create__";
+/** So many seals stand in a bar; how many more there are is a number. */
+const IN_BAR = 3;
+const isStill = (place: string) => place === "cell" || place === "bar";
 
 const encodeOptId = (id: string): string => {
   let out = "";
@@ -38,6 +42,7 @@ export type PickerPerson = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
   readonly away?: Words | undefined;
   readonly status?: "ready" | "off" | undefined;
@@ -100,6 +105,7 @@ type ListProps = {
   readonly showSearch: boolean;
   readonly inline: boolean;
   readonly recentKey?: string | undefined;
+  readonly similar?: boolean | undefined;
   readonly index?: MatchIndex<PickerOption> | undefined;
   readonly thinking?: State<string> | undefined;
   readonly onClose: ((reason?: "done" | "closed" | "escape") => void) & Pick<CloseSlip, "hold">;
@@ -116,9 +122,9 @@ type ListProps = {
   readonly onSelect: (option: PickerOption, event: Event) => void;
 });
 
-function optionTitle(option: PickerOption, say: (words: Words) => string) {
+function optionTitle(option: PickerOption, say: (words: Words) => string, separateDetail = false, hidden = false) {
   const p = option.person;
-  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, left: p.left, seal: true });
+  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: separateDetail ? undefined : p.behalf, model: separateDetail ? undefined : p.model, hue: p.hue, left: p.left, seal: true, words: hidden ? "hidden" : "shown" });
   if (option.state) return createElement(StateMark, { state: option.state, label: option.label });
   return [option.icon && createElement(Icon, { name: option.icon }), createElement("span", { class: "orbit" }, say(option.label))];
 }
@@ -138,6 +144,7 @@ export const PickerList = component({
     done: ["完成", "Done"],
     cancel: ["取消", "Cancel"],
     thinking: ["思考档位", "Thinking level"],
+    owner: ["{owner} 的 Agent", "{owner}’s agent"],
     ready: ["就绪", "ready"],
     off: ["离线", "off"],
     unresolved: ["尚未配置，暂无法请求", "Not configured; cannot be asked"],
@@ -193,20 +200,21 @@ export const PickerList = component({
   });
 
   const matched = derived(() => {
-    const { query, recentKey, results } = ui.props.value.spec;
+    const { query, recentKey, results, similar = true } = ui.props.value.spec;
     if (results) return results();
     const q = query.value;
     const opts = allOptions.value;
     const byId = new Map(opts.map(o => [o.id, o]));
     const recentIds = readRecent(ui.host.keep, recentKey);
     const res = matcher.value.searchDetailed(q, { limit: MAX_ROWS + 1, recentIds });
-    const rows: PickerOption[] = [];
+    const rows: PickerOption[] = [], folded = foldText(q).trim();
     for (const hit of res.hits) {
+      if (!similar && hit.reason !== "reading" && !foldText(hit.matchedText).includes(folded)) continue;
       const opt = hit.entry.data ?? byId.get(hit.id);
       if (opt) rows.push(opt);
     }
     const capped = rows.length > MAX_ROWS;
-    return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: res.total, capped };
+    return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: similar ? res.total : rows.length, capped };
   });
 
   const effectiveRefused = (option: PickerOption): Words | undefined => {
@@ -251,15 +259,24 @@ export const PickerList = component({
     if (!multiple) onClose("done");
   };
 
-  const resetScroll = () => {
+  const search = (query: State<string>, value: string) => {
+    query.value = value;
+    activeId.value = null;
     scrollTop.value = 0;
     if (listRef.current) listRef.current.scrollTop = 0;
+  };
+  const inList = (target: Node | null) => !!target && (target === inputRef.current || listRef.current?.contains(target));
+  const clearSearch = (target: Node | null) => {
+    const { inline, query } = ui.props.peek().spec;
+    if (draft || inline || !query.peek() || !inList(target)) return false;
+    search(query, "");
+    return true;
   };
 
   const moveActive = (delta: number) => {
     const rows = matched.peek().rows;
     const createAllowed = canCreate.peek();
-    const ids = [...rows.map(r => r.id), ...(createAllowed ? ["__create__"] : [])];
+    const ids = [...rows.map(r => r.id), ...(createAllowed ? [CREATE_OPTION] : [])];
     if (!ids.length) return;
     const cur = activeId.peek() ?? ids[0] ?? null;
     const idx = cur ? ids.indexOf(cur) : -1;
@@ -268,7 +285,7 @@ export const PickerList = component({
     activeId.value = next;
     const box = listRef.current;
     if (box && rows.length > 40) {
-      if (next === "__create__") {
+      if (next === CREATE_OPTION) {
         const target = Math.max(0, box.scrollHeight - box.clientHeight);
         box.scrollTop = target;
         scrollTop.value = target;
@@ -293,33 +310,16 @@ export const PickerList = component({
     const { inline, query, onClose, onBackspaceEmpty } = ui.props.peek().spec;
     const { key } = event;
     const target = event.target as Node | null;
-    const fromList = target === inputRef.current || Boolean(target && listRef.current?.contains(target));
     if (key === "Escape") {
-      if (!draft && !inline && query.peek() && fromList) {
-        event.preventDefault();
-        event.stopPropagation();
-        query.value = "";
-        activeId.value = null;
-        resetScroll();
-        return;
-      }
       event.preventDefault();
       event.stopPropagation();
-      if (!draft?.busy.peek()) onClose("escape");
+      if (!clearSearch(target) && !draft?.busy.peek()) onClose("escape");
       return;
     }
-    if (!fromList) return;
-    if (inline && (key === " " || key === "Home" || key === "End" || key === "ArrowLeft" || key === "ArrowRight")) {
-      return;
-    }
-    if (key === "ArrowDown") {
+    if (!inList(target)) return;
+    if (key === "ArrowDown" || key === "ArrowUp") {
       event.preventDefault();
-      moveActive(1);
-      return;
-    }
-    if (key === "ArrowUp") {
-      event.preventDefault();
-      moveActive(-1);
+      moveActive(key === "ArrowDown" ? 1 : -1);
       return;
     }
     if (key === "Backspace" && !query.peek() && onBackspaceEmpty) {
@@ -328,9 +328,9 @@ export const PickerList = component({
     }
     if (key === "Enter" || (inline && key === "Tab")) {
       const rows = matched.peek().rows;
-      const cur = activeId.peek() ?? rows[0]?.id ?? (canCreate.peek() ? "__create__" : null);
+      const cur = activeId.peek() ?? rows[0]?.id ?? (canCreate.peek() ? CREATE_OPTION : null);
       if (!cur) return;
-      if (cur === "__create__") {
+      if (cur === CREATE_OPTION) {
         event.preventDefault();
         triggerCreate(event);
         return;
@@ -345,16 +345,7 @@ export const PickerList = component({
 
   claimKeys(ui.ground, ui.life, event => {
     if (event.key !== "Escape" || composing(event)) return false;
-    const { inline, query } = ui.props.peek().spec;
-    if (draft || inline || !query.peek()) return false;
-    const active = ui.ground.win.peek().document.activeElement;
-    if (active && (active === inputRef.current || listRef.current?.contains(active))) {
-      query.value = "";
-      activeId.value = null;
-      resetScroll();
-      return true;
-    }
-    return false;
+    return clearSearch(ui.ground.win.peek().document.activeElement);
   });
 
   let sized = false;
@@ -372,10 +363,10 @@ export const PickerList = component({
     const chosen = (id: string) => draft?.chosen(id) ?? selected!.has(id);
     const showBox = !inline && (showSearch || allOptions.value.length > SEARCH_ABOVE);
     const createAllowed = canCreate.value;
-    const curId = activeId.value && (activeId.value === "__create__" ? createAllowed : rows.some(r => r.id === activeId.value))
+    const curId = activeId.value && (activeId.value === CREATE_OPTION ? createAllowed : rows.some(r => r.id === activeId.value))
       ? activeId.value
-      : (rows[0]?.id ?? (createAllowed ? "__create__" : null));
-    const optIdOf = (id: string) => id === "__create__" ? ui.id("opt-create") : ui.id(`opt-v-${encodeOptId(id)}`);
+      : (rows[0]?.id ?? (createAllowed ? CREATE_OPTION : null));
+    const optIdOf = (id: string) => id === CREATE_OPTION ? ui.id("opt-create") : ui.id(`opt-v-${encodeOptId(id)}`);
     const activeDomId = curId ? optIdOf(curId) : undefined;
     const searching = query.value.trim().length > 0;
 
@@ -384,8 +375,15 @@ export const PickerList = component({
     const visibleCount = virtual ? Math.ceil(viewHeight.value / ROW_ESTIMATE_PX) + BUFFER_ROWS * 2 : rows.length;
     const endIdx = virtual ? Math.min(rows.length, startIdx + visibleCount) : rows.length;
     const slice = rows.slice(startIdx, endIdx);
-    const padTop = virtual ? startIdx * ROW_ESTIMATE_PX : 0;
-    const padBottom = virtual ? Math.max(0, (rows.length - endIdx) * ROW_ESTIMATE_PX) : 0;
+    const spacer = (count: number) => virtual && count > 0 && createElement("div", {
+      class: "orbit", style: { blockSize: `${count * ROW_ESTIMATE_PX}px` }, "aria-hidden": "true",
+    });
+    const optionAttrs = (id: string) => ({
+      key: id, id: optIdOf(id), "data-opt": id, role: "option",
+      onPointerMove: (event: PointerEvent) => {
+        if (event.pointerType === "mouse" && activeId.peek() !== id) activeId.value = id;
+      },
+    });
 
     const activeOption = rows.find(r => r.id === curId) ?? rows.find(r => chosen(r.id));
     const thinkingLevels = activeOption?.thinkingLevels;
@@ -412,23 +410,14 @@ export const PickerList = component({
           "aria-controls": ui.id("listbox"),
           "aria-autocomplete": "list",
           "aria-activedescendant": activeDomId,
-          onInput: (event: InputEvent) => {
-            query.value = (event.currentTarget as HTMLInputElement).value;
-            activeId.value = null;
-            resetScroll();
-          },
+          onInput: (event: InputEvent) => search(query, (event.currentTarget as HTMLInputElement).value),
         }),
         query.value.length > 0 && createElement(UnfoldingAction, {
           icon: "x",
           label: ["清除搜索", "Clear search"],
           words: "icon",
           toward: "start",
-          onPress: () => {
-            query.value = "";
-            activeId.value = null;
-            resetScroll();
-            inputRef.current?.focus();
-          },
+          onPress: () => { search(query, ""); inputRef.current?.focus(); },
         })),
       createElement("div", {
         ...ui.at("listbox"),
@@ -442,50 +431,48 @@ export const PickerList = component({
         "aria-activedescendant": showBox ? undefined : activeDomId,
         onScroll: virtual ? (event: Event) => { scrollTop.value = (event.currentTarget as HTMLDivElement).scrollTop; } : undefined,
       },
-      padTop > 0 && createElement("div", { class: "orbit", style: { blockSize: `${padTop}px` }, "aria-hidden": "true" }),
+      spacer(startIdx),
       slice.map(option => {
         const refused = effectiveRefused(option);
         const isChosen = chosen(option.id), blocked = refused ?? draft?.limit(option.id);
         const isActive = curId === option.id;
-        const optDomId = optIdOf(option.id);
+        const attrs = optionAttrs(option.id);
         const grp = option.group ? ui.say(option.group) : null;
         const showGrp = !searching && grp !== null && grp !== lastGroup;
         if (grp !== null) lastGroup = grp;
-        const p = option.person;
+        const p = option.person, name = p?.name ?? ui.say(option.label);
+        const detail = [
+          refused && ui.say(refused),
+          p?.away && ui.say(p.away),
+          p?.kind === "agent" && p.behalf && ui.say(fill(ui.words("owner"), { owner: p.behalf })),
+          p?.status && ui.say(p.status),
+          p?.model,
+          option.note && ui.say(option.note),
+        ].filter(Boolean).join(" · ");
         return [
           showGrp && createElement("div", { ...ui.at("group"), key: `g:${grp}`, role: "presentation" }, grp),
           createElement("div", {
             ...ui.at("option", { on: isActive, chosen: isChosen, refused: Boolean(blocked) }),
-            key: option.id,
-            id: optDomId,
-            "data-opt": option.id,
-            role: "option",
+            ...attrs,
             "aria-selected": isChosen,
             "aria-disabled": blocked ? true : undefined,
-            "aria-describedby": refused ? `${optDomId}-why` : undefined,
-            onPointerMove: (event: PointerEvent) => { if (event.pointerType === "mouse" && activeId.peek() !== option.id) activeId.value = option.id; },
+            "aria-describedby": refused ? `${attrs.id}-why` : undefined,
             onMouseDown: inline ? (event: MouseEvent) => { event.preventDefault(); } : undefined,
             onClick: (event: Event) => { if (!blocked) pickOption(option, event); },
           },
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),
-            createElement("span", ui.at("title"),
-                  optionTitle(option, ui.say),
-              p?.status && createElement("span", ui.at("status", { status: p.status }), ui.say(p.status)),
-              p?.away && createElement("span", ui.at("away"), ui.say(p.away))),
-            option.note && createElement("span", ui.at("note"), ui.say(option.note)),
-            refused && createElement("span", { ...ui.at("refused"), id: `${optDomId}-why` }, ui.say(refused)))),
+            createElement("span", { ...ui.at("title"), title: name }, optionTitle(option, ui.say, true)),
+            detail && createElement("span", {
+              ...ui.at("note", { refused: !!refused, away: !!p?.away, status: p?.status }), title: detail, id: refused ? `${attrs.id}-why` : undefined,
+            }, detail))),
         ];
       }),
-      padBottom > 0 && createElement("div", { class: "orbit", style: { blockSize: `${padBottom}px` }, "aria-hidden": "true" }),
+      spacer(rows.length - endIdx),
       createAllowed && createElement("div", {
-        ...ui.at("option", { on: curId === "__create__", create: true }),
-        key: "__create__",
-        id: ui.id("opt-create"),
-        "data-opt": "__create__",
-        role: "option",
+        ...ui.at("option", { on: curId === CREATE_OPTION, create: true }),
+        ...optionAttrs(CREATE_OPTION),
         "aria-selected": false,
-        onPointerMove: (event: PointerEvent) => { if (event.pointerType === "mouse") activeId.value = "__create__"; },
         onClick: triggerCreate,
       },
       createElement("span", ui.at("tick"), createElement(Icon, { name: "plus" })),
@@ -501,12 +488,97 @@ export const PickerList = component({
   };
 });
 
+export const pickerFieldProps = {
+  label: s.words(),
+  place: s.preset(s.choice("dialog", "settings", "cell"), "dialog"),
+  placeholder: s.optional(s.words()),
+  note: s.optional(s.words()),
+  problem: s.optional(s.words()),
+  locked: s.optional(s.words()),
+  scope: s.optional(s.choice("team", "person", "device")),
+  onReset: s.optional(s.act()),
+  changed: s.optional(s.own<ForeignEdit>()),
+  first: s.preset(s.flag(), false),
+};
+
+const pickerPlace = s.preset(s.choice("dialog", "settings", "cell", "bar"), "dialog");
+
+export function pickerField(
+  ui: Ui<Omit<typeof pickerFieldProps, "place"> & { readonly place: typeof pickerFieldProps.place | typeof pickerPlace }, {}>,
+  popup: "listbox" | "dialog",
+  prepare: () => Pick<LayerOptions, "draw" | "onClose">,
+  hintText?: () => string | null,
+) {
+  const ids = fieldIds(ui), triggerRef = createRef<HTMLButtonElement>(), open = state(false);
+  let layer: Layer | null = null, told = false;
+  const openSlip = () => {
+    if (ui.props.peek().locked || !triggerRef.current) return;
+    if (layer?.open) return layer.close("closed");
+    const { draw, onClose } = prepare();
+    const opened = openLayer(ui.ground, ui.life, {
+      kind: "popover",
+      anchor: triggerRef.current,
+      draw,
+      onClose: reason => {
+        if (layer !== opened) return;
+        layer = null;
+        open.value = false;
+        onClose?.(reason);
+      },
+    });
+    if (opened) {
+      layer = opened;
+      open.value = true;
+    }
+  };
+
+  ui.drawn(() => {
+    if (told || !triggerRef.current) return;
+    told = true;
+    hint(ui.ground, ui.life, triggerRef.current, {
+      text: hintText ?? (() => {
+        const { locked } = ui.props.peek();
+        return locked ? ui.say(locked) : null;
+      }),
+    });
+  });
+
+  const controls = (multiple = false) => {
+    const { label, place, note, problem, locked, scope, onReset, changed, first } = ui.props.value;
+    const frame = {
+      label, place: place === "bar" ? "cell" as const : place, note, problem, locked, scope, onReset, changed,
+      framed: false, invalid: Boolean(problem),
+      controlId: ids.control, labelId: ids.label, noteId: ids.note, lockedId: ids.locked, problemId: ids.problem,
+    };
+    const trigger = {
+      ref: triggerRef,
+      id: ids.control,
+      type: "button",
+      "aria-expanded": open.value,
+      "aria-haspopup": popup,
+      "aria-labelledby": `${ids.label} ${ui.id(multiple ? "add-text" : "val")}`,
+      "aria-describedby": describedOf(ids, frame),
+      "aria-disabled": locked ? true : undefined,
+      "aria-invalid": problem ? true : undefined,
+      "data-first": first ? "" : undefined,
+      onClick: openSlip,
+      onKeyDown: (event: KeyboardEvent) => {
+        if (composing(event)) return;
+        if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
+      },
+    } as const;
+    return { frame, trigger };
+  };
+  const close = (reason: "done" | "closed" | "escape" = "closed") => layer?.close(reason);
+  return { triggerRef, open, controls, close };
+}
+
 export const Picker = component({
   id: "picker",
   name: ["选择器", "Picker"],
   purpose: ["支持单选、多选、新建和行内 @ / / 补全的可搜索选择器；团队中显示休假与 Agent 状态，个人空间不出现团队成员。", "Searchable single- or multi-value selector and inline @ / / completion list; shows away status in teams and omits team members when alone."],
   props: {
-    label: s.words(),
+    ...pickerFieldProps,
     options: s.own<PickerSource>(),
     value: s.optional(s.bound(s.text())),
     selected: s.optional(s.bound(s.list(s.text()))),
@@ -515,25 +587,22 @@ export const Picker = component({
     workspace: s.preset(s.choice("team", "personal"), "team"),
     omitWhenAlone: s.preset(s.flag(), false),
     wakeableOnly: s.preset(s.flag(), false),
-    place: s.preset(s.choice("dialog", "settings", "cell"), "dialog"),
-    placeholder: s.optional(s.words()),
-    note: s.optional(s.words()),
-    problem: s.optional(s.words()),
-    locked: s.optional(s.words()),
-    scope: s.optional(s.choice("team", "person", "device")),
+    /** In a cell the value itself is the press: no frame, arrow or plus stands there, and nothing where there is no value. A bar shows only the seals. */
+    place: pickerPlace,
     clearable: s.preset(s.flag(), false),
     searchable: s.preset(s.flag(), false),
+    /** Whether a word that is only similar is found too. Off where anybody may write a name of his own: a new one is never taken for another. */
+    similar: s.preset(s.flag(), true),
     recentKey: s.optional(s.text()),
     index: s.optional(s.own<MatchIndex<PickerOption>>()),
     thinking: s.optional(s.bound(s.text())),
     onCreate: s.optional(s.own<(query: string) => PickerOption | string | void>()),
     nameOf: s.optional(s.own<(id: string) => PickerName | undefined>()),
-    onPick: s.optional(s.act<[option: PickerOption]>()),
-    onReset: s.optional(s.act()),
-    changed: s.optional(s.own<ForeignEdit>()),
+    onPick: s.optional(s.act<[option: PickerOption, event: Event]>()),
+    /** The list has closed: for a value that is written once, after all presses. */
+    onClose: s.optional(s.act()),
     inline: s.preset(s.flag(), false),
     inlineQuery: s.optional(s.bound(s.text())),
-    first: s.preset(s.flag(), false),
   },
   words: {
     choose: ["请选择", "Choose"],
@@ -557,20 +626,12 @@ export const Picker = component({
     locked: ["锁定只读并展示原因", "Locked with visible reason"],
     wrong: ["校验有误且不移动邻居", "Invalid with zero layout shift"],
     inline: ["行内 @ 补全（空格不选中）", "Inline @ completion (Space stays in text)"],
+    cell: ["在一格里，值本身就是按钮", "In a cell, where the value itself is the press"],
+    bar: ["在标题栏里，只有首字", "In a title bar, only the seals"],
   },
 }, ui => {
-  const ids = fieldIds(ui);
-  const triggerRef = createRef<HTMLButtonElement>();
-  const open = state(false);
   const query = state("");
   const extraOptions = state<readonly PickerOption[]>([]);
-  let layer: Layer | null = null;
-  let told = false;
-
-  const closeLayer = (reason: "done" | "closed" | "escape" = "closed") => {
-    layer?.close(reason);
-  };
-
   const resolvedOptions = (): readonly PickerOption[] => {
     const { options, kind, workspace, wakeableOnly } = ui.props.value;
     const base = typeof options === "function" ? options() : options;
@@ -586,7 +647,7 @@ export const Picker = component({
     return v ? [v] : [];
   };
 
-  const selectOption = (option: PickerOption) => {
+  const selectOption = (option: PickerOption, event: Event) => {
     const { multiple, selected, value, onPick } = ui.props.peek();
     if (multiple && selected) {
       const cur = selected.peek();
@@ -594,19 +655,17 @@ export const Picker = component({
     } else if (value) {
       value.value = option.id;
     }
-    onPick?.(option);
+    onPick?.(option, event);
   };
 
   const handleCreate = (raw: string): PickerOption | string | void => {
     const { onCreate } = ui.props.peek();
     if (!onCreate) return;
     const res = onCreate(raw);
-    if (res && typeof res === "object") {
-      extraOptions.value = [...extraOptions.peek(), res];
-      return res;
-    }
-    const id = typeof res === "string" ? res : raw.toLowerCase().replace(/\s+/g, "-");
-    const created: PickerOption = { id, label: asWritten(raw), icon: "tag" };
+    const created: PickerOption = res && typeof res === "object" ? res : {
+      id: typeof res === "string" ? res : raw.toLowerCase().replace(/\s+/g, "-"),
+      label: asWritten(raw), icon: "tag",
+    };
     extraOptions.value = [...extraOptions.peek(), created];
     return created;
   };
@@ -617,155 +676,88 @@ export const Picker = component({
     const cur = selected.peek();
     if (!cur.length) return;
     const lastId = cur[cur.length - 1]!;
-    const known = new Set(resolvedOptions().map(o => o.id));
-    if (!known.has(lastId)) return;
+    if (!resolvedOptions().some(option => option.id === lastId)) return;
     selected.value = cur.slice(0, -1);
   };
 
-  const openSlip = () => {
-    const { locked } = ui.props.peek();
-    if (locked || !triggerRef.current) return;
-    if (layer?.open) return layer.close("closed");
-    query.value = "";
-    const opened = openLayer(ui.ground, ui.life, {
-      kind: "popover",
-      anchor: triggerRef.current,
-      onClose: () => {
-        if (layer === opened) { layer = null; open.value = false; }
-      },
-      draw: l => {
-        const p = ui.props.value;
-        return createElement("div", ui.at("slip"),
-          createElement(PickerList, {
-            spec: {
-              label: p.label,
-              options: resolvedOptions,
-              kind: p.kind,
-              workspace: p.workspace,
-              wakeableOnly: p.wakeableOnly,
-              multiple: p.multiple,
-              selectedIds: currentIds,
-              query,
-              showSearch: p.searchable,
-              inline: false,
-              recentKey: p.recentKey,
-              index: p.index,
-              thinking: p.thinking,
-              onCreate: p.onCreate ? handleCreate : undefined,
-              onSelect: selectOption,
-              onClose: reason => l.close(reason ?? "closed"),
-              onBackspaceEmpty: removeLast,
-            },
-          }));
-      },
+  /** Whoever is chosen, also one that the choices no longer have. */
+  const chosenNow = (): readonly PickerOption[] => {
+    const { nameOf } = ui.props.value, byId = new Map(resolvedOptions().map(option => [option.id, option]));
+    return currentIds().map((id): PickerOption => {
+      const found = byId.get(id);
+      if (found) return found;
+      const named = nameOf?.(id);
+      if (!named) return { id, label: fill(ui.words("notFound"), { id }) };
+      if (!("label" in named)) return { id, label: named };
+      return { id, label: named.reason ? fill(["{label}（{reason}）", "{label} ({reason})"], { label: named.label, reason: named.reason }) : named.label };
     });
-    if (opened) {
-      layer = opened;
-      open.value = true;
-    }
   };
 
-  ui.drawn(() => {
-    if (told || !triggerRef.current) return;
-    told = true;
-    hint(ui.ground, ui.life, triggerRef.current, {
-      text: () => {
-        const { locked } = ui.props.peek();
-        return locked ? ui.say(locked) : null;
-      },
-    });
+  const list = (inline: boolean, onClose: ListProps["onClose"]) => {
+    const p = ui.props.value;
+    return createElement("div", ui.at(inline ? "inline-wrap" : "slip"),
+      createElement(PickerList, {
+        spec: {
+          label: p.label,
+          options: resolvedOptions,
+          kind: p.kind,
+          workspace: p.workspace,
+          wakeableOnly: p.wakeableOnly,
+          multiple: !inline && p.multiple,
+          selectedIds: currentIds,
+          query: inline ? p.inlineQuery ?? query : query,
+          showSearch: !inline && p.searchable,
+          inline,
+          recentKey: p.recentKey,
+          similar: p.similar,
+          index: p.index,
+          thinking: p.thinking,
+          onCreate: p.onCreate ? handleCreate : undefined,
+          onSelect: selectOption,
+          onClose,
+          ...(inline || isStill(p.place) ? {} : { onBackspaceEmpty: removeLast }),
+        },
+      }));
+  };
+  const { triggerRef, open, controls, close } = pickerField(ui, "listbox", () => {
+    query.value = "";
+    return {
+      draw: layer => list(false, reason => layer.close(reason ?? "closed")),
+      onClose: () => { ui.props.peek().onClose?.(); },
+    };
+  }, () => {
+    const { label, locked, place } = ui.props.peek(), names = place === "bar" ? chosenNow().map(option => ui.say(option.label)) : [];
+    return names.length ? ui.say(fill(["{label}：{names}", "{label}: {names}"], { label, names: asWritten(names.join(ui.say(["、", ", "]))) })) : locked ? ui.say(locked) : null;
   });
 
   return props => {
-    const { label, multiple, kind, workspace, omitWhenAlone, wakeableOnly, place, placeholder, note, problem, locked, scope, clearable, searchable, recentKey, index, thinking, onCreate, onReset, changed, inline, inlineQuery, first } = props;
+    const { multiple, kind, workspace, omitWhenAlone, placeholder, locked, clearable, inline, place } = props;
     if (kind === "people" && workspace === "personal" && omitWhenAlone) return null;
 
-    if (inline) {
-      return createElement("div", ui.at("inline-wrap"),
-        createElement(PickerList, {
-          spec: {
-            label,
-            options: resolvedOptions,
-            kind,
-            workspace,
-            wakeableOnly,
-            multiple: false,
-            selectedIds: currentIds,
-            query: inlineQuery ?? query,
-            showSearch: false,
-            inline: true,
-            recentKey,
-            index,
-            thinking,
-            onCreate: onCreate ? handleCreate : undefined,
-            onSelect: selectOption,
-            onClose: closeLayer,
-          },
-        }));
-    }
+    if (inline) return list(true, close);
 
-    const opts = resolvedOptions();
-    const byId = new Map(opts.map(o => [o.id, o]));
-    const chosenIds = currentIds();
-    const resolveChosen = (id: string): { readonly option: PickerOption; readonly missing: boolean } => {
-      const found = byId.get(id);
-      if (found) return { option: found, missing: false };
-      const named = props.nameOf?.(id);
-      if (named) {
-        if (Array.isArray(named)) return { option: { id, label: named as Words }, missing: true };
-        const detail = named as { readonly label: Words; readonly reason?: Words | undefined };
-        return {
-          option: { id, label: detail.reason ? fill(["{label}（{reason}）", "{label} ({reason})"], { label: detail.label, reason: detail.reason }) : detail.label },
-          missing: true,
-        };
-      }
-      return { option: { id, label: fill(ui.words("notFound"), { id }) }, missing: true };
-    };
-    const chosen = chosenIds.map(resolveChosen);
-    const described = describedOf(ids, { note, locked, problem });
-
+    const chosen = chosenNow(), still = isStill(place), bar = place === "bar";
     const renderValue = (option: PickerOption) => {
-      const title = optionTitle(option, ui.say);
+      const title = optionTitle(option, ui.say, false, bar);
       if (!option.person && option.state) return title;
-      const away = option.person?.away;
-      return createElement("span", ui.at("value-wrap"), title, away && createElement("span", ui.at("away-inline"), ui.say(away)));
+      const away = !bar && option.person?.away;
+      return createElement("span", { ...ui.at("value-wrap"), key: option.id }, title, away && createElement("span", ui.at("away-inline"), ui.say(away)));
     };
 
-    const singleEntry = !multiple ? chosen[0] : undefined;
-    const singleOption = singleEntry?.option;
-    const trigger = {
-      ref: triggerRef,
-      id: ids.control,
-      type: "button",
-      role: "combobox",
-      "aria-expanded": open.value,
-      "aria-haspopup": "listbox",
-      "aria-labelledby": `${ids.label} ${ui.id(multiple ? "add-text" : "val")}`,
-      "aria-describedby": described,
-      "aria-disabled": locked ? true : undefined,
-      "aria-invalid": problem ? true : undefined,
-      "data-first": first ? "" : undefined,
-      onClick: openSlip,
-      onKeyDown: (event: KeyboardEvent) => {
-        if (composing(event)) return;
-        if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
-      },
-    } as const;
+    const singleOption = multiple ? undefined : chosen[0];
+    const { frame, trigger } = controls(multiple && !still);
 
-    return createElement("div", ui.at(undefined, { multiple, open: open.value }),
-      createElement(Field, {
-        label, place, note, problem, locked, scope, onReset, changed,
-        framed: false,
-        invalid: Boolean(problem),
-        controlId: ids.control,
-        labelId: ids.label,
-        noteId: ids.note,
-        lockedId: ids.locked,
-        problemId: ids.problem,
-      },
-      multiple
+    return createElement("div", ui.at(undefined, { multiple, open: open.value, still, bar }),
+      createElement(Field, frame,
+      still
+        ? createElement("button", { ...ui.at("trigger", { still }), ...trigger, role: "combobox" },
+          createElement("span", { ...ui.at("val"), id: ui.id("val") },
+            chosen.slice(0, bar ? IN_BAR : undefined).map(renderValue),
+            bar && chosen.length > IN_BAR && createElement("span", { class: "orbit", key: "rest" }, `+${chosen.length - IN_BAR}`),
+            !chosen.length && createElement("span", { class: "orbit", key: "none", "data-unseen": "" }, ui.say(placeholder ?? "choose"))))
+        : multiple
         ? createElement("div", ui.at("tokens"),
-          chosen.map(({ option: opt }) => createElement(FilterChip, {
+          chosen.map(opt => createElement(FilterChip, {
             key: opt.id,
             label: opt.label,
             onRemove: locked ? undefined : () => {
@@ -773,11 +765,11 @@ export const Picker = component({
               if (s) s.value = s.peek().filter(id => id !== opt.id);
             },
           })),
-            createElement("button", { ...ui.at("add"), ...trigger },
+          createElement("button", { ...ui.at("add"), ...trigger, role: "combobox" },
           createElement(Icon, { name: "plus" }),
           createElement("span", { class: "orbit", id: ui.id("add-text") }, ui.say("add"))))
         : createElement("div", ui.at("single-row"),
-            createElement("button", { ...ui.at("trigger", { empty: !singleOption }), ...trigger },
+          createElement("button", { ...ui.at("trigger", { empty: !singleOption }), ...trigger, role: "combobox" },
           createElement("span", { ...ui.at("val"), id: ui.id("val") },
             singleOption ? renderValue(singleOption) : ui.say(placeholder ?? "choose")),
           createElement("span", ui.at("caret"), createElement(Icon, { name: "chevron-down" }))),

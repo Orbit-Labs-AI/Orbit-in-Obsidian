@@ -56,7 +56,7 @@ describe("frame-elsewhere", () => {
     assert.equal(explained.kind, "elsewhere");
     assert.equal(explained.icon, "monitor");
     assert.deepEqual(explained.text, ["“PDF 视图”要在电脑上使用。", "PDF view works on a computer."]);
-    assert.ok(explained.detail && explained.detail[1].includes("Obsidian’s PDF export"));
+    assert.ok(explained.detail && explained.detail[1].includes("Obsidian 1.16 or newer"));
 
     const place = env.dom.document.createElement("div");
     env.dom.document.body.appendChild(place);
@@ -76,7 +76,7 @@ describe("frame-elsewhere", () => {
     const empty = place.querySelector<HTMLElement>(".orbit-empty-state");
     assert.equal(empty?.dataset.kind, "elsewhere");
     assert.match(place.textContent ?? "", /PDF view works on a computer./);
-    assert.match(place.textContent ?? "", /Obsidian’s PDF export/);
+    assert.match(place.textContent ?? "", /Obsidian 1\.16 or newer/);
 
     const opMay = orbit.me.may(runPdf, {});
     assert.equal(opMay.yes, false);
@@ -88,7 +88,7 @@ describe("frame-elsewhere", () => {
     const refused = goes(offers, wayItem);
     assert.ok(refused instanceof Refusal);
     assert.match(refused.says.en, /Export PDF works on a computer./);
-    assert.match(refused.says.en, /Obsidian’s PDF export/);
+    assert.match(refused.says.en, /Obsidian 1\.16 or newer/);
 
     const told: unknown[] = [];
     const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>();
@@ -103,19 +103,21 @@ describe("frame-elsewhere", () => {
     env.dom.document.body.appendChild(searchHost);
     const sState = search();
     sState.query.value = "PDF";
+    assert.equal(replaceBuiltinPdf.when?.device, undefined);
+    const desktopPdf = { ...replaceBuiltinPdf, name: { zh: "PDF 书签", en: "PDF bookmarks" }, when: { device: "computer" as const } };
     const stopSearch = drawSearch(env.host, {
       stay: {} as never,
       tab: { open: async () => {}, close() {}, settle() {}, fill() {}, refresh() {}, device: { form: "phone", carrier: null } },
       now: sState,
       mod: "Ctrl",
       env: () => ({ workspace: { kind: "solo" }, form: "phone" }),
-      modules: () => [{ id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "", en: "" }, state: "running", takes: [], needs: [], settings: [replaceBuiltinPdf] }],
+      modules: () => [{ id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "", en: "" }, state: "running", takes: [], needs: [], settings: [desktopPdf] }],
       pages: () => new Map([["writing", "writing"]]),
       commands: () => [],
     })(searchHost);
     t.after(stopSearch);
-    assert.match(searchHost.textContent ?? "", /Replace built-in PDF export works on a computer./);
-    assert.match(searchHost.textContent ?? "", /Obsidian’s PDF export/);
+    assert.match(searchHost.textContent ?? "", /PDF bookmarks works on a computer\./);
+    assert.match(searchHost.textContent ?? "", /Obsidian 1\.16 or newer/);
     assert.doesNotMatch(searchHost.textContent ?? "", /only on a computer/);
 
     const stateEl = env.dom.document.createElement("div");
@@ -217,11 +219,14 @@ describe("frame-sight", () => {
 
     const firstRemove = box.querySelector<HTMLButtonElement>(".orbit-setting-list-editor-entry button")!;
     firstRemove.click();
-    assert.equal(env.dom.document.activeElement, box.querySelector(".orbit-setting-list-editor"));
+    const list = box.querySelector(".orbit-setting-list-editor");
+    assert.ok(list && env.dom.document.activeElement === list, "a screen keyboard keeps focus on the list");
 
     hands.value = { form: "tablet", keyboard: "keys" };
     const nextRemove = box.querySelector<HTMLButtonElement>(".orbit-setting-list-editor-entry button")!;
     nextRemove.click();
-    assert.equal(env.dom.document.activeElement, box.querySelector("[data-first]"));
+    const entryField = box.querySelector("input[data-first]");
+    assert.ok(entryField, "the add field is marked as the keyboard focus target");
+    assert.ok(env.dom.document.activeElement === entryField, "physical keys return to the add field");
   });
 });

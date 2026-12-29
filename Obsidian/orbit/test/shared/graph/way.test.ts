@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { test } from "node:test";
 import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 import { wayOf } from "../../../src/shared/graph/way.ts";
@@ -289,15 +290,13 @@ test("closed parents, partially looped parents, empty graphs, and closed focus t
   assert.deepEqual(wayOf(readGraph([task("a")], { today }), "missing"), []);
 });
 
-test("wayOf finishes well within budget on 2,000 tasks", { tags: ["graph.path-rows"] }, () => {
+test("wayOf walks once through 2,000 tasks", { tags: ["graph.path-rows"] }, t => {
   const tasks: GraphTask[] = [];
   for (let i = 0; i < 2000; i += 1) {
     tasks.push(task(`T-${String(i).padStart(4, "0")}`, i % 20 === 0 ? {} : { prerequisites: [`T-${String(i - 1).padStart(4, "0")}`] }));
   }
   const read = readGraph(tasks, { today });
-  const start = performance.now();
-  const rows = wayOf(read, null);
-  const elapsed = performance.now() - start;
+  const steps = countSteps(), rows = wayOf(read, null);
+  assertSteps(t, steps() / tasks.length, 100, "the way through 2,000 tasks, for each task");
   assert.equal(rows.length, 20);
-  assert.ok(elapsed < 50, `wayOf took ${elapsed.toFixed(1)} ms`);
 });

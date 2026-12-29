@@ -1,5 +1,5 @@
 import { reasons, requests } from "../../contracts/agent.ts";
-import { answerOf, chats, getChat, limits, turns, type TurnKey } from "../../contracts/alphaino.ts";
+import { answerOf, chats, getChat, inChat, limits, memberChat, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { answers } from "../../contracts/answer.ts";
 import type { Reader } from "../../contracts/context.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
@@ -38,8 +38,10 @@ export async function history(context: Context, as: Reader, ask: Ask, turn: Turn
   const question = as.get(turns, turn);
   if (!question) return;
   const { chat, files } = question;
-  if (ask.asker !== context.me || ask.to.person !== context.me || ask.answer !== "reply" || !question.$.private || question.after ||
-    !chat || question.wordsDigest !== digest(ask.words) || question.words.length !== ask.words.length) throw new Refusal("changed", reasons.changed);
+  const parent = chat && as.get(chats, chat), shared = !question.$.private;
+  if (ask.asker !== context.me || ask.to.person !== context.me || ask.answer !== "reply" || question.after ||
+    !chat || !parent || !inChat(question, parent) || shared && (!memberChat(parent) || parent.member !== context.me || context.workspace.kind !== "team" || ask.about.length !== 1) ||
+    question.wordsDigest !== digest(ask.words) || question.words.length !== ask.words.length) throw new Refusal("changed", reasons.changed);
   const seen = [question], pages: Of<typeof getChat.input>[] = [];
   const page = async (before: TurnKey) => {
     const input = { chat, before, budget: limits.history };
@@ -47,7 +49,7 @@ export async function history(context: Context, as: Reader, ask: Ask, turn: Turn
     pages.push(input);
     for (const entry of out.turns) {
       const row = as.get(turns, entry.turn);
-      if (!row?.$.private) throw new Refusal("changed", reasons.changed);
+      if (!row || !inChat(row, parent)) throw new Refusal("changed", reasons.changed);
       seen.push(row);
     }
     return out;
@@ -67,8 +69,8 @@ export async function history(context: Context, as: Reader, ask: Ask, turn: Turn
     if (!prefix) throw new Refusal("changed", reasons.changed);
   }
   return {
-    ...await forModel(await page(turn), limits.history - ask.words.length - prefix.length, page), turn, files, prefix, from,
-    current: () => pages.every(input => as.may(getChat, input).yes) && !!as.get(chats, chat)?.$.private &&
+    ...await forModel(await page(turn), limits.history - ask.words.length - prefix.length, page), chat, turn, files, prefix, from, shared,
+    current: () => pages.every(input => as.may(getChat, input).yes) && as.get(chats, chat)?.$.revision === parent.$.revision &&
       seen.every(one => as.get(turns, one.turn)?.$.revision === one.$.revision) &&
       (!from || as.get(answers, from)?.$.revision === kept?.$.revision && as.get(requests, from)?.on[0] === turn),
   };

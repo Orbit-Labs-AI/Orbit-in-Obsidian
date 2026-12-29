@@ -27,6 +27,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | Page | Question |
 | --- | --- |
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
+| [Talk with the others](guide/talk.md) | How do I reach somebody, and where do I read the answer? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 | [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
@@ -38,7 +39,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | Page | What it tells you |
 | --- | --- |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Ten-minute setup, change standards, agent attribution, and review flow |
-| [Architecture](architecture.md) | Source layers, module isolation diagram, and bundle budgets |
+| [Architecture](architecture.md) | Source layers, module isolation diagram, and build |
 | [Checks, hooks, and CI](contributing-checks.md) | Verification commands, local hooks, CI jobs, labels, and documentation policy |
 | [GOVERNANCE.md](../GOVERNANCE.md) | Roles, decision making, protected areas, becoming a maintainer, and pre-public gates |
 | [MAINTAINERS.md](../MAINTAINERS.md) | Active maintainers, repository zones, and contact channels |

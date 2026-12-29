@@ -57,6 +57,7 @@ export const maintainerRoster = collection({
       old: { zh: "旧版接管", en: "Imported from legacy sync.json" },
     }),
   },
+  replaces: ["team/orbit-sync/record/Tools/obsidian/sync.json"],
 });
 export type MaintainerRoster = Rec<typeof maintainerRoster>;
 
@@ -74,6 +75,7 @@ export const protectedRules = collection({
     gitHook: flag({ zh: "在成员电脑安装受保护路径的 Git 提交前钩子", en: "Install managed pre-commit Git hook on member computers" }),
     unproven: flag({ zh: "来自尚未由维护者确认的旧规则，目前仅增加保护", en: "Imported from an unconfirmed legacy file; currently additive only" }),
   },
+  replaces: ["team/orbit-sync/record/Tools/obsidian/protection.json"],
 });
 export type ProtectedRules = Rec<typeof protectedRules>;
 
@@ -107,6 +109,7 @@ export const signerPin = collection({
     how: one(pinMethods),
     at: maybe(moment()),
   },
+  replaces: ["team/orbit-sync/record/.git/orbit-sync/signers-pin.json"],
 });
 export type SignerPin = Rec<typeof signerPin>;
 
@@ -269,6 +272,7 @@ export interface TrustedTeam {
   readonly status: Omit<GitSignerStatus, "signing">;
   readonly roster: GitMaintainerSnapshot;
   readonly keys: string;
+  keysAt(id: string): string | null;
   allows(id: string): boolean | null;
 }
 

@@ -365,3 +365,10 @@ test("kept-passage stylesheet defines underline beside theme-variable background
   assert.match(cssText, /::highlight\(orbit-asked-passage\)[\s\S]*text-decoration-line:\s*underline/);
   assert.doesNotMatch(cssText, /#[0-9a-f]{3,8}\b/i);
 });
+
+test("the invisible watch root stays hidden in the note top where the shell mounts it", { tags: ["alphaino.kept-passage"] }, () => {
+  const orbitRoot = resolve(import.meta.dirname, "../../..");
+  const cssText = readFileSync(resolve(orbitRoot, "src/modules/alphaino/kept-passage.css"), "utf8");
+  assert.doesNotMatch(cssText, /orbit-note-top-slot/);
+  assert.match(cssText, /\.orbit-note-top:has\(> orbit-root \.orbit-kept-passage-watch\)\s*\{\s*display:\s*none/);
+});

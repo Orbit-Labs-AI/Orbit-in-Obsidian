@@ -5,20 +5,17 @@
     block-size: auto;
   }
 
-  .orbit-note-top-slot {
-    display: block;
+  .orbit-note-top > orbit-root {
     block-size: auto;
   }
 
-  .orbit-note-top-slot > orbit-root {
-    block-size: auto;
-  }
-
-  .orbit-note-top-slot > orbit-root:empty {
+  .orbit-note-top > orbit-root:empty,
+  .is-phone .workspace-leaf-content:has(.cm-focused) > .orbit-note-top,
+  .orbit-note-top[data-orbit-old-line] ~ .view-content .callout[data-callout-metadata^="orbit-review-"] {
     display: none;
   }
 
-  .orbit-note-top-slot > orbit-root:not(:empty) {
+  .orbit-note-top > orbit-root:not(:empty) {
     display: block;
     block-size: auto;
     padding: 4px 16px;
@@ -27,47 +24,50 @@
   }
 
   /* The text below never moves while somebody writes: whatever the line says, it is one line high. In a narrow pane, which a phone hides while one writes, it is as tall as its words. */
-  .orbit-note-top-slot .orbit-action-row {
+  .orbit-note-top .orbit-action-row {
     flex-wrap: nowrap;
   }
 
-  .orbit-note-top-slot .orbit-action-row > .orbit-sentence-pattern {
+  .orbit-note-top .orbit-action-row > .orbit-sentence-pattern {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 1;
     overflow: hidden;
+    flex: 0 1 auto;
     min-inline-size: 0;
+    max-inline-size: none;
     margin: 0;
   }
 
-  .orbit-note-top-slot .orbit-action-row > .orbit-state-mark {
-    flex: none;
+  .orbit-note-top .orbit-action-row > .orbit-sentence-pattern[data-size="side"] {
+    flex: 1;
+    max-inline-size: max-content;
   }
 
-  .orbit-note-top-slot .orbit-action-row > .orbit-native {
+  .orbit-note-top .orbit-item-link {
+    color: inherit;
+    outline: none;
+  }
+
+  .orbit-note-top .orbit-sentence-pattern:has(:focus-visible) {
+    border-radius: 4px;
+    outline: 2px solid var(--orbit-focus);
+    outline-offset: 1px;
+  }
+
+  .orbit-note-top .orbit-action-row > .orbit-native {
     flex: none;
     inline-size: 0;
   }
 
-  .orbit-note-top-slot .orbit-action-row-end {
-    flex: none;
-  }
-
-  .orbit-note-top-slot .orbit-action-row > .orbit-sentence-pattern {
-    flex: 0 1 auto;
-    max-inline-size: none;
-  }
-
-  .orbit-note-top-slot .orbit-action-row:has(> .orbit-sentence-pattern[data-size="side"]) > .orbit-sentence-pattern:not([data-size]) {
+  .orbit-note-top .orbit-action-row > :is(.orbit-state-mark, .orbit-action-row-end) {
     flex: none;
   }
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
+    grid-template: 1fr / auto minmax(0, 1fr) auto;
     gap: 0 8px;
-    min-block-size: 44px;
   }
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-sentence-pattern {
@@ -76,12 +76,9 @@
     line-height: 1.35;
   }
 
-  .orbit-note-top[data-orbit-narrow] .orbit-action-row > :is(.orbit-state-mark, .orbit-action-row-end) {
-    grid-row: 1 / span 2;
-  }
-
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-action-row-end {
-    grid-column: 3;
+    grid-area: 1 / 3 / span 2;
+    inset-block-end: 0;
   }
 
   /* On a phone Obsidian's own bars lie over the top of a note. There the line is a card above the bar at the bottom, near the thumb, and it is away while one writes. */
@@ -92,7 +89,7 @@
     z-index: 2;
   }
 
-  .is-phone .orbit-note-top-slot > orbit-root:not(:empty) {
+  .is-phone .orbit-note-top > orbit-root:not(:empty) {
     padding: 8px 8px 8px 16px;
     border: 1px solid var(--orbit-line);
     border-radius: 18px;
@@ -100,15 +97,7 @@
     box-shadow: var(--shadow-s);
   }
 
-  .is-phone .workspace-leaf-content:has(.cm-focused) > .orbit-note-top {
-    display: none;
-  }
-
-  .orbit-note-top[data-orbit-old-line] ~ .view-content .callout[data-callout-metadata^="orbit-review-"] {
-    display: none;
-  }
-
   .orbit-dialog .orbit-diff {
-    margin-block: 10px 12px;
+    margin-block: 10px;
   }
 }

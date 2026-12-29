@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "node:net";
+import { TooLate } from "../../kit/timing.ts";
 import { Screen } from "./screen.ts";
 
 const places = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"];
-const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--disable-popup-blocking", "--use-mock-keychain", "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2"];
+const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--disable-popup-blocking", "--use-mock-keychain", "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2"];
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const STARTUP_MS = 20_000;
 type Owned = { kill(): void; waitSync(): void; clean(): void };
@@ -52,7 +53,7 @@ type Target = { readonly targetId: string; readonly type: string; readonly opene
 /** Until `work` has ended, but not for ever: then the sentence says what was waited for. */
 export async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error(`${what} within ${ms / 1000} s`)), ms); });
+  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new TooLate(`${what} within ${ms / 1000} s`)), ms); });
   try { return await Promise.race([work, late]); } finally { clearTimeout(timer); }
 }
 
@@ -123,7 +124,7 @@ export async function openChrome({ patience = 20_000, bars = false } = {}) {
     if (ended) { fail(new Error(`${ended}; ${method} was not sent`)); return; }
     const id = ++serial, timer = setTimeout(() => {
       settle(id);
-      fail(new Error(`${sessionId ? "the window" : "Chrome"} did not answer ${method} within ${wait / 1000} s`));
+      fail(new TooLate(`${sessionId ? "the window" : "Chrome"} did not answer ${method} within ${wait / 1000} s`));
       if (sessionId) alive(); else end(`Chrome did not answer ${method} within ${wait / 1000} s and was ended`);
     }, wait);
     waiting.set(id, { done, fail, method, sessionId, timer });

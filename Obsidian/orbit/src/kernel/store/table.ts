@@ -46,6 +46,7 @@ export class Table {
   #ordered: string[] | undefined;
   #last: (Stamp & { read: number }) | undefined;
   #shared: Stamp | undefined | null;
+  #ruling?: { act: ActId; allowed: boolean };
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   readonly recovery: Recovery | undefined;
@@ -55,7 +56,7 @@ export class Table {
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
     this.#key = Object.keys(of.key)[0]!;
-    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.authorOnly ? ["author-only-by-log", of.authorOnly] : []), ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -229,8 +230,21 @@ export class Table {
     this.#track(this.#shown(row, chosen));
   }
 
-  replay(acts: Iterable<Act>): void {
-    for (const line of this.#order.replay(acts)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
+  admits(act: Act): boolean {
+    const fields = this.of.authorOnly;
+    if (!fields || this.#order.personal.has(act.act)) return true;
+    if (this.#ruling?.act === act.act) return this.#ruling.allowed;
+    const allowed = act.do.every(change => {
+      if (change.in !== this.of.id || !Object.keys(change.set).some(path => fields.some(field => under(path, field)))) return true;
+      const row = this.rows.get(change.id);
+      if (!row?.made) return !!change.made;
+      return !act.by.agent && this.#shown(row, row.made, true).by?.person === act.by.person;
+    });
+    this.#ruling = { act: act.act, allowed };
+    return allowed;
+  }
+  replay(acts: Iterable<Act>, authors: Table = this): void {
+    for (const line of this.#order.replay(acts)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
   }
   lastChanges(id: string): string[] {
     const row = this.rows.get(id);
@@ -281,6 +295,9 @@ export class Table {
       || (person && left !== right ? left > right ? -1 : 1 : 0)
       || this.#order.compare(b.stamp, a.stamp);
   }
+  #stands(id: string, head: Head): boolean { return !head.unreadable && !this.#since(id, head).length; }
+  standing(id: string, path: string): Head | undefined { return this.heads(id, path).find(head => this.#stands(id, head)); }
+
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
@@ -359,7 +376,7 @@ export class Table {
       if (path === GONE) continue;
       const field = first(path), type = this.#fields.get(field), all = this.heads(id, path);
       const settled = all.length === 1 && !all[0]!.about && !all[0]!.unreadable;
-      const good = settled ? all : all.filter(h => !h.unreadable && !this.#since(id, h).length), top = good[0];
+      const good = settled ? all : all.filter(h => this.#stands(id, h)), top = good[0];
       if (!settled) {
         if (all.some(h => h.unreadable)) open.push({ is: "unreadable", field: path });
         if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)

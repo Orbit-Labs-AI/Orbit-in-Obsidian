@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import {
   collection, command, contract, either, files, flag, give, list, maybe, moment, one, operation, orNull, point, service, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
@@ -5,6 +6,7 @@ import type { Moment, Of, Press, Words } from "../kernel/index.ts";
 import { versionHistory } from "./anchor.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
+
 
 export const sources = {
   git: { zh: "Git", en: "Git" },
@@ -21,7 +23,7 @@ export type SourceState = (typeof sourceStates)[number];
 export const sourceSays = {
   git: {
     empty: { zh: "Git 还没有提交过这篇笔记。", en: "No Git commit holds this note yet." },
-    partial: { zh: "这个 Git 仓库只克隆了最近的提交，更早的版本不在这里。", en: "This Git repository was cloned without its older commits, so earlier versions are missing here." },
+    partial: { zh: "这里只有 Git 的部分历史，可能是浅克隆或备份读取失败。", en: "Only part of Git’s history is here: the clone may be shallow, or a backup couldn’t be read." },
     off: { zh: "这个仓库不在 Git 仓库的根目录，或电脑上没有 Git 2.46 以上的版本。", en: "This vault isn’t the root of a Git repository, or this computer lacks Git 2.46 or later." },
     "not-here": { zh: "手机和平板没有 Git。请在电脑上查看 Git 中的版本。", en: "Phones and tablets have no Git. See the versions in Git on a computer." },
     unreadable: { zh: "暂时无法读取 Git 历史，请重试。", en: "Git’s history can’t be read right now. Try again." },
@@ -233,6 +235,7 @@ export const historyModule = contract({
     historyView,
     give(managedNotes, { id: "history.notes", feature: "history.restore", data: {} }),
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),
+    touching(restoreVersion, ({ path }) => [{ does: "edit", path }]),
     give(versionHistory, { id: "history.versions", feature: "history.note-timeline", data: {} }),
   ],
   skill: {

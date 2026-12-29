@@ -70,7 +70,6 @@ const EMPTY_WAITING: readonly Waiting[] = Object.freeze([])
 const EMPTY_KEYS: readonly TaskKey[] = Object.freeze([])
 const EMPTY_PATH: Item["path"] = Object.freeze([])
 const EMPTY_SUBTASKS: Item["subtasks"] = Object.freeze({ done: 0, all: 0 })
-const rowFactsOf = new WeakMap<Item, RowFacts>()
 
 export class Tasks {
   readonly rows: readonly Task[]
@@ -80,18 +79,21 @@ export class Tasks {
   readonly #deleted: ReadonlyMap<string, DeletedPlace>
   readonly #others: Map<string, Other>
   readonly #kin: Kin
+  readonly #facts: WeakMap<Item, RowFacts>
   #index: Index | undefined
 
   constructor(rows: readonly Task[], asking: Asking, before?: Tasks, near?: ReadonlySet<string>) {
     const { look, today, deleted, ties } = asking, kept = near && before
+    if (!near && ties?.register) rows = rows.filter(row => ties.present(row, look))
     this.rows = rows
     this.#today = today
     this.#deleted = kept ? kept.#deleted : new Map([...deleted ?? []].filter(([key]) => look.fate(taskRecords, key as TaskKey) === "deleted"))
     this.#others = kept ? kept.#others : new Map()
     this.#kin = kept ? kept.#kin : new Kin(rows, this.#deleted)
+    this.#facts = kept ? kept.#facts : new WeakMap()
     const asked = near ? rows.filter(row => near.has(row.key)) : rows, other = ties?.reader(look)
     if (other) for (const row of asked) for (const key of [...row.prerequisites, ...row.related]) if (!key.startsWith("task:") && !this.#others.has(key)) this.#others.set(key, other(key))
-    const index = this.#read(asked), items = itemsOf(asked, index, asking, before, !!near), found = new Map(items.map(item => [item.key as string, item]))
+    const index = this.#read(asked), items = itemsOf(asked, index, asking, before, !!near, this.#facts), found = new Map(items.map(item => [item.key as string, item]))
     if (!kept) {
       this.#index = index
       this.items = items
@@ -105,7 +107,10 @@ export class Tasks {
     this.items = rows.map(row => byKey.get(row.key)!)
   }
 
-  next(rows: readonly Task[], asking: Asking): Tasks { return new Tasks(rows, asking, this, this.#kin.follow(this.rows, rows)) }
+  next(rows: readonly Task[], asking: Asking): Tasks {
+    const visible = asking.ties?.register ? rows.filter(row => asking.ties!.present(row, asking.look)) : rows
+    return new Tasks(visible, asking, this, this.#kin.follow(this.rows, visible))
+  }
 
   get index(): Index { return this.#index ??= this.#read(this.rows) }
   #read(rows: readonly Task[]): Index { return taskReading(rows, { today: this.#today, deleted: this.#deleted, other: key => this.#others.get(key) }) }
@@ -115,7 +120,10 @@ export class Tasks {
     return { key, title, revision: row.$.revision }
   }
 
-  openBelow(key: TaskKey): readonly Seen<TaskKey>[] { return this.index.omitted([key]).map(one => this.seen(one)) }
+  openBelow(key: TaskKey): readonly Seen<TaskKey>[] {
+    const mine = Boolean(this.index.rows.get(key)?.$.private)
+    return this.index.omitted([key]).filter(one => Boolean(this.index.rows.get(one)?.$.private) === mine).map(one => this.seen(one))
+  }
 }
 
 function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>): RowFacts {
@@ -161,7 +169,7 @@ function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>)
   return { assignees, who: whoValues, askedBy, acceptor, finished, canceled }
 }
 
-function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today }: Asking, before: Tasks | undefined, incremental: boolean): readonly Item[] {
+function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today }: Asking, before: Tasks | undefined, incremental: boolean, rowFactsOf: WeakMap<Item, RowFacts>): readonly Item[] {
   const who = identities(workspace, me, device), sees = new Map<ProjectKey, boolean>()
   const projectOf = (key: TaskKey) => {
     const project = index.project(key)

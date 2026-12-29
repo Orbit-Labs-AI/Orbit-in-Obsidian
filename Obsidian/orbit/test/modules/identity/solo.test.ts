@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   getIdentity,
   identityChanged,
+  known,
   linkRecords,
   listAgents,
   renewDevice,
@@ -11,7 +12,46 @@ import {
   updateAgent,
 } from "../../../src/contracts/identity.ts";
 import { oldName, readOldAuthors } from "../../../src/modules/identity/rules.ts";
+import { offer, questions } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Seat } from "./seats.ts";
+
+for (const change of ["update", "link", "unlink"] as const) {
+  test(`an agent can ${change} a name without asking, and the person's Undo restores the exact attribution without granting rights`, { tags: ["identity.alias", "identity.writer"] }, async t => {
+    const { host, win, dispose } = domHost();
+    const ui = { host, here: host.home, stay: (signal: AbortSignal) => mac.orbit.stay(mac.orbit.me, signal) } as Screens;
+    const mac: Seat = await Seat.at("Mac", { called: "Ada", services: [offer(screens, ui)] });
+    t.after(async () => { await mac.orbit.close(); dispose(); });
+    const agent = mac.orbit.as({ person: mac.person, agent: { id: "alphaino" } }, "agent");
+    const source = oldName("personal/comments", "me"), [by] = readOldAuthors({ edition: "personal", authors: ["me"] });
+    const wrote = { by: by!, device: null, old: { from: "personal/comments" } };
+    if (change === "unlink") await mac.press(linkRecords, { source });
+    const before = () => {
+      const { called, name } = mac.identity.here();
+      return [called, name, mac.orbit.me.get(known, source)?.answer ?? null, mac.identity.byline(wrote).you, mac.identity.author(wrote)];
+    };
+    const was = before();
+    const read = mac.orbit.me.get(known, change === "update" ? mac.host.key! : source);
+    const edit = (expect = false) => {
+      const options = read && expect ? { expect: read.$.revision } : {};
+      return change === "update" ? agent.call(update, { called: "Lin", device: "Desk" }, options)
+        : agent.call(change === "link" ? linkRecords : unlinkRecords, { source }, options);
+    };
+    if (read) await assert.rejects(Promise.resolve(edit()), { code: "unseen" });
+    await edit(true);
+    await mac.rest();
+    assert.deepEqual(mac.orbit.problems, []);
+    assert.deepEqual(before(), change === "update" ? ["Lin", "Desk", null, false, null] : ["Ada", "Mac", change === "link" ? "words" : "no", change === "link", null]);
+    assert.deepEqual([...mac.orbit.me.all(questions)], []);
+    const actions = [...win.document.querySelectorAll("button")].filter(button => button.textContent?.trim() === "Undo");
+    assert.equal(actions.length, 1, win.document.body.textContent!);
+    actions[0]!.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    await mac.rest();
+    assert.deepEqual(before(), was);
+    assert.deepEqual(mac.orbit.problems, []);
+  });
+}
 
 test("step 1: one person on one device takes over host person ID, credits records, and refuses rights on old stamps", async t => {
   const mac = await Seat.at("Mac", { called: "Ada", language: "en" });
@@ -162,4 +202,22 @@ test("unsigned device works without a key, shows no fabricated comparison code, 
   assert.equal(phone.renewCalls.length, 1);
   await phone.restart();
   assert.equal(phone.renewCalls.length, 1);
+});
+
+test("writes recheck live device identity instead of relying on cached status, and retry cleanly after reopen", { tags: ["identity.me"] }, async t => {
+  const mac = await Seat.at("Mac", { called: "Ada", language: "en" });
+  t.after(async () => {
+    assert.deepEqual(mac.orbit.problems, []);
+    await mac.orbit.close();
+  });
+
+  assert.equal(mac.identity.here().called, "Ada");
+  assert.equal(mac.identity.here().person, mac.person);
+
+  await mac.host.renew("removed");
+  await assert.rejects(mac.press(update, { called: "Stale" }), { code: "over" });
+
+  await mac.restart();
+  await mac.press(update, { called: "Lin" });
+  assert.equal(mac.identity.here().called, "Lin");
 });

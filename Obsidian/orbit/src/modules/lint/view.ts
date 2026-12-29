@@ -42,27 +42,27 @@ const W = {
   line: ["行号", "Line"],
   lineNum: ["第 {n} 行", "Line {n}"],
   problems: ["问题", "Problems"],
-  countBroken: ["{n} 处错误", "{n} broken"],
-  countHints: ["{n} 条建议", "{n} hints"],
+  countBroken: ["{n} 处错误", "{n} errors"],
+  countHints: ["{n} 条建议", "{n} suggestions"],
   more: ["更多操作", "More actions"],
-  fixAll: ["全部修复（同类 {n} 处）", "Fix all of this kind ({n})"],
+  fixAll: ["全部修复同类 {n} 处", "Fix all {n} of this kind"],
   setAside: ["不再提示", "Stop showing"],
   repaired: ["已修复。", "Repaired."],
   repairedAll: ["已修复同类 {n} 处问题。", "Repaired {n} findings."],
   undo: ["撤销", "Undo"],
-  undone: ["已撤销修改。", "Repair undone."],
-  asideDone: ["已设为不再提示。", "Set aside on this device."],
+  undone: ["已撤销修复。", "Repair undone."],
+  asideDone: ["已在这台设备上设为不再提示。", "Set aside on this device."],
   stale: ["笔记刚有修改，已重新检查。", "The note just changed; checked again."],
   noNote: ["没有打开的笔记。", "No note is open."],
   checkVault: ["检查整个仓库", "Check the whole vault"],
   none: ["没有发现问题。", "No problems found."],
   checkedDetail: ["已检查链接、嵌入、结构、合并冲突与启用的扩展规则。", "Checked links, embeds, structure, merge conflicts and active rules."],
   vaultNone: ["没有发现需要处理的笔记。", "No notes with problems were found."],
-  scanning: ["正在检查… 已查看 {looked} / {all} 篇", "Checking… {looked} of {all} notes"],
+  scanning: ["正在检查… 已查看 {looked} / {all} 篇笔记", "Checking… {looked} of {all} notes"],
   doneScan: ["已检查 {all} 篇笔记，{hit} 篇有问题", "Checked {all} notes, {hit} with findings"],
   listLabel: ["检查结果", "Findings"],
   notesLabel: ["有问题的笔记", "Notes with findings"],
-  rowStale: ["内容刚变化，正在重新检查", "Text changed, checking again"],
+  rowStale: ["笔记内容刚变化，正在重新检查", "The note changed; checking again"],
 } as const satisfies Record<string, Words>;
 
 const pair = (w: { readonly zh: string; readonly en: string }): Words => [w.zh, w.en];
@@ -204,7 +204,7 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
     };
 
     const openFinding = (row: FindingRow) => {
-      void ui?.notes.show(row.checked.path, { from: row.finding.from, to: row.finding.to });
+      void ui?.notes.show(row.checked.path, { span: { from: row.finding.from, to: row.finding.to } });
     };
 
     const findingFacts: readonly Fact<FindingRow>[] = [

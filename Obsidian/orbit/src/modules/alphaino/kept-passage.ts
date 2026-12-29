@@ -38,8 +38,12 @@ interface HighlightWindow {
   readonly StaticRange?: StaticRangeCtorLike;
 }
 
+const isHighlightWindow = (view: unknown): view is HighlightWindow =>
+  typeof view === "object" && view !== null;
+
 function viewOf(doc: Document): HighlightWindow | null {
-  return (doc.defaultView as unknown as HighlightWindow | null) ?? null;
+  const view: unknown = doc.defaultView;
+  return isHighlightWindow(view) ? view : null;
 }
 
 export function highlightRegistry(doc: Document): HighlightRegistryLike | null {

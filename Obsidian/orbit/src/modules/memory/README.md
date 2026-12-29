@@ -6,7 +6,7 @@ Lin writes in a comment that she is away until Monday. The agent keeps that as o
 
 ## Contract
 
-The [memory contract](../../contracts/memory.ts) declares three collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. Only this device keeps `memory.looks`: a verdict and a file timestamp per quote, never the text. `toBuild` in the same file lists what the other pieces of the module still bring: each one moves its own block into `memoryModule` and adds one line to [index.ts](index.ts).
+The [memory contract](../../contracts/memory.ts) declares three collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. Only this device keeps `memory.looks`: a verdict and a file timestamp per quote, never the text. [index.ts](index.ts) connects the operations, Memory page, detail dialog, comments and agent answers.
 
 - Entries are private by default, even before joining a team. Only a person can opt into a shared entry; an agent always writes privately.
 - A source is an address together with the words that were quoted there. The same comment can be quoted twice in one entry.
@@ -27,8 +27,9 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 ## Forgetting, sharing and answering
 
 - [forget.ts](forget.ts) follows dependent summaries, including those that still name an entry absorbed by a merge. Give `memory.forget` the revisions from `memory.check-forget` and handle private and shared records separately. A new dependency in that group requires another preview. Forgetting removes the entry from use, not from existing backups or historical records.
-- [team.ts](team.ts) writes a reviewed copy before removing its predecessor. Sharing drops private or unverified sources. Lending an entry to shared answers is a separate choice that only the owner can make.
-- [automatic.ts](automatic.ts) checks the active request, the owner's setting and each quoted source as the caller. [along.ts](along.ts) selects current, unambiguous entries by subject, source and words. The default is 12 entries, with a total limit of 3,000 characters. The [context packer](../context/README.md) checks that each selected revision is still readable.
+- [team.ts](team.ts) checks the reviewed revision before sharing or taking an entry back. Sharing drops private or unverified sources. Members can correct shared entries, but only the author can remove them. A merge requires the author of every entry, including the one kept. Subject tags grant no rights, including during Git replay.
+- Lending a private entry lets a shared answer use its sentence. The entry’s subjects, sources and details stay out of shared answers, searches and related results. A shared source check can match the sentence, not private details or a merged entry’s old key. Hiding the subject does not make the sentence relevant to every question.
+- [automatic.ts](automatic.ts) checks the active request, the owner's setting and each quoted source as the caller. [along.ts](along.ts) selects current, unambiguous entries by subject, source and words. In a private chat, `memory.list-fitting` uses only the entries in `chosen` when supplied, in that order. Only the sentences go into the prompt, without details or source quotes. The default is 12 entries, with a total limit of 3,000 characters. The [context packer](../context/README.md) checks that each selected revision is still readable.
 
 ## Checking a source
 
@@ -37,6 +38,14 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 [looks.ts](looks.ts) checks the sources of entries being read. The count and the filter for changed sources check all candidates. Quotes from the same note share a read. File changes invalidate the result without reading the file; unsaved edits count, but never enter the disk cache. Orbit checks access even on a cache hit.
 
 `memory.confirm` replaces a changed quote with the words there now, up to 400 characters. If the place is gone, it keeps the original quote and clears the warning. A note still arriving on this device is left alone. Undo restores the earlier quotes without opening their sources again.
+
+## Using Memory
+
+The [Memory page](page/index.ts) shows current entries and a timeline of beginnings and endings. Choose a subject, search, or filter by changed sources, ended entries or what agents remembered. In a team, Only mine and Shared filter before pagination. Open an entry to correct it, follow a source or review a change. Press `N` to write, `E` to record a change, `S` to confirm a changed source, `M` to merge selected entries or `Delete` to forget.
+
+[Remember this](ways/remember.ts) previews selected note text, a comment, a task or an answer before saving privately. Selections over 300 characters go into the details; quotes keep at most 400 characters. **Sum up** prepares a question about the selected entries or the current page in AlphainO. You review it before sending. The [answer line](ways/beside.ts) offers Undo and Change for private entries from that run. Tasks show entries sourced from them; projects show entries about them.
+
+[Sharing](page/actions.ts) previews the text and eligible sources. It counts withheld sources without showing their quotes and never publishes earlier conversations. Forgetting a private sentence takes one press with Undo. Orbit asks first if the selection has hidden details, includes shared entries, affects dependent summaries or leaves entries owned by others. The preview lists dependent summaries first. Private and shared steps use the reviewed revisions and have separate Undo actions.
 
 ## Tests
 

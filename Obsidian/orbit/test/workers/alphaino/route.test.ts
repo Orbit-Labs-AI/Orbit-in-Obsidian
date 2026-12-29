@@ -15,6 +15,10 @@ import { Asking, hosted } from "../../kit/accounts.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/usage.ts";
+import Anthropic from "../../../src/workers/alphaino/shims/anthropic-sdk.ts";
+import { GoogleGenAI } from "../../../src/workers/alphaino/shims/google-genai.ts";
+import { ProviderHttpError } from "../../../src/workers/alphaino/shims/http.ts";
+import OpenAI from "../../../src/workers/alphaino/shims/openai-sdk.ts";
 import { workerBundle } from "./probe.ts";
 
 const scope = { vaultId: "route-lab", agentId: "one" };
@@ -136,6 +140,46 @@ function lab() {
   }
   return { worker, disks, locks };
 }
+
+test("hosted SDK adapters keep the request signal, filtered headers and provider errors on the same POST path", async () => {
+  const { signal } = new AbortController();
+  const sent: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    assert.equal(init?.method, "POST");
+    assert.ok(init?.signal === signal);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("content-type"), "application/json");
+    assert.equal(headers.get("x-stainless-test"), null);
+    assert.equal(headers.get("x-trace"), "request");
+    sent.push(String(input));
+    return Response.json({ error: { type: "busy", message: "Later", details: [1] } }, { status: 429, headers: { "retry-after": "5" } });
+  };
+  const headers = { "x-stainless-test": "skip", "x-trace": "request" };
+  const requests = [
+    new OpenAI({ fetch }).responses.create({}, { headers, signal }).withResponse(),
+    new GoogleGenAI({ apiKey: "placeholder", httpOptions: { fetch } }).models.generateContentStream({
+      model: "sample", contents: [], config: { abortSignal: signal, httpOptions: { headers } },
+    }),
+    new Anthropic({ fetch }).beta.messages.create({}, { headers, signal }).asResponse(),
+  ];
+  await Promise.all(requests.map((request, i) => assert.rejects(request, (error: unknown) => {
+    assert.ok(error instanceof ProviderHttpError);
+    assert.equal(error.message, "429 Later");
+    assert.equal(error.status, 429);
+    assert.equal(error.headers.get("retry-after"), "5");
+    assert.equal(error instanceof Anthropic.APIError, i === 2);
+    if (error instanceof Anthropic.APIError) {
+      assert.equal(error.type, "busy");
+      assert.deepEqual(error.details, [1]);
+    }
+    return true;
+  })));
+  assert.deepEqual(sent, [
+    "https://api.openai.com/v1/responses",
+    "https://generativelanguage.googleapis.com/v1beta/models/sample:streamGenerateContent?alt=sse",
+    "https://api.anthropic.com/v1/messages?beta=true",
+  ]);
+});
 
 test("hosted chat accepts only inline pictures, one capped model and client-side tools", { tags: ["model.disclosure", "model.longest-answer"] }, () => {
   for (const route of routes.filter(one => one.api === "openai-completions" || one.api === "mistral-conversations")) {
@@ -952,6 +996,30 @@ parentPort.on("message", data => self.onmessage({ data }));
   }
 });
 
+test("DeepSeek can finish the SSE response before the host reports EOF without cancelling a complete answer", { tags: ["model.usage", "alphaino.live-answer"] }, async () => {
+  const peer = lab().worker();
+  await peer.open();
+  const model = "deepseek/deepseek-flash";
+  peer.send({ kind: "submit", callId: "early-done", revision: "one", model, text: "East station code?", answerOnly: true,
+    route: { model, level: "off", longest: 512, method: "api-key", handle: "handle:deepseek" } });
+  await peer.next("accepted");
+  const { exchangeId } = await peer.next("send");
+  peer.send({ kind: "status", exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId, bytes: sseData({ choices: [{ index: 0, delta: { content: "CEDAR" }, finish_reason: null }] }) });
+  await peer.collectUntil("draft");
+  const last = { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 39, completion_tokens: 2, total_tokens: 41 } };
+  peer.send({ kind: "bytes", exchangeId, bytes: enc.encode(`data: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`) });
+  await peer.next("read");
+  await new Promise<void>(done => setImmediate(done));
+  peer.send({ kind: "end", exchangeId });
+  const { last: reply, seen } = await peer.collectUntil("settled");
+  assert.equal(reply.status, "done");
+  assert.equal(reply.text, "CEDAR");
+  assert.equal(seen.some(event => event.kind === "abort"), false);
+  assert.equal(seen.find(event => event.kind === "used")?.usage.status, "known");
+  await peer.close();
+});
+
 test("stale usage count before later output becomes unknown while a later cumulative count or empty terminator settles cleanly across all three providers", { tags: ["model.usage", "alphaino.program"] }, async () => {
   const { worker } = lab();
   const peer = worker();
@@ -1391,5 +1459,106 @@ test("every OpenAI chat model sends max_output_tokens equal to longest and every
     await peer.collectUntil("settled");
   }
 
+  await peer.close();
+});
+
+test("Google toolUsePromptTokenCount is counted and priced on a second tool-use turn with dynamic worker tools", { tags: ["model.usage", "alphaino.program"] }, async () => {
+  const model = GOOGLE_MODELS["gemini-4-neon"]!;
+  const ev = { streamComplete: true, producedText: true, producedThinking: false, producedToolCall: false, stopReason: "stop" as const };
+  const baseUsage = { input: 100, output: 40, cacheRead: 20, cacheWrite: 0, totalTokens: 210, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const withToolUse = evaluateUsageCounts(
+    { input: 120, reread: 20, toolUseInput: 50, answer: 30, thinking: 10, total: 210 },
+    ev,
+    model,
+    baseUsage,
+  );
+  assert.equal(withToolUse.status, "known");
+  assert.equal(withToolUse.read, 150);
+  assert.equal(withToolUse.reread, 20);
+  assert.equal(withToolUse.written, 40);
+  assert.equal(withToolUse.thinking, 10);
+  assert.ok(withToolUse.costMicrodollars !== null && withToolUse.costMicrodollars > 0);
+
+  const withoutToolUse = evaluateUsageCounts(
+    { input: 120, reread: 20, answer: 30, thinking: 10, total: 160 },
+    ev,
+    model,
+    { ...baseUsage, totalTokens: 160, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: (model.cost.input * 100 + model.cost.cacheRead * 20 + model.cost.output * 40) / 1_000_000 } },
+  );
+  assert.equal(withoutToolUse.status, "known");
+  assert.ok(withToolUse.costMicrodollars! > withoutToolUse.costMicrodollars!, "toolUsePromptTokenCount adds input cost");
+
+  const badTotal = evaluateUsageCounts(
+    { input: 120, reread: 20, toolUseInput: 50, answer: 30, thinking: 10, total: 160 },
+    ev,
+    model,
+    baseUsage,
+  );
+  assert.deepEqual(badTotal, { status: "unknown", reason: "ambiguous" });
+
+  const badToolUse = evaluateUsageCounts(
+    { input: 120, reread: 20, toolUseInput: -5, answer: 30, thinking: 10, total: 155 },
+    ev,
+    model,
+    baseUsage,
+  );
+  assert.deepEqual(badToolUse, { status: "unknown", reason: "ambiguous" });
+
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  const tools = [
+    { name: "read", description: "Read one operation", parameters: { type: "object", properties: { operation: { type: "string" } }, required: ["operation"] } },
+  ];
+  peer.send({ kind: "submit", callId: "g-tool-2", revision: "r1", model: neon, text: "Check tasks", route: googleRoute(), tools });
+  await peer.next("accepted");
+  const turn1 = await peer.next("send");
+  const turn1Body = JSON.parse(turn1.body);
+  assert.equal(turn1Body.tools?.[0]?.functionDeclarations?.[0]?.name, "read");
+  peer.send({ kind: "status", exchangeId: turn1.exchangeId, status: 200 });
+  peer.send({
+    kind: "bytes",
+    exchangeId: turn1.exchangeId,
+    bytes: sseData({
+      candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "read", args: { operation: "task.list" } } }] }, finishReason: "STOP" }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, totalTokenCount: 120 },
+    }),
+  });
+  peer.send({ kind: "end", exchangeId: turn1.exchangeId });
+  const inv = await peer.collectUntil("invoke");
+  assert.equal(inv.last.operation, "read");
+  assert.deepEqual(inv.last.input, { operation: "task.list" });
+  assert.equal(inv.seen.some(e => e.kind === "waiting"), false, "dynamic host tools do not sleep on worker approval");
+  peer.send({ kind: "result", exchangeId: inv.last.exchangeId, text: "{\"tasks\":3}", isError: false });
+
+  const turn2 = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: turn2.exchangeId, status: 200 });
+  peer.send({
+    kind: "bytes",
+    exchangeId: turn2.exchangeId,
+    bytes: sseData({
+      candidates: [{ content: { role: "model", parts: [{ text: "There are 3 tasks." }] }, finishReason: "STOP" }],
+      usageMetadata: {
+        promptTokenCount: 120,
+        cachedContentTokenCount: 20,
+        toolUsePromptTokenCount: 80,
+        candidatesTokenCount: 15,
+        thoughtsTokenCount: 5,
+        totalTokenCount: 220,
+      },
+    }),
+  });
+  peer.send({ kind: "end", exchangeId: turn2.exchangeId });
+  const settled = await peer.collectUntil("settled");
+  assert.equal(settled.last.status, "done");
+  assert.equal(settled.last.text, "There are 3 tasks.");
+  const turn2Used = settled.seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  assert.equal(turn2Used.usage.status, "known");
+  assert.equal(turn2Used.usage.read, 180);
+  assert.equal(turn2Used.usage.reread, 20);
+  assert.equal(turn2Used.usage.written, 20);
+  assert.equal(turn2Used.usage.thinking, 5);
+  const expectedDollars = (model.cost.input * 180 + model.cost.cacheRead * 20 + model.cost.output * 20) / 1_000_000;
+  assert.equal(turn2Used.usage.costMicrodollars, Math.ceil(expectedDollars * 1_000_000));
   await peer.close();
 });

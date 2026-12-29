@@ -27,6 +27,32 @@ const group = (which: Group) => {
 const groups: readonly Group[] = ["row at the right edge", "row at the left edge", "column at the right edge", "column beside a control", "row of a table", "head of a dialog", "alone at the right edge"];
 
 export const actions: readonly Proof[] = [
+  {
+    name: "a thread's entry toolbar fits its row and keeps Home and End within the middle entry",
+    async run({ screen }) {
+      await screen.run(() => {
+        const entries = ["a", "b", "c"].map(id => ({
+          id, author: { kind: "me" as const, name: "Me" },
+          body: { key: id, draw(el: HTMLElement) { el.textContent = id; } },
+          actions: [
+            { id: "copy", icon: "copy", label: ["复制", "Copy"] as const, onPress() {} },
+            { id: "reply", icon: "reply", label: ["回复", "Reply"] as const, onPress() {} },
+          ],
+        }));
+        orbit.stand("thr-keys", () => orbit.h(orbit.Thread, { label: ["讨论", "Discussion"], entries }), "width:600px;height:480px;overflow:auto");
+      });
+      await screen.rest();
+      assert.equal(await screen.run(() => {
+        const view = document.getElementById("thr-keys")!;
+        return view.scrollWidth - view.clientWidth;
+      }), 0);
+      await screen.run(() => document.querySelector<HTMLElement>('#thr-keys [data-entry="b"] [role="toolbar"] button')!.focus());
+      for (const [key, index] of [["End", 1], ["Home", 0]] as const) {
+        await screen.key(key);
+        assert.equal(await screen.run(() => [...document.querySelectorAll('#thr-keys [data-entry="b"] [role="toolbar"] button')].indexOf(document.activeElement!)), index, key);
+      }
+    },
+  },
   ...groups.flatMap(which => (["zh", "en"] as const).map((language): Proof => ({ name: `words unfold, nothing moves and no other action is covered: ${which}, ${language}`, async run({ screen }) {
     await screen.run((language: "zh" | "en") => { orbit.speak(language); }, language);
     await screen.run(group, which);
@@ -221,5 +247,41 @@ export const actions: readonly Proof[] = [
       assert.deepEqual([seen.lines, seen.starts], [2, [0, 0]], JSON.stringify({ touch, ...seen }));
       assert.ok(seen.end >= 0 && seen.end <= 2, JSON.stringify({ touch, ...seen }));
     }
+  } },
+  { name: "an icon-only action tells its long name to the keyboard at once, losing the focus hides it and coming back shows it again, and Escape hides it and leaves the focus on the action", async run({ screen }) {
+    const label = ["复制这条任务的完整链接地址，发给一起做这件事的同事", "Copy the full address of this task to send it to the colleagues who share the work"] as const, seen: unknown[] = [];
+    for (const language of ["zh", "en"] as const) {
+      await screen.run((language: "zh" | "en", label: readonly [string, string]) => {
+        const { createElement: e, UnfoldingAction, Button } = orbit;
+        orbit.speak(language);
+        orbit.clear();
+        orbit.stand("icon-only", () => e("div", { class: "orbit", style: { display: "flex", gap: "12px" } },
+          e(UnfoldingAction, { icon: "ellipsis", words: "icon", label, onPress: () => {} }),
+          e(Button, { label: ["保存", "Save"], onPress: () => {} })), "padding:60px");
+      }, language, label);
+      const slip = () => screen.run(() => { const layer = document.querySelector(".orbit-layer[data-kind=hint]:not([data-leaving])"); return layer ? `${layer.getAttribute("role")}: ${layer.textContent}` : null; });
+      const focus = () => screen.run(() => { const at = document.activeElement as HTMLElement; return at.classList.contains("orbit-unfolding-action") ? "the action" : at.classList.contains("orbit-button") ? "the button" : at.tagName; });
+      await screen.move({ x: 1, y: 1 });
+      await screen.key("Tab");
+      await screen.rest(60);
+      seen.push([language, "Tab", await slip(), await focus()]);
+      await screen.key("Tab");
+      await screen.rest(200);
+      seen.push([language, "Tab away", await slip(), await focus()]);
+      await screen.key("Shift+Tab");
+      await screen.rest(60);
+      seen.push([language, "Shift+Tab back", await slip(), await focus()]);
+      await screen.key("Escape");
+      await screen.rest(600);
+      seen.push([language, "Escape", await slip(), await focus()]);
+      await screen.run(() => (document.activeElement as HTMLElement).blur());
+      await screen.rest(60);
+    }
+    assert.deepEqual(seen, ["zh", "en"].flatMap(language => [
+      [language, "Tab", `tooltip: ${label[language === "zh" ? 0 : 1]}`, "the action"],
+      [language, "Tab away", null, "the button"],
+      [language, "Shift+Tab back", `tooltip: ${label[language === "zh" ? 0 : 1]}`, "the action"],
+      [language, "Escape", null, "the action"],
+    ]));
   } },
 ];

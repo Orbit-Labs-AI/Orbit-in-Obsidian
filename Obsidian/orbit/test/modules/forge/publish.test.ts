@@ -1,16 +1,117 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { authModule } from "../../../src/contracts/auth.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import type { Account } from "../../../src/contracts/forge-act.ts";
 import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
+import { net, secrets, surroundings, type Secrets } from "../../../src/contracts/services.ts";
 import { files, offer, Orbit, type FileInfo, type Files } from "../../../src/kernel/index.ts";
 import { keyOf } from "../../../src/modules/forge/once.ts";
+import { fields } from "../../../src/contracts/editor.ts";
+import { openPublishWindow } from "../../../src/modules/forge/publish/window.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
+
+for (const phone of [false, true]) test(`publish preview on ${phone ? "phone" : "desktop"} names the enterprise host, reveals converted links and confirms replacement`, async t => {
+  const dom = domHost();
+  t.after(dom.dispose);
+  const target = "git.example.org/" + repo;
+  const plan = {
+    as: "pull", account: { host: "git.example.org", login: "alice" }, base: "main", repository: repo,
+    title: "Guide", text: "**read** the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+    taken: [{ kind: "vault-link", what: ["Private reference"] }], ticked: { keep: [], notes: [], along: [] },
+    files: [{ to: "Guide.md", there: "something else", bytes: 60 }], into: { number: 8, changedThere: true },
+    sameAs: { number: 8 }, left: { branch: "previous", sameWords: true },
+  };
+  const ui = { here: dom.ground, host: dom.host, stay: () => ({ call: async () => ({ out: plan }) }) };
+  const editor = () => ({ show(el: HTMLElement, options: { text: string; external: boolean }) {
+    assert.deepEqual(options, { text: plan.text, external: true });
+    el.textContent = "rendered guide";
+    return { unload() {} };
+  } });
+  const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: phone ? "phone" : "computer" } : ui };
+  openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+  const body = dom.win.document.body;
+  const buttons = () => [...body.querySelectorAll("button")];
+  const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); dom.flushFrames(); } };
+  await settle();
+  assert.deepEqual(dom.errors.map(String), []);
+  assert.match(body.textContent!, /rendered guide/);
+  assert.ok(body.textContent!.includes(target + "#8"));
+  assert.equal(buttons().some(b => b.textContent === "Options"), phone);
+  assert.match(body.textContent!, /plain text on GitHub/);
+  assert.doesNotMatch(body.textContent!, /Last publish stopped|Somebody changed/);
+  const publish = buttons().find(b => b.textContent?.includes("Publish to " + target))!;
+  assert.equal(publish.getAttribute("aria-disabled"), "true");
+  assert.match(publish.textContent!, /Confirm replacing/);
+  buttons().find(b => b.textContent === "Markdown")!.click();
+  await settle();
+  assert.equal(body.querySelector("pre")?.textContent, plan.text);
+  buttons().find(b => b.textContent?.includes("View list"))!.click();
+  await settle();
+  assert.match(body.textContent!, /Private reference/);
+  assert.match(body.textContent!, /plain text on GitHub/);
+  buttons().find(b => b.textContent?.includes("Files to send"))!.click();
+  await settle();
+  assert.match(body.textContent!, /Replaces existing/);
+  assert.doesNotMatch(body.textContent!, /something else/);
+  assert.deepEqual(dom.errors.map(String), []);
+});
+
+test("publish window keeps its folds when a property, a file and an embedded note can be ticked", async t => {
+  const dom = domHost();
+  t.after(dom.dispose);
+  const asked: { ticked?: { keep: string[]; along: string[]; notes: string[] } }[] = [];
+  const plan = {
+    as: "pull", account: { host: "github.com", login: "alice" }, base: "main", repository: repo,
+    title: "Guide", text: "read the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+    taken: [
+      { kind: "property", what: ["author", "status"] },
+      { kind: "attachment", what: ["picture.png"] },
+      { kind: "embed", what: ["Other.md"] },
+      { kind: "vault-link", what: ["Private reference"] },
+    ],
+    ticked: { keep: [], notes: [], along: [] },
+    files: [{ to: "Guide.md", there: "nothing", bytes: 60 }],
+  };
+  const ui = { here: dom.ground, host: dom.host, stay: () => ({ call: async (_op: unknown, input: { ticked?: typeof plan.ticked }) => { asked.push(input); return { out: plan }; } }) };
+  const editor = () => ({ show(el: HTMLElement) { el.textContent = "rendered guide"; return { unload() {} }; } });
+  const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: "computer" } : ui };
+  openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+  const body = dom.win.document.body;
+  const buttons = () => [...body.querySelectorAll("button")];
+  const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); dom.flushFrames(); } };
+  const box = (label: string) => [...body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(one => one.closest("label")?.textContent?.includes(label));
+  const open = async (fold: string) => { buttons().find(b => b.textContent?.includes(fold))!.click(); await settle(); };
+  await settle();
+  await open("Properties");
+  for (const label of ["Include property author", "Include property status"]) assert.ok(box(label), label + " stands in the opened fold");
+  box("Include property author")!.click();
+  await settle();
+  assert.equal(box("Include property author")!.checked, true);
+  assert.deepEqual(asked.at(-1)?.ticked, { keep: ["author"], along: [], notes: [] });
+  await open("Images and attachments");
+  box("Include file picture.png")!.click();
+  await settle();
+  assert.deepEqual(asked.at(-1)?.ticked, { keep: ["author"], along: ["picture.png"], notes: [] });
+  await open("Embedded notes");
+  box("Include note Other.md")!.click();
+  await settle();
+  assert.deepEqual(asked.at(-1)?.ticked, { keep: ["author"], along: ["picture.png"], notes: ["Other.md"] });
+  assert.doesNotMatch(body.textContent!, /could not be shown/);
+  await open("Files to send");
+  assert.deepEqual(dom.errors.map(String), []);
+  assert.match(body.textContent!, /Guide\.md · 60 B/);
+  buttons().find(b => b.textContent?.includes("View list"))!.click();
+  await settle();
+  assert.match(body.textContent!, /Private reference/);
+  assert.deepEqual(dom.errors.map(String), []);
+});
 
 class MemoryVault implements Files {
   readonly data = new Map<string, Uint8Array>();
@@ -54,7 +155,7 @@ class MemoryVault implements Files {
 async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub()) {
   const world = new World();
   const vault = new MemoryVault();
-  const mods = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const mods = [...taskModules, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, mods, "alice");
   const secretStore = new Map<string, string>();
   const sec: Secrets = {
@@ -84,7 +185,7 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
 }
 
-test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts"] }, async t => {
+test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts", "access.card-publish"] }, async t => {
   const { fake, world, vault, device, me, press, account } = await desk(t, "team");
   vault.put("Private/secret.md", "# Secret");
   vault.put("guide.md", "---\norbit_review_status: waiting\n---\n# Guide\nBody");

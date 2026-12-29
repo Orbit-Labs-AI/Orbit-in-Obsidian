@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PrintDocument, printRenderedPageToBytes } from "../../../src/modules/export/pdf/engine.ts";
+import { PrintDocument } from "../../../src/modules/export/pdf/engine.ts";
+import { printRenderedPageToBytes } from "../../../src/modules/export/pdf/module.ts";
 import { noteLanguage } from "../../../src/modules/export/note.ts";
 import { DEFAULT_SETTINGS } from "../../../src/modules/export/pdf/settings.ts";
 import { createGate, createMockPdfWorld } from "./helpers/pdf-host.ts";
@@ -31,6 +32,49 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  for (const internalLinks of ["obsidian", "embed"] as const) {
+    it(`refuses a private PDF ${internalLinks} link before reading its note or displaying its path`, { tags: ["export.pdf-links"] }, async () => {
+      const { world, job } = await mountedNote('<a class="internal-link" data-href="Local/Diary">Diary</a>', {
+        ...NOTES, "Local/Diary.md": "private",
+      });
+      try {
+        let reads = 0;
+        Object.assign(job.host, { shared: (path: string) => path !== "Local/Diary.md", readNoteMarkdown: async () => { reads++; return "private"; } });
+        job.prepare();
+        await assert.rejects(world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks })), { code: "no-note" });
+        assert.equal(reads, 0);
+        assert.equal(job.root!.querySelector("a")!.getAttribute("href"), null);
+        assert.ok(!job.root!.querySelector(".orbit-pdf-linked-note"));
+      } finally { job.destroy(); world.dispose(); }
+    });
+
+    it(`rechecks ${internalLinks} dependencies before handing a previously rendered PDF to its destination`, { tags: ["export.pdf-links"] }, async () => {
+      const { world, job } = await mountedNote('<a class="internal-link" data-href="Other">Other</a>');
+      let privateNow = false;
+      try {
+        Object.assign(job.host, { shared: (path: string) => !privateNow || path !== "Notes/Other.md" });
+        job.prepare();
+        await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks }));
+        if (internalLinks === "embed") assert.ok(job.root!.querySelector(".orbit-pdf-linked-note"));
+        else assert.equal(job.root!.querySelector("a")!.getAttribute("href"), "obsidian://open?vault=TestVault&file=Notes%2FOther.md");
+        privateNow = true;
+        assert.throws(job.checkSources, { code: "no-note" });
+      } finally { job.destroy(); world.dispose(); }
+    });
+  }
+
+  it("checks nested PDF embeds before the host renderer sees them", { tags: ["export.pdf-engine"] }, async () => {
+    let rendered = 0;
+    const world = await createMockPdfWorld({ files: { "A.md": "![[Other]]", "Other.md": "![[Local/photo.png]]", "Local/photo.png": "secret" },
+      useRealEngine: true, renderMarkdown: async () => { rendered++; } });
+    try {
+      await world.module.load();
+      Object.assign(world.module.engineHost, { shared: (path: string) => !path.startsWith("Local/") });
+      await assert.rejects(world.clock.until(world.module.exportToBytes("A.md")), { code: "no-note" });
+      assert.equal(rendered, 0);
+    } finally { world.dispose(); }
+  });
+
   it("keeps the language named in the note or reads the body, not the interface", () => {
     assert.equal(noteLanguage("Pages", "ja-JP"), "ja-JP");
     assert.equal(noteLanguage("标题 正文"), "zh-CN");
@@ -69,6 +113,28 @@ describe("the standalone PDF print engine", () => {
       job.prepare();
       assert.deepEqual([await hasGround({}), await hasGround({ pageBackground: true })], [false, true]);
       assert.equal(await hasGround({ theme: "dark" }), true);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
+  it("applies custom CSS after the app's styles only in the PDF, leaving the source note untouched", { tags: ["export.pdf-css"] }, async () => {
+    const world = await createMockPdfWorld({ files: NOTES, useRealEngine: true });
+    const path = "Notes/Page.md", file = world.note(path), host = world.module.engineHost;
+    const job = new PrintDocument(host, [file], "Page");
+    try {
+      const app = world.dom.document;
+      app.head.appendChild(app.createElement("style")).textContent = "p { letter-spacing: 1px; }";
+      const live = app.body.appendChild(app.createElement("p"));
+      const settings = { ...DEFAULT_SETTINGS, customCss: "p { letter-spacing: 3px; }" };
+      await world.clock.until(job.build(settings));
+      await world.clock.until(job.apply(settings));
+      const printed = job.preparedPage().root.querySelector("p")!;
+      const spacing = (p: HTMLElement) => p.ownerDocument.defaultView!.getComputedStyle(p).getPropertyValue("letter-spacing");
+      assert.equal(printed.textContent, NOTES[path]);
+      assert.equal(spacing(printed), "3px");
+      assert.equal(spacing(live), "1px");
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS }));
+      assert.equal(spacing(printed), "1px");
+      assert.equal(await host.readNoteMarkdown(file), NOTES[path]);
     } finally { job.destroy(); world.dispose(); }
   });
 
@@ -328,6 +394,51 @@ describe("the standalone PDF print engine", () => {
       ));
       assert.ok(bytes instanceof Uint8Array && bytes.byteLength > 0);
     } finally {
+      world.dispose();
+    }
+  });
+
+  it("supports path text and embedded previews for external vault links and restores link markup cleanly on mode changes", { tags: ["export.pdf-links"] }, async () => {
+    const files = {
+      "Notes/Page.md": "# Page\nBody",
+      "Notes/Other.md": "# Other\n\n## Details\nEmbedded details with [[Third]].\n",
+      "Notes/Third.md": "# Third\n",
+    };
+    const { world, job, page } = await mountedNote(
+      '<p><a class="internal-link" id="bare" data-href="Other">Other</a> '
+      + '<a class="internal-link" id="alias" data-href="Other#Details"><code>see details</code></a></p>',
+      files,
+    );
+    try {
+      job.prepare();
+      assert.deepEqual(job.vaultLinkPaths(false), ["Notes/Other.md"]);
+
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "path" }));
+      assert.equal(page.querySelector("#bare")!.getAttribute("href"), null);
+      assert.equal(page.querySelector("#bare")!.textContent, "Notes/Other.md");
+      assert.equal(page.querySelector("#alias")!.getAttribute("href"), null);
+      assert.equal(page.querySelector("#alias")!.textContent, "see details (Notes/Other.md#Details)");
+      assert.equal(job.root!.querySelector(".orbit-pdf-linked-previews"), null);
+
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "embed" }));
+      assert.equal(page.querySelector("#alias code")?.textContent, "see details");
+      const preview = job.root!.querySelector<HTMLElement>('.orbit-pdf-linked-previews [data-linked-path="Notes/Other.md"]');
+      assert.ok(preview, "embedded preview section renders linked note");
+      assert.ok(preview.textContent?.includes("Embedded details"));
+      assert.equal(page.querySelector("#bare")!.getAttribute("href"), "#" + preview.id);
+      const aliasHref = page.querySelector("#alias")!.getAttribute("href");
+      assert.ok(aliasHref && aliasHref.startsWith("#" + preview.id));
+      for (const nested of preview.querySelectorAll("a.internal-link")) {
+        assert.equal(nested.getAttribute("href"), null);
+      }
+
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "plain" }));
+      assert.equal(job.root!.querySelector(".orbit-pdf-linked-previews"), null);
+      assert.equal(page.querySelector("#bare")!.getAttribute("href"), null);
+      assert.equal(page.querySelector("#bare")!.textContent, "Other");
+      assert.equal(page.querySelector("#alias code")?.textContent, "see details");
+    } finally {
+      job.destroy();
       world.dispose();
     }
   });

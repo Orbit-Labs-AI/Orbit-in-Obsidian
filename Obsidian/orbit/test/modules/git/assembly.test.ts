@@ -82,7 +82,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     here: { toast(spec: unknown) { toasts.push(spec); } },
     async open(view: { id: string }) { opened.push(view.id); },
   };
-  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "guard", "identity", "config", "docmodel"].includes(of.id)));
+  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "guard", "identity", "access", "config", "docmodel"].includes(of.id)));
   device.setup = () => ({
     person: "me",
     workspace: { kind: "solo", name: "Vault" },
@@ -91,7 +91,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
       offer(gitDesk, desk),
       offer(screens, fakeScreens as never),
       offer(surroundings, {
-        form: "computer", platform: "mac", system: "mac", macKeys: true, language: "en", dark: false, fontSize: 16,
+        app: "1.16", form: "computer", platform: "mac", system: "mac", macKeys: true, language: "en", dark: false, fontSize: 16,
         timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
       }),
     ],

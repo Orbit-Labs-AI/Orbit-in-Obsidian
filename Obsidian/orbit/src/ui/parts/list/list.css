@@ -5,10 +5,8 @@
     overflow-anchor: none;
   }
 
-  @media (hover: hover) {
-    .orbit-list[data-dense]:not([data-slim]) {
-      --orbit-row: var(--orbit-bar);
-    }
+  .orbit-list[data-folds] {
+    padding-inline-start: 18px;
   }
 
   .orbit-list-top {
@@ -49,11 +47,6 @@
     box-shadow: -8px 0 var(--orbit-bed), 8px 0 var(--orbit-bed);
   }
 
-  .orbit-list[data-opens] .orbit-list-line,
-  .orbit-list-line:is([data-kind="group"], [data-kind="rest"]) {
-    cursor: pointer;
-  }
-
   .orbit-list-name {
     grid-area: 1 / 1;
   }
@@ -67,10 +60,19 @@
   }
 
   /* Quiet words give way before the name does: shrink factors only share, and a hundredth of a pixel already cuts a letter off. */
-  .orbit-list-after,
-  .orbit-list-belongs {
+  .orbit-list-after {
     flex: 0 99999 auto;
     min-inline-size: 4em;
+  }
+
+  .orbit-list-belongs {
+    max-inline-size: 45%;
+  }
+
+  .orbit-list-belongs,
+  .orbit-list-cell {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
 
   .orbit-list-name > :is(.orbit-list-after, .orbit-list-belongs) {
@@ -84,11 +86,6 @@
 
   .orbit-list-cell {
     grid-row: 1;
-    min-inline-size: 0;
-    overflow: clip;
-    overflow-clip-margin: 6px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* Unread hangs as a mark beside the words, so that a list in which everything is new still reads as text. */
@@ -144,6 +141,10 @@
     white-space: nowrap;
   }
 
+  .orbit-list-more > .orbit-action-row {
+    margin-block-start: 8px;
+  }
+
   .orbit-list-under {
     grid-area: 2 / 1 / 3 / 3;
     gap: 12px;
@@ -151,11 +152,6 @@
   }
 
   /* The step of a level is counted in letters, so the smaller size belongs to the words and not to the line that goes in. */
-  .orbit-list-under > *,
-  .orbit-list-more > * {
-    font-size: var(--orbit-side);
-  }
-
   .orbit-list-under > .orbit-list-fact {
     flex: 0 99999 auto;
     min-inline-size: 0;
@@ -190,10 +186,6 @@
   }
 
   @media (hover: none) {
-    .orbit-list {
-      --orbit-row: 44px;
-    }
-
     .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
       padding-block: 10px;
     }

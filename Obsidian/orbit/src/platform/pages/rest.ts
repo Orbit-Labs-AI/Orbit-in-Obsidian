@@ -18,7 +18,10 @@ function sameOrigin(a: Origin, b: Origin): boolean {
 }
 
 function mergeBurstOrigin(current: Origin, incoming: Origin): Origin {
-  if (current.is === "typed" && incoming.is === "typed") return current;
+  if (current.is === "typed" && incoming.is === "typed") {
+    if (current.pasted || incoming.pasted) return { is: "typed", pasted: true };
+    return current.history ? incoming : current;
+  }
   if (current.is === "typed" || incoming.is === "typed") {
     return incoming.is === "carrier" || current.is === "carrier" ? { is: "carrier" } : { is: "other" };
   }

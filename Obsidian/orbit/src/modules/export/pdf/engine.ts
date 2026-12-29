@@ -1,31 +1,18 @@
+import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type {
-  ElectronPrintOptions,
-  ExportNoteRef,
-  ExportRenderLifetime,
-  PdfDesktopBackend,
-  PdfRenderHost,
-  PdfPrintOptions,
-  PdfSettings,
-  PrintWindowHandle,
+  ElectronPrintOptions, ExportNoteRef, ExportRenderLifetime, MobilePdfBackend, PdfDesktopBackend,
+  PdfRenderHost, PdfPrintOptions, PdfSettings, PrintSurfaceHandle, PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { ExportSources } from "../prepare-word.ts";
 import { noteLanguage } from "../note.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
-  BASE_CSS,
-  MATH_SEL,
-  PENDING,
-  PX,
-  SCAFFOLD,
-  computeGeometry,
-  loadLinkedStyles,
-  num,
-  parsePageRange,
-  sheetCss,
-  type PageGeometry,
+  BASE_CSS, MATH_SEL, PENDING, PX, SCAFFOLD, computeGeometry, loadLinkedStyles,
+  num, parsePageRange, sheetCss, type PageGeometry,
 } from "./layout.ts";
-import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
-import { applyPageLinks, resolvePageLinks, type PageLink, type RenderedDocEntry } from "./links.ts";
+import { buildPageRuleCss, fitWideContent, makeEl, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
+import { applyPageLinks, checkEmbeds, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -70,12 +57,16 @@ const rp = (node: HTMLElement, prop: string): void => {
 
 export class PrintDocument {
   readonly host: PdfEngineHost;
+  readonly #sources: ExportSources;
+  readonly checkSources: () => void;
   readonly files: readonly ExportNoteRef[];
   readonly pages: readonly RenderedPageInput[] | null;
   readonly title: string;
   private readonly lifetime: ExportRenderLifetime;
+  private surface: PrintSurfaceHandle | null = null;
   private handle: PrintWindowHandle | null = null;
   private desktop: PdfDesktopBackend | null = null;
+  private mobile: MobilePdfBackend | null = null;
   win: Window | null = null;
   doc: Document | null = null;
   root: HTMLElement | null = null;
@@ -88,6 +79,8 @@ export class PrintDocument {
   geom: PageGeometry | null = null;
   docs: RenderedDocEntry[] = [];
   private links: PageLink[] = [];
+  private embeddedEl: HTMLElement | null = null;
+  private embeddedTargets = new Map<string, EmbeddedLinkTarget>();
   callouts: HTMLElement[] = [];
   private patches: FontPatch[] = [];
   private baseFont = "sans-serif";
@@ -102,6 +95,8 @@ export class PrintDocument {
     title: string,
   ) {
     this.host = host;
+    this.#sources = new ExportSources(host);
+    this.checkSources = this.#sources.check;
     if (source.length > 0 && "html" in source[0]!) {
       this.pages = source as readonly RenderedPageInput[];
       this.files = this.pages.map((p, idx) => ({
@@ -128,15 +123,7 @@ export class PrintDocument {
     cls?: string,
     attrs?: Record<string, string>,
   ): HTMLElementTagNameMap[K] {
-    const node = this.doc!.createElement(tag);
-    if (cls) node.className = cls;
-    if (attrs) {
-      for (const [key, value] of Object.entries(attrs)) {
-        sa(node, key, value);
-      }
-    }
-    if (parent) parent.appendChild(node);
-    return node;
+    return makeEl(this.doc!, parent, tag, cls, attrs);
   }
 
   private cfg<T>(key: string, fallback: T): T {
@@ -159,18 +146,23 @@ export class PrintDocument {
     if (this.destroyed) return;
     const desktop = await this.host.desktop();
     if (this.destroyed) return;
-    if (!desktop) {
-      throw new Error("The print window could not be opened.");
+    let surface: PrintSurfaceHandle;
+    if (desktop) {
+      this.desktop = desktop;
+      const handle = await desktop.openPrintWindow({ width: 900, height: 900 });
+      if (this.destroyed) { handle.close(); return; }
+      this.handle = surface = handle;
+    } else {
+      const mobile = (await this.host.mobilePdf?.()) ?? null;
+      if (this.destroyed) return;
+      if (!mobile) throw new Error("The print window could not be opened.");
+      this.mobile = mobile;
+      surface = mobile.openSurface({ width: 900, height: 900 });
+      if (this.destroyed) { surface.close(); return; }
     }
-    this.desktop = desktop;
-    const handle = await desktop.openPrintWindow({ width: 900, height: 900 });
-    if (this.destroyed) {
-      handle.close();
-      return;
-    }
-    this.handle = handle;
-    this.win = handle.win;
-    this.doc = handle.doc;
+    this.surface = surface;
+    this.win = surface.win;
+    this.doc = surface.doc;
     try {
       const doc = this.doc;
       const win = this.win as WindowWithEnhance;
@@ -182,7 +174,7 @@ export class PrintDocument {
       );
       doc.close();
       const hostWin = typeof window !== "undefined" ? (window as unknown as WindowWithEnhance) : undefined;
-      if (hostWin && typeof hostWin.globalEnhance === "function") {
+      if (hostWin && typeof hostWin.globalEnhance === "function" && typeof win.eval === "function") {
         win.eval.call(win, "(" + hostWin.globalEnhance.toString() + ")()");
       }
       const baseEl = qs<HTMLBaseElement>(doc, "base");
@@ -339,7 +331,8 @@ export class PrintDocument {
   }
 
   private async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
-    const md = await this.host.readNoteMarkdown(file);
+    const md = await this.#sources.read(file);
+    await checkEmbeds(md, file.path, this.host, this.#sources);
     if (this.dead()) return;
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
@@ -455,6 +448,32 @@ export class PrintDocument {
     return this.links.filter(link => link.path && (separate ? link.elsewhere : !link.fragment)).length;
   }
 
+  vaultLinkPaths(separate: boolean): readonly string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const link of this.links) {
+      if (!link.path || !(separate ? link.elsewhere : !link.fragment) || seen.has(link.path)) continue;
+      seen.add(link.path);
+      out.push(link.path);
+    }
+    return out;
+  }
+
+  private async syncEmbeddedLinks(enable: boolean): Promise<void> {
+    if (!enable) {
+      this.embeddedEl?.remove();
+      this.embeddedEl = null;
+      this.embeddedTargets.clear();
+      return;
+    }
+    if (this.embeddedEl || !this.doc || !this.root) return;
+    const built = await renderEmbeddedLinkPreviews(this.doc, this.vaultLinkPaths(false), this.host, this.lifetime, this.#sources, () => this.dead());
+    if (!built || this.dead()) return;
+    this.root.appendChild(built.element);
+    this.embeddedEl = built.element;
+    this.embeddedTargets = built.targets;
+  }
+
   async apply(settings: PdfSettings): Promise<void> {
     if (this.dead() || !this.doc || !this.win) return;
     const root = this.root!;
@@ -512,11 +531,18 @@ export class PrintDocument {
     }
 
     this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
-    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName());
+    if (settings.internalLinks !== "plain") for (const path of this.vaultLinkPaths(false)) this.#sources.include(path);
+    await this.syncEmbeddedLinks(settings.internalLinks === "embed");
+    this.checkSources();
+    if (this.dead()) return;
+    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName(), this.embeddedTargets);
 
     const geom = computeGeometry(settings, this.noteW);
     const targetWidth = Math.max(100, Math.round(geom.layoutWidth));
-    if (Math.abs(win.innerWidth - targetWidth) > 2) {
+    const targetHeight = Math.max(100, Math.round(((geom.height - geom.top - geom.bottom) * PX) / geom.scale));
+    if (this.surface?.resize) {
+      this.surface.resize(targetWidth, targetHeight);
+    } else if (Math.abs(win.innerWidth - targetWidth) > 2) {
       await new Promise<void>(resolve => {
         const finish = () => {
           gWin().clearTimeout(timer);
@@ -526,7 +552,7 @@ export class PrintDocument {
         const timer = gWin().setTimeout(finish, 400);
         win.addEventListener("resize", finish);
         try {
-          win.resizeTo(targetWidth, Math.max(100, Math.round(((geom.height - geom.top - geom.bottom) * PX) / geom.scale)));
+          win.resizeTo(targetWidth, targetHeight);
         } catch {
           finish();
         }
@@ -557,8 +583,11 @@ export class PrintDocument {
     rp(root, "width");
 
     if (this.pageS) {
+      const pageSettings = this.mobile
+        ? { ...settings, headerLeft: "", headerCenter: "", headerRight: "", footerLeft: "", footerCenter: "", footerRight: "" }
+        : settings;
       this.pageS.textContent = buildPageRuleCss(
-        { ...settings, pageBackground: settings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
+        { ...pageSettings, pageBackground: pageSettings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
         geom,
         this.title,
         this.host,
@@ -578,6 +607,23 @@ export class PrintDocument {
       throw new Error("The print window could not be opened.");
     }
     return { title: this.title, document: this.doc, root: this.root, geometry: this.geom };
+  }
+
+  async prepareNativeRequest(options: PdfPrintOptions): Promise<NativePdfRequest> {
+    const page = this.preparedPage();
+    if (!this.mobile) throw new Error("The print window could not be opened.");
+    this.checkSources();
+    const request = await this.mobile.prepareRequest(page, options);
+    this.checkSources();
+    return request;
+  }
+
+  async printToNative(options: PdfPrintOptions, signal?: AbortSignal): Promise<NativePdfRequest> {
+    const request = await this.prepareNativeRequest(options);
+    if (this.destroyed || !this.mobile) throw new Error("The print window could not be opened.");
+    this.checkSources();
+    await this.mobile.printToPdf(request, signal);
+    return request;
   }
 
   async printToBytes(options: PdfPrintOptions): Promise<Uint8Array> {
@@ -604,7 +650,9 @@ export class PrintDocument {
           .map(node => (node.textContent || "").replace(/\s+/g, " ").trim())
           .filter(Boolean)
       : [];
+    this.checkSources();
     const rawBytes = await this.handle.printToBytes(electronOpts);
+    this.checkSources();
     if (this.destroyed) {
       throw new Error("The print window could not be opened.");
     }
@@ -620,46 +668,16 @@ export class PrintDocument {
     if (this.destroyed) return;
     this.destroyed = true;
     this.ready = false;
-    const handle = this.handle;
-    this.handle = null;
-    try {
-      handle?.close();
-    } catch {
-    }
-    try {
-      this.lifetime.unload();
-    } catch {
-    }
-    this.win = null;
-    this.doc = null;
-    this.root = null;
-    this.vc = null;
-    this.baseS = null;
-    this.optS = null;
-    this.pageS = null;
-    this.userS = null;
-    this.geom = null;
+    const surface = this.surface ?? this.handle;
+    this.surface = this.handle = this.desktop = this.mobile = null;
+    try { surface?.close(); } catch {}
+    try { this.lifetime.unload(); } catch {}
+    this.win = this.doc = this.root = this.vc = this.baseS = this.optS = this.pageS = this.userS = this.geom = null;
     this.docs = [];
     this.links = [];
+    this.embeddedEl = null;
+    this.embeddedTargets.clear();
     this.callouts = [];
     this.patches = [];
-  }
-}
-
-export async function printRenderedPageToBytes(
-  pages: RenderedPageInput | readonly RenderedPageInput[],
-  options: PdfPrintOptions,
-  host: PdfEngineHost,
-): Promise<Uint8Array> {
-  const list = Array.isArray(pages) ? (pages as readonly RenderedPageInput[]) : [pages as RenderedPageInput];
-  if (!list.length) throw new Error("There are no notes to export.");
-  const title = list.length === 1 ? list[0]!.title : host.t("{n} notes", { n: list.length });
-  const job = new PrintDocument(host, list, title);
-  try {
-    await job.build(options);
-    await job.apply(options);
-    return await job.printToBytes(options);
-  } finally {
-    job.destroy();
   }
 }

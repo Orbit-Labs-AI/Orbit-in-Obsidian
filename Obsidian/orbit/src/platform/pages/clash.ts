@@ -1,4 +1,5 @@
-import { contract, implement, list, moment, operation, Refusal, shape, text, type Module, type Of } from "../../kernel/index.ts";
+import { bothVersions, pagesId } from "../../contracts/services.ts";
+import { contract, implement, Refusal, type Module, type Of } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import type { Clash } from "./join.ts";
@@ -20,49 +21,60 @@ export function deviceClashes(storage: () => Local | undefined): ClashStore {
     return open;
   };
   const at = (id: string) => FOLDER + id + ".json";
-  let known: Map<string, string> | undefined;
-  let loading: Promise<Map<string, string>> | undefined;
-  const load = () => loading ??= (async () => {
-    try {
-      const device = local();
-      const found = await device.read(await device.keys(FOLDER));
-      return known = new Map([...found].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-    } finally {
-      loading = undefined;
+  type Records = Map<string, string>;
+  const known = new WeakMap<Local, Records>();
+  const loading = new WeakMap<Local, Promise<Records>>();
+  const read = async (device: Local) => {
+    const found = await device.read(await device.keys(FOLDER));
+    const records = new Map([...found].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    known.set(device, records);
+    return records;
+  };
+  const load = (device: Local) => {
+    let pending = loading.get(device);
+    if (!pending) {
+      pending = read(device).finally(() => loading.delete(device));
+      loading.set(device, pending);
     }
-  })();
+    return pending;
+  };
   return {
     async write(id, record) {
-      const records = known ?? await load();
-      records.set(at(id), record);
+      const device = local();
+      const records = known.get(device) ?? await load(device);
       try {
-        await local().write(new Map([[at(id), record]]));
+        await device.write(new Map([[at(id), record]]));
       } catch (error) {
-        records.delete(at(id));
         if (error instanceof Refusal) throw error;
         throw new Refusal("full", {
           en: "Orbit could not keep a copy on this device. Check free space and retry. The file was not replaced.",
           zh: "无法在这台设备上保留副本。请检查可用空间后重试。文件尚未替换。",
         }, { id, cause: error instanceof Error ? error.name : "storage" });
       }
+      records.set(at(id), record);
     },
     async remove(id) {
-      const records = known ?? await load();
+      const device = local();
+      const records = known.get(device) ?? await load(device);
       const previous = records.get(at(id));
-      await local().write(new Map(), [at(id)]);
+      await device.write(new Map(), [at(id)]);
       if (records.get(at(id)) === previous) records.delete(at(id));
     },
     async move(from, to) {
-      const records = known ?? await load();
+      const device = local();
+      const records = known.get(device) ?? await load(device);
       const moved = new Map([...records].flatMap(([key, record]) => {
         const read = JSON.parse(record) as { path: string };
         return read.path === from ? [[key, JSON.stringify({ ...read, path: to })] as const] : [];
       }));
       if (!moved.size) return;
+      await device.write(moved);
       for (const [key, record] of moved) records.set(key, record);
-      await local().write(moved);
     },
-    all: async () => [...(known ?? await load()).values()],
+    async all() {
+      const device = local();
+      return [...(known.get(device) ?? await load(device)).values()];
+    },
   };
 }
 
@@ -89,27 +101,16 @@ export function clashRecord(id: string, path: string, clash: Clash, whole: strin
   });
 }
 
-const passage = text(5_000_000);
-const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
-const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
-export const bothVersions = operation({
-  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "may",
-  name: showName,
-  what: {
-    en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",
-    zh: "对于在这里和别处同时改过的每个段落，显示你写的内容和另一个版本。",
-  },
-  input: shape({ path: text(1000) }), output: shape({ versions: list(version, 10_000) }),
-});
+export { bothVersions };
 
 export const pagesPart = contract({
-  id: "pages", fixed: true,
+  id: pagesId, fixed: true,
   name: { en: "Writing into notes", zh: "写入笔记" },
   what: { en: "Joins what is written into a note at the same time.", zh: "合并同时写入同一篇笔记的内容。" },
   operations: { bothVersions },
 });
 
-export async function versionsOf(store: ClashStore, path: string): Promise<Of<typeof version>[]> {
+export async function versionsOf(store: ClashStore, path: string): Promise<Of<typeof bothVersions.output>["versions"]> {
   const clean = normalizeVaultPath(path);
   return (await store.all())
     .map(record => JSON.parse(record) as Clash & { id: string; path: string; at: number })

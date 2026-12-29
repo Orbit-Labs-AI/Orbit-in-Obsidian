@@ -1,4 +1,4 @@
-import { switchModule } from "../../kernel/index.ts";
+import { Refusal, switchModule } from "../../kernel/index.ts";
 import type {
   Group,
   Lines,
@@ -40,6 +40,7 @@ export interface BuildTabOptions {
   readonly language?: Language | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
+  readonly onEditing?: ((open: boolean) => void) | undefined;
   /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
   readonly before?: Drawn | undefined;
 }
@@ -90,7 +91,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged)),
+    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged, options.onEditing)),
   };
 }
 
@@ -254,9 +255,17 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     for (const group of page.groups) {
       const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language, drawn, features);
       if (rows.length === 0) continue;
+      const place = `${page.id}/${group.id}`;
+      const partFeature = (part: SettingsPartItem): string | undefined => (part.data as { readonly feature?: string }).feature;
+      const groupFeatures = [...new Set([
+        ...(settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env)).map(s => s.feature),
+        ...(group.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p && matchesWhen(p.data.when, env))).map(partFeature),
+        ...(partsByPlace.get(place) ?? []).filter(p => matchesWhen(p.data.when, env)).map(partFeature),
+      ].filter((id): id is string => Boolean(id)))];
       const tabGroup: TabGroup = {
-        id: `${page.id}/${group.id}`,
+        id: place,
         ...(group.name ? { heading: sayName(group.name, language) } : {}),
+        ...(group.name && groupFeatures.length ? { features: groupFeatures } : {}),
         rows,
       };
       if (group.level === "advanced") {
@@ -390,7 +399,23 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   let before: Drawn | undefined;
   let stopTells: Stop | undefined;
-  const onChanged = () => options.tab.refresh();
+  let fields = 0, pending: "refresh" | "rebuild" | undefined, stopResume: Stop | undefined;
+  const onChanged = () => {
+    if (fields) pending ??= "refresh";
+    else if (active) tab.refresh();
+  };
+  const onEditing = (open: boolean) => {
+    fields += open ? 1 : -1;
+    if (!active || fields || !pending || stopResume) return;
+    stopResume = host.clock.after(0, () => {
+      stopResume = undefined;
+      if (fields) return;
+      const work = pending;
+      pending = undefined;
+      if (work === "rebuild") rebuild();
+      else if (work === "refresh") onChanged();
+    });
+  };
 
   const watchListValues = () => {
     stopTells?.();
@@ -414,6 +439,8 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   const rebuild = () => {
     if (!active) return;
+    if (fields) { pending = "rebuild"; return; }
+    pending = undefined;
     watchListValues();
     const { groups, drawn } = buildTab({
       host: options.host,
@@ -423,6 +450,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       language: options.host.language.peek(),
       mod,
       onChanged,
+      onEditing,
       before,
     });
     before = drawn;
@@ -433,18 +461,48 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     latestModules = next;
     rebuild();
   });
+  let disconnectParts: Stop | undefined;
   const stopParts = options.stay.parts(next => {
-    latestParts = next;
+    disconnectParts?.();
+    const stops: Stop[] = [];
+    let connected = true;
+    disconnectParts = () => {
+      connected = false;
+      for (const stop of stops) stop();
+    };
+    latestParts = next.map(part => {
+      if (!part.data.warnsWhenWaiting) return part;
+      let warning: Name | undefined;
+      const listen = (lines: Lines) => {
+        if (!connected) return;
+        const stop = lines(stay, rows => {
+          const item = rows.find(row => row.kind === "item" && row.waits);
+          const next = item?.kind === "item" ? item.name : undefined;
+          if (warning?.zh === next?.zh && warning?.en === next?.en) return;
+          warning = next;
+          onChanged();
+        });
+        if (stop) stops.push(stop);
+      };
+      if (part.code) listen(part.code);
+      else void part.load().then(listen).catch(error => {
+        if (error instanceof Refusal && error.reason === "off" && (!connected || stay.signal.aborted)) return;
+        host.report(error);
+      });
+      return { ...part, data: { ...part.data, warns: () => !!warning, tells: () => warning ?? { zh: "", en: "" } } };
+    });
     rebuild();
   });
   const stopEnvironment = derived(() => [host.language.value, stay.carrier]).subscribe(rebuild);
 
   return () => {
     active = false;
+    stopResume?.();
     stopTells?.();
     stopTells = undefined;
     stopEnvironment();
     stopParts();
+    disconnectParts?.();
     stopModules();
   };
 }

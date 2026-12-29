@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -17,7 +18,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "card" && of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
   const all = [...modules, ...teamModules];
@@ -66,6 +67,13 @@ test("the real config module applies delivered app settings through the host por
   await world.finish(orbit.me.call(shareObsidianFile, { path: "app.json", content: '{"strictLineBreaks":true}' }));
   await world.finish(orbit.still());
   await world.run();
+  assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, false);
+  await world.finish(orbit.me.call(importMaintainers.team, {
+    key: "roster:team",
+    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+      values: { members: ["ada"], written: ["ada"], logins: { ada: "ada" }, genesis: null, source: "old" } },
+  }, { press: orbit.press() }));
+  await world.finish(orbit.still());
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
   await assert.rejects(files.write(".custom/app.json", "{}", "before"), { code: "changed" });
   await assert.rejects(files.write(".custom/../app.json", "{}", undefined), { code: "invalid" });
@@ -80,6 +88,7 @@ test("the real config module applies delivered app settings through the host por
 
 test("the team has one member root for Identity and Split View and one template for weekly folders", { tags: ["config.member-folders", "identity.member-folders"] }, async t => {
   const { world, orbit, opened, pages } = await open("ada", "team");
+  orbit.setRole("maintainer");
   t.after(() => world.finish(orbit.close()));
   const solo = await open();
   t.after(() => solo.world.finish(solo.orbit.close()));
@@ -108,14 +117,15 @@ test("the team has one member root for Identity and Split View and one template 
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /crew|roster/.test(id)), kind === "team" ? ["feature:crew", "feature:roster"] : []);
   }
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "github", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
+  assert.ok(rows("github").includes("part:forge.account"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "lifecycle.archive-days"]]);
@@ -123,6 +133,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
 
 for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain", "config.unified-settings"] }, async () => {
   const { world, orbit } = await open(person, kind), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  if (kind === "team") orbit.setRole("maintainer");
   const from = () => { const { value, from, team } = explained(orbit.me, width as never); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
   assert.deepEqual(from(), [true, "normal", undefined]);
@@ -138,19 +149,20 @@ for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`t
 });
 
 test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
-  const { world, orbit, fills, rows } = await open(), before = fills();
+  const { world, orbit, fills, rows } = await open(), before = fills(), writing = rows("writing");
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
   await world.finish(orbit.still());
   assert.equal(fills(), before);
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  const writing = rows("writing");
-  assert.equal(writing[0], "writing.what");
-  assert.ok(writing.includes("off:card"));
-  assert.ok(writing.includes("export.replace-builtin-pdf"));
-  assert.equal(writing.at(-1), "writing.advanced");
-  assert.ok(!writing.some(id => id.startsWith("card.")));
+  const after = rows("writing");
+  assert.ok(writing.some(id => id.startsWith("card.")));
+  assert.equal(after[0], "writing.what");
+  assert.ok(after.includes("off:card"));
+  assert.ok(after.includes("export.replace-builtin-pdf"));
+  assert.equal(after.at(-1), "writing.advanced");
+  assert.ok(!after.some(id => id.startsWith("card.")));
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
@@ -166,9 +178,14 @@ test("the first page comes once; if Obsidian ends before it is closed it comes o
 test("closed by the person, only what stood there counts as told, and an update brings the page once more with what is new", async () => {
   const { world, orbit } = await open(), begin = async (...settings: string[]) => (await world.finish(orbit.me.call(beginStart, { settings }))).out;
   await world.finish(orbit.me.call(finishStart, { settings: ["ui.language"] }));
+  assert.deepEqual(here(orbit).told, []);
+  assert.deepEqual(await begin("ui.language"), { show: true, again: false, settings: ["ui.language"] });
+  await world.finish(orbit.me.call(finishStart, { settings: ["ui.language", "telemetry.send"] }));
   assert.deepEqual(here(orbit), { told: ["ui.language"], on: [], shown: 0, seen: true });
   assert.equal((await begin("ui.language")).show, false);
   assert.deepEqual(await begin("ui.language", "telemetry.send"), { show: true, again: true, settings: ["telemetry.send"] });
+  const agent = orbit.as({ person: "me", agent: { id: "helper" } }, "agent");
+  await assert.rejects(world.finish(agent.call(finishStart, { settings: ["telemetry.send"] })), { code: "person-only" });
   await world.finish(orbit.me.call(finishStart, { settings: ["telemetry.send"] }));
   assert.deepEqual(here(orbit).told, ["ui.language", "telemetry.send"]);
   assert.equal((await begin("telemetry.send", "ui.language")).show, false);

@@ -174,7 +174,12 @@ test("nameAuthor handles old Personal and Team records without leaking opaque ID
     { by: { person: "me" }, device: null, old: { from: "personal/0.0.12", place: "note.md" } },
     { me: HEX_A, workspace: "solo" },
   );
-  assert.deepEqual(personal, { kind: "person", name: ["早先的个人版", "Earlier Personal version"], you: false, otherDevice: false });
+  assert.deepEqual(personal, { kind: "person", name: ["我", "Me"], you: false, otherDevice: false });
+  const fromPersonal = { from: "personal/comments", place: "note.md" };
+  const agent = nameAuthor({ by: { person: "me", agent: { id: "pi", model: "claude-opus" } }, device: null, old: fromPersonal }, { me: HEX_A, workspace: "solo" });
+  assert.deepEqual(agent, { kind: "agent", name: ["pi", "pi"], model: "claude-opus", you: false, otherDevice: false });
+  const inTeam = nameAuthor({ by: { person: "me" }, device: null, old: fromPersonal }, { me: HEX_A, workspace: "team" });
+  assert.deepEqual(inTeam.name, ["早先的个人版", "Earlier Personal version"]);
 
   const oldTeamNamed = nameAuthor(
     { by: { person: "gh-alice" }, device: null, old: { from: "dev23", place: "note.md" } },
@@ -277,4 +282,16 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
     assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: [text, text] }), [text, text]);
   }
   assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: ["Alicea", "Alicea"] }), ["Alice的 Alicea", "Alice’s Alicea"]);
+
+  const soloProgram = nameAuthor(
+    { by: { person: HEX_A, agent: { id: "alphaino", program: "Claude Code", model: "Opus" } }, device: "dev-a" },
+    { me: HEX_A, workspace: "solo", device: "dev-a" },
+  );
+  assert.deepEqual(soloProgram, { kind: "agent", name: ["AlphainO", "AlphainO"], program: "Claude Code", model: "Opus", you: false, otherDevice: false });
+
+  const badProgram = nameAuthor(
+    { person: HEX_A, agent: "alphaino", program: "bad@name", model: "ok\u0007bad" },
+    { me: HEX_A, workspace: "solo", device: "dev-a" },
+  );
+  assert.deepEqual(badProgram, { kind: "agent", name: ["AlphainO", "AlphainO"], you: false, otherDevice: false });
 });

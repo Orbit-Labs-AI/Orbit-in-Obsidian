@@ -1,5 +1,5 @@
 import { whyNot } from "../../contracts/agent.ts";
-import { chats, turns, type TurnKey } from "../../contracts/alphaino.ts";
+import { chats, inChat, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { comments, threads } from "../../contracts/comment.ts";
 import type { ComposerOptions } from "../../contracts/editor.ts";
 import {
@@ -39,8 +39,9 @@ export function turnStanding(look: Look, source: TurnKey): Known | "hidden" {
     const fate = look.fate(turns, source);
     return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
   }
-  if (!row.$.private || row.after || !row.chat) return "hidden";
-  if (look.get(chats, row.chat)?.$.private) return "here";
+  if (row.after || !row.chat) return "hidden";
+  const chat = look.get(chats, row.chat);
+  if (chat && inChat(row, chat) && (chat.$.private || chat.member === look.by.person)) return "here";
   return look.fate(chats, row.chat) === "on-its-way" ? "unsure" : "hidden";
 }
 
@@ -80,6 +81,7 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
       release();
       return written ??= field.write({ words: text, names, source, about: about.slice(1) }, key);
     };
+    if (source.startsWith("comment:") && stay.get(comments, source as Key<"comment">)) await leave();
     const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
     if ("stopped" in out && out.stopped !== "sent") return { failed: stay.say(whyNot(out.stopped, out)) };
     await leave();

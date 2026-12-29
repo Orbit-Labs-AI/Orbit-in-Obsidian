@@ -3,12 +3,6 @@
     --orbit-row: var(--orbit-control);
   }
 
-  @media (hover: hover) {
-    .orbit-table[data-dense] {
-      --orbit-row: var(--orbit-bar);
-    }
-  }
-
   /* The signs to collapse hang in the margin as in a list, inside of what scrolls. */
   .orbit-table-view {
     margin-inline-start: calc(-1 * var(--orbit-gutter));
@@ -20,22 +14,22 @@
   .orbit-table-line {
     display: grid;
     grid-template-columns: var(--orbit-columns);
-    inline-size: max-content;
-    min-inline-size: 100%;
+    width: max-content;
+    min-width: 100%;
   }
 
   .orbit-table-head,
   .orbit-table-name[data-first] {
     position: sticky;
     z-index: 3;
-    background: linear-gradient(var(--orbit-line), var(--orbit-line)) var(--orbit-gutter) 100% / 100% 1px no-repeat, var(--orbit-ground);
+    background: linear-gradient(var(--orbit-line) 0 0) var(--orbit-gutter) 100% / 100% 1px no-repeat, var(--orbit-ground);
   }
 
   .orbit-table-name {
     position: relative;
     gap: 4px;
-    min-block-size: var(--orbit-row);
-    padding-inline: 8px;
+    min-height: var(--orbit-row);
+    padding: 0 8px;
     cursor: pointer;
     user-select: none;
     -webkit-user-select: none;
@@ -46,10 +40,14 @@
     padding-inline-start: calc(var(--orbit-gutter) + var(--orbit-pick));
   }
 
+  .orbit-table-name:focus-visible {
+    outline-offset: -2px;
+  }
+
   .orbit-table-words > .orbit-icon {
     display: inline-block;
-    inline-size: 14px;
-    block-size: 14px;
+    width: 14px;
+    height: 14px;
     margin-inline-start: 4px;
     vertical-align: -2px;
   }
@@ -57,7 +55,7 @@
   .orbit-table-edge {
     inset-inline-end: 0;
     z-index: 2;
-    inline-size: 12px;
+    width: 12px;
     cursor: col-resize;
     touch-action: none;
   }
@@ -65,25 +63,20 @@
   .orbit-table-edge::after {
     content: "";
     inset-block: 25%;
-    inline-size: 1px;
+    width: 1px;
     background: var(--orbit-line);
   }
 
-  @media (hover: hover) {
-    .orbit-table-head:not(:hover, :focus-within) .orbit-table-edge::after {
-      opacity: 0;
-    }
-  }
-
-  .orbit-table-edge:hover::after {
+  .orbit-table-edge:hover::after,
+  .orbit-table-name:focus-visible > .orbit-table-edge::after {
     inset-block: 0;
-    inline-size: 2px;
+    width: 2px;
     background: var(--orbit-here);
   }
 
   .orbit-table-place {
     z-index: 2;
-    inline-size: 2px;
+    width: 2px;
     margin-inline-start: -1px;
   }
 
@@ -91,35 +84,29 @@
     --orbit-bed: var(--orbit-ground);
     --orbit-stem: calc((var(--orbit-row) - var(--orbit-lead)) / 2);
     align-items: center;
-    block-size: var(--orbit-row);
+    height: var(--orbit-row);
     background: var(--orbit-bed);
     box-shadow: inset 0 -1px var(--orbit-line);
   }
 
   .orbit-table-line[data-kind="group"] {
+    --orbit-row: var(--orbit-control);
+  }
+
+  .orbit-table-line[data-kind="group"]:not([aria-posinset="1"]) {
     --orbit-stem: calc((var(--orbit-control) - var(--orbit-lead)) / 2 + 16px);
-    block-size: calc(var(--orbit-control) + 16px);
-  }
-
-  .orbit-table-line[data-kind="group"][aria-posinset="1"] {
-    --orbit-stem: calc((var(--orbit-control) - var(--orbit-lead)) / 2);
-    block-size: var(--orbit-control);
-  }
-
-  .orbit-table[data-opens] .orbit-table-line,
-  .orbit-table-line:is([data-kind="group"], [data-kind="rest"]) {
-    cursor: pointer;
+    height: calc(var(--orbit-control) + 16px);
   }
 
   .orbit-table-title {
     position: sticky;
     inset-inline-start: 0;
     z-index: 1;
-    block-size: 100%;
+    height: 100%;
     padding-inline: calc(var(--orbit-gutter) + var(--orbit-from) + var(--orbit-sign)) 8px;
     background:
-      linear-gradient(var(--orbit-line), var(--orbit-line)) var(--orbit-gutter) 100% / 100% 1px no-repeat,
-      linear-gradient(var(--orbit-bed), var(--orbit-bed)) calc(var(--orbit-gutter) - 8px) 0 / 100% 100% no-repeat,
+      linear-gradient(var(--orbit-line) 0 0) var(--orbit-gutter) 100% / 100% 1px no-repeat,
+      linear-gradient(var(--orbit-bed) 0 0) calc(var(--orbit-gutter) - 8px) 0 / 100% 100% no-repeat,
       var(--orbit-ground);
   }
 
@@ -127,41 +114,36 @@
     box-shadow: inset 2px 0 var(--orbit-focus), inset 0 2px var(--orbit-focus), inset 0 -2px var(--orbit-focus);
   }
 
+  .orbit-table-line[data-kind="group"]:focus-visible > .orbit-table-title {
+    box-shadow: inset 0 0 0 2px var(--orbit-focus);
+  }
+
   .orbit-table-line[data-kind="group"] > .orbit-table-title {
     grid-column: 1 / -1;
     align-items: start;
-    padding-block-start: var(--orbit-stem);
+    padding-top: var(--orbit-stem);
     padding-inline-start: calc(var(--orbit-gutter) + var(--orbit-from));
   }
 
   .orbit-table-title > .orbit-stems-tools {
     --orbit-target: 24px;
-    margin-block: -2px;
+    margin: -2px 0;
   }
 
   .orbit-table-cell {
-    padding-inline: 8px;
-    padding-block: 5px;
+    padding: 3px 8px;
   }
 
   .orbit-table-counts,
   .orbit-table-after,
   .orbit-table-belongs {
+    flex: none;
+    max-width: 45%;
     margin-inline-start: 12px;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     font-weight: 400;
-  }
-
-  .orbit-table-belongs {
-    flex: 0 0 auto;
-    max-inline-size: 45%;
-  }
-
-  @media (hover: hover) {
-    .orbit-table-line:not(:hover, :focus-within, [data-chosen]) > .orbit-table-actions {
-      opacity: 0;
-    }
+    font-variant-numeric: tabular-nums;
   }
 
   .orbit-table-actions {
@@ -179,16 +161,16 @@
   .orbit-table-more {
     inset-inline-end: 0;
     z-index: 4;
-    inline-size: 20px;
+    width: 20px;
     border-inline-end: 1px solid var(--orbit-line);
-    background: linear-gradient(to left, color-mix(in srgb, var(--orbit-ink) 7%, transparent), transparent);
+    background: linear-gradient(270deg, color-mix(in srgb, var(--orbit-ink) 7%, transparent), transparent);
     opacity: 0;
     transition: opacity var(--orbit-quick);
     pointer-events: none;
   }
 
   .orbit-table:is([data-edges="start"], [data-edges="both"]) :is(.orbit-table-title, .orbit-table-name[data-first]) {
-    border-inline-end: 1px solid var(--orbit-soft);
+    border-inline-end: 1px solid var(--orbit-edge);
   }
 
   .orbit-table-empty {
@@ -196,12 +178,8 @@
   }
 
   @media (hover: none) {
-    .orbit-table {
-      --orbit-row: 44px;
-    }
-
     .orbit-table-edge {
-      inline-size: 28px;
+      width: 28px;
     }
   }
 }

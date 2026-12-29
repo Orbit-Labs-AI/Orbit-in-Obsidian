@@ -5,108 +5,134 @@
     margin-block: 0 1.25rem;
   }
 
-  .orbit-block[data-orbit-form],
-  .orbit-block[data-orbit-form] > .orbit-root,
-  .orbit-root[data-orbit-form] {
+  [data-orbit-form],
+  [data-orbit-form] > .orbit-root {
     --orbit-text: max(16px, var(--font-text-size));
     --orbit-target: max(44px, calc(var(--orbit-text) * 2));
     --input-height: var(--orbit-target);
   }
 
-  .orbit-block[data-orbit-form] > .orbit-root,
+  [data-orbit-form] > .orbit-root,
   .orbit-root[data-orbit-form] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.75em;
+    gap: 12px;
     padding-block-end: var(--orbit-kb);
   }
 
-  .orbit-block-says-slot {
+  .orbit-block-says-slot,
+  .orbit-block-vote-question {
     flex: 1 1 14rem;
-    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
 
-  .orbit-block[data-orbit-form] > .orbit-root > *,
-  .orbit-root[data-orbit-form] > *,
-  .orbit-block[data-orbit-form] .orbit-plain-field-input,
-  .orbit-root[data-orbit-form] .orbit-plain-field-input,
-  .orbit-block[data-orbit-form] .orbit-block-long-control,
-  .orbit-root[data-orbit-form] .orbit-block-long-control {
+  [data-orbit-form] :is(.orbit-root > *, .orbit-plain-field-input, .orbit-block-long-control),
+  .orbit-root[data-orbit-form] > * {
     scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
   }
 
-  .orbit-action-row[data-orbit-form-submit][data-kb-open] {
+  .orbit.orbit-action-row:is([data-orbit-button], [data-orbit-form-submit]),
+  :is([data-orbit-button], [data-orbit-form-submit]) > .orbit-button[data-tone] {
+    margin-inline-start: 0;
+  }
+
+  [data-orbit-form-submit][data-kb-open] {
     position: sticky;
     inset-block-end: max(var(--orbit-kb), env(safe-area-inset-bottom, 0px));
     z-index: 2;
-    padding-block: 6px;
+    padding-block: 8px;
     background: var(--orbit-ground);
   }
 
   .orbit-action-row[data-orbit-off] {
     align-items: baseline;
-    gap: 4px 10px;
+    gap: 4px 16px;
+  }
+
+  [data-orbit-off] > .orbit-button {
+    margin-inline-start: -10px;
+  }
+
+  .orbit-block .orbit-action-row:has(> .orbit-metric) {
+    align-items: flex-start;
+    gap: 12px 24px;
   }
 
   .orbit-block-long-control {
+    --orbit-long: var(--orbit-here);
     min-block-size: var(--orbit-target);
     border-block-end: 1px solid var(--orbit-edge);
     font-size: var(--orbit-text);
   }
 
+  .orbit-block-long-control > :is(.orbit-field, textarea) {
+    inline-size: 100%;
+    min-block-size: var(--orbit-target);
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .orbit-block-long-control .cm-content {
+    padding: 6px 0 !important;
+  }
+
   .orbit-block-long-control:focus-within {
-    border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    border-block-end-color: var(--orbit-long);
+    background: linear-gradient(var(--orbit-long) 0 0) 0 100% / 100% 1px no-repeat;
+  }
+
+  .orbit-block-long-control[data-wrong] {
+    --orbit-long: var(--orbit-crit);
+    border-block-end-color: var(--orbit-crit);
   }
 
   .orbit-block-long-control[data-locked] {
     border-block-end-style: dashed;
     border-block-end-color: var(--orbit-line);
-    box-shadow: none;
+    background: none;
   }
 
-  .orbit-block-long-control[data-wrong] {
-    border-block-end-color: var(--orbit-crit);
-  }
-
-  .orbit-block-title {
-    margin-block: 0 0.3em;
+  .orbit-block-title,
+  .orbit-block-summary {
+    margin-block-end: 8px;
   }
 
   .orbit-block-below {
-    margin-block: 0.4em 0;
-  }
-
-  .orbit-block-summary {
-    margin-block: 0 0.5em;
+    margin-block-start: 8px;
   }
 
   .orbit-block-lines {
-    margin: 0;
-    padding: 0;
     list-style: none;
     counter-reset: orbit-block-line;
   }
 
   .orbit-block-line {
     position: relative;
-    padding-inline-start: 2.2em;
+    padding-inline-start: 32px;
     counter-increment: orbit-block-line;
   }
 
   .orbit-block-line::before {
     content: counter(orbit-block-line);
     position: absolute;
+    inset-block-start: 0;
     inset-inline-start: 0;
-    inline-size: 1.4em;
+    inline-size: 20px;
     text-align: end;
-    line-height: 1.85em;
+    line-height: 1.6;
+  }
+
+  .orbit-block-line.is-wrong::before {
+    color: var(--orbit-crit);
+    font-weight: 600;
   }
 
   .orbit-block-line > code {
-    font-family: var(--font-monospace);
-    font-size: var(--orbit-side);
-    line-height: 1.65;
+    display: block;
+    padding: 0 !important;
+    background: none !important;
+    font: var(--orbit-side) / 1.6 var(--font-monospace);
     color: var(--orbit-soft);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -119,29 +145,40 @@
   }
 
   .orbit-block-why {
-    gap: 0.25em 0.9em;
-    padding-block: 0.1em 0.5em;
+    gap: 4px 16px;
+    padding-block: 4px 8px;
   }
 
   .orbit-block-fix {
-    min-block-size: 28px;
-    padding: 0.1em 0.65em;
+    display: inline-flex;
+    align-items: center;
+    max-inline-size: 100%;
+    min-block-size: var(--orbit-target);
+    margin-inline-start: -8px;
+    padding: 4px 8px;
     border-radius: var(--radius-s);
+    background: none;
+    color: var(--orbit-here);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
 
-  .orbit-block-skipped {
-    padding-block-start: 0.25em;
+  .orbit-block-fix:enabled:hover {
+    background: var(--orbit-touched);
+  }
+
+  .orbit-native:has(> :is(.orbit-component-tick, .orbit-component-fact, .orbit-component-context)) {
+    display: contents;
   }
 
   .orbit-component-tick {
     display: inline-grid;
     place-items: center;
-    inline-size: 1.05em;
-    block-size: 1.05em;
+    inline-size: 16px;
+    block-size: 16px;
     border: 1.5px solid var(--orbit-soft);
     border-radius: var(--radius-s);
-    background: transparent;
     color: var(--orbit-ground);
     cursor: pointer;
     position: relative;
@@ -153,8 +190,12 @@
     inset: -9px;
   }
 
-  .orbit-component-tick[data-still],
-  .orbit-component-tick[data-blocked] {
+  .orbit-component-tick:hover:not([data-still], [data-blocked], [data-done]) {
+    border-color: var(--orbit-ink);
+  }
+
+  .orbit-block-fix:disabled,
+  .orbit-component-tick:is([data-still], [data-blocked]) {
     cursor: default;
     opacity: 0.65;
   }
@@ -162,7 +203,6 @@
   .orbit-component-tick[data-done] {
     border-color: var(--orbit-here);
     background: var(--orbit-here);
-    color: var(--orbit-ground);
   }
 
   .orbit-component-tick > svg {
@@ -189,16 +229,16 @@
 
   .callout[data-callout="multi-column"] > .callout-content > * {
     margin: 0 !important;
+    min-inline-size: 0 !important;
   }
 
   .orbit-block-vote {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.75rem;
-    padding-block: 0.75rem;
-    padding-inline-start: calc(0.875rem + 1px);
+    gap: 12px;
+    padding-block: 12px;
+    padding-inline-start: 16px;
     border-inline-start: 1px solid var(--orbit-line);
-    min-inline-size: 0;
   }
 
   .orbit-block-vote[data-state="open"] {
@@ -206,29 +246,20 @@
   }
 
   .orbit-block-vote[data-state="decided"] {
-    border-inline-start-color: var(--orbit-good, var(--orbit-here));
+    border-inline-start-color: var(--orbit-good);
   }
 
-  .orbit-block-vote[data-archived-note="true"] {
-    gap: 0.25rem;
+  .orbit-block-vote[data-archived-note] {
+    gap: 4px;
     opacity: 0.8;
   }
 
   .orbit-block-vote-head {
     justify-content: space-between;
-    gap: 0.25rem 0.75rem;
-    min-inline-size: 0;
-  }
-
-  .orbit-block-vote-question {
-    margin: 0;
-    font-size: calc(var(--orbit-text) * 1.06);
-    line-height: 1.4;
-    overflow-wrap: anywhere;
+    gap: 4px 12px;
   }
 
   .orbit-block-vote-state {
-    line-height: 1.4;
     white-space: nowrap;
   }
 
@@ -240,7 +271,7 @@
   @container (max-width: 480px) {
     .orbit-block-vote {
       --orbit-target: max(44px, calc(var(--orbit-text) * 2));
-      padding-inline-start: calc(0.75rem + 1px);
+      padding-inline-start: 12px;
     }
 
     .orbit-block-vote-state {

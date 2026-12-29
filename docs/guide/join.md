@@ -2,11 +2,11 @@
 
 English | [简体中文](join.zh-CN.md)
 
-This page covers what a team workspace adds to [Start with Orbit](start.md) and [Make Orbit fit you](settings.md).
+This page covers what a team workspace adds to [Start with Orbit](start.md), [Make Orbit fit you](settings.md) and [Talk with AlphainO](chat.md).
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically. The opening window then names the vault in its title and closes when you press **Start**. For installing Orbit and what the opening window shows, see [The first window](start.md#the-first-window).
+When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. If a first-start window opens because a setting needs your choice, its title names the vault and it closes when you press **Start**. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 
@@ -24,7 +24,13 @@ If this device loses its key, choosing your earlier name links only the bylines 
 
 ## What the others see of you
 
+In AlphainO, choose **New team chat** to start a conversation under your name. **Send to team chat** shares the question and the complete reply from your local AlphainO. Other members can read the exchange, but only you can continue the chat or resolve conflicting copies after syncing. Retrying the same send on another device does not duplicate the question. Shared text can remain in Git history.
+
+The model receives only the question and earlier exchanges from this chat. **New private chat** keeps notes, attachments and personal instructions separate. Earlier private chats, model choices, source records and drafts are never copied into a team chat. If you stop a reply or Orbit detects credentials in it, you can copy or discard it on this device, but not add it to the team chat.
+
 Other confirmed devices see this device's name (changed with **Rename**), its comparison code, and the agents under **Agents here** that accept requests. Once another confirmed device allows an agent, that agent appears under **Agents on your other devices**.
+
+The first steps above the guide therefore begin with your own name. The others see it beside your tasks and comments. The step after it opens the sync page, where you see whether your changes reach the others.
 
 For earlier records or records written before this device got a new code, **I wrote that**, **Not me**, and **Take it back** change only the displayed name on those records and give no rights.
 

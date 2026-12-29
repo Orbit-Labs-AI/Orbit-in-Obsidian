@@ -2,7 +2,7 @@ import { clock, countForBoard, inboxModule, inboxView, kinds, limits, SNAPSHOT_V
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { Entries, inOrder, inProgressOrder, readSettledSnapshots, searched, theClock } from "./entries.ts";
-import { applyMarkUpdates } from "./marks.ts";
+import { applyMarkUpdates, type MarkBatch } from "./marks.ts";
 import { takeOverMarks } from "./old.ts";
 import { page } from "./page.ts";
 import { createReport, waitingReports } from "./reports.ts";
@@ -11,26 +11,27 @@ export default implement(inboxModule, context => {
   const entries = new Entries(context);
   return {
     operations: {
-      async listWaiting({ of = "waiting", search, limit = limits.page }, eye) {
-        const { here, away, missing } = await entries.read(eye);
+      async listWaiting({ of = "waiting", search, mentions, includeAll = true, limit = limits.page }, eye) {
+        const { here, away, progress, missing } = await entries.read(eye, true);
         const counts = { waiting: here.length, unread: here.reduce((sum, one) => sum + Number(!one.read), 0), away: away.length };
         if (of === "progress") {
-          const prog = await entries.readProgress(eye);
-          const rows = searched(prog.entries, search ?? "");
+          const rows = searched(progress, search ?? "");
           return {
             entries: [...rows].sort(inProgressOrder).slice(0, limit),
             all: rows.length,
-            missing: [...missing, ...prog.missing],
+            missing,
             counts,
           };
         }
-        const rows = searched(of === "away" ? away : here, search ?? "");
+        const shown = of === "away" ? away : here;
+        const rows = searched(mentions ? shown.filter(one => one.kind === "decide" || one.kind === "mention" && (includeAll || !one.broadcast)) : shown, search ?? "");
+        const order = mentions ? (a: typeof rows[number], b: typeof rows[number]) => (a.where ?? "").localeCompare(b.where ?? "") || inOrder(a, b) : inOrder;
         const activeKeys = new Set([...here, ...away].map(one => one.entry));
-        const recent = of === "away"
+        const recent = !mentions && of === "away"
           ? readSettledSnapshots(eye, context.workspace.kind).filter(one => !activeKeys.has(one.entry))
           : undefined;
         return {
-          entries: [...rows].sort(inOrder).slice(0, limit),
+          entries: [...rows].sort(order).slice(0, limit),
           all: rows.length,
           missing,
           counts,
@@ -45,13 +46,11 @@ export default implement(inboxModule, context => {
         const { here } = await entries.read(eye);
         return countForBoard(here);
       },
-      updateEntries(tx, { entries: which, set, private: personal }) {
-        applyMarkUpdates(tx, which, set, {
-          alone: context.workspace.kind === "solo",
-          personal: Boolean(personal),
-          now: context.now(),
-          maxLaterDays: limits.laterDays,
-        });
+      updateEntries: {
+        look: (input, eye) => entries.resolveMarks(eye, input),
+        do(tx, input, batch: MarkBatch) {
+          applyMarkUpdates(tx, batch, input, context.workspace.kind === "solo", context.now());
+        },
       },
       reportWork(tx, input) {
         return createReport(tx, input, context.now());

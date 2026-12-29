@@ -151,20 +151,27 @@ test("an exclusion change withdraws cached hits from a paused reader and from th
   v.end();
 });
 
-test("opening compares the list again even after a missed change, with no repeated sends for unchanged files", async () => {
+test("opening compares the list again even after a missed change, with no repeated sends for unchanged files", { tags: ["search.keep-up"] }, async () => {
   const v = setup(true);
   v.disk.seed("Note.md", "hit");
+  const view = new AbortController();
+  await v.world.finish(v.keep.open(view.signal));
   const first = v.find();
   await v.world.run(v.world.now + 100);
   assert.equal((await first).all.found, 1);
+  view.abort();
   v.disk.seed("Note.md", "new");
   v.disk.seed("Second.md", "hit");
+  const reopened = new AbortController();
+  await v.world.finish(v.keep.open(reopened.signal));
+  assert.equal(v.lists(), 2);
   const second = v.find();
   await v.world.run(v.world.now + 100);
   assert.deepEqual((await second).found.map(row => row.file), ["Second.md"]);
   const count = v.sent.length;
   await v.world.finish(v.find());
   assert.ok(!v.sent.slice(count).some(m => m.do === "files" || m.do === "text"));
+  reopened.abort();
   v.end();
 });
 

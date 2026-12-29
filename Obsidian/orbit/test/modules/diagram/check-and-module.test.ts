@@ -10,7 +10,6 @@ import {
   diagramModule,
   diagramOrbitTheme,
   redrawDiagrams,
-  sanitizeLegacyDiagramSettings,
   type DiagramFolderSections,
   type DiagramHost,
 } from "../../../src/contracts/diagram.ts";
@@ -146,15 +145,7 @@ describe("diagram block extraction, syntax checker, and kernel module contract",
     assert.match(cancelled.results[0]?.error ?? "", /unloaded/i);
   });
 
-  test("diagram kernel module exposes check/redraw operations, ignores legacy crop keys, and inherits Team & Personal settings", { tags: ["diagram.check", "diagram.settings", "diagram.team-settings", "diagram.theme", "diagram.fit", "diagram.old-crop"] }, async () => {
-    const sanitized = sanitizeLegacyDiagramSettings({
-      theme: false, fit: false, fullView: true,
-      crop: true, maxHeight: 420, minFont: 11, growth: 1.5, scale: 2, fitHeight: true, language: "zh",
-    });
-    assert.deepEqual(sanitized, { orbitTheme: false, fitWidth: false, fullSizeButton: true });
-    assert.deepEqual(sanitizeLegacyDiagramSettings({ crop: "yes", theme: "bad", maxHeight: -1 }), { orbitTheme: true, fitWidth: true, fullSizeButton: true });
-    assert.deepEqual(sanitizeLegacyDiagramSettings(null), { orbitTheme: true, fitWidth: true, fullSizeButton: true });
-
+  test("diagram kernel module exposes check/redraw operations and inherits Team & Personal settings", { tags: ["diagram.check", "diagram.settings", "diagram.team-settings", "diagram.theme", "diagram.fit"] }, async () => {
     const mod: Module = { of: diagramModule, load: async () => ({ default: diagramImpl }) };
     const world = new World(42);
     const noteStore = new Map<string, string>([
@@ -216,7 +207,7 @@ describe("diagram block extraction, syntax checker, and kernel module contract",
     assert.equal(diagramModule.id, "diagram");
   });
 
-  test("diagram module follows Orbit language signal and diagram.folder-sections provider without retired plugins", { tags: ["diagram.language", "diagram.folders"] }, async () => {
+  test("diagram module follows Orbit language signal and diagram.folder-sections provider without retired plugins", { tags: ["diagram.folders"] }, async () => {
     const world = new World(7);
     const language = signal<Language>("zh");
     const langCalls: (Language | undefined)[] = [];

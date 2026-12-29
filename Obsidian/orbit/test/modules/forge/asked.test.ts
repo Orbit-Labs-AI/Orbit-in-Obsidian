@@ -4,8 +4,7 @@ import { net, secrets, surroundings, type Net, type Secrets, type Surroundings }
 import { screens } from "../../../src/ui/index.ts";
 import type { Screens } from "../../../src/ui/host.ts";
 import { createProject, listProjects } from "../../../src/contracts/project.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
-import { changed, connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
+import { changed, connection, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import { checkRequests, getHead, rememberCheck, news, requests, pulls, newsKinds, tellNews, watchByItself } from "../../../src/contracts/forge-act.ts";
 import { inboxModule, listWaiting, waiting, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { happened, type HappenedSource } from "../../../src/contracts/activity.ts";
@@ -13,7 +12,7 @@ import { openItem } from "../../../src/contracts/detail.ts";
 import { offer, updateSettings, type Gesture, type Item, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { taskModules } from "../task/fixture.ts";
+import { forgeModules } from "./fixture.ts";
 import { news as notifyNews } from "../../../src/modules/notify/news.ts";
 import { pullTransitions } from "../../../src/modules/forge/asked.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
@@ -42,10 +41,8 @@ interface Harness {
 async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; form?: "computer" | "phone" | "tablet"; front?: boolean; reposInProject?: boolean } = {}): Promise<Harness> {
   const world = new World(), fake = new FakeGitHub(), raw = new Map<string, string>();
   const modules: Module[] = [
-    ...taskModules,
+    ...forgeModules,
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ];
   const form = opts.form ?? "computer";
   const front = { value: opts.front ?? false };
@@ -54,6 +51,7 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
   };
   const screenService = { here: { win: { peek: () => fakeWin } } } as unknown as Screens;
   const surroundingsService: Surroundings = {
+    app: "1.16",
     platform: form === "computer" ? "mac" : form === "tablet" ? "tablet" : "phone",
     system: form === "computer" ? "mac" : "ios", form, macKeys: form === "computer",
     language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
@@ -232,7 +230,7 @@ test("transitions are collab.js pullTransitions; first look is no news; activity
   assert.ok(gift);
   assert.equal(gift.data.tells, tellNews);
   const source = gift.code ?? await h.settle(gift.load());
-  const ask = { before: null, until: null, record: null, visit: null, most: 50 };
+  const ask = { before: null, until: null, record: null, visit: null, most: 50, git: false };
   const page = await source.read(h.orbit.me, ask);
   assert.deepEqual(page.lines.map(l => l.event), ["forge.merged", "forge.changes", "forge.approved"]);
   assert.ok(page.lines.every(l => l.concerns === true && l.by === null && l.from === "outside"));

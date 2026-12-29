@@ -1,5 +1,5 @@
 import { PRODUCT_NAME } from "../../kernel/brand.ts";
-import type { Stay, Tx } from "../../kernel/index.ts";
+import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
@@ -30,8 +30,17 @@ export function begun(tx: Tx, { settings }: Settings) {
   return { show, again, settings: untold };
 }
 export function finished(tx: Tx, { settings }: Settings): void {
-  const row = tx.get(start, "here"), told = [...new Set([...row?.told ?? [], ...settings])], now = { told, on: [], shown: 0, seen: tx.now };
-  if (row) tx.change(start, "here", now); else tx.create(start, now, { key: "here" });
+  if (tx.by.agent && settings.length > 0) {
+    throw new Refusal("person-only", {
+      zh: "只有本人确认首次启动页后才能记录已告知的设置。",
+      en: "Only the person confirming the first page can record disclosed settings.",
+    });
+  }
+  const row = tx.get(start, "here");
+  const disclosed = row && row.shown > 0 ? settings.filter(id => row.on.includes(id)) : [];
+  const told = [...new Set([...row?.told ?? [], ...disclosed])];
+  const now = { told, on: [], shown: 0, ...(disclosed.length || row?.seen || settings.length === 0 ? { seen: tx.now } : {}) };
+  if (row) tx.change(start, "here", now); else if (settings.length === 0) tx.create(start, now, { key: "here" });
 }
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
@@ -54,22 +63,32 @@ const FirstPage = component({
   id: "config-first-page",
   name: ["首页", "First page"],
   purpose: ["第一次启动时，用几句话说清 Orbit 设成了什么样。", "Says in a few sentences how Orbit is set when it starts for the first time."],
-  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), ways: s.own<() => readonly MenuLine[]>(), onDone: s.act() },
+  props: {
+    stay: s.own<SettingsStay>(),
+    again: s.flag(),
+    lines: s.own<readonly Line[]>(),
+    intro: s.words(),
+    ways: s.own<() => readonly MenuLine[]>(),
+    /** What a module offers to somebody who is new here, such as the guide. */
+    aside: s.own<() => readonly MenuLine[]>(),
+    onDone: s.act(),
+  },
   words: {},
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const offers: Offers = new Map(), { home } = ui.host;
-  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
-  const go = () => {
-    const { stay, onDone } = ui.props.peek();
-    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
-    onDone();
-  };
-  return ({ stay, lines, intro, ways, onDone }) => {
-    const open = ways();
-    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
+  ui.life.own(() => {
+    const { stay } = ui.props.peek();
+    if (!stay.signal.aborted) for (const act of offers.values()) void attempt(home, () => stay.invoke?.(act));
+  });
+  return ({ stay, again, lines, intro, ways, aside, onDone }) => {
+    const open = ways(), beside = again ? [] : aside();
+    return h(SettingSheet, {
+      act: h(Button, { label: words.go, tone: "main", onPress: onDone }),
+      ...beside.length > 0 && { beside: beside.map(({ id, icon, label, onPress }) => h(Button, { key: id, label, ...icon && { icon }, onPress: from => { onDone(); return onPress(from); } })) },
+    },
       h(SettingIntro, { text: intro }),
       ...lines.map((line): Child => "setting" in line
         ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
@@ -88,16 +107,21 @@ async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T>
 
 /** Everything runs already; the page only tells, and waits for nobody. It stands in the first window: the one in which Orbit was switched on may be the settings, which close. */
 export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
+  if (me.me === "unclaimed") return;
   const lines = firstLines(stay, await firstOf(stay.modules), await firstOf(stay.parts));
   const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
   if (!show || stay.signal.aborted) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
+  let rendered = false;
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
+    draw: form => {
+      rendered = true;
+      return h(FirstPage, { stay, again, lines: untold, ways: () => ui.lines("ribbon"), aside: () => ui.lines("config.start"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } });
+    },
     onClose: reason => {
-      if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
+      if (rendered && reason === "done") void me.call(finishStart, { settings });
     },
   });
 }

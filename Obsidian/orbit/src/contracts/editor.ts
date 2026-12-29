@@ -3,6 +3,7 @@ import {
   command,
   contract,
   day,
+  digest,
   flag,
   give,
   list,
@@ -20,7 +21,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Name, Pane } from "../kernel/index.ts";
+import type { Key, Name, Pane } from "../kernel/index.ts";
 import { eraseCopies } from "./erase.ts";
 import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
 
@@ -39,6 +40,20 @@ export interface PickedItem {
   readonly text: string;
   readonly from: number;
   readonly to: number;
+}
+
+const MAX_KEY_LENGTH = 200;
+const MAX_PREVIEW_LENGTH = 240;
+
+export function draftKeyToId(key: DraftKey): string {
+  const raw = JSON.stringify(key);
+  if (raw.length <= MAX_KEY_LENGTH) return raw;
+  const prefix = key[0].slice(0, 40);
+  return `${prefix}:${digest(raw)}`;
+}
+
+export function draftPreview(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH);
 }
 
 export interface DraftBase {
@@ -144,6 +159,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly asksAgents?: boolean;
+  readonly askAbout?: Key;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
@@ -321,7 +337,9 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export type AfterSave = (text: string, sending: Sending) => Promise<void>;
 export interface StripNow {
+  readonly save?: { readonly item: Key; run(after: AfterSave): Promise<void> };
   readonly text: string;
   readonly picks: readonly PickedItem[];
   readonly lapsed: readonly PickedItem[];
@@ -399,7 +417,13 @@ export interface ContributedNotePanels {
   readonly code: NotePanelsCode;
 }
 
+export interface EditorDraftCheckpoints {
+  list(): readonly DraftRecord[];
+  remove(key: DraftKey): void;
+}
+
 export interface EditorDraftPort {
+  attachCheckpoints?(checkpoints: EditorDraftCheckpoints): void;
   get(key: DraftKey): Promise<DraftRecord | undefined>;
   put(draft: DraftRecord): Promise<void>;
   delete(key: DraftKey): Promise<void>;
@@ -412,6 +436,7 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly holdDraft?: () => () => void;
   readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;
@@ -661,6 +686,7 @@ export const setDraft = operation({
   what: { zh: "把撰写框中的未发送文字、主动选取和基准状态保存到这台设备。", en: "Save unsent composer text, explicit picks and editing base on this device." },
   input: shape({
     draft: text(240, { zh: "草稿键", en: "Draft key" }),
+    onlyNew: maybe(flag({ zh: "仅在不存在草稿时保存", en: "Save only when there is no draft" })),
     replace: maybe(text(240, { zh: "仅在已满时替换的最久未编辑且已关闭的草稿键", en: "Oldest closed draft to replace only at capacity" })),
     module: text(60, { zh: "所属模块", en: "Owning module" }),
     parts: maybe(list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16)),

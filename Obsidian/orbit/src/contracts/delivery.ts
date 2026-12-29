@@ -1,5 +1,5 @@
 import { collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, settingsPart, shape, text, writes, type Of } from "../kernel/index.ts";
-import { permission, reasons, requests } from "./agent.ts";
+import { permission, reasons, refusals as agentRefusals, requests } from "./agent.ts";
 import { below, comments, threads } from "./comment.ts";
 import { thisDevice } from "./identity.ts";
 import { asked, deviceAddress as address, remoteTerms } from "./mention.ts";
@@ -15,6 +15,7 @@ export const refusals = {
   ...reasons,
   stopped: { zh: "请求已撤回", en: "The request was withdrawn" },
   "owner-stop": { zh: "Agent 的主人停止了这次请求", en: "The agent’s owner stopped this request" },
+  "day-limit": agentRefusals["day-limit"],
   limit: { zh: "已达到每日请求或模型账号用量上限", en: "The daily request limit or model account limit has been reached" },
   trust: { zh: "这台设备不再接受该设备的请求", en: "This device no longer accepts requests from that device" },
   off: { zh: "这个 Agent 不再接受异地请求", en: "This agent no longer answers remote requests" },

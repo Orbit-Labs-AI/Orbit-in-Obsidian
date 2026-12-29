@@ -25,7 +25,6 @@ both,orbit-split-explorer,position,decided-by-program,Discarded; two-list layout
 team,orbit-split-explorer,author,dead,"Discarded; fallback author string was only used when Identity was not installed, impossible in single-package Orbit.",Obsidian/split-explorer/src/collab/policy.js:28
 team,orbit-projects,lastProject,state-not-setting,Migrated into per-person device UI state for the Projects view.,Obsidian/orbit-projects/src/settings.js:14
 team,orbit-projects,projects.json,record-not-setting,Migrated by transfer into explicit project records managed in the Projects view and Settings list.,Obsidian/orbit-projects/src/bindings.js:8
-team,orbit-tweet-card,blurSensitive,decided-by-program,Discarded; sensitive media in X cards is always blurred until clicked for safety.,Obsidian/tweet-card/src/settings.js:9
 team,orbit-board,compactMentions,dead,Discarded; written as true in teamData but never read anywhere in code.,Obsidian/orbit-board/src/view-options.js:654
 team,orbit-board,showSecondary,remembered-instead,"Read once for the filter of the board where showCanceled is absent.","Obsidian/orbit-board/src/view-options.js:112,653"
 team,orbit-board,sorts,view-or-dialog-memory,Migrated into the default Board saved view per tab instead of a Settings control.,"Obsidian/orbit-board/src/view-options.js:111,647"

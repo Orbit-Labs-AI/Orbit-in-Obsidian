@@ -20,11 +20,15 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - `watchedFolders` (`document.watched-folders`) and `excludedFolders` (`document.excluded-folders`): advanced folder scope settings under Files; unusable values are refused at write time and never block the workspace.
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
-- `registerChanged` (`document.changed`): signal emitted when mappings change.
+- `registerChanged` (`document.changed`): signal emitted when mappings change. A module that starts later can call `startupMoves(eye)` on the register to see the confirmed moves of shared files still visible to that caller.
 
 ## New note
 
 Run **New note** or choose it from a file or folder menu. The preview shows the destination as you type. Choose an existing folder, add co-authors if you work in a team, and press Enter to create and open the note. Escape keeps the draft on this device, even after restarting Obsidian.
+
+A fresh note has a short-lived creation proof (`document.birth`). Orbit issues it for a successful first `document.create` or a blank Markdown file returned by Obsidian’s own new-note action. A vault file event alone is never enough. The proof expires when the credit call ends and stops applying if the file, scope, or settings change. The property module owns the write and must compare the original text again. Templates, imported people, drawings, private or excluded notes and archived folders are left alone.
+
+In a team, **Auto-record note authors** and **Properties of shared notes** control initial credit. With seven fields, the creator owns the note; an agent can be an author, never its owner. Four fields keep dates, agents and kinds only. In solo, **Properties of notes** offers four fields or none. The former `document.author`, `document.authors` and `document.reviewers` requests use `property.update-people`; `document.owner` uses `property.hand-over`. Both operations are team-only.
 
 ## Behaviour
 

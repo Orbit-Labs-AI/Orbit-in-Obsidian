@@ -1,7 +1,11 @@
-import { deviceAccess, type Net, type NetOpening, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { deviceAccess, type Net, type NetOpening, type NetRequest, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { accounts } from "../../contracts/auth.ts";
+import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
-import { probes } from "../../contracts/crew.ts";
-import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
+import { isPiCheck, piFolder, probes, programKinds } from "../../contracts/crew.ts";
+import { checkServer, consents, reserveRequest, servers, status } from "../../contracts/model.ts";
+import { deviceSettings, digest, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
+import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
 type Bound<T> = { for(who: ServiceCall): T };
@@ -11,6 +15,15 @@ const closed = () => Object.assign(new Refusal("off", {
   en: "Enable this feature on this device first.",
   zh: "请先在这台设备上启用这项功能。",
 }), { sent: false });
+
+function isOfficialRelease(raw: string): boolean {
+  let url: URL;
+  try { url = new URL(raw); } catch { return false; }
+  return url.protocol === "https:" && !url.username && !url.password && !url.port && (
+    url.href.startsWith(releaseRoot + "/") ||
+    url.hostname === "objects.githubusercontent.com" || url.hostname === "release-assets.githubusercontent.com"
+  );
+}
 
 const forgeLogin = /^[a-z0-9][a-z0-9-]{0,38}$/i;
 function isForgeCredentialProbe(command: ProcessCommand): boolean {
@@ -47,6 +60,7 @@ export class DeviceAccess {
   readonly #active = new Map<string, AbortController>();
   readonly #keys = new Set<string>();
   readonly #usage: Subscription | undefined;
+  #models: { orbit: Orbit; mine: ReturnType<typeof belongsTo>; signal: AbortSignal } | undefined;
   #programs = new Set<string>();
   #forgeBlocked = false;
   #forgeSignIn = new AbortController();
@@ -91,20 +105,47 @@ export class DeviceAccess {
       }
       this.preference(deviceAccess.forge.processes, !this.#forgeBlocked && (source === "auto" || source === "gh" || source === "git"));
     }));
+    if (orbit.parts().some(part => part.id === "model")) {
+      const life = new AbortController();
+      this.#models = { orbit, mine: belongsTo({ device: orbit.store.device, me: orbit.person, linked: orbit.store.log.linked }), signal: life.signal };
+      this.#stops.push(() => { this.#models = undefined; life.abort(); });
+    }
     const usage = this.#usage;
     if (usage && orbit.parts().some(part => part.id === usage.module)) {
       const settings = orbit.part(usage.module).of.settings;
       const option = Array.isArray(settings) && settings.find((s: Setting) => s.id === usage.setting);
       if (option) {
-        const refresh = () => this.preference(usage.setting, me.get(start, "here")?.told.includes(usage.setting) === true && me.setting(option) === true);
+        const refresh = () => {
+          const choice = me.explain(option);
+          this.preference(
+            usage.setting,
+            me.get(start, "here")?.told.includes(usage.setting) === true
+              && choice.value === true && !choice.locked
+              && (choice.from === "person" || choice.from === "device"),
+          );
+        };
         this.#stops.push(me.live(start, {}, refresh), me.settings([option], refresh));
       }
     }
     const agent = orbit.parts().find(part => part.id === "agent");
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
+    const mine = belongsTo({ me: orbit.person, device: orbit.store.device, linked: orbit.store.log.linked });
+    const owner = digest(JSON.stringify([orbit.store.device, ownerId({ me: orbit.person, linked: orbit.store.log.linked })]));
+    const kinds = Object.keys(programKinds);
+    const ownKeys = new Set(kinds.map(kind => `program:${kind}-${owner}`));
+    const legacyKinds = new Map(kinds.filter(kind => kind !== "pi").map(kind => [`program:${kind}`, `program:${kind}-${owner}`]));
     if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
+      const shadowed = new Set<string>();
+      for (const row of rows) {
+        if (typeof row.program === "string" && ownKeys.has(row.program) && mine(row)) shadowed.add(row.program);
+      }
       const next = new Set<string>();
-      for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
+      for (const row of rows) {
+        if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row) || typeof row.program !== "string") continue;
+        const scoped = legacyKinds.get(row.program);
+        if (!ownKeys.has(row.program) && (!scoped || shadowed.has(scoped))) continue;
+        next.add(row.executable);
+      }
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
       for (const path of next) this.preference("program:" + path, true);
       this.#programs = next;
@@ -149,20 +190,74 @@ export class DeviceAccess {
     return AbortSignal.any(grant ? [who.signal, stop, grant.signal] : [who.signal, stop]);
   }
 
+  async #server(who: ServiceCall, route: NonNullable<NetOpening["modelServer"]>, request: NetOpening, stop: AbortSignal) {
+    if (!this.#models || who.module !== "model" || who.by.person !== this.#models.orbit.person) throw closed();
+    const { orbit: { me }, mine, signal } = this.#models;
+    const row = me.get(servers, route.id);
+    if (!row || !mine(row) || row.revision !== route.revision || row.keyed !== !!route.account) throw closed();
+    const payer = route.account && me.get(accounts, route.account);
+    if (route.account && (!payer || !mine(payer) || payer.provider !== row.key || payer.state !== "ready"
+      || !this.#keys.has("auth/" + route.account) || !request.headers?.authorization)) throw closed();
+    if (Object.keys(request.headers ?? {}).some(name => name !== "accept" && name !== "content-type" && !(row.keyed && name === "authorization"))) throw closed();
+    const revoked = new AbortController(), live = this.#scope(who, AbortSignal.any([signal, stop, revoked.signal]), row.keyed ? "key" : undefined);
+    const { consent } = route, account = route.account ?? `account:${row.key}`;
+    const approval = consent && [...me.all(consents)].find(one => mine(one) && one.account === account && one.model === consent.model
+      && (one.work ?? "answers") === consent.work && one.notice === consent.notice && one.read?.destination === request.url);
+    if (!consent) {
+      if (request.why !== checkServer.id || (request.method ?? "GET") !== "GET" || request.body !== undefined || request.url !== row.address + "/models"
+        || who.by.agent || !who.pressed || who.operation !== checkServer.id || !who.takePress()) throw closed();
+    } else {
+      if (request.why !== reserveRequest.id || request.method !== "POST" || typeof request.body !== "function"
+        || !consent.notice || !consent.model.startsWith(row.key + "/") || !request.url.startsWith(row.address + "/")) throw closed();
+      if (!approval) throw closed();
+      const { out } = await me.call(status, { model: approval.model, work: approval.work ?? "answers" }, { signal: live });
+      if (out.blocked || out.terms?.account !== account || out.terms.notice !== approval.notice || out.terms.destination !== request.url) throw closed();
+    }
+    const stillGranted = () => {
+      const server = me.get(servers, row.key);
+      if (!server || !mine(server) || server.revision !== row.revision || server.name !== row.name) return false;
+      if (payer) {
+        const current = me.get(accounts, payer.key);
+        if (!current || !mine(current) || current.state !== "ready" || current.revision !== payer.revision) return false;
+      }
+      return !approval || me.get(consents, approval.key)?.$.last.act === approval.$.last.act;
+    };
+    if (live.aborted || !stillGranted()) throw closed();
+    const check = () => { if (!stillGranted()) revoked.abort(); };
+    const watchers = [me.live(servers, { where: one => one.key === row.key }, check)];
+    if (payer) watchers.push(me.live(accounts, { where: one => one.key === payer.key }, check));
+    if (approval) watchers.push(me.live(consents, { where: one => one.key === approval.key }, check));
+    live.addEventListener("abort", () => { for (const stop of watchers) stop(); }, { once: true });
+    return live;
+  }
+
   net(service: Net): Bound<Net> {
     return { for: who => {
+      let checkedRelease = false;
       const permission = rule(who).net;
+      const activeServers = new Set<AbortSignal>();
       const usage = this.#usage?.module === who.module ? this.#usage : undefined;
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
-        || permission === "connection" && this.#active.has("verify");
-      const authorize = (request: NetOpening, stop: AbortSignal, open: boolean) => {
+        || permission === "connection" && this.#active.has("verify")
+        || permission === deviceAccess.system.net && !!who.pressed && who.operation === deviceAccess.system.net;
+      const authorize = (request: NetRequest | NetOpening, stop: AbortSignal, open: boolean) => {
         if (usage && open && request.why === usage.setting && request.method === "POST" && request.url === usage.url) {
           return this.#scope(who, stop, usage.setting);
         }
-        if (!permission || permission === "never") throw closed();
+        if (!permission || permission === "never" || who.module === "model" && request.why === checkServer.id) throw closed();
         if (permission === "connection" && !this.#active.has(permission)) {
           if (!open || request.url !== "https://api.github.com/user" || (request.method ?? "GET") !== "GET" || !request.headers?.authorization) throw closed();
           return this.#scope(who, stop, "verify");
+        }
+        if (permission === deviceAccess.system.net) {
+          if (open || !who.pressed || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
+            || (request.method ?? "GET") !== "GET" || !("redirect" in request) || request.redirect !== "manual"
+            || !isOfficialRelease(request.url)) throw closed();
+          if (!this.#active.has(permission) && !checkedRelease) {
+            take(who);
+            checkedRelease = true;
+          }
+          return this.#scope(who, stop);
         }
         if (permission === deviceAccess.cite.net) {
           const url = new URL(request.url);
@@ -175,10 +270,17 @@ export class DeviceAccess {
         return this.#scope(who, stop, permission);
       };
       return {
-        get online() { return !who.signal.aborted && service.online && ready(); },
+        get online() { return !who.signal.aborted && service.online && (ready() || activeServers.size > 0); },
         get streams() { return service.streams; },
         fetch: async (request, stop) => service.fetch(request, authorize(request, stop, false)),
-        open: async (request, stop) => service.open(request, authorize(request, stop, true)),
+        open: async ({ modelServer, ...request }, stop) => {
+          if (!modelServer) return service.open(request, authorize(request, stop, true));
+          const live = await this.#server(who, modelServer, request, stop);
+          if (live.aborted) throw closed();
+          activeServers.add(live);
+          live.addEventListener("abort", () => activeServers.delete(live), { once: true });
+          return service.open(request, live);
+        },
       };
     } };
   }
@@ -203,6 +305,7 @@ export class DeviceAccess {
   processes(service: Processes): Bound<Processes> {
     return { for: who => {
       const permission = rule(who).processes;
+      let firstProbe = true, gitOnly = false;
       const scope = (path: string, stop: AbortSignal, scan: boolean) => {
         if (!permission || permission === deviceAccess.forge.processes) throw closed();
         if (scan && who.pressed && who.operation === "agent.scan-programs") return this.#scope(who, stop);
@@ -212,14 +315,20 @@ export class DeviceAccess {
         ...(service.windows !== undefined ? { windows: service.windows } : {}),
         run: async (command, stop) => {
           if (permission === deviceAccess.forge.processes) {
-            if (!isForgeCredentialProbe(command)) throw closed();
-            if (!this.#forgeBlocked && !who.by.agent && who.pressed && who.operation === "forge.change-account") {
-              return service.run(command, AbortSignal.any([this.#scope(who, stop), this.#forgeSignIn.signal]));
-            }
-            return service.run(command, this.#scope(who, stop, permission));
+            if (who.by.agent || this.#forgeBlocked || !isForgeCredentialProbe(command)) throw closed();
+            if (this.#active.has(permission)) return service.run(command, this.#scope(who, stop, permission));
+            const signal = this.#scope(who, stop);
+            if (!who.pressed || who.operation !== "forge.change-account") throw closed();
+            const gh = command.program === "gh" || command.program === "gh.exe";
+            if (firstProbe ? !who.takePress() : !gitOnly || gh) throw closed();
+            firstProbe = false;
+            gitOnly = gh;
+            return service.run(command, AbortSignal.any([signal, this.#forgeSignIn.signal]));
           }
-          const probe = Object.values(probes).some(args => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]))
-            && !command.env && !command.input && !command.cwd;
+          const { args } = command, scoped = args[0] === "--agent-dir" && piFolder(args[1] ?? "");
+          const matches = (expected: readonly string[], at = 0) => args.length === expected.length + at && expected.every((word, i) => args[i + at] === word);
+          const probe = !command.env && !command.input && !command.cwd && (matches(probes.version)
+            || scoped && matches(probes.models, 2) || isPiCheck(args));
           return service.run(command, scope(command.program, stop, probe));
         },
         open: (command, stop) => service.open(command, scope(command.program, stop, false)),

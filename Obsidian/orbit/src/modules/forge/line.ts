@@ -41,23 +41,27 @@ function messageOf(text: string, secret: string): string | undefined {
 }
 
 export function nextPath(link: string, currentPath: string, page: number, apiBase = defaultBase): string {
+  return following(link, currentPath, page, apiBase);
+}
+
+export function following(link: string, start: string, page: number, apiBase?: string): string {
   const match = /<([^>]+)>;\s*rel="next"/i.exec(link);
   if (!match) {
     if (/;\s*rel\s*=\s*"?next\b/i.test(link.replace(/<[^>]*>/g, ""))) throw new Failure();
     return "";
   }
-  const next = new URL(match[1]!), base = new URL(apiBase + currentPath);
-  const prefix = new URL(apiBase).pathname.replace(/\/$/, "");
+  const next = new URL(match[1]!), base = new URL(apiBase === undefined ? start : apiBase + start);
+  const prefix = apiBase === undefined ? "" : new URL(apiBase).pathname.replace(/\/$/, "");
   const nextRel = prefix && next.pathname.startsWith(prefix + "/") ? next.pathname.slice(prefix.length) : next.pathname;
   const baseRel = prefix && base.pathname.startsWith(prefix + "/") ? base.pathname.slice(prefix.length) : base.pathname;
   const alias = /^\/repositories\/\d+(\/.*)$/.exec(nextRel)?.[1];
   if (next.origin !== base.origin || next.username || next.password || next.hash || next.href.length > 1024 ||
     (nextRel !== baseRel && alias !== baseRel.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
-    ![...base.searchParams].every(([key, value]) => key === "page" || next.searchParams.get(key) === value) ||
+    ![...base.searchParams].every(([key, value]) => (apiBase !== undefined && key === "page") || next.searchParams.get(key) === value) ||
     !(next.searchParams.get("page") === String(page + 1) || (!next.searchParams.has("page") && next.searchParams.has("after")))) {
     throw new Failure();
   }
-  return nextRel + next.search;
+  return apiBase === undefined ? next.href : nextRel + next.search;
 }
 
 export class Wire {

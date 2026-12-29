@@ -53,6 +53,11 @@
   }
 
   @media (hover: none) {
+    .orbit-disclosure-word,
+    .orbit-disclosure-tab {
+      min-inline-size: var(--orbit-target);
+    }
+
     .orbit-disclosure[data-as="tabs"] :is(.orbit-disclosure-line, .orbit-disclosure-tab) {
       min-block-size: var(--orbit-target);
     }

@@ -5,17 +5,21 @@ import { docmodelModule, getOutline } from "../../../src/contracts/docmodel.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
-  templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
+  templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
 } from "../../../src/contracts/template.ts";
 import { files, offer, pages, Refusal, switchModule, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileInfo, Files, Setup } from "../../../src/kernel/index.ts";
 import { formatMoment } from "../../../src/platform/services/templates.ts";
 import { fillTemplate } from "../../../src/modules/template/fill.ts";
 import { sanitizeFileName } from "../../../src/modules/template/read.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 class TemplateDevice extends Device {
@@ -30,6 +34,7 @@ class TemplateDevice extends Device {
   };
 
   readonly ws: { readonly kind: "solo" | "team"; readonly name: string };
+  screensService?: Screens;
 
   constructor(world: World, workspace: { readonly kind: "solo" | "team"; readonly name: string } = { kind: "team", name: "Harbour" }) {
     super(world, [
@@ -38,7 +43,7 @@ class TemplateDevice extends Device {
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
       { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
       { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-      { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+      { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
       { of: templateModule, load: () => import("../../../src/modules/template/index.ts") },
     ], "ada");
     this.ws = workspace;
@@ -73,6 +78,7 @@ class TemplateDevice extends Device {
         offer(files, { for: () => store }),
         offer(pages, this.pages),
         offer(templateHost, this.hostConfig),
+        ...(this.screensService ? [offer(screens, this.screensService)] : []),
       ],
     };
   }
@@ -297,8 +303,10 @@ test("template.create-note creates note + tasks idempotently and template.undo r
 
   const undoneEdited = await dev.world.finish(dev.orbit.me.call(undoTemplate, { run: second.out.run, path: second.out.path }));
   assert.equal(undoneEdited.out.note, "kept");
-  assert.equal(undoneEdited.out.tasks, 1);
+  assert.equal(undoneEdited.out.tasks, 0);
+  assert.deepEqual(undoneEdited.out.kept, second.out.tasks);
   assert.equal(dev.pages.files.has(second.out.path), true);
+  assert.equal([...dev.orbit.me.all(tasks)].length, 1);
 
   await dev.close();
 });
@@ -360,4 +368,139 @@ test("template.insert merges missing frontmatter, undoes cleanly, works with tas
   );
 
   await dev.close();
+});
+
+async function templateWindow(t: import("node:test").TestContext, template?: string, extra?: Readonly<Record<string, string>>) {
+  const ui = domHost();
+  const dev = new TemplateDevice(new World());
+  if (template) dev.pages.files.set("Templates/Plan.md", template);
+  for (const [path, text] of Object.entries(extra ?? {})) dev.pages.files.set(path, text);
+  const presses: unknown[] = [];
+  dev.screensService = {
+    host: ui.host, here: ui.ground, note: { value: null, peek: () => null },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
+    open: async () => {}, lines: () => [], again() {}, pressed: (event: unknown) => { presses.push(event); return dev.orbit.press(); },
+    stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
+  } as unknown as Screens;
+  await dev.open();
+  await dev.world.finish(dev.orbit.part("template").start());
+  await dev.world.finish(dev.orbit.part("task").start());
+  const pages = new Pages(dev.orbit, ui.host);
+  const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
+  t.after(async () => {
+    pages.end();
+    ui.dispose();
+    await dev.close();
+  });
+  return { ui, dev, pages, settle, presses };
+}
+
+test("Take back keeps a note changed since beside the tasks it made", { tags: ["template.undo"] }, async () => {
+  const tpl = [
+    "---",
+    "template-folder: Meetings",
+    "---",
+    "# {{Topic}}",
+    "- [ ] {{task}} Send minutes 📅 2026-12-31",
+  ].join("\n");
+  const dev = await openTemplatesEnv({ "Templates/Plan.md": tpl });
+  const made = await dev.world.finish(dev.orbit.me.call(createNote, { template: "Plan", title: "Harbour", answers: { Topic: "Harbour" } }));
+  assert.equal(made.out.tasks.length, 1);
+  dev.pages.files.set(made.out.path, dev.pages.files.get(made.out.path)! + "\nTyped by hand\n");
+  dev.pages.meanwhile("replaced", made.out.path);
+  const undone = await dev.world.finish(dev.orbit.me.call(undoTemplate, { run: made.out.run, path: made.out.path }));
+  assert.equal(undone.out.note, "kept");
+  assert.equal(undone.out.tasks, 0);
+  assert.deepEqual(undone.out.kept, made.out.tasks);
+  assert.ok(dev.pages.files.get(made.out.path)!.includes("Typed by hand"));
+  assert.equal([...dev.orbit.me.all(tasks)].length, 1, "the task stays beside the note it belongs to");
+  await dev.close();
+});
+
+test("Take back uses the toast click after the template dialog closes and trashes only the new note", { tags: ["template.undo"] }, async t => {
+  const template = "---\ntemplate-title: Harbour\n---\n# {{title}}";
+  const { ui, dev, pages, settle, presses } = await templateWindow(t, template);
+  const el = ui.win.document.createElement("div");
+  let closed = false;
+  const close = pages.open(el, templateModule, templateDialog, {
+    input: { as: "note" },
+    close() { closed = true; close(); },
+  });
+  await settle();
+  const create = [...el.querySelectorAll("button")].find(button => button.textContent === "New note");
+  assert.ok(create);
+  create.click();
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.ok(closed);
+  assert.ok(dev.pages.files.has("Harbour.md"));
+  const undo = [...ui.win.document.querySelectorAll("button")].find(button => button.textContent === "Take back");
+  assert.ok(undo);
+  const click = new ui.win.MouseEvent("click", { bubbles: true });
+  undo.dispatchEvent(click);
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.deepEqual(dev.trashed, ["Harbour.md"]);
+  assert.ok(!dev.pages.files.has("Harbour.md"));
+  assert.equal(dev.pages.files.get("Templates/Plan.md"), template);
+  assert.ok(presses.includes(click));
+});
+
+test("the template dialog names its empty state and save fields in both languages", { tags: ["template.choose", "template.save"] }, async t => {
+  const { ui, pages, settle } = await templateWindow(t);
+  const el = ui.win.document.createElement("div");
+  const closeSave = pages.open(el, templateModule, templateDialog, { input: { as: "save", path: "Notes/Draft.md" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(el.textContent ?? "", /Template name/);
+  assert.match(el.textContent ?? "", /Words in the note to turn into a blank/);
+  assert.match(el.textContent ?? "", /Name of the blank/);
+  assert.match(el.textContent ?? "", /Add blank/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(el.textContent ?? "", /模板名称/);
+  assert.match(el.textContent ?? "", /笔记里要变成填空的文字/);
+  assert.match(el.textContent ?? "", /填空的名称/);
+  assert.match(el.textContent ?? "", /添加一处空/);
+  closeSave();
+  (ui.host.language as { value: "zh" | "en" }).value = "en";
+  const empty = ui.win.document.createElement("div");
+  const closeEmpty = pages.open(empty, templateModule, templateDialog, { input: { as: "note" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(empty.textContent ?? "", /No templates in your template folder yet/);
+  assert.match(empty.textContent ?? "", /meeting note, a design plan, a decision request, a weekly report or a log sheet with a form/);
+  assert.match(empty.textContent ?? "", /Add 5 ready-made templates/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(empty.textContent ?? "", /模板文件夹里还没有模板/);
+  assert.match(empty.textContent ?? "", /会议纪要、设计方案、决策请求、周报和带表单的记录表/);
+  closeEmpty();
+});
+
+test("the template dialog marks the chosen row and keeps its fields after the list", { tags: ["template.choose"] }, async t => {
+  const alpha = "---\ntemplate-title: Alpha title\n---\n# {{title}}";
+  const beta = "---\ntemplate-title: Beta title\n---\n# {{title}}\nStation: {{Station}}";
+  const { ui, pages, settle } = await templateWindow(t, undefined, { "Templates/Alpha.md": alpha, "Templates/Beta.md": beta });
+  const el = ui.win.document.createElement("div");
+  const close = pages.open(el, templateModule, templateDialog, { input: { as: "note" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  const rows = () => [...el.querySelectorAll<HTMLElement>('.orbit-list-line[data-kind="row"]')];
+  const marked = () => rows().filter(row => row.textContent?.includes("Chosen"));
+  assert.equal(rows().length, 2, "both templates are listed");
+  assert.equal(marked().length, 1, "the chosen row is marked");
+  assert.ok(marked()[0]!.textContent?.includes("Alpha"), "the first template is chosen at first");
+  const list = el.querySelector(".orbit-list, .orbit-stems")!;
+  const fieldLabel = [...el.querySelectorAll<HTMLLabelElement>("label")].find(label => label.textContent === "Title of new note");
+  assert.ok(fieldLabel, "the chosen template's fields stand in the dialog");
+  assert.ok(list.compareDocumentPosition(fieldLabel) & 4, "fields follow the list");
+  const second = rows()[1]!.querySelector<HTMLElement>(".orbit-list-words")!;
+  second.click();
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.equal(marked().length, 1, "still one chosen row");
+  assert.ok(marked()[0]!.textContent?.includes("Beta"), "the chosen mark follows the second row");
+  assert.ok([...el.querySelectorAll<HTMLLabelElement>("label")].some(label => label.textContent === "Station"), "the second template's blank now shows");
+  close();
 });

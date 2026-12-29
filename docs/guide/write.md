@@ -29,12 +29,24 @@ Rendered titles and descriptions stay interactive where they stand: follow a lin
 - Use the form's button (such as **Send** or **Save**) to submit with a mouse or finger. On a computer, Cmd+Enter (Ctrl+Enter on Windows and Linux) sends in a field, or asks waiting names in the current paragraph of a note.
 - In a multi-line field, Enter starts a new line (and continues lists, tables or code blocks); in a single-line field, Enter saves or sends.
 - Outside lists and code blocks, Tab moves to the next control. Inside a list, Tab indents; press Control+Shift+M on macOS (Control+M on Windows and Linux) and then Tab to leave the list.
-- Escape leaves a multi-line field and keeps your draft; in a single-line field, Escape restores the saved text. None of these keys interrupt a word being composed in an input method.
+- In a multi-line composer (such as a new comment or reply), Escape leaves the field and keeps your unsent draft; in an in-place multi-line field (such as an existing task description), Escape leaves and saves unless a conflict, failed save, or restored draft still needs your choice; in a single-line field, Escape restores the saved text. None of these keys interrupt a word being composed in an input method.
 
 Unsent words stay on this device until you send or discard them, so closing a window or restarting Obsidian keeps them. When you return to an unsaved field, Orbit shows **Save** and **Throw away**. Only confirmed drafts count as kept; if this device cannot store drafts, Orbit warns you to send before closing Obsidian.
 
+## Move, split and reuse blocks
+
+Select a passage and choose **Move to another note…**. Search for a note or heading, then press Enter. Your last destination appears first. To make a new note, type a title and choose the option to create a note. On a computer you can also drag the selection handle in the note header to a block in another open note. Footnotes and link definitions go with the text. If a reference elsewhere cannot be updated, a link stays at the old location even if you usually leave nothing there.
+
+Orbit copies the passage before removing it. If another editor changes the source in between, look in both notes: Orbit keeps the copy and leaves the changed source alone. Press **Undo** in the short notice to take the move back. Orbit will not erase the copy if it cannot first restore the original.
+
+Split at a heading level to make a note for each section. Orbit checks all the names before writing. Links between sections follow them. Join all the untouched sections back into the original note in order to restore its text. Join notes in the order you want, with the destination first. Orbit keeps its properties, combines tags and alternative note names, and moves the other notes to the trash only after saving the combined note. Undo restores those notes before removing the copy. If a name is taken, the new note and the combined text both stay. If a note has unfinished Markdown, such as an unclosed code block, fix it before joining. Orbit checks each source before moving any of them to the trash.
+
+A discussion moves only when all its selected words move together and both notes are shared. A task follows its checkbox by ID, or by its unique position if it has no ID. A move or undo does not post a reply or wake an agent. Private discussions and tasks stay in place.
+
+Show a passage live to keep one editable original. Orbit adds a block ID if needed. A dated copy keeps the text and a source link, but editing it does not change the original.
+
 ## When the note changes while you write
 
-When an Orbit text field changes on another of your devices or in another program while you are editing it, Orbit stops before overwriting either version so you never lose your words silently.
+When an Orbit text field changes on another of your devices or in another program while you are editing it, Orbit joins non-overlapping edits automatically and stops before overwriting conflicting changes so you never lose your words silently.
 
-Orbit shows the other version below the field and offers **Keep mine** and **Take theirs**. Choose which version to continue with, then save or send. If you are composing a word in an input method when the change arrives, Orbit waits until you finish composing before asking.
+On a conflict, Orbit shows the other version below the field and offers **Keep mine** and **Take theirs**. Choose which version to continue with, then save or send. If you are composing a word in an input method when the change arrives, Orbit waits until you finish composing before asking.

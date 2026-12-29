@@ -1,7 +1,8 @@
 import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { repeatWords } from "../../../shared/days/repeat.ts"
-import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { privateBadge } from "../../../shared/private.ts"
+import { asWritten, Button, Chip, DEEPEST, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
@@ -60,18 +61,21 @@ export class Rows {
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
-    const { repeat, due } = item.row
+    const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
     const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
     const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
-    if (!repeat && !waits && !comments) return progress
-    const label: Words | null = repeat ? [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)] : null
-    return [
-      progress && sentence(progress, {}),
-      comments > 0 && h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }),
-      label && h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })),
-      waits,
-    ]
+    if (!repeat && !waits && !comments && !priv) return progress
+    const parts: Child[] = []
+    if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
+    if (progress) parts.push(sentence(progress, {}))
+    if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
+    if (repeat) {
+      const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+      parts.push(h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
+    }
+    if (waits) parts.push(waits)
+    return parts.length === 1 ? parts[0] : parts
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row, beside = false) => this.board.open(row.item, beside)
@@ -101,14 +105,17 @@ export class Rows {
   group = (row: Row) => String(row.group ?? "")
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
-  belongs = ({ item }: Row, apart: boolean): Child => {
+  belongs = ({ item, level }: Row, apart: boolean): Child => {
     const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
     const project = !named && (own || item.project !== (item.path.at(-1)?.project ?? null)) ? board.projects.value.find(one => one.key === item.project) : undefined
+    const deepest = (board.slim?.value ?? board.phone?.value) ? DEEPEST.slim : DEEPEST.wide
+    const clamped = !own && (layout === "list" || layout === "table") && level > deepest
+    const ancestors = own ? item.path : clamped ? item.path.slice(-1) : []
     const steps: Step[] = [
       ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],
-      ...own ? item.path.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })) : [],
+      ...ancestors.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: (beside: boolean) => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found, beside) } })),
     ]
-    return steps.length > 0 && h(Path, { steps, line: true })
+    return steps.length > 0 && h(Path, { steps, ...clamped && { most: 1 }, line: true })
   }
   about = (row: Row) => about(this.board, row.item)
   project = (row: Row) => String(row.item.project ?? "")

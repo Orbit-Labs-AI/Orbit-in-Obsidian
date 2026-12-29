@@ -2,14 +2,13 @@ import type { AssistantMessage, Context, ThinkingLevel } from "@earendil-works/p
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { ExchangeEvidence, ExchangeUsage, WorkerStreamReply } from "../../contracts/door.ts";
 import { STREAM_WINDOW_BYTES, type RouteFailureReason } from "../../shared/model/exchange.ts";
-import { outgoing } from "../../shared/model/routes.ts";
+import { isPart as isRecord, outgoing } from "../../shared/model/routes.ts";
 import type { Route, Send } from "./protocol.ts";
 import { driverFor } from "./providers.ts";
 import { validateSubmitRoute } from "./route.ts";
 import { noUsage } from "./usage.ts";
 
 const utf8 = new TextEncoder();
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Whether a reply fitted: "stale" is for something that is over, "invalid" for what makes no sense now. */
 export type Received = "ok" | "stale" | "invalid";
@@ -113,7 +112,7 @@ export function createRoutedStream(
   const observer = new Usage();
   const controller = new AbortController();
 
-  let mistralFinished = false;
+  let completionFinished = false;
   let dispatched = false;
   let abortedSent = false;
   let usedSent = false;
@@ -166,10 +165,10 @@ export function createRoutedStream(
           answer = new HostBody(
             bytes => callbacks.send({ kind: "read", callId: call.callId, exchangeId, bytes }),
             () => {
-            if (streamState === "closed") return;
-            if (mistralFinished) return answer!.drain();
-            terminateBridge(new Error("Stream cancelled"), false);
-          },
+              if (streamState === "closed") return;
+              if (completionFinished) return answer!.drain();
+              terminateBridge(new Error("Stream cancelled"), false);
+            },
           );
           let response: Response;
           try {
@@ -295,8 +294,10 @@ export function createRoutedStream(
     ...(strip && { onPayload: payload => isRecord(payload) ? to.cut(strip(payload), longest) : payload }),
     onProviderStreamEvent(event) {
       observer.observe(event);
-      if (api === "mistral-conversations" && isRecord(event) && Array.isArray(event.choices)
-        && event.choices.some(choice => isRecord(choice) && typeof choice.finish_reason === "string")) mistralFinished = true;
+      if ((api === "mistral-conversations" || api === "openai-completions") && isRecord(event) && Array.isArray(event.choices)
+        && event.choices.some(choice => isRecord(choice) && typeof choice.finish_reason === "string" && choice.finish_reason)) {
+        completionFinished = true;
+      }
     },
   });
 

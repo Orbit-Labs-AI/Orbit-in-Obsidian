@@ -10,13 +10,15 @@ Run **Open GitHub** from the command palette (Cmd+P on macOS, Ctrl+P on Windows 
 
 Orbit checks with GitHub who owns the token before saving it in this device's Obsidian keychain. Other plugins in this vault can read that keychain, so never paste the token into a note or into a chat with an agent.
 
+Starting a new sign-in disconnects the previous account before you confirm the new one. Choosing **Use another account** does not restore the old connection. If a retry succeeds, the window closes even when the login is the same.
+
 Press **Disconnect** to remove the saved token and delete the local copies on this device. **Disconnect** does not revoke the token on GitHub; revoke it in your GitHub settings if needed.
 
 ## Find an issue or a pull request
 
 In the **GitHub** tab, choose a **Project** and pick a **GitHub repository**, or press **Add repository** and enter `owner/name` (for example, `Orchard/Guide`). A project can list up to 50 repositories; capitalization does not change which repository is matched. Orbit remembers your last selected project on this device.
 
-Use **Search title, number, author or label** to narrow the list, then filter by **Type** (**All**, **Issues**, **Pull requests**) and **State** (**All**, **Open**, **Closed**, **Merged**). Filtering by **Closed** includes merged pull requests. Pull requests show their check status (**No checks**, **Unknown**, **Pending**, **Checks passed**, or **Checks failed**).
+Choose **Pull requests** or **Issues**, then use **Search title, number, author or label** to narrow the list. Select **Open**, **Closed**, or **Merged** to filter by state. Select the active filter again to show all states. **Closed** includes merged pull requests. Pull requests show their check status (**No checks**, **Unknown**, **Pending**, **Checks passed**, or **Checks failed**).
 
 ## Read it, and tie it to a task
 

@@ -5,7 +5,7 @@ import {
 import type { AnyOperation } from "../../kernel/index.ts";
 import { peopleOf, type Looker } from "./told.ts";
 
-export type Offering = Pick<ReviewCheckOutput, "state" | "can" | "turn" | "enough" | "people"> & { readonly review: ReviewKey; readonly currentVersion: string | null };
+export type Offering = Pick<ReviewCheckOutput, "state" | "can" | "turn" | "enough" | "people"> & { readonly review: ReviewKey; readonly currentVersion: string | null; readonly hasRemarks?: boolean };
 export interface Offered { readonly steps: readonly Step[]; /** The one that everybody waits for, if it is his. */ readonly next: string | undefined }
 
 /** More than this many acts at once and nobody finds the one that matters. */
@@ -25,7 +25,7 @@ export function offeredOf(now: Offering, item: Seen, looker: Looker, may: (by: A
     } },
     "send-back": { by: sendBackReview, step: {
       icon: "pencil-line", name: { zh: "要求修改", en: "Request changes" }, after: { zh: "已要求修改", en: "Changes requested" },
-      words: { name: { zh: "需要改什么？", en: "What should change?" }, needed: true }, act: ({ words }) => act(sendBackReview, { review, reason: words, ...version }, []),
+      words: { name: { zh: "需要改什么？", en: "What should change?" }, ...!now.hasRemarks && { needed: true } }, act: ({ words }) => act(sendBackReview, { review, reason: words, ...version }, []),
     } },
     "give-back": { by: giveBackReview, step: {
       icon: "undo-2", name: { zh: "交还", en: "Give back" }, after: { zh: "已交还，发起人会收到通知", en: "Returned; the requester will be notified" },

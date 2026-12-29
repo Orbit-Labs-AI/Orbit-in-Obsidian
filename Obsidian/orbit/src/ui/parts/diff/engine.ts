@@ -39,6 +39,21 @@ export function wordRanges(before: string, after: string, maxEdits = 200): { rea
 
 const lines = (text: string) => text.match(/[^\r\n]*(?:\r\n?|\n|$)/g)!.slice(0, -1);
 
+export type LineEnding = "windows" | "unix" | "classic" | "none";
+export type LineView = { readonly text: string; readonly ending: LineEnding | null };
+
+/** What one line shows: its text with changed spaces made visible, and an ending named only where nothing but the ending differs. */
+export function lineView(raw: string | undefined, other: string | undefined): LineView {
+  if (raw === undefined) return { text: "", ending: null };
+  const text = raw.replace(/[\r\n]+$/, ""), ending = raw.slice(text.length);
+  const peer = other?.replace(/[\r\n]+$/, "");
+  const spaces = text !== peer && text.replace(/\s/g, "") === (peer ?? "").replace(/\s/g, "");
+  const shown = spaces ? text.replace(/ /g, "·").replace(/\t/g, "⇥") : text;
+  if (other === undefined || text !== peer) return { text: shown, ending: null };
+  if (ending === other.slice(peer!.length)) return { text: shown, ending: null };
+  return { text: shown, ending: ending === "\r\n" ? "windows" : ending === "\n" ? "unix" : ending === "\r" ? "classic" : "none" };
+}
+
 type Span = { readonly from: number; readonly text: string };
 export type Passage = { readonly before: Span; readonly after: Span };
 export type Decision = { readonly passage: Passage; readonly choice: "before" | "after" };

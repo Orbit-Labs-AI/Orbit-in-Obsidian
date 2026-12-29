@@ -7,7 +7,7 @@ import { filling } from "../../filling.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing, tabbable } from "../../layers.ts";
-import { needing, TEXT_PX } from "../../needs.ts";
+import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
 import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
@@ -192,7 +192,7 @@ const DenseTable = component({
   return () => {
     const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value;
     const { before, body, after } = grid(chosen, props.moves), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
-    const names = [{ id: TITLE, name: WORDS.title as Words, end: false }, ...own];
+    const names = [{ id: TITLE, name: props.titleName ?? WORDS.title as Words, end: false }, ...own];
     return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
       before,
@@ -226,6 +226,7 @@ export const Table = component({
     /** With it a press on the name of a column orders by it; whoever owns the rows orders them. */
     sort: s.optional(s.bound(s.own<Sort>())),
     order: s.optional(s.bound(s.own<readonly string[]>())),
+    titleName: s.optional(s.words()),
   },
   words: WORDS,
   role: "treegrid",
@@ -260,6 +261,8 @@ export const Table = component({
   };
 });
 
-export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined; readonly order?: State<readonly string[]> | undefined };
+export type TableProps<T> = Entries<T> & { readonly chosen?: State<ReadonlySet<string>> | undefined; readonly sort?: State<Sort> | undefined; readonly order?: State<readonly string[]> | undefined;
+  /** What stands above the first column where the names of the rows aren't titles, such as days. */
+  readonly titleName?: Words | undefined };
 /** The table with the type of its rows. */
-export const table = <T>(props: TableProps<T>): Child => createElement(Table, props as unknown as TableProps<Row>);
+export const table = <T, const F extends Fact<T> = Fact<T>>(props: TableProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(Table, props as unknown as TableProps<Row>);

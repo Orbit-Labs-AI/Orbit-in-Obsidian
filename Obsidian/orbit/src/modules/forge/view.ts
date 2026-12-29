@@ -1,16 +1,17 @@
 import { amongOf, openItem } from "../../contracts/detail.ts";
-import { changed, connectGitHub, openGitHub, type Item, type Reading } from "../../contracts/forge.ts";
+import { changed, connectGitHub, openGitHub, retryConnection, type Item, type Problem, type Reading } from "../../contracts/forge.ts";
 import { createIssue, getRepository, refusals } from "../../contracts/forge-act.ts";
+import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
+  ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
   type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
-import { itemKey, newPullUrl, projectForFolder, select, urlOf } from "./display.ts";
+import { itemKey, newPullUrl, openWeb, projectForFolder, select, urlOf } from "./display.ts";
 import {
-  actions, ageOf, detail, lastProject, mark, observe, showBody, status, visible, words,
+  actions, ageOf, detail, lastProject, mark, observe, reasons, showBody, status, typingTarget, visible, words,
 } from "./item/page.ts";
 import { keyOf } from "./once.ts";
 import { createPublishedTab } from "./publish/published.ts";
@@ -30,6 +31,8 @@ interface StoredPrefs {
 }
 
 const extra = {
+  openIdentity: ["打开身份状态", "Open identity status"],
+  waitingIdentity: ["正在等待仓库身份核验就绪，完成前不会连接 GitHub。", "Waiting for verified vault identity before connecting to GitHub."],
   newIssue: ["新建议题", "New issue"],
   newPull: ["新建拉取请求", "New pull request"],
   issueTitle: ["标题", "Title"],
@@ -41,8 +44,22 @@ const extra = {
   tabs: ["视图", "Views"],
   health: ["仓库状态", "Repository health"],
   revealFolder: ["定位文件夹", "Reveal folder"],
-  folderPath: ["绑定文件夹：{folder}", "Bound folder: {folder}"],
 } as const satisfies Record<string, Words>;
+
+export function rowStatus(item: Item, team: boolean): Words {
+  const pull = item.facts?.pull, decision = pull?.decision, n = "#" + item.number;
+  const signal = item.kind === "issue" ? item.state !== "open" ? words[item.state] : item.labels[0] && asWritten(item.labels[0])
+    : pull?.merges === "conflicts" ? words.conflicts
+    : decision === "changes" ? words.changes
+    : item.checks === "failure" ? words.failure
+    : decision === "approved" ? words.approved
+    : item.checks === "pending" ? words.pending
+    : pull?.draft ? words.draft
+    : team && decision === "waiting" ? words.waiting
+    : item.checks === "success" ? words.success
+    : item.state !== "open" && words[item.state];
+  return signal ? [n + " · " + signal[0], n + " · " + signal[1]] : asWritten(n);
+}
 
 const repoCheckMark = {
   success: "done",
@@ -56,11 +73,6 @@ function readPrefs(raw: unknown): StoredPrefs {
   if (typeof raw === "string") return { project: raw };
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) return raw as StoredPrefs;
   return {};
-}
-
-function typingInView(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return !!target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .orbit-composer");
 }
 
 function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
@@ -119,7 +131,6 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
   mount(screen, stay, surface => {
     const { life, ground } = surface;
     surface.title(words.github);
-    void session.opened();
     const all = surface.live<Project>(projects, { where: (row: Project) => !row.archived });
     const parsed = openGitHub.input.check(screen.input ?? {});
     const place = lastProject(ctx);
@@ -200,10 +211,33 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       savePrefs();
     });
 
-    stay.on(changed, ({ reset, repository: changedRepo }) => {
+    const waitingIdentity = state(session.identityGate().waiting);
+    const problemKind = state<Problem | null>(null);
+    const tryAutoConnect = () => {
+      if (session.identityGate().waiting) return;
+      void session.opened().then(result => {
+        if (life.signal.aborted) return;
+        if ("problem" in result && result.problem !== "signed-out") {
+          problemKind.value = result.problem;
+          error.value = reasons[result.problem];
+        } else {
+          problemKind.value = null;
+        }
+      });
+    };
+    stay.on(identityChanged, () => {
+      const wasWaiting = waitingIdentity.peek();
+      const nowWaiting = session.identityGate().waiting;
+      waitingIdentity.value = nowWaiting;
+      if (wasWaiting && !nowWaiting) tryAutoConnect();
+    });
+    stay.on(changed, ({ reset, repository: changedRepo, problem }) => {
       if (reset && !changedRepo) { search.value = ""; health.value = null; }
       else if (changedRepo && changedRepo.toLowerCase() === repo.peek().toLowerCase()) void loadHealth(repo.peek(), "open");
+      if (problem && problem !== "signed-out") problemKind.value = problem;
+      else if (session.login) { problemKind.value = null; error.value = null; }
     });
+    tryAutoConnect();
 
     const refreshAll = async () => {
       if (tab.peek() === "published") {
@@ -215,7 +249,13 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
 
     const disconnect = async ({ event }: From) => {
       error.value = null;
-      await session.change(null, stay, screen.pressed(event));
+      await session.disconnect(stay, screen.pressed(event));
+    };
+
+    const retryNow = async () => {
+      const { out } = await stay.call(retryConnection, { now: true });
+      if (out.status === "connected") { error.value = null; problemKind.value = null; }
+      else error.value = [out.guidance.zh, out.guidance.en];
     };
 
     const add = async () => {
@@ -234,16 +274,15 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
 
     life.on(screen.el, "keydown", event => {
       if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typingInView(event.target)) return;
+      if (typingTarget(event.target)) return;
       if (event.key === "Escape" && search.peek()) { event.preventDefault(); search.value = ""; return; }
       if (event.shiftKey) return;
       if (event.key === "/") { event.preventDefault(); find(screen.el); return; }
       if (event.key === "r") { event.preventDefault(); void refreshAll(); return; }
-      if (event.key === "1") { event.preventDefault(); tab.value = "pull"; return; }
-      if (event.key === "2") { event.preventDefault(); tab.value = "issue"; return; }
-      if (event.key === "3") { event.preventDefault(); tab.value = "published"; return; }
+      const targetTab = event.key === "1" ? "pull" : event.key === "2" ? "issue" : event.key === "3" ? "published" : undefined;
+      if (targetTab) { event.preventDefault(); tab.value = targetTab; return; }
       if (event.key === "m" && tab.peek() !== "published") { event.preventDefault(); mine.value = !mine.peek(); return; }
-      if (event.key === "j" || event.key === "k" || event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      if (["j", "k", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         const rows = [...screen.el.querySelectorAll<HTMLElement>("[role='row'], [role='listitem'], [data-row]")];
         if (!rows.length) return;
         const doc = screen.el.ownerDocument;
@@ -275,19 +314,14 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       onPress: () => { selected.value = row.key; repo.value = id; },
     })));
 
-    const reviewWord = (item: Item): Words | null => {
-      const decision = item.facts?.pull?.decision;
-      if (decision === "approved") return words.approved;
-      if (decision === "changes") return words.changes;
-      if (decision === "waiting") return words.waiting;
-      return null;
-    };
+    const team = ctx.workspace.kind === "team";
 
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
       const activeTab = tab.value;
       const listed = !!reading && reading.source !== "none";
       const rows = activeTab === "published" ? [] : select(reading?.items ?? [], search.value, activeTab, scope.value, mine.value);
+      const own = (item: Item) => !team && item.author.toLowerCase() === login?.toLowerCase();
       const repoInfo = health.value;
       const folder = current ? Object.values(current.folders).find(f => f.trim().length > 0) : undefined;
       const branchName = repoInfo?.branch || null;
@@ -298,7 +332,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const act = name && login && activeTab === "issue"
         ? { label: extra.newIssue, icon: "plus", tone: "main" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }
         : name && login && activeTab === "pull"
-          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name, session.host), "_blank", "noopener,noreferrer"); } }
+          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { openWeb(ctx, newPullUrl(name, session.host)); } }
           : undefined;
       const more: Line[] = [
         ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
@@ -312,7 +346,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           label: asWritten(branchName),
           icon: "git-branch",
           onPress: () => {
-            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }, session.host), "_blank", "noopener,noreferrer");
+            openWeb(ctx, urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }, session.host));
           },
         }) : null,
         folder ? h(Button, {
@@ -342,30 +376,36 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
         news: !calm ? told : null,
         foot: (healthStrip || (calm && told)) ? h(FootLine, {}, healthStrip, calm ? told : null) : null,
       },
-      error.value && h(AlertBar, { text: error.value, tone: "warn" }),
+      waitingIdentity.value && h(AlertBar, {
+        text: extra.waitingIdentity,
+        tone: "warn",
+        exits: [{ label: extra.openIdentity, onPress: () => stay.call(openIdentity, {}) }],
+      }),
+      !waitingIdentity.value && error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : activeTab === "published" ? publishedTab.draw() : [
         (!name || adding.value) && [
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
           h(Button, { label: words.add, icon: "plus", onPress: add }),
         ],
-        !!name && !login && reading && h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        !waitingIdentity.value && !!name && !login && reading && [
+          (problemKind.value === "offline" || problemKind.value === "failed" || problemKind.value === "limited") &&
+            h(Button, { label: words.retry, icon: "refresh-cw", onPress: retryNow }),
+          h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        ],
         !!name && !reading && h(LoadingState, {}),
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,
           empty: reading.items.length ? words.noMatch : words.noItems,
-          sign: item => h(StateMark, {
-            state: item.facts?.pull?.merges === "conflicts" ? "failed" : item.facts?.pull?.draft ? "backlog" : mark[item.state],
-            label: item.facts?.pull?.draft ? words.draft : words[item.state],
-            words: "hidden",
-          }),
-          after: item => `#${item.number}`,
+          sign: item => {
+            const pull = item.facts?.pull;
+            const state = pull?.merges === "conflicts" || item.checks === "failure" || pull?.decision === "changes" ? "failed"
+              : pull?.draft ? "backlog" : item.checks === "pending" ? "running" : mark[item.state];
+            return h(StateMark, { state, label: rowStatus(item, team), words: "hidden" });
+          },
           facts: [
-            { id: "status", name: words.status, width: 92, draw: item => reviewWord(item) ?? (item.facts?.pull?.draft ? words.draft : words[item.state]) },
-            { id: "checks", name: words.checks, width: 112, draw: item => item.kind === "pull" ? h(StateMark, { state: repoCheckMark[item.checks], label: words[item.checks], words: "shown" }) : null },
-            { id: "size", name: words.size, width: 92, draw: item => item.facts?.pull ? h(Chip, { label: asWritten(`+${item.facts.pull.added} -${item.facts.pull.removed}`) }) : null },
-            { id: "labels", name: words.labels, width: 140, draw: item => item.labels.length ? h(Chip, { label: asWritten(item.labels.slice(0, 2).join(", ")) }) : null },
-            { id: "author", name: words.author, width: 120, draw: item => item.author ? "@" + item.author : words.unknown },
-            { id: "when", name: words.updates, width: 100, draw: item => h(Time, { at: item.updated }) },
+            ...(!team && rows.every(own) ? [] : [{ id: "author", name: words.author, width: 104, draw: (item: Item) => own(item) ? null : item.author ? "@" + item.author : words.unknown }]),
+            { id: "status", name: words.status, width: 152, draw: item => rowStatus(item, team) },
+            { id: "when", name: words.updates, width: 88, end: true, draw: item => h(Time, { at: item.updated }) },
           ],
           actions: item => actions(ctx, stay, name, item, session.host).map(({ id, icon, name: actionName, run }) => ({
             id, icon, label: [actionName.zh, actionName.en], onPress: ({ event }) => run(event),

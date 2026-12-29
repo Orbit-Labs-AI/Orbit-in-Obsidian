@@ -57,6 +57,8 @@ Confirm that `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.md`,
 
 The manual workflow [.github/workflows/draft-release.yml](../.github/workflows/draft-release.yml) runs only when a maintainer dispatches it for an existing `orbit-v<version>` tag. It does not run on merges and never creates or moves tags. Both the default branch and the tagged commit must contain the workflow file.
 
+A local build checks the plugin ID, name, and version format. Before packaging, `scripts/release-draft.mjs` also verifies that `Obsidian/orbit/manifest.json` matches the tag, the version increases over the latest reachable Orbit release (using the last Team development build as the baseline before the first unified release, with a stable version above all its development builds), both legacy suite manifests remain unchanged, and root `CHANGELOG.md` and `CHANGELOG.zh-CN.md` both have a non-empty dated `## [<version>] — <YYYY-MM-DD>` entry with the same date (refusing “in preparation”). Preview the same safeguards locally with `node scripts/release-draft.mjs source "$TAG"` and `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"`.
+
 After pushing the verified tag, run:
 
 ```sh
@@ -67,7 +69,7 @@ The read-only builder job verifies the tag commit, installs locked dependencies 
 
 - `main.js`, `manifest.json`, `styles.css`, and `orbit-<version>.zip`
 - `install.sh`, `install.ps1`, `Install-Orbit.command`, and `Install-Orbit.cmd`
-- `orbit-installer-macos-linux.zip` and `orbit-installer-windows.zip`
+- `orbit-installer.zip` and `THIRD_PARTY_NOTICES.txt`
 - `release.json` and `SHA256SUMS`
 
 You can preview the same checks locally with `node scripts/release-draft.mjs source "$TAG"` and `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"`.

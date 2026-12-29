@@ -7,26 +7,50 @@
     overflow-wrap: anywhere;
   }
 
+  /* What it is about stays in sight while one reads on. */
   .orbit-thread-head {
+    position: sticky;
+    inset-block-start: -2px;
+    z-index: 1;
     flex: none;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    align-items: start;
     justify-content: space-between;
-    gap: 6px 10px;
-    padding-block-end: 8px;
-    border-bottom: 1px solid var(--orbit-line);
+    gap: 6px 12px;
+    margin-block-end: 6px;
+    padding-block-end: 6px;
+    background: var(--orbit-ground);
+    box-shadow: 0 -4px 0 var(--orbit-ground);
+  }
+
+  .orbit-thread-head[data-wide] {
+    flex-wrap: wrap;
+  }
+
+  .orbit-thread-head[data-wide] > :first-child {
+    flex-basis: 100%;
+  }
+
+  .orbit-thread-head-tools {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .orbit-thread-about {
+    flex: 1 1 200px;
+    align-self: center;
+    min-inline-size: 0;
   }
 
   .orbit-thread-passages {
-    flex: 1 1 200px;
     display: flex;
     flex-direction: column;
     gap: 4px;
     min-inline-size: 0;
     max-block-size: 40vh;
-    overflow-y: auto;
-    padding: 0 0 0 8px;
+    overflow: hidden auto;
+    margin: -3px -6px;
+    padding: 3px 6px;
     list-style: none;
   }
 
@@ -58,7 +82,7 @@
   .orbit-thread-passage-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
     overflow: hidden;
     text-align: start;
     white-space: pre-line;
@@ -70,18 +94,55 @@
     overflow: visible;
   }
 
+  .orbit-thread-passage-says {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-thread-who-btn {
+    min-block-size: var(--orbit-target);
+    margin-block: calc((1lh - var(--orbit-target)) / 2);
+    margin-inline-start: -4px;
+    padding: 4px;
+    border-radius: var(--orbit-round);
+    cursor: pointer;
+  }
+
+  .orbit-thread-who-btn:hover {
+    background: var(--orbit-near);
+  }
+
   .orbit-thread-passage-btn[data-still] {
     cursor: auto;
   }
 
+  .orbit-thread-passage-more {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+    padding-block: 2px 8px;
+  }
+
+  .orbit-thread-passage-unfold > .orbit-icon {
+    flex: none;
+    inline-size: var(--orbit-side);
+    block-size: var(--orbit-side);
+    color: var(--orbit-soft);
+  }
+
   .orbit-thread-passage-btn,
-  .orbit-thread-quote {
+  .orbit-thread-passage-unfold,
+  .orbit-thread-quote,
+  .orbit-thread-steps-head,
+  .orbit-thread-divider-btn,
+  .orbit-thread-fold-btn,
+  .orbit-thread-resolved-toggle {
     display: inline-flex;
     align-items: center;
     justify-self: start;
     gap: 8px;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -8px;
+    max-inline-size: 100%;
     padding: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
@@ -89,10 +150,17 @@
     cursor: pointer;
   }
 
-  .orbit-thread-passage-btn:not([data-still]):hover,
-  .orbit-thread-quote:hover {
+  :is(.orbit-thread-passage-btn:not([data-still]), .orbit-thread-quote, .orbit-thread-steps-head, .orbit-thread-divider-btn, .orbit-thread-resolved-toggle):hover {
     background: var(--orbit-near);
     color: var(--orbit-ink);
+  }
+
+  .orbit-thread-head-tools {
+    margin-inline-start: auto;
+  }
+
+  .orbit-thread-head-tools > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
   }
 
   .orbit-thread-head-tools,
@@ -127,10 +195,41 @@
   }
 
   .orbit-thread-entry {
+    position: relative;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     padding: 4px 0;
-    outline: none;
+    outline-offset: -2px;
+  }
+
+  .orbit-thread-entry:focus-visible::before {
+    content: "";
+    position: absolute;
+    inset: -5px -8px;
+    border-radius: var(--orbit-round);
+    box-shadow: 0 0 0 2px var(--orbit-focus);
+    pointer-events: none;
+  }
+
+  /* Who says it hangs beside the words, so that all words share one edge. */
+  @container orbit (inline-size >= 440px) {
+    .orbit-thread-entry:not([data-author="status"]) {
+      padding-inline-start: 38px;
+    }
+
+    .orbit-thread-who > .orbit-person-mark > :is(.orbit-person-mark-seal, .orbit-person-mark-orbit) {
+      position: absolute;
+      inset-block-start: 1px;
+      inset-inline-start: 0;
+      inline-size: 26px;
+      block-size: 26px;
+      margin: 0;
+    }
+
+    .orbit-thread-who > .orbit-person-mark > .orbit-person-mark-orbit {
+      padding: 2px;
+    }
   }
 
   .orbit-thread-entry-head {
@@ -147,14 +246,18 @@
       grid-template-columns: minmax(0, 1fr) auto;
     }
 
-    .orbit-thread-entry-actions {
+    .orbit-thread-entry-head > .orbit-thread-entry-actions {
       grid-column: 2;
       grid-row: 1 / 3;
+      align-self: start;
       flex-wrap: nowrap;
+      margin-block: 0;
     }
 
-    .orbit-thread-entry-head + :is(.orbit-thread-steps, .orbit-thread-quote) {
-      margin-block-start: max(0px, calc((var(--orbit-target) - 1lh) / 2));
+    .orbit-thread-who-btn,
+    .orbit-thread-fold-btn {
+      min-inline-size: var(--orbit-target);
+      margin-block: 0;
     }
   }
 
@@ -167,6 +270,7 @@
   .orbit-thread-entry-actions {
     flex: 1 1 0;
     align-self: center;
+    margin-inline: auto var(--orbit-hang);
     justify-content: flex-end;
     min-inline-size: var(--orbit-target);
     margin-block: calc((1lh - var(--orbit-target)) / 2);
@@ -202,6 +306,7 @@
 
   .orbit-thread-entry-body {
     display: grid;
+    user-select: text;
     gap: 8px;
     font-size: var(--orbit-text);
   }
@@ -225,24 +330,8 @@
   .orbit-thread-divider-btn,
   .orbit-thread-fold-btn,
   .orbit-thread-resolved-toggle {
-    display: inline-flex;
-    align-items: center;
-    justify-self: start;
-    gap: 8px;
-    min-block-size: var(--orbit-target);
     margin-inline-start: -4px;
-    padding-inline: 4px 8px;
-    border-radius: var(--orbit-round);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-    cursor: pointer;
-  }
-
-  .orbit-thread-steps-head:hover,
-  .orbit-thread-divider-btn:hover,
-  .orbit-thread-resolved-toggle:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
+    padding-inline-start: 4px;
   }
 
   .orbit-thread-steps-list {
@@ -314,36 +403,65 @@
     --orbit-thread-inset: 0px;
     inset-block-end: calc(-1 * var(--orbit-thread-inset));
     margin-block-end: calc(-1 * var(--orbit-thread-inset));
-    padding-block-end: var(--orbit-thread-inset);
+    padding-block: 8px var(--orbit-thread-inset);
     z-index: 1;
     background: var(--orbit-ground);
     display: grid;
-    gap: 6px;
-    padding-block-start: 8px;
-    border-block-start: 1px solid var(--orbit-line);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .orbit-thread-composer {
+    grid-area: 2 / 1;
     display: flex;
     flex-direction: column;
     min-block-size: 0;
   }
 
+  /* What can be done with the whole discussion stands in the last line of the composer, across from the press that sends. */
+  .orbit-thread-foot-extra[data-inside] {
+    grid-area: 2 / 1;
+    align-self: end;
+    justify-self: start;
+    max-inline-size: calc(100% - 8em);
+    padding: 0 0 7px 7px;
+  }
+
+  /* Beside the press that sends there is no room for words in a sidebar, and in a narrow one none for the actions either. */
+  @container orbit (inline-size < 17em) {
+    .orbit-thread-head {
+      flex-wrap: wrap;
+    }
+
+    .orbit-thread-foot-extra[data-inside] {
+      grid-area: 3 / 1;
+      max-inline-size: none;
+      padding: 4px 0 0;
+    }
+  }
+
+  @container orbit (17em <= inline-size < 23em) {
+    .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action {
+      padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
   .orbit-thread-resolved {
-    flex: none;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--orbit-line);
+    padding-block-start: 8px;
     font-size: var(--orbit-side);
     color: var(--orbit-soft);
   }
 
   .orbit-thread-resolved-toggle {
     flex: 1 1 200px;
+    flex-wrap: wrap;
     justify-content: flex-start;
     text-align: start;
   }

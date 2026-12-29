@@ -2,7 +2,7 @@ import { collection, contract, dialog, flag, give, key, list, maybe, moment, num
 import { keyUsers, otherWays } from "./auth.ts";
 import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
 import { rankers, vectorMakers } from "./search.ts";
-import { net, surroundings, workers } from "./services.ts";
+import { localEmbeddings, net, surroundings, workers } from "./services.ts";
 
 export { accountFacts, accountStates, supplies, type AccountFacts, type Supply, type SupplyRole, type Work } from "./door.ts";
 
@@ -164,7 +164,7 @@ const selection = shape({ work: maybe(work), model: orNull(modelName), level: ma
 export const choose = operation({
   id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
-  what: { zh: "选定这台设备回答、按意思查找或排列搜索结果时用的模型。内容要等你同意后才会发送。", en: "Sets the model that answers, finds by meaning or orders what was found on this device. Text is sent only after you agree." },
+  what: { zh: "选择这台设备回答时用的模型。在电脑上还可选择语义检索或结果排序模型。更换或停用搜索模型会撤销该用途的授权。", en: "Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use." },
   input: selection, output: shape({ back: selection }),
   says: ({ work = "answers", model }, language) => {
     const what = works[work ?? "answers"][language];
@@ -203,10 +203,10 @@ export const listUsage = operation({
 });
 export const deleteConsent = operation({
   id: "model.delete-consent", feature: "model.disclosure", does: "write", agent: "may",
-  says: ({ account }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送` : `Stop sending with “${nameOf(account)}”`,
+  says: ({ account, work }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送内容${work ? `（${works[work].zh}）` : ""}` : `Stop sending with “${nameOf(account)}”${work ? ` (${works[work].en})` : ""}`,
   name: { zh: "不再把内容发给服务商", en: "Stop sending text to a provider" },
-  what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
-  input: shape({ account }),
+  what: { zh: "收回这个账号在本机的授权。未指定用途时收回全部授权。", en: "Revoke consent on this device for one purpose or, if omitted, for all uses of this account." },
+  input: shape({ account, work: maybe(work) }),
   writes: [writes(consents, { fields: ["notice"] })],
 });
 
@@ -277,21 +277,56 @@ export const deleteServer = operation({
   input: shape({ server }), writes: [writes(servers, { delete: true })],
   refuses: { gone: goneServer, "has-key": { zh: "请先移除它的密钥，再移除这个服务。", en: "Remove its key first, then the server." } },
 });
+const checkResult = shape({ models: whole(0, 200), trouble: orNull(one(serverTroubles)) });
 export const checkServer = operation({
-  id: "model.check-server", feature: "model.own-server", does: "write", silent: true, agent: "may", uses: [net],
+  id: "model.check-server", feature: "model.own-server", does: "reach", inNotes: false, agent: "never", uses: [net],
+  says: (_, language) => language === "zh" ? "向选定的服务查询模型列表" : "Ask the selected server for its model list",
   name: { zh: "检查自己的模型服务", en: "Check a model server of my own" },
   what: { zh: "问这个服务有哪些模型并记下来，不发送任何笔记内容，也不产生费用。", en: "Asks the server which models it has and notes them. Nothing of your notes is sent, and it costs nothing." },
-  input: shape({ server }), output: shape({ models: whole(0, 200), trouble: orNull(one(serverTroubles)) }),
-  writes: [writes(servers, { fields: ["models", "checked", "trouble"] })],
+  input: shape({ server }), output: checkResult,
   refuses: { gone: goneServer, "no-key": { zh: "请先为这个服务填写密钥。", en: "Enter the key of this server first." } },
+});
+export const recordServerCheck = operation({
+  id: "model.record-server-check", feature: "model.own-server", does: "write", silent: true, agent: "never",
+  name: { zh: "保存模型服务检查结果", en: "Save a model server check" },
+  what: { zh: "仅由 Orbit 在这台设备上保存刚刚查询到的模型列表或检查结果。", en: "Only Orbit can save the model list or problem from the check on this device." },
+  input: shape({ server, revision: whole(1, most), models: maybe(list(serverModel, 200)), trouble: maybe(one(serverTroubles)) }), output: checkResult,
+  writes: [writes(servers, { fields: ["models", "checked", "trouble"] })],
+  refuses: { gone: goneServer, "not-allowed": { zh: "只有 Orbit 能保存检查结果。", en: "Only Orbit can save a check result." } },
+});
+
+export const localInfo = operation({
+  id: "model.local-info", feature: "model.search-models", does: "read", agent: "may", uses: [localEmbeddings],
+  name: { zh: "查看本地搜索模型", en: "Check the local search model" },
+  what: { zh: "只查看本机的运行程序、模型大小和可用空间，不联网。", en: "Checks the runtime, model size and free space on this computer without going online." },
+  input: shape({}), output: shape({ supported: flag(), storageBlocked: maybe(flag({ zh: "本机无法在库外安全存放模型文件", en: "This device cannot store the model safely outside the vault" })), free: whole(0, most), bytes: whole(0, most), sha: text(64) }), example: { input: {} },
+});
+
+const localActions = {
+  review: { zh: "查看下载详情", en: "Check download details" },
+  install: { zh: "同意并下载", en: "Agree and download" },
+  remove: { zh: "移除本地模型", en: "Remove the local model" },
+};
+export const manageLocal = operation({
+  id: "model.manage-local", feature: "model.search-models", does: "reach", agent: "never", uses: [localEmbeddings],
+  name: { zh: "管理本地搜索模型", en: "Manage the local search model" },
+  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file." },
+  input: shape({ action: one(localActions), ticket: maybe(text(80, { zh: "下载确认编号，或要移除的文件的 SHA-256", en: "Download confirmation or SHA-256 of the file to remove" })) }),
+  output: orNull(shape({ bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80) })),
+  progress: whole(0, most), says: ({ action }, language) => localActions[action][language], example: { input: { action: "review" } },
+});
+
+export const localSearch = dialog({
+  id: "model.local-search", feature: "model.search-models", name: { zh: "本地按意思查找", en: "Find by meaning on this device" }, icon: "search", size: "medium", input: shape({}),
 });
 
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
+const purpose = shape({ work: maybe(work) });
 export const choosing = dialog({
-  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: shape({}),
+  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: purpose,
 });
 export const reading = dialog({
-  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: shape({}),
+  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: purpose,
 });
 export const spending = dialog({
   id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),
@@ -306,7 +341,7 @@ export const modelModule = contract({
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers, servers],
   operations: {
-    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, reserveRequest, settleRequest, status, updateServer,
+    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, localInfo, manageLocal, recordServerCheck, reserveRequest, settleRequest, status, updateServer,
   },
   settings: [longestAnswer, monthLimit],
   points: [modelDoor, supplies],
@@ -314,6 +349,7 @@ export const modelModule = contract({
   gives: [
     accountsPart,
     give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),
+    localSearch,
     spending,
     give(otherWays, { id: "model.own-servers", feature: "model.own-server", data: {} }),
     choosing,

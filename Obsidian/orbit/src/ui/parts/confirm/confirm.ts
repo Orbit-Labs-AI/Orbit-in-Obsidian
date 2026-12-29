@@ -3,7 +3,7 @@ import { component, h, state, type Child, type State } from "../../component.ts"
 import { claimKeys, focusDialog, inFront, openLayer, type Layer } from "../../layers.ts";
 import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
-import { fill, type Words } from "../../words.ts";
+import { assertWords, fill, type NonEmptyWords, type Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
 import { toast } from "../toast/toast.ts";
@@ -24,6 +24,12 @@ export type ConfirmSpec = {
   readonly act: { readonly label: Words; readonly onPress: (from: From) => unknown; readonly blocked?: Words | undefined };
   /** "main" for what destroys nothing, such as a request to somebody else's agent. */
   readonly tone?: "danger" | "main" | undefined;
+};
+
+type CheckedSpec<T extends Words, C extends Words, L extends Words> = Omit<ConfirmSpec, "title" | "says" | "act"> & {
+  readonly title: T & NonEmptyWords<T>;
+  readonly says: C & NonEmptyWords<C>;
+  readonly act: Omit<ConfirmSpec["act"], "label"> & { readonly label: L & NonEmptyWords<L> };
 };
 
 export const Confirm = component({
@@ -69,21 +75,21 @@ export const Confirm = component({
     return [
       createElement("div", { ...ui.at("cover"), onClick: () => { if (!busy.peek()) layer.close("outside"); } }),
       createElement("section", { ...ui.at(undefined, { "pull-surface": true }), ref: slip },
-        createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-        createElement("p", { ...ui.at("says"), id: ui.id("says") }, ui.say(says)),
+        createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(assertWords(title, "confirm.title"))),
+        createElement("p", { ...ui.at("says"), id: ui.id("says") }, ui.say(assertWords(says, "confirm.says"))),
         items.length > 0 && createElement("ul", ui.at("items"), shown.map((name, index) => createElement("li", { ...ui.at("item"), key: index }, name)),
           rest > 0 && createElement("li", { ...ui.at("item"), key: "more" }, h(Button, { label: fill(ui.words("more"), { count: rest }), onPress: () => { all.value = true; } }))),
         also,
         failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
         createElement("footer", ui.at("foot"),
           h(Button, { label: ui.words("cancel"), blocked: busy.value ? ui.words("doing") : undefined, onPress: () => layer.close("closed") }),
-          h(Button, { label, tone, blocked, onPress: act }))),
+          h(Button, { label: assertWords(label, "confirm.act.label"), tone, blocked, onPress: act }))),
     ];
   };
 });
 
 /** What an action or a line of a menu does that needs a yes first. A function is asked again when a signal that it read has changed, for a question whose matter may change while it stands. */
-export function confirm(spec: ConfirmSpec | (() => ConfirmSpec)): Opens {
+export function confirm<const T extends Words, const C extends Words, const L extends Words>(spec: CheckedSpec<T, C, L> | (() => CheckedSpec<T, C, L>)): Opens {
   const now = typeof spec === "function" ? spec : () => spec, open = (from: From) => {
     const busy = state(false);
     return openLayer(from.ground, from.ground.view, { kind: "dialog", holds: () => busy.peek(), draw: layer => createElement(Confirm, { spec: now, layer, from, busy }) });

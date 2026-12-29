@@ -43,11 +43,12 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Write and rearrange](guide/write.md) | How do I insert, paste, move and reuse things while I write? |
 | [Comment on a note](guide/comment.md) | How do I write something beside a text without changing it? |
 | [Put live parts into a note](guide/live-parts.md) | How do I add a row to a table from a form in my note? |
+| [Show links as cards](guide/cards.md) | How do I show a link as a card, and what does Orbit fetch for it? |
 | [Draw diagrams and maps](guide/diagrams.md) | How do I draw a diagram, a heatmap or a map of my folders? |
 | [Cite sources](guide/cite.md) | How do I cite a work correctly, and how do I know that it exists? |
 | [Begin notes from a template](guide/templates.md) | How do I stop writing the same kind of note from nothing? |
 | [Check a note](guide/check-note.md) | Is anything broken in this note, and how do I mend it? |
-| [Make a PDF or Word document](guide/export.md) | How do I turn a note into a good-looking file? |
+| [Make a PDF, Word or Markdown file](guide/export.md) | How do I turn a note into a good-looking file? |
 
 ## Tasks and decisions
 
@@ -56,6 +57,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
 | [Arrange the board](guide/board.md) | How do I get the view that I need, and keep it? |
 | [See what holds up what](guide/plan.md) | What has to happen first, and when can all of it be finished? |
+| [See your days](guide/calendar.md) | What falls on which day, and how do I move it? |
 | [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
 | [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
@@ -67,8 +69,10 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Ask an agent from a note](guide/ask-agent.md) | How do I let an agent do something where I am writing? |
 | [Talk with AlphainO](guide/chat.md) | How do I talk something through with my agent, with my notes at hand? |
 | [Review what an agent wrote](guide/agent-notes.md) | An agent has finished a note: how do I approve it or send it back? |
+| [Exchange messages with your agents](guide/messages.md) | How do I leave my agents a message, and where do I read their reports? |
 | [Choose models and limit the cost](guide/models.md) | Which model works for me, what does it cost, and what is sent to it? |
 | [Decide what agents may do](guide/agents.md) | Which agents work here, with which tools, and what may they do without asking me? |
+| [See what agents remember](guide/memory.md) | What does Orbit remember about me and my projects, and how do I correct it? |
 
 ## Find and look back
 

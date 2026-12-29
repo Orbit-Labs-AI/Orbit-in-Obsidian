@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting,
   settingsPart, shape, text, way, whole, writes, type Of, type Revision, type Stop,
@@ -55,7 +56,7 @@ export const inArchive = (name: string, archive: string) => (name + "/").normali
 /** What a person approved. It is written once and never changed, so that undo takes the whole back; what became of it stands in `outcomes`. */
 export const moves = collection({
   id: "lifecycle.moves", feature: "lifecycle.crash-safe", name: { en: "Archivings and deletions", zh: "归档与删除" },
-  key: { ticket }, shownAs: "path",
+  key: { ticket }, oldRights: {}, shownAs: "path",
   fields: {
     file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100), disposal: maybe(disposal),
     along: list(shape({ path, to: path, evidence: maybe(text(100)) }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
@@ -75,7 +76,7 @@ export const states = one({
 export type MoveState = Of<typeof states>;
 export const outcomes = collection({
   id: "lifecycle.outcomes", feature: "lifecycle.crash-safe", name: { en: "What became of an archiving or deletion", zh: "归档与删除的结果" },
-  key: { ticket },
+  key: { ticket }, oldRights: {},
   fields: {
     state: states, destination: path,
     left: list(path, limits.files, { en: "Files of the folder that stayed", zh: "文件夹中留下的文件" }),
@@ -84,6 +85,7 @@ export const outcomes = collection({
     back: each(path, limits.files, { en: "What has come back since, by its former path", zh: "之后恢复的文件，按原路径" }),
   },
   quiet: ["state", "destination", "left", "back", "routes", "returning"],
+  replaces: ["team/orbit-identity/record/Collaboration/log/lifecycle/<uuid>.json", "personal/orbit-personal/record/Orbit/data/state/lifecycle-ops--<device>.json"],
 });
 
 const linked = shape({
@@ -110,6 +112,7 @@ export const impact = operation({
   }),
   refuses: { outdated },
   example: { input: { path: "Plans/Launch.md", action: "archive" } },
+  replaces: ["team/orbit-identity/operation/lifecycle.impact", "personal/orbit-personal/operation/lifecycle.impact"],
 });
 
 const confirmed = {
@@ -294,6 +297,7 @@ export interface NoteLinks {
   leads(link: string, from: string): string | null;
   follow(link: string, from: string, mayRead: (path: string) => boolean): { readonly path: string; readonly found: boolean } | null;
   write(path: string, from: string): string;
+  markdown?(path: string, from: string): string | null;
   watch(changed: () => void): Stop;
   remember?(paths: readonly string[]): Promise<unknown>;
   repair?(
@@ -328,11 +332,15 @@ export const attachmentLists = setting({
   words: [{ zh: "附件 清单 登记 引用", en: "attachments manifest registry list" }],
 });
 
+export const oldMoveWriter = oldWriter(moves, "lifecycle.restore");
+export const oldOutcomeWriter = oldWriter(outcomes, "lifecycle.restore");
+
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "Archives, deletes and restores files together with what belongs to them.", zh: "归档、删除和恢复文件，连同属于它们的内容。" },
   needs: [documentModule], alarms: true, collections: [copied, kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried, takenBack], settings: [archiveDays, archiveFolder, attachmentLists],
-  operations: { archiveNote, deleteNote, impact, listFinds, listMoves, noteCopies, openPreview, receipt, restoreNote, result, retryMove, settle },
+  operations: { archiveNote, deleteNote, impact, importMoves: oldMoveWriter.team, importSoloMoves: oldMoveWriter.solo,
+    importOutcomes: oldOutcomeWriter.team, importSoloOutcomes: oldOutcomeWriter.solo, listFinds, listMoves, noteCopies, openPreview, receipt, restoreNote, result, retryMove, settle },
   gives: [
     command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
     archiveDialog,
@@ -347,6 +355,8 @@ export const lifecycleModule = contract({
     findsDialog,
     movesDialog,
     give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
+    give(oldKinds, { id: "lifecycle.old", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -89 }),
+    give(oldKinds, { id: "lifecycle.old-outcomes", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -90 }),
     command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
     restoreDialog,
     way("menu", restoreNote, { id: "lifecycle.restore-file", at: "file", group: "change", icon: "archive-restore" }),

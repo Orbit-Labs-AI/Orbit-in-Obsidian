@@ -39,9 +39,10 @@ describe("the export as a module", () => {
       const { orbit, world, opened } = one, call = (input: object) => world.finish(orbit.me.call(openExport, input as never));
       await call({ path: "Set/One.md" });
       await call({ path: "Set", format: "docx" });
+      await call({ path: "Other.md", format: "md" });
       await call({ paths: ["Other.md", "Set", "Set/One.md"] });
       assert.deepEqual(opened, [
-        [["Set/One.md"], undefined, "Set/One.md"], [["Set/One.md", "Set/Two.md"], "docx", "Set"], [["Other.md", "Set/One.md", "Set/Two.md"], undefined, undefined],
+        [["Set/One.md"], undefined, "Set/One.md"], [["Set/One.md", "Set/Two.md"], "docx", "Set"], [["Other.md"], "md", "Other.md"], [["Other.md", "Set/One.md", "Set/Two.md"], undefined, undefined],
       ]);
       await assert.rejects(() => call({ path: "Picture.png" }), (error: unknown) => error instanceof Refusal && error.code === "no-notes");
     } finally { await one.end(); }
@@ -79,6 +80,16 @@ describe("the export as a module", () => {
       assert.deepEqual([one.module!.pdf.engineHost.t("Properties"), one.module!.inLanguage(["是", "yes"])], ["属性", "是"]);
       (host.language as { value: "zh" | "en" }).value = "en";
       assert.deepEqual([one.module!.pdf.engineHost.t("Properties"), one.module!.inLanguage(["是", "yes"])], ["Properties", "yes"]);
+    } finally { await one.end(); }
+  });
+
+  it("the production adapter refuses an unshared preview before opening its editor or vault contents", { tags: ["export.redact"] }, async () => {
+    const one = await running({ files: { "Private/Diary.md": "not for export" } });
+    try {
+      let opened = false;
+      one.pdf.adapter.readNoteMarkdown = async () => { opened = true; return "not for export"; };
+      await assert.rejects(one.module!.adapter.readNoteMarkdown(one.pdf.note("Private/Diary.md")), { code: "no-note" });
+      assert.equal(opened, false);
     } finally { await one.end(); }
   });
 

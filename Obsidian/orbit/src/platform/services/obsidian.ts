@@ -1,11 +1,15 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import * as obsidian from "obsidian";
-import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { apiVersion, editorInfoField, getFrontMatterInfo, MarkdownView, Notice, parseYaml, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { noteLock } from "../../contracts/access.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
+import { createNoteLock } from "./note-lock.ts";
 import { keptVersionPurge } from "../../contracts/erase.ts";
+import { localDoor, skillTexts, type LocalDoor, type SkillTexts } from "../../contracts/tool.ts";
+import { bundledSkillTexts } from "../skills.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -18,8 +22,10 @@ import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-c
 import {
   banners,
   clipboard,
+  localEmbeddings,
   net,
   web,
+  pdf,
   printing,
   privateFiles,
   processes,
@@ -29,8 +35,10 @@ import {
   themes,
   workers,
   type Clipboard,
+  type LocalEmbeddings,
   type Net,
   type Web,
+  type Pdf,
   type Printing,
   type PrivateFiles,
   type Processes,
@@ -40,6 +48,7 @@ import {
   type Themes,
   type Workers,
 } from "../../contracts/services.ts";
+import { propertyHost, type PropertyHost, type PropertyValues } from "../../contracts/property.ts";
 import { obsidianSettings } from "../../contracts/config.ts";
 import { createObsidianSettings } from "./obsidian-settings.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
@@ -50,13 +59,17 @@ import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
+import { createObsidianPdf } from "./pdf.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
+import { createObsidianProperties, type Head } from "./properties.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
 import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { localNotes } from "../../contracts/document.ts";
+import { localNoteHost } from "./local-notes.ts";
 import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
@@ -162,11 +175,27 @@ function pageInput(files: ObsidianFilesController): Extension {
   ];
 }
 
+/** As Obsidian itself cuts out and reads the properties of a note. */
+function headOf(text: string): Head {
+  const raw = getFrontMatterInfo(text).frontmatter;
+  return {
+    raw,
+    read() {
+      let found: unknown;
+      try { found = parseYaml(raw) ?? {}; } catch { return null; }
+      return typeof found === "object" && !Array.isArray(found) ? found as PropertyValues : null;
+    },
+  };
+}
+
 interface HostServicesOptions {
   readonly versions: () => Local | undefined;
   readonly pages?: () => Pages | undefined;
   readonly signal?: AbortSignal;
+  /** Since Obsidian 1.16. */
+  readonly registerPropertyType?: (name: string, kind: string) => void;
   readonly registerEditorExtension: (extension: Extension) => void;
+  readonly watchEditors: (refresh: () => void) => () => void;
   readonly app: App;
   readonly language: () => "zh" | "en";
   readonly person?: string;
@@ -235,6 +264,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const surroundingsCtrl = createObsidianSurroundings({
     app,
     device,
+    apiVersion,
     clock: time,
     borrowed,
     language: options.language,
@@ -278,7 +308,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
   const saveAsSvc = await createObsidianSaveAs({ desktop, borrowed });
-  const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal });
+  const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal, platform: Platform });
 
   signal.throwIfAborted();
   let attachedOrbit: Orbit | undefined;
@@ -341,8 +371,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
       return { unrepaired: res.unrepaired.map(item => ({ path: item.path, original: item.original })) };
     },
   };
+  const templates = createObsidianTemplateHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
     offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
     offer<NoteLinks>(noteLinks, linksWithRepair),
     offer<Copies>(copies, copiesSvc),
@@ -356,19 +388,31 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
+    offer<PropertyHost>(propertyHost, createObsidianProperties({
+      app, borrowed, headOf, signal, registerPropertyType: options.registerPropertyType, report: error => { attachedOrbit?.report("host.properties", error); },
+    })),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
-    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
+    offer<SkillTexts>(skillTexts, bundledSkillTexts),
+    offer<TemplateHost>(templateHost, templates),
+    offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
+    const doorSvc = (await import("../desktop/local-door.ts")).createLocalDoor();
+    entries.push(offer<LocalDoor>(localDoor, doorSvc));
   }
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
+  if (desktop && processesCtrl && vault) {
+    const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl)));
+  }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
   if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));
   if (printingCtrl) entries.push(offer<Printing>(printing, printingCtrl.service));
+  entries.push(offer<Pdf>(pdf, createObsidianPdf()));
 
   let disposed = false;
   async function dispose(): Promise<void> {

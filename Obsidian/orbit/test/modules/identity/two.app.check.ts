@@ -4,15 +4,16 @@ import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
+import { deliver } from "./deliver.ts";
 
 const [language = "en", shots] = process.argv.slice(2), zh = language === "zh";
 const L = zh
   ? { mine: "是我的", allow: "开始接受", rename: "改名", remove: "移除", removing: "移除设备", wrote: "是我写的", takeBack: "收回", advanced: "高级", agents: "这里的 Agent", devices: "我的设备",
-      asks: "“iPad”是你的吗？", step: "还差一步，在“iPad”上", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "可以从这里请它做事",
-      still: "“iPhone”还接受“iPad”", isNew: "当作新设备", statusNew: "这台设备算作新设备", earlier: "重新算作新设备之前", failed: "未能保存", name: "书桌", first: "白", rest: "鹭" }
+      asks: "“iPad”是你的吗？", phoneAsks: "“iPhone”是你的吗？", oneAsks: "“iPad”也在用它，是你的吗？", step: "还差一步：在“iPad”上点一下", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "可以从这里请它做事",
+      still: "“iPhone”还接受“iPad”", isNew: "当作新设备", earlier: "这台设备被识别为新设备之前", failed: "未能保存", name: "书桌", first: "白", rest: "鹭" }
   : { mine: "It’s mine", allow: "Allow requests", rename: "Rename", remove: "Remove", removing: "Remove device", wrote: "I wrote that", takeBack: "Take it back", advanced: "Advanced", agents: "Agents here", devices: "My devices",
-      asks: "Is iPad yours?", step: "One step left, on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "Can be asked from here",
-      still: "iPhone still lets iPad in", isNew: "counts this device as a new one", statusNew: "This device counts as new", earlier: "before this device counted as a new one", failed: "Could not save", name: "Study", first: "Har", rest: "bour" };
+      asks: "Is iPad yours?", phoneAsks: "Is iPhone yours?", oneAsks: "iPad uses it too. Is it yours?", step: "One step left: press once on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "Can be asked from here",
+      still: "iPhone still lets iPad in", isNew: "counts this device as a new one", earlier: "before this device was treated as a new one", failed: "Could not save", name: "Study", first: "Har", rest: "bour" };
 
 const session = await openOrbitApp({ name: "identity-two-" + language, deadlineMs: 170_000, seedFiles: { "Notes/Welcome.md": "# Welcome\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots ? join(shots, language + "-") : undefined);
@@ -24,7 +25,15 @@ const open = async () => {
 };
 const page = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
 const has = (words: string, label = words) => hand.until(`the page says "${label}"`, words => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(words), words);
-const status = (words: string) => hand.until(`the status bar says "${words}"`, words => [...document.querySelectorAll<HTMLElement>(".orbit-status-item")].some(one => getComputedStyle(one).display !== "none" && one.innerText.includes(words)), words);
+const inboxHas = (words: string) => hand.until(`Inbox waiting has "${words}"`, async (expected: string) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  const { entries } = (await orbit.me.call(orbit.named("inbox.list"), { of: "waiting" })).out as { entries: readonly { title: string }[] };
+  return entries.some(one => one.title === expected);
+}, words);
+const statusHidden = () => hand.run(() => {
+  const item = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
+  return !item || item.style.display === "none" || item.textContent?.trim() === "";
+});
 const press = (row: string, words: string) => hand.reach(`${words} of ${row}`, (row, words) => {
   const place = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-setting-item")].find(one => one.innerText.startsWith(row));
   return [...place?.querySelectorAll<HTMLElement>("button") ?? []].find(one => one.innerText.trim() === words || one.getAttribute("aria-label") === words);
@@ -42,19 +51,7 @@ const look = async (name: string) => {
   await hand.run(() => { (window as any).app.changeTheme("moonstone"); });
 };
 
-const give = async (seat: Seat) => {
-  await hand.run(async files => {
-    const { vault } = (window as any).app;
-    for (const [rel, body] of files) {
-      const path = "Orbit-Ob/" + rel, parts = path.split("/");
-      for (let at = 1; at < parts.length; at += 1) { const folder = parts.slice(0, at).join("/"); if (!(await vault.adapter.exists(folder))) await vault.createFolder(folder).catch(() => {}); }
-      const there = vault.getAbstractFileByPath(path);
-      if (!there) await vault.create(path, body).catch(() => vault.adapter.write(path, body));
-      else if ((await vault.read(there)).length < body.length) await vault.modify(there, body);
-    }
-    await (window as any).app.plugins.plugins.orbit.running.orbit.still();
-  }, [...seat.disk.data.entries()]);
-};
+const give = (seat: Seat) => deliver(hand, seat);
 const feed = async (seat: Seat) => {
   const files = await hand.run(async () => {
     const { adapter } = (window as any).app.vault, root = "Orbit-Ob", found: [string, string][] = [];
@@ -98,7 +95,9 @@ const steps: [string, () => Promise<void>][] = [
     await open();
     assert.doesNotMatch(await page(), /iPad|核对码|Code [0-9A-Z]{4}/);
     await give(pad);
-    await status(L.asks);
+    await has(L.oneAsks);
+    await inboxHas(L.asks);
+    assert.equal(await statusHidden(), true, "waiting device does not duplicate into status bar");
     await has(pad.identity.here().code!, "the code of the iPad");
     await look("asked");
     await hand.run(() => { document.querySelector<HTMLElement>(".orbit-page button")!.focus(); });
@@ -182,7 +181,8 @@ const steps: [string, () => Promise<void>][] = [
     await ready();
     await open();
     await has(L.isNew);
-    await status(L.statusNew);
+    await inboxHas(L.phoneAsks);
+    assert.equal(await statusHidden(), true, "new-device waiting stays in page and Inbox, not status bar");
     assert.notEqual((await here()).code, before.code);
     await look("new");
     await hand.press("the words were mine", L.wrote);

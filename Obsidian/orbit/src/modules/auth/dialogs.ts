@@ -1,8 +1,8 @@
 import {
-  accounts, checkAccount, deleteAccount, listAccounts, listWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type Pressed,
+  checkAccount, deleteAccount, listAccounts, listWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type Pressed,
 } from "../../contracts/auth.ts";
 import { Refusal, type Draw, type Screen, type Speaker, type Stay, type Words } from "../../kernel/index.ts";
-import { AlertBar, asWritten, Button, component, Disclosure, h, mount, pair, PlainField, s, Segmented, SettingIntro, SettingSheet, state, UnfoldingAction, type Child } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, component, Disclosure, h, mount, pair, PlainField, s, Segmented, SettingIntro, SettingSheet, state, UnfoldingAction, type Child, type Life } from "../../ui/index.ts";
 import { ownerOf, providerAt } from "./providers.ts";
 
 const failed: Blocked = { why: "failed", says: { zh: "没有完成，可以再试一次。", en: "That did not work. You can try again." } };
@@ -31,7 +31,7 @@ function acting(ui: { readonly ground: { report(error: unknown): void } }, { scr
   return { act, trouble };
 }
 
-const onEnter = (ui: { readonly life: { on(target: EventTarget, type: string, hear: (event: any) => void): unknown } }, { el }: Screen, run: (event: Event) => void): void => {
+const onEnter = (ui: { readonly life: Life }, { el }: Screen, run: (event: Event) => void): void => {
   ui.life.on(el, "keydown", (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing && (event.target as HTMLElement).matches("input")) run(event); });
 };
 
@@ -111,7 +111,10 @@ const EnterKey = component({
 /** What a dialog about one account shows. It closes when the account has gone. */
 const aboutOne = (ui: { readonly life: { own(end: () => void): unknown } }, { screen, stay }: { readonly screen: Screen; readonly stay: Stay }) => {
   const { account } = screen.input as { readonly account: AccountKey }, one = state<{ readonly label: string; readonly provider: string } | null>(null);
-  ui.life.own(stay.live(accounts, { where: row => row.key === account }, ([row]) => { if (row) one.value = row; else screen.close(); }));
+  ui.life.own(stay.answer(listAccounts, {}, answer => {
+    const row = answer.accounts.find(row => row.account === account);
+    if (row) one.value = row; else screen.close();
+  }));
   return { account, one };
 };
 

@@ -10,6 +10,8 @@ import { fill } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
 import { read } from "../../shared/block/read.ts";
 import { say } from "../../shared/block/say.ts";
+import { still } from "../../shared/block/still.ts";
+import { blockMenu } from "./menu.ts";
 import { repaired } from "../../shared/block/write.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { hash } from "../../shared/markdown/units.ts";
@@ -20,25 +22,13 @@ import { confirm, h, mount, state, toast, type Child, type Life, type Words } fr
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
 import { createFormSession } from "./draw/form.ts";
 import { drawBlock } from "./draw/index.ts";
+import type { VoteSlot } from "./draw/vote.ts";
 import { readOldBlock, type BlockFence } from "./old.ts";
 import type { Presses } from "./press.ts";
 import {
   blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableAt, tableBlock, type BlockRegistry, type CodeBlock,
 } from "./world.ts";
 import { drawFailed, drawLoading, drawOffModule, drawWrong } from "./wrong.ts";
-
-const MAX_HEIGHTS = 500;
-const lastHeights = new Map<string, number>();
-
-function rememberHeight(key: string, height: number): void {
-  if (!(height > 0)) return;
-  if (lastHeights.has(key)) lastHeights.delete(key);
-  lastHeights.set(key, Math.round(height));
-  if (lastHeights.size > MAX_HEIGHTS) {
-    const oldest = lastHeights.keys().next().value;
-    if (oldest !== undefined) lastHeights.delete(oldest);
-  }
-}
 
 export type WatchNear = (element: HTMLElement, life: Life, tell: (near: boolean) => void) => Stop;
 
@@ -168,6 +158,7 @@ export function mountBlock(options: BlockMountOptions): void {
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
+    const voteSlots = new Map<string, VoteSlot>();
     const formSession = createFormSession();
     life.own(() => formSession.dispose());
     screen.el.classList.add("orbit-block");
@@ -188,7 +179,7 @@ export function mountBlock(options: BlockMountOptions): void {
     life.own(presses.drafts.heard(() => { if (isForm) tick.value += 1; }));
 
     const applyHeldHeight = (hold: boolean) => {
-      const held = lastHeights.get(heightKey);
+      const held = registry.lastHeight(heightKey);
       screen.el.style.minBlockSize = hold && held ? `${held}px` : "";
     };
 
@@ -273,7 +264,7 @@ export function mountBlock(options: BlockMountOptions): void {
     }));
 
     life.own(life.size(screen.el, ({ height }) => {
-      if (hasDrawnContent && height > 0) rememberHeight(heightKey, height);
+      if (hasDrawnContent && height > 0) registry.rememberHeight(heightKey, height);
     }));
 
     life.own(() => {
@@ -333,14 +324,15 @@ export function mountBlock(options: BlockMountOptions): void {
       if (layer) layer.life.own(() => resolve(yes)); else resolve(false);
     });
 
-    const onRepair = async (repair: Repair, _event: Event) => {
+    const actions = uiScreens && blockMenu(screen.el, ground, life, uiScreens);
+    const replace = async (nextBody: string, plain: BlockTarget | null) => {
       const current = snap.peek();
       const path = livePath();
       if (!path || checkArchivedNow()) return;
-      const nextBody = repaired(body, [repair]);
+      if (plain && (path !== plain.file || plain.since !== current.since || !nextBody.trim())) return;
       try {
-        const { out: doc } = await stay.call(getBlocks, { file: path });
         const wantedPlace = current.tree && current.block ? placeFor(current.tree, current.block) : null;
+        const { out: doc } = await stay.call(getBlocks, { file: path, ...(wantedPlace ? { at: wantedPlace } : {}) });
         const matchesBody = (b: typeof doc.blocks[number]) => {
           if (b.kind !== "code") return false;
           const lines = b.text.split(/\r\n?|\n/);
@@ -349,8 +341,9 @@ export function mountBlock(options: BlockMountOptions): void {
           const inner = (lines.length >= 2 ? lines.slice(1, -1) : lines.slice(1)).join("\n");
           return inner === body;
         };
-        const target = (wantedPlace ? doc.blocks.find(b => b.at === wantedPlace && matchesBody(b)) : undefined) ?? doc.blocks.find(matchesBody);
-        if (!target) {
+        const matches = doc.blocks.filter(b => (!wantedPlace || b.at === wantedPlace) && matchesBody(b));
+        const target = matches.length === 1 ? matches[0] : null;
+        if (!target || (plain && (plain.at !== target.at || plain.since !== doc.version.split("~")[0]))) {
           const lang = ground.host.language.peek();
           sayToast(lang === "zh" ? "这个块刚被修改，未写入任何内容，请重新查看。" : "This block changed since you opened it. Nothing was written; check it again.");
           return;
@@ -358,16 +351,17 @@ export function mountBlock(options: BlockMountOptions): void {
         const fenceLine = target.text.split(/\r\n?|\n/, 1)[0] ?? "```orbit";
         const fenceMatch = /^(`{3,}|~{3,})/.exec(fenceLine.trim());
         const closeFence = fenceMatch ? fenceMatch[1]! : "```";
-        const replacement = `${fenceLine}\n${nextBody}\n${closeFence}`;
+        const replacement = plain ? nextBody : `${fenceLine}\n${nextBody}\n${closeFence}`;
         const { out: written } = await stay.call(patchNote, {
           file: path,
           since: doc.version,
           edits: [{ do: "replace", at: target.at, text: replacement }],
         });
         const lang = ground.host.language.peek();
-        const msg = lang === "zh" ? "已按建议修改。" : "Updated as suggested.";
+        const msg = plain ? (lang === "zh" ? "已转成文字。" : "Turned into text.") : (lang === "zh" ? "已按建议修改。" : "Updated as suggested.");
         sayToast(msg, written.back.length ? async () => {
-          await stay.call(patchNote, { file: path, since: written.version, edits: written.back });
+          const undoStay = uiScreens?.stay(context.signal) ?? stay;
+          await undoStay.call(patchNote, { file: path, since: written.version, edits: written.back });
           return { says: lang === "zh" ? "已撤销修改。" : "Change undone." };
         } : undefined);
       } catch (error) {
@@ -377,7 +371,9 @@ export function mountBlock(options: BlockMountOptions): void {
       }
     };
 
+    const onRepair = (repair: Repair) => replace(repaired(body, [repair]), null);
     return (): Child => {
+      actions?.();
       tick.value;
       const lang = ground.host.language.value;
       const isNear = near.value;
@@ -415,7 +411,7 @@ export function mountBlock(options: BlockMountOptions): void {
           source: rawBody,
           findings: [{
             line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong",
-            says: { zh: "这个旧决策块的编号格式无效，请检查 ID。", en: "This old decision block has an invalid ID. Check its ID." },
+            says: { zh: "这个旧决策块的编号格式无效，请检查编号。", en: "This old decision block has an invalid ID. Check its ID." },
           }],
           here,
         });
@@ -618,7 +614,7 @@ export function mountBlock(options: BlockMountOptions): void {
             look: (_, plan) => yesTo(plan.says[lang], registry.operation(act.does)?.name, event),
           });
         },
-        go(act: Act, _event: Event) {
+        go(act: Act) {
           const op = registry.operation(act.does);
           if (!op || op.does !== "read") return;
           void Promise.resolve(stay.call(op, act.with)).catch((error: unknown) => {
@@ -628,14 +624,14 @@ export function mountBlock(options: BlockMountOptions): void {
         },
         jump(line: number) {
           if (!uiScreens || !currentSnap.path || !currentSnap.raw) return;
-          void uiScreens.notes.show(currentSnap.path, lineSpan(currentSnap.raw, line));
+          void uiScreens.notes.show(currentSnap.path, { span: lineSpan(currentSnap.raw, line) });
         },
       };
 
       hasDrawnContent = true;
       applyHeldHeight(false);
       onDraw?.();
-      return drawBlock({
+      const view = drawBlock({
         shown,
         frame,
         findings: placed.findings,
@@ -643,8 +639,10 @@ export function mountBlock(options: BlockMountOptions): void {
         ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
         onOutcome: sayToast,
         fieldsService,
-        formSession,
+        formSession, voteSlots,
       });
+      return target.file && blockPlace && !archivedNow && stands && actions
+        ? [actions(target, () => replace(still(shown, here), target)), view] : view;
     };
   });
 }
