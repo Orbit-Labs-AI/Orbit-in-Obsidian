@@ -57,8 +57,8 @@ function suggestedPngName(stem: string): string {
   return `${safe || "diagram"}.png`;
 }
 
-function downloadPngBlob(doc: Document, win: Window & typeof globalThis, fileName: string, png: Uint8Array): void {
-  const URLApi = win.URL ?? globalThis.URL;
+function downloadPngBlob(doc: Document, win: (Window & { readonly URL?: typeof URL }) | null, fileName: string, png: Uint8Array): void {
+  const URLApi = win?.URL ?? (typeof URL !== "undefined" ? URL : null);
   if (typeof URLApi?.createObjectURL !== "function") throw new Error("Blob download is unavailable.");
   const copy = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer;
   const url = URLApi.createObjectURL(new Blob([copy], { type: "image/png" }));
@@ -71,15 +71,21 @@ function downloadPngBlob(doc: Document, win: Window & typeof globalThis, fileNam
     link.click();
   } finally {
     link.remove();
-    queueMicrotask(() => URLApi.revokeObjectURL?.(url));
+    void Promise.resolve().then(() => URLApi.revokeObjectURL?.(url));
   }
 }
 
 let openSeq = 0;
 
+function serializeSvg(doc: Document, svg: SVGSVGElement): string | null {
+  const Ser = doc.defaultView?.XMLSerializer ?? (typeof XMLSerializer !== "undefined" ? XMLSerializer : null);
+  return Ser ? new Ser().serializeToString(svg) : null;
+}
+
 function cloneSvgForStage(doc: Document, svg: SVGSVGElement): { readonly node: SVGSVGElement; readonly w: number; readonly h: number } {
   const prefix = `orbit-full-${Date.now().toString(36)}-${++openSeq}`;
-  const cloned = parseSvgNode(doc, isolateSvgIds(svg.outerHTML, prefix)) ?? (svg.cloneNode(true) as SVGSVGElement);
+  const raw = serializeSvg(doc, svg);
+  const cloned = (raw ? parseSvgNode(doc, isolateSvgIds(raw, prefix)) : null) ?? (svg.cloneNode(true) as SVGSVGElement);
   const vb = parseViewBox(svg.getAttribute("viewBox"));
   const keep = vb !== null && (vb.x !== 0 || vb.y !== 0);
   const dim = (attr: "width" | "height", fb: number) => Math.max(
@@ -122,7 +128,7 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
         mount: (el, life) => {
           el.classList.add("orbit-diagram-fullview");
           const doc = el.ownerDocument;
-          const win = (doc.defaultView ?? globalThis) as Window & typeof globalThis;
+          const win = doc.defaultView;
           const stage = doc.createElement("div");
           stage.className = "orbit-diagrams-stage";
           stage.tabIndex = -1;
@@ -243,13 +249,18 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
             }
           };
 
+          const barLabel = doc.createElement("span");
+          barLabel.id = `orbit-diagram-controls-${seq}`;
+          barLabel.className = "orbit-sr-only";
           const bar = doc.createElement("div");
           bar.className = "orbit-diagrams-zoombar";
           bar.setAttribute("role", "toolbar");
+          bar.setAttribute("aria-labelledby", barLabel.id);
+          bar.appendChild(barLabel);
           el.appendChild(bar);
           life.effect(() => {
             const lang = deps.ui.host.language.value;
-            bar.setAttribute("aria-label", lang === "zh" ? DIAGRAM_WORDS.controls[0] : DIAGRAM_WORDS.controls[1]);
+            barLabel.textContent = lang === "zh" ? DIAGRAM_WORDS.controls[0] : DIAGRAM_WORDS.controls[1];
           });
 
           const controls = mount(deps.ui.host, bar, () => [
