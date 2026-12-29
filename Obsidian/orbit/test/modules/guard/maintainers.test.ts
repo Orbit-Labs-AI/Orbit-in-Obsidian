@@ -537,7 +537,7 @@ test("guard.private-folder setup and undecided text describe unconfirmed choices
       ok(/暂缓|暂不发送/.test(text) || /sending is paused/.test(text), text);
     }
     ok(/暂缓/.test(privateFolder.what.zh) && privateFolder.what.zh.includes("冲突"));
-    ok(privateFolder.what.en.includes("sending pauses") && privateFolder.what.en.includes("conflict"));
+    ok(/sending pauses/i.test(privateFolder.what.en) && privateFolder.what.en.includes("conflict"));
   }
 });
 
