@@ -1,4 +1,4 @@
-import { compareMoments, formatMoment, parseMoment } from "./time.ts";
+import { compareMoments, formatMoment, orderDag, parseMoment, sameStringList } from "./time.ts";
 import {
   isHumanActor,
   type DecisionInput,
@@ -14,16 +14,6 @@ export interface ResolvedWording {
   readonly lastEditedAtMs: number;
   readonly tallyChangedAtMs: number;
   readonly definitionChangedAtMs: number;
-}
-
-function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
-  const al = a?.length ?? 0;
-  const bl = b?.length ?? 0;
-  if (al !== bl) return false;
-  for (let i = 0; i < al; i++) {
-    if (a![i] !== b![i]) return false;
-  }
-  return true;
 }
 
 function sameOptionContent(a: DecisionOption, b: DecisionOption): boolean {
@@ -122,57 +112,7 @@ export function resolveWording(decision: DecisionInput): ResolvedWording {
     };
   }
 
-  const byId = new Map<string, WordingRevision>();
-  const times = new Map<string, number>();
-  for (let i = 0; i < revisions.length; i++) {
-    const rev = revisions[i]!;
-    byId.set(rev.id, rev);
-    times.set(rev.id, parseMoment(rev.at));
-  }
-
-  const children = new Map<string, WordingRevision[]>();
-  const inDegree = new Map<string, number>();
-  for (const rev of byId.values()) {
-    let deg = 0;
-    const parents = rev.parents ?? [];
-    for (let i = 0; i < parents.length; i++) {
-      const pid = parents[i]!;
-      if (!byId.has(pid) || pid === rev.id) continue;
-      deg++;
-      let list = children.get(pid);
-      if (!list) {
-        list = [];
-        children.set(pid, list);
-      }
-      list.push(rev);
-    }
-    inDegree.set(rev.id, deg);
-  }
-
-  const ready: WordingRevision[] = [];
-  for (const rev of byId.values()) {
-    if ((inDegree.get(rev.id) ?? 0) === 0) ready.push(rev);
-  }
-  const ordered: WordingRevision[] = [];
-  while (ready.length > 0) {
-    ready.sort((a, b) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id));
-    const cur = ready.shift()!;
-    ordered.push(cur);
-    const nextList = children.get(cur.id);
-    if (nextList) {
-      for (let i = 0; i < nextList.length; i++) {
-        const ch = nextList[i]!;
-        const left = (inDegree.get(ch.id) ?? 1) - 1;
-        inDegree.set(ch.id, left);
-        if (left === 0) ready.push(ch);
-      }
-    }
-  }
-  if (ordered.length < byId.size) {
-    for (const rev of sortRevisions([...byId.values()], times)) {
-      if (!ordered.includes(rev)) ordered.push(rev);
-    }
-  }
+  const { ordered, byId, times, children } = orderDag(revisions);
 
   interface EpochInfo {
     readonly epochId: string;
