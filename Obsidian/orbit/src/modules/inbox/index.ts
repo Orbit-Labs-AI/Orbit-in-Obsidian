@@ -1,7 +1,7 @@
-import { clock, inboxModule, inboxView, kinds, limits, marks, theClock, updateEntries } from "../../contracts/inbox.ts";
+import { clock, inboxModule, inboxView, kinds, limits, markOf, marks, theClock, updateEntries } from "../../contracts/inbox.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
-import { Entries, inOrder, markOf, searched } from "./entries.ts";
+import { Entries, inOrder, searched } from "./entries.ts";
 import { page } from "./page.ts";
 
 const DAY = 86_400_000;

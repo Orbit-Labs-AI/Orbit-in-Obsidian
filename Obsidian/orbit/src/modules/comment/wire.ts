@@ -93,9 +93,13 @@ export const wireCommentModule = async (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const currentPrivacy = (target: Key): TargetPrivacy => {
+  const currentPrivacy = (target: Key, includeGone = false): TargetPrivacy => {
     void registerTick.value;
-    const scope = classifyTarget(context.workspace, register.now, target, undefined, pagePrivacy);
+    let scope = classifyTarget(context.workspace, register.now, target, undefined, pagePrivacy);
+    if (includeGone && context.workspace.kind === "solo" && target.startsWith("file:") && scope === "unknown") {
+      const state = register.now?.about(target as FileKey);
+      if (state?.is === "deleted" && state.path) scope = pagePrivacy(context.workspace, state.path);
+    }
     if (scope === "unknown" || !target.startsWith("file:")) return scope;
     const row = context.get(registeredFiles, target as FileKey);
     return row?.$.private === (scope === "private") ? scope : "unknown";

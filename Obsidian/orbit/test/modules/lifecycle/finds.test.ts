@@ -15,7 +15,7 @@ import { reference, type Reference, type References } from "../../../src/contrac
 import { reviewModule, submitReview } from "../../../src/contracts/review.ts";
 import { createTask, taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
-  agree, contract, files, give, implement, offer, questions, Refusal, updateSettings, type Files, type Module, type Setup,
+  agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup,
 } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
@@ -36,17 +36,11 @@ class CustomVaultDevice extends VaultDevice {
   readonly options: {
     extraServices?: Setup["services"];
     wrapVault?: (inner: Files) => Files;
-    idle?: () => Promise<void>;
   };
 
   constructor(world: World, modules: readonly Module[], options: CustomVaultDevice["options"] = {}) {
     super(world, modules, "me");
     this.options = options;
-  }
-
-  override host() {
-    const host = super.host();
-    return this.options.idle ? { ...host, clock: { ...host.clock, idle: this.options.idle } } : host;
   }
 
   override setup(): Setup {
@@ -122,8 +116,6 @@ test("nothing is read before the start is over", { tags: ["lifecycle.health-chec
   const world = new World(101);
   let providerCalls = 0;
   let allVaultCalls = 0;
-  const idleGate = Promise.withResolvers<void>();
-  let idlePending = true;
 
   const spyRefModContract = contract({
     id: "spyref",
@@ -153,7 +145,6 @@ test("nothing is read before the start is over", { tags: ["lifecycle.health-chec
   };
 
   const device = new CustomVaultDevice(world, [lifecycleMod, inboxMod, spyRefMod], {
-    idle: () => idlePending ? idleGate.promise : world.pause(2),
     wrapVault: inner => ({
       all: () => { allVaultCalls++; return inner.all(); },
       get: p => inner.get(p),
@@ -165,9 +156,8 @@ test("nothing is read before the start is over", { tags: ["lifecycle.health-chec
     }),
   });
   device.vault.seed("Plans/Boot.md", "# Boot");
-  await Promise.all(device.modules.map(part => part.load()));
-
-  const orbit = await device.open();
+  const orbit = await world.finish(Orbit.open(device.host(), device.modules, device.setup()));
+  device.orbit = orbit;
 
   assert.equal(providerCalls, 0);
   assert.equal(allVaultCalls, 0);
@@ -184,13 +174,11 @@ test("nothing is read before the start is over", { tags: ["lifecycle.health-chec
   assert.equal(providerCalls, 0);
 
   const fileKey = (await world.finish(orbit.me.call(ensureFile, { path: "Plans/Boot.md" }))).out.file;
-  device.vault.remove("Plans/Boot.md");
-  await world.run(world.now + 5);
+  await device.vault.service.trash("Plans/Boot.md");
+  await world.finish(orbit.me.call(updateRegister, { deleted: ["Plans/Boot.md"] }));
   assert.equal(providerCalls, 0);
 
-  idlePending = false;
-  idleGate.resolve();
-  await world.run();
+  await world.finish(orbit.caughtUp());
 
   const afterFinds = (await world.finish(orbit.me.call(listFinds, {}))).out;
   assert.ok(providerCalls > 0);
@@ -391,7 +379,7 @@ test("judge case: an agent that settles must get personal confirmation first and
 
   const [q] = [...me.all(questions)];
   assert.ok(q);
-  await world.finish(me.call(agree, { question: q.question }, { press: orbit.press() }));
+  await world.finish(me.call(agree, { question: q.key }, { press: orbit.press() }));
   const done = (await world.finish(agent.call(settle, { stamp: found.stamp, items: [{ id: d1, choice: "archive" }] }, { expect: found.expect, key: "ag-settle-1", plan: seal }))).out;
   assert.equal(done.settled, 1);
   assert.equal(me.get(decisions, d1)?.archived, true);

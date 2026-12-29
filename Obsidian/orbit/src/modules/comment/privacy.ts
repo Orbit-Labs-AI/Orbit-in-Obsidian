@@ -23,7 +23,7 @@ export function allowDelete(problem: DeleteRefusal | null) {
   if (problem) throw new Refusal(problem, commentRefusals[problem]);
 }
 
-export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: PrivacyCheck, current?: (on: Key) => TargetPrivacy) {
+export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: PrivacyCheck, current?: (on: Key, includeGone?: boolean) => TargetPrivacy) {
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
     const scope = await privacy?.(on, eye);
     if (!scope || scope === "unknown" || row && !matchesScope(scope, row)) refused();
@@ -88,7 +88,7 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
         throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
       }
       const on = destinationOf(live);
-      const resolved = current ? current(on) : privacy?.(on, tx.visible as Eye);
+      const resolved = current ? current(on, !includeHidden) : privacy?.(on, tx.visible as Eye);
       const scope = typeof resolved === "string" ? resolved : "unknown";
       if (scope === "unknown" || !matchesScope(scope, live)) refused();
       return work(tx, input, live);

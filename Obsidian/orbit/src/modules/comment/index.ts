@@ -30,7 +30,7 @@ export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
-  readonly currentPrivacy?: (on: Key) => TargetPrivacy;
+  readonly currentPrivacy?: (on: Key, includeGone?: boolean) => TargetPrivacy;
   readonly same?: (a: Key, b: Key) => boolean;
   readonly myIds?: (by: By) => Iterable<string>;
   readonly identity?: CommentIdentity;

@@ -32,14 +32,15 @@ function scopeFits(
   look: Look,
   hasFiles: boolean,
   privacy?: PrivacyCheck,
-  currentPrivacy?: (on: Key) => TargetPrivacy,
+  currentPrivacy?: (on: Key, includeGone?: boolean) => TargetPrivacy,
+  includeGone = false,
 ): boolean {
   if (hasFiles) {
     const fileRow = look.get(registeredFiles, row.on as FileKey);
     if (fileRow && fileRow.$.private !== row.$.private) return false;
   }
   if (currentPrivacy) {
-    const scope = currentPrivacy(row.on);
+    const scope = currentPrivacy(row.on, includeGone);
     return scope !== "unknown" && matchesScope(scope, row);
   }
   if (privacy) {
@@ -66,7 +67,7 @@ function deletedByLifecycle(look: Look, row: Thread): boolean {
 export interface CommentReferenceOptions {
   readonly creditOf: (by: By) => AuthorCredit;
   readonly privacy?: PrivacyCheck | undefined;
-  readonly currentPrivacy?: ((on: Key) => TargetPrivacy) | undefined;
+  readonly currentPrivacy?: ((on: Key, includeGone?: boolean) => TargetPrivacy) | undefined;
 }
 
 export function commentReferences(context: Context, options: CommentReferenceOptions): References {
@@ -119,7 +120,7 @@ export function commentReferences(context: Context, options: CommentReferenceOpt
         });
         continue;
       }
-      const okScope = scopeFits(row, look, hasFiles, options.privacy, options.currentPrivacy);
+      const okScope = scopeFits(row, look, hasFiles, options.privacy, options.currentPrivacy, true);
       const problem = checkDeleteThreadRight(row, view.visible, look.by, options.creditOf(look.by));
       found.push({
         id: row.thread,
