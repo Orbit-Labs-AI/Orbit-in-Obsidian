@@ -10,7 +10,8 @@ const annText = "Ann-only prose: 先写结论", benText = "Ben-only prose: use a
 
 async function open(person: string, previous?: Device, old = false, sameMachine = true) {
   const of = contract({ id: "alphaino", settings: [old ? former : instructions, answerLength] });
-  const device = new Device(previous?.world ?? new World(), [{ of, load: async () => ({ default: implement(of, () => ({})) }) }], person);
+  const modules = [{ of, load: async () => ({ default: implement(of, () => ({})) }) }];
+  const device = new Device(previous?.world ?? new World(), modules, person, { privacy: { tell() {} } });
   device.setup = () => ({ person, workspace: { kind: "team", name: "Lab" } });
   if (previous) {
     device.disk = previous.disk;
@@ -31,7 +32,7 @@ function teamLog(device: Device) {
 function noInstructions(device: Device) {
   const { me } = device.orbit;
   assert.equal(me.setting(instructions), "");
-  const { value, team, from } = explained(me, instructions, true);
+  const { value, team, from } = explained(me, instructions as never, true);
   assert.deepEqual([value, team, from], ["", undefined, "normal"]);
 }
 
