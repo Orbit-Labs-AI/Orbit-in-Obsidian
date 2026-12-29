@@ -163,13 +163,14 @@ test("release check reaches only official release URLs after a person presses Ch
   const { sent, network } = device();
   const officialUrl = "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/latest/download/release.json";
   const assetUrl = "https://release-assets.githubusercontent.com/release/SHA256SUMS";
-  const releaseReq = { ...request, url: officialUrl, why: "system.check-build" };
+  const releaseReq = { ...request, url: officialUrl, redirect: "manual" as const, why: "system.check-build" };
   assert.equal(network.for(call("system")).online, false);
   await assert.rejects(network.for(call("system")).fetch(releaseReq, signal), denied);
   const pressed = network.for(call("system", "system.check-build"));
   assert.equal(pressed.online, true);
   await assert.rejects(pressed.fetch({ ...releaseReq, url: "https://example.org/release.json" }, signal), denied);
-  await assert.rejects(pressed.open(releaseReq, signal), denied);
+  await assert.rejects(pressed.fetch({ ...request, url: officialUrl, why: "system.check-build" }, signal), denied);
+  await assert.rejects(pressed.open({ ...request, url: officialUrl, why: "system.check-build" }, signal), denied);
   await assert.rejects(pressed.fetch({ ...releaseReq, method: "POST" }, signal), denied);
   await pressed.fetch(releaseReq, signal);
   await pressed.fetch({ ...releaseReq, url: assetUrl }, signal);

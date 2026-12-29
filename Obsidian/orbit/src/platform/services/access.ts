@@ -1,4 +1,4 @@
-import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { deviceAccess, type Net, type NetOpening, type NetRequest, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
@@ -126,7 +126,7 @@ export class DeviceAccess {
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
         || permission === "connection" && this.#active.has("verify")
         || permission === deviceAccess.system.net && !!who.pressed && who.operation === deviceAccess.system.net;
-      const authorize = (request: NetOpening, stop: AbortSignal, open: boolean) => {
+      const authorize = (request: NetRequest | NetOpening, stop: AbortSignal, open: boolean) => {
         if (usage && open && request.why === usage.setting && request.method === "POST" && request.url === usage.url) {
           return this.#scope(who, stop, usage.setting);
         }
@@ -137,7 +137,8 @@ export class DeviceAccess {
         }
         if (permission === deviceAccess.system.net) {
           if (open || !who.pressed || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
-            || (request.method ?? "GET") !== "GET" || !isOfficialRelease(request.url)) throw closed();
+            || (request.method ?? "GET") !== "GET" || !("redirect" in request) || request.redirect !== "manual"
+            || !isOfficialRelease(request.url)) throw closed();
           if (!this.#active.has(permission) && !checkedRelease) {
             take(who);
             checkedRelease = true;
