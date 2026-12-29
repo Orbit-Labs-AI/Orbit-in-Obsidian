@@ -161,9 +161,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const open = (tx: Tx, found: Found): Map<Source, Row> | undefined => {
       if (over() || tx.by.person !== me.person) return;
       let list = listOf(tx);
-      if (!list.has(me.key)) {
+      const own = list.get(me.key);
+      if (!own) {
         list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous);
         if (list.get(me.key)!.conflict) tx.say(context.say(listLost));
+      } else if (!own.self && own.card?.key === me.key && own.card.device === me.device && own.card.person === me.person) {
+        list.set(me.key, { ...own, self: true });
       }
       return rules.hasLeft(list.get(me.key)!) ? undefined : rules.hear(list, me, found);
     };

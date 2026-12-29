@@ -241,7 +241,8 @@ test("whatever ends the agreement ends the stream, says why, and keeps the most 
     ["another key", it => it.press(updateAccount, { account: it.account, newKey: true }), ["changed"]],
     ["the request was stopped", (_it, stop) => { stop.abort(); }, ["stopped"]],
     ["the program stopped it", (_it, _stop, { answer, id }) => { answer.take({ kind: "abort", exchangeId: id }); }, []],
-    ["the connection broke", it => { it.providers.answers[0]!.cut(); }, ["broken"]],
+    ["Orbit closed the door while the answer was coming", it => it.world.finish(it.here.orbit.leaving()), ["stopped"]],
+    ["the connection broke", it => { it.providers.answers[0]!.cut(); }, ["stream-cut"]],
   ];
   for (const [name, happens, reasons] of ways) {
     const it = await open(t), stop = new AbortController(), { answer, send, no, said } = await it.begun("request:one", stop.signal), id = send();
@@ -523,9 +524,17 @@ test("what never left or was turned away costs nothing, and no reply repeats the
     ["switched off", (it: Opened) => { it.web.setEnabled(false); }, "net-off", 0],
     ["without a connection", (it: Opened) => { it.web.setHandler(async () => { throw Object.assign(new Error("no route"), { sent: false }); }); }, "unreachable", 0],
     ["cut off on its way", (it: Opened) => { it.web.setHandler(async () => { throw new Error("reset"); }); }, "broken", 1],
-    ["busy", (it: Opened) => { it.providers.refuse(429); }, "used-up", 0],
+    ["busy", (it: Opened) => { it.providers.refuse(429); }, "rate-limit", 0],
     ["refused", (it: Opened) => { it.providers.refuse(400); }, "refused", 0],
-    ...[408, 409, 425, 499, 500, 503].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),
+    ["a message is not a key error code", (it: Opened) => {
+      it.web.setHandler(async () => ({ status: 400, headers: {}, body: new TextEncoder().encode(JSON.stringify({ error: { message: "API_KEY_INVALID" } })) }));
+    }, "refused", 0],
+    ["key not accepted", (it: Opened) => { it.providers.refuse(401); }, "key-refused", 0],
+    ["not permitted", (it: Opened) => { it.providers.refuse(403); }, "denied", 0],
+    ["missing model", (it: Opened) => { it.providers.refuse(404); }, "gone", 0],
+    ["too large", (it: Opened) => { it.providers.refuse(413); }, "too-large", 0],
+    ...[500, 503, 529].map(status => [`service error ${status}`, (it: Opened) => { it.providers.refuse(status); }, "service", 1] as const),
+    ...[408, 409, 425, 499].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),
     ["elsewhere", (it: Opened) => { it.providers.mood = "elsewhere"; it.providers.accepted.clear(); }, "broken", 1],
   ] as const) {
     const it = await open(t), { send, no, said, answer } = await it.begun();
@@ -557,6 +566,7 @@ test("a key that the provider no longer takes is checked at once and stays close
   send();
   await it.until(() => no().length === 1, "the refusal");
   await it.settle();
+  strictEqual(no()[0], "key-refused");
   strictEqual((await it.ask()).blocked?.why, "account-refused");
   send();
   await it.until(() => no().length === 2, "the second refusal");
@@ -887,7 +897,7 @@ test("a question that was turned away for want of credit marks its account until
   one.send();
   await it.until(() => one.no().length === 1, "the refusal");
   await it.settle();
-  deepStrictEqual([one.no(), await usedUp(), (await usage()).lines], [["used-up"], [true], []]);
+  deepStrictEqual([one.no(), await usedUp(), (await usage()).lines], [["payment"], [true], []]);
   await answered(it, one, id => known(id, { written: 100, cost: 1_500 }));
   await answered(it, one, unknown);
   const { cost, lines: [line, ...more] } = await usage();

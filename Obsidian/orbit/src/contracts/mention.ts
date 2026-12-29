@@ -8,6 +8,7 @@ import { ensureFile } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 import { waiting as inboxWaiting } from "./inbox.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
+import { registeredFiles } from "./document.ts";
 import { readLink } from "./links.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
@@ -562,7 +563,7 @@ const addressShape = either(
 const kindShape = one(["agent", "person", "group", "everyone", "file", "place", "item", "tool"]);
 const namedPlace = shape({
   id: text(200),
-  file: key("file"),
+  file: orNull(key("file")),
   path: text(1_100),
   at: text(4_000),
   words: text(4_000),
@@ -837,13 +838,22 @@ export const openMention = operation({
 });
 export const mentionLink = way("link", openMention, { id: "mention.link" });
 
+export const showPlace = operation({
+  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may",
+  name: { zh: "打开引用的段落或句子", en: "Open a referenced paragraph or sentence" },
+  what: { zh: "按笔记中的原文定位，不会修改笔记。", en: "Find the quoted words without changing the note." },
+  input: shape({ block: text(1024) }),
+  refuses: { missing: { zh: "找不到这段原文。", en: "The original passage could not be found." } },
+});
+export const placeLink = way("link", showPlace, { id: "mention.place" });
+
 export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
-  collections: [noteCalls, putAway, sendings],
-  reads: [comments, threads],
-  operations: { openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showRequest, storeSending },
+  collections: [mentionLinks, noteCalls, putAway, sendings],
+  reads: [comments, registeredFiles, tasks, threads],
+  operations: { listPlaces, openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showPlace, showRequest, storeSending },
   properties: [notifyRewrites, notifyRound, notifySenders],
   points: [asking, mentionReads],
   gives: [
@@ -852,6 +862,7 @@ export const mentionModule = contract({
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
     give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     mentionLink,
+    placeLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
     command(resendMentions, { needs: "note", when: { workspace: "team" }, icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
     way("menu", resendMentions, { id: "mention.resend-menu", at: "file", only: ["note"], when: { workspace: "team" }, group: "change", icon: "bell" }),
@@ -907,12 +918,7 @@ export const toBuild = {
       way("menu", openAskBox, { id: "mention.ask-here-menu", at: "editor", group: "open", icon: "at-sign" }),
     ],
   },
-  places: {
-    operations: { listPlaces },
-  },
   convert: {
-    collections: [mentionLinks],
-    reads: [tasks],
     operations: { convertMention, unlinkMention },
     gives: [convertDialog],
   },
