@@ -40,6 +40,17 @@
     font-size: var(--orbit-text);
   }
 
+  .orbit-setting-intro[data-lead] {
+    color: var(--orbit-ink);
+    font-weight: 600;
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-setting-intro[data-lead] {
+      text-wrap: pretty;
+    }
+  }
+
   .orbit-settings-row .orbit-root {
     block-size: auto;
   }
@@ -57,12 +68,18 @@
     justify-items: start;
   }
 
+  /* The act stays in sight below a long list, at the edge of the dialog itself. */
   .orbit-setting-sheet-act {
+    position: sticky;
+    inset-block-end: calc(-1 * var(--orbit-foot, 0px));
+    z-index: 1;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px 12px;
-    margin-block-start: 10px;
+    padding-block: 10px 6px;
+    background: var(--orbit-ground);
   }
 
   .orbit-setting-sheet-main {
