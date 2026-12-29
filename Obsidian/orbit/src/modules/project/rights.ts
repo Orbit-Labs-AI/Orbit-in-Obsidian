@@ -43,7 +43,8 @@ export function projectPermission(context: Context, look: Look, row: Project, ac
 
 export function mayChangeProject(change: RecordChange<typeof projects>, by: Actor): May {
   if (change.is === "create") {
-    const { folders, repositories, branches, targets } = change.set;
+    const { lead, folders, repositories, branches, targets } = change.set;
+    if (lead && (by.solo || lead !== by.person)) return refused;
     return !by.maintains && [folders, repositories, branches, targets].some(one => one && Object.keys(one).length) ? refused : { yes: true };
   }
   const who = identities(by.solo ? "solo" : "team", by.person, by.device);

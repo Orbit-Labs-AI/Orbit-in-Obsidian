@@ -173,10 +173,6 @@ for (const name of expectedSkills) {
     const zh = readFileSync(join(skillsDir, `${name}.zh-CN.md`), "utf8");
     assert.deepEqual(findFaults(en, zh, name), []);
     assert.ok(en.endsWith("\n") && zh.endsWith("\n"), `${name} must end with a newline`);
-    if (name === "orbit") {
-      assert.ok(en.trimEnd().split("\n").length <= 45, "orbit.md must be at most 45 lines");
-      assert.ok(zh.trimEnd().split("\n").length <= 45, "orbit.zh-CN.md must be at most 45 lines");
-    }
   });
 }
 

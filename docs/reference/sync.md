@@ -407,6 +407,7 @@ No input.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `phase` | `enum (7)` | Yes | — |
+| `apart` | `boolean` | No | — |
 | `waiting` | `integer (>= 0)` | Yes | — |
 | `held` | `integer (>= 0)` | Yes | — |
 | `says` | `object \| null` | Yes | — |
@@ -761,6 +762,7 @@ Says what keeps this device in step, whether its changes are out, why it stopped
 | `teamGit` | `object` | No | — |
 | `by` | `array<enum: git \| obsidian-sync> (<= 2)` | Yes | — |
 | `phase` | `enum (7)` | Yes | — |
+| `apart` | `boolean` | No | — |
 | `waiting` | `integer (>= 0)` | Yes | — |
 | `since` | `date-time \| null` | Yes | — |
 | `says` | `object \| null` | Yes | — |
@@ -786,6 +788,29 @@ Says what keeps this device in step, whether its changes are out, why it stopped
   }
 }
 ```
+
+### Take the other versions (`sync.take-held`)
+
+Keep each local copy before taking the other version. Applies only to reviewed permission holds. Stop on the first change.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person, or agent after confirmation; Computer only; uses `transport` |
+| Feature | `sync.skipped-files` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `files` | `array<object> (<= 100)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `done` | `integer (0..100)` | Yes | — |
+| `stopped` | `string (<= 4000) \| null` | Yes | Path of the file in the vault |
 
 ## Plain features
 

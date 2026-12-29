@@ -8,7 +8,7 @@ declare const property: Bench;
 const on = pages(), DELTA = "Projects/Delta.md", TEAM = { Author: ["ada", "gus", "agent"], Owner: "ada", Reviewer: ["ben", "zoe"], Agent: ["Claude Code · Opus 5.6"] };
 const open = ({ screen }: Page, path: string, lists: Record<string, readonly string[] | string>) => screen.run((path, lists) => { property.fields(); property.open(path, lists); }, path, lists);
 const row = (name: string) => `.metadata-property[data-property-key="${name.toLowerCase()}"]`;
-const shown = ({ screen }: Page, name: string) => screen.run((row: string) => [...document.querySelectorAll<HTMLElement>(`${row} .orbit-person-mark`)].map(one => [...one.children].filter(part => part.getAttribute("aria-hidden") !== "true").map(part => part.textContent!.trim()).join(" ")), row(name));
+const shown = ({ screen }: Page, name: string) => screen.run((row: string) => [...document.querySelectorAll<HTMLElement>(`${row} .orbit-person-mark`)].map(one => [...one.children].filter(part => part.getAttribute("aria-hidden") !== "true").map(part => part.textContent!.trim()).filter(Boolean).join(" ")), row(name));
 const calls = ({ screen }: Page) => screen.run(() => property.calls);
 /** A picture for whoever builds this: ORBIT_PICTURES names the folder. */
 async function picture({ screen }: Page, name: string) {
@@ -21,7 +21,8 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     await open(page, DELTA, { ...TEAM, Reviewer: [] });
     deepStrictEqual([await shown(page, "Author"), await shown(page, "Owner"), await shown(page, "Reviewer"), await shown(page, "Agent")], [["Ada Okafor", "Gus Nan left the team", "Agent"], ["Ada Okafor"], [], ["Claude Code Opus 5.6"]]);
     await picture(page, "team-rest");
-    deepStrictEqual(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".metadata-container button")].map(one => { const { borderTopWidth, borderBottomWidth, backgroundColor, boxShadow } = getComputedStyle(one); return [borderTopWidth, borderBottomWidth, backgroundColor, boxShadow, one.querySelectorAll(".orbit-icon").length, Math.round(one.getBoundingClientRect().height)]; })),
+    strictEqual(await page.screen.run(() => document.querySelectorAll('.metadata-container button .orbit-person-mark-orbit > .orbit-icon[aria-hidden="true"]').length), 2);
+    deepStrictEqual(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".metadata-container button")].map(one => { const { borderTopWidth, borderBottomWidth, backgroundColor, boxShadow } = getComputedStyle(one); return [borderTopWidth, borderBottomWidth, backgroundColor, boxShadow, one.querySelectorAll(".orbit-icon:not(.orbit-person-mark-orbit > .orbit-icon)").length, Math.round(one.getBoundingClientRect().height)]; })),
       Array.from({ length: 4 }, () => ["0px", "0px", "rgba(0, 0, 0, 0)", "none", 0, 30]));
   }));
 

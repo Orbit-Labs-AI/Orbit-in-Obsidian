@@ -135,15 +135,15 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
     "key": "layout",
     "to": "split.layout",
     "for": "device",
-    "fromOld": "splitOff true becomes 'single'; otherwise 'panes' or 'lists' as stored, and 'panes' for any other value."
+    "fromOld": "Keep 'lists' when stored; otherwise use 'panes'."
   },
   {
-    "edition": "both",
-    "plugin": "orbit-split-explorer",
-    "key": "splitOff",
-    "to": "split.layout",
-    "for": "device",
-    "fromOld": "splitOff true becomes 'single'; otherwise 'panes' or 'lists' as stored, and 'panes' for any other value."
+    "edition": "team",
+    "plugin": "orbit-sync",
+    "key": "protection.privateFolder",
+    "to": "guard.private-folder",
+    "for": "person",
+    "fromOld": "Strip the trailing slash from a valid folder name; keep an explicit empty choice and leave an invalid choice unresolved."
   },
   {
     "edition": "both",

@@ -4,6 +4,7 @@ import {
   setStartupViews, settingTextWidthDefault, startupConfig, statusOffers, statusTextWidth, tabHandoff, teamTemplate,
   textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TabHandoffRec, type TeamOffer,
 } from "../../contracts/layout.ts";
+import { handoffKey, personStartupKey } from "./rights.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { policyChanged, transferGuard } from "../../contracts/guard.ts";
 import { implement, leaving, Refusal, updateSettings, views, ways, type Look, type Speaker, type Stay } from "../../kernel/index.ts";
@@ -27,8 +28,6 @@ const EMPTY_DEVICE = {
   lastAppliedTabsAt: null as string | null, ribbonOrder: [] as readonly string[], ribbonHidden: {} as Readonly<Record<string, boolean>>,
   statusBarOrder: [] as readonly string[], migratedLegacyWidth: false,
 };
-const personStartupKey = (personId: string) => `person:${personId}`;
-const handoffKey = (personId: string, deviceId: string) => `${personId}--${deviceId}`;
 
 export default implement(layoutModule, (context, caller) => {
   const host = context.has(layoutHost) ? context.use(layoutHost) : undefined;

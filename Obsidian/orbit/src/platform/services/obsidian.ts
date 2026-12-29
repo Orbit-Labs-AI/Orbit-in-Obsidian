@@ -416,7 +416,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (desktop && processesCtrl && vault) {
     const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
-    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl)));
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.embeddingCommand)));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
