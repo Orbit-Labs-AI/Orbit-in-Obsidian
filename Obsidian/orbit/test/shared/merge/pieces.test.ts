@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { cut } from "../../../src/shared/merge/cut.ts"
 import { apply, merge } from "../../../src/shared/merge/index.ts"
 
 function join(base: string, ours: string, theirs: string) {
@@ -7,6 +8,34 @@ function join(base: string, ours: string, theirs: string) {
   assert.ok(result.text === merge("note", { base, ours: theirs, theirs: ours }).text)
   return result
 }
+
+test("each side can be rebuilt from its pieces after adjacent insertions, replacements and deletions", t => {
+  let seed = 24024
+  t.diagnostic("seed " + seed)
+  const next = (n: number) => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) % n
+  const lines = Array.from({ length: 140 }, (_, i) => `Paragraph ${i}: 周五 previous review.\n`)
+  const base = lines.join("")
+  for (let trial = 0; trial < 100; trial++) {
+    const writes = () => {
+      const copy = [...lines]
+      for (let n = 0; n < 6; n++) {
+        const at = next(copy.length + 1)
+        copy.splice(at, next(3), ...["- [ ] 缺一项\n", "Chapter\n", "\n"].slice(next(4)))
+      }
+      return copy.join("").slice(0, -next(5) || undefined)
+    }
+    const input: [string, string, string] = [base, writes(), writes()]
+    const parts = cut(input, true, { steps: 0 })
+    for (const side of [0, 1, 2]) {
+      let rebuilt = "", at = 0
+      for (const p of parts) {
+        rebuilt += base.slice(at, p.from) + p.v[side]
+        at = p.to
+      }
+      assert.ok(rebuilt + base.slice(at) === input[side], "trial " + trial + ", side " + side)
+    }
+  }
+})
 
 test("a short prefix is a deletion when the longer version contains the origin", () => {
   const result = join("天\n旧\n", "天\n", "天\n旧\n新\n")
@@ -35,6 +64,18 @@ test("a late choice leaves later edits in the next paragraph intact", () => {
   const { text, clashes } = join(base, base.replace("old", "one"), base.replace("old", "two"))
   for (const side of ["ours", "theirs"] as const) {
     assert.equal(apply(text.replace("Report", "Review"), clashes[0]!, side), clashes[0]![side] + "\nReview.\n")
+  }
+})
+
+test("choosing a disputed list item after an edit in the next section keeps both unrelated changes", () => {
+  const base = "Intro.\n\n- Meeting on Monday\n- Lunch\n\n## Notes\n\nBackground.\n"
+  const ours = base.replace("Intro", "Start").replace("Meeting", "Team meeting")
+  const theirs = base.replace("Monday", "Monday in room 4").replace("Background", "Details")
+  const { text, clashes } = join(base, ours, theirs)
+  assert.equal(clashes.length, 1)
+  for (const side of ["ours", "theirs"] as const) {
+    const chosen = apply(text.replace("Details", "History"), clashes[0]!, side)
+    assert.equal(chosen, "Start.\n\n" + clashes[0]![side] + "- Lunch\n\n## Notes\n\nHistory.\n")
   }
 })
 

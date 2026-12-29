@@ -36,8 +36,8 @@ export function locate(text: string, from: number, to: number, left = 0, right =
   const quote = text.slice(from, to)
   let prefix = text.slice(Math.max(left, from - 64), from), suffix = text.slice(to, Math.min(right, to + 64))
   if (!left && right === text.length && quote && text.indexOf(quote) === text.lastIndexOf(quote)) {
-    prefix = prefix.replace(/^[\s\S]*\n(?=\r?\n)/, "")
-    suffix = suffix.replace(/^(\r?\n)[\s\S]*/, "$1")
+    prefix = prefix.replace(/^.*\n(?=\r?\n)/s, "")
+    suffix = suffix.replace(/((?:^|\n)\r?\n).*/s, "$1")
   }
   return { from, to, quote, prefix, suffix, line: text.slice(0, from).split("\n").length - 1 }
 }
@@ -72,18 +72,18 @@ export function merge(kind: Kind, { base, ours, theirs, unrelated, tasks }: Vers
     ours, theirs, kind: "text", reason }])
   const json = kind === "json" || kind === "canvas"
   const raw: Three<string> = [base ?? "", first, second], v = each(raw, clean)
-  if (!json && origin === "given" && v[1] && v[2] &&
-      (v[1].startsWith(v[2].trimEnd()) || v[2].startsWith(v[1].trimEnd()))) {
-    const longer = v[1].length > v[2].length
-    if (!v[0]) return done(longer ? first : second)
-    if (!(longer ? v[1] : v[2]).includes(v[0].trimEnd())) {
-      const old = new Set(words(v[0])), shared = new Set(words(longer ? v[2] : v[1]).filter(s => old.has(s)))
+  const [original, a, b] = v, longer = a.length > b.length
+  const [short, long] = longer ? [b, a] : [a, b]
+  if (!json && origin === "given" && short && long.startsWith(short.trimEnd())) {
+    if (!original) return done(longer ? first : second)
+    if (!long.includes(original.trimEnd())) {
+      const old = new Set(words(original)), shared = new Set(words(short).filter(s => old.has(s)))
       if (shared.size < 2 && [...shared].every(s => /^\p{Script=Han}$/u.test(s))) origin = "unrelated"
     }
   }
   if (origin !== "given") {
-    if (!json && covers(v[1], v[2])) return done(first)
-    if (!json && covers(v[2], v[1])) return done(second)
+    if (!json && covers(a, b)) return done(first)
+    if (!json && covers(b, a)) return done(second)
     return hold(origin)
   }
   const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))

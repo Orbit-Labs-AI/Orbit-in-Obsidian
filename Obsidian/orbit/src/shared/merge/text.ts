@@ -1,3 +1,4 @@
+import { word } from "./align.ts"
 import { cut } from "./cut.ts"
 import { type Draft, type Three, type Kind, type Work, each, newline } from "./types.ts"
 import { count, raw, read, recount, type Part, type Row } from "./rows.ts"
@@ -5,8 +6,8 @@ import { plan } from "./plan.ts"
 import { preserve, space } from "./keep.ts"
 
 function guard(parts: Part[]) {
-  const empty = (p: Part) => p.v.flat().every(r => !r.text.trim())
-  const missing = (p: Part) => !p.v[1].length ? 1 : !p.v[2].length ? 2 : 0
+  const empty = (p: Part) => p.v.flat().every(r => !word(r.text))
+  const missing = (p: Part) => !p.v[1].length || !p.v[2].length
   const hold = (p: Part) => { p.rows = p.v[1].length ? p.v[1] : p.v[2]; p.clash = true }
   for (const [n, p] of parts.entries()) {
     const prev = parts[n - 1]

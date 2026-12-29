@@ -58,7 +58,7 @@ function changes(a: string, b: string, work: Work): Change[] {
 }
 
 const marked = /^(?:[ \t>|<+*=~`$%-]|\d+[.)])|\|/
-const literal = /^[ \t>]*(?:(?:[-+*]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\1)[^\n]*)*(?:\n[^\n]*)?|\$\$[^$]*(?:\$(?!\$)[^$]*)*(?:\$\$|(?![\s\S]))|%%[\s\S]*?(?:%%|(?![\s\S]))|<!--[\s\S]*?(?:-->|(?![\s\S]))|<(pre|script|style|textarea)\b[\s\S]*?(?:<\/\2>|(?![\s\S]))|<\?[\s\S]*?(?:\?>|(?![\s\S]))|<!\[CDATA\[[\s\S]*?(?:\]\]>|(?![\s\S]))|^[ \t>]*<[a-z!/][^\n]*(?:\n[^\n]+)*/gim
+const literal = /^[ \t>]*(?:(?:[-+*]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\1)[^\n]*)*(?:\n[^\n]*)?|\$\$[^$]*(?:\$(?!\$)[^$]*)*(?:\$\$|(?!.))|%%.*?(?:%%|(?!.))|<!--.*?(?:-->|(?!.))|<(pre|script|style|textarea)\b.*?(?:<\/\2>|(?!.))|<\?.*?(?:\?>|(?!.))|<!\[CDATA\[.*?(?:\]\]>|(?!.))|^[ \t>]*<[a-z!/][^\n]*(?:\n[^\n]+)*/gims
 
 export function cut(v: Three<string>, note: boolean, work: Work): Piece[] {
   const base = v[0], lists = [changes(base, v[1], work), changes(base, v[2], work)] as const
@@ -94,18 +94,17 @@ export function cut(v: Three<string>, note: boolean, work: Work): Piece[] {
     if (last && low <= last[1]) last[1] = ahead(to)
     else out.push([low, ahead(to)])
   }
-  const shift = [0, 0], next = [0, 0]
-  const map = (s: 0 | 1, p: number, closing: boolean) => {
-    const list = lists[s]
-    while (next[s]! < list.length && (closing ? list[next[s]!]!.to <= p : list[next[s]!]!.to < p)) {
-      const c = list[next[s]!]!
-      shift[s] = c.high - c.to
-      next[s]!++
+  const slice = (s: string, list: Change[]) => {
+    let i = 0, shift = 0
+    return (from: number, to: number) => {
+      const start = from + shift
+      while (i < list.length && list[i]!.to <= to) {
+        const c = list[i++]!
+        shift = c.high - c.to
+      }
+      return s.slice(start, to + shift)
     }
-    return p + shift[s]!
   }
-  return out.map(([from, to]) => {
-    const a = map(0, from, false), t = map(1, from, false)
-    return { from, to, v: [base.slice(from, to), v[1].slice(a, map(0, to, true)), v[2].slice(t, map(1, to, true))] }
-  })
+  const ours = slice(v[1], lists[0]), theirs = slice(v[2], lists[1])
+  return out.map(([from, to]) => ({ from, to, v: [base.slice(from, to), ours(from, to), theirs(from, to)] }))
 }

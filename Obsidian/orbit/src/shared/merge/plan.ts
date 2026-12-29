@@ -251,7 +251,7 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
     const [, x, y] = p.v
     if (p.clash && p.rows === x && y.length && (!x.length || join(y) < join(x))) p.rows = y
   }
-  if (!result.some(p => p.clash) && v.every(rows => rows.length && !rows.some(r => r.list))) {
+  if (v.every(rows => rows.length && !rows.some(r => r.list))) {
     const same = link(keys(a), keys(b), work), shared = new Set(same)
     const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) => {
       const lost = base.filter((r, i) => before[i]! < 0 && word(r.text)).length > edits.filter(r => word(r.text)).length
@@ -259,9 +259,11 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
         lost && !word(r.text) && (before[i - 1]! < 0 || before[i + 1]! < 0))
     }
     const left = covers(x, y, remaining[0]!, i => same[i]! >= 0)
-    const more = left ? b : a
-    if (left !== covers(y, x, remaining[1]!, i => shared.has(i)) && join(result.flatMap(p => p.rows)) !== join(more))
-      return [slot(v, more)]
+    if (left !== covers(y, x, remaining[1]!, i => shared.has(i))) {
+      const side = left ? 2 : 1
+      if (!result.some(p => p.clash)) return [slot(v, v[side])]
+      for (const p of result) if (p.clash) p.rows = p.v[side]
+    }
   }
   return result
 }
