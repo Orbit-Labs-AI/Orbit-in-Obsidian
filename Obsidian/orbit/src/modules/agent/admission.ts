@@ -4,6 +4,7 @@ import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { holdsSecret } from "../../shared/secret.ts";
+import { remoteOnDay } from "../../shared/agent/day-limit.ts";
 import { localDay } from "../../shared/day.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 
@@ -27,14 +28,13 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
   const day = permit && permit.from.person !== me ? localDay(now) : null;
-  let active = 0, received = 0;
+  let active = 0;
   for (const row of look.all(requests)) {
-    if (day && row.from && row.from.person !== me && (!row.$.made.at || localDay(Date.parse(row.$.made.at)) === day)) received++;
     if (row.session !== session || !isActive(row.state)) continue;
     if (permit) throw new Refusal("busy", reasons.busy);
     if (++active > limits.waiting) throw cannot("limit");
   }
-  if (day && received >= dailyLimit) throw cannot("day-limit");
+  if (day && remoteOnDay(look.all(requests), me, day) >= dailyLimit && !permit?.beyondDayLimit) throw cannot("day-limit");
 }
 
 /** Which requests have lost their details by this. */

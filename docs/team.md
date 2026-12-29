@@ -4,7 +4,7 @@ English | [简体中文](team.zh-CN.md)
 
 Guides for members who share a vault with a team. Orbit in Obsidian uses one plugin (`orbit`) for both solo and team vaults: when a vault already holds team records, the same package enters team mode automatically; when you work alone, team features stay out of sight. Team spaces require Git on desktop to share and sync records (Obsidian Sync is for personal vaults only). What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
 
-> The current preview does not yet include member management, notifications, GitHub pages, or Git sync. Use it only in a new, empty test vault.
+> This preview includes team spaces, member and device management, notifications, GitHub integration, and desktop Git sync, but team use has not been verified. Test only in an isolated test vault with made-up notes, and check [the release notes](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before sharing a real team vault.
 
 <!-- guide:start -->
 ## Start here
