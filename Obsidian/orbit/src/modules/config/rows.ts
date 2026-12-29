@@ -316,8 +316,8 @@ export const SettingRowView = component({
             return true;
           },
         }
-      : setting.normal === null && kind === "text" && setting.says?.none && exp.value !== ""
-        ? { label: splitSentence(setting, "", mod).word, icon: "check", onPress: () => commit("") }
+      : setting.normal === null && kind === "text" && setting.says?.none
+        ? { label: splitSentence(setting, "", mod).word, icon: exp.value === "" ? "check" : "circle", onPress: () => commit("") }
         : undefined;
     const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
     const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;

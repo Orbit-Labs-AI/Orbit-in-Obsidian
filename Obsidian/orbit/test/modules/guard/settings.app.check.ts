@@ -30,7 +30,9 @@ try {
     await hand.until("folder row", shown, undecided);
     await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "哪些文件保持私有" : "files stay private");
     await hand.press("choose", undecided);
-    await hand.until("none is a choice", word => document.body.innerText.includes(word), none);
+    const choice = (label: string, picked: boolean) => [...document.querySelectorAll("button")].some(button =>
+      button.innerText.trim() === label && !!button.querySelector("svg") && !!button.querySelector("svg circle") !== picked);
+    await hand.until("undecided is not checked", choice, none, false);
     for (const dark of [false, true]) {
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       await settled();
@@ -40,6 +42,9 @@ try {
     await stored("");
     await hand.until("none was saved", shown, none);
     await hand.press("enter name", none);
+    await hand.until("the stored empty value is checked", choice, none, true);
+    await settled();
+    await hand.picture(language + "-empty");
     await hand.until("field focused", () => document.activeElement?.tagName === "INPUT");
     await hand.type("../Wrong");
     await hand.until("invalid folder refused", word => document.body.innerText.includes(word), zh ? "请只填一个文件夹名" : "Enter a single folder name");
