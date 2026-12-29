@@ -7,5 +7,5 @@ export const settings: TouchStep = ["search settings and open the feature switch
   await hand.until("the Features result", selector => document.querySelector<HTMLElement>(selector)?.innerText.trim() === "Features", result);
   await hand.target("settings search", ".orbit-setting-find-field");
   await hand.keyboard(0);
-  await hand.action(result, "Features opens the switches", () => !!document.querySelector<HTMLElement>('.orbit-switch [role="switch"]')?.offsetWidth);
+  await hand.action(result, "Features opens the list", () => !!document.querySelector<HTMLElement>(".orbit-checkbox-row")?.offsetWidth);
 }];

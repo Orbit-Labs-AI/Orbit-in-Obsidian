@@ -1,6 +1,7 @@
 import { implement } from "../../kernel/index.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import { config, obsidianSettings, settingsTab } from "../../contracts/config.ts";
+import { surroundings } from "../../contracts/services.ts";
 import { screens } from "../../ui/index.ts";
 import { drawSettingRow } from "./rows.ts";
 import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "./obsidian-shared.ts";
@@ -26,7 +27,7 @@ export default implement(config, context => {
   }
   const stop = connectSettingsTab({ host: ui.host, stay, tab, finds: { now, commands: () => ui.lines("commands") } });
   context.defer(() => { stop(); tab.fill([]); });
-  void firstStart(ui, me, stay).catch(error => { if (!context.signal.aborted) ui.host.report(error); });
+  void firstStart(ui, me, stay, context.has(surroundings) ? context.use(surroundings).form : tab.device.form).catch(error => { if (!context.signal.aborted) ui.host.report(error); });
   return {
     operations: {
       open: ({ page, setting }) => { now.focused = !page; return tab.open(page ? [page] : [], setting); },
@@ -41,7 +42,7 @@ export default implement(config, context => {
       "config.revert-appearance": drawRevertAppearancePart(me),
       "config.setting-rows": {
         explain: of => stay.explain(of),
-        draw: (of, options) => drawSettingRow(ui.host, stay, of, options?.as ?? "lines", options?.feature ?? of.name, undefined, options?.onChanged),
+        draw: (of, options) => drawSettingRow(ui.host, stay, of, options?.feature ?? of.name, undefined, options?.onChanged),
       },
     },
   };

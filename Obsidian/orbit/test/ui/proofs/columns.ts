@@ -65,7 +65,7 @@ export const columns: readonly Proof[] = [
     }, width);
     assert.deepEqual(wrong, []);
   } })),
-  { name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
+  { tags: ["ui.components"], name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
     await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
     const seen = await screen.run(() => {
       const lane = document.querySelector('.orbit-columns-lane[data-lane="a"]')!, card = lane.querySelector('[data-id="p1"]')!.closest("[data-card]")!;

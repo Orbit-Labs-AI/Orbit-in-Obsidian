@@ -101,12 +101,12 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
       });
       return found;
     },
-    async put(draft) {
+    async put(draft, options) {
       mustRun();
       const id = draftKeyToId(draft.key);
       const module = draft.key[0];
       await inTurn(context, async caller => {
-        const oldest = context.get(drafts, id) ? undefined : oldestClosed(context, isOpen);
+        const oldest = options?.replace === false || context.get(drafts, id) ? undefined : oldestClosed(context, isOpen);
         await caller.call(setDraft, {
           draft: id,
           ...(oldest ? { replace: oldest.key } : {}),

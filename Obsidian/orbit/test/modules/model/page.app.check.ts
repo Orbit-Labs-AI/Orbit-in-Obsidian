@@ -19,15 +19,15 @@ const t = (chinese: string, english: string) => zh ? chinese : english, wait = (
 /** What stands below the edge of its page or dialog comes into sight first, as a wheel would bring it. */
 const press = async (label: string, words: string) => {
   const find = (words: string, look: boolean) => {
-    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
-    if (found && !look) found.scrollIntoView({ block: "nearest" });
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+    if (found && !look) found.scrollIntoView({ block: "center" });
     return !!found;
   };
   await pane.until(label + ": no " + words, find, words, true);
   await pane.run(find, words, false);
   if (scenario !== "phone") return pane.press(label, words);
   await wait(300);
-  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
+  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
   for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
 };
 const flat = () => document.body.innerText.replace(/\s+/g, " ");
@@ -54,8 +54,11 @@ const begin = async () => {
   await session.relaunch();
   await ready();
 };
-const into = async (selector: string, words: string) => {
-  await pane.until("the field " + selector, selector => !!document.querySelector(selector), selector);
+const into = async (selector: string, words: string, replace: string | null = null) => {
+  await pane.until("the field " + selector, (selector, replace) => {
+    const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1];
+    return !!field && (replace === null || field.value === replace);
+  }, selector, replace);
   await pane.run(selector => { const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1]!; field.focus(); field.select(); }, selector);
   await pane.type(words);
 };
@@ -134,7 +137,7 @@ const nowhere = async (label: string) => {
 const flow: [string, () => Promise<void>][] = [
   ["from nothing to a page that has nothing left to do", async () => {
     await open();
-    await says(t("还没有连接模型账号", "No model account is connected yet"));
+    await says(t("尚未连接模型账号", "No model account connected yet"));
     await pane.picture("empty");
     await connect(key);
     await pane.picture("connect");
@@ -142,7 +145,7 @@ const flow: [string, () => Promise<void>][] = [
     else await pane.key("Enter", "Enter", 13);
     await chooseModel("Gemini 4 Neon", scenario !== "phone");
     await agree();
-    await pane.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo"));
+    await pane.until("nothing is left to do", () => !!document.querySelector('.orbit-setting-state[data-tone="good"]'));
     await pane.picture("done");
     if (scenario === "phone") {
       const room = await pane.run(() => {
@@ -168,17 +171,21 @@ const flow: [string, () => Promise<void>][] = [
       await pane.key("Escape", "Escape", 27);
     }
   }],
-  ["another model and another level, by the words of the sentence", async () => {
-    await press("the level", t("中", "Medium"));
-    await press("another", t("高", "High"));
-    await says(t("思考档位为 高", "thinking level High").replace(" 高", "高"));
+  ["another level, by the control beside its explanation", async () => {
+    const hasRadio = await pane.run(words => [...document.querySelectorAll<HTMLElement>('.orbit-setting-row [role="radio"]')].some(one => one.innerText.trim() === words), t("高", "High"));
+    if (hasRadio) await press("another level", t("高", "High"));
+    else {
+      await press("the level", t("中", "Medium"));
+      await pane.reach("another level", words => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')].find(one => one.innerText.trim() === words), t("高", "High"));
+    }
+    await pane.until("it is chosen", words => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes(words) && (one.innerText.includes("Thinking level") || one.innerText.includes("思考档位"))), t("高", "High"));
   }],
   ["the one in use of two is removed: the other is offered by name and pays only after a press", async () => {
     await connect(second);
     await press("save", t("连接", "Connect"));
     await closed();
-    await act("Google 2", t("改名", "Rename"));
-    await into(text, "Home");
+    await act("Google 2", t("重命名", "Rename"));
+    await into(text, "Home", "Google 2");
     await press("save", t("保存", "Save"));
     await closed();
     await act("Google", t("移除", "Remove"));
@@ -301,7 +308,7 @@ const everywhere = async (name: string, frame: string) => {
 const looks: [string, () => Promise<void>][] = [
   ["the page with nothing, and the dialog for a key", async () => {
     await open();
-    await says(t("还没有连接模型账号", "No model account is connected yet"));
+    await says(t("尚未连接模型账号", "No model account connected yet"));
     await everywhere("empty", page);
     await connect(key);
     await everywhere("connect", dialog);
@@ -351,14 +358,14 @@ const looks: [string, () => Promise<void>][] = [
     };
     await ask("one", { read: 48_200, written: 2_310 });
     await ask("two", { read: 1_200, written: 900 });
-    await says(t("本月到现在约 0.20 美元", "has spent about $0.20 so far this month"));
+    await says(t("约 0.20 美元", "about $0.20"));
     await press("the month", t("约 0.20 美元", "about $0.20"));
     await says(t("2 次请求", "requests: 2"));
     await everywhere("month", dialog);
     await pane.key("Escape", "Escape", 27);
     await closed();
     await ask("three", null);
-    await says(t("额度或余额用完了", "its allowance or credit is used up"));
+    await says(t("额度或余额可能已用完", "may be used up"));
     await everywhere("used-up", page);
   }],
 ];
@@ -383,8 +390,8 @@ const phone: [string, () => Promise<void>][] = [
   }],
   flow[0]!,
   ["the actions of an account stand behind one sign, and another name for the one that pays is read once more", async () => {
-    await act("Google", t("改名", "Rename"));
-    await into(text, "Work");
+    await act("Google", t("重命名", "Rename"));
+    await into(text, "Work", "Google");
     await press("save", t("保存", "Save"));
     await closed();
     await readAndAgree();
@@ -400,11 +407,11 @@ const phone: [string, () => Promise<void>][] = [
       const { terms, blocked } = (await orbit.me.call(orbit.named("model.status"), {})).out;
       return [blocked, terms?.month.limit, terms?.answer, terms?.accountLabel];
     }), [null, 7, 8000, "Work"]);
-    await says("7 US dollars");
+    await pane.until("the budget", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => (one.innerText.includes("Monthly cost limit") || one.innerText.includes("Most per month")) && one.querySelector("input")?.value === "7"));
     await nowhere("Work");
-    await press("the length", "as long as the question needs");
+    await press("the length", t("按需要", "As needed"));
     await press("briefly", "Short");
-    await says("AlphainO answers briefly");
+    await pane.until("the length", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => (one.innerText.includes("Answer length") || one.innerText.includes("Length of answers")) && one.innerText.includes("Short")));
     await hand.picture("changed");
   }],
 ];

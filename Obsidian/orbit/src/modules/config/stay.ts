@@ -1,10 +1,11 @@
 import { watchPoint } from "../../shared/points.ts";
-import { settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Name, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
+import { deviceSettings, fences, personSettings, settings, settingsParts, statusItems, updateSettings, views, ways, type AnyOperation, type Contract, type Gesture, type Given, type Look, type Name, type Point, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt } from "../../shared/author.ts";
+import { matchesWhen, type SettingEnv } from "./sentence.ts";
 
 export interface Ways {
   readonly device: SettingsTab["device"];
@@ -55,6 +56,13 @@ export function explained<T>(stay: ExplainStay, of: Setting<T>, teamOrIdentity?:
 }
 
 const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
+const REACHABLE = new Set<unknown>([views, settingsParts, statusItems, fences]);
+const isReachable = (of: Contract, env: SettingEnv): boolean =>
+  (Array.isArray(of.settings) && (of.settings as readonly Setting[]).some(s => matchesWhen(s.when, env)))
+  || (of.gives ?? []).some(g => "kind" in g && matchesWhen(g.when, env) && (
+    REACHABLE.has(g.to)
+    || (g.to === ways && (g.kind === "command" || g.kind === "ribbon" || g.kind === "menu"))
+  ));
 
 const documentUnread: Readonly<Record<string, { readonly zh: string; readonly en: string }>> = {
   hidden: { zh: "它在隐藏文件夹里。", en: "It lies in a hidden folder." },
@@ -95,7 +103,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     me: stay.me, signal: stay.signal, form: device.form,
     get carrier() { return carrier.value; },
     get workspace() {
-      return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
+      return team ? { kind: "team" as const, name: workspace.name, role: stay.role() === "maintainer" ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
     explain: of => { void identityTick.value; return explained(stay, of, identity.value); },
@@ -103,19 +111,25 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     leaving: last => stay.leaving(last),
     modules(show) {
       let before = "";
-      return stay.modules(all => {
+      let latest: Parameters<Parameters<Stay["modules"]>[0]>[0] | null = null;
+      const emit = (all: Parameters<Parameters<Stay["modules"]>[0]>[0]) => {
+        latest = all;
+        const env: SettingEnv = { workspace: own.workspace, form: device.form, carrier: carrier.value };
         const contracts = new Map(all.map(({ of }) => [of.id, of]));
         const here = all.filter(({ of }) => belongs(workspace.kind, id => contracts.get(id), of.id) === true);
         const next = here.map(({ of, state, says, takes }): ModuleState => ({
           id: of.id, name: of.name ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
-          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...of.settings ? { settings: of.settings as readonly Setting[] } : {},
+          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...isReachable(of, env) ? {} : { reachable: false }, ...says ? { says } : {}, ...of.settings ? { settings: of.settings as readonly Setting[] } : {},
         }));
-        const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
+        const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says, one.reachable !== false]));
         if (now === before) return;
         before = now;
         operations = new Map(here.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));
         show(next);
-      });
+      };
+      const stopModules = stay.modules(emit);
+      const stopCarrier = carrier.subscribe(() => { if (latest) emit(latest); });
+      return () => { stopCarrier(); stopModules(); };
     },
     parts(show) {
       let before: string | null = null;
@@ -131,6 +145,9 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       };
         }));
       });
+    },
+    among(of, show) {
+      return of.among && stay.items(of.among.of as Point<{ readonly name: Name }>, items => { show(items.map(({ id, data }) => ({ id, name: data.name }))); });
     },
     async check(id) {
       const of = operations.get(id);

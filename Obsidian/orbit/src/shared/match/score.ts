@@ -99,11 +99,23 @@ function matchSymptomOverlap(folded: string, raw: string, plan: QueryPlan, withS
   if (plan.tokens.length >= 3) {
     let wordCount = -1;
     let matched = 0;
+    let eligible = 0;
     const spans: [number, number][] | null = withSpans ? [] : null;
     for (let i = 0; i < plan.tokens.length; i++) {
       const token = plan.tokens[i]!;
       const tok = token.text;
-      const idx = folded.indexOf(tok);
+      if (token.ascii && tok.length < 3) continue;
+      eligible++;
+      let idx = -1;
+      if (token.ascii) {
+        let pos = 0;
+        while ((pos = folded.indexOf(tok, pos)) >= 0) {
+          if (pos === 0 || !isAsciiWordChar(folded.charCodeAt(pos - 1))) { idx = pos; break; }
+          pos += 1;
+        }
+      } else {
+        idx = folded.indexOf(tok);
+      }
       if (idx >= 0) {
         matched++;
         if (spans !== null) spans.push([idx, idx + tok.length]);
@@ -122,8 +134,8 @@ function matchSymptomOverlap(folded: string, raw: string, plan: QueryPlan, withS
         }
       }
     }
-    const ratio = matched / plan.tokens.length;
-    if (matched >= 2 && ratio >= 0.66) {
+    const ratio = matched / Math.max(1, eligible);
+    if (eligible >= 2 && matched >= 2 && ratio >= 0.66) {
       const score = 510 + Math.round(ratio * 140);
       return spans !== null ? { score, reason: "symptom", utf16Spans: spans } : { score, reason: "symptom" };
     }

@@ -284,9 +284,9 @@ export const rememberCheck = operation({
 });
 export const watchByItself = setting({
   id: "forge.watch-by-itself", agent: "may", feature: "forge.alerts", type: flag(), normal: true, for: "device", level: "advanced",
-  name: { zh: "自动检查 GitHub 待处理项", en: "Check GitHub automatically" },
-  what: { zh: "使用 Orbit 期间，这台设备最多每 5 分钟检查一次 GitHub 上的审阅请求与拉取请求动态。停用后仅在手动打开 GitHub 页面或收件箱时查询。", en: "Checks GitHub on this device at most every 5 minutes while Orbit is open for review requests and pull request updates. When disabled, checks run only when you open GitHub or the Inbox." },
-  says: { on: { zh: "使用 Orbit 时，{自动查看} GitHub 上待处理的事。", en: "While I use Orbit, it {looks by itself} for what waits on GitHub." }, off: { zh: "GitHub 上待处理的事，{打开时才查看}。", en: "Orbit looks for what waits on GitHub {only when I open it}." } },
+  name: { zh: "自动检查 GitHub", en: "Check GitHub automatically" }, short: { zh: "自动检查", en: "Automatic checks" },
+  what: { zh: "使用 Orbit 期间，这台设备最多每 5 分钟检查一次 GitHub 审阅请求和拉取请求动态；关闭后只在打开 GitHub 页面或收件箱时检查。", en: "While Orbit is open, this device checks GitHub for review requests and pull request updates at most every 5 minutes; turn this off to check only when you open GitHub or the Inbox." },
+  says: { on: { zh: "这台设备{自动检查} GitHub 动态。", en: "This device checks GitHub {automatically}." }, off: { zh: "这台设备{仅在打开 GitHub 页面或收件箱时}检查动态。", en: "This device checks for updates {only when I open GitHub or the Inbox}." } },
   at: "github/connection", order: 30,
   words: [{ zh: "审阅请求 拉取请求 提醒 后台 流量 轮询", en: "review requests pull request background polling traffic" }],
 });
@@ -363,8 +363,8 @@ export const signInWith = setting({
   type: one({ auto: { zh: "自动识别", en: "Auto-detect" }, token: { zh: "保存的访问令牌", en: "Saved access token" }, gh: { zh: "GitHub 命令行 (gh)", en: "GitHub CLI (gh)" }, git: { zh: "Git 钥匙串", en: "Git keychain" } }),
   normal: "auto", for: "device", level: "advanced", when: { device: "computer" },
   name: { zh: "GitHub 连接方式", en: "GitHub connection source" }, short: { zh: "连接方式", en: "Connects by" },
-  what: { zh: "选择这台设备连接 GitHub 时使用的登录来源：自动识别、保存在系统钥匙串中的访问令牌、GitHub 命令行工具（gh）或 Git 钥匙串。仅支持电脑端配置。", en: "Choose how this device signs in to GitHub: automatic detection, a saved access token in the system keychain, the GitHub CLI (gh), or the Git keychain. Available on computers only." },
-  words: [{ zh: "GitHub 登录 令牌 token gh 授权 连接失败", en: "github login auth token gh cli credential connection" }, { zh: "连不上 GitHub 看不到议题和拉取请求", en: "cannot connect to github issues not loading" }],
+  what: { zh: "在这台电脑上选择登录 GitHub 的方式：自动识别、系统钥匙串中的访问令牌、GitHub 命令行工具（gh）或 Git 钥匙串。", en: "Choose how this computer signs in to GitHub: automatic detection, a saved access token in the system keychain, the GitHub CLI (gh), or the Git keychain." },
+  words: [{ zh: "GitHub 登录 令牌 gh 授权 连接失败", en: "github login auth token gh cli credential connection" }, { zh: "连不上 GitHub 看不到议题和拉取请求", en: "cannot connect to github issues not loading" }],
   says: {
     auto: { zh: "这台设备{自动选择}连接 GitHub 的方式。", en: "This device {chooses by itself} how to connect to GitHub." },
     token: { zh: "这台设备用{保存的访问令牌}连接 GitHub。", en: "This device connects to GitHub with {a saved access token}." },
@@ -379,7 +379,7 @@ export const hostAddress = setting({
   id: "forge.api-address", agent: "asks", feature: "forge.settings",
   type: { ...text(200), placeholder: { zh: "https://api.github.com", en: "https://api.github.com" } }, normal: "https://api.github.com", for: "device", level: "advanced",
   name: { zh: "GitHub API 地址", en: "GitHub API endpoint" }, short: { zh: "地址", en: "Address" },
-  what: { zh: "设置这台设备连接 GitHub API 的基础地址（默认为 https://api.github.com）。仅在使用自建实例或 GitHub Enterprise 时需要修改。", en: "Base URL for the GitHub API on this device (defaults to https://api.github.com). Change this only when connecting to GitHub Enterprise or a self-hosted instance." },
+  what: { zh: "这台设备默认连接 https://api.github.com，仅在使用 GitHub Enterprise 或自建服务时才需修改地址。", en: "This device uses https://api.github.com by default; change the address only for GitHub Enterprise or a self-hosted instance." },
   words: [{ zh: "企业版 自建 API 地址 服务器 GitHub Enterprise", en: "github enterprise api base url server custom host" }, { zh: "如何连接公司自己的 GitHub", en: "connect to company github enterprise server" }],
   says: { some: { zh: "这台设备连接的 GitHub 在 {<text>}。", en: "On this device, GitHub is reached at {<text>}." } },
   at: "github/connection", order: 20,

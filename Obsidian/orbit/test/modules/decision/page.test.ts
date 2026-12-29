@@ -278,6 +278,32 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog .orbit-answers button.orbit-answers-press").length), 0, "who isn’t among the voters can’t vote");
   }));
 
+  test("a decision question survives leaving the form and is sent with a later edit to a different option", { tags: ["decision.wording"] }, t => use(t, async ({ screen, open, press, until }) => {
+    const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); return key; }, PAPER);
+    const edit = async () => {
+      await open(key);
+      if (!await screen.run(() => document.body.innerText.includes("Change the question or options"))) await press("1 of 4 have voted, 沈以宁, Jonas Weber haven’t");
+      await press("Change the question or options");
+      await until(() => document.activeElement?.matches("input[data-first]") === true);
+    };
+    await edit();
+    await screen.key("End");
+    await screen.type(" And the plates?");
+    await screen.key("Tab");
+    await screen.click(await screen.at(".orbit-dialog-controls > button:last-of-type"));
+    await until(() => !document.querySelector(".orbit-dialog"));
+    await edit();
+    const expected = PAPER.question + " And the plates?";
+    strictEqual(await screen.run(() => (document.activeElement as HTMLInputElement).value), expected);
+    await screen.run((text: string) => [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")].find(one => one.value === text)!.focus(), PAPER.options[0]!.words);
+    await screen.key("End");
+    await screen.type(" (recycled)");
+    await screen.click(await screen.at(".orbit-dialog .orbit-segmented [role=radio]", 0));
+    await press("Save");
+    await until((key: DecisionKey) => votes.row(key).options.some(one => one.words.endsWith("(recycled)")), key);
+    strictEqual(await screen.run((key: DecisionKey) => votes.row(key).question, key), expected);
+  }));
+
   test("a change of the question says how many votes each kind concerns, and neither is chosen before", { tags: ["decision.wording"] }, t => use(t, async ({ screen, open, answer, press, shows, heard, picture, until }) => {
     const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); return key; }, PAPER);
     await open(key);

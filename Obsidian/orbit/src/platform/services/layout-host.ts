@@ -1,11 +1,11 @@
 import { normalizeVaultPath } from "../../shared/path.ts";
-import { MarkdownView, setIcon, TFile, TFolder, type App, type EventRef, type Menu, type Plugin, type WorkspaceLeaf } from "obsidian";
+import { MarkdownView, setIcon, TFile, type App, type EventRef, type Plugin, type WorkspaceLeaf } from "obsidian";
 import {
-  DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth, ribbonRegistration, TEXT_WIDTH_MAX, TEXT_WIDTH_MIN,
-  type HostMenuEntry, type LayoutHost, type MenuTarget, type RenderedStatusEntry,
-  type StartupEntry, type StatusBarHandlers, type TextWidthSliderState,
+  applyTeamLayout, DEFAULT_STATUS_MAX_VISIBLE, openDeviceTabs, parseNoteWidth, ribbonRegistration,
+  type LayoutHost, type RenderedStatusEntry,
+  type StartupEntry, type StatusBarHandlers,
 } from "../../contracts/layout.ts";
-import type { Json } from "../../kernel/index.ts";
+import { Refusal } from "../../kernel/index.ts";
 
 const WIDTH_VARS = ["--file-line-width", "--line-width"] as const;
 const LEGACY_KEYS = ["orbit-text-width", "orbit-sidebar-tabs", "orbit-sync-team-layout", "orbit-sync-workspace-applied", "orbit-board-view"] as const;
@@ -19,6 +19,8 @@ const OBSIDIAN_VIEW_KEYS: Readonly<Record<string, string>> = {
   "webviewer-history": "plugins.webviewer.history-name",
 };
 const IDLE_BLUR_MS = 10 * 60_000;
+/** The entry that holds what has no room in the bar. */
+const MORE = "more";
 
 interface ObsidianInternals {
   dragManager?: { draggable?: unknown };
@@ -66,73 +68,61 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     container.addClass("orbit-status-bar-host");
     return container;
   };
-  const clearStatusBar = () => { container?.remove(); container = null; };
+  const items = new Map<string, HTMLElement>();
+  let handlers: StatusBarHandlers | null = null;
+  const clearStatusBar = () => { container?.remove(); container = null; items.clear(); };
   const statusBarCapacity = () => {
     const width = (container?.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : undefined))?.innerWidth ?? 1200;
     return width < 640 ? 2 : width < 900 ? 3 : DEFAULT_STATUS_MAX_VISIBLE;
   };
 
-  const mountSlider = (root: HTMLElement, entry: RenderedStatusEntry, slider: TextWidthSliderState, language: "zh" | "en") => {
-    const { resolved } = slider;
-    const item = root.createSpan({ cls: "status-bar-item orbit-status-item orbit-text-width", attr: { "data-status-id": entry.id, "data-source": resolved.source } });
-    setIcon(item.createSpan({ cls: "orbit-status-item-icon", attr: { "aria-hidden": "true" } }), entry.icon || "move-horizontal");
-    const input = item.createEl("input", {
-      cls: "orbit-text-width-slider slider",
-      attr: {
-        type: "range", min: String(TEXT_WIDTH_MIN), max: String(TEXT_WIDTH_MAX), step: "1",
-        "aria-label": language === "zh" ? `正文宽度：${resolved.pixels} 像素（${resolved.value}）` : `Text width: ${resolved.pixels} px (${resolved.value})`,
-        "aria-valuetext": language === "zh" ? `${resolved.pixels} 像素` : `${resolved.pixels} px`,
-      },
+  /** An entry keeps its element while it stands in the bar: a slip that was opened from it stays, and so does the focus. */
+  const itemFor = (root: HTMLElement, id: string) => {
+    const known = items.get(id);
+    if (known) return known;
+    const item = root.ownerDocument.createElement("span");
+    items.set(id, item);
+    bindPress(item, event => {
+      if (!handlers || !item.hasAttribute("role")) return;
+      if (id === MORE) handlers.onMore(item, event); else handlers.onPress(id, item, event);
     });
-    input.value = String(resolved.fallbackValue);
-    const badge = item.createSpan({
-      cls: "orbit-text-width-badge mod-clickable",
-      attr: {
-        role: "button", tabindex: "0", "data-source": resolved.source,
-        "aria-label": language === "zh" ? `恢复默认正文宽度（当前 ${resolved.pixels} 像素）` : `Reset text width to default (now ${resolved.pixels} px)`,
-      },
-      text: entry.words,
-    });
-    let rafId = 0;
-    const win = input.ownerDocument.defaultView;
-    input.addEventListener("input", () => {
-      item.dataset.dragging = "";
-      badge.setText(slider.words(Number(input.value)));
-      if (rafId || !win) return;
-      rafId = win.requestAnimationFrame(() => { rafId = 0; slider.onPreview(Number(input.value)); });
-    });
-    input.addEventListener("change", () => { if (rafId && win) { win.cancelAnimationFrame(rafId); rafId = 0; } delete item.dataset.dragging; slider.onCommit(Number(input.value)); });
-    input.addEventListener("dblclick", () => slider.onReset());
-    bindPress(badge, () => slider.onReset());
+    return item;
+  };
+  const dress = (item: HTMLElement, cls: string, attributes: Readonly<Record<string, string>>, icon: string, words: string) => {
+    const now = JSON.stringify([cls, attributes, icon, words]);
+    if (item.dataset.drawn === now) return;
+    for (const { name } of [...item.attributes]) item.removeAttribute(name);
+    item.className = cls;
+    for (const [name, value] of Object.entries(attributes)) item.setAttribute(name, value);
+    item.replaceChildren();
+    if (icon) setIcon(item.createSpan({ cls: "orbit-status-item-icon", attr: { "aria-hidden": "true" } }), icon);
+    if (words) item.createSpan({ cls: "orbit-status-item-text", text: words });
+    item.dataset.drawn = now;
   };
 
-  const renderStatusBar = (visible: readonly RenderedStatusEntry[], overflow: readonly RenderedStatusEntry[], handlers: StatusBarHandlers) => {
+  const renderStatusBar = (visible: readonly RenderedStatusEntry[], overflow: readonly RenderedStatusEntry[], next: StatusBarHandlers) => {
     if (!options.desktop) { clearStatusBar(); return; }
-    if (!visible.length && !overflow.length) { if (container) { container.replaceChildren(); container.hidden = true; } return; }
-    const root = ensureContainer();
+    handlers = next;
+    if (!visible.length && !overflow.length) { items.clear(); if (container) { container.replaceChildren(); container.hidden = true; } return; }
+    const root = ensureContainer(), zh = next.language === "zh", press = { role: "button", tabindex: "0" };
     root.hidden = false;
-    root.replaceChildren();
-    for (const entry of visible) {
-      if (entry.slider) { mountSlider(root, entry, entry.slider, handlers.language); continue; }
-      const item = root.createSpan({
-        cls: entry.clickable ? "status-bar-item mod-clickable orbit-status-item" : "status-bar-item orbit-status-item",
-        attr: { "data-status-id": entry.id, "data-tone": entry.tone, ...(entry.clickable ? { role: "button", tabindex: "0" } : {}) },
-      });
-      if (entry.icon) setIcon(item.createSpan({ cls: "orbit-status-item-icon", attr: { "aria-hidden": "true" } }), entry.icon);
-      item.createSpan({ cls: "orbit-status-item-text", text: entry.words });
-      if (entry.clickable) bindPress(item, event => handlers.onPress(entry.id, event));
-    }
+    const stand = visible.map(entry => {
+      const item = itemFor(root, entry.id);
+      dress(item, `status-bar-item orbit-status-item${entry.clickable ? " mod-clickable" : ""}`, {
+        "data-status-id": entry.id, "data-tone": entry.tone, ...entry.clickable && press,
+        ...entry.sign && { "aria-label": `${entry.name[next.language]}${zh ? "：" : ": "}${entry.words}`, "data-tooltip-position": "top" },
+      }, entry.icon, entry.sign ? "" : entry.words);
+      return item;
+    });
     if (overflow.length) {
-      const more = root.createSpan({
-        cls: "status-bar-item mod-clickable orbit-status-item orbit-status-more",
-        attr: {
-          role: "button", tabindex: "0", "aria-haspopup": "menu", "data-overflow-count": String(overflow.length),
-          "aria-label": handlers.language === "zh" ? `更多 (${overflow.length})` : `More (${overflow.length})`,
-        },
-      });
-      more.createSpan({ text: `… ${overflow.length}` });
-      bindPress(more, event => handlers.onMore(more, event));
+      const more = itemFor(root, MORE);
+      dress(more, "status-bar-item orbit-status-item mod-clickable orbit-status-more", {
+        ...press, "aria-haspopup": "menu", "data-overflow-count": String(overflow.length), "aria-label": zh ? `更多 (${overflow.length})` : `More (${overflow.length})`,
+      }, "", `… ${overflow.length}`);
+      stand.push(more);
     }
+    for (const [id, item] of items) if (!stand.includes(item)) { item.remove(); items.delete(id); }
+    if (stand.some((item, at) => root.children[at] !== item)) root.replaceChildren(...stand);
   };
 
   const applyDeviceWidth = (pixels: number | null) => {
@@ -205,37 +195,74 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     return { paths, active: app.workspace.getActiveFile()?.path ?? null };
   };
 
-  const openMarkdownTabs = async (paths: readonly string[], active: string | null, mode: "append" | "replace") => {
-    if (mode === "replace") for (const leaf of app.workspace.getLeavesOfType("markdown")) leaf.detach();
-    let opened = 0, skippedMissing = 0, activeLeaf: WorkspaceLeaf | null = null;
-    for (const rawPath of paths) {
-      const path = normalizeVaultPath(rawPath), file = app.vault.getAbstractFileByPath(path);
-      if (!(file instanceof TFile)) { skippedMissing += 1; continue; }
-      const leaf = app.workspace.getLeaf("tab");
-      await leaf.openFile(file, { active: path === active });
-      if (path === active) activeLeaf = leaf;
-      opened += 1;
+  const openMarkdownTabs = async (
+    paths: readonly string[],
+    active: string | null,
+    mode: "append" | "replace",
+    allow?: (path: string) => boolean,
+  ) => {
+    const resolveTarget = (rawPath: string): { readonly path: string; readonly file: TFile } | null => {
+      const clean = normalizeVaultPath(rawPath);
+      if (!clean || (allow && !allow(clean))) return null;
+      const file = app.vault.getAbstractFileByPath(clean);
+      if (!(file instanceof TFile)) return null;
+      const resolved = normalizeVaultPath(file.path);
+      if (!resolved || (allow && !allow(resolved))) return null;
+      return { path: resolved, file };
+    };
+    const prior = mode === "replace" ? [...app.workspace.getLeavesOfType("markdown")] : [];
+    const targetActive = active ? normalizeVaultPath(active) : null;
+    let opened = 0, skippedMissing = 0, activeLeaf: WorkspaceLeaf | null = null, activePath: string | null = null;
+    const created: WorkspaceLeaf[] = [];
+    try {
+      for (const rawPath of paths) {
+        const target = resolveTarget(rawPath);
+        if (!target) { skippedMissing += 1; continue; }
+        const leaf = app.workspace.getLeaf("tab");
+        created.push(leaf);
+        const live = resolveTarget(target.path);
+        if (!live) {
+          created.pop();
+          try { leaf.detach(); } catch {}
+          skippedMissing += 1;
+          continue;
+        }
+        const wantActive = live.path === targetActive && (!allow || allow(live.path));
+        await leaf.openFile(live.file, { active: wantActive });
+        if (wantActive) { activeLeaf = leaf; activePath = live.path; }
+        opened += 1;
+      }
+      if (opened > 0) {
+        const createdSet = new Set(created);
+        for (const leaf of prior) if (!createdSet.has(leaf)) leaf.detach();
+        if (activeLeaf) {
+          const view = activeLeaf.view;
+          const viewPath = view && typeof view === "object" && "file" in view
+            && view.file && typeof view.file === "object" && "path" in view.file && typeof view.file.path === "string"
+            ? view.file.path
+            : undefined;
+          const checkPath = normalizeVaultPath(viewPath ?? activePath ?? "");
+          if (checkPath && resolveTarget(checkPath)) app.workspace.setActiveLeaf(activeLeaf, { focus: true });
+        }
+      }
+    } catch {
+      for (const leaf of created) { try { leaf.detach(); } catch {} }
+      throw new Refusal("open-failed", openDeviceTabs.refuses!["open-failed"]!);
     }
-    if (activeLeaf) app.workspace.setActiveLeaf(activeLeaf, { focus: true });
     return { opened, skippedMissing };
   };
 
   const rightLeaves = (): WorkspaceLeaf[] => { const out: WorkspaceLeaf[] = []; collectLeaves(internal.workspace.rightSplit, out); return out; };
-  const rightSidebarTypes = () => rightLeaves().map(leafTypeOf).filter(Boolean);
+  const rightSidebarTypes = () => rightLeaves().map(leafTypeOf);
   const otherLeafTypes = () => {
     const right = new Set(rightLeaves()), types: string[] = [];
     app.workspace.iterateAllLeaves(leaf => { if (!right.has(leaf)) { const t = leafTypeOf(leaf); if (t) types.push(t); } });
     return types;
   };
-  const closeRightLeaves = (types: readonly string[], keepFirstOf: readonly string[] = []) => {
-    const drop = new Set(types), dedup = new Set(keepFirstOf), seen = new Set<string>();
-    let count = 0;
-    for (const leaf of rightLeaves()) {
-      const type = leafTypeOf(leaf);
-      if (drop.has(type) || (dedup.has(type) && seen.has(type))) { try { leaf.detach(); count += 1; } catch {} }
-      else if (dedup.has(type)) seen.add(type);
-    }
-    return count;
+  const closeRightLeaves = (indices: readonly number[]) => {
+    const leaves = rightLeaves(), close = new Set(indices);
+    for (const [index, leaf] of leaves.entries()) if (close.has(index)) leaf.detach();
+    return close.size;
   };
   const seedRightLeaf = async (type: string): Promise<boolean> => {
     if (typeof internal.workspace.ensureSideLeaf === "function") { await internal.workspace.ensureSideLeaf(type, "right", { reveal: false, active: false }); return true; }
@@ -285,29 +312,6 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     if (ribbon.hiddenItems) for (const [k, v] of Object.entries(hidden)) { if (v) ribbon.hiddenItems[k] = true; else delete ribbon.hiddenItems[k]; }
     for (const { id, el } of ribbon.ribbonItems ?? []) if (id && el) apply(id, el);
   };
-  const bindContextMenus = (collector: (target: MenuTarget, about: Json) => readonly HostMenuEntry[], language: () => "zh" | "en") => {
-    const addEntries = (menu: Menu, entries: readonly HostMenuEntry[]) => {
-      const lang = language();
-      for (const entry of entries) menu.addItem(item => {
-        item.setSection(`orbit-${entry.group}`).setTitle(entry.title[lang]).onClick(event => entry.onPress(event));
-        if (entry.icon) item.setIcon(entry.icon);
-        if (entry.group === "danger") item.setWarning(true);
-      });
-    };
-    const refs: EventRef[] = [
-      app.workspace.on("file-menu", (menu, file, source) => {
-        if (source === "pane-header" || source === "tab-header") addEntries(menu, collector("pane-header", { path: file.path }));
-        else if (file instanceof TFolder) addEntries(menu, collector("folder", { path: file.path }));
-      }),
-      app.workspace.on("files-menu", (menu, files) => {
-        if (files.length) addEntries(menu, collector("files-multi", { paths: files.map(f => f.path) }));
-      }),
-      app.workspace.on("editor-menu", (menu, _editor, info) => {
-        if (info.file) addEntries(menu, collector("note-editor", { path: info.file.path }));
-      }),
-    ];
-    return () => { for (const ref of refs) app.workspace.offref(ref); };
-  };
   const watchWorkspace = (handlers: { onLayoutChange(): void; onActiveLeafChange(type: string | null, inRight: boolean): void; onNoteWidthChange(): void; onIdleBlur(): void }) => {
     let blurTimer: number | null = null;
     const refs: EventRef[] = [
@@ -316,17 +320,18 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
       app.workspace.on("file-open", () => handlers.onNoteWidthChange()),
       app.workspace.on("window-open", () => handlers.onNoteWidthChange()),
       app.workspace.on("window-close", win => { const doc = (win as { doc?: Document })?.doc; if (doc) styledDocs.delete(doc); }),
-      ...(app.metadataCache?.on ? [app.metadataCache.on("changed", file => {
-        let open = app.workspace.getActiveFile()?.path === file.path;
-        if (!open) app.workspace.iterateAllLeaves(leaf => { if (leaf.view instanceof MarkdownView && leaf.view.file?.path === file.path) open = true; });
-        if (open) handlers.onNoteWidthChange();
-      })] : []),
     ];
+    const changed = app.metadataCache.on("changed", file => {
+      let open = app.workspace.getActiveFile()?.path === file.path;
+      if (!open) app.workspace.iterateAllLeaves(leaf => { if (leaf.view instanceof MarkdownView && leaf.view.file?.path === file.path) open = true; });
+      if (open) handlers.onNoteWidthChange();
+    });
     const onBlur = () => { if (typeof window !== "undefined") { if (blurTimer !== null) window.clearTimeout(blurTimer); blurTimer = window.setTimeout(() => { blurTimer = null; handlers.onIdleBlur(); }, IDLE_BLUR_MS); } };
     const onFocus = () => { if (typeof window !== "undefined" && blurTimer !== null) { window.clearTimeout(blurTimer); blurTimer = null; } };
     if (typeof window !== "undefined") { window.addEventListener("blur", onBlur); window.addEventListener("focus", onFocus); }
     return () => {
       for (const ref of refs) app.workspace.offref(ref);
+      app.metadataCache.offref(changed);
       if (typeof window !== "undefined") { window.removeEventListener("blur", onBlur); window.removeEventListener("focus", onFocus); if (blurTimer !== null) window.clearTimeout(blurTimer); }
     };
   };
@@ -339,7 +344,10 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     saveEditors: async () => {
       for (const leaf of app.workspace.getLeavesOfType("markdown")) {
         const view = leaf.view as MarkdownView & { save?(): Promise<void> };
-        if (typeof view.save === "function") await view.save().catch(() => {});
+        if (typeof view.save === "function") {
+          try { await view.save(); }
+          catch { throw new Refusal("save-failed", applyTeamLayout.refuses!["save-failed"]!); }
+        }
       }
     },
     getWorkspaceLayout: () => { try { return internal.workspace.getLayout?.() ?? null; } catch { return null; } },
@@ -348,7 +356,7 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     hasNote: path => app.vault.getAbstractFileByPath(normalizeVaultPath(path)) instanceof TFile,
     registeredViews: () => Object.keys(internal.viewRegistry?.viewByType ?? {}),
     rightSidebarTypes, otherLeafTypes, closeRightLeaves, seedRightLeaf, guardSideLeaf,
-    applyRibbonPrefs, bindContextMenus, watchWorkspace,
+    applyRibbonPrefs, watchWorkspace,
     dispose: () => { clearStatusBar(); clearWidths(); },
   };
 }
