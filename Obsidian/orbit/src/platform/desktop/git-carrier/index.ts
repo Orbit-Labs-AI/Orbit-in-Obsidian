@@ -244,7 +244,7 @@ export class GitCarrier implements Carrier, Transport {
       const exchange = new Exchange({
         repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
         get guard() { return owner.#guard!; },
-        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder),
+        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common),
       });
       for (const path of this.#touched) exchange.touch(path);
       this.#touched.clear();

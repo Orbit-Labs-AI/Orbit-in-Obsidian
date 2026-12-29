@@ -91,6 +91,14 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
   assert.equal(lookup?.("personal.secret"), true);
   assert.equal(lookup?.("Plan.md"), false);
   assert.equal(lookup?.("not-scanned.md"), null);
+  await a.write(".gitignore", "*.secret\nPlan.md\n");
+  await a.now();
+  assert.equal(lookup?.("Plan.md"), true);
+  await a.write(".gitignore", "*.secret\n");
+  a.carrier.touched(".gitignore");
+  assert.equal(lookup?.("Plan.md"), null);
+  await a.now();
+  assert.equal(lookup?.("Plan.md"), false);
   await a.write("Plan.md", "pending");
   active = true;
   await a.now();

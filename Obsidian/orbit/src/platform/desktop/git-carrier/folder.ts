@@ -25,13 +25,16 @@ export class Folder {
   readonly #root: string;
   readonly #format: string;
   readonly #landing: string;
+  readonly #rules: readonly string[];
+  policy = "";
   readonly #frozen = new Map<string, Buffer>();
   #staged = false;
 
-  constructor(root: string, format: string, gitDir: string) {
+  constructor(root: string, format: string, gitDir: string, common: string) {
     this.#root = root;
     this.#format = format;
     this.#landing = join(gitDir, ".orbit-landing");
+    this.#rules = ["exclude", "attributes"].map(name => join(common, "info", name));
   }
 
   get pending() { return this.#staged; }
@@ -122,7 +125,7 @@ export class Folder {
   }
 
   async #walk(signal: AbortSignal) {
-    const found = new Set<string>(), folders = [""];
+    const found = new Set<string>(), folders = [""], rules = [...this.#rules];
     this.blocked.clear();
     for (let folder; (folder = folders.pop()) !== undefined;) {
       signal.throwIfAborted();
@@ -131,6 +134,7 @@ export class Folder {
       for (const entry of entries) {
         const name = process.platform === "darwin" ? entry.name.normalize("NFC") : entry.name;
         const path = (folder && folder + "/") + name;
+        if (name === ".gitignore" || name === ".gitattributes") rules.push(join(this.#root, path));
         const why = neverMoves(path);
         if (why === "hidden") continue;
         if (why || !entry.isFile() && !entry.isDirectory()) this.blocked.add(path);
@@ -138,6 +142,12 @@ export class Folder {
         else found.add(path);
       }
     }
+    const marks: string[] = [];
+    for (const file of rules) {
+      const status = await stat(file);
+      if (status) marks.push(file, stamp(status));
+    }
+    this.policy = JSON.stringify(marks);
     return found;
   }
 

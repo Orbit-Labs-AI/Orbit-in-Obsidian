@@ -107,7 +107,7 @@ export class Exchange {
       if (!this.#started) await this.#begin(signal);
       else if (folder.pending) await this.#resume(signal);
       for (let tries = 0; ; tries++) {
-        const touched = [...this.#touched];
+        const touched = [...this.#touched], policy = folder.policy;
         this.#touched.clear();
         try {
           for (const path of await folder.look(all ? "all" : touched, signal, path => this.touch(path), this.#there)) {
@@ -115,6 +115,7 @@ export class Exchange {
             this.held.delete(path);
           }
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
+        if (this.#started && !this.#refresh && policy !== folder.policy) this.invalidateRules();
         if (all) for (const path of folder.blocked) { this.#open.add(path); this.held.set(path, "name"); }
         const first = !this.#started;
         await this.#ask(first, signal);
