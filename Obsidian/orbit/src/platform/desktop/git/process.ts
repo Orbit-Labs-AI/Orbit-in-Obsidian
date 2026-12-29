@@ -38,10 +38,12 @@ function describe(error: unknown): string {
   return "";
 }
 
-function plainWords(message: string) {
-  return safeWords(message).split(" ").map(word => word.replace(/^[,.;:=()+-]+|[,.;:=()+-]+$/g, ""))
-    .filter(word => /^[a-z]{1,24}$/.test(word)).slice(0, 8).join(" ");
-}
+const causes: readonly (readonly [RegExp, string])[] = [
+  [/file name too long|filename too long|path too long/i, "path too long"],
+  [/unable to create directory|cannot create directory/i, "folder not created"],
+  [/cannot lock ref|unable to create '[^']*\.lock'|unable to create lock file/i, "reference not locked"],
+  [/permission denied|access is denied/i, "permission denied"],
+];
 
 export function failure(message: string, args: string[] = [], code?: number | null) {
   const command = args.find(arg => /^(?:fetch|push|rev-parse|log|cat-file|ls-tree|update-ref|check-ignore|worktree|fast-import|init|diff|for-each-ref|merge-base)$/.test(arg));
@@ -62,8 +64,8 @@ export function failure(message: string, args: string[] = [], code?: number | nu
     : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object|[a-f0-9]{40,64})|inflate:|unable to unpack|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
   const detail = code === undefined ? "" : (command ?? "git") + ", exit " + (code ?? "signal");
-  const words = kind === "failed" ? plainWords(message) : "";
-  const text = [detail, words].filter(Boolean).join(": ");
+  const cause = kind === "failed" ? causes.find(([pattern]) => pattern.test(message))?.[1] : undefined;
+  const text = [detail, cause].filter(Boolean).join(": ");
   return new GitError(kind, text ? " (" + text + ")" : "");
 }
 
