@@ -24,7 +24,7 @@ export type Intercept = (url: URL, signal: AbortSignal, result: NetAnswer) => Ne
 export class FakeGitHub {
   items = [issue()];
   comments = [comment(1)];
-  reviews: ReturnType<typeof comment>[] = [];
+  reviews: (ReturnType<typeof comment> & { state: string; submitted_at?: string })[] = [];
   requests: { path: string; validator: string; user: string; follow: boolean }[] = [];
   online = true;
   remaining = 5000;

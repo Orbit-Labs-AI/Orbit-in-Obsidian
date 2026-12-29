@@ -56,7 +56,7 @@ test("a pending review without a submission date cannot hide submitted reviews",
   fake.reviews = [
     { ...comment(10), submitted_at: "2026-11-28T11:00:00Z", state: "APPROVED" },
     { ...comment(11), state: "PENDING" },
-  ] satisfies (ReturnType<typeof comment> & { state: string; submitted_at?: string })[];
+  ];
   const answer = await client.read(repo, 1);
   assert.deepEqual(answer.conversation.flatMap(c => c.review ?? []), ["APPROVED"]);
   assert.equal(answer.partial, false);
@@ -66,7 +66,7 @@ test("a pending review without a submission date cannot hide submitted reviews",
 test("a whole pull request read, its checks, conversation and reviews are shared by simultaneous readers", async () => {
   const { fake, client } = start();
   fake.items = [{ ...issue(7, true), state: "closed", pull_request: { merged_at: "2026-11-28T12:00:00Z" } }];
-  fake.reviews = [{ ...comment(2), body: "Reviewed", submitted_at: "2026-11-28T11:00:00Z", state: "APPROVED" } as ReturnType<typeof comment>];
+  fake.reviews = [{ ...comment(2), body: "Reviewed", submitted_at: "2026-11-28T11:00:00Z", state: "APPROVED" }];
   const reads = await Promise.all(Array.from({ length: 6 }, () => client.read(repo, 7)));
   assert.equal(fake.requests.length, 4);
   assert.ok(reads.every(read => read.items[0]?.checks === "success" && read.items[0]?.state === "merged" && read.conversation.length === 2));
