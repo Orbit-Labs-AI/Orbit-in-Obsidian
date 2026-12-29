@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-cd -- "$(dirname -- "$0")" || exit 1
-bash ./install.sh "$@"
+here="$(cd -- "$(dirname -- "$0")" && pwd)" || exit 1
+bash "$here/install.sh" "$@"
 status=$?
 if [[ $# -eq 0 && -t 0 ]]; then
   printf '\n'

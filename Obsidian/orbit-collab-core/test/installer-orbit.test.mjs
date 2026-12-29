@@ -239,6 +239,15 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     const plugin = path.join(target, ".obsidian", "plugins", "orbit");
     for (const file of BUILD_FILES) assert.ok(readFileSync(path.join(plugin, file)).equals(readFileSync(path.join(realBuild, file))), file);
     assert.notEqual(readFileSync(path.join(plugin, "main.js"), "utf8"), `// decoy orbit ${LABEL}\n`);
+    const caller = path.join(root, "Caller");
+    const relativeTarget = vault("Caller/relative-vault");
+    mkdirSync(path.join(downloaded, "relative-vault", ".obsidian"), { recursive: true });
+    writeFileSync(path.join(downloaded, "relative-vault", ".obsidian", "community-plugins.json"), '["decoy"]\n');
+    const decoyVault = tree(path.join(downloaded, "relative-vault"));
+    const relative = await launch(["--vault", "relative-vault", "--yes"], caller);
+    assert.equal(relative.code, 0, relative.out);
+    assert.ok(readFileSync(path.join(relativeTarget, ".obsidian", "plugins", "orbit", "main.js")).equals(readFileSync(path.join(realBuild, "main.js"))));
+    assert.deepEqual(tree(path.join(downloaded, "relative-vault")), decoyVault);
     const broken = vault("Launcher Broken", { files: { "plugins/orbit/data.json": '{"keep":1}\n' } });
     const before = tree(broken);
     rmSync(path.join(downloaded, "release.json"));
