@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fontChoices, resetInstalledFontCache } from "../../../../src/modules/export/pdf/layout.ts";
 import type { StillDocument } from "../../../../src/shared/still.ts";
 import {
   academicPaperTheme,
@@ -878,18 +877,11 @@ for (const [system, installed, body, heading, alternate] of [
   ["Linux", ["Noto Serif CJK SC", "Noto Sans CJK SC"], "Noto Serif CJK SC", "Noto Sans CJK SC", "SimSun"],
   ["phone with only a sans face", ["PingFang SC"], "PingFang SC", "PingFang SC", "Microsoft YaHei"],
   ["phone without named CJK fonts", [], "SimSun", "Microsoft YaHei", "Songti SC"],
+  ["Android", ["Noto Sans SC"], "Noto Sans SC", "Noto Sans SC", "SimSun"],
+  ["Linux with WenQuanYi", ["WenQuanYi Zen Hei"], "WenQuanYi Zen Hei", "WenQuanYi Zen Hei", "SimSun"],
   ["Mac", ["Songti SC", "PingFang SC", "SimSun"], "Songti SC", "PingFang SC", "SimSun"],
 ] as const) {
-  test(`export.word: Chinese headings, text, tables and numbering on ${system} use one available face per role`, async (t) => {
-    resetInstalledFontCache();
-    t.after(resetInstalledFontCache);
-    const canvas = {
-      font: "",
-      measureText() {
-        return { width: installed.some(name => this.font.includes(`"${name}"`)) ? 90 : 100 };
-      },
-    };
-    fontChoices(true, { createElement: () => ({ getContext: () => canvas }) } as unknown as Document);
+  test(`export.word: Chinese headings, text, tables and numbering on ${system} use one available face per role`, async () => {
     const doc: StillDocument = {
       meta: { language: "zh-CN" },
       blocks: [
@@ -898,7 +890,8 @@ for (const [system, installed, body, heading, alternate] of [
         { is: "table", head: ["航线", "船期"], align: ["left", "left"], rows: [["上海至广州", "周一"]] },
       ],
     };
-    const report = validateDocxPackage((await exportWord(doc, { theme: zhReportTheme })).bytes);
+    const result = await exportWord(doc, { theme: zhReportTheme, availableFonts: new Set(installed) });
+    const report = validateDocxPackage(result.bytes);
     assert.equal(report.ok, true, report.errors.join("\n"));
     const styles = findAll(report.xml.get("word/styles.xml")!, "w:style");
     for (const [id, expected] of Object.entries({ Normal: body, Heading1: heading, TableHeader: heading, TableCell: body })) {
@@ -910,6 +903,7 @@ for (const [system, installed, body, heading, alternate] of [
     const fonts = findAll(report.xml.get("word/fontTable.xml")!, "w:font");
     const entry = fonts.find(n => n.attrs["w:name"] === body)!;
     assert.equal(findAll(entry, "w:altName")[0]?.attrs["w:val"], alternate);
+    assert.equal(findAll(entry, "w:charset")[0]?.attrs["w:val"], "86");
   });
 }
 

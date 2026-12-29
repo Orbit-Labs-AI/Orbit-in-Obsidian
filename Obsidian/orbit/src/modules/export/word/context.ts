@@ -31,6 +31,7 @@ export type WordExportWarning = {
 
 export type WordExportOptions = {
   readonly theme?: StillTheme;
+  readonly availableFonts?: ReadonlySet<string>;
 };
 
 export type WordExportStats = {

@@ -277,7 +277,7 @@ export async function exportWord(
     };
   });
 
-  const east = eastAsianFonts(theme.fonts);
+  const east = eastAsianFonts(theme.fonts, options?.availableFonts);
   const externalStyles = buildStylesXml(theme, effectiveLanguage, east);
   const fontTableXml = buildFontTableXml(theme, east);
 
