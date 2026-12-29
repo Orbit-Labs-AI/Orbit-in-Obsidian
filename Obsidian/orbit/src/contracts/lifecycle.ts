@@ -119,7 +119,7 @@ const named = ({ path, paths }: { readonly path?: string | null | undefined; rea
 };
 export const archiveNote = operation({
   id: "lifecycle.archive", feature: "lifecycle.archive", does: "write", agent: "asks", uses: [files], name: away.options.archive,
-  what: { en: "Moves files and folders to the archive together with the records that the preview named. Pass its stamp, and its revisions as expect.", zh: "把文件和文件夹连同预览列出的关联内容移到归档。带上预览的 stamp，并把 expect 作为版本传入。" },
+  what: { en: "Moves files and folders to the archive together with the records that the preview named, as one act that ops.undo takes back. An archive folder of the same name is joined, a name that is taken gets the date, and links of other notes stay as they are. Pass the stamp of the preview, and its revisions as expect.", zh: "把文件和文件夹连同预览列出的关联内容移到归档，作为一次操作，可用 ops.undo 一起撤回。归档中已有同名文件夹时并入，名称被占用时加上日期，其他笔记里的链接不变。带上预览的 stamp，并把 expect 作为版本传入。" },
   input: shape({ ...confirmed, to: maybe(text(1000, { en: "A folder inside the archive; without it the former folders are kept", zh: "归档中的某个文件夹；不写则保留原来的目录" })) }),
   output: tickets, with: [ensureFile, archiveTask, archiveDecision], writes: lasting, refuses: { outdated },
   says: (input, language) => language === "zh" ? `归档${named(input, language)}及选中的关联内容` : `Archive ${named(input, language)} and the selected records`,
@@ -209,6 +209,13 @@ export const restoreNote = operation({
   writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back"] })], refuses: { outdated },
   says: (input, language) => language === "zh" ? `恢复${named(input, language)}及随行的关联内容` : `Restore ${named(input, language)} and what went along`,
   replaces: ["team/orbit-identity/operation/document.restore", "personal/orbit-personal/operation/document.restore", "personal/orbit-personal/operation/lifecycle.restore"],
+});
+/** The door for other views: split view hands over what is dropped on the archive, and Obsidian’s own Delete leads here. */
+export const openPreview = operation({
+  id: "lifecycle.open", feature: "lifecycle.preview-impact", does: "read", agent: "may", name: { en: "Open the preview", zh: "打开预览" },
+  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何更改。" },
+  input: shape({ action: actions, ...target }), output: shape({ shown: one({ here: { en: "Shown", zh: "已显示" }, offered: { en: "Offered; the person opens it", zh: "已提示，等本人打开" } }) }),
+  example: { input: { action: "archive", paths: ["Plans", "Notes/Old.md"] }, output: { shown: "here" } },
 });
 export const retryMove = operation({
   id: "lifecycle.retry", feature: "lifecycle.settle-and-retry", does: "write", agent: "may", name: { en: "Try again", zh: "重试" },
@@ -325,7 +332,7 @@ export const attachmentLists = setting({
 
 export const toBuild = {
   collections: [copied, kept], settings: [archiveDays, attachmentLists], events: [takenBack, retried, fileWent],
-  operations: { listFinds, listMoves, noteCopies, restoreNote, retryMove, settle },
+  operations: { listFinds, listMoves, noteCopies, openPreview, restoreNote, retryMove, settle },
   follows: {
     bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },
     again: { event: retried, runs: "everywhere", feature: "lifecycle.settle-and-retry" },
