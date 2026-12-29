@@ -2,6 +2,7 @@ import { checkServer, createServer, deleteServer, recordServerCheck, servers, up
 import type { Keys, OtherWay } from "../../contracts/auth.ts";
 import { net, surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context, type Eye, type Look, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { placeOf, reachAt } from "./address.ts";
 import { nameFor, readModels, type Server } from "./own.ts";
 
@@ -18,8 +19,8 @@ function addressFrom(typed: string): string {
   if (typeof place === "string") throw new Refusal(place, createServer.refuses[place]!);
   return place.address;
 }
-function nameIn(look: Look, wanted: string, own?: string): string {
-  const taken = new Set([...look.all(servers)].filter(({ key }) => key !== own).map(({ name }) => name));
+function nameIn(rows: Server[], wanted: string, own?: string): string {
+  const taken = new Set(rows.filter(({ key }) => key !== own).map(({ name }) => name));
   let name = wanted;
   for (let n = 2; taken.has(name); n += 1) name = `${wanted.slice(0, 56)} ${n}`;
   return name;
@@ -44,55 +45,61 @@ export function serverWay({ key: provider, name: providerName, address, keyed, m
 export function serverOperations(context: Context, { keys, accounts }: Ring) {
   let serial = 0;
   const gone = (): never => { throw new Refusal("gone", updateServer.refuses.gone); };
-  const whileCurrent = async (server: Server, signal: AbortSignal, ask: (signal: AbortSignal) => Promise<Found>): Promise<Found> => {
-    const stop = new AbortController(), timer = `server:${++serial}`;
-    const unwatch = context.live(servers, { where: row => row.key === server.key }, rows => {
-      if (rows[0]?.revision !== server.revision) stop.abort();
-    });
-    context.work.after(PATIENCE, timer, () => stop.abort());
-    try { return await ask(AbortSignal.any([signal, stop.signal])); }
-    finally { unwatch(); context.work.forget(timer); }
+  const mine = belongsTo(context), owned = (look: Look) => [...look.all(servers)].filter(mine);
+  const personal = ({ by }: Pick<Eye, "by">) => {
+    if (by.agent || by.person !== context.me) throw new Refusal("person-only", { en: "Only the owner can change or check a server.", zh: "只有本人可以修改或检查模型服务。" });
+  };
+  const at = (look: Eye | Tx, server: Server["key"]) => {
+    personal(look);
+    const row = look.get(servers, server);
+    return row && mine(row) ? row : gone();
+  };
+  const within = async (signal: AbortSignal, ask: (signal: AbortSignal) => Promise<Found>): Promise<Found> => {
+    const timeout = new AbortController(), timer = `server:${++serial}`;
+    context.work.after(PATIENCE, timer, () => timeout.abort());
+    try { return await ask(AbortSignal.any([signal, timeout.signal])); }
+    catch (error) {
+      if (signal.aborted || error instanceof Refusal && (error.code === "off" || error.code === "stopped" && !timeout.signal.aborted)) throw error;
+      return { trouble: "unreachable" };
+    } finally { context.work.forget(timer); timeout.abort(); }
   };
   return {
     createServer(tx: Tx, { address: typed, name, keyed }: Of<typeof createServer.input>) {
+      personal(tx);
       if (context.use(surroundings).form !== "computer") throw new Refusal("not-on-phone", createServer.refuses["not-on-phone"]);
-      if ([...tx.all(servers)].length >= MOST) throw new Refusal("too-many", createServer.refuses["too-many"]);
+      if (owned(tx).length >= MOST) throw new Refusal("too-many", createServer.refuses["too-many"]);
       const address = addressFrom(typed);
-      return { server: tx.create(servers, { name: nameIn(tx, name?.trim() || nameFor(address)), address, keyed: keyed ?? false, revision: 1, models: [] }) };
+      return { server: tx.create(servers, { name: nameIn(owned(tx), name?.trim() || nameFor(address)), address, keyed: keyed ?? false, revision: 1, models: [] }) };
     },
     updateServer(tx: Tx, { server, name, address: typed, keyed, models }: Of<typeof updateServer.input>) {
-      const row = tx.get(servers, server) ?? gone(), address = typed ? addressFrom(typed) : row.address, needs = keyed ?? row.keyed;
+      const row = at(tx, server), address = typed ? addressFrom(typed) : row.address, needs = keyed ?? row.keyed;
       tx.change(servers, server, {
-        address, keyed: needs, ...(name?.trim() && { name: nameIn(tx, name.trim(), server) }), ...(models && { models }),
+        address, keyed: needs, ...(name?.trim() && { name: nameIn(owned(tx), name.trim(), server) }), ...(models && { models }),
         ...((address !== row.address || needs !== row.keyed) && { revision: row.revision + 1, checked: null, trouble: null }),
       });
     },
     deleteServer: {
-      look: (_: Of<typeof deleteServer.input>, eye: Eye) => accounts(eye),
+      look: ({ server }: Of<typeof deleteServer.input>, eye: Eye) => { at(eye, server); return accounts(eye); },
       do(tx: Tx, { server }: Of<typeof deleteServer.input>, known: readonly AccountFacts[]) {
-        if (!tx.get(servers, server)) gone();
+        at(tx, server);
         if (known.some(({ provider }) => provider === server)) throw new Refusal("has-key", deleteServer.refuses["has-key"]);
         tx.delete(servers, server);
       },
     },
     checkServer: {
       async run({ server }: Of<typeof checkServer.input>, eye: Eye & Speaker) {
-        const row = eye.get(servers, server) ?? gone(), url = `${row.address}/models`;
+        const row = at(eye, server), url = `${row.address}/models`;
+        if (context.use(surroundings).form !== "computer") gone();
         const account = row.keyed ? (await accounts(eye)).find(one => one.provider === server && one.state === "ready") : undefined;
         const ring = row.keyed ? keys() : undefined;
         if (row.keyed && (!account || !ring)) throw new Refusal("no-key", checkServer.refuses["no-key"]);
         const modelServer = { id: server, revision: row.revision, ...(account && { account: account.account }) };
-        const ask = (headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Found> => whileCurrent(row, signal, async signal => {
-          let status: number, body = "";
-          try {
-            const answer = await context.use(net, eye).open({ url, modelServer, headers: { accept: "application/json", ...headers }, most: MOST_BYTES, why: checkServer.id }, signal), decoder = new TextDecoder();
-            for await (const piece of answer.out) body += decoder.decode(piece, { stream: true });
-            body += decoder.decode();
-            ({ status } = answer);
-          } catch (error) {
-            if (error instanceof Refusal && error.code === "off") throw error;
-            return { trouble: "unreachable" };
-          }
+        const ask = (headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Found> => within(signal, async signal => {
+          const { status, out } = await context.use(net, eye).open({ url, modelServer, headers: { accept: "application/json", ...headers }, most: MOST_BYTES, why: checkServer.id }, signal);
+          const decoder = new TextDecoder();
+          let body = "";
+          for await (const piece of out) body += decoder.decode(piece, { stream: true });
+          body += decoder.decode();
           if (status === 401 || status === 403) return { trouble: "refused" };
           const models = status === 200 ? readModels(body) : null;
           return models?.length ? { models } : { trouble: "no-list" };
@@ -105,7 +112,7 @@ export function serverOperations(context: Context, { keys, accounts }: Ring) {
     },
     recordServerCheck(tx: Tx, { server, revision, models: listed, trouble: problem }: Of<typeof recordServerCheck.input>) {
       if (tx.by !== context.own.by) throw new Refusal("not-allowed", recordServerCheck.refuses["not-allowed"]);
-      const row = tx.get(servers, server) ?? gone();
+      const row = at(tx, server);
       if (row.revision !== revision) return { models: row.models.length, trouble: row.trouble };
       const models = listed ? merged(row.models, listed) : row.models, trouble = problem ?? null;
       tx.change(servers, server, { models, checked: tx.now, trouble });

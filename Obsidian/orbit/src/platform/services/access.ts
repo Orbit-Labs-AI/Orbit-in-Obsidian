@@ -1,7 +1,7 @@
 import { deviceAccess, type Net, type NetOpening, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { accounts } from "../../contracts/auth.ts";
 import { start } from "../../contracts/config.ts";
-import { checkServer, consents, reserveRequest, servers } from "../../contracts/model.ts";
+import { checkServer, consents, reserveRequest, servers, status } from "../../contracts/model.ts";
 import { belongsTo } from "../../shared/model/profiles.ts";
 import { probes } from "../../contracts/crew.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
@@ -158,36 +158,51 @@ export class DeviceAccess {
     return AbortSignal.any(grant ? [who.signal, stop, grant.signal] : [who.signal, stop]);
   }
 
-  #server(who: ServiceCall, route: NonNullable<NetOpening["modelServer"]>, request: NetOpening, stop: AbortSignal) {
+  async #server(who: ServiceCall, route: NonNullable<NetOpening["modelServer"]>, request: NetOpening, stop: AbortSignal) {
     if (!this.#models || who.module !== "model" || who.by.person !== this.#models.orbit.person) throw closed();
     const { orbit: { me }, mine, signal } = this.#models;
     const row = me.get(servers, route.id);
     if (!row || !mine(row) || row.revision !== route.revision || row.keyed !== !!route.account) throw closed();
-    if (route.account) {
-      const account = me.get(accounts, route.account);
-      if (!account || !mine(account) || account.provider !== row.key || account.state !== "ready"
-        || !this.#keys.has("auth/" + route.account) || !request.headers?.authorization) throw closed();
-    }
+    const payer = route.account && me.get(accounts, route.account);
+    if (route.account && (!payer || !mine(payer) || payer.provider !== row.key || payer.state !== "ready"
+      || !this.#keys.has("auth/" + route.account) || !request.headers?.authorization)) throw closed();
     if (Object.keys(request.headers ?? {}).some(name => name !== "accept" && name !== "content-type" && !(row.keyed && name === "authorization"))) throw closed();
-    const live = this.#scope(who, AbortSignal.any([signal, stop]), row.keyed ? "key" : undefined);
-    const { consent } = route;
+    const revoked = new AbortController(), live = this.#scope(who, AbortSignal.any([signal, stop, revoked.signal]), row.keyed ? "key" : undefined);
+    const { consent } = route, account = route.account ?? `account:${row.key}`;
+    const approval = consent && [...me.all(consents)].find(one => mine(one) && one.account === account && one.model === consent.model
+      && (one.work ?? "answers") === consent.work && one.notice === consent.notice && one.read?.destination === request.url);
     if (!consent) {
       if (request.why !== checkServer.id || (request.method ?? "GET") !== "GET" || request.body !== undefined || request.url !== row.address + "/models"
         || who.by.agent || !who.pressed || who.operation !== checkServer.id || !who.takePress()) throw closed();
     } else {
       if (request.why !== reserveRequest.id || request.method !== "POST" || typeof request.body !== "function"
         || !consent.notice || !consent.model.startsWith(row.key + "/") || !request.url.startsWith(row.address + "/")) throw closed();
-      const account = route.account ?? `account:${row.key}`;
-      if (![...me.all(consents)].some(one => mine(one) && one.account === account && one.model === consent.model
-        && (one.work ?? "answers") === consent.work && one.notice === consent.notice && one.read?.destination === request.url)) throw closed();
+      if (!approval) throw closed();
+      const { out } = await me.call(status, { model: approval.model, work: approval.work ?? "answers" }, { signal: live });
+      if (out.blocked || out.terms?.account !== account || out.terms.notice !== approval.notice || out.terms.destination !== request.url) throw closed();
     }
+    const stillGranted = () => {
+      const server = me.get(servers, row.key);
+      if (!server || !mine(server) || server.revision !== row.revision || server.name !== row.name) return false;
+      if (payer) {
+        const current = me.get(accounts, payer.key);
+        if (!current || !mine(current) || current.state !== "ready" || current.revision !== payer.revision) return false;
+      }
+      return !approval || me.get(consents, approval.key)?.$.last.act === approval.$.last.act;
+    };
+    if (live.aborted || !stillGranted()) throw closed();
+    const check = () => { if (!stillGranted()) revoked.abort(); };
+    const watchers = [me.live(servers, { where: one => one.key === row.key }, check)];
+    if (payer) watchers.push(me.live(accounts, { where: one => one.key === payer.key }, check));
+    if (approval) watchers.push(me.live(consents, { where: one => one.key === approval.key }, check));
+    live.addEventListener("abort", () => { for (const stop of watchers) stop(); }, { once: true });
     return live;
   }
 
   net(service: Net): Bound<Net> {
     return { for: who => {
       const permission = rule(who).net;
-      let server: AbortSignal | undefined;
+      const activeServers = new Set<AbortSignal>();
       const usage = this.#usage?.module === who.module ? this.#usage : undefined;
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
         || permission === "connection" && this.#active.has("verify");
@@ -211,13 +226,16 @@ export class DeviceAccess {
         return this.#scope(who, stop, permission);
       };
       return {
-        get online() { return !who.signal.aborted && service.online && (ready() || server?.aborted === false); },
+        get online() { return !who.signal.aborted && service.online && (ready() || activeServers.size > 0); },
         get streams() { return service.streams; },
         fetch: async (request, stop) => service.fetch(request, authorize(request, stop, false)),
         open: async ({ modelServer, ...request }, stop) => {
           if (!modelServer) return service.open(request, authorize(request, stop, true));
-          server = this.#server(who, modelServer, request, stop);
-          return service.open(request, server);
+          const live = await this.#server(who, modelServer, request, stop);
+          if (live.aborted) throw closed();
+          activeServers.add(live);
+          live.addEventListener("abort", () => activeServers.delete(live), { once: true });
+          return service.open(request, live);
         },
       };
     } };

@@ -280,7 +280,7 @@ export const deleteServer = operation({
 const checkResult = shape({ models: whole(0, 200), trouble: orNull(one(serverTroubles)) });
 export const checkServer = operation({
   id: "model.check-server", feature: "model.own-server", does: "reach", inNotes: false, agent: "never", uses: [net],
-  says: ({ server }, language, nameOf) => language === "zh" ? `向“${nameOf(server)}”查询模型列表` : `Ask “${nameOf(server)}” for its model list`,
+  says: (_, language) => language === "zh" ? "向选定的服务查询模型列表" : "Ask the selected server for its model list",
   name: { zh: "检查自己的模型服务", en: "Check a model server of my own" },
   what: { zh: "问这个服务有哪些模型并记下来，不发送任何笔记内容，也不产生费用。", en: "Asks the server which models it has and notes them. Nothing of your notes is sent, and it costs nothing." },
   input: shape({ server }), output: checkResult,
