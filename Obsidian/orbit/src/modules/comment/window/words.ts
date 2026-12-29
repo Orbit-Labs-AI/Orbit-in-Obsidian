@@ -35,6 +35,7 @@ export const words = {
   resolved: ["已解决的讨论", "Resolved threads"],
   isResolved: ["这段讨论已解决，回复会重新打开它。", "This thread is resolved; a reply opens it again."],
   isResolvedPrivate: ["这段讨论已解决，回复会重新打开它。和你的私密笔记保存在一起。", "This thread is resolved; a reply opens it again. Kept with your private notes."],
+  countPassages: ["{n} 处原文", "{n} passages"],
   factOne: ["1 条评论", "1 comment"],
   factMany: ["{n} 条评论", "{n} comments"],
   factOnePrivate: ["1 条评论，和你的私密笔记保存在一起。", "1 comment, kept with your private notes."],

@@ -124,7 +124,15 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const deleter = deletedStamp ? whoOf(deletedStamp) : null;
     const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
 
+    const pointed = passages.forThread(row, canPoint);
+    const several = pointed.length > 1;
+    const changeStanding = writable && standing !== "resolved-unseen" ? {
+      icon: resolved ? "rotate-ccw" : "check",
+      label: resolved ? words.reopen : words.resolve,
+      onPress: pressStanding(resolved ? reopenThread : resolveThread, row),
+    } as const : null;
     const moreLines: Line[] = [];
+    if (several && changeStanding) moreLines.push({ id: "resolve", ...changeStanding });
     if (canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages) {
       moreLines.push({
         id: "add-passage",
@@ -144,14 +152,12 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     }
 
     const endActions: Child[] = [
-      ...(writable && standing !== "resolved-unseen"
+      ...(!several && changeStanding
         ? [h(UnfoldingAction, {
             key: "resolve",
-            icon: resolved ? "rotate-ccw" : "check",
             words: "shown",
             toward: "start",
-            label: resolved ? words.reopen : words.resolve,
-            onPress: pressStanding(resolved ? reopenThread : resolveThread, row),
+            ...changeStanding,
           })]
         : []),
       ...(moreLines.length > 0
@@ -198,7 +204,8 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
       h(ThreadPart, {
         key: thread,
         label: env.name.value ? fill(words.thread, { name: env.name.value }) : words.bare,
-        passages: passages.forThread(row, canPoint),
+        passages: pointed,
+        ...(several && !pointed.some(one => one.lost || one.says) ? { passageSummary: fill(words.countPassages, { n: pointed.length }) } : {}),
         entries: entriesController.build(row, visibleComments, view.deleted, {
           quotes: passages.quotes.value,
           jump: passages.jump,
