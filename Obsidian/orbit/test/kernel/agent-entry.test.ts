@@ -437,3 +437,35 @@ test("an alarm and its one-of-mine receipt name the agent that set it", { tags: 
   })());
   assert.deepEqual(receipts, heard);
 });
+
+test("a denied read or decision cannot filter the module’s shared index through the agent’s view", { tags: ["ops.check-access"] }, async () => {
+  const peek = operation({ ...base("peek"), id: "catalog.peek", does: "read", agent: "may", input: given });
+  const edit = operation({ ...base("edit"), id: "catalog.edit", does: "write", agent: "may", input: given, says: () => "edit", writes: [] });
+  const catalog = contract({ id: "catalog", name: words("catalog"), reads: [notes], operations: { peek, edit } });
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let ownerOnly = "", hidden = "";
+  const snapshots: string[][] = [];
+  const { world, run, me, make } = await setup([
+    drive(access, () => ({ guard: {
+      may: allow,
+      sees: (by: kernel.By, of: kernel.AnyCollection, key: string) => of !== notes || key !== hidden && (!by.agent || key !== ownerOnly),
+    } })),
+    drive(catalog, context => {
+      const lookup = (id: string, visible: kernel.Look) => {
+        snapshots.push([...context.all(notes)].map(row => row.title), [context.get(notes, id)?.title ?? "missing"]);
+        if (!visible.get(notes, id)) throw new kernel.Refusal("missing", words("missing"));
+      };
+      return { operations: {
+        peek: ({ id }: { id: string }, eye: kernel.Eye) => lookup(id, eye),
+        edit: (tx: kernel.Tx, { id }: { id: string }) => lookup(id, tx.visible),
+      } };
+    }),
+  ]);
+  ownerOnly = await make("mine");
+  hidden = await make("hidden from both");
+  for (const op of [peek, edit]) {
+    await assert.rejects(world.finish(run.call(op, { id: ownerOnly })), { code: "missing" });
+    await world.finish(me.call(op, { id: ownerOnly }));
+  }
+  assert.deepEqual(snapshots, Array.from({ length: 8 }, () => ["mine"]));
+});

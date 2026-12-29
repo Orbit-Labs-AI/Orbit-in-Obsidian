@@ -21,7 +21,7 @@ Reads run separately for each caller, even with the same key. A module that need
 
 ## What remains visible
 
-Inside a decision, use `tx.visible` for the caller’s view and `tx.all` for checks over all records. Declare dependencies in `Guard.reads` and avoid calling `sees` through its own lookups: after four nested checks the gate hides the record.
+Build a shared index from the module’s `context`, which reads as this device’s person even during an agent call. The run still records any private read. Use the operation’s `eye` or `tx.visible` to check what the caller may see before returning a result. Use `tx.all` for checks over all records. Declare dependencies in `Guard.reads` and avoid calling `sees` through its own lookups: after four nested checks the gate hides the record.
 
 `live` follows rows and `answer` follows a read operation. Draw synchronously and use the callback’s caller for automatic actions. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.
 

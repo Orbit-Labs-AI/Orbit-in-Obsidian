@@ -572,7 +572,8 @@ export class Orbit {
       return () => end.abort();
     };
     return {
-      ...this.#gate.look(by, signal, undefined, of => !!part && (part.owns(of) || !!part.of.guards), part && (() => this.#source(owner))), me: by.person, workspace: this.#workspace, signal,
+      ...this.#gate.look(by, signal, part && this.#gate.moduleReads(() => this.#source(owner)), of => !!part && (part.owns(of) || !!part.of.guards)),
+      me: by.person, workspace: this.#workspace, signal,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);
