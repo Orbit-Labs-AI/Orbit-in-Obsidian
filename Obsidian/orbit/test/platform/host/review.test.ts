@@ -1180,3 +1180,45 @@ test("a disk that does not answer keeps neither Obsidian from opening nor from q
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
 });
+test("a team marker in the new root makes a vault a team, and a solo store never gets one", { tags: ["runtime.solo-workspace-mode", "store.locate-folder"] }, async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes"), told: string[] = [];
+  await vault.mkdir("Orbit-Ob");
+  await vault.mkdir("Orbit-Ob/log");
+  await vault.mkdir("Orbit-Ob/log/me");
+  await vault.write("Orbit-Ob/log/me/2026-01-01.jsonl", "{}\n");
+  await vault.write("Orbit-Ob/README.md", "# Orbit");
+  assert.equal((await open()).kind, "solo");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), true);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await open()).kind, "team");
+  await vault.write("Orbit-Ob/team.json", "kept by hand");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), "kept by hand");
+  assert.deepEqual(told, []);
+});
+
+test("a team marker left in the earlier root counts, and an unwritable new root says so", { tags: ["store.locate-folder"] }, async () => {
+  const earlier = obsidian();
+  await earlier.mkdir("Orbit");
+  await earlier.write("Orbit/team.json", '{"schema":1}\n');
+  assert.equal((await location.workspace(earlier, ".obsidian", "Notes")).kind, "team");
+
+  const vault = obsidian(), told: string[] = [];
+  vault.write = async () => { throw new Error("EROFS"); };
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(told.length, 1);
+  assert.equal((await location.workspace(vault, ".obsidian", "Notes")).kind, "solo");
+});
+
+test("a team marker arriving in a solo vault pauses writes and restarts Orbit", { tags: ["store.locate-folder"] }, async () => {
+  const vault = obsidian();
+  let restarts = 0;
+  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Orbit-Ob");
+  await vault.write("Orbit-Ob/team.json", '{"schema":1}\n');
+  state.arrived("Orbit-Ob/team.json");
+  await new Promise(done => setTimeout(done, 20));
+  assert.equal(restarts, 1);
+  assert.equal(state.paused(), true);
+});
