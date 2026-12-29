@@ -8,7 +8,7 @@
 
 需要固定版式用于阅读或打印时选 PDF；需要对方在 Word 里继续编辑时选 Word；需要把笔记发到 GitHub、其他编辑器或邮件里时选 Markdown。
 
-在电脑上，打开笔记，按 Cmd+P（Windows 和 Linux 按 Ctrl+P）打开命令面板，运行**导出这篇笔记**、**将这篇笔记导出为 Word** 或**将这篇笔记导出为 Markdown**。也可以从功能区打开导出窗口，在窗口上方切换 PDF、Word 和 Markdown。若要把选中的文字或整篇笔记直接粘贴到邮件或聊天里且不带私有内容，可以从命令面板、编辑器菜单或文件菜单运行**复制为 Markdown**。保存 Word 或 Markdown 前，先在预览中查看省略或一并带出的内容。Mermaid 示意图和热力图会作为白底图片写入文件，与 Obsidian 的深浅色无关。点**导出**（Cmd+Enter，Windows 和 Linux 按 Ctrl+Enter）才会写入文件。
+在电脑上，打开笔记，按 Cmd+P（Windows 和 Linux 按 Ctrl+P）打开命令面板，运行**导出这篇笔记**、**将这篇笔记导出为 Word** 或**将这篇笔记导出为 Markdown**。也可以从笔记或文件夹的菜单打开导出窗口，在窗口上方切换 PDF、Word 和 Markdown。若要把选中的文字或整篇笔记直接粘贴到邮件或聊天里且不带私有内容，可以从命令面板、编辑器菜单或文件菜单运行**复制为 Markdown**。保存 Word 或 Markdown 前，先在预览中查看省略或一并带出的内容。Mermaid 示意图和热力图会作为白底图片写入文件，与 Obsidian 的深浅色无关。点**导出**（Cmd+Enter，Windows 和 Linux 按 Ctrl+Enter）才会写入文件。
 
 如果要用到的笔记或附件是私有的，或 Orbit 无法确认它们是否共享，Word 和 PDF 导出会停止。保存前 Orbit 会再检查一次。复制为 Markdown 时不会带上嵌入笔记的正文。要带上正文，请在导出 Markdown 文件时预览并核对要一同导出的笔记。
 

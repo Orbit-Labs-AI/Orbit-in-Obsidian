@@ -31,9 +31,9 @@ export const inDetails: PartCode = {
 };
 
 export const belowComment: BelowCode = {
-  draw(screen, stay) {
-    const { on } = screen.input as { on: Key };
-    mount(screen, stay, () => () => h(Button, { icon: "brain", label: pair(rememberThis.name), onPress: () => stay.call(rememberThis, { item: on }) }));
+  acts(stay, on, show) {
+    show(new Map(on.map(item => [item, [{ id: "remember", icon: "brain", name: rememberThis.name, quiet: true, run: async () => { await stay.call(rememberThis, { item }); } }]])));
+    return () => {};
   },
 };
 

@@ -137,7 +137,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const all = await make({ title: "Report on tides", status: "in-progress", subtasks: [{ title: "Secret line" }, { title: "Open line" }] }), [report, secret] = all;
     const are = (status: string) => until((all: TaskKey[], status: string) => all.every(key => detail.get(key)?.status === status), all.slice(1), status), said = () => screen.run(() => document.querySelector(".orbit-toast")!.textContent!);
     await open(report!);
-    await press("Done", 0);
+    await press("Done");
     await are("done");
     ok((await said()).includes("with 2 subtasks"), await said());
     await press("Undo");
@@ -184,8 +184,8 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(() => document.activeElement?.matches(".orbit-dialog button[data-tone='main']") === true);
     await screen.key("Alt+ArrowLeft");
     await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Order the labels");
-    await press("Add");
-    await press("Subtasks", -1);
+    await press("Subtasks");
+    await press("Add a subtask");
     await until(() => document.activeElement?.matches("input, textarea") === true);
     await screen.type("Ask the printer");
     await screen.key("Enter");
@@ -214,11 +214,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("who accepts is chosen with a press and with the keys, and the press of the person comes through the picker", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Report", assignees: [{ to: "person", person: "bob" }] }), chosen = (key: TaskKey, who: string) => detail.get(key)?.acceptor === who;
     await open(key!);
-    await press("2 more facts");
-    await press("Me");
+    await press("Acceptor: Me");
     await press("Bob Chen");
     await until(chosen, key!, "bob");
-    await press("Bob Chen");
+    await press("Acceptor: Bob Chen");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Me");
     await screen.key("Enter");
@@ -304,7 +303,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(key!);
     deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog *")].filter(one => { const { right, width } = one.getBoundingClientRect(); return width > 0 && right > innerWidth + 1; }).map(one => one.className)), []);
     const actions = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-action-row button")].map(one => { const { width, height } = one.getBoundingClientRect(); return { words: one.innerText.trim(), big: Math.min(width, height) >= 44 }; }));
-    deepStrictEqual(actions, ["Done", "Add", "All actions", "Add a subtask"].map(words => ({ words, big: true })));
+    deepStrictEqual(actions, ["Add a subtask", "Done", "All actions"].map(words => ({ words, big: true })));
   }, { width: 360, height: 740, touch: true }));
 
   test("a long text and two hundred subtasks open quickly, and a change of one fact leaves the text, the title and the rows as they stand", t => use(t, async ({ screen, make, open, until }) => {
@@ -334,7 +333,6 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("work-17 & work-18: a rejected estimate stays editable with its allowed range, Escape restores the old value, and estimates name working days", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Sized", estimate: 90 }), [oneDay] = await make({ title: "Quick", estimate: 1 });
     await open(oneDay!);
-    await press("1 more fact");
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("1 working day") && !document.querySelector(".orbit-dialog")!.textContent!.includes("1 working days"));
     await press("1 working day");
     const beside = (words: string) => until((words: string) => document.querySelector(".orbit-plain-field-unit")?.textContent === words, words);
@@ -349,7 +347,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(none);
 
     await open(key!);
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Estimate (working days)") && document.querySelector(".orbit-dialog")!.textContent!.includes("90 working days"));
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("90 working days"));
     await press("90 working days");
     await until(() => document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input') !== null);
     await screen.run(() => { const input = document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input')!; input.focus(); input.select(); });
@@ -406,7 +404,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("task.default-due: empty page shows the default due day, one press clears it, and creating keeps either the default or none", { tags: ["task.default-due"] }, t => use(t, async ({ screen, press, until }) => {
     const week = addDays(localDay(Date.now()), 7);
     await screen.run(() => detail.openNew());
-    await until(() => document.querySelector(".orbit-dialog") !== null && document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"] .orbit-unfolding-action') !== null);
+    await until(() => document.querySelector(".orbit-dialog") !== null && document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"] .orbit-property-list-line .orbit-unfolding-action') !== null);
     const before = await screen.run(() => {
       const line = document.querySelector<HTMLElement>('.orbit-dialog .orbit-property-list[data-along="row"]')!;
       const place = [...line.querySelectorAll<HTMLElement>(".orbit-property-list-line")].find(el => el.querySelector(".orbit-unfolding-action"))!;
@@ -420,7 +418,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("Clear due date");
     await until(() => {
       const line = document.querySelector<HTMLElement>('.orbit-dialog .orbit-property-list[data-along="row"]');
-      return Boolean(line && line.innerText.includes("No due date") && !line.querySelector(".orbit-unfolding-action"));
+      return Boolean(line && line.innerText.includes("No due date") && !line.querySelector(".orbit-property-list-line .orbit-unfolding-action"));
     });
     await screen.click(await screen.at(".orbit-dialog-title .standin-field"));
     await screen.type("Cleared due task");
@@ -430,7 +428,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run((k: TaskKey) => detail.get(k)?.due, firstKey), null);
 
     await screen.run(() => detail.openNew());
-    await until(() => document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"] .orbit-unfolding-action') !== null);
+    await until(() => document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"] .orbit-property-list-line .orbit-unfolding-action') !== null);
     await screen.click(await screen.at(".orbit-dialog-title .standin-field"));
     await screen.type("Default due task");
     await press("Create");
@@ -442,7 +440,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("task.default-due: under a finger no cross stands at the date, and its slip takes the date away", { tags: ["task.default-due"] }, t => use(t, async ({ screen, until, press }) => {
     await screen.media({ hover: "none", pointer: "coarse" });
     await screen.run(() => detail.openNew());
-    await until(() => document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"] .orbit-unfolding-action') !== null);
+    await until(() => document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"] .orbit-property-list-line .orbit-unfolding-action') !== null);
     for (const [w, h] of [[820, 1180], [1180, 820]] as const) {
       await screen.size(w, h, true);
       await screen.rest(60);
@@ -457,7 +455,6 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("W1: estimate draft survives reopen, Escape reverts and clears without closing dialog, foreign edit offers Keep mine / Take theirs, and click outside commits valid or preserves invalid", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Estimate draft", estimate: 17 });
     await open(key!);
-    await press("1 more fact");
     await press("17 working days");
     await until(() => document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input') !== null);
     await screen.run(() => { const input = document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input')!; input.focus(); input.select(); });
@@ -521,8 +518,8 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("W1: subtask draft typed into + popover survives click outside and reopen, can be added or thrown away, and clears on Escape", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Parent task" });
     await open(key!);
-    await press("Add");
-    await press("Subtasks", -1);
+    await press("Subtasks");
+    await press("Add a subtask");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Cleared child");
     await screen.key("Escape");
@@ -530,8 +527,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector(".orbit-popover") === null);
     strictEqual(await screen.run(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Cleared child")), false);
 
-    await press("Add");
-    await press("Subtasks", -1);
+    await press("Add a subtask");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Draft child");
     await outsideSlip(screen);
@@ -645,8 +641,8 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.type("Keep this comment draft");
     await until(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog .orbit-disclosure-body textarea.standin-field")?.value === "Keep this comment draft");
 
-    await press("Add");
-    await press("Subtasks", -1);
+    await press("Subtasks");
+    await press("Add a subtask");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Keep this subtask draft");
     await outsideSlip(screen);
@@ -659,8 +655,8 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.click(await screen.at(".orbit-dialog .standin-field"));
     await screen.type("Keep this reason draft");
 
-    await press("1 more fact");
-    await until(() => document.querySelector('.orbit-dialog [data-fold="facts"][aria-expanded="true"]') !== null);
+    await press("History");
+    await until(() => document.querySelector('.orbit-dialog [data-fold="detail.history"][aria-expanded="true"]') !== null);
     strictEqual(await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog .standin-field")?.value), "Keep this reason draft");
 
     await screen.run(async (item: TaskKey) => { await detail.open(item, undefined, "related"); }, key!);
@@ -681,8 +677,8 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("dialog redraw 2.2: forty subtasks typed one after another all appear and count as 0/40", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Forty children", estimate: 2 });
     await open(key!);
-    await press("Add");
-    await press("Subtasks", -1);
+    await press("Subtasks");
+    await press("Add a subtask");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     for (let n = 1; n <= 40; n += 1) {
       await screen.type(`Child ${n}`);

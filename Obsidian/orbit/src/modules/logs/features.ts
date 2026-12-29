@@ -30,6 +30,7 @@ export const features = [
     en: "Copy a report",
     what: "Copies a chosen slice of log entries, agent runs and current state for a report, omitting names, paths, titles and contents unless the person ticks them in.",
     platforms: { mobile: "another way: the options open in a sheet from below, and the text can be selected if the clipboard is not available" },
+    platformsZh: {"mobile":"选项从底部抽屉打开；剪贴板不可用时可以直接选中文本"},
   },
   {
     id: "logs.runs",
