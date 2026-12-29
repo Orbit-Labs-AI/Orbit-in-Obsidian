@@ -1,6 +1,26 @@
 import { isBuiltin } from "node:module";
 import type { Import } from "./imports.ts";
 
+const vaultMethods = new Set(["vault.read", "vault.cachedRead", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"]);
+
+// repo-08: privacy decisions stay in the note readers; host bridges only get their specific storage operations.
+const vaultReaders: Readonly<Record<string, readonly string[]>> = {
+  "src/modules/anchor/notes.ts": ["vault.read"],
+  "src/modules/review/state.ts": ["vault.read"],
+  "src/platform/services/files.ts": ["vault.read", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"],
+  "src/platform/services/image-copy.ts": ["vault.readBinary"],
+  "src/platform/services/themes.ts": ["vault.adapter.read"],
+  "src/platform/services/transfer.ts": ["vault.adapter.read"],
+  "src/platform/pages/adapter.ts": ["vault.read", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"],
+  "src/platform/host/protection.ts": ["vault.adapter.readBinary"],
+  "src/platform/export-adapter.ts": ["vault.adapter.read", "vault.cachedRead"],
+  "src/platform/word-adapter.ts": ["vault.readBinary"],
+};
+
+export function forbiddenRead(file: string, method: string) {
+  return vaultMethods.has(method) && !vaultReaders[file]?.includes(method);
+}
+
 export const hostPackages = [
   "obsidian", "@codemirror/autocomplete", "@codemirror/collab", "@codemirror/commands", "@codemirror/language",
   "@codemirror/lint", "@codemirror/search", "@codemirror/state", "@codemirror/view",

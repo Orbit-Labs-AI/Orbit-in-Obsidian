@@ -163,6 +163,24 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
 });
 
+test("vault reads must go through the checked reader, even via aliases", t => {
+  const root = fixture(t, {
+    "src/modules/index.ts": 'import "./a/main.ts";',
+    "src/modules/a/main.ts": [
+      "vault.read(file); app?.vault?.cachedRead?.(file); app.vault.readBinary(file);",
+      "vault.adapter.read(path); app.vault.adapter?.readBinary(path);",
+      "const v = app.vault; const { cachedRead: load } = v; load(file);",
+      "const { vault: { adapter: disk } } = app; disk['read'](path);",
+      "const reader = v.read; reader(file);",
+      "other.read(file);",
+    ].join("\n"),
+    "src/platform/services/files.ts": "app.vault.read(file);",
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("privacy-checked"));
+  assert.equal(errors.length, 8);
+  assert.ok(errors.every(error => error.startsWith("src/modules/a/main.ts:")));
+});
+
 test("unimported non-entry source files fail before import and pass once imported", t => {
   const root = fixture(t, {
     "src/main.ts": 'import "./modules/index.ts";',
