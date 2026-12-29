@@ -102,6 +102,42 @@ export function listTaken({ cuts }: Pick<Outgoing, "cuts">): readonly { readonly
 
 const MAX_FIXPOINT_PASSES = 6;
 
+function collectResolvedSpans(cuts: readonly Cut[], baseOffset: number, out: Span[]): void {
+  for (const item of mapCutsToTextSpans(cuts)) {
+    if (item.tFrom >= item.tTo) continue;
+    if (item.cut.goes !== undefined) {
+      out.push({ from: baseOffset + item.tFrom, to: baseOffset + item.tTo });
+    } else if (item.cut.does === "brought in" && item.cut.inner) {
+      const innerSpans: Span[] = [];
+      collectResolvedSpans(item.cut.inner.cuts, 0, innerSpans);
+      if (innerSpans.length === 0) continue;
+      const ownLines = item.cut.inner.text.split("\n");
+      const thereLines = item.cut.insert.split("\n");
+      const lineStarts: number[] = [];
+      const shifts: number[] = [];
+      let ownPos = 0;
+      let shift = 0;
+      for (let i = 0; i < ownLines.length; i++) {
+        lineStarts.push(ownPos);
+        shift += (thereLines[i]?.length ?? ownLines[i]!.length) - ownLines[i]!.length;
+        shifts.push(shift);
+        ownPos += ownLines[i]!.length + 1;
+      }
+      const mapPos = (p: number): number => {
+        let lo = 0;
+        let hi = lineStarts.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (lineStarts[mid]! <= p) lo = mid + 1;
+          else hi = mid;
+        }
+        return baseOffset + item.tFrom + p + (shifts[Math.max(0, lo - 1)] ?? 0);
+      };
+      for (const s of innerSpans) out.push({ from: mapPos(s.from), to: mapPos(s.to) });
+    }
+  }
+}
+
 function runOutgo(
   raw: string,
   ways: Ways | undefined,
@@ -122,11 +158,7 @@ function runOutgo(
   if (cuts.length > 0) {
     for (let round = 0; round < MAX_FIXPOINT_PASSES; round++) {
       const resolvedSpans: Span[] = [];
-      for (const item of mapCutsToTextSpans(cuts)) {
-        if (item.cut.goes !== undefined || item.cut.does === "brought in") {
-          resolvedSpans.push({ from: item.tFrom, to: item.tTo });
-        }
-      }
+      collectResolvedSpans(cuts, 0, resolvedSpans);
       const nextPass = runSinglePass(text, outTree, ways, ancestors, depth, isNested, resolvedSpans, runOutgo);
       if (nextPass.cuts.length === 0) break;
       const composed = composeCuts(text, cuts, nextPass.cuts);

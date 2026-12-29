@@ -5,9 +5,9 @@ import {
   CARD_WIDTH_SUFFIX, FILE_EXTS, MAX_EMBED_DEPTH, ORBIT_COMMENT, QUERY_LANGS, REVIEW_HOOKED_TYPE,
   REVIEW_OPENING_LINES, REVIEW_PLAIN_TITLE, REVIEW_PLAIN_TYPE, STANDALONE_ID_LINE, applyContainerPrefix,
   baseName, classifyTarget, collectFuturePctInfo, commentWhat, decodePct, escapeBracket, expandBlockCut, extOf,
-  extractFenceBody, extractRawDest, findFallbackFrontmatter, formatAttachmentInsert, formatMdDest, isWholeLine,
+  extractFenceBody, extractRawDestSpan, findFallbackFrontmatter, findLinkDefColon, formatAttachmentInsert, formatMdDest, isWholeLine,
   labelForRef, lineQuotePrefixBefore, normalizeRefLabel, orbitMarkWhat, parseImageLabel, refKey,
-  sortedSpansOverlap, summary, wellFormed, wikiWords, withoutKeep, type HtmlLimits,
+  snippetWays, sortedSpansOverlap, summary, wellFormed, wikiWords, withoutKeep, type HtmlLimits,
 } from "./helpers.ts";
 import { scanHtmlRegion } from "./html.ts";
 
@@ -58,7 +58,7 @@ export function runSinglePass(
 
   const cleanSnippet = (raw: string): string => {
     if (!raw) return "";
-    const cleaned = recurse(raw, withoutKeep(ways), ancestors, depth + 1, true);
+    const cleaned = recurse(raw, snippetWays(ways), ancestors, depth + 1, true);
     for (const f of cleaned.files) files.push(f);
     for (const n of cleaned.notes) addNote(n);
     return wellFormed(cleaned.text);
@@ -364,11 +364,14 @@ export function runSinglePass(
         const destSpan: Span = { from: closeBracket, to: tok.to };
         if (cls.kind === "web" || cls.kind === "empty") {
           if (!tok.embed && (tok.title === "card" || tok.title === "nocard")) {
-            const rawDest = extractRawDest(source, closeBracket + 1, tok.to - 1);
+            const { raw: rawDest } = extractRawDestSpan(source, closeBracket + 1, tok.to - 1);
             const widthMatch = CARD_WIDTH_SUFFIX.exec(tok.label);
             const cutFrom = widthMatch ? labelStart + widthMatch.index : closeBracket;
             addCut({ from: cutFrom, to: tok.to, insert: `](${rawDest})`, kind: "card-mark", does: "changed", what: tok.title });
             claimedSpans.push({ from: cutFrom, to: tok.to });
+          } else if (tok.title !== null) {
+            const { end: destEnd } = extractRawDestSpan(source, closeBracket + 1, tok.to - 1);
+            claimedSpans.push({ from: closeBracket, to: destEnd });
           } else {
             claimedSpans.push(destSpan);
           }
@@ -461,8 +464,15 @@ export function runSinglePass(
     if (loc.from < skipUntil || block.kind === "properties") continue;
 
     if (block.kind === "comment") {
-      const span = expandBlockCut(source, tree, block, loc.from, loc.to);
-      addCut({ from: span.from, to: span.to, insert: "", kind: "comment", does: "out", what: commentWhat(source.slice(loc.from, loc.to)) });
+      const rawComment = source.slice(loc.from, loc.to);
+      let end = loc.to;
+      if (rawComment.startsWith("%%") && !(rawComment.length >= 4 && rawComment.endsWith("%%"))) {
+        const info = getPctInfo();
+        const nextUnpaired = info.unpaired.find(at => at >= loc.to);
+        end = nextUnpaired !== undefined ? nextUnpaired + 2 : source.length;
+      }
+      const span = expandBlockCut(source, tree, block, loc.from, end);
+      addCut({ from: span.from, to: span.to, insert: "", kind: "comment", does: "out", what: commentWhat(source.slice(loc.from, end)) });
       skipUntil = Math.max(skipUntil, span.to);
       continue;
     }
@@ -471,7 +481,16 @@ export function runSinglePass(
       const isHooked = REVIEW_HOOKED_TYPE.test(block.type);
       const isPlain = !isHooked && loc.line - bodyStartLine < REVIEW_OPENING_LINES && REVIEW_PLAIN_TYPE.test(block.type) && REVIEW_PLAIN_TITLE.test(block.title);
       if (isHooked || isPlain) {
-        const cutTo = loc.own.to < source.length && source[loc.own.to] === "\n" ? loc.own.to + 1 : loc.own.to;
+        let end = loc.own.to;
+        while (end < loc.to) {
+          const lineStart = source[end] === "\n" ? end + 1 : end;
+          if (lineStart >= loc.to) break;
+          const nl = source.indexOf("\n", lineStart);
+          const lineEnd = nl < 0 || nl > loc.to ? loc.to : nl;
+          if (!/^[ \t]*>/.test(source.slice(lineStart, lineEnd))) break;
+          end = lineEnd;
+        }
+        const cutTo = end < source.length && source[end] === "\n" ? end + 1 : end;
         addCut({ from: loc.own.from, to: cutTo, insert: "", kind: "review", does: "out", what: summary(block.title || block.type, "review") });
         skipUntil = Math.max(skipUntil, cutTo);
         continue;
@@ -515,7 +534,9 @@ export function runSinglePass(
       } else if (cls.kind === "anchor-heading") {
         const dest = ways?.link?.(cls.ref) ?? null;
         if (dest !== null && dest !== block.address) {
-          const idx = source.slice(loc.from, loc.to).indexOf(block.address);
+          const rawDef = source.slice(loc.from, loc.to);
+          const colon = findLinkDefColon(rawDef);
+          const idx = rawDef.indexOf(block.address, colon >= 0 ? colon + 2 : 0);
           if (idx >= 0) {
             addCut({ from: loc.from + idx, to: loc.from + idx + block.address.length, insert: formatMdDest(dest), kind: "vault-link", does: "changed", what: summary(labelForRef(cls.ref)), goes: dest, ref: cls.ref });
           }
@@ -526,7 +547,7 @@ export function runSinglePass(
         const dest = fref ? (ways?.along?.(fref) ?? null) : nref ? (ways?.link?.(nref) ?? null) : null;
         if (dest !== null) {
           if (fref) files.push({ ref: fref, to: dest });
-          const colon = source.slice(loc.from, loc.to).indexOf("]:");
+          const colon = findLinkDefColon(source.slice(loc.from, loc.to));
           if (colon >= 0) {
             const ref = fref ?? nref!;
             addCut({ from: loc.from + colon + 2, to: loc.to, insert: " " + formatMdDest(dest), kind: fref ? "attachment" : "vault-link", does: "changed", what: summary(fref ? fref.target : labelForRef(nref!)), goes: dest, ref });
