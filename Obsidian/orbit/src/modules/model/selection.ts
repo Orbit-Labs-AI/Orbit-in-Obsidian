@@ -126,7 +126,7 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
     });
     if (!found.ok) {
       if (found.code === "hard-output-limit-unsupported") {
-        const min = minEnforcedOutputTokens(model as Parameters<typeof minEnforcedOutputTokens>[0], level as PiThinkingLevel | undefined);
+        const min = minEnforcedOutputTokens(model, level as PiThinkingLevel | undefined);
         if (min > 1 && longest > 0 && longest < min) {
           return min === 16
             ? blockedBy(found.code, "这个模型的一次回答上限请选择 0（由模型决定），或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model (0 lets the model decide).")

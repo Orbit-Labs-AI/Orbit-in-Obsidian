@@ -18,7 +18,10 @@ import type {
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 const ANTHROPIC_BUDGET_MIN_OUTPUT_TOKENS = 1025;
 
-export function minEnforcedOutputTokens(model: PiChatModel, thinkingLevel?: PiThinkingLevel): number {
+export function minEnforcedOutputTokens(
+  model: Pick<PiChatModel, "api" | "reasoning" | "supportedThinkingLevels">,
+  thinkingLevel?: PiThinkingLevel,
+): number {
   if (model.api === "openai-responses") return OPENAI_RESPONSES_MIN_OUTPUT_TOKENS;
   if (
     model.api === "anthropic-messages" &&

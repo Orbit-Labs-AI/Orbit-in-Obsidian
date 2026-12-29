@@ -21,34 +21,170 @@ export class Asking {
   readonly parsed: Record<string, any>;
   readonly headers: Readonly<Record<string, string>>;
   readonly path: string;
+  readonly provider: StandInName;
   left = false;
   readonly #pieces: (Uint8Array | null)[] = [];
   #more = Promise.withResolvers<void>();
   #length = 0;
+  #started = false;
+  #blockIndex = 0;
+  #openBlock: { readonly index: number; readonly kind: "text" | "thinking"; readonly id: string; text: string } | undefined;
 
-  constructor(path: string, headers: Readonly<Record<string, string>>, body: string, signal: AbortSignal) {
+  constructor(path: string, headers: Readonly<Record<string, string>>, body: string, signal: AbortSignal, provider: StandInName = "google") {
     this.path = path;
     this.headers = headers;
     this.body = body;
+    this.provider = provider;
     this.parsed = JSON.parse(body) as Record<string, any>;
     signal.addEventListener("abort", () => { this.left = true; this.#more.resolve(); }, { once: true });
   }
 
-  say(text: string): void { this.#length += text.length; this.#part({ text }); }
-  think(text: string): void { this.#length += text.length; this.#part({ text, thought: true }); }
-  call(operation: string, input: Readonly<Record<string, unknown>>): void { this.#length += 1; this.#part({ functionCall: { name: "invoke", args: { operation, input } } }); }
+  say(text: string): void {
+    this.#length += text.length;
+    if (this.provider === "google") return this.#part({ text });
+    if (this.provider === "anthropic") {
+      this.#ensureStarted();
+      if (this.#openBlock?.kind !== "text") {
+        this.#closeBlock();
+        const index = this.#blockIndex++;
+        this.#openBlock = { index, kind: "text", id: `blk_${index}`, text: "" };
+        this.#event("content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } });
+      }
+      this.#openBlock.text += text;
+      return this.#event("content_block_delta", { type: "content_block_delta", index: this.#openBlock.index, delta: { type: "text_delta", text } });
+    }
+    this.#ensureStarted();
+    if (this.#openBlock?.kind !== "text") {
+      this.#closeBlock();
+      const index = this.#blockIndex++, id = `msg_${index}`;
+      this.#openBlock = { index, kind: "text", id, text: "" };
+      this.#send({ type: "response.output_item.added", output_index: index, item: { id, type: "message", role: "assistant", status: "in_progress", content: [] } });
+    }
+    this.#openBlock.text += text;
+    this.#send({ type: "response.output_text.delta", item_id: this.#openBlock.id, output_index: this.#openBlock.index, content_index: 0, delta: text });
+  }
+
+  think(text: string): void {
+    this.#length += text.length;
+    if (this.provider === "google") return this.#part({ text, thought: true });
+    if (this.provider === "anthropic") {
+      this.#ensureStarted();
+      if (this.#openBlock?.kind !== "thinking") {
+        this.#closeBlock();
+        const index = this.#blockIndex++;
+        this.#openBlock = { index, kind: "thinking", id: `blk_${index}`, text: "" };
+        this.#event("content_block_start", { type: "content_block_start", index, content_block: { type: "thinking", thinking: "" } });
+      }
+      this.#openBlock.text += text;
+      return this.#event("content_block_delta", { type: "content_block_delta", index: this.#openBlock.index, delta: { type: "thinking_delta", thinking: text } });
+    }
+    this.#ensureStarted();
+    if (this.#openBlock?.kind !== "thinking") {
+      this.#closeBlock();
+      const index = this.#blockIndex++, id = `rs_${index}`;
+      this.#openBlock = { index, kind: "thinking", id, text: "" };
+      this.#send({ type: "response.output_item.added", output_index: index, item: { id, type: "reasoning", summary: [] } });
+    }
+    this.#openBlock.text += text;
+    this.#send({ type: "response.reasoning_summary_text.delta", item_id: this.#openBlock.id, output_index: this.#openBlock.index, summary_index: 0, delta: text });
+  }
+
+  call(operation: string, input: Readonly<Record<string, unknown>>): void {
+    this.#length += 1;
+    if (this.provider === "google") return this.#part({ functionCall: { name: "invoke", args: { operation, input } } });
+    this.#ensureStarted();
+    this.#closeBlock();
+    const index = this.#blockIndex++, args = JSON.stringify({ operation, input });
+    if (this.provider === "anthropic") {
+      this.#event("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: `toolu_${index}`, name: "invoke", input: {} } });
+      this.#event("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: args } });
+      return this.#event("content_block_stop", { type: "content_block_stop", index });
+    }
+    const id = `fc_${index}`, callId = `call_${index}`;
+    this.#send({ type: "response.output_item.added", output_index: index, item: { id, call_id: callId, type: "function_call", name: "invoke", arguments: "" } });
+    this.#send({ type: "response.function_call_arguments.delta", item_id: id, output_index: index, delta: args });
+    this.#send({ type: "response.output_item.done", output_index: index, item: { id, call_id: callId, type: "function_call", name: "invoke", arguments: args } });
+  }
+
   end(counted: Counted | null = {}, why = "STOP"): void {
     const { read = Math.ceil(this.body.length / 4), written = Math.ceil(this.#length / 4), thinking = 0 } = counted ?? {};
-    this.#send({
-      candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: why, index: 0 }],
-      ...(counted && { usageMetadata: { promptTokenCount: read, candidatesTokenCount: written, thoughtsTokenCount: thinking, totalTokenCount: read + written + thinking } }),
-    });
+    if (this.provider === "google") {
+      this.#send({
+        candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: why, index: 0 }],
+        ...(counted && { usageMetadata: { promptTokenCount: read, candidatesTokenCount: written, thoughtsTokenCount: thinking, totalTokenCount: read + written + thinking } }),
+      });
+      return this.#push(null);
+    }
+    if (this.provider === "anthropic") {
+      this.#ensureStarted(counted ? read : 0, counted ? 1 : 0);
+      this.#closeBlock();
+      const stopReason = why === "STOP" ? "end_turn" : why === "MAX_TOKENS" ? "max_tokens" : why;
+      this.#event("message_delta", {
+        type: "message_delta",
+        delta: { stop_reason: stopReason, stop_sequence: null },
+        ...(counted ? {
+          usage: {
+            input_tokens: read,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            output_tokens: written + thinking,
+            ...(thinking > 0 ? { output_tokens_details: { thinking_tokens: thinking } } : {}),
+          },
+        } : {}),
+      });
+      this.#event("message_stop", { type: "message_stop" });
+      return this.#push(null);
+    }
+    this.#ensureStarted();
+    this.#closeBlock();
+    const usage = counted ? {
+      input_tokens: read,
+      input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+      output_tokens: written + thinking,
+      output_tokens_details: { reasoning_tokens: thinking },
+      total_tokens: read + written + thinking,
+    } : undefined;
+    if (why === "MAX_TOKENS") {
+      this.#send({ type: "response.incomplete", response: { id: "resp_standin", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], ...(usage ? { usage } : {}) } });
+    } else {
+      this.#send({ type: "response.completed", response: { id: "resp_standin", status: "completed", output: [], ...(usage ? { usage } : {}) } });
+    }
     this.#push(null);
   }
   cut(): void { this.left = true; this.#more.resolve(); }
   raw(bytes: Uint8Array): void { this.#push(bytes); }
 
+  #ensureStarted(read = Math.ceil(this.body.length / 4), output = 1): void {
+    if (this.#started) return;
+    this.#started = true;
+    if (this.provider === "anthropic") {
+      this.#event("message_start", {
+        type: "message_start",
+        message: {
+          id: "msg_standin", type: "message", role: "assistant", model: String(this.parsed.model ?? "claude-opus-5-6"),
+          content: [], stop_reason: null, stop_sequence: null,
+          usage: { input_tokens: read, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: output },
+        },
+      });
+    } else if (this.provider === "openai") {
+      this.#send({ type: "response.created", response: { id: "resp_standin", status: "in_progress", output: [] } });
+    }
+  }
+  #closeBlock(): void {
+    const block = this.#openBlock;
+    if (!block) return;
+    this.#openBlock = undefined;
+    if (this.provider === "anthropic") {
+      this.#event("content_block_stop", { type: "content_block_stop", index: block.index });
+    } else if (this.provider === "openai") {
+      const item = block.kind === "text"
+        ? { id: block.id, type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: block.text }] }
+        : { id: block.id, type: "reasoning", summary: [{ type: "summary_text", text: block.text }] };
+      this.#send({ type: "response.output_item.done", output_index: block.index, item });
+    }
+  }
   #part(part: object): void { this.#send({ candidates: [{ content: { role: "model", parts: [part] }, index: 0 }] }); }
+  #event(event: string, payload: object): void { this.#push(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)); }
   #send(payload: object): void { this.#push(new TextEncoder().encode(`data: ${JSON.stringify(payload)}\r\n\r\n`)); }
   #push(piece: Uint8Array | null): void { this.#pieces.push(piece); this.#more.resolve(); }
 
@@ -87,7 +223,9 @@ export class StandInProviders {
     const say = (status: number, body: unknown, more: Readonly<Record<string, string>> = {}): NetResponse => ({
       status, headers: { "content-type": "application/json", ...more }, body: new TextEncoder().encode(typeof body === "string" ? body : JSON.stringify(body)),
     });
-    const answers = provider === "google" && pathname.endsWith(":streamGenerateContent");
+    const answers = (provider === "google" && pathname.endsWith(":streamGenerateContent"))
+      || (provider === "anthropic" && pathname === "/v1/messages")
+      || (provider === "openai" && pathname === "/v1/responses");
     if (!provider || !answers && pathname !== lists[provider]) return say(404, { error: "nothing here" });
     const key = heads[provider](headers);
     this.asked.push({ provider, key });
@@ -104,7 +242,7 @@ export class StandInProviders {
       const status = this.#refusal;
       this.#refusal = undefined;
       if (status !== undefined) return say(status, { error: { message: `refused, you sent ${key}` } });
-      const asking = new Asking(url.slice(url.indexOf(host) + host.length), headers, String(body), signal);
+      const asking = new Asking(url.slice(url.indexOf(host) + host.length), headers, String(body), signal, provider);
       this.answers.push(asking);
       const waiting = this.#waiting.shift();
       if (waiting) { this.#taken++; waiting(asking); }
