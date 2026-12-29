@@ -150,6 +150,8 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
       return row.status === "todo" && !board.all().some(other => other.parent === key) && document.querySelector(`[data-id="${key}"]`);
     })![0]);
     const leafSel = lineOf(keys.get(leafId)!);
+    await screen.run((sel: string) => { document.querySelector(sel)!.scrollIntoView({ block: "center" }); }, leafSel);
+    await screen.rest(120);
     await screen.click(await screen.at(`${leafSel} .orbit-unfolding-action`));
     await clickText(screen, "Archive");
     await until(screen, "task archived", (id: string) => board.get(id).archived === true, leafId);
@@ -277,7 +279,8 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
 
     await screen.key("Control+z");
     await until(screen, "Mod+Z undoes move", (id: string) => board.get(id).status === "todo", movableId);
-    await until(screen, "card back in todo column", (sel: string) => Boolean(document.querySelector(`[data-lane="todo"] ${sel}`)), movableSel);
+    await until(screen, "the card is back in its column", (sel: string) => Boolean(document.querySelector(sel)?.closest('[data-lane="todo"]')), movableSel);
+    await screen.rest(120);
 
     await screen.run((sel: string) => {
       const card = document.querySelector<HTMLElement>(sel)!;
