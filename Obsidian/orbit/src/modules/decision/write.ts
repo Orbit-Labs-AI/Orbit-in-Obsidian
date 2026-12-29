@@ -5,7 +5,7 @@ import {
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
-import { answerId, blocked, breakerOf, eligible, ownerOf, poll, settled } from "./poll.ts";
+import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
@@ -39,7 +39,7 @@ const prepared: readonly string[] = ["points", "background", "related", "follows
 export function mayChangeDecision(change: DecisionChange, by: Actor): May {
   const denied = (code: keyof typeof decisionRefusals) => ({ yes: false, code, says: decisionRefusals[code] } as const);
   const yes = { yes: true } as const;
-  if (!by.solo && (!by.person.trim() || by.person === "unknown")) return denied("unknown-person");
+  if (!by.solo && !known(by.person)) return denied("unknown-person");
   if (change.is === "create") {
     const { set } = change;
     if (set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
@@ -168,7 +168,7 @@ function ready(row: Decision, now: string) {
 
 function active(tx: Tx, key: DecisionKey, wording?: string) {
   const row = read(tx, key);
-  if (!tx.by.person.trim() || tx.by.person === "unknown") refuse("unknown-person");
+  if (!known(tx.by.person)) refuse("unknown-person");
   if (row.archived) refuse("archived");
   if (blocked(row)) refuse("competing");
   if (wording !== undefined && wordingOf(row) !== wording) refuse("reworded");
@@ -309,7 +309,7 @@ export function writes(device: string, team: boolean): Writes {
             return said(decision);
           }
           if (current.state === "decided" && current.count.decidedBy === "votes" && current.outcome) {
-            if (current.outcome.words !== words?.trim() || current.outcome.options.length !== outcome.length ||
+            if ((current.outcome.words ?? "") !== (words?.trim() ?? "") || current.outcome.options.length !== outcome.length ||
               current.outcome.options.some((id, i) => outcome[i] !== id)) refuse("decided");
             tx.change(decisions, decision, { ...reason !== undefined && { reason }, ...again !== undefined && { again } });
             return said(decision);

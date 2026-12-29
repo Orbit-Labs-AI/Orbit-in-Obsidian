@@ -57,6 +57,7 @@ export function waitingReviews(context: Context, getRegister: () => Promise<File
           due: null,
           from: req && (req.agent || !solo) ? { person: req.by, agent: req.agent } : null,
           revision: merged.primary.$.revision,
+          private: group.some(row => row.$.private) || look.get(registeredFiles, fileKey)?.$.private === true,
         });
       }
       return { entries };

@@ -9,7 +9,8 @@ import { countDecision, type BallotEvent, type CountedBallot, type ExtensionAct,
 
 export const ownerOf = (row: Decision) => authorOf(row.$.made)?.person ?? "";
 export const breakerOf = (row: Decision) => row.tieBreaker || ownerOf(row);
-export const eligible = (row: Decision, person: string) => !!person && (!row.voters.length || row.voters.includes(person));
+export const known = (person: string) => !!person.trim() && person !== "unknown";
+export const eligible = (row: Decision, person: string) => known(person) && (!row.voters.length || row.voters.includes(person));
 export const answerId = (row: Decision, outcome: Outcome) => digest(JSON.stringify([row.asked, outcome.options, outcome.words]));
 export const blocked = (row: Decision) => row.$.open.some(one => !("field" in one) || !["points", "background", "related", "follows", "priority"].includes(one.field.split("/")[0]!));
 type Evidence = { readonly wrote: (of: typeof decisions, key: DecisionKey, field: FieldOf<typeof decisions>, member?: string) => Stamp | null };

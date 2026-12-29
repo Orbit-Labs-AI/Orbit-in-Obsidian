@@ -33,6 +33,7 @@ const found = {
   since: orNull(moment({ zh: "从什么时候开始等", en: "Since when it has waited" })), due: orNull(text(10, { zh: "截止日期", en: "The due date" })),
   from: orNull(fromWhom, { zh: "谁在等；个人空间里只写 Agent", en: "Who waits; alone only an agent is named" }),
   revision: orNull(text<Revision>(1_600)),
+  private: flag({ zh: "只有本人能看到", en: "Only the person can see it" }),
 };
 const foundEntry = shape(found);
 export type Found = Of<typeof foundEntry>;

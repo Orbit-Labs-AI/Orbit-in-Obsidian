@@ -37,6 +37,7 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
         kind: "decide", item: row.key, title: row.question, line: context.say(lines[reason]), where: null,
         since: row.asked ?? writtenAt(row.$.made), due, revision: row.$.revision.length <= 1_600 ? row.$.revision : null,
         from: author && (!solo || author.agent) ? { person: author.person, agent: author.agent?.id ?? null } : null,
+        private: row.$.private,
       });
     }
     return { entries, next: Number.isFinite(next) ? new Date(next).toISOString() : null };
@@ -44,7 +45,7 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
   steps(one, stay) {
     if (stay.workspace.kind !== "team" || !one.revision) return [];
     const row = stay.get(decisions, one.item as DecisionKey);
-    if (!row || row.$.revision !== one.revision || row.several || row.archived) return [];
+    if (!row || row.$.revision !== one.revision || row.several || row.archived || links(stay.all(decisions)).has(row.key)) return [];
     const shown = showPoll(row, poll(row, stay, context.now()), stay.me, true);
     if (shown.reminder !== "vote" && shown.reminder !== "revote") return [];
     const item = { key: row.key, title: row.question, revision: row.$.revision }, wording = wordingOf(row);

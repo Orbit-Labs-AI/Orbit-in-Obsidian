@@ -28,7 +28,7 @@ async function inbox(team: boolean) {
   const by = team ? me : orbit.as({ person: me.me, agent: { id: "helper" } }, "agent");
   const decision = (await world.finish(by.call(createDecision, { question: "Which press?", options: [{ words: "North" }, { words: "South" }] }))).out.decisions[0]!;
   const get = async () => (await world.finish(me.call(getDecision, { decision }))).out;
-  return { me, world, decision, get, source: take, read, press: () => orbit.press() };
+  return { me, orbit, world, decision, get, source: take, read, press: () => orbit.press() };
 }
 
 test("an Inbox vote is bound to the displayed wording, requires a press, and disappears on success", { tags: ["decision.reminders","decision.vote"] }, async () => {
@@ -50,6 +50,18 @@ test("an Inbox vote is bound to the displayed wording, requires a press, and dis
   await world.finish(me.call(current.by, current.input, { expect: current.expect, press: press() }));
   assert.equal((await read()).entries.length, 0);
   assert.equal((await get()).poll!.ballots[0]!.labels[0], "South");
+});
+
+test("nobody unknown is asked to vote, and a replaced vote offers no answer", { tags: ["decision.reminders","decision.rights"] }, async () => {
+  const { me, orbit, world, decision, get, read, source, press } = await inbox(true);
+  await world.finish(me.call(startVote, { decision }, { press: press() }));
+  const [entry] = (await read()).entries;
+  assert.equal(entry!.private, false);
+  assert.deepEqual((await source.read(orbit.as({ person: "unknown" }, "window"))).entries, []);
+  const steps = async () => source.steps!({ ...entry!, revision: (await get()).revision, source: "decision.waiting", read: false, until: null }, me);
+  assert.equal((await steps()).length, 2);
+  await world.finish(me.call(createDecision, { question: "Which one instead?", replaces: [decision] }));
+  assert.equal((await steps()).length, 0);
 });
 
 test("a question prepared by my agent leaves the Inbox on decision and returns before the day to look again", { tags: ["decision.reminders","decision.again"] }, async () => {
