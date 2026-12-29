@@ -155,7 +155,7 @@ export interface ProcessOpenCommand {
   readonly program: string;
   readonly args: readonly string[];
   readonly cwd?: string;
-  readonly files?: Readonly<Record<string, string>>;
+  readonly files?: Readonly<Record<string, string | Uint8Array>>;
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -335,9 +335,27 @@ export const printing: Service<Printing> = service<Printing>("printing", {
 }, "named");
 
 /** The words a PDF holds, page by page. */
+export interface PdfPageImage {
+  readonly page: number;
+  readonly image: Uint8Array;
+}
+
+export interface Ocr {
+  readonly kind: string;
+  supported(): Promise<boolean>;
+  recognize(image: Uint8Array, signal: AbortSignal): Promise<string>;
+}
+
+export const ocr = service<Ocr>("ocr", {
+  en: "Reading words inside pictures on this computer is not available here.",
+  zh: "此设备不支持在本机识别图片中的文字。",
+}, "named");
+
 export interface Pdf {
   /** Gives one entry for every page in reading order. Refuses with the codes of `search.list-excerpts`: locked, damaged, too-large, stopped. */
   read(bytes: Uint8Array, signal: AbortSignal): AsyncIterable<{ readonly page: number; readonly text: string }>;
+  /** Renders only the pages asked for into PNG images in one pass, in reading order. */
+  render?(bytes: Uint8Array, pages: readonly number[], signal: AbortSignal): Promise<readonly PdfPageImage[]>;
 }
 
 export const pdf: Service<Pdf> = service<Pdf>("pdf", {
