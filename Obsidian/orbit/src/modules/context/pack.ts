@@ -107,8 +107,8 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     const text = [...order].flatMap(line => line ? [(line === focus ? "[focus] " : "") + line.text] : []);
     if (!text.length) throw new Refusal("missing", "Not found");
     packet.add({
-      address: row.key, why, seen, kind: "thread", title: row.resolved ? "Resolved discussion" : "Discussion",
-      private: hidden, revision: row.revision, changed: !!seen && seen !== row.revision,
+      address: row.key, why, seen, kind: "thread", title: row.resolved ? "Resolved thread" : "Thread",
+      private: hidden, revision: row.revision, changed: !!seen && seen !== row.revision && !row.current.includes(digest(seen)),
     }, text, "\n\n", "replies");
     if (row.anchored) packet.omit("passage", row.key, "unavailable", "anchor lookup unavailable");
     else if (row.on && why !== "around") parents.push(related(row.on, "parent"));

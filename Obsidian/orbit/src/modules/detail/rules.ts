@@ -57,7 +57,7 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
   for (const [name, field] of Object.entries(data.fields)) {
     if (!holds(field, workspace) || said.has(name) || ["title", "path", "text", "rows"].includes(field.in)) continue;
     if (field.in === "advanced") advanced.push(name);
-    else if (hasValue(values[name]) || field.shown === "always") facts.push(name);
+    else if (hasValue(values[name]) || field.shown === "always" || (values[name] === null && !field.write && field.empty)) facts.push(name);
     else if (field.write && may(name)) add.push(name);
   }
   const inOrder = Object.entries(parts).filter(([, part]) => holds(part, workspace)).sort(([a, x], [b, y]) => x.order - y.order || (a < b ? -1 : 1));

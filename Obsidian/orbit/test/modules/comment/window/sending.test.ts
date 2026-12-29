@@ -1,8 +1,9 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { commentOf, commentRefusals, comments, commentModule, createComment, draftOf, reopenThread, resolveThread, threads, type ThreadKey } from "../../../../src/contracts/comment.ts";
+import { parts } from "../../../../src/contracts/detail.ts";
 import { drafts, editorModule, setDraft, type PickedItem, type Sending } from "../../../../src/contracts/editor.ts";
-import type { Key } from "../../../../src/kernel/index.ts";
+import type { Draw, Key } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { draftedOn, replyIn, startOn } from "../../../../src/modules/comment/window/sending.ts";
 import { Device, World } from "../../../kit/world/world.ts";
@@ -14,6 +15,28 @@ const HARBOUR = "file:k7m2q9xd4p" as Key, TIDE = "file:t1d3tab1es" as Key;
 const sending = (key: string, picks: readonly PickedItem[] = [], lapsed: readonly PickedItem[] = []): Sending => ({ key, picks, lapsed, base: undefined, action: "send", question: "none" });
 const open = async (world: World, device: Device) => { await device.open(); await world.finish(device.orbit.part("comment").start()); };
 const opened = async (seed: number) => { privacy = "shared"; const world = new World(seed), device = new Device(world, [editor, comment]); await open(world, device); return { world, device }; };
+
+test("the comments part opens at a reply only on the task that owns it", { tags: ["comment.in-item"] }, async () => {
+  const world = new World(), inputs: unknown[] = [];
+  const draw: Draw = screen => { inputs.push(screen.input); };
+  const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ draw, privacy: () => "shared" }) }) }]);
+  await open(world, device);
+  try {
+    const { me } = device.orbit, item = "task:bridge";
+    const { out: { thread } } = await world.finish(me.call(createComment, { on: { item }, text: "Where?" }));
+    await world.finish(replyIn(me, thread).send("Here", sending("answer")));
+    const comment = commentOf("answer"), at = "comments/" + comment;
+    let show: Draw | undefined;
+    const stop = me.items(parts, all => { show = all.find(one => one.id === "comments")?.code?.draw; });
+    await world.run();
+    stop();
+    ok(show, "the task takes a comments part");
+    for (const task of [item, "task:other"]) await show({ input: { item: task, at } } as Parameters<Draw>[0], me);
+    deepStrictEqual(inputs, [{ on: item, thread, comment, embedded: true }, { on: "task:other", embedded: true }]);
+  } finally {
+    await device.close();
+  }
+});
 
 test("a sending makes one thread on its note, and pressed again or sent again after a restart it is still one", async () => {
   const { world, device } = await opened(3), begun: ThreadKey[] = [], text = "The **fee** is\n\n- 40 crowns";

@@ -1,4 +1,4 @@
-// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts ask|still|look
+// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts ask|still|big|line|asked
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -8,7 +8,7 @@ const [which = "ask"] = process.argv.slice(2), shots = process.env["ORBIT_SHOTS_
 const session = await openOrbitApp({ name: `note-${which}`, deadlineMs: 120_000, seedFiles: {
   [NOTE]: "# Harbour fees\n\nTwelve boats lie here.\n\n\n\nThe harbour closes at ten.\n", "Notes/Tide.md": "# Tide\n",
 } });
-await installWith(session.pluginDir, resolve(import.meta.dirname, which === "look" ? "asking.modules.ts" : "../agent/stand-in.modules.ts"));
+await installWith(session.pluginDir, resolve(import.meta.dirname, ["line", "asked", "big"].includes(which) ? "note.modules.ts" : "../agent/stand-in.modules.ts"));
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send, shots && `${shots}/note-${which}-`);
 
 const COMMAND = process.platform === "darwin" ? 4 : 2, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -52,6 +52,8 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
+    const lines = await hand.run(() => [".orbit-pick-chip", ".orbit-note-pick-action"].map(one => document.querySelector(one)!.getBoundingClientRect()).map(({ top, bottom }) => (top + bottom) / 2));
+    assert.ok(Math.abs(lines[0]! - lines[1]!) < 6, `Ask stands in the line of the name: ${lines}`);
     await hand.picture("1-waits");
     assert.equal(await text(), body("@AlphainO how many boats pay?"));
     await states();
@@ -138,7 +140,11 @@ const still: readonly (readonly [string, () => Promise<void>])[] = [
     await wait(1500);
     await states();
   }],
+];
+
+const big: readonly (readonly [string, () => Promise<void>])[] = [
   ["in a note of 1 MB with a waiting name a key takes no longer than before", async () => {
+    await open();
     const took = await hand.run(async () => {
       const { app } = window as any, path = "Notes/Big.md", { editor } = (await (async () => {
         await app.vault.create(path, Array.from({ length: 5000 }, (_, at) => at % 10 ? `Paragraph ${at} ${"word and more ".repeat(14)}` : `## Part ${at}`).join("\n\n") + "\n\n");
@@ -166,7 +172,7 @@ const still: readonly (readonly [string, () => Promise<void>])[] = [
   }],
 ];
 
-const say = async (night: boolean, language: "en" | "zh", width: number) => {
+const show = async (night: boolean, language: "en" | "zh", width: number) => {
   await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 740 : 800, deviceScaleFactor: 1, mobile: width < 500 });
   await hand.run((night: boolean, language: string) => {
     document.body.classList.toggle("theme-dark", night);
@@ -177,16 +183,18 @@ const say = async (night: boolean, language: "en" | "zh", width: number) => {
 };
 const pictures = async (name: string) => {
   for (const width of [1100, 360]) for (const night of [false, true]) for (const language of ["en", "zh"] as const) {
-    await say(night, language, width);
+    await show(night, language, width);
     await hand.run(() => { const { workspace } = (window as any).app; if (innerWidth < 500) workspace.leftSplit.collapse(); workspace.rightSplit.collapse(); });
+    await wait(250);
     const outside = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel, .orbit-note-pick-action")].filter(one => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > innerWidth).length);
     await hand.picture(`${name}-${width}-${night ? "dark" : "light"}-${language}`);
     assert.equal(outside, 0, `${name} ${width}: something stands outside`);
   }
-  await say(false, "en", 1100);
+  await show(false, "en", 1100);
   await send("Emulation.clearDeviceMetricsOverride");
 };
-const look: readonly (readonly [string, () => Promise<void>])[] = [
+const say = (words: string) => hand.run((words: string) => (window as any).standIn.say(words), words);
+const line: readonly (readonly [string, () => Promise<void>])[] = [
   ["below the paragraph stands who is asked and with which model", async () => {
     await open();
     await caret(4);
@@ -195,6 +203,57 @@ const look: readonly (readonly [string, () => Promise<void>])[] = [
     await hand.until("the line", shows, "Asks AlphainO");
     await pictures("line");
   }],
+  ["the model that is chosen there goes with the request, once", async () => {
+    await hand.press("the model", "its own setting", "left", 0);
+    await hand.press("a model", "Large");
+    await hand.until("the choice", shows, "model: Large");
+    await caret(4);
+    await enter(COMMAND);
+    await states("working");
+    assert.deepEqual(await hand.run(() => (window as any).standIn.asked.map(({ ask }: any) => ask.wish.model)), ["sample/large"]);
+  }],
+  ["while it works another name is refused in words and goes on waiting", async () => {
+    await enter(); await enter();
+    await pick("", "and who else?");
+    await waits(1);
+    await enter(COMMAND);
+    await hand.until("the reason", shows, "Another request is being worked on");
+    await waits(1);
+    await states("working");
+    await pictures("refused");
+  }],
 ];
 
-await walk(session, hand, `a name in a note: ${which}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), { ask, still, look }[which as "ask"]);
+const asked: readonly (readonly [string, () => Promise<void>])[] = [
+  ["below the paragraph the words grow, with Stop beside them", async () => {
+    await open();
+    await caret(4);
+    await pick("", "how many boats pay?");
+    await enter(COMMAND);
+    await states("working");
+    await say("Nine of the");
+    await hand.until("the growing words", shows, "Nine of the");
+    await pictures("working");
+  }],
+  ["a paragraph that changed meanwhile keeps its words; the answer waits below it and goes in with one press", async () => {
+    await caret(4);
+    await letters(" Tell me");
+    await answer("Nine of the twelve boats pay.");
+    await states("failed");
+    assert.equal(await text(), body("@AlphainO how many boats pay? Tell me"));
+    await hand.until("what was kept", shows, "Nine of the twelve boats pay.");
+    await pictures("kept");
+    await hand.press("the answer", "Put it in its place");
+    await states("answered");
+    assert.equal(await text(), body("@AlphainO how many boats pay? Tell me", "Nine of the twelve boats pay."));
+    await wait(300);
+    await pictures("answered");
+  }],
+  ["Hide takes the box away and leaves the text", async () => {
+    await hand.press("the box", "Hide");
+    await hand.until("no box", () => !document.querySelector(".orbit-note-panel"));
+    assert.equal(await text(), body("@AlphainO how many boats pay? Tell me", "Nine of the twelve boats pay."));
+  }],
+];
+
+await walk(session, hand, `a name in a note: ${which}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), { ask, still, big, line, asked }[which as "ask"]);

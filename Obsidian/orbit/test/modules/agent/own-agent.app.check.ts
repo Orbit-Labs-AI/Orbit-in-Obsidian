@@ -1,13 +1,14 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
-const session = await openOrbitApp({ name: "own-agent", deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n" } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "own-"));
+const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+const NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
+const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
 
 const call = (name: string, input: object, press = false): Promise<any> => hand.run(async (name: string, input: object, press: boolean) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -25,7 +26,8 @@ const mention = async (words: string) => {
 };
 
 let account = "", model = "", asking: Awaited<ReturnType<typeof providers.next>>;
-const steps: [string, () => Promise<void>][] = [
+type Steps = readonly (readonly [string, () => Promise<void>])[];
+const begin: Steps = [
   ["without an account the status names what is missing", async () => {
     const { blocked } = done(await call("model.status", {}));
     assert.ok(blocked, "nothing is chosen, and yet nothing is in the way");
@@ -56,6 +58,8 @@ const steps: [string, () => Promise<void>][] = [
     done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true));
     assert.equal(done(await call("model.status", {})).blocked, null);
   }],
+];
+const comment: Steps = [
   ["one press on Comment sends the question to the provider, over the worker and the door", async () => {
     await hand.run(async () => {
       const { app } = window as any;
@@ -106,7 +110,53 @@ const steps: [string, () => Promise<void>][] = [
     await hand.picture("5-undone");
   }],
 ];
+const written = () => hand.run(() => (window as any).app.workspace.activeEditor.editor.getValue() as string);
+const reads = async (wanted: string) => {
+  let is = "";
+  for (const end = Date.now() + 6000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if ((is = await written()) === wanted) return;
+  assert.equal(is, wanted);
+};
+const QUESTION = NOTE + "\n@AlphainO how many boats pay?";
+const note: Steps = [
+  ["a press on Ask beside the name in the text sends the question with its note", async () => {
+    await hand.run(async () => {
+      const { workspace } = (window as any).app;
+      await workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      const { editor } = workspace.activeEditor;
+      editor.setValue(editor.getValue() + "\n");
+      editor.setCursor({ line: editor.lastLine(), ch: 0 });
+      editor.focus();
+    });
+    await mention("how many boats pay?");
+    await reads(QUESTION);
+    await hand.until("Ask", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")].some(one => one.getClientRects().length));
+    await hand.picture("1-waits");
+    assert.equal(providers.answers.length, 0, "a picked name asks by itself");
+    await hand.clickOn(".orbit-note-pick-action");
+    asking = await next();
+    assert.ok(asking.body.includes("how many boats pay?") && asking.body.includes("nine of them pay"), asking.body.slice(0, 600));
+    await hand.until("at work", shows, "Working");
+    await hand.picture("2-at-work");
+  }],
+  ["the words grow beside the question, and the note itself keeps its text until the end", async () => {
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    assert.equal(await written(), QUESTION);
+    await hand.picture("3-growing");
+    asking.say("the twelve boats pay.");
+    asking.end();
+    await reads(QUESTION + "\n\nNine of the twelve boats pay.");
+    await hand.picture("4-answer");
+  }],
+  ["one press takes the answer back and leaves what was typed elsewhere since", async () => {
+    await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Two", { line: 2, ch: 0 }, { line: 2, ch: "Twelve".length }); });
+    await hand.press("undo", "Undo the answer");
+    await reads(QUESTION.replace("Twelve", "Two"));
+    await hand.picture("5-undone");
+  }],
+];
 await walk(session, hand, "one's own agent", async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
   await hand.run(routeToStandIn, server.port, Object.values(hosts));
-}, steps);
+}, [...begin, ...part === "note" ? note : comment]);

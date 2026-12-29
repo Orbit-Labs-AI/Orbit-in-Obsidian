@@ -127,7 +127,7 @@ abstract class View {
     const values = this.source.values(), properties = names.map((name): Property => {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
       return field.write && this.source.may(name) ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
-        : { id: name, name: this.nameOf(name), draw: said ?? words.nothing };
+        : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }

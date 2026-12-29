@@ -76,7 +76,7 @@ class PickActionWidget extends WidgetType {
     const doc = view.dom.ownerDocument;
     const button = doc.createElement("button");
     button.type = "button";
-    button.className = "orbit-note-pick-action";
+    button.className = "orbit-note-pick-action clickable-icon";
     button.contentEditable = "false";
     button.tabIndex = 0;
     button.setAttribute("data-orbit-pick-id", this.#pick.id);
