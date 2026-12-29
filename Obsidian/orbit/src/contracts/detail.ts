@@ -51,6 +51,8 @@ export interface FieldData {
   readonly for?: Workspace;
   readonly empty?: Name;
   readonly unit?: { readonly one: Name; readonly many: Name };
+  /** A fact with it stands in the sentence once it is set, as one more clause around its {value}. One without it is folded away with the others. */
+  readonly says?: Name;
   readonly fits?: (value: never, workspace: Workspace) => boolean;
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
@@ -61,13 +63,16 @@ export interface Sentence { readonly has?: readonly string[]; readonly for?: Wor
 
 export interface PartData {
   readonly name: Name;
-  readonly place: "main" | "beside";
+  /** What the item is about stands open in the middle, below its sentence. Everything else is a word in the one folded line. */
+  readonly place: "centre" | "folded";
   readonly order: number;
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
-  /** One line at first that says what is in it; one press opens it. */
-  readonly folded?: true;
+  /** The word of rows in the folded line, with their number as {n}: "3 subtasks". Without it stand the name and the number. */
+  readonly says?: { readonly one: Name; readonly many: Name };
+  /** It stands open while one of its rows can still be ticked, until the person has folded it. */
+  readonly waits?: true;
   readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
@@ -81,6 +86,8 @@ export interface ItemData {
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
   readonly addLabel?: Name;
+  /** Its centre needs the width, such as two versions side by side. */
+  readonly wide?: true;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;
@@ -135,11 +142,20 @@ export interface Step {
   readonly item: Seen;
   readonly rare?: true;
   readonly destroys?: true;
+  /** What else came of it, for the line that says it is done: what stayed, and why. */
   readonly says?: readonly Told[];
+  /** Words that go with it. Needed, they are the act itself and are asked for; else they can be given with it. */
   readonly words?: { readonly name: Name; readonly needed?: true };
-  readonly along?: { readonly name: Name; readonly items: readonly Seen[]; readonly whole?: true };
+  /** What goes along, always all of it, and its words behind what came of it: "with 12 subtasks". */
+  readonly along?: { readonly name: Name; readonly items: readonly Seen[] };
   readonly act: (answer: Answer) => Act;
 }
+const told = ({ words, with: values = {} }: Told, language: "zh" | "en") => words[language].replace(/\{(\w+)\}/g, (place, name: string) => String(values[name] ?? place));
+/** The one line that says a step is done, with everything that went along and what stayed. Nothing is asked before what this line can undo. */
+export const cameOf = ({ after, along, says = [] }: Pick<Step, "after" | "along" | "says">): Name => ({
+  zh: [[after.zh, ...along ? [along.name.zh] : []].join("，"), ...says.map(one => told(one, "zh"))].join("；"),
+  en: [[after.en, ...along ? [along.name.en] : []].join(", "), ...says.map(one => told(one, "en"))].join("; "),
+});
 
 export interface Text { readonly text: string; readonly revision: Revision }
 interface Shown {
@@ -171,8 +187,8 @@ export interface Row {
 export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
-  /** For a part of its own: says in words what is in it, beside its name. As long as that is null there is nothing, and the part isn't there. */
-  readonly says?: (item: Key, stay: Stay, show: (what: Name | null) => void) => Stop;
+  /** For a part that draws itself: what the folded line says about it, complete by itself, such as "3 of 4 have voted". Null: there is nothing to say, and the part isn't there. */
+  readonly says?: (item: Key, stay: Stay, show: (words: Name | null) => void) => Stop;
 }
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }
