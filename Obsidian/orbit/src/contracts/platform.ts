@@ -31,7 +31,7 @@ const appSave = {
   kind: "another way",
   says: {
     en: "Orbit keeps a second local copy of new records until the next start because a power cut can undo the last save.",
-    zh: "断电可能使最后一次保存失效，因此 Orbit 会在本机另存一份新记录，等下次启动时核对。",
+    zh: "断电可能使最后一次保存失效，因此 Orbit 会在这台设备上另存一份新记录，等下次启动时核对。",
   },
 } as const;
 
@@ -54,9 +54,9 @@ export const platformSupport = {
     platforms: { windows: appSave, mobile: appSave },
   },
   privateFiles: { feature: "guard.private-folder", name: { en: "Private files", zh: "私密文件" }, platforms: "all" },
-  local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "本机草稿" }, platforms: "all" },
-  wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查更改" }, platforms: "all" },
-  surroundings: { feature: "ui.language", name: { en: "Window preferences", zh: "窗口偏好" }, platforms: "all" },
+  local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "这台设备的草稿" }, platforms: "all" },
+  wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查修改" }, platforms: "all" },
+  surroundings: { feature: "ui.language", name: { en: "Window settings", zh: "窗口设置" }, platforms: "all" },
   banners: {
     feature: "notify.system-banners", name: { en: "System notifications", zh: "系统通知" },
     platforms: { mobile: { kind: "another way", says: {
@@ -71,7 +71,7 @@ export const platformSupport = {
     feature: "comment.copy", name: { en: "Copy to the clipboard", zh: "复制到剪贴板" },
     platforms: { mobile: { kind: "another way", says: {
       en: "If this device cannot copy the formatting, choose Copy text.",
-      zh: "如果本机无法复制格式，请选择“复制纯文本”。",
+      zh: "如果这台设备无法复制格式，请选择“复制纯文本”。",
     } } },
   },
   saveAs: {
@@ -93,21 +93,21 @@ export const platformSupport = {
     feature: "host.offline-default", name: { en: "Network access", zh: "网络访问" },
     platforms: { mobile: { kind: "another way", says: {
       en: "If this device cannot stream a reply, Orbit shows it when it finishes.",
-      zh: "如果本机不支持流式接收，Orbit 会在回复完整到达后显示。",
+      zh: "如果这台设备不支持流式接收，Orbit 会在回复完整到达后显示。",
     } } },
   },
   web: {
     feature: "host.safe-fetch", name: { en: "Link previews", zh: "链接预览" },
     platforms: { mobile: { kind: "another way", says: {
       en: "Obsidian cannot check every redirect here, so previews load only when you tap.",
-      zh: "本机无法检查每一次跳转，因此只有你点按后才会加载预览。",
+      zh: "这台设备无法检查每一次跳转，因此只有你点按后才会加载预览。",
     } } },
   },
   processes: {
     feature: "agent.programs", name: { en: "External programs", zh: "外部程序" },
     platforms: { mobile: { kind: "another way", says: {
       en: "Use the web agent here, or ask your computer to run an external program.",
-      zh: "在这里使用联网智能体，或请自己的电脑运行外部程序。",
+      zh: "在这里使用联网 Agent，或请自己的电脑运行外部程序。",
     } } },
   },
   vaultHistory: {
@@ -121,7 +121,7 @@ export const platformSupport = {
     feature: "sync.method-choice", name: { en: "Git backup", zh: "Git 备份" },
     platforms: { mobile: { kind: "another way", says: {
       en: "There is no Git backup unless your computer receives this vault through Obsidian Sync or a shared folder.",
-      zh: "如果没有自己的电脑通过 Obsidian 同步或共享文件夹接收这个仓库，就无法用 Git 备份。",
+      zh: "如果没有自己的电脑通过 Obsidian Sync 或共享文件夹接收这个仓库，就无法用 Git 备份。",
     } } },
   },
   cli: { feature: "host.cli-request", name: { en: "Command line", zh: "命令行" }, platforms: desktopCommand },
