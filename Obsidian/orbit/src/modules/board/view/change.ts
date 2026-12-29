@@ -3,6 +3,7 @@ import { priorities, statuses, taskFields, type Task } from "../../../contracts/
 import { asking, compared, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
 import { AlertBar, asWritten, Button, component, dateSlip, EditableWord, fill, h, ItemLink, menu, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
+import { closed } from "../../../shared/tasks.ts"
 import { archived, type Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 
@@ -95,7 +96,7 @@ export const stateWord = (board: Board, item: Item): Child => {
   return !board.stepsOf(item).some(step => !step.destroys) ? sentence(label, {}) : h(EditableWord, { name: pair(taskFields.status), value: label, change: { slip: (close: () => void) => h(StepSlip, { board, item, close }) } })
 }
 export const dueWord = (board: Board, item: Item, value: Words | undefined, late: boolean): Child =>
-  !board.mayField(item, "due") ? value && sentence(value, {}) : h(EditableWord, { name: pair(taskFields.due), ...value && { value }, missing: pair(taskKind.fields.due.none), tone: late ? "crit" : "ink", change: { slip: (close: () => void) => dueSlip(board, item, close) } })
+  closed(item.row) || !board.mayField(item, "due") ? value && sentence(value, {}) : h(EditableWord, { name: pair(taskFields.due), ...value && { value }, missing: pair(taskKind.fields.due.none), tone: late ? "crit" : "ink", change: { slip: (close: () => void) => dueSlip(board, item, close) } })
 export const whoWord = (board: Board, item: Item): Child => {
   const some = board.alone ? item.assignees.filter(one => one.to === "agent") : item.assignees
   if (board.alone && !some.length) return null

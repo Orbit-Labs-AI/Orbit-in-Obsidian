@@ -1,6 +1,6 @@
 import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
-import { statuses, type Status } from "../../../contracts/task.ts"
-import { daysBetween } from "../../../shared/day.ts"
+import { estimateWords, statuses, taskFields, type Status } from "../../../contracts/task.ts"
+import { daysBetween, localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
 import { asWritten, Button, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
 import { archived, lateIn, whenOf, type Item } from "../tasks.ts"
@@ -10,7 +10,7 @@ import { namesOf, pair, type Board, type Row } from "./board.ts"
 const MANY = 200, SEVEN = 7
 const words = {
   tasks: ["任务", "Tasks"], none: ["没有任务", "No tasks"], about: ["进展", "Progress"],
-  late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"],
+  late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"], finishedOn: ["{day}完成", "Finished {day}"], canceledOn: ["{day}取消", "Canceled {day}"],
   waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等的内容还没到这台设备", "Waits for something that isn’t here yet"], circle: ["在互相等待，请选择", "They wait for each other; choose"],
   broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请打开选择", "{fields}: changed differently on two devices; open the task and choose"],
   accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], acceptUnknown: ["等待验收，验收人未知", "Waits for acceptance; acceptor unknown"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
@@ -41,6 +41,10 @@ export function lineOf(board: Board, item: Item): { readonly state: "in-review" 
 }
 
 export function dueOf(item: Item, today: string): { readonly said: Words | undefined; readonly late: boolean } {
+  if (closed(item.row)) {
+    const day = item.finished ? dayWords(localDay(item.finished), today) : undefined
+    return { said: day && fill(item.status === "done" ? words.finishedOn : words.canceledOn, { day }), late: false }
+  }
   if (!item.due) return { said: undefined, late: false }
   const late = item.overdue ? daysBetween(item.due, today) : 0
   return { said: !late ? dayWords(item.due, today) : late === 1 ? words.lateOne : fill(words.late, { n: late }), late: late > 0 }
@@ -62,11 +66,12 @@ export class Rows {
       fact("priority", fields.priority.name, 72, item => priorityWord(board, item)),
       ...board.people ? [fact("who", board.alone ? fields.assignees.alone : fields.assignees.name, 120, item => whoWord(board, item))] : [],
       fact("status", fields.status.name, board.surface.ground.host.language.value === "zh" ? 92 : 150, item => stateWord(board, item)),
+      ...board.tasks.value?.items.some(one => one.row.estimate !== null) ? [fact("estimate", taskFields.estimate, 112, item => item.row.estimate !== null && sentence(pair(estimateWords(item.row.estimate)), {}, "side"), { end: true })] : [],
       fact("due", fields.due.name, 124, item => { const { said, late } = dueOf(item, board.today.value); return dueWord(board, item, said, late) }, { end: true }),
     ])
     this.cards = derived(() => {
-      const all = this.facts.value, find = (id: string) => all.find(one => one.id === id)!, person = all.find(one => one.id === "who"), priority = find("priority")
-      return [this.#about, person ? { ...person, draw: row => { const who = person.draw(row) as Child, first = priority.draw(row) as Child; return who && first ? sentence(["{who} · {first}", "{who} · {first}"], { who, first }, "side") : who || first } } : priority, find("due")]
+      const all = this.facts.value, find = (id: string) => all.find(one => one.id === id)!, person = all.find(one => one.id === "who"), priority = find("priority"), estimate = all.find(one => one.id === "estimate")
+      return [this.#about, person ? { ...person, draw: row => { const who = person.draw(row) as Child, first = priority.draw(row) as Child; return who && first ? sentence(["{who} · {first}", "{who} · {first}"], { who, first }, "side") : who || first } } : priority, ...estimate ? [estimate] : [], find("due")]
     })
   }
 

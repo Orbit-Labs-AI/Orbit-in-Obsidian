@@ -98,6 +98,10 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-dialog-title > :focus:not(.orbit-text) {
+    outline: none;
+  }
+
   .orbit-dialog-words {
     cursor: text;
     user-select: text;

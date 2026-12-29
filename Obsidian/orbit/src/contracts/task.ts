@@ -90,6 +90,7 @@ export const tasks = collection({
 });
 export type Task = Rec<typeof tasks>;
 export type TaskField = FieldOf<typeof tasks>;
+export const estimateWords = (days: number): Name => ({ zh: `${days} 个工作日`, en: `${days} ${days === 1 ? "working day" : "working days"}` });
 
 export const taskFields = {
   title: { zh: "标题", en: "Title", shown: "always" }, description: { zh: "说明", en: "Description", shown: "always" }, names: { zh: "提及", en: "Mentions", shown: "apart" },
@@ -98,7 +99,7 @@ export const taskFields = {
   beforeMove: { zh: "移动前的项目", en: "Project before moving", shown: "apart" }, rank: { zh: "顺序", en: "Order", shown: "apart" }, prerequisites: { zh: "前置", en: "Prerequisites", shown: "set" }, related: { zh: "相关", en: "Related", shown: "set" },
   files: { zh: "笔记与附件", en: "Notes and files", shown: "set" }, home: { zh: "所在笔记", en: "Its note", shown: "set" },
 
-  start: { zh: "开始日期", en: "Start date", shown: "set" }, due: { zh: "截止日期", en: "Due date", shown: "set" }, estimate: { zh: "预计用时", en: "Estimate", shown: "set" },
+  start: { zh: "开始日期", en: "Start date", shown: "set" }, due: { zh: "截止日期", en: "Due date", shown: "set" }, estimate: { zh: "预计工作日", en: "Estimate (working days)", shown: "set" },
   assignees: { zh: "负责人", en: "Assignee", shown: "set" }, askedBy: { zh: "提出人", en: "Asked by", shown: "team" },
   acceptor: { zh: "验收人", en: "Acceptor", shown: "team" }, editing: { zh: "权限", en: "Permission", shown: "advanced" }, editors: { zh: "编辑者", en: "Can edit", shown: "advanced" },
   archived: { zh: "已归档", en: "Archived", shown: "apart" },
@@ -405,7 +406,7 @@ export const getTask = operation({
 
     fields: orNull(shape({
       title, description: shape({ text: text(limits.firstWords), more: flag({ zh: "还有，用 task.get-description", en: "There is more: task.get-description" }) }), status: one(statuses), priority,
-      start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000)), archived: flag(), created: orNull(moment()), private: flag(),
+      start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000, tasks.fields.estimate.says)), archived: flag(), created: orNull(moment()), private: flag(),
     })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
@@ -567,10 +568,12 @@ export const taskItem = on.item({
     parent: on.field(f.parent, { name: taskFields.parent, in: "path", write: ({ key, revision }, parent) => act(moveTask, { tasks: [key], parent }, [revision]) }),
     assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, fits: (all, workspace) => workspace === "team" || all.every(one => one.to === "agent"), write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
     due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
+    finished: on.field(maybe(day()), { name: { zh: "完成日期", en: "Finished" }, in: "sentence" }),
+    canceled: on.field(maybe(day()), { name: { zh: "取消日期", en: "Canceled" }, in: "sentence" }),
     priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
     tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
-    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
+    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: { one: { zh: "个工作日", en: "working day" }, many: { zh: "个工作日", en: "working days" } }, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
     acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
     askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
     description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
@@ -580,8 +583,17 @@ export const taskItem = on.item({
     editors: on.field(f.editors, { name: taskFields.editors, in: "advanced", for: "team", write: ({ key }, { add, remove }) => act(setPermission, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
   },
   sentences: [
+    { for: "team", has: ["finished"], words: { zh: "{state}于 {finished}，{assignees}负责。", en: "{state} on {finished}, done by {assignees}." } },
+    { for: "team", has: ["canceled"], words: { zh: "{state}于 {canceled}，{assignees}负责。", en: "{state} on {canceled}, done by {assignees}." } },
+    { for: "team", has: ["closed"], words: { zh: "{state}，{assignees}负责。", en: "{state}, done by {assignees}." } },
     { for: "team", has: ["due"], words: { zh: "{state}，{assignees}负责，{due}截止。", en: "{state}, done by {assignees}, due {due}." } },
     { for: "team", words: { zh: "{state}，{assignees}负责，{due}。", en: "{state}, done by {assignees}, {due}." } },
+    { has: ["assignees", "finished"], words: { zh: "{state}于 {finished}，交给 {assignees}。", en: "{state} on {finished}, given to {assignees}." } },
+    { has: ["assignees", "canceled"], words: { zh: "{state}于 {canceled}，交给 {assignees}。", en: "{state} on {canceled}, given to {assignees}." } },
+    { has: ["assignees", "closed"], words: { zh: "{state}，交给 {assignees}。", en: "{state}, given to {assignees}." } },
+    { has: ["finished"], words: { zh: "{state}于 {finished}。", en: "{state} on {finished}." } },
+    { has: ["canceled"], words: { zh: "{state}于 {canceled}。", en: "{state} on {canceled}." } },
+    { has: ["closed"], words: { zh: "{state}。", en: "{state}." } },
     { has: ["assignees", "due"], words: { zh: "{state}，交给 {assignees}，{due}截止。", en: "{state}, given to {assignees}, due {due}." } },
     { has: ["assignees"], words: { zh: "{state}，交给 {assignees}，{due}。", en: "{state}, given to {assignees}, {due}." } },
     { has: ["due"], words: { zh: "{state}，{due}截止。", en: "{state}, due {due}." } },

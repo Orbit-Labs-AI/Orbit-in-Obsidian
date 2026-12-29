@@ -55,7 +55,7 @@ export class Tasks {
       const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title }))
       return {
         key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: index.project(row.key), due: row.due,
-        finished: row.status === "done" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
+        finished: closed(row) ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
         waiting, waits: waiting.length > 0, ready: !row.archived && index.ready.has(row.key), overdue: !row.archived && !closed(row) && !!row.due && row.due < today,
         acceptance, acceptor: acceptorOf(held), assignees: held.assignees, who: held.assignees.map(valueOf), concerns: concerns({ ...held, acceptance }), circle: index.circles.get(row.key) ?? [], goneAbove: index.goneAbove(row.key)?.title ?? null,
       }

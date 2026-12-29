@@ -34,9 +34,10 @@ const words = {
   unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
+  notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
 } satisfies Record<string, Words>;
 
-interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null }
+interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null; readonly problem: State<Words | null> }
 const Opened = component({
   id: "detail-opened", name: ["打开时的样子", "What stood there when it opened"], purpose: ["记住小窗打开时显示的值和版本，选择据此提交。", "Remembers the value and the version that a slip showed when it opened, for the choice that is made on it."],
   props: { hold: s.own<() => Held>(), draw: s.own<(held: Held) => Child>() }, words: {}, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
@@ -56,6 +57,8 @@ interface Source {
   make(name: string, words: string, event?: Event, seen?: Seen | null): unknown;
   choices(name: string): readonly Choice[];
   nameOf(name: string, value: unknown): string;
+  problem(name: string): { readonly says: Name; readonly changed: boolean } | null;
+  forget(name: string): void;
 }
 
 abstract class View {
@@ -77,43 +80,81 @@ abstract class View {
   nameOf(name: string): Words { return pair(nameOfField(this.source.data.fields[name]!, this.workspace)); }
   said(name: string, value: unknown): Words | undefined {
     if (!hasValue(value)) return undefined;
-    const { type } = this.source.data.fields[name]!, control = controlOf(type);
-    if (control === "day") return both(language => formatDay(value as Day, language));
+    const field = this.source.data.fields[name]!, { type, unit } = field, control = controlOf(type);
+    if (control === "day") return both(language => formatDay(value as Day, language, { relative: Boolean(field.write) }));
     if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
     if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
     if (control === "words") return [(value as readonly string[]).join("、"), (value as readonly string[]).join(", ")];
-    return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(this.source.data.fields[name]!.in) ? this.source.nameOf(name, value) : String(value));
+    if (typeof value === "number" && unit) { const each = value === 1 ? unit.one : unit.many; return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
+    return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
   commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { return this.source.change(name, value, event, seen); }
 
-  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => void, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => void } = {}): Child {
+  async apply(name: string, work: () => unknown, held: Held, done: () => void, onRefused?: () => void): Promise<boolean> {
+    held.problem.value = null;
+    const ok = await work();
+    if (ok !== false) { done(); return true; }
+    const found = this.source.problem(name);
+    if (found?.changed) { done(); return false; }
+    held.problem.value = found ? pair(found.says) : words.notSaved;
+    onRefused?.();
+    return false;
+  }
+
+  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => unknown, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => unknown; readonly held?: Held } = {}): Child {
     const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
       const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
       return [...had, ...all].map(one => { byId.set(idOf(one.value), one.value); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }) }; });
     };
-    const { make } = more;
+    const { make, held } = more, shut = () => { this.asked[name]!.value = ""; if (!more.multiple) close(); };
     return h(PickerList, { spec: {
       label, options, kind: "generic", workspace: this.workspace === "solo" ? "personal" : "team", wakeableOnly: false, multiple: more.multiple === true, showSearch: true, inline: false,
-      query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: () => { this.asked[name]!.value = ""; close(); },
-      ...(make && { onCreate: (query: string, event: Event) => { make(query, event); this.asked[name]!.value = ""; if (!more.multiple) close(); } }),
-      onSelect: (option: PickerOption, event: Event) => { pick(byId.get(option.id), chosen().some(one => idOf(one) === option.id), event); if (!more.multiple) { this.asked[name]!.value = ""; close(); } },
+      query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: reason => { if (held && reason === "done") return; this.asked[name]!.value = ""; close(); },
+      ...(make && { onCreate: (query: string, event: Event) => {
+        if (!held) { void make(query, event); shut(); return; }
+        void this.apply(name, () => make(query, event), held, shut, () => { this.asked[name]!.value = query; });
+      } }),
+      onSelect: (option: PickerOption, event: Event) => {
+        const one = byId.get(option.id), had = chosen().some(each => idOf(each) === option.id);
+        if (!held) { void pick(one, had, event); shut(); return; }
+        void this.apply(name, () => pick(one, had, event), held, shut);
+      },
     } });
   }
 
-  hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen() }; }
-  opened(name: string, close: () => void): Child { return h(Opened, { hold: () => this.hold(name), draw: held => this.control(name, close, held) }); }
+  hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen(), problem: state<Words | null>(null) }; }
+  opened(name: string, close: () => void): Child {
+    const control = controlOf(this.source.data.fields[name]!.type);
+    return h(Opened, { hold: () => this.hold(name), draw: held => [this.control(name, close, held), control !== "number" && held.problem.value && h(AlertBar, { key: "problem", tone: "crit", text: held.problem.value })] });
+  }
   control(name: string, close: () => void, held = this.hold(name)): Child {
-    const { type } = this.source.data.fields[name]!, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
-    if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.commit(name, id, event, held.seen); close(); } });
-    if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.commit(name, day || null, undefined, held.seen); }, onClose: close });
-    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => { void this.commit(name, had ? null : one, event, held.seen); }, close,
-      this.source.mayMake(name) ? { make: (words, event) => { void this.source.make(name, words, event, held.seen); } } : {});
+    const field = this.source.data.fields[name]!, { type, unit } = field, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
+    if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.apply(name, () => this.commit(name, id, event, held.seen), held, close); } });
+    if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, close); }, onClose: reason => { if (reason !== "done") close(); } });
+    if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
+      { held, ...(this.source.mayMake(name) && { make: (words, event) => this.source.make(name, words, event, held.seen) }) });
     if (control === "many" || control === "words") {
-      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => { void this.commit(name, had ? { remove: [one] } : { add: [one] }, event); }, close,
-        { multiple: true, ...(control === "words" && { make: (words: string, event: Event) => { void this.commit(name, { add: [words] }, event); } }) });
+      return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => this.commit(name, had ? { remove: [one] } : { add: [one] }, event), close,
+        { multiple: true, held, ...(control === "words" && { make: (words: string, event: Event) => this.commit(name, { add: [words] }, event) }) });
     }
-    return h(PlainField, { label, value: held.typed, kind: "number", min: 0, first: true, onCommit: (entered: string) => { void this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen); close(); } });
+    const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
+    const min = typeof schema.minimum === "number" ? schema.minimum : 0, max = typeof schema.maximum === "number" ? schema.maximum : undefined, whole = schema.type === "integer";
+    const validate = (raw: string): Words | undefined => {
+      if (!raw.trim()) return undefined;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || (whole && !Number.isSafeInteger(num))) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : words.notNumber;
+      if (num < min || (max !== undefined && num > max)) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : num < min ? fill(words.tooSmall, { min }) : fill(words.tooLarge, { max: max! });
+      return undefined;
+    };
+    return h(PlainField, {
+      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), ...(held.problem.value && { problem: held.problem.value }), validate, first: true,
+      onCommit: async (entered: string) => {
+        const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen), held, close);
+        const err = held.problem.peek();
+        if (!ok && err) throw { says: { zh: err[0], en: err[1] } };
+      },
+    });
   }
 
   word(name: string): Child | Words {
@@ -164,6 +205,7 @@ export class PageView extends View {
     super(screen, {
       data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, seen: () => page.item, change: (name, value, event, seen) => page.change(name, value, event, seen ?? undefined), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event, seen) => page.make(name, words, event, seen ?? undefined),
       choices: name => page.choices(name), nameOf: (name, value) => page.code.nameOf(name, value, stay),
+      problem: name => { const found = page.troubles.peek().get(name); return found ? { says: found.says, changed: Boolean(found.wanted) } : null; }, forget: name => page.forget(name),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
     this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
@@ -214,7 +256,7 @@ export class PageView extends View {
       });
       let last = base.revision;
       page.writes(kept);
-      if (field.in === "title") kept.el.setAttribute("data-first", "");
+      if (field.in === "title") { element.tabIndex = -1; element.setAttribute("data-first", ""); }
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });
     } });
   }
@@ -436,6 +478,7 @@ export class BlankView extends View {
     super(screen, {
       data: blank.data, key: blank.key, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event) => blank.make(name, words, event),
       choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
+      problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
     let had: HTMLElement | null = null;
