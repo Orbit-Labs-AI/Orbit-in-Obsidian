@@ -10,7 +10,7 @@ import type { KnownItems } from "./known.ts";
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
 const NO_BLOCK = { zh: "这种条目没有实时块。", en: "This kind of item has no live block." };
 const NOT_ALONE = { zh: "它在句子、标题或表格里，只能是链接。", en: "It stands in a sentence, a heading or a table, where it can only be a link." };
-const MOVED = { zh: "这个条目已经不在原处，什么也没有改。", en: "The item no longer stands there. Nothing was changed." };
+const MOVED = { zh: "这个条目已不在原处，未作任何修改。", en: "The item no longer stands there. Nothing was changed." };
 const NO_ITEM = { zh: "光标处没有条目。", en: "There is no item at the cursor." };
 
 export function createFormOps(context: Context, known: KnownItems, getManaged: () => ManagedNotes | undefined) {

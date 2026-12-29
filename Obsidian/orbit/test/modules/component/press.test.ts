@@ -221,7 +221,7 @@ test("nobody but the module touches a draft: no agent, no tool list, no view, no
     await assert.rejects(one.world.finish(by.call(dropDraft, { draft: draft! }, { expect: seen })));
     await assert.rejects(one.world.finish(by.call(keepDraft, { draft: draft!, note: PAGE, asks: "a", block: null, table: null, values: {}, sent: null })));
   }
-  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "alphaino" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("component.")), ["component.add-row", "component.check", "component.get", "component.list-kinds"]);
+  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "alphaino" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("component.")), ["component.add-row", "component.check", "component.get", "component.list-kinds", "component.to-text"]);
   assert.deepEqual([one.left, (await one.form()).draft.values], [[["Dunlin", "typing"]], row]);
   await one.close();
 });
