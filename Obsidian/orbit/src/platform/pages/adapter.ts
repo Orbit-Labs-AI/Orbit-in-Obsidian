@@ -287,7 +287,7 @@ export function createObsidianPages(options: {
   });
 
   const looseOf = (cleanPath: string): LooseWords[] => [...cards].flatMap(card => {
-    if (!shows(card, cleanPath) || editorOfCard(card) || (!card.editMode && card.dirty === false)) return [];
+    if (!shows(card, cleanPath) || editorOfCard(card) || card.dirty === false) return [];
     const text = plain(card.data);
     const base = plain(card.lastSavedData ?? "");
     if (text === base) return [];
@@ -663,8 +663,11 @@ export function createObsidianPages(options: {
       wrap<Card>(cardProto, "writeData", saveThroughPages(owner => plain((owner as Card).data)));
       wrap<Card>(cardProto, "loadFileInternal", (card, native, args) => {
         const [raw] = args;
-        const isAround = card.subpath && card.editMode && !card.dirty && typeof card.lastSavedData === "string" && typeof raw === "string";
-        return isAround && bringAround(card, plain(card.data), plain(raw)) ? undefined : native.apply(card, args);
+        const clean = card.dirty === false && typeof raw === "string";
+        if (clean && card.subpath && card.editMode && typeof card.lastSavedData === "string" && bringAround(card, plain(card.data), plain(raw))) return;
+        const result = native.apply(card, args);
+        if (clean && !card.dirty && card.lastSavedData === raw) card.data = raw;
+        return result;
       });
     }
     cards.add(card);

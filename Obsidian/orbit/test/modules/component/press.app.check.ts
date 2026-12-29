@@ -8,7 +8,7 @@ const only = new RegExp(process.argv[2] ?? ""), out = process.env["ORBIT_GATE_OU
 const NOTE = `# 东滩\n\n## 上午\n\n| 物种 | 数量 |\n| --- | --- |\n| 黑腹滨鹬 | 14 |\n\n${FORM}\n## 下午\n\n| 物种 | 数量 |\n| --- | --- |\n| 大杓鹬 | 3 |\n\n${FORM}\n结尾。\n`;
 const MOMENTS = [0, 5, 14, 35];
 
-const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Live.md": NOTE, "Move.md": NOTE, "Source.md": "---\ntags: [候鸟]\n---\n" + NOTE, "Embed.md": "# 汇总\n\n![[Source#下午]]\n\n结尾。\n", ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
+const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Instant.md": NOTE, "Quick.md": "![[Instant#下午]]\n", "Live.md": NOTE, "Move.md": NOTE, "Source.md": "---\ntags: [候鸟]\n---\n" + NOTE, "Embed.md": "# 汇总\n\n![[Source#下午]]\n\n结尾。\n", ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), out ? join(out, "press-") : undefined, 12_000);
 const ready = () => hand.until("Orbit runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -125,6 +125,24 @@ const steps: Parameters<typeof walk>[4] = [
     assert.equal(await source(), original.replace("## 上午", later + "## 上午"));
     assert.equal(await file("Embed.md"), before);
     await hand.picture("9-embedded-undo");
+  }],
+  ["immediate Undo inside an embedded part refreshes the table without reopening it", async () => {
+    const source = () => readFile(join(session.vault, "Instant.md"), "utf8");
+    const original = await source(), around = await file("Quick.md");
+    await open("Quick.md");
+    await fillIn(0, "斑尾塍鹬", "9");
+    await hand.reach("submit in the embedded section", button, 0);
+    await toast("斑尾塍鹬");
+    await hand.until("the embedded table has the row", () => document.querySelector(".markdown-embed table")?.textContent?.includes("斑尾塍鹬"));
+    assert.equal(await source(), original.replace("| 大杓鹬 | 3 |", "| 大杓鹬 | 3 |\n| 斑尾塍鹬 | 9 |"));
+    await hand.reach("Undo while the embed is open", undo, "斑尾塍鹬");
+    await hand.until("only the original row remains in the embed", () => {
+      const table = document.querySelector(".markdown-embed table")?.textContent;
+      return table?.includes("大杓鹬") && !table.includes("斑尾塍鹬");
+    });
+    assert.equal(await source(), original);
+    assert.equal(await file("Quick.md"), around);
+    await hand.picture("10-immediate-undo");
   }],
   ["the note moves while it is open: words and row follow it; once it lies in an archive, nothing can be sent", async () => {
     await open("Move.md");

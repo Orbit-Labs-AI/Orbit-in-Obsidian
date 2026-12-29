@@ -96,7 +96,22 @@ function createMemoryHarness(): PagesHarness {
 }
 
 /** Also shows a note as a page to read. What it gives reads the text in the editor behind the page, in the view, and on the page. */
-function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: string) => Promise<void> = async () => {}, mobile = true, guarded?: { root?: string }): PagesHarness & Pick<ObsidianPagesController, "note"> & { read(pane: HarnessPane): () => readonly string[]; embed(path: string): { data: string; lastSavedData: string; dirty: boolean; editMode?: object } } {
+class EmbeddedSection {
+  readonly subpath = "#Afternoon";
+  editMode?: object;
+  dirty = false;
+  data: string;
+  lastSavedData: string;
+  shown: string;
+  constructor(text: string) { this.shown = this.data = this.lastSavedData = text; }
+  refresh(text: string) {
+    if (!this.dirty && text !== this.data) this.loadFileInternal(text);
+  }
+  loadFileInternal(text: string) { this.shown = this.lastSavedData = text; }
+  writeData() { assert.fail("The embedded preview must not write by itself"); }
+}
+
+function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: string) => Promise<void> = async () => {}, mobile = true, guarded?: { root?: string }): PagesHarness & Pick<ObsidianPagesController, "note"> & { read(pane: HarnessPane): () => readonly string[]; embed(path: string): EmbeddedSection } {
   const world = new World(2);
   const device = new Device(world, []);
   const lifetime = new AbortController();
@@ -181,11 +196,8 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
   const dialogFields: { view: { file: TFile | null; containerEl: HTMLElement; editor: { cm: MemoryPane } } }[] = [];
   let activeView: FakeMarkdownView | null = null;
 
-  class Section {
-    writeData() { assert.fail("The embedded preview must not write by itself"); }
-  }
   const embedByExtension = {
-    md: (file: TFile, data: string) => Object.assign(new Section(), { file, data, lastSavedData: data, subpath: "#Afternoon", dirty: false }),
+    md: (file: TFile, data: string) => Object.assign(new EmbeddedSection(data), { file }),
   };
   const app = {
     embedRegistry: { embedByExtension },
@@ -439,28 +451,37 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
 
 const requested: Origin = { is: "orbit", by: { person: "ada" }, module: "docmodel", via: "window" };
 
-it("a clean embedded preview cannot undo a new source row while its display catches up; actual edits still save", { tags: ["component.add-row"] }, async t => {
-  const h = createObsidianHarness(), path = "Source.md";
-  t.after(() => h.dispose());
-  const before = "# Morning\n\nKept\n\n# Afternoon\n\n| Species |\n| --- |\n| Curlew |\n";
-  const after = before + "| Plover |\n";
-  h.seed(path, before);
-  const section = h.embed(path);
-  const read = () => h.service.turn(path, requested, now => ({ write: null, then: () => now.raw }), t.signal);
-  assert.equal(await h.service.turn(path, requested, () => ({ write: after, then: ok => ok }), t.signal), true);
-  section.lastSavedData = after;
-  assert.equal(await read(), after);
-  assert.equal(h.readDisk(path), after);
-  section.data = after.replace("Curlew", "Dunlin");
-  section.dirty = true;
-  assert.equal(await read(), section.data);
-  assert.equal(h.readDisk(path), after.replace("Curlew", "Dunlin"));
-  section.dirty = false;
-  section.editMode = {};
-  section.data = section.data.replace("Dunlin", "Turnstone");
-  assert.equal(await read(), after.replace("Curlew", "Turnstone"));
-  assert.equal(h.readDisk(path), section.data);
-});
+for (const mode of ["editing", "preview to editing", "preview Undo"] as const) {
+  it("a clean embedded preview cannot undo a new source row: " + mode, { tags: ["component.add-row"] }, async t => {
+    const h = createObsidianHarness(), path = "Source.md";
+    t.after(() => h.dispose());
+    const before = "# Morning\n\nKept\n\n# Afternoon\n\n| Species |\n| --- |\n| Curlew |\n\nForm\n";
+    const after = before.replace("| Curlew |", "| Curlew |\n| Plover |");
+    h.seed(path, before);
+    const section = h.embed(path);
+    const read = () => h.service.turn(path, requested, now => ({ write: null, then: () => now.raw }), t.signal);
+    const write = (text: string) => h.service.turn(path, requested, () => ({ write: text, then: ok => ok }), t.signal);
+    if (mode === "editing") section.editMode = {};
+    assert.equal(await write(after), true);
+    section.refresh(after);
+    if (mode === "preview to editing") section.editMode = {};
+    assert.equal(await read(), after);
+    assert.equal(h.readDisk(path), after);
+    if (mode === "preview Undo") {
+      assert.equal(await write(before), true);
+      section.refresh(before);
+      assert.equal(section.shown, before);
+      assert.equal(await read(), before);
+      return;
+    }
+    section.data = after.replace("Curlew", "Dunlin");
+    section.dirty = true;
+    h.setRawDiskQuietly(path, after.replace("Kept", "New morning edit"));
+    const both = after.replace("Kept", "New morning edit").replace("Curlew", "Dunlin");
+    assert.equal(await read(), both);
+    assert.equal(h.readDisk(path), both);
+  });
+}
 
 it("asked writes: ticking a private task uses the latest words on desktop and phone, open and closed", async t => {
   const root = await mkdtemp(join(process.env.ORBIT_GATE_OUT ?? tmpdir(), "orbit-asked-"));
