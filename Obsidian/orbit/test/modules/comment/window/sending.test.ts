@@ -1,6 +1,8 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { commentOf, commentRefusals, comments, commentModule, createComment, draftOf, reopenThread, resolveThread, threads, type ThreadKey } from "../../../../src/contracts/comment.ts";
+import { createTask } from "../../../../src/contracts/task.ts";
+import { taskModules } from "../../task/fixture.ts";
 import { parts } from "../../../../src/contracts/detail.ts";
 import { drafts, editorModule, setDraft, type PickedItem, type Sending } from "../../../../src/contracts/editor.ts";
 import type { Draw, Key } from "../../../../src/kernel/index.ts";
@@ -17,11 +19,16 @@ const open = async (world: World, device: Device) => { await device.open(); awai
 const opened = async (seed: number) => { privacy = "shared"; const world = new World(seed), device = new Device(world, [editor, comment]); await open(world, device); return { world, device }; };
 
 test("the folded line of a task says how many comments it has, and invites the first one", { tags: ["comment.in-item"] }, async () => {
-  const { world, device } = await opened(2), { me } = device.orbit, item = "task:bridge", said: string[] = [];
+  privacy = "shared";
+  const world = new World(2), device = new Device(world, [...taskModules, comment]);
+  await open(world, device);
+  const { me } = device.orbit, said: string[] = [];
+  const item = (await world.finish(me.call(createTask, { title: "Bridge" }))).out.tasks[0]!;
+  const other = (await world.finish(me.call(createTask, { title: "Other" }))).out.tasks[0]!;
   const stop = me.items(parts, all => { all.find(one => one.id === "comments")?.code?.says?.(item, me, words => { if (words && words.en !== said.at(-1)) said.push(words.en); }); });
   await world.run();
   const { out: { thread } } = await world.finish(me.call(createComment, { on: { item }, text: "Where?" }));
-  await world.finish(me.call(createComment, { on: { item: "task:other" }, text: "Elsewhere" }));
+  await world.finish(me.call(createComment, { on: { item: other }, text: "Elsewhere" }));
   await world.finish(replyIn(me, thread).send("Here", sending("answer")));
   await world.finish(me.call(resolveThread, { thread }, { expect: me.get(threads, thread)!.$.revision }));
   await world.run();
@@ -33,10 +40,11 @@ test("the folded line of a task says how many comments it has, and invites the f
 test("the comments part opens at a reply only on the task that owns it", { tags: ["comment.in-item"] }, async () => {
   const world = new World(), inputs: unknown[] = [];
   const draw: Draw = screen => { inputs.push(screen.input); };
-  const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ draw, privacy: () => "shared" }) }) }]);
+  const device = new Device(world, [...taskModules, { of: commentModule, load: async () => ({ default: createCommentModule({ draw, privacy: () => "shared" }) }) }]);
   await open(world, device);
   try {
-    const { me } = device.orbit, item = "task:bridge";
+    const { me } = device.orbit;
+    const item = (await world.finish(me.call(createTask, { title: "Bridge" }))).out.tasks[0]!;
     const { out: { thread } } = await world.finish(me.call(createComment, { on: { item }, text: "Where?" }));
     await world.finish(replyIn(me, thread).send("Here", sending("answer")));
     const comment = commentOf("answer"), at = "comments/" + comment;

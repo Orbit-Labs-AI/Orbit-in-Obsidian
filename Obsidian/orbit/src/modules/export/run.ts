@@ -1,6 +1,10 @@
 import type { DesktopExportFiles, ExportHostAdapter, ExportNoteRef, PdfMultiMode } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
-import type { ExportOmission } from "./note.ts";
+import type { NoteExportWays } from "./note.ts";
+import { taken, type Taken } from "../../shared/outgoing.ts";
+import { exportFolderPath } from "./markdown/look.ts";
+import type { MakeBundle, MarkdownChoices, MarkdownPlace } from "./markdown/parts.ts";
+import type { ExportOmission, ExportOmissionKind } from "./note/omissions.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
@@ -32,6 +36,7 @@ export interface ExportRunInput {
   readonly destination?: string;
   readonly openAfter?: boolean;
   readonly title?: string;
+  readonly markdown?: Partial<MarkdownChoices>;
 }
 
 export interface ExportRunProgress {
@@ -50,22 +55,24 @@ export interface ExportRunOutput {
 }
 
 export interface ExportRunDeps {
+  readonly orbit?: NoteExportWays["orbit"];
   readonly language: "zh" | "en";
   readonly adapter: ExportHostAdapter;
   readonly wordAdapter: WordHostAdapter;
-  readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings">;
+  readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings"> & Partial<Pick<ExportPdfModule, "exportNative">>;
   readonly onProgress?: (progress: ExportRunProgress) => void;
   readonly signal?: AbortSignal;
   readonly rememberDir?: (dir: string) => Promise<void>;
   readonly lastDir?: string;
   /** The East Asian fonts of this device, which a Word file may name. */
   readonly fonts?: ReadonlySet<string>;
+  readonly markdown?: { readonly bundle: MakeBundle; readonly place?: MarkdownPlace };
 }
 
 const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readonly en: string }>> = {
   "no-printing": {
-    zh: "这台设备不支持 PDF 打印导出，可改用 Word 文档。",
-    en: "PDF printing is unavailable on this device; choose Word document instead.",
+    zh: "这台设备不支持 PDF 打印导出，可改用 Word 或 Markdown。",
+    en: "PDF printing is unavailable on this device; choose Word or Markdown instead.",
   },
   "no-note": {
     zh: "列表中存在找不到的笔记。",
@@ -76,8 +83,8 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
     en: "Invalid page range syntax.",
   },
   "unsupported-format": {
-    zh: "暂不支持该导出格式，当前请选择 PDF 或 Word 文档。",
-    en: "This export format is not supported yet; choose PDF or Word document.",
+    zh: "暂不支持该导出格式，当前请选择 PDF、Word 或 Markdown。",
+    en: "This export format is not supported yet; choose PDF, Word or Markdown.",
   },
   "word-in-use": {
     zh: "文件可能正在 Word 中打开。请关闭文件或换个名称保存。",
@@ -89,6 +96,18 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   },
 };
 
+function omissionKind(kind: Taken): ExportOmissionKind {
+  switch (kind) {
+    case "property": return "properties";
+    case "comment": case "review": return "comment";
+    case "block-id": return "block-id";
+    case "orbit-mark": case "card-mark": case "mention": return "orbit-mark";
+    case "vault-link": case "local-address": return "vault-link";
+    case "attachment": return "picture-missing";
+    case "embed": return "embed-missing";
+    case "query": case "live-block": return "orbit-block-fallback";
+  }
+}
 
 function checkAborted(signal: AbortSignal | undefined, zh: boolean): void {
   if (signal?.aborted) {
@@ -161,12 +180,76 @@ export async function runExportOperation(
   const separate = notes.length > 1 && input.multiMode === "separate";
 
   if (input.format === "markdown") {
-    throw new ExportRefusalError("unsupported-format", REFUSALS["unsupported-format"], zh);
+    const md = deps.markdown;
+    if (!md?.bundle || !md.place) {
+      throw new ExportRefusalError("unsupported-format", REFUSALS["unsupported-format"], zh);
+    }
+    const controller = new AbortController();
+    const runSignal = signal ?? controller.signal;
+    const as = wordAdapter.isMobile ? "archive" : (input.markdown?.as ?? "folder");
+    const choices: MarkdownChoices = {
+      reader: input.markdown?.reader ?? "github",
+      as,
+      several: input.markdown?.several ?? (separate ? "separate" : "merge"),
+      properties: input.markdown?.properties ?? [],
+      ...input.markdown?.includeEmbeds === false ? { includeEmbeds: false } : {},
+    };
+    const bundle = await md.bundle(notes, title, choices, {
+      signal: runSignal,
+      onProgress: (done, total) => onProgress?.({ done, total, current: notes[Math.min(done, notes.length) - 1]?.path ?? "", stage: "freeze" }),
+    });
+    checkAborted(signal, zh);
+    const omissions = bundle.stays.map(({ kind, what }): ExportOmission => ({
+      kind: omissionKind(kind),
+      count: what.length,
+      samples: what.filter(Boolean).slice(0, 5),
+      message: { zh: `${taken[kind].zh}（${what.length} 项）`, en: `${taken[kind].en} (${what.length})` },
+    }));
+    const target = input.destination ?? await md.place.pick(bundle, as, deps.lastDir || "");
+    checkAborted(signal, zh);
+    if (!target) return { written: [], bytes: 0, omissions, warnings: [] };
+    const written = await md.place.write(bundle, as, target, {
+      signal: runSignal,
+      onProgress: (done, total) => onProgress?.({ done, total, current: bundle.name, stage: "write" }),
+    });
+    const encoder = new TextEncoder();
+    const bytes = bundle.texts.reduce((sum, entry) => sum + encoder.encode(entry.text).byteLength, 0)
+      + bundle.files.reduce((sum, entry) => sum + entry.bytes, 0);
+    if (!wordAdapter.isMobile && written.length) {
+      const desktop = await adapter.desktop();
+      if (desktop) {
+        await deps.rememberDir?.(as === "archive" ? desktop.dirnamePath(target) : target);
+        if (input.openAfter) desktop.openPath(as === "archive" ? written[0]! : exportFolderPath(target, written[0]!));
+      }
+    }
+    return { written, bytes, omissions, warnings: [] };
   }
 
   if (input.format === "pdf") {
-    if (!adapter.availability().available) {
-      throw new ExportRefusalError("no-printing", REFUSALS["no-printing"], zh);
+    const availability = adapter.availability();
+    if (!availability.available) {
+      throw new ExportRefusalError("no-printing", availability.reason, zh);
+    }
+    if (availability.mode === "mobile") {
+      if (notes.length > 1) {
+        throw new ExportRefusalError("no-printing", {
+          zh: "移动端原生 PDF 每次仅支持导出单篇笔记，请改用 Word 文档。",
+          en: "Mobile native PDF exports one note at a time; choose Word document for several notes.",
+        }, zh);
+      }
+      if (input.pageRange) {
+        throw new ExportRefusalError("bad-range", {
+          zh: "移动端原生 PDF 暂不支持页码范围。",
+          en: "Mobile native PDF does not support page ranges.",
+        }, zh);
+      }
+      if (!pdf.exportNative) {
+        throw new ExportRefusalError("no-printing", REFUSALS["no-printing"], zh);
+      }
+      onProgress?.({ done: 0, total: 1, current: notes[0]!.path, stage: "render" });
+      const req = await pdf.exportNative(notes[0]!, undefined, title, signal);
+      onProgress?.({ done: 1, total: 1, current: notes[0]!.path, stage: "write" });
+      return { written: [], bytes: new TextEncoder().encode(req.html).byteLength, omissions: [], warnings: [] };
     }
     if (input.pageRange) {
       const checked = parsePageRange(input.pageRange, 100_000);
@@ -222,7 +305,7 @@ export async function runExportOperation(
     };
     checkAborted(signal, zh);
     progress("freeze");
-    const inspected = await inspectNotesForWord(group, adapter, wordAdapter, name);
+    const inspected = await inspectNotesForWord(group, adapter, wordAdapter, name, { orbit: deps.orbit });
     omissions.push(inspected.omissions);
     checkAborted(signal, zh);
 

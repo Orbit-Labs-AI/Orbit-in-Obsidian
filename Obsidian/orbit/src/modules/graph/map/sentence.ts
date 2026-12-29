@@ -17,20 +17,13 @@ export function emptyGraph(options: {
   readonly onList: () => unknown;
 }): Child {
   const hasLoop = options.faults.some(one => one.is === "loop");
-  if (hasLoop) {
-    return h(EmptyState, {
-      reason: emptyWords.onlyLoops,
-      detail: emptyWords.onlyLoopsDetail,
-      primary: { label: emptyWords.showList, onPress: options.onList },
-    });
-  }
-  const detail = options.loose === 1
+  const detail = hasLoop ? emptyWords.onlyLoopsDetail : options.loose === 1
     ? emptyWords.noRelationsWithLooseOne
     : options.loose > 1
       ? fill(emptyWords.noRelationsWithLoose, { count: counted(options.loose, "项任务", "task", "tasks") })
       : emptyWords.noRelationsDetail;
   return h(EmptyState, {
-    reason: emptyWords.noRelations,
+    reason: hasLoop ? emptyWords.onlyLoops : emptyWords.noRelations,
     detail,
     primary: { label: emptyWords.showList, onPress: options.onList },
   });

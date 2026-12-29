@@ -1,13 +1,15 @@
+import type { Kind } from "../contracts/component.ts";
+import { read, type Knows } from "./block/read.ts";
+import { write } from "./block/write.ts";
 import type { LinkForm } from "../contracts/embed.ts";
 
 export type ItemKey = `${string}:${string}`;
 type Key = ItemKey;
 import { nameOf } from "./markdown/place.ts";
 import type { Block, MarkdownTree } from "./markdown/tree.ts";
-import { isUnit } from "./markdown/units.ts";
+import { dress, isUnit } from "./markdown/units.ts";
 
 const ITEM_KINDS = new Set(["task", "decision", "review", "project", "thread", "message", "comment"]);
-const BLOCK_KINDS = new Set(["task", "decision", "review"]);
 const LEGACY_HOSTS = new Set(["orbit-board", "orbit-decisions", "orbit-comments"]);
 
 export interface ParsedItemLink {
@@ -25,6 +27,7 @@ export interface FoundItemLink {
   readonly from: number;
   readonly to: number;
   readonly alone: boolean;
+  readonly prefix: string;
   readonly at: string;
   readonly lineText: string;
   readonly legacy: boolean;
@@ -105,10 +108,6 @@ export function kindOfItem(item: Key): string {
   return colon > 0 ? item.slice(0, colon) : "";
 }
 
-export function supportsLiveBlock(item: Key): boolean {
-  return BLOCK_KINDS.has(kindOfItem(item));
-}
-
 export function writeItemAddress(item: Key): string {
   const colon = item.indexOf(":");
   if (colon <= 0) return `obsidian://orbit?item=${encodeURIComponent(item)}`;
@@ -118,15 +117,17 @@ export function writeItemAddress(item: Key): string {
   return `obsidian://orbit?item=${encodeURIComponent(item)}`;
 }
 
-function escapeLabel(title: string): string {
-  return title.replace(/[\[\]\r\n]/g, ch => (ch === "[" ? "\\[" : ch === "]" ? "\\]" : " ")).trim() || "Item";
+export function itemTitle(title: string): string {
+  return title.replace(/\r\n?|\n/g, " ").trim();
 }
 
-export function writeItemMarkdown(item: Key, title: string, form: LinkForm = "link"): string {
-  if (form === "block") {
-    return `\`\`\`orbit\nitem: ${item}\n\`\`\``;
+export function writeItemMarkdown(item: Key, title: string, form: "link" | "card" | Kind = "link", prefix = ""): string {
+  const words = itemTitle(title) || "Item";
+  if (typeof form !== "string") {
+    const body = write({ kind: form, title: words, values: { id: item }, inputs: {}, at: {} }, null);
+    return dress("```orbit\n" + body + "\n```", prefix);
   }
-  const label = escapeLabel(title);
+  const label = words.replace(/[\\[\]]/g, "\\$&");
   const url = writeItemAddress(item);
   if (form === "card") return `[${label}](${url} "card")`;
   return `[${label}](${url})`;
@@ -153,24 +154,28 @@ function enclosingUnit(tree: MarkdownTree, block: Block, from: number, to: numbe
   return found;
 }
 
-export function findItemLinks(tree: MarkdownTree): FoundItemLink[] {
+export function findItemLinks(tree: MarkdownTree, blocks?: Knows): FoundItemLink[] {
   const out: FoundItemLink[] = [];
   for (const block of tree.blocks()) {
     if (block.kind === "code") {
-      if (block.info.trim().split(/\s+/, 1)[0]?.toLowerCase() !== "orbit") continue;
-      const body = tree.source(block);
-      const hit = /^\s*item:\s*([a-z][a-z0-9-]*:[^\s\r\n]+)/m.exec(body);
-      if (!hit) continue;
-      const item = hit[1]! as Key;
+      if (!blocks || !block.closed || block.info !== "orbit") continue;
+      const lines = tree.source(block).split(/\r\n?|\n/);
+      if (lines.length !== 4) continue;
+      const body = lines.slice(1, -1).join("\n");
+      const reading = read(body, blocks);
+      const id = reading.values["id"];
+      if (!reading.kind || reading.findings.length || typeof id !== "string" || write(reading, null) !== body) continue;
+      const item = id as Key;
       const kind = kindOfItem(item);
-      if (!ITEM_KINDS.has(kind)) continue;
+      if (reading.kind.name !== kind || !ITEM_KINDS.has(kind)) continue;
       const loc = tree.locate(block);
       const unit = enclosingUnit(tree, block, loc.from, loc.to);
       out.push({
         item,
         kind,
         form: "block",
-        label: item,
+        label: reading.title,
+        prefix: tree.prefix(block),
         from: loc.from,
         to: loc.to,
         alone: true,
@@ -197,14 +202,15 @@ export function findItemLinks(tree: MarkdownTree): FoundItemLink[] {
       const lineEndIdx = tree.text.indexOf("\n", part.to);
       const lineEnd = lineEndIdx < 0 ? tree.text.length : lineEndIdx;
       const line = tree.text.slice(lineStart, lineEnd);
-      const alone = block.kind === "paragraph" && line.trim() === slice.trim();
+      const alone = block.kind === "paragraph" && (line.trim() === slice.trim() || raw.trim() === slice);
       const hasCardTitle = /["']card["']\s*\)$/.test(slice);
       const form: LinkForm = alone && hasCardTitle ? "card" : "link";
       out.push({
         item: parsed.item,
         kind: parsed.kind,
         form,
-        label: part.label,
+        label: part.label.replace(/\\([\\[\]])/g, "$1"),
+        prefix: tree.prefix(block),
         from: part.from,
         to: part.to,
         alone,

@@ -48,10 +48,10 @@ const builtin = async (orbit: boolean) => {
 };
 
 await walk(session, hand, "export-settings", ready, [
-  ["starts with Orbit's own defaults and reads only the dialog's last options from orbit-pdf", async () => {
+  ["uses the earlier PDF choices before any Orbit setting has been saved", async () => {
     await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
     await hand.until("the last options are read", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.pageSize === "A5");
-    assert.deepEqual(await values(), [true, "", "A5"]);
+    assert.deepEqual(await values(), [false, oldCss, "A5"]);
   }],
   ["Orbit has one entry under Community plugins", async () => {
     await open();
@@ -69,11 +69,11 @@ await walk(session, hand, "export-settings", ready, [
     await hand.picture("3-find-css-en");
     await close();
   }],
-  ["on: the menu and the command of Obsidian open Orbit's export, and Orbit has an entry beside it", async () => {
+  ["the earlier choice leaves the built-in menu and command alone, and Orbit has its own entry", async () => {
     assert.deepEqual((await menu()).sort(), ["Export to PDF...", "Export…"].sort());
     await hand.picture("4-menu-on-en");
-    await chooses("5-dialog-on-en", "Export to PDF...", true);
-    await builtin(true);
+    await chooses("5-dialog-off-en", "Export to PDF...", false);
+    await builtin(false);
   }],
   ["switched off and back on on the page, without a restart: both follow at once", async () => {
     await open("writing");

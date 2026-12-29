@@ -218,7 +218,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
         error.value = null;
         try {
           const { out } = await stay.call(listVersions, {
-            path,
+            path, most: 20,
             ...(append && nextCursor.peek() ? { after: nextCursor.peek()! } : {}),
           });
           if (surface.life.ended) return;

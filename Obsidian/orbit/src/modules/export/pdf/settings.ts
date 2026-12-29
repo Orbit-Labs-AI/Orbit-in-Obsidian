@@ -74,7 +74,7 @@ const MARGIN_PRESETS = new Set<string>(["normal", "narrow", "wide", "none", "cus
 const ZOOM_MODES = new Set<string>(["manual", "match"]);
 const THEME_MODES = new Set<string>(["light", "dark", "app"]);
 const BREAK_MODES = new Set<string>(["none", "h1", "h2", "hr"]);
-const LINK_MODES = new Set<string>(["obsidian", "plain"]);
+const LINK_MODES = new Set<string>(["obsidian", "plain", "path", "embed"]);
 const MULTI_MODES = new Set<string>(["merge", "separate"]);
 
 export function clamp(value: number, min: number, max: number): number {

@@ -11,7 +11,8 @@
 - `old/<module>.jsonl`：每个模块的来源映射和退役记录，按 `old` 键排序。
 - `old.jsonl`：可选的共享来源/退役文件（各模块拆分到 `old/` 目录后保持为空）。
 - `tools.jsonl`：可选的外部 CLI、打包、安装器和测试运行脚本声明（`id`、`feature`、`at`、`zh`、`en` 与可选的 `replaces`）。多个不同的 `id` 可以指向同一个 `at` 脚本路径。`src/` 中没有代码引用此文件，因此它不会打包进 `main.js`。
-- `asks.ts`：受限操作（`agent: "never"`、`agent: "asks"`、`shown: true`）与确认弹窗使用点的唯一清单（`stays` 列明允许依据的规则，`goes` 按分区列出待移除项且只减不增），由 `test/registry/asks.test.ts` 校验。
+- `asks.ts`：受限操作（`agent: "never"`、`agent: "asks"`、`shown: true`）、Agent 须先询问才能更改的设置（`agent: "asks"`）与确认弹窗使用点的唯一清单（`stays` 列明允许依据的规则，`goes` 按分区列出待移除项且只减不增），由 `test/registry/asks.test.ts` 校验。
+- `open-records.ts`：没有访问规则、因而每位成员都可修改的共享记录，逐项写明理由，由 `test/registry/open-records.test.ts` 校验。
 
 各模块的产品功能清单位于 `Obsidian/orbit/src/modules/<module>/features.ts`。位于 `src/contracts/<module>.ts`、`src/modules/<module>/contract.ts` 或 `src/kernel/own.ts` 的契约文件也可导出 `retired: readonly { key: OldKey; why: string }[]` 来声明已退役的发布键。
 

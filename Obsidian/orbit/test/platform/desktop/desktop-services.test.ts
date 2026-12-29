@@ -85,6 +85,26 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
   assert.equal(isAlive(grandchildPid), false);
 });
 
+test("a grandchild in its own session ends with the run it came from", async () => {
+  const proc = createDesktopProcesses({ signal: new AbortController().signal, maxConcurrent: 2 });
+  const stop = new AbortController();
+  try {
+    const handle = proc.service.open({
+      program: process.execPath,
+      args: [programFile, "session"],
+    }, stop.signal);
+    const first = await handle.out[Symbol.asyncIterator]().next();
+    const grandchild = Number(new TextDecoder().decode(first.value).trim());
+    assert.ok(Number.isInteger(grandchild) && grandchild > 0);
+    assert.equal(isAlive(grandchild), true);
+    stop.abort();
+    await assert.rejects(handle.ended, { code: "stopped" });
+    assert.equal(isAlive(grandchild), false);
+  } finally {
+    await proc.dispose();
+  }
+});
+
 test("desktop net enforces streaming size limit, redirects without leaking auth headers, and aborts sockets", async t => {
   const seenAuth: (string | undefined)[] = [];
   const server = http.createServer((req, res) => {
@@ -157,6 +177,10 @@ for (const desktop of [true, false]) {
     const { signal } = new AbortController();
     const net = await createObsidianNet({ desktop, isOnline: () => true, signal });
     const open = { Accept: "application/json", "Accept-Language": "zh", "Content-Type": "application/json" };
+    const hop = await net.service.fetch({ url: named, redirect: "manual", most: 1024, why: "system.check-build" }, signal);
+    assert.equal(hop.status, 307);
+    assert.equal(hop.headers.location, other);
+    assert.equal(seen.length, 0);
     const ask = (headers: Record<string, string>) => net.service.fetch({ url: named, method: "POST", body: "{}", headers, most: 1024, why: "model" }, signal);
     const arrived = () => seen.map(headers => [headers.accept, headers["accept-language"], headers["content-type"]]);
 

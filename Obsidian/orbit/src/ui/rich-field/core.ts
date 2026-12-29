@@ -16,6 +16,7 @@ export interface CoreOptions {
   readonly sends: boolean;
   readonly asksAgents?: boolean;
   readonly clock?: FieldClock;
+  readonly pasting?: Extension;
   note(): string;
   onChange(typed: boolean, update: ViewUpdate): void;
   onSubmit(): boolean;

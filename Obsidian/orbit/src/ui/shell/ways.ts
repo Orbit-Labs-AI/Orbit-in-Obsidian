@@ -11,10 +11,13 @@ export type AnyWay = Item<Way, never>;
 type Go = (press: Gesture | undefined) => Promise<unknown>;
 /** A press on a way: it is asked again then, and what is refused rejects. */
 export type Press = (way: AnyWay, about: Json | undefined, event: unknown) => Promise<void>;
+export type LinkSpot = { readonly path: string; readonly line: number };
 export type Offers = {
   readonly orbit: Orbit;
   /** The path of the open note. */
   readonly note?: string | null | undefined;
+  /** The standalone link line under the cursor in the open note, 1-based. */
+  readonly link?: LinkSpot | null | undefined;
   readonly dialogs: readonly Declared[];
   open(dialog: Declared, input: unknown): Promise<void>;
 };
@@ -28,9 +31,23 @@ const isObject = (value: unknown): value is Readonly<Record<string, Json>> => ty
 const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
-export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+export function ask({ orbit, note, link, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
-  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  let spot: LinkSpot | null | undefined;
+  if (needs === "link") {
+    spot = isObject(about) && typeof about.path === "string" && typeof about.line === "number"
+      ? { path: about.path, line: about.line }
+      : link;
+    if (!spot) return new Refusal("missing", { zh: "先把光标放在链接所在的行。", en: "Put the cursor on a line with a link first." });
+  }
+  const fields = invokes.input.fields;
+  const injected: Record<string, Json> = {};
+  if (needs === "note" && fields?.path) injected.path = note!;
+  if (needs === "link" && spot) {
+    if (fields?.path) injected.path = spot.path;
+    if (fields?.line) injected.line = spot.line;
+  }
+  const given = over(input, Object.keys(injected).length ? over(injected, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };

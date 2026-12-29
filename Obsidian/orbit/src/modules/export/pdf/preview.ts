@@ -23,7 +23,6 @@ interface Shown {
   readonly slots: readonly HTMLElement[];
   readonly tall: boolean;
   readonly life: Life;
-  /** Draws again what has become larger than it was drawn. */
   readonly sharpen: () => void;
 }
 
@@ -122,6 +121,8 @@ export class PdfPreview {
       return slot;
     });
     pages.append(...slots);
+    const at = () => place.hasAttribute("data-close") ? place.scrollTop / Math.max(1, place.scrollHeight) : place.scrollLeft / Math.max(1, place.scrollWidth);
+    const before = this.#shown ? at() : 0, start = clamp(Math.floor(before * slots.length), 0, slots.length - 1);
     place.append(pages);
 
     const release = (page: number) => {
@@ -157,8 +158,6 @@ export class PdfPreview {
     const come = (page: number) => { void draw(page).catch(error => { console.error(error); }); };
     life.own(() => { for (const page of [...drawn.keys()]) release(page); pages.remove(); void pdf.destroy(); });
 
-    const at = () => place.hasAttribute("data-close") ? place.scrollTop / Math.max(1, place.scrollHeight) : place.scrollLeft / Math.max(1, place.scrollWidth);
-    const before = this.#shown ? at() : 0, start = clamp(Math.floor(before * slots.length), 0, slots.length - 1);
     const initial = [start + 1, start + 2].filter(page => page <= slots.length);
     for (const page of initial) near.add(page);
     try { await Promise.all(initial.map(draw)); } catch (error) { life.end(); throw error; }
@@ -175,6 +174,43 @@ export class PdfPreview {
       if (seen) { near.add(index + 1); come(index + 1); } else { near.delete(index + 1); release(index + 1); }
     }, { root: place, rootMargin: NEAR }));
     return { pages: slots.length, widthMm: (base.width * 25.4) / 72, heightMm: (base.height * 25.4) / 72 };
+  }
+
+  showHtml(html: string, info: PdfPreviewInfo): PdfPreviewInfo | null {
+    const turn = ++this.#turn, place = this.#place, view = place.ownerDocument;
+    if (this.#life.ended) return null;
+    const life = this.#life.child();
+    const pageW = Math.max(100, Math.round((info.widthMm * 96) / 25.4));
+    const pageH = Math.max(100, Math.round((info.heightMm * 96) / 25.4));
+    const pages = view.createElement("div");
+    pages.className = "orbit orbit-export-pages";
+    pages.style.setProperty("--orbit-export-wide", `${Math.round(pageW * 1.15)}px`);
+    pages.style.setProperty("--orbit-export-ratio", String(info.widthMm / info.heightMm));
+    const slot = view.createElement("div");
+    slot.className = "orbit orbit-export-page orbit-export-page-html";
+    const frame = view.createElement("iframe");
+    frame.className = "orbit orbit-export-frame";
+    frame.setAttribute("sandbox", "");
+    frame.title = "PDF";
+    frame.style.width = pageW + "px";
+    frame.style.height = pageH + "px";
+    frame.srcdoc = html;
+    slot.append(frame);
+    pages.append(slot);
+    place.append(pages);
+
+    const fit = (roomWidth?: number) => {
+      const room = roomWidth || slot.clientWidth || Math.min(pageW, place.clientWidth || pageW);
+      const scale = Math.min(1, room / pageW);
+      frame.style.transform = `scale(${scale})`;
+    };
+    fit();
+    life.size(slot, ({ width }) => fit(width));
+    life.own(() => { pages.remove(); });
+    if (turn !== this.#turn) { life.end(); return null; }
+    this.#shown?.life.end();
+    this.#shown = { slots: [slot], tall: false, life, sharpen: () => fit() };
+    return info;
   }
 
   #clear(): void {

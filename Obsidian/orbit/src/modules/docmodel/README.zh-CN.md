@@ -12,7 +12,7 @@
 - `getExcerpt`（`docmodel.excerpt`）：传入 `file`、`line`，可选填 `endLine`（行号从零开始，含结束行）和 `budget`（默认 4000）。如果选中的是块之间的空行，`passage` 为 null。即使 `cut` 为真，起止偏移量也覆盖编辑器中的完整块。摘录会隐藏 Orbit 标记，闭合代码围栏和公式，不提供写入位置。
 - `getBlocks`（`docmodel.get`）：返回块及其位置，分页时始终取自同一版本。尚未保存的文字也算在内。若有 `cut`，可用 `words` 修改已读的文字，或调大 `budget` 单独重读该块。要替换或删除整个章节，先按大纲中的位置读取，再把返回的 `section` 作为 `at` 传入。只读大纲或长章节中的一页都不够。
 - `patchNote`（`docmodel.patch`）：`pin`、`unpin`、`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。撤销表格的第一条数据后，表头和对齐分隔行保持原样。
-- `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
+- `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。开始时和写入前都会确认作者能否修改这篇笔记；写入被拒时，回答的文字仍会保留。
 - 使用 `pin` 时，`at` 传完整块的位置，`text` 传指定的 ID，不带 `^`。ID 由 1–128 个英文字母、数字或连字符组成。Orbit 会确认 ID 只指向这个块，拒绝重复的 ID，也不会覆盖已有的其他 ID。`unpin` 只移除完全匹配的标记。两种操作均遵循常规写入权限和撤销规则。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
 - 重启后要精确撤销，请保存模块写入结果中的 `rawBack`，在撤销时原样传给 `write`。仍须用 `make` 指定经授权的文字修改。`from` 和 `to` 按原写入结果的规范化正文计算，`insert` 保留删除前的换行符。内容不符、范围无效或输入超限时以 `changed` 拒绝。没有实际修改或 JSON 超过 `rawBackLimit`（1,000,000 个 UTF-16 代码单元）时，结果不含 `rawBack`。崩溃后只要笔记仍和写入结果一致，用相同的工作键重试就能取回它。即使笔记变空，文件服务也会保留字节顺序标记。
@@ -62,6 +62,6 @@
 
 ## 限制
 
-- 在 Obsidian 中，保护模块目前仍以 `forbidden` 拒绝对私有文件夹的一切写入，本人或其 Agent 要求的写入也不例外。
+- 在 Obsidian 中，本人或自己的私有 Agent可以明确要求修改私有笔记。对排除文件夹的自动修改和传入修改会以 `forbidden` 被拒绝。
 - 显示框只出现在编辑器中，阅读视图里没有。
 - 检查 `test/modules/docmodel/docmodel.app.check.ts` 使用 Obsidian 1.16.2，其中的手机由 Obsidian 模拟；尚未在真实手机上检查。

@@ -1,4 +1,5 @@
 import { BEFORE_NAME, CJK, mentionLink, placeLink, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target, type Unclear, type UnclearWhy as Why } from "../../contracts/mention.ts";
+import { itemLink } from "../../contracts/detail.ts";
 import { linkAddress, readLink } from "../../contracts/links.ts";
 import { Refusal, type Key } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
@@ -13,7 +14,7 @@ export interface Listed {
 }
 
 export const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
-const EVERYONE = ["all", "everyone", "所有人"];
+export const EVERYONE = ["all", "everyone", "所有人"];
 const HAS_CJK = new RegExp(CJK, "u");
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 
@@ -96,6 +97,11 @@ function decoded(text: string): string | null { try { return decodeURIComponent(
 export function linked(link: string, names: Names, look: Look): Target | Why | null {
   const current = readLink(mentionLink, link);
   if (current) return names.byId(current.target) ?? (names.team ? "unknown" : null);
+  const item = readLink(itemLink, link);
+  if (item) {
+    const target = { to: "item" as const, item: item.item }, is = look.is(target);
+    return is === "here" ? target : is;
+  }
   const place = readLink(placeLink, link);
   const hit = place ? [link, "block", encodeURIComponent(place.block)] : LINK.exec(link);
   if (!hit) return null;

@@ -1,17 +1,18 @@
 import {
   CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
-  type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
+  type Cast, type NoteOperation, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
+import { ensureFile } from "../../contracts/document.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
-import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
+import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
-type Writes = Omit<Implementation<typeof decisionModule>["operations"], "decisionHistory" | "discardDecisionDraft" | "getDecision" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "listDecisions" | "openDecisions" | "purgeDecisionDraft" | "restoreDecisionDraft">;
+type Writes = Omit<Implementation<typeof decisionModule>["operations"], "decisionHistory" | "discardDecisionDraft" | "getDecision" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "listDecisions" | "openDecisions" | "purgeDecisionDraft" | "restoreDecisionDraft" | NoteOperation>;
 const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refusal(code, decisionRefusals[code]); };
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
@@ -43,7 +44,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
   if (!by.solo && !known(by.person)) return denied("unknown-person");
   if (change.is === "create") {
     const { set } = change;
-    if (set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
+    if (by.solo && set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
   } else {
     const row = change.before, field = change.is === "change" ? change.field : "archived";
     const personal = field === "ballots" || field === "objections";
@@ -64,7 +65,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
       if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
       const apart = !!row.outcome && row.applied === answerId(row, row.outcome) && change.wrote("applied")?.act !== change.wrote("outcome")?.act;
       if (by.restores && mine && (noted || field === "outcome" && !apart && (row.outcome?.tie ? breaks : owns))) return yes;
-      if (!owns && !(by.maintains && field !== "tieBreaker" && !(field === "outcome" && !value)) &&
+      if (!owns && !(by.maintains && !by.agent && field !== "tieBreaker" && field !== "outcome") &&
         !(noted && breaks && !by.restores && !settled(row, count, by.now, true))) return denied("not-owner");
       if (by.restores && counted.includes(field)) {
         const { state, outcome } = poll(row, count, by.now);
@@ -230,7 +231,7 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
 export function writes(context: Context, receipts: ProposalReads): Writes {
   const { device } = context, team = context.workspace.kind === "team";
   const owned = (tx: Tx, row: Decision) => {
-    if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
+    if (team && !managesDecision(row, context, tx.by)) refuse("not-owner");
     return row;
   };
   const undecided = (tx: Tx, row: Decision) => {
@@ -283,13 +284,24 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
       if (wordingOf(next) === wording) refuse("reworded");
       return said(decision);
     },
-    createDecision(tx, { question, options, waiting, closes, priority, ...rest }) {
+    createDecision(tx, { question, options, waiting, closes, priority, sourceNote, open, ...rest }) {
+      if (open && !team) refuse("not-voting");
       for (const earlier of rest.replaces ?? []) read(tx, earlier);
+      if (sourceNote) {
+        const { file } = tx.do(ensureFile, { path: sourceNote });
+        rest.related = [...new Set([...rest.related ?? [], file])];
+      }
       const added = alternatives(device, options ? { options: { add: options } } : {});
-      const key = tx.create(decisions, { several: false, own: false, majority: false, ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
+      const key = tx.create(decisions, {
+        several: false, own: false, majority: false, ...rest,
+        question: question.trim(), options: added.options.add, points: added.points.add,
+        archived: false, priority: priority ?? "none", closes: until(closes),
+        ...open && { asked: tx.now },
+      });
       const row = tx.need(decisions, key);
       checkRules(row, team);
       check(row, added);
+      if (open) ready(row, tx.now);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
       return said(key);
     },
@@ -366,6 +378,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
             return said(decision);
           }
           if (current.state !== "unanswered") refuse("not-voting");
+          if (current.owner !== tx.by.person) refuse("not-owner");
         }
       } else {
         if (standing(row)) refuse("decided");

@@ -1,0 +1,209 @@
+import { patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
+import { change, plans, staysBecause, undoSteps, type Plan, type Step } from "../../contracts/tool.ts";
+import { Refusal, undo, type Context, type Json, type Key, type Of, type Speaker } from "../../kernel/index.ts";
+import type { PlanKey, Plans } from "./plans.ts";
+
+type StayReason = keyof typeof staysBecause;
+type StayedEntry = { readonly plan: PlanKey; readonly step: number; readonly why: StayReason };
+
+const keyOf = (act: string): string => `back/${act}`;
+const noteKeyOf = (plan: PlanKey, step: number, round: number): string => `back/note/${plan}/${step}/${round}`;
+
+const refusalReason: Readonly<Record<string, StayReason>> = {
+  stale: "changed",
+  changed: "changed",
+  unseen: "changed",
+  conflict: "changed",
+  "not-allowed": "not-allowed",
+  forbidden: "not-allowed",
+  "person-only": "not-allowed",
+  uncertain: "unclear",
+};
+
+function mapRefusal(error: unknown): StayReason {
+  if (error instanceof Refusal) return refusalReason[error.code] ?? "failed";
+  return "failed";
+}
+
+async function lastOf(
+  act: string,
+  speaker: Speaker,
+): Promise<{ readonly act: string; readonly stands: boolean } | "unclear"> {
+  let current = act;
+  let stands = true;
+  for (let hop = 0; hop < 200; hop++) {
+    const was = await speaker.became(undo, keyOf(current));
+    if (was.is === "uncertain") return "unclear";
+    if (was.is === "never") return { act: current, stands };
+    if (!was.act) return "unclear";
+    current = was.act;
+    stands = !stands;
+  }
+  return "unclear";
+}
+
+interface NotePatchOut {
+  readonly version: string;
+  readonly back: readonly NoteEdit[];
+  readonly round?: number;
+}
+
+function readNoteOut(out: Json | null): NotePatchOut | null {
+  if (!out || typeof out !== "object" || Array.isArray(out)) return null;
+  const obj = out as Record<string, unknown>;
+  if (typeof obj["version"] !== "string" || !Array.isArray(obj["back"])) return null;
+  return {
+    version: obj["version"],
+    back: obj["back"] as readonly NoteEdit[],
+    ...(typeof obj["round"] === "number" ? { round: obj["round"] } : {}),
+  };
+}
+
+function readNoteFile(input: Json): string | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const file = (input as Record<string, unknown>)["file"];
+  return typeof file === "string" && file ? file : null;
+}
+
+export function createUndoStepsHandler(context: Context, book: Plans) {
+  return {
+    run: async (input: Of<typeof undoSteps.input>, speaker: Speaker): Promise<Of<typeof undoSteps.output>> => {
+      const again = Boolean(input.again);
+      const targets: Plan[] = [];
+      if ("plan" in input) {
+        const found = book.get(input.plan);
+        if (!found) throw new Refusal("no-plan", undoSteps.refuses["no-plan"]);
+        targets.push(found);
+      } else {
+        const allowed = input.plans ? new Set(input.plans) : null;
+        const matched = book.all()
+          .filter(row => row.on === input.request && row.state !== "waits" && row.state !== "working" && (!allowed || allowed.has(row.plan)))
+          .sort((a, b) => a.$.made.n - b.$.made.n || a.plan.localeCompare(b.plan));
+        if (!matched.length) throw new Refusal("no-plan", undoSteps.refuses["no-plan"]);
+        targets.push(...matched);
+      }
+
+      const orderedPlans = again ? targets : [...targets].reverse();
+      let back = 0;
+      const stayed: StayedEntry[] = [];
+
+      for (const originalPlan of orderedPlans) {
+        const steps = originalPlan.steps.slice();
+        const indices = steps.map((_, index) => index);
+        if (!again) indices.reverse();
+        let mutated = false;
+
+        for (const index of indices) {
+          const stepNumber = index + 1;
+          const step = steps[index]!;
+
+          if (step.state === "unclear") {
+            if (!again) stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "unclear" });
+            continue;
+          }
+          if (step.state !== "done" && step.state !== "taken-back") continue;
+
+          if (step.operation === patchNote.id) {
+            const wantsUndo = !again && step.state === "done";
+            const wantsRedo = again && step.state === "taken-back";
+            if (!wantsUndo && !wantsRedo) continue;
+
+            const file = readNoteFile(step.input);
+            const noteOut = readNoteOut(step.out);
+            if (!file || !noteOut || !noteOut.back.length) {
+              if (!again) stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "leaves" });
+              continue;
+            }
+            const nextRound = (noteOut.round ?? 0) + 1;
+            const patchKey = noteKeyOf(originalPlan.plan, stepNumber, nextRound);
+            try {
+              const { out } = await speaker.call(
+                patchNote,
+                { file, edits: [...noteOut.back], since: noteOut.version, key: patchKey },
+                { key: patchKey, signal: speaker.signal },
+              );
+              const nextOut: Json = change.fields.input.check({
+                version: out.version,
+                back: out.back,
+                already: out.already,
+                round: nextRound,
+              }, "out");
+              steps[index] = { ...step, state: again ? "done" : "taken-back", out: nextOut };
+              mutated = true;
+              back++;
+            } catch (error) {
+              stayed.push({ plan: originalPlan.plan, step: stepNumber, why: mapRefusal(error) });
+            }
+            continue;
+          }
+
+          if (!step.act) {
+            if (!again && step.state === "done") {
+              stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "leaves" });
+            }
+            continue;
+          }
+
+          const tip = await lastOf(step.act, speaker);
+          if (tip === "unclear") {
+            stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "unclear" });
+            continue;
+          }
+          const needsCall = tip.stands === !again;
+          if (!needsCall) {
+            const expectedState: Step["state"] = again ? "done" : "taken-back";
+            if (step.state !== expectedState) {
+              steps[index] = { ...step, state: expectedState };
+              mutated = true;
+            }
+            continue;
+          }
+
+          try {
+            const { out } = await speaker.call(
+              undo,
+              { act: tip.act },
+              { key: keyOf(tip.act), signal: speaker.signal },
+            );
+            if (out.undone === 0) {
+              stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "changed" });
+              continue;
+            }
+            back++;
+            if (out.kept.length > 0) {
+              stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "changed" });
+            }
+            steps[index] = { ...step, state: again ? "done" : "taken-back" };
+            mutated = true;
+          } catch (error) {
+            stayed.push({ plan: originalPlan.plan, step: stepNumber, why: mapRefusal(error) });
+          }
+        }
+
+        if (mutated) {
+          const fresh = book.get(originalPlan.plan) ?? originalPlan;
+          await book.save(
+            originalPlan.plan,
+            {
+              state: fresh.state,
+              agent: fresh.agent,
+              ...(typeof fresh.why === "string" ? { why: fresh.why } : {}),
+              ...(typeof fresh.said === "string" ? { said: fresh.said } : {}),
+              steps,
+              session: fresh.session,
+              until: fresh.until,
+              on: fresh.on ?? null,
+              chosen: fresh.chosen,
+              asked: fresh.asked,
+              question: fresh.question ?? null,
+            },
+            fresh.$.revision,
+          );
+        }
+      }
+
+      void context;
+      return { back, stayed };
+    },
+  };
+}
