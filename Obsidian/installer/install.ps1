@@ -275,12 +275,16 @@ function Test-OldSharedList {
   if (-not (Has (P $vaultPath '.git'))) { return $false }
   $rel = '.obsidian/community-plugins.json'
   if (Get-Command git -ErrorAction SilentlyContinue) {
-    & git -C $vaultPath --no-optional-locks ls-files --error-unmatch -- $rel 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { return $true }
-    & git -C $vaultPath --no-optional-locks check-ignore -q -- $rel 2>$null | Out-Null
-    $code = $LASTEXITCODE
-    if ($code -eq 1) { return $true }
-    if ($code -eq 0) { return $false }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & git -C $vaultPath --no-optional-locks ls-files --error-unmatch -- $rel 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) { return $true }
+      & git -C $vaultPath --no-optional-locks check-ignore -q -- $rel 2>$null | Out-Null
+      $code = $LASTEXITCODE
+      if ($code -eq 1) { return $true }
+      if ($code -eq 0) { return $false }
+    } catch {} finally { $ErrorActionPreference = $prev }
   }
   $ignore = P $vaultPath '.gitignore'
   if (-not (Has $ignore Leaf)) { return $true }

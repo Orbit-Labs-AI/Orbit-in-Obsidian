@@ -142,6 +142,12 @@ test("orbit install preflight allows enabled legacy plugins and refuses unsuppor
     ok(report.issues.some(one => one.says.en.includes("cannot be read as JSON") && one.says.en.includes("Personal 0.0.1")), name);
   }
 
+  const collabFile = await tempVault(t);
+  await writeFile(path.join(collabFile, "Collaboration"), "not a folder");
+  await writeFile(path.join(collabFile, ".obsidian", "community-plugins.json"), "[]");
+  const collabFileReport = await runInstallPreflight(collabFile, { mode: "install" });
+  equal(collabFileReport.ok, true);
+
   const personalStoreV1 = await tempVault(t);
   await mkdir(path.join(personalStoreV1, "Orbit"), { recursive: true });
   await writeFile(path.join(personalStoreV1, "Orbit", "store-v1.json"), "{}");

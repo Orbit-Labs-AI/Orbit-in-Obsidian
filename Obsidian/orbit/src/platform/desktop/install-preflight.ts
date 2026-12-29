@@ -34,7 +34,8 @@ async function entryKind(filePath: string): Promise<EntryKind> {
     if (stat.isFile()) return "file";
     return "other";
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -44,7 +45,8 @@ async function readTextIfFile(filePath: string, kind: EntryKind): Promise<string
   try {
     return await readFile(filePath, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -72,7 +74,8 @@ export async function runInstallPreflight(
 
   const topLevelNames = vaultKind === "folder" ? await readdir(vaultPath) : [];
   const collaborationName = topLevelNames.find(name => name.toLowerCase() === "collaboration");
-  const collaborationStorePath = collaborationName ? path.join(vaultPath, collaborationName, "store.json") : null;
+  const collaborationDirKind = collaborationName ? await entryKind(path.join(vaultPath, collaborationName)) : null;
+  const collaborationStorePath = collaborationName && collaborationDirKind === "folder" ? path.join(vaultPath, collaborationName, "store.json") : null;
   const collaborationStoreKind = collaborationStorePath ? await entryKind(collaborationStorePath) : null;
   const collaborationStoreText = collaborationStorePath ? await readTextIfFile(collaborationStorePath, collaborationStoreKind) : null;
   const orbitPath = path.join(vaultPath, "Orbit");

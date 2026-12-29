@@ -732,6 +732,28 @@ describe("unified Orbit in Obsidian dev source installer", () => {
     assert.match(soloRes.stdout, /choose Switch in the status bar/);
     assert.doesNotMatch(soloRes.stdout, /shares its plugin list/);
     assert.deepEqual(JSON.parse(readFileSync(path.join(solo, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const question = vault("Dev Question Pattern", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    mkdirSync(path.join(question, ".git"));
+    mkdirSync(path.join(question, "Tools", "obsidian"), { recursive: true });
+    writeFileSync(path.join(question, "Tools", "obsidian", "sync.json"), "{}\n");
+    writeFileSync(path.join(question, ".gitignore"), "?obsidian/community-plugins.json\n");
+    const questionRes = await run(process.execPath, [script, question, "--from", build, "--enable"]);
+    assert.match(questionRes.stdout, /choose Switch in the status bar/);
+    assert.doesNotMatch(questionRes.stdout, /shares its plugin list/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(question, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const collabFile = vault("Dev Collaboration File", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    writeFileSync(path.join(collabFile, "Collaboration"), "not a folder\n");
+    const collabFileRes = await run(process.execPath, [script, collabFile, "--from", build, "--enable"]);
+    assert.match(collabFileRes.stdout, /choose Switch in the status bar/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(collabFile, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
   });
 
   it("aborts and rolls back --suite personal --enable without discarding concurrent community-plugins.json edits", async t => {
@@ -1607,6 +1629,17 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.equal(localRes.code, 0, localRes.out);
     assert.match(localRes.out, /choose Switch in the status bar/);
     assert.deepEqual(JSON.parse(readFileSync(path.join(local, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
+
+    const collabFile = vault("Team Collaboration File", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+      marker: "Tools/obsidian/sync.json",
+    });
+    writeFileSync(path.join(collabFile, "Collaboration"), "not a folder\n");
+    const collabFileRes = await install(["--edition", "orbit", "--offline", release, "--vault", collabFile, "--team-vault", "--yes"]);
+    assert.equal(collabFileRes.code, 0, collabFileRes.out);
+    assert.match(collabFileRes.out, /choose Switch in the status bar/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(collabFile, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
 
     const slash = vault("Shared Slash Team List", {
       plugins: ["other-plugin", "orbit-identity"],

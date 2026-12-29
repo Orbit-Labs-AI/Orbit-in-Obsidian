@@ -8,7 +8,7 @@ const PLUGIN_ID = /^[a-z0-9][a-z0-9-]*$/;
 const DIST_FILES = Object.freeze(["main.js", "manifest.json", "styles.css"]);
 const ENABLED_LIST = "community-plugins.json";
 const isContained = (p, c) => { const rel = path.relative(p, c); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
-const statOrNull = async t => { try { return await lstat(t); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
+const statOrNull = async t => { try { return await lstat(t); } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; throw e; } };
 
 async function assertRealDir(target, missingMsg, parentReal, escapeMsg) {
   const st = await statOrNull(target);
@@ -57,11 +57,14 @@ async function unsupportedV001Marker(vault, configDirName) {
   }
   const collaboration = (await readdir(vault)).find(name => name.toLowerCase() === "collaboration");
   if (collaboration) {
-    const storeFile = path.join(vault, collaboration, "store.json");
-    const storeSt = await statOrNull(storeFile);
-    if (storeSt?.isFile() && !storeSt.isSymbolicLink()) {
-      const store = await readManifest(storeFile, `${collaboration}/store.json`);
-      if (store && typeof store === "object" && !Array.isArray(store) && store.movedBy === "me") return `${collaboration}/store.json`;
+    const collabSt = await statOrNull(path.join(vault, collaboration));
+    if (collabSt?.isDirectory() && !collabSt.isSymbolicLink()) {
+      const storeFile = path.join(vault, collaboration, "store.json");
+      const storeSt = await statOrNull(storeFile);
+      if (storeSt?.isFile() && !storeSt.isSymbolicLink()) {
+        const store = await readManifest(storeFile, `${collaboration}/store.json`);
+        if (store && typeof store === "object" && !Array.isArray(store) && store.movedBy === "me") return `${collaboration}/store.json`;
+      }
     }
   }
   return null;
@@ -86,8 +89,18 @@ function runGit(cwd, args) {
 
 function gitignoreIgnored(text, configDirName) {
   const rel = `${configDirName}/community-plugins.json`;
-  const escape = value => value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  const glob = pattern => new RegExp(`^${pattern.split("**").map(part => part.split("*").map(escape).join("[^/]*")).join(".*")}$`);
+  const glob = pattern => {
+    let out = "";
+    for (let i = 0; i < pattern.length; i++) {
+      const ch = pattern[i];
+      if (ch === "*") {
+        if (pattern[i + 1] === "*") { out += ".*"; i++; }
+        else out += "[^/]*";
+      } else if (ch === "?") out += "[^/]";
+      else out += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+    return new RegExp(`^${out}$`);
+  };
   let ignored = false;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
