@@ -5,31 +5,13 @@ import {
   resolveThread, restoreComment, restoreThread, threads, type ItemRule,
 } from "../../../src/contracts/comment.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
-import { contract, give, implement, resolveConflict, undo, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
-import { modules } from "../../../src/modules/index.ts";
-import { Device } from "../../kit/world/world.ts";
-import { Clock, desk } from "../decision/fixture.ts";
+import { contract, give, implement, resolveConflict, undo, type Module } from "../../../src/kernel/index.ts";
+import { desk } from "../decision/fixture.ts";
+import { workspace } from "./item-fixture.ts";
 
-const tags = ["comment.in-item", "comment.agent-read"];
 const missing = { code: "missing" };
 
-async function workspace(t: TestContext, more: Module[] = [], solo = false) {
-  const world = new Clock(29);
-  const device = new Device(world, [...modules, ...more], solo ? "me" : "ann");
-  const setup = device.setup.bind(device);
-  if (!solo) device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Press" } });
-  await device.open();
-  t.after(() => device.close());
-  const start = (name: string) => world.finish(device.orbit.part(name).start());
-  await start("access");
-  for (const m of more) await start(m.of.id);
-  const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
-    world.finish(device.orbit.me.call(op, input, { press: device.orbit.press(), ...options }));
-  const task = async () => (await call(createTask, { title: "Print proofs" })).out.tasks[0]!;
-  return { world, device, call, task, start };
-}
-
-test("a second team member replies on a shared task and cannot add or change words after withdrawal", { tags }, async t => {
+test("a second team member replies on a shared task and cannot add or change words after withdrawal", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { a, b, meet } = await desk();
   t.after(async () => { await a.device.close(); await b.device.close(); });
   const item = (await a.call(createTask, { title: "Print" })).out.tasks[0]!;
@@ -45,7 +27,7 @@ test("a second team member replies on a shared task and cannot add or change wor
   assert.equal(b.me.get(comments, reply.out.comment)?.said.text, "Linen");
 });
 
-test("solo task comments still allow a local agent reply and undo; private and earlier tasks stay read-only", { tags }, async t => {
+test("solo task comments still allow a local agent reply and undo; private and earlier tasks stay read-only", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { device, world, task, call } = await workspace(t, [], true);
   const { me, store } = device.orbit, item = await task();
   const first = await call(createComment, { on: { item }, text: "One" });
@@ -76,7 +58,7 @@ test("solo task comments still allow a local agent reply and undo; private and e
   assert.equal([...me.all(threads)].length, 1);
 });
 
-test("an unowned item fails closed even if synced comments remain and their keys are known", { tags }, async t => {
+test("an unowned item fails closed even if synced comments remain and their keys are known", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { device, world, call } = await workspace(t);
   const { me, store } = device.orbit;
   const item = "absent:print001", thread = "thread:relic001", comment = "comment:relic001";
@@ -107,7 +89,7 @@ async function restricted(t: TestContext) {
   return { device, world, item, me, call, agent, thread, comment, hide };
 }
 
-test("hidden team tasks disappear from both read operations and cannot receive new agent words", { tags }, async t => {
+test("hidden team tasks disappear from both read operations and cannot receive new agent words", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { device, world, item, call, agent, thread, hide } = await restricted(t);
   assert.equal((await world.finish(agent.call(getThread, { thread }))).out.comments[0]!.text, "Private proof");
   hide();
@@ -120,7 +102,7 @@ test("hidden team tasks disappear from both read operations and cannot receive n
   assert.equal((await call(getThread, { thread })).out.comments.length, 1);
 });
 
-test("conflict choices use the agent's view of the parent task rather than the local person's", { tags }, async t => {
+test("conflict choices use the agent's view of the parent task rather than the local person's", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { world, me, agent, thread, comment, hide } = await restricted(t);
   const before = me.get(comments, comment)!.$.revision;
   hide();
@@ -134,11 +116,11 @@ test("conflict choices use the agent's view of the parent task rather than the l
   assert.equal(me.get(comments, comment)!.$.revision, before);
 });
 
-test("a conflict choice right after restart can load the still-enabled task owner without opening the task first", { tags }, async t => {
-  const { device, task, call, start } = await workspace(t);
+test("a conflict choice right after restart can load the still-enabled task owner without opening the task first", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
+  const { device, task, call, start, close } = await workspace(t);
   const item = await task();
   const { comment } = (await call(createComment, { on: { item }, text: "One proof" })).out;
-  await device.close();
+  await close();
   await device.open();
   await start("access");
   await start("comment");
@@ -165,7 +147,7 @@ async function changing(t: TestContext) {
   return { ...h, first, withdrawn };
 }
 
-test("withdrawal after look stops reply, resolve, undo, deletion and restoration inside the act", { tags }, async t => {
+test("withdrawal after look stops reply, resolve, undo, deletion and restoration inside the act", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { first, call, device, withdrawn } = await changing(t);
   const { me } = device.orbit, { comment, thread } = first.out;
   const revision = () => ({ expect: device.orbit.store.lookUp.get(threads, thread)!.$.revision });
@@ -186,7 +168,7 @@ test("withdrawal after look stops reply, resolve, undo, deletion and restoration
   assert.equal(me.fate(comments, comment), "deleted");
 });
 
-test("the access guard rejects a reaction choice when the item owner withdraws it", { tags }, async t => {
+test("the access guard rejects a reaction choice when the item owner withdraws it", { tags: ["comment.in-item", "comment.agent-read"] }, async t => {
   const { first, world, call, device, withdrawn } = await changing(t);
   const { me, store } = device.orbit, { comment } = first.out;
   await world.finish(store.commit({ by: me.by, via: "test", op: "comment.react", do: [

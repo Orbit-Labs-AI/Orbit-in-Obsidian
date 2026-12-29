@@ -7,6 +7,7 @@ import { resolveConflict, undo } from "../../../src/kernel/index.ts";
 import { desk as decisions } from "../decision/fixture.ts";
 import { Desk, TEXT } from "../agent/desk.ts";
 import { taskModules } from "../task/fixture.ts";
+import { workspace } from "./item-fixture.ts";
 
 test("a team task question reaches the local agent and its one answer stays in the original shared discussion", { tags: ["comment.in-item", "agent.answer-in-note"] }, async () => {
   const desk = new Desk({ more: taskModules.filter(module => module.of.id !== "access") });
@@ -57,15 +58,15 @@ test("only the owner can resolve both decision discussions at once, never anothe
 });
 
 test("neither undo nor choosing a wording can change a discussion whose item was withdrawn", { tags: ["comment.in-item", "comment.resolve"] }, async t => {
-  const { a, b } = await decisions();
-  t.after(async () => { await a.device.close(); await b.device.close(); });
-  const item = (await a.call(createTask, { title: "Print" })).out.tasks[0]!;
-  const first = await a.call(createComment, { on: { item }, text: "Paper?" });
-  await a.call(deleteTask, { tasks: [item] }, { expect: a.me.get(tasks, item)!.$.revision });
-  await assert.rejects(a.call(undo, { act: first.act! }), { code: "deleted" });
+  const { device, task, call } = await workspace(t);
+  const { me } = device.orbit;
+  const item = await task();
+  const first = await call(createComment, { on: { item }, text: "Paper?" });
+  await call(deleteTask, { tasks: [item] }, { expect: me.get(tasks, item)!.$.revision });
+  await assert.rejects(call(undo, { act: first.act! }), { code: "deleted" });
   const key = first.out.comment;
-  await assert.rejects(a.call(resolveConflict, { of: comments.id, key, field: "said", take: "shown" }, {
-    expect: a.me.get(comments, key)!.$.revision,
+  await assert.rejects(call(resolveConflict, { of: comments.id, key, field: "said", take: "shown" }, {
+    expect: me.get(comments, key)!.$.revision,
   }), { code: "deleted" });
-  assert.equal(a.me.get(comments, key)?.said.text, "Paper?");
+  assert.equal(me.get(comments, key)?.said.text, "Paper?");
 });
