@@ -5,7 +5,7 @@ import { plain, UUID } from "../../shared/old.ts";
 
 const roster = /^(?:Collaboration\/(?:team\/)?|Agent\/collaboration\/)members\.json$/;
 const valid = (name: unknown): name is string => typeof name === "string" && name.length <= 80 && !!name.trim() && !/[\x00-\x1f]/.test(name);
-const says = { zh: "无法核实旧署名。设备信任和成员权限保持不变。", en: "This old byline could not be verified. Device trust and membership are unchanged." };
+const says = { zh: "无法核实旧版作者名。设备信任和成员权限保持不变。", en: "This old byline could not be verified. Device trust and membership are unchanged." };
 
 export const oldNames: OldKind<typeof earlierNames> = {
   writer: oldNameWriter, feature: "identity.alias", accepts: (path, event) => event === "member" || roster.test(path),

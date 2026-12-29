@@ -582,7 +582,7 @@ export const weeklyFolder = setting({
 
 export const earlierNames = collection({
   id: "identity.earlier-names", feature: "identity.alias", oldRights: {}, place: "device",
-  name: { zh: "旧版署名", en: "Earlier bylines" }, key: { login: text(40) },
+  name: { zh: "旧版作者名", en: "Earlier bylines" }, key: { login: text(40) },
   fields: { label: text(80), aliases: list(text(80), 100), device: maybe(text(64)) },
 });
 export const oldNameWriter = oldWriter(earlierNames, "identity.alias");
