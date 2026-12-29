@@ -10,7 +10,7 @@ import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { historyBranch } from "./checkpoint.ts";
 import { Recorder, type RecordHost } from "./record.ts";
 
-export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "program"> {
+export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "program" | "prepare"> {
   carrier: GitCarrier;
   readonly backupHistory?: BackupHistory | undefined;
 }
