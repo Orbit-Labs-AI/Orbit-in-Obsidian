@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { undo } from "@codemirror/commands";
 import { StateEffect } from "@codemirror/state";
-import { docmodelModule, getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
+import { docmodelModule, getBlocks, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import {
   getVersion, historyModule, listVersions, noteVersions, restoreVersion,
   type NoteSource, type NoteVersions, type SourceId, type VersionText,
 } from "../../../src/contracts/history.ts";
 import {
-  agentEntry, contract, files, filesChanged, implement, offer, pages, Refusal,
+  agentEntry, contract, files, filesChanged, give, implement, offer, pages, Refusal,
   type AgentEntry, type Context, type FileChange, type FileInfo, type Files, type Module, type Operation, type Setup,
 } from "../../../src/kernel/index.ts";
 import { textVersionOf } from "../../../src/modules/history/texts.ts";
@@ -74,6 +74,7 @@ async function startRestore(options: {
   readonly agentSources?: readonly NoteSource[];
   readonly protection?: ConstructorParameters<typeof EnginePages>[0]["protection"];
   readonly beforeProcess?: (path: string) => void | Promise<void>;
+  readonly extraModules?: readonly Module[];
 }) {
   const world = new World();
   const bridge = createSignalBridge();
@@ -86,6 +87,7 @@ async function startRestore(options: {
     { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: historyModule, load: () => import("../../../src/modules/history/index.ts") },
     { of: agentHolder, load: async () => ({ default: implement(agentHolder, ctx => { agentCtx = ctx; return {}; }) }) },
+    ...(options.extraModules ?? []),
   ];
 
   const personView: NoteVersions = { sources: options.sources };
@@ -487,4 +489,335 @@ test("restore waits up to 5 s for unsaved editor words to land on disk and refus
   );
   assert.equal(h2.engine.readRaw(path), diskBefore);
   assert.equal(pane2.text, editorUnsaved);
+});
+
+function decisionGuardModule(): Module {
+  const of = contract({
+    id: "decision",
+    name: { en: "Decision", zh: "决策" },
+    what: { en: "Keeps decision blocks.", zh: "维护决策块。" },
+    needs: [docmodelModule],
+    gives: [give(noteRegions, { id: "decision.regions", feature: "decision.keep", data: { use: "decision.update" } })],
+  });
+  const regions = (text: string) => {
+    const out: { from: number; to: number }[] = [];
+    for (const match of text.matchAll(/```orbit-decision\n[\s\S]*?\n```/g)) {
+      out.push({ from: match.index!, to: match.index! + match[0].length });
+    }
+    return out;
+  };
+  return {
+    of,
+    load: async () => ({
+      default: implement(of, () => ({
+        gives: { "decision.regions": regions },
+      }) as never),
+    }),
+  };
+}
+
+test("whole-note restore brings back versions with gained or lost paragraphs, last-line edits, front matter changes, CRLF, BOM, emoji edges, empty notes, and one-step undo", { tags: ["history.restore"] }, async t => {
+  const cases: readonly {
+    readonly name: string;
+    readonly nowRaw: string;
+    readonly oldLf: string;
+    readonly expectedRaw: string;
+  }[] = [
+    {
+      name: "paragraph lost and tail line dropped (core-135)",
+      nowRaw: "# Plan\n\nAdded intro.\n\nAlpha line.\nBeta line.\nTail line.\n",
+      oldLf: "# Plan\n\nAlpha line.\nBeta line.\n",
+      expectedRaw: "# Plan\n\nAlpha line.\nBeta line.\n",
+    },
+    {
+      name: "paragraph gained and tail line added",
+      nowRaw: "# Plan\n\nAlpha line.\nBeta line.\n",
+      oldLf: "# Plan\n\nAdded intro.\n\nAlpha line.\nBeta line.\nTail line.\n",
+      expectedRaw: "# Plan\n\nAdded intro.\n\nAlpha line.\nBeta line.\nTail line.\n",
+    },
+    {
+      name: "only the last line changed (replaced)",
+      nowRaw: "# Plan\n\nAlpha.\nBeta.\n",
+      oldLf: "# Plan\n\nAlpha.\nGamma.\n",
+      expectedRaw: "# Plan\n\nAlpha.\nGamma.\n",
+    },
+    {
+      name: "only the last line added to last paragraph",
+      nowRaw: "# Plan\n\nAlpha.\nBeta.\n",
+      oldLf: "# Plan\n\nAlpha.\nBeta.\nGamma.\n",
+      expectedRaw: "# Plan\n\nAlpha.\nBeta.\nGamma.\n",
+    },
+    {
+      name: "only trailing newline added",
+      nowRaw: "# Plan\n\nAlpha.\nBeta.",
+      oldLf: "# Plan\n\nAlpha.\nBeta.\n",
+      expectedRaw: "# Plan\n\nAlpha.\nBeta.\n",
+    },
+    {
+      name: "only trailing newline removed",
+      nowRaw: "# Plan\n\nAlpha.\nBeta.\n",
+      oldLf: "# Plan\n\nAlpha.\nBeta.",
+      expectedRaw: "# Plan\n\nAlpha.\nBeta.",
+    },
+    {
+      name: "front matter modified with body paragraph lost",
+      nowRaw: "---\ntitle: Current\ntags: [a]\n---\n\n# Plan\n\nExtra.\n\nBody.\n",
+      oldLf: "---\ntitle: Earlier\n---\n\n# Plan\n\nBody.\n",
+      expectedRaw: "---\ntitle: Earlier\n---\n\n# Plan\n\nBody.\n",
+    },
+    {
+      name: "front matter added where note had none",
+      nowRaw: "# Plan\n\nBody.\n",
+      oldLf: "---\ntitle: Earlier\n---\n\n# Plan\n\nBody.\n",
+      expectedRaw: "---\ntitle: Earlier\n---\n\n# Plan\n\nBody.\n",
+    },
+    {
+      name: "front matter removed where note had one",
+      nowRaw: "---\ntitle: Current\n---\n\n# Plan\n\nBody.\n",
+      oldLf: "# Plan\n\nBody.\n",
+      expectedRaw: "# Plan\n\nBody.\n",
+    },
+    {
+      name: "front matter added when current note had a leading blank line",
+      nowRaw: "\n# Current\n",
+      oldLf: "---\ntitle: Earlier\n---\n\n# Earlier\n",
+      expectedRaw: "---\ntitle: Earlier\n---\n\n# Earlier\n",
+    },
+    {
+      name: "CRLF and leading BOM preserved across lost and gained paragraphs",
+      nowRaw: "\uFEFF# Plan\r\n\r\nAdded intro.\r\n\r\nAlpha line.\r\nBeta line.\r\nTail line.\r\n",
+      oldLf: "# Plan\n\nAlpha line.\nBeta line.\n\nClosing note.\n",
+      expectedRaw: "\uFEFF# Plan\r\n\r\nAlpha line.\r\nBeta line.\r\n\r\nClosing note.\r\n",
+    },
+    {
+      name: "emoji surrogate pair at the edge of change",
+      nowRaw: "\uFEFF# Plan\r\n\r\nHi 😀\r\n\r\nAdded.\r\n",
+      oldLf: "# Plan\n\nHi 😁\n",
+      expectedRaw: "\uFEFF# Plan\r\n\r\nHi 😁\r\n",
+    },
+    {
+      name: "emoji with shared low surrogate at edge of change",
+      nowRaw: "# Plan\n\n\uD83D\uDC00 alpha\n\nExtra.\n",
+      oldLf: "# Plan\n\n\uD83E\uDC00 alpha\n",
+      expectedRaw: "# Plan\n\n\uD83E\uDC00 alpha\n",
+    },
+    {
+      name: "note empty before restore",
+      nowRaw: "",
+      oldLf: "# Restored\n\nFirst paragraph.\n",
+      expectedRaw: "# Restored\n\nFirst paragraph.\n",
+    },
+    {
+      name: "note empty after restore",
+      nowRaw: "# Current\n\nParagraph to clear.\n",
+      oldLf: "",
+      expectedRaw: "",
+    },
+    {
+      name: "BOM-only note restored to content and back to BOM-only empty",
+      nowRaw: "\uFEFF# Current\r\n\r\nBody.\r\n",
+      oldLf: "",
+      expectedRaw: "\uFEFF",
+    },
+  ];
+
+  for (const c of cases) {
+    const path = "Projects/Case.md";
+    const h = await startRestore({
+      files: { [path]: c.nowRaw },
+      sources: [makeSource("git", [{ id: "git:v1", path, result: { is: "text", text: c.oldLf } }])],
+    });
+    try {
+      const pane = h.openPane(path, "w1");
+      const beforeLf = pane.text;
+      const out = (await h.world.finish(h.device.orbit.me.call(restoreVersion, {
+        path,
+        version: "git:v1",
+        since: textVersionOf(c.nowRaw),
+      }))).out;
+      assert.equal(out.version, textVersionOf(c.oldLf), c.name);
+      assert.equal(h.engine.readRaw(path), c.expectedRaw, c.name);
+      assert.equal(pane.text, c.oldLf, c.name);
+      undo({ state: pane.state, dispatch: tr => pane.dispatch([tr]) });
+      assert.equal(pane.text, beforeLf, c.name + " (undo)");
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("whole-note restore succeeds when a protected region is identical in both versions and refuses clearly when it differs", { tags: ["history.restore"] }, async t => {
+  const path = "Projects/Guarded.md";
+  const blockSame = "```orbit-decision\nid: 7\nstatus: open\n```";
+  const blockDiff = "```orbit-decision\nid: 7\nstatus: draft\n```";
+  const current = "# Plan\n\nAdded intro.\n\n" + blockSame + "\n\nTail now.\n";
+  const oldSame = "# Plan\n\nOriginal intro.\n\nSecond intro.\n\n" + blockSame + "\n\nTail old.\n";
+  const oldModified = "# Plan\n\nOriginal intro.\n\n" + blockDiff + "\n\nTail old.\n";
+  const oldRemoved = "# Plan\n\nOriginal intro.\n\nTail old.\n";
+  const noRegionNow = "# Plan\n\nPlain body.\n";
+  const oldAdded = "# Plan\n\n" + blockSame + "\n\nPlain body.\n";
+
+  const h = await startRestore({
+    files: { [path]: current, "Projects/Plain.md": noRegionNow },
+    sources: [makeSource("git", [
+      { id: "git:same", path, result: { is: "text", text: oldSame } },
+      { id: "git:mod", path, result: { is: "text", text: oldModified } },
+      { id: "git:rem", path, result: { is: "text", text: oldRemoved } },
+      { id: "git:add", path: "Projects/Plain.md", result: { is: "text", text: oldAdded } },
+    ])],
+    extraModules: [decisionGuardModule()],
+  });
+  t.after(() => h.close());
+
+  for (const [targetPath, version, expectedUnchanged] of [
+    [path, "git:mod", current],
+    [path, "git:rem", current],
+    ["Projects/Plain.md", "git:add", noRegionNow],
+  ] as const) {
+    await assert.rejects(
+      h.world.finish(h.device.orbit.me.call(restoreVersion, {
+        path: targetPath,
+        version,
+        since: textVersionOf(expectedUnchanged),
+      })),
+      (err: unknown) => err instanceof Refusal
+        && err.code === "managed"
+        && /decision\.update/.test(err.says.en)
+        && /protected|keeps this part/i.test(err.says.en)
+        && err.says.zh.includes("decision.update"),
+      version,
+    );
+    assert.equal(h.engine.readRaw(targetPath), expectedUnchanged, version);
+  }
+
+  const pane = h.openPane(path, "w1");
+  const out = (await h.world.finish(h.device.orbit.me.call(restoreVersion, {
+    path,
+    version: "git:same",
+    since: textVersionOf(current),
+  }))).out;
+  assert.equal(out.version, textVersionOf(oldSame));
+  assert.equal(h.engine.readRaw(path), oldSame);
+  assert.equal(pane.text, oldSame);
+  undo({ state: pane.state, dispatch: tr => pane.dispatch([tr]) });
+  assert.equal(pane.text, current);
+
+  const loneGuard = blockSame + "\n";
+  const surrounded = "Intro.\n\n" + blockSame + "\n\nTail.\n";
+  const h2 = await startRestore({
+    files: { "Projects/Around.md": surrounded, "Projects/Lone.md": loneGuard },
+    sources: [makeSource("git", [
+      { id: "git:strip", path: "Projects/Around.md", result: { is: "text", text: loneGuard } },
+      { id: "git:wrap", path: "Projects/Lone.md", result: { is: "text", text: surrounded } },
+    ])],
+    extraModules: [decisionGuardModule()],
+  });
+  t.after(() => h2.close());
+  await h2.world.finish(h2.device.orbit.me.call(restoreVersion, {
+    path: "Projects/Around.md",
+    version: "git:strip",
+    since: textVersionOf(surrounded),
+  }));
+  assert.equal(h2.engine.readRaw("Projects/Around.md"), loneGuard);
+  await h2.world.finish(h2.device.orbit.me.call(restoreVersion, {
+    path: "Projects/Lone.md",
+    version: "git:wrap",
+    since: textVersionOf(loneGuard),
+  }));
+  assert.equal(h2.engine.readRaw("Projects/Lone.md"), surrounded);
+});
+
+test("passage restore followed by whole-note restore works end-to-end and enforces patchNote permissions", { tags: ["history.restore"] }, async t => {
+  const path = "Projects/Plan.md";
+  const now = "# Plan\n\nAdded intro.\n\nAlpha line.\nGamma updated line.\nTail line.\n";
+  const earlier = "# Plan\n\nAlpha line.\nBeta line.\n";
+  const wsNow = "# Plan\n\nAlpha.";
+  const wsOld = "# Plan\n\nAlpha.\n";
+
+  const h = await startRestore({
+    files: { [path]: now, "Projects/Ws.md": wsNow },
+    sources: [makeSource("git", [
+      { id: "git:v1", path, result: { is: "text", text: earlier } },
+      { id: "git:ws", path: "Projects/Ws.md", result: { is: "text", text: wsOld } },
+    ])],
+  });
+  t.after(() => h.close());
+
+  const from = now.indexOf("Gamma updated line.");
+  const then = earlier.indexOf("Beta line.");
+  await h.world.finish(h.device.orbit.me.call(restoreVersion, {
+    path,
+    version: "git:v1",
+    since: textVersionOf(now),
+    passage: {
+      now: { from, to: from + "Gamma updated line.".length },
+      then: { from: then, to: then + "Beta line.".length },
+    },
+  }));
+  const afterPassage = h.engine.readRaw(path);
+  assert.equal(afterPassage, "# Plan\n\nAdded intro.\n\nAlpha line.\nBeta line.\nTail line.\n");
+
+  const noPatchAgent = h.openAgent([getBlocks, restoreVersion]);
+  t.after(() => noPatchAgent.stop.abort());
+  const dry1 = await h.world.finish(noPatchAgent.speaker.call(restoreVersion, {
+    path,
+    version: "git:v1",
+    since: textVersionOf(afterPassage),
+  }, { dry: true, key: "agent-whole-no-patch" }));
+  await assert.rejects(
+    h.world.finish(noPatchAgent.speaker.call(restoreVersion, {
+      path,
+      version: "git:v1",
+      since: textVersionOf(afterPassage),
+    }, { key: "agent-whole-no-patch", plan: dry1.plan!.seal, press: h.device.orbit.press(dry1.plan!.seal) })),
+    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
+  );
+  assert.equal(h.engine.readRaw(path), afterPassage);
+
+  const dryWs = await h.world.finish(noPatchAgent.speaker.call(restoreVersion, {
+    path: "Projects/Ws.md",
+    version: "git:ws",
+    since: textVersionOf(wsNow),
+  }, { dry: true, key: "agent-ws-no-patch" }));
+  await assert.rejects(
+    h.world.finish(noPatchAgent.speaker.call(restoreVersion, {
+      path: "Projects/Ws.md",
+      version: "git:ws",
+      since: textVersionOf(wsNow),
+    }, { key: "agent-ws-no-patch", plan: dryWs.plan!.seal, press: h.device.orbit.press(dryWs.plan!.seal) })),
+    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
+  );
+  assert.equal(h.engine.readRaw("Projects/Ws.md"), wsNow);
+
+  const out = (await h.world.finish(h.device.orbit.me.call(restoreVersion, {
+    path,
+    version: "git:v1",
+    since: textVersionOf(afterPassage),
+  }))).out;
+  assert.equal(out.version, textVersionOf(earlier));
+  assert.equal(h.engine.readRaw(path), earlier);
+});
+
+test("whole-note restore matches unique unchanged protected regions even in large notes above the LCS cell budget", { tags: ["history.restore"] }, async t => {
+  const path = "Projects/Large.md";
+  const guard = "```orbit-decision\nid: 999\n```";
+  const nowBlocks = Array.from({ length: 520 }, (_, i) => i === 260 ? guard : "Now paragraph " + i + ".");
+  const oldBlocks = Array.from({ length: 520 }, (_, i) => i === 260 ? guard : "Old paragraph " + i + ".");
+  const nowText = nowBlocks.join("\n\n") + "\n";
+  const oldText = oldBlocks.join("\n\n") + "\n";
+
+  const h = await startRestore({
+    files: { [path]: nowText },
+    sources: [makeSource("git", [{ id: "git:big", path, result: { is: "text", text: oldText } }])],
+    extraModules: [decisionGuardModule()],
+  });
+  t.after(() => h.close());
+
+  const out = (await h.world.finish(h.device.orbit.me.call(restoreVersion, {
+    path,
+    version: "git:big",
+    since: textVersionOf(nowText),
+  }))).out;
+  assert.equal(out.version, textVersionOf(oldText));
+  assert.equal(h.engine.readRaw(path), oldText);
 });
