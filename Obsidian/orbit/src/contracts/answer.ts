@@ -37,6 +37,7 @@ export const keptWhys = {
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
   stopped: { zh: "写入之前已经停止", en: "It was stopped before the answer was written" },
   broken: { zh: "回答写到一半就中断了", en: "It broke off before the answer was finished" },
+  removed: { zh: "回答引用的内容已删除或不再可见。请先核对回答，再决定是否写入。", en: "A source of this answer is no longer visible. Check the answer before deciding whether to post it." },
   checked: { zh: "你已确认原处没有这份回答，回答保留在这里。", en: "You confirmed the answer is not there. It is kept here." },
   interrupted: { zh: "写入之前 Orbit 已关闭，回答没有写入", en: "Orbit closed before the answer was written" },
   unclear: { zh: "写入时中断，请先查看原处是否已有回答", en: "It broke off while it was being written; look whether the answer already stands there" },
@@ -56,7 +57,9 @@ const says = shape({ zh: text(4_000), en: text(4_000) });
 const author = shape({ id: text(200), model: orNull(text(400)), session: orNull(text(200)) });
 const inverse = either(shape({ act: text(400), plan: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200), original: maybe(list(passage, 200)) }));
 export type Inverse = Of<typeof inverse>;
-const content = { inverse: maybe(orNull(inverse)), text: passage, whole: flag(), state: one(answerStates), agent: author, session: text(80), drew: flag() };
+const source = key(["comment", "thread", "task"]);
+export type AnswerSource = Of<typeof source>;
+const content = { sources: maybe(list(source, 100_000)), inverse: maybe(orNull(inverse)), text: passage, whole: flag(), state: one(answerStates), agent: author, session: text(80), drew: flag() };
 
 export const answers = collection({
   id: "agent.answers",
@@ -145,7 +148,7 @@ export const dropAnswer = operation({
   name: { zh: "丢弃保留的回答", en: "Throw a kept answer away" },
   what: { zh: "从这台设备上删去没有写入的回答，只记下它已丢弃。", en: "Takes an answer that was not written off this device; only that it was thrown away stays." },
   input: shape({ request }),
-  writes: [writes(answers, { fields: ["text", "state", "why", "to", "says", "press"] })],
+  writes: [writes(answers, { fields: ["text", "state", "why", "to", "says", "press", "sources"] })],
   refuses: answerRefusals,
 });
 
@@ -158,7 +161,7 @@ export const keepAnswer = operation({
   name: { zh: "保留回答", en: "Keep an answer" },
   what: { zh: "只由 Orbit 自己记录：写入之前先保留，没有写入就说明原因，写入之后只留下结果。", en: "Recorded only by Orbit itself: kept before it is written, with the reason if it was not; once it stands in its place, only that stays." },
   input: shape({ request, as: shape({ ...content, to: orNull(placement), why: orNull(one(keptWhys)), says: orNull(says), press: orNull(text(80)), answer: orNull(item) }) }),
-  writes: [writes(answers, { create: true, fields: ["text", "whole", "state", "why", "to", "says", "agent", "session", "drew", "press", "answer", "inverse"] })],
+  writes: [writes(answers, { create: true, fields: ["text", "whole", "state", "why", "to", "says", "agent", "session", "drew", "press", "answer", "inverse", "sources"] })],
   refuses: { "not-allowed": answerRefusals["not-allowed"], "no-answer": answerRefusals["no-answer"] },
 });
 
