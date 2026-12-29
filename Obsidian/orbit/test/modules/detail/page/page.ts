@@ -39,7 +39,7 @@ export async function start() {
   const writing = standIn as unknown as FieldsService;
   orbit = await Orbit.open(kernel(), modules, {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
-    services: [offer(screens, { host, here: host.home, note: state(null), open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
+    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
   });
   await orbit.caughtUp();
   const { me } = orbit;

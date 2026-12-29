@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   commentModule,
+  commentPassages,
+  setSelection,
   commentOf,
   commentRefusals,
   comments,
@@ -11,8 +13,11 @@ import {
   openThread,
   reopenThread,
   replyTo,
+  draftOf,
   resolveThread,
+  selections,
   threads,
+  type SelectionKey,
   type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
@@ -22,11 +27,11 @@ import {
   registeredFiles,
   type FileKey,
   type FileRegister,
-  type FileState,
 } from "../../../src/contracts/document.ts";
 import {
   editorModule,
   fields,
+  setDraft,
   type FieldsService,
 } from "../../../src/contracts/editor.ts";
 import {
@@ -41,13 +46,100 @@ import {
 import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
-import { screens, type OpenNote, type Screens } from "../../../src/ui/host.ts";
+import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
+import { anchorStand, read, watched } from "./anchor-stand.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
+
+test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", { tags: ["comment.write", "comment.drafts"] }, async () => {
+  const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: true }, withAnchors: true, onOpen: () => { h.picked.now = []; } });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  try {
+    await h.open();
+    const { me } = h.device.orbit, spans = [{ from: 2, to: 9 }, { from: 11, to: 19 }];
+    const press = async (now: Picked["spans"]) => {
+      h.picked.now = now;
+      const { shown } = (await h.world.finish(me.call(openNew, {}))).out;
+      assert.equal(shown, "here");
+      return h.openedDialogs.at(-1)!.input as { readonly on: Key<"file">; readonly selection?: SelectionKey; readonly selected?: boolean };
+    };
+    const first = await press(spans);
+    assert.deepEqual(me.get(selections, first.selection!)!.reads.map(({ span }) => span), spans.map(({ from }) => ({ from, to: from + `words ${from}`.length })));
+    assert.notEqual((await press(spans)).selection, first.selection, "nothing was written there, so nothing is taken up");
+    await h.world.finish(me.call(setDraft, { draft: JSON.stringify(draftOf(me.me, { new: first.selection! })), module: "comment", parts: [...draftOf(me.me, { new: first.selection! })], preview: "Half", text: "Half", sending: "k1" }));
+    assert.equal((await press(spans)).selection, first.selection);
+    assert.notEqual((await press(spans.slice(0, 1))).selection, first.selection, "other words are another comment");
+    assert.deepEqual(await press([]), { on: first.on, selected: true }, "words whose place is not certain are not kept");
+    const { thread } = (await h.world.finish(me.call(createComment, { on: { selection: first.selection! }, text: "Half of it" }, { key: "k1" }))).out;
+    assert.equal(me.get(threads, thread)!.anchors.length, 2);
+    const kept = (await press(spans.slice(1))).selection!;
+    await h.world.finish(me.call(switchModule, { module: "anchor", on: false, for: "device" }, { press: h.device.orbit.press() }));
+    assert.deepEqual(await press(spans), { on: first.on, selected: true }, "without anchor the words are not kept, and nothing is widened silently");
+    await assert.rejects(h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" })), (error: unknown) => error instanceof Refusal && error.reason === "off");
+    assert.equal(me.get(selections, kept)!.reads.length, 1, "what was chosen waits for anchor");
+    await h.world.finish(me.call(createComment, { on: { item: first.on }, text: "On the whole note" }));
+    await h.world.finish(me.call(switchModule, { module: "anchor", on: true, for: "device" }, { press: h.device.orbit.press() }));
+    assert.equal(me.get(threads, (await h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" }))).out.thread)!.anchors.length, 1);
+    assert.equal(await h.services.files.service.read(NOTE_A), NOTE_BODY);
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("a live draft keeps its passage through other selections and a missing passage can be chosen again only for one's own draft", { tags: ["comment.drafts"] }, async () => {
+  const h = await createHarness({ seed: 32, withAnchors: true });
+  try {
+    await h.open();
+    const { me } = h.device.orbit, input = { file: "file:note000001" as const, reads: [read("fee")] };
+    const first = (await h.world.finish(me.call(setSelection, input))).out.selection;
+    const missing = "selection:lost123456";
+    for (const selection of [first, missing] as const) {
+      const parts = [...draftOf(me.me, { new: selection })];
+      await h.world.finish(me.call(setDraft, { draft: JSON.stringify(parts), module: "comment", parts, preview: "Half", text: "Half" }));
+    }
+    for (let i = 0; i < 200; i++) await h.world.finish(me.call(setSelection, input));
+    await h.world.run();
+    assert.equal(me.get(selections, first)?.reads[0]?.words, "fee");
+    assert.ok([...me.all(selections)].length <= 200);
+    const other = h.device.orbit.as({ person: "someone-else" }, "window");
+    await assert.rejects(h.world.finish(other.call(setSelection, { ...input, selection: missing })), { code: "no-passage" });
+    assert.equal((await h.world.finish(me.call(setSelection, { ...input, selection: missing }))).out.selection, missing);
+  } finally { await h.dispose(); }
+});
+
+test("a marks reader stops immediately and follows anchor across a restart", { tags: ["comment.marks"] }, async () => {
+  const h = await createHarness({ seed: 33, withAnchors: true });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  try {
+    await h.open();
+    const orbit = h.device.orbit, { me } = orbit, stay = orbit.stay(me, new AbortController().signal);
+    const { file } = (await h.world.finish(me.call(ensureFile, { path: NOTE_A }))).out;
+    await h.world.finish(me.call(createComment, { on: { passages: [{ at: file, since: "v1", span: { from: 2, to: 5 } }] }, text: "First" }));
+    const api = await h.world.finish(new Promise<import("../../../src/contracts/comment.ts").CommentPassages>(resolve => {
+      stay.items(commentPassages, items => { if (items[0]?.code) resolve(items[0].code); });
+    }));
+    let late = 0;
+    api.watch(file, () => { late++; })();
+    await h.world.run();
+    assert.equal(late, 0);
+    const stop = api.watch(file, () => {});
+    await h.world.run();
+    assert.equal(watched.get(file)?.size, 1);
+    for (const on of [false, true]) {
+      await h.world.finish(me.call(switchModule, { module: "anchor", on, for: "device" }, { press: orbit.press() }));
+      await h.world.run();
+      assert.equal(watched.get(file)?.size, Number(on));
+    }
+    stop();
+    assert.equal(watched.get(file)?.size, 0);
+  } finally { await h.dispose(); }
+});
 
 test("commentModule is registered in src/modules/index.ts", () => {
   const entry = registeredModules.find(item => item.of === commentModule);
@@ -59,6 +151,7 @@ interface HarnessOptions {
   readonly workspace?: { readonly kind: "solo" | "team"; readonly name: string };
   readonly withUi?: boolean;
   readonly initialNote?: OpenNote | null;
+  readonly withAnchors?: boolean;
   readonly onOpen?: (input: Json | undefined) => void;
 }
 
@@ -85,6 +178,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const world = new World(options.seed ?? 21);
   let workspace = options.workspace ?? { kind: "solo" as const, name: "" };
   const activeNote = state<OpenNote | null>(options.initialNote ?? null);
+  const picked: { now: Picked["spans"] } = { now: [] };
   const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
   let device!: WiredDevice;
 
@@ -148,6 +242,11 @@ async function createHarness(options: HarnessOptions = {}) {
     get note() {
       return activeNote;
     },
+    notes: {
+      picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      text: async () => NOTE_BODY,
+      show: async () => {},
+    },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,
     async open(what, input) {
@@ -157,7 +256,7 @@ async function createHarness(options: HarnessOptions = {}) {
     lines: () => [],
   });
 
-  const modules: Module[] = [...servicesKit.modules, docMod, edMod, commentMod];
+  const modules: Module[] = [...servicesKit.modules, docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []
@@ -193,6 +292,7 @@ async function createHarness(options: HarnessOptions = {}) {
     device,
     services: servicesKit,
     activeNote,
+    picked,
     openedDialogs,
     open,
     getRegister,
@@ -315,11 +415,11 @@ test("solo registered note supports rapid double-send, reply, resolve, reopen, r
 
     await assert.rejects(
       () => h.world.finish(h.device.orbit.me.call(createComment, { on: { selection: "selection:abc123" }, text: "Selected passage" })),
-      (err: unknown) => err instanceof Refusal && err.reason === "no-passage",
+      (err: unknown) => err instanceof Refusal && err.reason === "off",
     );
     await assert.rejects(
-      () => h.world.finish(h.device.orbit.me.call(createComment, { on: { at: "p:1", since: "rev:1" }, text: "Passage range" })),
-      (err: unknown) => err instanceof Refusal && err.reason === "no-passage",
+      () => h.world.finish(h.device.orbit.me.call(createComment, { on: { passages: [{ at: "p:1", since: "rev:1" }] }, text: "Passage range" })),
+      (err: unknown) => err instanceof Refusal && err.reason === "off",
     );
     assert.equal([...h.device.orbit.me.all(threads)].length, 1);
   } finally {

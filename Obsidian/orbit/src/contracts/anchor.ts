@@ -385,6 +385,7 @@ export interface Anchors {
   watch(file: FileKey, show: (all: ReadonlyMap<AnchorKey, Shown>) => void): () => void;
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
   versionOf(rawText: string): Version;
+  locate(file: FileKey, version: Version, read: Evidence): Promise<{ readonly span: Span | null; readonly changed: boolean } | null>;
 }
 
 export const anchors = point<Record<string, never>, Anchors>({
