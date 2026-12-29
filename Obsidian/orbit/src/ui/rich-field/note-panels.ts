@@ -222,7 +222,7 @@ class NotePanelWidget extends WidgetType {
     this.#view = undefined;
     this.#endLife?.();
     this.#endLife = undefined;
-    if (hadFocus && view && host) queueMicrotask(() => {
+    if (hadFocus && view && host) void Promise.resolve().then(() => {
       if (!this.#owner.active) return;
       const { activeElement, body } = host.ownerDocument;
       if (!activeElement || activeElement === active || activeElement === body) view.focus();
