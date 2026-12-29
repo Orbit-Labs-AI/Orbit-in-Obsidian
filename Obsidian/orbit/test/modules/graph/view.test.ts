@@ -11,7 +11,7 @@ import { looseCount, readKept, resolveOpen, stepBack, stepIntoGoal, writeKept } 
 import { emptyGraph } from "../../../src/modules/graph/map/sentence.ts";
 import { wayOf } from "../../../src/shared/graph/way.ts";
 import { taskReading } from "../../../src/shared/tasks.ts";
-import type { Keep, Plain } from "../../../src/ui/index.ts";
+import type { Keep } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { boardOn } from "../board/stand.ts";
 import { taskModules } from "../task/fixture.ts";
@@ -37,9 +37,43 @@ interface FixtureFile {
   readonly tasks: readonly FixtureTask[];
 }
 
+function makeTask(id: string, me: string, fields: Record<string, unknown> = {}): Task {
+  const stamp = { act: "a", n: 1, at: "2026-10-01T00:00:00Z", by: { person: me }, device: "d1" };
+  return {
+    key: `task:${id}`,
+    title: id,
+    description: { length: 0 },
+    names: {},
+    status: "todo",
+    accepted: null,
+    priority: "none",
+    tags: [],
+    parent: null,
+    project: null,
+    beforeMove: null,
+    rank: id,
+    prerequisites: [],
+    related: [],
+    files: [],
+    home: null,
+    start: null,
+    due: null,
+    estimate: null,
+    repeat: null,
+    repeatedFrom: null,
+    assignees: [],
+    askedBy: me,
+    acceptor: null,
+    editing: null,
+    editors: [],
+    archived: false,
+    $: { revision: `r:${id}`, made: stamp, last: stamp, open: [], private: false },
+    ...fields,
+  } as unknown as Task;
+}
+
 function loadReading(name: "ugly" | "broken" | "solo") {
   const fixture = JSON.parse(readFileSync(new URL(`../../shared/graph/fixtures/${name}.json`, import.meta.url), "utf8")) as FixtureFile;
-  const stamp = { act: "a", n: 1, at: "2026-10-01T00:00:00Z", by: { person: fixture.workspace.me }, device: "d1" };
   const rows: Task[] = fixture.tasks.map(one => {
     const agent = fixture.agents.find(a => a.id === one.owner);
     const assignees: Assignee[] = !one.owner
@@ -47,48 +81,29 @@ function loadReading(name: "ugly" | "broken" | "solo") {
       : agent
         ? [{ to: "agent", person: agent.of, agent: agent.id }]
         : [{ to: "person", person: one.owner }];
-    return {
-      key: `task:${one.id}`,
+    return makeTask(one.id, fixture.workspace.me, {
       title: one.title,
-      description: { length: 0 },
-      status: one.status as Task["status"],
-      priority: null,
+      status: one.status,
+      accepted: one.status === "done" ? true : null,
       project: one.project ? `project:${one.project}` : null,
       parent: one.parent ? `task:${one.parent}` : null,
-      rank: one.id,
       assignees,
-      acceptor: null,
-      askedBy: null,
-      start: (one.start ?? null) as Task["start"],
-      due: (one.due ?? null) as Task["due"],
+      start: one.start ?? null,
+      due: one.due ?? null,
       estimate: one.estimate ?? null,
-      repeat: null,
-      tags: [],
-      files: [],
       prerequisites: (one.blockedBy ?? []).map(id => `task:${id}`),
       related: (one.related ?? []).map(id => `task:${id}`),
-      archived: false,
-      $: {
-        key: `task:${one.id}`,
-        revision: 1,
-        created: stamp,
-        changed: stamp,
-        open: [],
-        private: false,
-        known: {},
-        origin: "local",
-      },
-    };
+    });
   });
   const read = taskReading(rows, { today: fixture.today });
   return { fixture, read };
 }
 
 function memoryKeep(): Keep {
-  const box = new Map<string, Plain>();
+  const box = new Map<string, unknown>();
   return {
     read: key => box.get(key),
-    write: (key, value) => { box.set(key, value); },
+    write: (key, value) => { box.set(key, value); return true; },
   };
 }
 
@@ -150,36 +165,11 @@ test("describeTask reports three hold-up counts for U-006, separates parent vs p
   assert.ok(u001.faults.some(f => f.fault.is === "parent-early"));
   assert.equal(u001.faults[0]!.first, true);
 
-  const stamp = { act: "a", n: 1, at: "2026-10-01T00:00:00Z", by: { person: "me" }, device: "d1" };
-  const mk = (id: string, extra: Partial<Task> = {}): Task => ({
-    key: `task:${id}`,
-    title: id,
-    description: { length: 0 },
-    status: "todo",
-    priority: null,
-    project: null,
-    parent: null,
-    rank: id,
-    assignees: [],
-    acceptor: null,
-    askedBy: null,
-    start: null,
-    due: null,
-    estimate: null,
-    repeat: null,
-    tags: [],
-    files: [],
-    prerequisites: [],
-    related: [],
-    archived: false,
-    $: { key: `task:${id}`, revision: 1, created: stamp, changed: stamp, open: [], private: false, known: {}, origin: "local" },
-    ...extra,
-  });
   const custom = taskReading([
-    mk("P"),
-    mk("C1", { parent: "task:P" }),
-    mk("WAIT-PARENT", { prerequisites: ["task:P"] }),
-    mk("WAIT-PART", { prerequisites: ["task:C1"] }),
+    makeTask("P", "me"),
+    makeTask("C1", "me", { parent: "task:P" }),
+    makeTask("WAIT-PARENT", "me", { prerequisites: ["task:P"] }),
+    makeTask("WAIT-PART", "me", { prerequisites: ["task:C1"] }),
   ], { today: "2026-12-29" });
   const parentDesc = describeTask(custom, "task:P");
   assert.ok(parentDesc);
@@ -246,40 +236,34 @@ test("graphModule registers graph.map on boardLayouts, graph.open targets layout
 });
 
 test("opening and arranging 2,000 tasks stays well under 500 ms", { tags: ["graph.map", "graph.deciding-chain"] }, () => {
-  const stamp = { act: "a", n: 1, at: "2026-10-01T00:00:00Z", by: { person: "me" }, device: "d1" };
   const rows: Task[] = [];
   let seq = 0;
   for (let g = 0; g < 160; g += 1) {
-    const rootKey = `task:S-${String(++seq).padStart(4, "0")}` as TaskKey;
-    const due = `2027-${String(1 + (g % 9)).padStart(2, "0")}-${String(1 + (g % 25)).padStart(2, "0")}` as Task["due"];
-    rows.push({
-      key: rootKey, title: `Goal ${g}`, description: { length: 0 }, status: "todo", priority: null,
-      project: `project:p-${g % 8}`, parent: null, rank: rootKey, assignees: [], acceptor: null, askedBy: null,
-      start: null, due, estimate: null, repeat: null, tags: [], files: [], prerequisites: [], related: [], archived: false,
-      $: { key: rootKey, revision: 1, created: stamp, changed: stamp, open: [], private: false, known: {}, origin: "local" },
-    });
+    const rootId = `S-${String(++seq).padStart(4, "0")}`;
+    const rootKey = `task:${rootId}` as TaskKey;
+    const due = `2027-${String(1 + (g % 9)).padStart(2, "0")}-${String(1 + (g % 25)).padStart(2, "0")}`;
+    rows.push(makeTask(rootId, "me", { title: `Goal ${g}`, project: `project:p-${g % 8}`, due }));
     let prev: TaskKey | undefined;
     for (let k = 0; k < 11; k += 1) {
-      const key = `task:S-${String(++seq).padStart(4, "0")}` as TaskKey;
+      const id = `S-${String(++seq).padStart(4, "0")}`;
+      const key = `task:${id}` as TaskKey;
       const done = k < 3;
-      rows.push({
-        key, title: `Task ${seq}`, description: { length: 0 }, status: done ? "done" : "todo", priority: null,
-        project: `project:p-${g % 8}`, parent: rootKey, rank: key, assignees: [], acceptor: null, askedBy: null,
-        start: null, due, estimate: 2, repeat: null, tags: [], files: [],
-        prerequisites: !done && prev && k % 3 !== 0 ? [prev] : [], related: [], archived: false,
-        $: { key, revision: 1, created: stamp, changed: stamp, open: [], private: false, known: {}, origin: "local" },
-      });
+      rows.push(makeTask(id, "me", {
+        title: `Task ${seq}`,
+        status: done ? "done" : "todo",
+        accepted: done ? true : null,
+        project: `project:p-${g % 8}`,
+        parent: rootKey,
+        due,
+        estimate: 2,
+        prerequisites: !done && prev && k % 3 !== 0 ? [prev] : [],
+      }));
       if (!done) prev = key;
     }
   }
   while (rows.length < 2000) {
-    const key = `task:S-${String(++seq).padStart(4, "0")}` as TaskKey;
-    rows.push({
-      key, title: `Loose ${seq}`, description: { length: 0 }, status: "todo", priority: null,
-      project: null, parent: null, rank: key, assignees: [], acceptor: null, askedBy: null,
-      start: null, due: null, estimate: null, repeat: null, tags: [], files: [], prerequisites: [], related: [], archived: false,
-      $: { key, revision: 1, created: stamp, changed: stamp, open: [], private: false, known: {}, origin: "local" },
-    });
+    const id = `S-${String(++seq).padStart(4, "0")}`;
+    rows.push(makeTask(id, "me", { title: `Loose ${seq}` }));
   }
 
   const t0 = performance.now();
