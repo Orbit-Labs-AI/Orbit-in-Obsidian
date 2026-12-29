@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
-import { ExportRefusalError, inspectNotesForWord, readImageDimensions } from "../../../src/modules/export/run.ts";
+import { readImageDimensions } from "../../../src/modules/export/image-size.ts";
+import { ExportRefusalError, inspectNotesForWord } from "../../../src/modules/export/run.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 import { createMockWordAdapter, tinyPng } from "./helpers/word-host.ts";
 import { collectText, validateDocxPackage, walkXml, type XmlNode } from "./word/ooxml-validator.ts";
@@ -263,7 +264,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
 
   it("keeps Word library lazily loaded and reads PNG/SVG dimensions cleanly", async () => {
     const dir = resolve(import.meta.dirname, "../../../src/modules/export");
-    for (const file of ["note.ts", "run.ts", "module.ts", "index.ts", "dialog.ts", "session.ts"]) {
+    for (const file of ["note.ts", "run.ts", "prepare-word.ts", "image-size.ts", "module.ts", "index.ts", "dialog.ts", "session.ts"]) {
       const src = readFileSync(resolve(dir, file), "utf8");
       const staticWord = /^\s*import\s+(?!type\b)[^;]*["'](?:\.\/word\/(?!themes)|docx)/m;
       assert.equal(staticWord.test(src), false, file + " must not statically import word engine or docx");

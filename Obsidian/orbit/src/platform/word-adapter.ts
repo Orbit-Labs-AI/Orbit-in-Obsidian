@@ -28,20 +28,6 @@ interface AppInternals {
   isMobile?: boolean;
 }
 
-function parseSvgSize(svg: string): { width: number; height: number } {
-  const vb = /viewBox=["']\s*([\d.eE+-]+)[,\s]+([\d.eE+-]+)[,\s]+([\d.eE+-]+)[,\s]+([\d.eE+-]+)\s*["']/i.exec(svg);
-  const wAttr = /\bwidth=["']\s*([\d.]+)/i.exec(svg);
-  const hAttr = /\bheight=["']\s*([\d.]+)/i.exec(svg);
-  const vw = vb ? Number.parseFloat(vb[3]!) : 0;
-  const vh = vb ? Number.parseFloat(vb[4]!) : 0;
-  const w = wAttr ? Number.parseFloat(wAttr[1]!) : vw;
-  const h = hAttr ? Number.parseFloat(hAttr[1]!) : vh;
-  return {
-    width: Number.isFinite(w) && w > 0 ? Math.round(w) : 480,
-    height: Number.isFinite(h) && h > 0 ? Math.round(h) : 260,
-  };
-}
-
 async function drawAsPng(
   source: Blob,
   sizeOf: (image: HTMLImageElement) => { readonly width: number; readonly height: number; readonly scale: number },
@@ -119,10 +105,14 @@ async function renderMermaidInObsidian(app: App, source: string, sourcePath: str
     const clone = svgEl.cloneNode(true) as SVGSVGElement;
     if (!clone.getAttribute("xmlns")) clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     const rect = svgEl.getBoundingClientRect();
-    const rawSvg = new XMLSerializer().serializeToString(clone);
-    const parsed = parseSvgSize(rawSvg);
-    const width = rect.width > 10 ? Math.round(rect.width) : parsed.width;
-    const height = rect.height > 10 ? Math.round(rect.height) : parsed.height;
+    const dimension = (key: "width" | "height", fallback: number) => {
+      if (rect[key] > 10) return Math.round(rect[key]);
+      const declared = Number.parseFloat(clone.getAttribute(key) ?? "");
+      const value = declared > 0 ? declared : clone.viewBox.baseVal[key];
+      return value > 0 ? Math.round(value) : fallback;
+    };
+    const width = dimension("width", 480);
+    const height = dimension("height", 260);
     if (!clone.getAttribute("width")) clone.setAttribute("width", String(width));
     if (!clone.getAttribute("height")) clone.setAttribute("height", String(height));
     const finalSvg = new XMLSerializer().serializeToString(clone);
