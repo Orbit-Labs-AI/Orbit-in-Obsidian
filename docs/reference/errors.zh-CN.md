@@ -27,7 +27,7 @@
 | `over` | 本次操作已结束。 | 25 |
 | `person-only` | 只有本人在窗口中亲自确认，才能出借私密记录。 | 8 |
 | `plan-changed` | 方案已修改或过期，请重新确认。 | 0 |
-| `private` | Orbit 无法重新核实访问权限。请直接修改记录，不要撤销此操作。 | 46 |
+| `private` | Orbit 无法重新核实访问权限。请直接修改记录，不要撤销此操作。 | 48 |
 | `reused` | 另一个请求已使用此键。 | 5 |
 | `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 15 |
 | `too-large` | 这个文件超过 20 MB，无法附加。 | 3 |
@@ -427,6 +427,10 @@
 | `managed` | [`compose.take-out`](compose.zh-CN.md) | 其中有 Orbit 自己维护的内容，请在它自己的页面里移动。 |
 | `managed` | [`docmodel.patch`](docmodel.zh-CN.md) | 这一部分由 Orbit 自行维护。 |
 | `may-already` | [`access.ask`](access.zh-CN.md) | 你可以直接修改。 |
+| `members-unavailable` | [`review.hand-in`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `members-unavailable` | [`review.reopen`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `members-unavailable` | [`review.submit`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
+| `members-unavailable` | [`review.update`](review.zh-CN.md) | 暂时无法读取成员名单，请稍后再试。 |
 | `mention-missing` | [`task.create`](task.zh-CN.md) | 指定的提及必须包含在原文列表中。 |
 | `missing` | [`access.delete-rule`](access.zh-CN.md) | 这里没有设置规则。 |
 | `missing` | [`board.create-member-note`](board.zh-CN.md) | 请指定一位成员 |
@@ -548,6 +552,7 @@
 | `no-name` | [`memory.replace`](memory.zh-CN.md) | 请写下归在哪里 |
 | `no-name` | [`memory.update`](memory.zh-CN.md) | 请写下归在哪里 |
 | `no-name` | [`search.save`](search.zh-CN.md) | 请填写搜索名称。 |
+| `no-note` | [`board.open`](board.zh-CN.md) | 这里没有这篇笔记或这个文件夹 |
 | `no-note` | [`card.check`](card.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`card.refresh`](card.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`card.update`](card.zh-CN.md) | 没有这篇笔记。 |
@@ -965,6 +970,8 @@
 | `private` | [`anchor.move`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
 | `private` | [`anchor.remove`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
 | `private` | [`anchor.set-step`](anchor.zh-CN.md) | 无法确认笔记的共享范围，未保存原文位置 |
+| `private` | [`board.create-view`](board.zh-CN.md) | 这个视图提到了只有你能看到的内容，所以不能共享；请去掉相关筛选，或只保存给自己 |
+| `private` | [`board.update-view`](board.zh-CN.md) | 这个视图提到了只有你能看到的内容，所以不能共享；请去掉相关筛选，或只保存给自己 |
 | `private` | [`comment.add-passage`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
 | `private` | [`comment.create`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
 | `private` | [`comment.delete`](comment.zh-CN.md) | Orbit 无法确认这篇笔记的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。 |
@@ -1096,7 +1103,14 @@
 | `stale` | [`system.clean-device`](system.zh-CN.md) | 记录有变或不完整，已停止重建。 |
 | `stale` | [`system.clean-shared`](system.zh-CN.md) | 预览已失效。请重新查看文件。 |
 | `stale` | [`system.inspect-shared`](system.zh-CN.md) | 预览已失效。请重新查看文件。 |
-| `stays-here` | [`forge.publish-note`](forge.zh-CN.md) | 它在私有、归档或 Orbit 自己的文件夹里，不会离开这个仓库。 |
+| `stays-here` | [`forge.create-comment`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.create-issue`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.merge-pull`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.publish-note`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.react`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.resolve-thread`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.review-pull`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
+| `stays-here` | [`forge.update-item`](forge.zh-CN.md) | 只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。 |
 | `step-changed` | [`task.edit-description`](task.zh-CN.md) | 找不到唯一对应的清单行 |
 | `step-changed` | [`task.split`](task.zh-CN.md) | 找不到唯一对应的清单行 |
 | `stopped` | [`model.reserve-request`](model.zh-CN.md) | 这次请求已经发送过，不会再发一次。 |

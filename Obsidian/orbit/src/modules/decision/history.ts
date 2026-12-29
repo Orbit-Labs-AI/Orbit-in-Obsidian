@@ -9,7 +9,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { asWritten, FailedState, h, LoadingState, mount, pair, sentence, state, type Words } from "../../ui/index.ts";
 import { atClock } from "../../ui/parts/time/said.ts";
 import type { People } from "./people.ts";
-import { poll } from "./poll.ts";
+import { personOf, poll, type Who } from "./poll.ts";
 import { answer, links, stateOf } from "./read.ts";
 
 type HistoryOut = Of<typeof decisionHistory.output>;
@@ -67,9 +67,11 @@ function byOf(
   identity: IdentityReads | undefined,
   stamp: Stamp | null | undefined,
   fallbackPerson?: string | null,
+  resolve?: Who,
 ): Entry["by"] {
   const author = authorOf(stamp);
-  const person = author?.person ?? fallbackPerson ?? null;
+  const resolved = context.workspace.kind === "team" && author ? (personOf(stamp, resolve) || null) : (author?.person ?? null);
+  const person = resolved ?? fallbackPerson ?? null;
   const agent = author?.agent?.id ?? null;
   return { person, agent, name: personName(context, eye, identity, person, agent, author ? stamp : undefined) };
 }
@@ -80,10 +82,11 @@ function optionText(row: Decision, ids: readonly string[], labels?: readonly str
   return parts.filter(Boolean).join(", ");
 }
 
-export function readHistory(context: Context): Pick<Implementation<typeof decisionModule>["operations"], "decisionHistory"> {
+export function readHistory(context: Context, resolve?: Who): Pick<Implementation<typeof decisionModule>["operations"], "decisionHistory"> {
   const team = context.workspace.kind === "team";
   let identity: IdentityReads | undefined;
   context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
+  const whoFn: Who = resolve ?? ((id, written) => identity?.who(id, written) ?? null);
   return {
     async decisionHistory({ decision }, eye): Promise<HistoryOut> {
       const alive = eye.get(decisions, decision);
@@ -93,11 +96,11 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
 
       const scope = row.$.private ? undefined : "shared" as const;
       const replacedBy = links(eye.all(decisions, scope)).get(decision) ?? [];
-      const current = team ? poll(row, eye, context.now()) : null;
+      const current = team ? poll(row, eye, context.now(), whoFn) : null;
       const stateNow = replacedBy.length ? "replaced" : current?.state ?? stateOf(row, false);
       const entries: Entry[] = [];
       const say = (zh: string, en: string) => cut(context.say({ zh, en }), 1_000);
-      const who = (stamp: Stamp | null | undefined, fallbackPerson?: string | null) => byOf(context, eye, identity, stamp, fallbackPerson);
+      const who = (stamp: Stamp | null | undefined, fallbackPerson?: string | null) => byOf(context, eye, identity, stamp, fallbackPerson, whoFn);
       const label = (person: string | null) => personName(context, eye, identity, person, null);
 
       const record = (kind: Kind, key: string, stamp: Stamp | null | undefined, summary: string, voter?: string) => {

@@ -152,8 +152,8 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         ticked: plan.ticked,
         ...(plan.as === "pull" && plan.files[0]?.to ? { to: plan.files[0].to } : {}),
         ...(into && { into }),
-        title: plan.title,
-        message: plan.message,
+        title: titleState.peek() || plan.title,
+        message: messageState.peek() || plan.message,
         sum: plan.sum,
       };
       if (!useResume.peek() && plan.left) {

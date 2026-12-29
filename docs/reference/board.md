@@ -16,13 +16,14 @@ Tasks as Today, list, table and columns.
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `board.open` | Open the board | — | `board.open` | — |
+| `board.open-about-note` | Tasks about this note | — | `board.open` | A note is open |
 | `board.refresh` | Refresh board | — | `board.refresh` | — |
 
 ## Operations
 
 ### Copy a link to the view (`board.copy-link`)
 
-Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved.
+Returns a view link and copies it to the clipboard for a person. Links to unsaved views include the layout and only filters that can be shared.
 
 | Property | Value |
 | --- | --- |
@@ -108,6 +109,7 @@ Keeps layout, filters, groups and order under a name.
 | --- | --- |
 | `no-kind` | No module that shows it is on |
 | `not-shared` | A personal workspace has no shared team views |
+| `private` | This view names something that only you can see, so it can’t be shared; take out that filter, or keep the view for yourself |
 | `taken` | A view has this name already |
 | `today` | Today is a page of its own and can't be saved as a view; use list, table or columns |
 | `unnamed` | It needs a name |
@@ -379,6 +381,7 @@ Opens the board, with a view or filters if you like, for this visit only.
 | `start` | `string (<= 200)` | No | The key of a saved view, or one that is always there: today, all, mine, agents |
 | `view` | `object` | No | How it looks this time |
 | `person` | `string (<= 80)` | No | Only the tasks of this person |
+| `path` | `string (<= 1100)` | No | Only the tasks about this note, or about the notes of this folder, by its path in the vault |
 
 #### Answer
 
@@ -391,6 +394,7 @@ Opens the board, with a view or filters if you like, for this visit only.
 | Code | Meaning |
 | --- | --- |
 | `no-kind` | No module that shows it is on |
+| `no-note` | There is no such note or folder here |
 | `no-view` | This view can't be found |
 
 #### Example
@@ -491,6 +495,7 @@ Renames it, or keeps how it looks now. Only what changes; clear and drop take th
 | `maintainers-only` | A maintainer decides which view the team sees first, and there is none yet |
 | `missing` | This view can't be found |
 | `not-yours` | You cannot change this view; save a copy of your own instead |
+| `private` | This view names something that only you can see, so it can’t be shared; take out that filter, or keep the view for yourself |
 | `taken` | A view has this name already |
 | `today` | Today is a page of its own and can't be saved as a view; use list, table or columns |
 | `unnamed` | It needs a name |
@@ -500,4 +505,4 @@ Renames it, or keeps how it looks now. Only what changes; clear and drop take th
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `board.list` | Read the board | `board.list` | The groups, items and counts of a view, exactly as a person sees them. |
-| `board.visit-view` | A visit to a view | `board.copy-link`, `board.create-member-note` | Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved. Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files. |
+| `board.visit-view` | A visit to a view | `board.copy-link`, `board.create-member-note` | Returns a view link and copies it to the clipboard for a person. Links to unsaved views include the layout and only filters that can be shared. Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files. |

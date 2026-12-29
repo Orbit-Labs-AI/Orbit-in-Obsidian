@@ -306,7 +306,7 @@ Discards an unsaved decision draft; it can be restored within 10 seconds and is 
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `decision.unsaved` |
 
 #### Input
@@ -600,7 +600,7 @@ Lists unsaved decision drafts kept on this device for the current account and wo
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent |
+| Rights | Person only |
 | Feature | `decision.unsaved` |
 
 #### Input

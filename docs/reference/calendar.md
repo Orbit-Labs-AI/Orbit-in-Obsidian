@@ -16,7 +16,7 @@ Puts what has a date on its day, and reminds you in time.
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `calendar.export` | Save the calendar as an .ics file | — | `calendar.export` | — |
-| `calendar.open` | Open the calendar | — | — | — |
+| `calendar.open` | Open the calendar | — | `calendar.open` | — |
 | `calendar.open-reminders` | Open my reminders | — | `calendar.open-reminders` | — |
 
 ## Settings
@@ -237,6 +237,45 @@ Says no more about these today, on all devices of the person. The items stay as 
 #### Answer
 
 No output.
+
+### Open the calendar (`calendar.open`)
+
+Opens the calendar, at a day, as a month or a week and for one project if you like, for this visit only.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `calendar.page` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `day` | `date` | No | The day that is seen first |
+| `mode` | `enum: month \| week` | No | A month or a week |
+| `mine` | `boolean` | No | Only what is up to the person |
+| `project` | `key(project)` | No | Only this project |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "day": "2026-12-31",
+    "mode": "week"
+  },
+  "output": {
+    "shown": "here"
+  }
+}
+```
 
 ### Open my reminders (`calendar.open-reminders`)
 

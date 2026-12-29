@@ -123,7 +123,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `board.belongs` | Projects and notes at the left | Tablet, Phone | Another way | — |
+| `board.belongs` | Find tasks by project and note | Tablet, Phone | Another way | — |
 | `board.keyboard` | Keyboard and screen reader | Tablet, Phone | Another way | every key action has its line in the row menu; with a keyboard the same keys work |
 | `board.layout-table` | Table | Phone | Another way | — |
 | `board.swimlanes` | Swimlanes | Phone | Another way | — |

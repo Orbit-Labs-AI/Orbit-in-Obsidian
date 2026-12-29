@@ -27,7 +27,7 @@ Refusal codes declared by the kernel and by module operations.
 | `over` | This operation ended. | 25 |
 | `person-only` | Only the owner pressing in the window can lend a private record. | 8 |
 | `plan-changed` | The plan changed or expired. Check it again. | 0 |
-| `private` | Orbit cannot check access again. Change the record directly instead of undoing this action. | 46 |
+| `private` | Orbit cannot check access again. Change the record directly instead of undoing this action. | 48 |
 | `reused` | Another request already used this key. | 5 |
 | `stale` | The action no longer matches the current state. Check the latest version and try again. | 15 |
 | `too-large` | This file is larger than 20 MB and cannot be attached. | 3 |
@@ -427,6 +427,10 @@ Refusal codes declared by the kernel and by module operations.
 | `managed` | [`compose.take-out`](compose.md) | Move Orbit-managed content on its own page. |
 | `managed` | [`docmodel.patch`](docmodel.md) | Orbit keeps this part of the note by itself. |
 | `may-already` | [`access.ask`](access.md) | You can edit it already. |
+| `members-unavailable` | [`review.hand-in`](review.md) | The member list is unavailable. Try again in a moment. |
+| `members-unavailable` | [`review.reopen`](review.md) | The member list is unavailable. Try again in a moment. |
+| `members-unavailable` | [`review.submit`](review.md) | The member list is unavailable. Try again in a moment. |
+| `members-unavailable` | [`review.update`](review.md) | The member list is unavailable. Try again in a moment. |
 | `mention-missing` | [`task.create`](task.md) | The mention anchor must be included in passages. |
 | `missing` | [`access.delete-rule`](access.md) | No rule is set here. |
 | `missing` | [`board.create-member-note`](board.md) | Specify a member |
@@ -548,6 +552,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-name` | [`memory.replace`](memory.md) | Say what it is about |
 | `no-name` | [`memory.update`](memory.md) | Say what it is about |
 | `no-name` | [`search.save`](search.md) | Give this search a name. |
+| `no-note` | [`board.open`](board.md) | There is no such note or folder here |
 | `no-note` | [`card.check`](card.md) | There is no such note. |
 | `no-note` | [`card.refresh`](card.md) | There is no such note. |
 | `no-note` | [`card.update`](card.md) | There is no such note. |
@@ -965,6 +970,8 @@ Refusal codes declared by the kernel and by module operations.
 | `private` | [`anchor.move`](anchor.md) | The passage was not saved because the note’s sharing scope could not be verified. |
 | `private` | [`anchor.remove`](anchor.md) | The passage was not saved because the note’s sharing scope could not be verified. |
 | `private` | [`anchor.set-step`](anchor.md) | The passage was not saved because the note’s sharing scope could not be verified. |
+| `private` | [`board.create-view`](board.md) | This view names something that only you can see, so it can’t be shared; take out that filter, or keep the view for yourself |
+| `private` | [`board.update-view`](board.md) | This view names something that only you can see, so it can’t be shared; take out that filter, or keep the view for yourself |
 | `private` | [`comment.add-passage`](comment.md) | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `private` | [`comment.create`](comment.md) | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `private` | [`comment.delete`](comment.md) | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
@@ -1096,7 +1103,14 @@ Refusal codes declared by the kernel and by module operations.
 | `stale` | [`system.clean-device`](system.md) | Rebuild stopped because records changed or were incomplete. |
 | `stale` | [`system.clean-shared`](system.md) | This preview is no longer valid. Review the files again. |
 | `stale` | [`system.inspect-shared`](system.md) | This preview is no longer valid. Review the files again. |
-| `stays-here` | [`forge.publish-note`](forge.md) | It is in a private, archived or Orbit folder and stays in this vault. |
+| `stays-here` | [`forge.create-comment`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.create-issue`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.merge-pull`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.publish-note`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.react`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.resolve-thread`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.review-pull`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
+| `stays-here` | [`forge.update-item`](forge.md) | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `step-changed` | [`task.edit-description`](task.md) | The checklist line is missing or ambiguous |
 | `step-changed` | [`task.split`](task.md) | The checklist line is missing or ambiguous |
 | `stopped` | [`model.reserve-request`](model.md) | This request has gone out before and isn't sent again. |

@@ -634,6 +634,8 @@ Read one bounded page. Even on an empty page, a non-null more means there are no
 | --- | --- | --- | --- |
 | `rows` | `array<object> (<= 100)` | Yes | — |
 | `more` | `string (<= 300) \| null` | Yes | — |
+| `read` | `integer (0..1000000)` | Yes | How many notes have been read up to this page |
+| `notes` | `integer (0..1000000)` | Yes | How many there are |
 
 ### List deleted tasks (`task.list-deleted`)
 
@@ -1096,6 +1098,7 @@ Tick or reword one plain checkbox. The Tasks plugin alone handles repetition.
 | --- | --- | --- | --- |
 | `file` | `key(file)` | Yes | The lasting key of the note |
 | `at` | `string (<= 40)` | Yes | Fingerprint of the line as read |
+| `position` | `integer (0..1000000000)` | No | Start of the line in the note |
 | `ticked` | `boolean` | No | — |
 | `words` | `string (<= 2000)` | No | — |
 

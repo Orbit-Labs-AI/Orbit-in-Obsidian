@@ -92,7 +92,7 @@ test("a day arrives over 5,000 tasks and 20,000 comments without blocking typing
     const readFiles = disk.count.read - before;
     t.diagnostic(JSON.stringify({ beforeArrival, reads, readFiles, windows }));
     assert.equal(beforeArrival, 3, "typing waited for the stalled download");
-    assert.equal((await world.finish(me.call(listDecisionDrafts, {}))).out.drafts[0]?.question, text);
+    assert.equal((await world.finish(me.call(listDecisionDrafts, {}, { press: ann.orbit.press() }))).out.drafts[0]?.question, text);
     assert.equal(store.table(comments).rows.size, 20_000 + remote.length);
     assert.equal(store.table(tasks).rows.size, 5_000 + newTasks.length);
     for (const key of newTasks) assert.equal(me.get(tasks, key)?.$.made.by?.person, bob.person);

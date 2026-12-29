@@ -154,7 +154,7 @@ test("finished, canceled and archived tasks are each shown at a word, and counte
 test("the overdue number of a heading and of a column counts the rows that stand there, also where a task has several tags", () => {
   const { items, source } = reading(data("ugly")), rowsOf = (view: BoardView) => {
     const asked = askedOf({ layout: "columns", ...view }), shown = boardRows(items, source, asked)
-    return new Rows({ shown: { value: shown }, asked: { value: asked }, view: { value: view }, projects: { value: [] }, stay: { me: "linche" } } as never)
+    return new Rows({ shown: { value: shown }, asked: { value: asked }, view: { value: view }, projects: { value: [] }, tasks: { value: { items } }, at: { value: {} }, stay: { me: "linche" } } as never)
   }
   for (const group of ["status", "project", "tags", "assignees"]) {
     const rows = rowsOf({ group }), slow = new Map<unknown, number>()
@@ -302,7 +302,7 @@ test("what was finished at seven in the morning counts for the day of the person
 
 test("a task says its project where neither heading, column nor the row above it does, also without levels", { tags: ["board.layout-list"] }, () => {
   const { items, source } = reading(data("ugly")), { projects } = data("ugly"), named = (id: string, view: BoardView, apart = false) => {
-    const asked = askedOf(view), rows = new Rows({ shown: { value: null }, asked: { value: asked }, fields: { value: asked.fields }, projects: { value: projects.map(one => ({ key: `project:${one.id}`, name: one.name })) } } as never), row = boardRows(items, source, asked).rows.find(row => row.kind === "item" && row.id === `task:${id}`)
+    const asked = askedOf(view), rows = new Rows({ shown: { value: null }, asked: { value: asked }, at: { value: {} }, fields: { value: asked.fields }, projects: { value: projects.map(one => ({ key: `project:${one.id}`, name: one.name })) } } as never), row = boardRows(items, source, asked).rows.find(row => row.kind === "item" && row.id === `task:${id}`)
     const path = rows.belongs(row as never, apart) as { props: { steps: { id: string }[] } } | false
     return path ? path.props.steps.map(step => step.id) : []
   }
@@ -323,7 +323,7 @@ test("clamped nested rows beyond DEEPEST show parent Path in list and table for 
   })
   const check = (id: string, view: BoardView, opts: { phone?: boolean; slim?: boolean }) => {
     const asked = askedOf(view)
-    const rows = new Rows({ shown: { value: null }, asked: { value: asked }, fields: { value: asked.fields }, projects: { value: [] }, ...(opts.phone !== undefined ? { phone: { value: opts.phone } } : {}), ...(opts.slim !== undefined ? { slim: { value: opts.slim } } : {}) } as never)
+    const rows = new Rows({ shown: { value: null }, asked: { value: asked }, at: { value: {} }, fields: { value: asked.fields }, projects: { value: [] }, ...(opts.phone !== undefined ? { phone: { value: opts.phone } } : {}), ...(opts.slim !== undefined ? { slim: { value: opts.slim } } : {}) } as never)
     const row = boardRows(chain, source, asked).rows.find(one => one.kind === "item" && one.id === `task:${id}`)
     const path = rows.belongs(row as never, false) as { props: { steps: { id: string }[]; most?: number; line?: boolean } } | false
     return path ? { steps: path.props.steps.map(step => step.id), most: path.props.most, line: path.props.line } : null

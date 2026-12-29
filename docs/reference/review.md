@@ -273,6 +273,7 @@ Called once by an agent that has finished: one sentence of summary with the note
 | Code | Meaning |
 | --- | --- |
 | `empty` | Write one sentence of summary and name what there is to look at. |
+| `members-unavailable` | The member list is unavailable. Try again in a moment. |
 | `unknown-person` | This member can’t be found, or has left the team. |
 
 #### Example
@@ -550,6 +551,7 @@ Places an approved note back into review for a new round. Only a person can do t
 | --- | --- |
 | `deleted` | This note has been deleted. |
 | `folder` | Only notes can be reviewed, not folders. |
+| `members-unavailable` | The member list is unavailable. Try again in a moment. |
 | `no-note` | This note cannot be found. |
 | `no-review` | This note has no review yet. |
 | `no-target` | Name a note path, file key or review key. |
@@ -721,6 +723,7 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `already-asked` | This note is under review already. Whoever asked can change the people and the day. |
 | `deleted` | This note has been deleted. |
 | `folder` | Only notes can be reviewed, not folders. |
+| `members-unavailable` | The member list is unavailable. Try again in a moment. |
 | `no-note` | This note cannot be found. |
 | `no-target` | Name a note path, file key or review key. |
 | `nobody-asked` | Choose who should review it. |
@@ -778,6 +781,7 @@ Adds or takes off reviewers, changes the day or how many have to approve. Answer
 | Code | Meaning |
 | --- | --- |
 | `answered` | Somebody who has answered can’t be taken off. The answer stays until the next round. |
+| `members-unavailable` | The member list is unavailable. Try again in a moment. |
 | `no-note` | This note cannot be found. |
 | `no-review` | This note has no review yet. |
 | `no-target` | Name a note path, file key or review key. |

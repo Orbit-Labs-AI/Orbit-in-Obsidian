@@ -16,7 +16,7 @@
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
 | `calendar.export` | 把日程存为 .ics 文件 | — | `calendar.export` | — |
-| `calendar.open` | 打开日历 | — | — | — |
+| `calendar.open` | 打开日历 | — | `calendar.open` | — |
 | `calendar.open-reminders` | 打开我的提醒 | — | `calendar.open-reminders` | — |
 
 ## 设置
@@ -237,6 +237,45 @@
 #### 返回
 
 无返回值。
+
+### 打开日历 (`calendar.open`)
+
+打开日历，可以指定日期、月或周、项目；只影响这一次打开。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `calendar.page` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `day` | `date` | 否 | 先看到哪一天 |
+| `mode` | `enum: month \| week` | 否 | 一个月或一周 |
+| `mine` | `boolean` | 否 | 只看由使用者处理的 |
+| `project` | `key(project)` | 否 | 只看这个项目 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "day": "2026-12-31",
+    "mode": "week"
+  },
+  "output": {
+    "shown": "here"
+  }
+}
+```
 
 ### 打开我的提醒 (`calendar.open-reminders`)
 
