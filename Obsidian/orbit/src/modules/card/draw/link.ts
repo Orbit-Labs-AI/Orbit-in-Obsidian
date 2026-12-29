@@ -14,15 +14,7 @@ const GH_STATES = {
   draft: WORDS.ghDraft,
 } as const;
 
-export function renderGitHub(ctx: DrawCtx, parent: Element, data: GitHubCardData, isRenewing: boolean): void {
-  const card = mk(ctx.doc, parent, "article", "orbit-card orbit-card-link orbit-card-github");
-  if (isRenewing) drawRenewBar(ctx, card);
-
-  const head = mk(ctx.doc, card, "header", "orbit-card-source");
-  drawGlyph(ctx.doc, head, "github", "orbit-card-provider-glyph");
-  mk(ctx.doc, head, "span", "orbit-card-site", data.site || `GitHub · ${data.repo}`);
-  drawMenuButton(ctx, head);
-
+function drawLink(ctx: DrawCtx, card: HTMLElement, data: GitHubCardData | WebCardData): void {
   const title = data.title || shortText(data.url);
   safeLink(ctx.doc, card, data.url, "orbit-card-title", title);
 
@@ -40,6 +32,17 @@ export function renderGitHub(ctx: DrawCtx, parent: Element, data: GitHubCardData
       allowPressButton: true,
     });
   }
+}
+
+export function renderGitHub(ctx: DrawCtx, parent: Element, data: GitHubCardData, isRenewing: boolean): void {
+  const card = mk(ctx.doc, parent, "article", "orbit-card orbit-card-link orbit-card-github");
+  if (isRenewing) drawRenewBar(ctx, card);
+
+  const head = mk(ctx.doc, card, "header", "orbit-card-source");
+  drawGlyph(ctx.doc, head, "github", "orbit-card-provider-glyph");
+  mk(ctx.doc, head, "span", "orbit-card-site", data.site || `GitHub · ${data.repo}`);
+  drawMenuButton(ctx, head);
+  drawLink(ctx, card, data);
 
   const formattedDate = formatDate(data.date, ctx.card.look.dateFormat, ctx.language);
   const stateKey = data.state && data.state in GH_STATES ? (data.state as keyof typeof GH_STATES) : null;
@@ -95,24 +98,7 @@ export function renderWeb(ctx: DrawCtx, parent: Element, data: WebCardData, isRe
   }
   mk(ctx.doc, head, "span", "orbit-card-site", data.site || hostOf(data.url));
   drawMenuButton(ctx, head);
-
-  const title = data.title || shortText(data.url);
-  safeLink(ctx.doc, card, data.url, "orbit-card-title", title);
-
-  if (data.description) {
-    const desc = mk(ctx.doc, card, "p", "orbit-card-desc", data.description);
-    desc.setAttribute("dir", "auto");
-  }
-
-  if (data.picture && httpsUrl(data.picture)) {
-    const media = mk(ctx.doc, card, "div", "orbit-card-web-media");
-    mountPictureSlot(ctx, media, {
-      url: data.picture,
-      alt: "",
-      imgClass: "orbit-card-web-img",
-      allowPressButton: true,
-    });
-  }
+  drawLink(ctx, card, data);
 
   const formattedDate = formatDate(data.date, ctx.card.look.dateFormat, ctx.language);
   if (data.author || formattedDate) {

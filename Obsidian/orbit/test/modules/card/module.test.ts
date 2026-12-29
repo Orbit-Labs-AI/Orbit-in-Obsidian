@@ -436,8 +436,6 @@ test("card requests follow live Orbit language changes via surroundingsChanged a
     platform: "mac",
     system: "mac",
     form: "computer",
-    platform: "mac",
-    system: "mac",
     macKeys: true,
     dark: false,
     fontSize: 16,

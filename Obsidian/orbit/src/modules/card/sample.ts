@@ -232,7 +232,8 @@ const LookDialogView = component({
     const person: Record<string, Json> = {};
     const device: Record<string, Json> = {};
     let anyLocked = false;
-    for (const item of DIALOG_SETTINGS) {
+    const settings: readonly Setting[] = DIALOG_SETTINGS;
+    for (const item of settings) {
       const exp = renderer.explain(item);
       if (exp.locked) { anyLocked = true; continue; }
       if (exp.from !== "person" && exp.from !== "device") continue;

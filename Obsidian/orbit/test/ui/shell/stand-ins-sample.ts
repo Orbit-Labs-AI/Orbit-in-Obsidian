@@ -43,7 +43,7 @@ export const sample: Module[] = [{ of, load: async () => ({ default: implement(o
     async render(markdown: string, mode: string) {
       const root = document.createElement("div"), app = (window as any).app;
       if (mode === "paper") {
-        const adapter = createObsidianExportAdapter(app.plugins.plugins.orbit);
+        const adapter = createObsidianExportAdapter(app.plugins.plugins.orbit, () => navigator.language);
         const lifetime = adapter.createRenderLifetime();
         lifetime.load();
         try {

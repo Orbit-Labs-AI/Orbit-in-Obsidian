@@ -18,7 +18,7 @@ import {
 import { oldDevice } from "../../contracts/transfer.ts";
 import { convertLegacyCache } from "./legacy.ts";
 import { clipboard, surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
-import { digest, implement, Refusal, updateSettings, type Gesture, type Json, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
+import { digest, implement, Refusal, updateSettings, type Gesture, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
 import { cardPolicy, contributions, refresh } from "./refresh.ts";
 import { putCards } from "./place.ts";
 import { cardEditing } from "./change.ts";
@@ -106,7 +106,7 @@ export default implement(cardModule, context => {
       const row = context.get(cardCache, cacheKey(id));
       if (!row || !cacheable(id, { public: row.publicOnly })) return undefined;
       return {
-        data: row.data as unknown as CardData,
+        data: row.data as CardData,
         fetched: row.fetched,
         used: row.used,
         ...(row.publicOnly ? { public: true } : {}),
@@ -138,7 +138,7 @@ export default implement(cardModule, context => {
           refId: id,
           url: url ?? entry.data.url,
           kind: entry.data.kind,
-          data: entry.data as unknown as Json,
+          data: entry.data,
           fetched: entry.fetched,
           used: entry.used,
           publicOnly: Boolean(entry.public),
@@ -227,7 +227,7 @@ export default implement(cardModule, context => {
     state: "ok" as const,
     refId,
     stale: Boolean(stale),
-    card: card as unknown as Json,
+    card,
   });
 
   const load = async (
@@ -362,7 +362,7 @@ export default implement(cardModule, context => {
             for (const [key, value] of heights) {
               if (key.startsWith(entry.refId + ":")) sizes[key.slice(entry.refId.length + 1)] = value;
             }
-            await context.own.call(setCache, { put: { ...entry, data: entry.data as unknown as Json, heights: sizes } });
+            await context.own.call(setCache, { put: { ...entry, heights: sizes } });
             taken++;
           }
           await trimPersisted(context.own);
