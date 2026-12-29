@@ -29,7 +29,7 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = artic
 test("reading a page does not compute every revision and a later edit cannot change the displayed revision", { tags: ["store.field-merge"] }, async t => {
   const d = await open(1);
   await decide(d, tx => {
-    for (let i = 0; i < 100; i++) tx.create(article, { title: String(i), stage: "draft" }, { key: "note:" + i });
+    for (let i = 0; i < 100; i++) tx.create(article, { title: String(i), stage: "draft" }, { key: `note:${i}` });
   });
   const table = d.store.table(article), expected = table.revision("note:0");
   const version = t.mock.method(table, "revision");
