@@ -1,4 +1,5 @@
 import { accessModule, recordRule } from "../contracts/access.ts";
+import { activityModule } from "../contracts/activity.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule } from "../contracts/alphaino.ts";
@@ -48,6 +49,7 @@ const guarded = (of: Contract, ...rules: Given[]): Contract => ({
 
 export const modules: readonly Module[] = [
   { of: accessModule, load: () => import("./access/index.ts") },
+  { of: activityModule, load: () => import("./activity/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: alphainoModule, load: () => import("./alphaino/index.ts") },

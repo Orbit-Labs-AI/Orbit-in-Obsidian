@@ -658,7 +658,8 @@ export class Orbit {
       let queued: Act | undefined;
       const refresh = (act?: Act, local = false, force = false) => {
         if (!force && act && observed("*") && (owner.by.agent || owner.run?.shared || owner.by.person !== this.person) && this.store.privateEvent(act)) return;
-        if (!force && act && !observed("*") && !act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) return;
+        // Whoever reads the log hears of every act in it. What only this device keeps never stands there.
+        if (!force && act && (local || !observed("*")) && !act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) return;
         if (local) queued = pendingReceipt(queued, act);
         this.work.frame(readers, () => {
           if (readers.size) run(queued ?? act, !!queued || local);

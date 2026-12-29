@@ -271,6 +271,8 @@ export interface VaultCommit {
 export interface VaultHistory {
   /** The commit on which the vault stands; null in a repository that has none. */
   head(signal: AbortSignal): Promise<string | null>;
+  /** As whom Git writes commits on this computer; null if nobody has told it. In a team this tells the person's own commits from those of the others. */
+  self(signal: AbortSignal): Promise<VaultCommit["author"] | null>;
   /** Newest first, down to `after`, which isn't given again. Refused as "rewritten" if `after` no longer lies below `head`: then ask without it. */
   commits(head: string, after: string | null, signal: AbortSignal): AsyncIterable<VaultCommit>;
   /** Ask for many at once: they share one program. In the order asked, null for what isn't there. */
@@ -280,7 +282,7 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
-}, "named");
+}, "named", ["commits", "contents"]);
 
 /** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
 export interface PrivateFiles {
