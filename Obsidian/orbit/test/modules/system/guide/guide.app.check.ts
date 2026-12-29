@@ -38,7 +38,7 @@ const press = (label: string, name: string) => hand.reach(label, row, name);
 const button = (name: string, within: string) => [...document.querySelectorAll<HTMLElement>(within + " button, " + within + " [role=button]")].find(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name));
 const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.firstChild?.textContent === title);
 /** What the tour marks: the sign itself, the menu of a phone, or the button of the sidebar in which a tablet keeps the signs. */
-const pointed = () => [...document.querySelectorAll(".orbit-guide-pointed")].map(one => one.matches(".mobile-navbar-action-menu") ? "menu" : one.matches(".sidebar-toggle-button") ? "sidebar" : one.getAttribute("aria-label"));
+const pointed = () => [...document.querySelectorAll(".orbit-guide-pointed")].map(one => one.matches(".mobile-navbar-action-menu") ? "menu" : one.closest(".sidebar-toggle-button") ? "sidebar" : one.getAttribute("aria-label"));
 const marked = (id: string) => [form === "phone" ? "menu" : form === "tablet" ? "sidebar" : say(stop(id).by.name)];
 const covered = () => {
   const [card, title] = ["[role=dialog]:not([data-leaving])", ".workspace-leaf.mod-active .orbit-page-title"].map(one => document.querySelector(one)!.getBoundingClientRect());

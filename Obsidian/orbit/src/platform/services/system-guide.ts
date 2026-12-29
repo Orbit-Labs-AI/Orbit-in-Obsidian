@@ -12,7 +12,7 @@ export function createGuideHost(app: App, page: Document): GuideHost {
     places(name) {
       const kept = (app as unknown as Inside).workspace.leftRibbon?.items?.some(({ title }) => title === name), tab = workspace.getMostRecentLeaf()?.view.containerEl;
       const sign = seen(".side-dock-ribbon-action", one => one.getAttribute("aria-label") === name), menu = kept ? seen(".mobile-navbar-action-menu") : null;
-      const sidebar = kept ? seen(".sidebar-toggle-button.mod-left") : null, bar = seen(".mobile-navbar"), head = seen(".view-header", one => tab?.contains(one) === true);
+      const sidebar = kept ? seen(".sidebar-toggle-button.mod-left .clickable-icon") : null, bar = seen(".mobile-navbar"), head = seen(".view-header", one => tab?.contains(one) === true);
       const all: readonly (GuidePlace | null)[] = [
         sign && { at: sign, side: "after", sign },
         menu && { at: menu, side: "above", sign: menu, inside: "menu" },
