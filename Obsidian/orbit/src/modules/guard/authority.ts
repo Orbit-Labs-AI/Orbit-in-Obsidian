@@ -36,6 +36,7 @@ export interface RosterTerm {
 }
 
 export interface ResolvedRoster {
+  readonly needsAppointment?: boolean;
   readonly administrator: string | null;
   readonly verified: boolean | null;
   readonly maintainers: readonly string[];
@@ -187,6 +188,7 @@ export function resolveRoster(
       return {
         verified: true,
         administrator: !disputedAdmin && candidate && effective.includes(candidate) ? candidate : null,
+        needsAppointment: !record.administrator && !record.$.open.length && !diverged && effective.length > 1 && record.source !== "store",
         maintainers: effective,
         logins,
         terms,
@@ -202,6 +204,7 @@ export function resolveRoster(
     return {
       verified: true,
       administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
+      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
       maintainers: uniqueSorted(gitSnapshot.maintainers),
       logins: {},
       terms: [],
@@ -226,6 +229,11 @@ export function resolveRoster(
   };
 }
 
+function appointsFirst(roster: ResolvedRoster, actor: string, successor: unknown): successor is string {
+  return !!roster.needsAppointment && roster.verified === true && !roster.administrator && roster.maintainers.includes(actor)
+    && typeof successor === "string" && roster.maintainers.includes(successor);
+}
+
 export function applyHandover(
   current: ResolvedRoster,
   input: HandoverInput,
@@ -236,6 +244,9 @@ export function applyHandover(
     throw new Refusal("unverified", handOverMaintainers.refuses.unverified);
   }
   const actor = normalizePerson(actorPerson);
+  if (!input.add?.length && !input.remove?.length && appointsFirst(current, actor, input.successor)) {
+    return { administrator: input.successor, members: current.maintainers, written: current.maintainers, diverged: false };
+  }
   if (current.administrator !== actor) throw new Refusal("denied", handOverMaintainers.refuses.denied);
 
   const next = new Set(current.maintainers);
@@ -295,10 +306,14 @@ export function checkTeamRule(_change: unknown, by: MaintainerRecordActor): May 
  * Structural match for access.record-rules (MayChange<typeof maintainerRoster>).
  * Enforces that undo, conflict choice and synced edits follow the same maintainer and non-empty rules (#4301).
  */
-export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, foundingAdmin?: string | null): May {
+export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, founding?: ResolvedRoster): May {
   if (by.solo) return { yes: true };
-  const administrator = change.is === "create" ? foundingAdmin : resolveRoster(change.before).administrator;
-  if (by.agent || !by.maintains || by.person !== administrator || change.key !== TEAM_ROSTER_KEY) {
+  const roster = change.is === "create" ? founding : resolveRoster(change.before);
+  const initial = roster && (change.is === "create"
+    ? appointsFirst(roster, by.person, change.set.administrator) && samePeople(roster.maintainers, change.set.members ?? [])
+      && samePeople(roster.maintainers, change.set.written ?? [])
+    : change.is === "change" && change.field === "administrator" && appointsFirst(roster, by.person, change.new));
+  if (by.agent || !by.maintains || by.person !== roster?.administrator && !initial || change.key !== TEAM_ROSTER_KEY) {
     return { yes: false, code: "maintainers", says: handOverMaintainers.refuses.denied };
   }
   if (change.is === "delete") {

@@ -119,7 +119,7 @@ export function createMaintainersPart(
     : resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY), gitSnapshot);
 
   const fingerprint = (s: ResolvedRoster): string => JSON.stringify([
-    s.verified, s.administrator, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
+    s.verified, s.administrator, s.needsAppointment, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
   ]);
 
   let lastFingerprint = fingerprint(state);
@@ -267,6 +267,11 @@ export function createMaintainersPart(
     const current = resolveRoster(existing, gitSnapshot);
     if (tx.by.agent || current.administrator !== state.administrator) throw new Refusal("denied", handOverMaintainers.refuses.denied);
     const plan = applyHandover(current, input, tx.by.person, options.knownPerson);
+    if (existing && current.needsAppointment) {
+      tx.expect(existing.$.revision);
+      tx.change(maintainerRoster, TEAM_ROSTER_KEY, { administrator: plan.administrator });
+      return { maintainers: [...plan.members], diverged: false };
+    }
     const at = new Date(context.now()).toISOString();
     const changedMembers = !samePeople(current.maintainers, plan.members);
 

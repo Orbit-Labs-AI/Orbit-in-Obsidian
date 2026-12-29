@@ -1,3 +1,4 @@
+import type { Maintainers } from "../../contracts/maintainers.ts";
 import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type Of, type Stay, type Tx } from "../../kernel/index.ts";
 import {
   appearanceState,
@@ -128,6 +129,7 @@ export function drawRevertAppearancePart(stay: Stay): Lines {
 }
 
 export interface ObsidianConfigSyncOptions {
+  readonly authority: Pick<Maintainers, "maintained" | "watch">;
   readonly stay: Stay;
   readonly files: ObsidianFilesPort;
   readonly role: () => "maintainer" | "member";
@@ -137,6 +139,7 @@ export interface ObsidianConfigSyncOptions {
 
 export class ObsidianConfigSync {
   readonly #stay: Stay;
+  readonly #authority: ObsidianConfigSyncOptions["authority"];
   readonly #files: ObsidianFilesPort;
   readonly #role: () => "maintainer" | "member";
   readonly #now: () => number;
@@ -146,6 +149,7 @@ export class ObsidianConfigSync {
 
   constructor(options: ObsidianConfigSyncOptions) {
     this.#stay = options.stay;
+    this.#authority = options.authority;
     this.#files = options.files;
     this.#role = options.role;
     this.#now = options.now;
@@ -170,7 +174,8 @@ export class ObsidianConfigSync {
     });
     const shared = this.#stay.live(sharedObsidian, {}, () => { hasShared = true; refresh(); });
     const preference = this.#stay.settings([keepOwnAppearance], refresh);
-    return () => { stop.abort(); state(); shared(); preference(); };
+    const stopAuthority = this.#authority.watch(refresh);
+    return () => { stop.abort(); state(); shared(); preference(); stopAuthority(); };
   }
 
   #fullPath(rel: string): string {
@@ -241,9 +246,15 @@ export class ObsidianConfigSync {
     const updated: string[] = [];
     if (this.#stay.workspace.kind === "team") for (const row of this.#stay.all(sharedObsidian)) {
       if (signal.aborted) break;
-      if (row.content == null) continue;
+      if (row.content == null || row.$.open.length) continue;
+      const trusted = () => {
+        if (signal.aborted || this.#stay.get(sharedObsidian, row.path)?.$.revision !== row.$.revision) return false;
+        const wrote = this.#stay.wrote(sharedObsidian, row.path, "content");
+        return !!wrote && this.#authority.maintained(row.$.last) === true && this.#authority.maintained(wrote) === true;
+      };
+      if (!trusted()) continue;
       try {
-        if (await this.#applyFile(row.path, row.kind, row.content, signal)) updated.push(row.path);
+        if (await this.#applyFile(row.path, row.kind, row.content, signal, trusted)) updated.push(row.path);
       } catch (error) {
         if (!signal.aborted) this.#report(this.#fullPath(row.path), error);
       }
@@ -251,12 +262,13 @@ export class ObsidianConfigSync {
     return { updated, held: this.#loop.heldKeys() };
   }
 
-  async #applyFile(path: string, kind: string, content: string, signal: AbortSignal): Promise<boolean> {
+  async #applyFile(path: string, kind: string, content: string, signal: AbortSignal, trusted: () => boolean): Promise<boolean> {
     if (normalizeObsidianRelative(path) !== path || classifyObsidianPath(path)?.kind !== kind) {
       throw new Refusal("invalid", "not a shared Obsidian settings path");
     }
     const local = await this.#files.read(this.#fullPath(path));
     signal.throwIfAborted();
+    if (!trusted()) return false;
     if (kind !== "config") return this.#writeGuarded(path, local, content);
     if (path === "community-plugins.json" || path === "core-plugins.json") {
       const listed = JSON.parse(content);
@@ -287,9 +299,11 @@ export class ObsidianConfigSync {
       next = { base: clean, overrides: null };
     }
     signal.throwIfAborted();
+    if (!trusted()) return false;
     const changed = !sameValue(mine, merged);
     if (changed && !await this.#writeGuarded(path, local, formatJson(merged))) return false;
     signal.throwIfAborted();
+    if (!trusted()) return changed;
     if (!state || Object.entries(next).some(([key, value]) => !sameValue(state[key as keyof typeof next], value))) {
       await this.#stay.call(saveAppearanceState, next);
     }

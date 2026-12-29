@@ -507,7 +507,7 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: [] } }, maintActor).yes, false);
     strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "members", old: ["alice"], new: ["dave"], before: existing }, maintActor).yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: [] } }, maintActor).yes, false);
-    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor, "alice").yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor, resolveRoster(existing)).yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["me"] } }, soloActor).yes, true);
   });
 
@@ -654,6 +654,37 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     pageAbort.abort();
     stop.abort();
     await mac.close();
+  });
+
+  test("a verified legacy maintainer can explicitly appoint the first administrator once, without changing membership", { tags: ["guard.hand-over-maintainers"] }, async () => {
+    const world = new World(208), guard = makeGuardTestModule();
+    const dev = new WorkspaceDevice(world, [fakeIdentityModule().module, guard.module], "bob", "team");
+    const orbit = await dev.open();
+    const stop = new AbortController();
+    attachRole(orbit, stop.signal);
+    try {
+      await world.finish(orbit.part("guard").start());
+      const members = ["alice", "bob"];
+      await world.finish(orbit.me.call(seedRosterOp, { members, written: members, logins: {}, source: "old" }));
+      await world.finish(orbit.still());
+      const appoint = (input: { successor: string; add?: string[] }) =>
+        world.finish(orbit.me.call(handOverMaintainers, input, { press: orbit.press() }));
+      strictEqual(guard.getApi()!.administrator(), null);
+      await rejects(appoint({ successor: "bob", add: ["charlie"] }), reason("denied"));
+      const before = orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!;
+      const change = { is: "change", key: TEAM_ROSTER_KEY, before, field: "administrator", old: null, new: "alice" } as const;
+      const by = { person: "bob", maintains: true, solo: false };
+      strictEqual(checkMaintainerRecord(change, by).yes, true);
+      strictEqual(checkMaintainerRecord({ ...change, new: "unknown" }, by).yes, false);
+      await appoint({ successor: "alice" });
+      await world.finish(orbit.still());
+      strictEqual(guard.getApi()!.administrator(), "alice");
+      deepStrictEqual(guard.getApi()!.people(), members);
+      await rejects(appoint({ successor: "bob" }), reason("denied"));
+    } finally {
+      stop.abort();
+      await dev.close();
+    }
   });
 
   test("one verified administrator appoints several maintainers; a peer cannot take over, even through the record rule", { tags: ["guard.hand-over-maintainers"] }, async () => {
