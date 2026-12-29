@@ -53,6 +53,7 @@ export class SearchKeep {
   #hidden = closedBy([]);
   #version = 0;
   #awake = false;
+  #listed = false;
   #reading: NamedFile | undefined;
   #ahead = false;
   #forgets: Meant | undefined;
@@ -72,6 +73,7 @@ export class SearchKeep {
         this.#wanted.clear();
         this.#status.clear();
         this.#awake = false;
+        this.#listed = false;
       },
       receive: message => {
         if (!this.#awake) return;
@@ -157,6 +159,7 @@ export class SearchKeep {
   #clear() {
     this.#version++;
     this.#awake = false;
+    this.#listed = false;
     this.#listing = undefined;
     this.#reading = undefined;
     this.#onReset?.();
@@ -262,6 +265,7 @@ export class SearchKeep {
       }
     }
     this.#send(batch);
+    if (!this.#listed) { this.#listed = true; this.#line!.send({ do: "files", files: [], gone: [], whole: true }); }
   }
 
   #refresh() {

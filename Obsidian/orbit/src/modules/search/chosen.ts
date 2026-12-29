@@ -35,16 +35,16 @@ export class Chosen<Code> {
     if (this.#begun || this.#context.signal.aborted) return;
     this.#begun = true;
     let ticket = 0;
-    this.#context.items(this.#point, items => {
+    this.#context.defer(this.#context.items(this.#point, items => {
       const own = ++ticket, [one, more] = items;
       const say = (code: Code | null) => { if (own === ticket) { this.#code = code; this.#tell(); } };
       if (!one || more) say(null); else void one.load().then(say, () => say(null));
-    });
-    this.#context.answer(status, { work: this.#work }, ({ choice, terms, blocked }) => {
+    }));
+    this.#context.defer(this.#context.answer(status, { work: this.#work }, ({ choice, terms, blocked }) => {
       this.#isCleared = !choice;
       this.#terms = blocked ? null : terms;
       this.#tell();
-    }, () => { this.#terms = null; this.#tell(); });
+    }, () => { this.#terms = null; this.#tell(); }));
   }
 
   #tell() {

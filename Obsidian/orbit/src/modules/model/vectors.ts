@@ -26,7 +26,7 @@ function shorten(values: readonly number[], short = values.length): Int8Array {
 }
 
 function vectorsIn(said: unknown, count: number, short: number | undefined): readonly Int8Array[] {
-  const rows = (said as { readonly data?: unknown } | null)?.data, all = new Array<Int8Array | undefined>(count);
+  const rows = (said as { readonly data?: unknown } | null)?.data, all = new Array<Int8Array | undefined>(count).fill(undefined);
   if (!Array.isArray(rows) || rows.length !== count) throw unusable();
   for (const row of rows as readonly ({ readonly index?: unknown; readonly embedding?: unknown } | null)[]) {
     const { index, embedding } = row ?? {};

@@ -74,7 +74,7 @@ export function* batches<T>(rows: Iterable<T>) {
 export interface Wanted { readonly digest: string; readonly of: { readonly path: string } | { readonly item: string; readonly set: string }; readonly words: string }
 export type ToIndex =
   /** Files that may be found, new or changed since, and the paths of those that are gone. */
-  | { readonly do: "files"; readonly files: readonly NamedFile[]; readonly gone: readonly string[] }
+  | { readonly do: "files"; readonly files: readonly NamedFile[]; readonly gone: readonly string[]; readonly whole?: true }
   /**
    * What one eye may see of other modules: for a person while his search is open, for an agent during one ask.
    * `begins` replaces the set, further parts add to it; null forgets it. Nothing of it is ever written down.

@@ -9,8 +9,8 @@ const score = (value: unknown): number => { if (typeof value !== "number" || !Nu
 
 /** `/rerank`, as Jina, Cohere, vLLM and llama.cpp share it. What the model leaves out is no answer about that find. */
 function scoresIn(said: unknown, count: number): readonly number[] {
-  const { results } = partOf(said), all = new Array<number | undefined>(count);
-  if (!Array.isArray(results)) throw unusable();
+  const { results } = partOf(said), all = new Array<number | undefined>(count).fill(undefined);
+  if (!Array.isArray(results) || results.length !== count) throw unusable();
   for (const row of results.map(partOf)) {
     const { index } = row;
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= count || all[index] !== undefined) throw unusable();

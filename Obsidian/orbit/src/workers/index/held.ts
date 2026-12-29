@@ -34,9 +34,11 @@ class Shelf {
   #characters = 0;
   #room = 0;
   #eager = false;
+  #listed = false;
 
   /** Everything for which there is room has been read. */
   get isRead() { return this.#eager && (this.#untried === 0 || this.#characters >= this.#room); }
+  get isWhole() { return this.isRead || (this.#listed && (this.#untried === 0 || this.#characters >= this.#room)); }
   get notes() { return this.#notes; }
 
   status(meant?: number): FromIndex {
@@ -95,8 +97,9 @@ class Shelf {
   *held() { for (const [path, { sheet }] of this.#files) if (sheet) yield path; }
 
   /** `forget` hears of every note whose text no longer counts. */
-  change({ files, gone }: Extract<ToIndex, { do: "files" }>, forget: (path: string) => void) {
+  change({ files, gone, whole }: Extract<ToIndex, { do: "files" }>, forget: (path: string) => void) {
     let changed = false;
+    if (whole) this.#listed = true;
     for (const path of gone) {
       const file = this.#files.get(path);
       if (!file) continue;
@@ -317,7 +320,7 @@ export function createIndex(worker: Worker) {
     if (moved) { moved = false; worker.send(shelf.status(meaning.isOn ? meaning.ready : undefined)); }
     request();
     if (whole && meaning.sweep("items", whole)) whole = undefined;
-    if (!active.size && shelf.isRead) meaning.sweep("notes");
+    if (!active.size && shelf.isWhole) meaning.sweep("notes");
     if (ready.size || more) schedule();
   }
 
@@ -329,9 +332,10 @@ export function createIndex(worker: Worker) {
         schedule();
         break;
       case "files":
-        if (!shelf.change(message, path => meaning.drop(path))) break;
-        moved = true;
-        for (const search of [...active.values()]) start(search.ask, search.words, search.last);
+        if (shelf.change(message, path => meaning.drop(path))) {
+          moved = true;
+          for (const search of [...active.values()]) start(search.ask, search.words, search.last);
+        }
         schedule();
         break;
       case "text": {

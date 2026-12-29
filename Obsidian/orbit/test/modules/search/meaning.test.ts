@@ -5,7 +5,7 @@ import { find } from "../../../src/contracts/search.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { StandInServer } from "../../kit/model-server.ts";
 import { VectorDisk } from "../../kit/vectors.ts";
-import { EMBEDS, openSenses, titles, why } from "./senses.ts";
+import { addSecret, EMBEDS, openSenses, titles, why } from "./senses.ts";
 
 const vault = {
   "Sea/Whale.md": "# Resting\n\nWhales rest with one half of the brain awake.",
@@ -20,6 +20,7 @@ const question = "cetacean nap", tags = { tags: ["search.meaning"] };
 async function opened(t: TestContext, options: Parameters<typeof openSenses>[1] & { readonly keyed?: boolean } = {}) {
   const it = await openSenses(t, { notes: vault, ...options }), key = await it.add({ keyed: options.keyed ?? false });
   await it.use("vectors", key);
+  await it.pass(31_000);
   await it.look("harbour");
   await it.made();
   return { ...it, key };
@@ -114,11 +115,12 @@ const meanwhile: readonly (readonly [string, (it: Opened, account: `account:${st
   ["the note is deleted", async it => { it.remove("Sea/Whale.md"); await it.pass(1_000); }],
 ];
 for (const [what, change] of meanwhile) test(`words that wait for the key stay here when ${what} meanwhile`, { tags: ["search.meaning", "model.own-server", "model.disclosure"] }, async t => {
-  const it = await opened(t, { keyed: true }), asked = it.server.asked.length, hold = Promise.withResolvers<void>();
+  const it = await opened(t, { keyed: true }), asked = it.server.asked.length, keyAsks = it.keychain.asks, hold = Promise.withResolvers<void>();
   const account = [...it.me().all(exchanges)][0]!.account as `account:${string}`;
   it.keychain.waits = hold.promise;
   it.write("Sea/Whale.md", "Whales dive to 2,000 metres.");
   await it.pass(3_000);
+  ok(it.keychain.asks > keyAsks);
   strictEqual(it.server.asked.length, asked);
   const changing = change(it, account);
   await it.pass(1_000);
@@ -130,9 +132,8 @@ for (const [what, change] of meanwhile) test(`words that wait for the key stay h
 
 test("tasks are found by meaning, private things are never sent, and what is deleted is found no more", tags, async t => {
   const it = await opened(t);
-  const create = async (title: string, isPrivate = false) => (await it.soon(it.me().call(createTask, { title, ...(isPrivate && { private: true }) }))).out.tasks[0]!;
-  const lens = await create("Lend the binoculars to Ada");
-  await create("Password of the safe", true);
+  const lens = (await it.soon(it.me().call(createTask, { title: "Lend the binoculars to Ada" }))).out.tasks[0]!;
+  await it.press(addSecret, { title: "Password of the safe", private: true });
   for (const words of ["望远镜 借", "口令", "望远镜 借"]) { await it.look({ words, private: true }); await it.look(words); await it.pass(3_000); }
   deepStrictEqual(told(it.sent(), "binoculars", "safe"), ["binoculars"]);
   ok(titles(await it.look("望远镜 借")).includes("Lend the binoculars to Ada"));

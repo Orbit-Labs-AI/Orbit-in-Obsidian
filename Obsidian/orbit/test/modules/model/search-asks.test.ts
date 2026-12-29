@@ -30,7 +30,7 @@ async function opened(t: TestContext, { model = EMBEDS, ranks = "bge-reranker-v2
 }
 const near = (a: Int8Array, b: readonly number[]) => alike([...a], b) / Math.hypot(...a);
 
-test("each text gets its own vector whatever the order of the answer, and the request counts with its tokens and no price", { tags: [...tags.tags, "model.usage"] }, async t => {
+test("each text gets its own vector whatever the order of the answer, and the request counts with its tokens and no price", { tags: ["model.search-models", "model.own-server", "model.usage"] }, async t => {
   const it = await opened(t), texts = ["Whales rest.", "A storm.", "望远镜可以借用。"], before = it.rows().length;
   const made = await it.world.finish(it.maker.make(texts, "passages", it.asking(it.vectors.seal)));
   deepStrictEqual(made.map((vector, at) => near(vector, meaningOf(`title: none | text: ${texts[at]}`)) > 0.98), [true, true, true]);
@@ -84,7 +84,7 @@ test("an answer that can't be a vector for each text is refused as a whole", tag
   strictEqual((await it.world.finish(it.maker.make(["a", "b"], "passages", it.asking(it.vectors.seal)))).length, 2);
 });
 
-test("nothing leaves with another seal, for the other work, after the yes is taken back, or when the asker says no at the last moment", { tags: [...tags.tags, "model.disclosure"] }, async t => {
+test("nothing leaves with another seal, for the other work, after the yes is taken back, or when the asker says no at the last moment", { tags: ["model.search-models", "model.own-server", "model.disclosure"] }, async t => {
   const it = await opened(t), make = (asking: Asking) => it.world.finish(it.maker.make(["Whales rest."], "passages", asking)), rank = (asking: Asking) => it.world.finish(it.ranker.rank("rest", ["a", "b"], asking));
   const asked = it.stand.asked.length;
   await rejects(make(it.asking("another")), code("changed"));
@@ -102,7 +102,7 @@ test("nothing leaves with another seal, for the other work, after the yes is tak
   strictEqual(it.stand.asked.filter(({ path }) => path !== "/models").length, it.stand.asked.slice(0, asked).filter(({ path }) => path !== "/models").length);
 });
 
-test("why a server gave nothing is told apart, and giving up ends the request", { tags: [...tags.tags, "model.why-not"] }, async t => {
+test("why a server gave nothing is told apart, and giving up ends the request", { tags: ["model.search-models", "model.own-server", "model.why-not"] }, async t => {
   const it = await opened(t), make = (more: Partial<Asking> = {}) => it.world.finish(it.maker.make(["Whales rest."], "passages", it.asking(it.vectors.seal, more)));
   for (const [mood, why] of [["gone", "unreachable"], [404, "gone"], [413, "too-large"], [500, "service"]] as const) {
     it.stand.mood = mood;
@@ -112,8 +112,8 @@ test("why a server gave nothing is told apart, and giving up ends the request", 
   let isOpen = true;
   const answer = it.stand.answer.bind(it.stand), end = new AbortController(), asked = it.stand.asked.length;
   it.stand.answer = async (request, signal) => { signal.addEventListener("abort", () => { isOpen = false; }); return answer(request, signal); };
-  const given = make({ signal: end.signal }).then(() => "answered", (error: { code?: string }) => error.code);
+  const pending = it.maker.make(["Whales rest."], "passages", it.asking(it.vectors.seal, { signal: end.signal })).then(() => "answered", (error: { code?: string }) => error.code);
   await it.until(() => it.stand.asked.length > asked, "the request");
   end.abort();
-  deepStrictEqual([await given, isOpen], ["stopped", false]);
+  deepStrictEqual([await it.world.finish(pending), isOpen], ["stopped", false]);
 });

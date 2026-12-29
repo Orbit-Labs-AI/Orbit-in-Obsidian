@@ -51,10 +51,12 @@ export function* piecesOf(title: string, { text, blocks }: Pick<Sheet, "text" | 
       const level = blocks.level[i]!;
       while (above.length && above.at(-1)!.level >= level) above.pop();
       above.push({ level, words: spoken(text.slice(from, to).replace(/^\s*#+\s*|\s*#*\s*$/g, "")).slice(0, 200) });
-    } else if (start >= 0 && to - start > most / 2) yield* close();
+      continue;
+    }
+    if (start >= 0 && to - start > most / 2) yield* close();
     if (start < 0) start = from;
     end = Math.max(end, to);
   }
   yield* close();
-  if (!count && /[\p{L}\p{N}]{2}/u.test(title)) yield { digest: digestOf(title), from: 0, to: 0, words: title };
+  if (!count && /[\p{L}\p{N}]{2}/u.test(title)) { const words = title.slice(0, most); yield { digest: digestOf(words), from: 0, to: 0, words }; }
 }

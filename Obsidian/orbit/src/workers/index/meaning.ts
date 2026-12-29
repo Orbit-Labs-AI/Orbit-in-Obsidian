@@ -18,7 +18,7 @@ interface Home {
   wake(): void;
 }
 
-const AT_ONCE = 200, MOST_NEAR = 40, NEAR = 0.5;
+const AT_ONCE = 200, MOST_NEAR = 40, FLOOR = 0.45, SPREAD = 0.1, NEAR = 0.5;
 
 export class Meaning {
   readonly #home: Home;
@@ -83,6 +83,7 @@ export class Meaning {
     this.#by = by;
     this.#index = undefined;
     this.#asked = undefined;
+    this.#changed = !!by;
     this.#unkept = this.#isUnlike = false;
     for (const all of [this.#docs, this.#holders, this.#fresh, this.#unknown, this.#hungry, this.#known, this.#underWay, this.#refused]) all.clear();
     if (by) {
@@ -219,7 +220,8 @@ export class Meaning {
     const rows: Record<VectorKind, (readonly [string, Int8Array])[]> = { notes: [], items: [] };
     for (const row of made) {
       const holders = [...this.#holders.get(row[0]) ?? []];
-      if (holders.length) rows[holders.some(id => this.#docs.get(id)!.kind === "notes") ? "notes" : "items"].push(row);
+      if (!holders.length) continue;
+      rows[holders.some(id => this.#docs.get(id)!.kind === "notes") ? "notes" : "items"].push(row);
       this.#attach(...row);
     }
     for (const kind of ["notes", "items"] as const) if (rows[kind].length) this.#soon(() => this.#home.store.put(kind, rows[kind]), () => undefined);
@@ -227,8 +229,9 @@ export class Meaning {
 
   /** Once every text of this kind has been read, the vectors of all others go from the disk, those of a folder that was closed among them. */
   sweep(kind: VectorKind, ids?: ReadonlySet<string>): boolean {
-    if (!this.#by || kind === "notes" && !this.#changed) return true;
+    if (!this.#by) return true;
     if (this.#fresh.size || this.isLookingUp) return false;
+    if (kind === "notes" && !this.#changed) return true;
     const digests = new Set<string>();
     for (const [id, doc] of this.#docs) if (doc.kind === kind && (!ids || ids.has(id))) for (const { digest } of doc.pieces) digests.add(digest);
     if (kind === "notes") this.#changed = false;
@@ -251,8 +254,12 @@ export class Meaning {
       if (turn < 4) yield;
     }
     const best = page.hits[0]?.score ?? 0;
+    if (best < FLOOR) return near;
+    const spread = Math.max(best - page.mean, SPREAD);
     for (const { sourceId, address, score } of page.hits) {
-      const nearness = best > page.mean ? (score - page.mean) / (best - page.mean) : 1, from = Number(address.slice(0, address.indexOf(":")));
+      if (score < FLOOR) break;
+      const nearness = page.matched < 4 || (best >= 0.85 && best - page.mean < SPREAD) ? score / best : (score - page.mean) / spread;
+      const from = Number(address.slice(0, address.indexOf(":")));
       if (nearness < NEAR) break;
       const had = near.get(sourceId);
       if (had) had.spans.push({ from, to: from });

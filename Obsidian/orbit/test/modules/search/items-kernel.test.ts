@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { agentEntry, contract, give, implement, switchModule, updateSettings, type Context, type Module } from "../../../src/kernel/index.ts";
+import { agentEntry, collection, contract, flag, give, implement, key, maybe, operation, shape, switchModule, text, updateSettings, writes, type Context, type Module } from "../../../src/kernel/index.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { archiveDecision, conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
-import { find, itemSources, limits, type Answer, type ItemSource } from "../../../src/contracts/search.ts";
+import { find, itemSource, itemSources, limits, type Answer, type ItemSource } from "../../../src/contracts/search.ts";
 import { archiveTask, createTask, deleteTask, finishSeen, finishTask, moveTask, tasks } from "../../../src/contracts/task.ts";
 import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { SearchItems } from "../../../src/modules/search/items.ts";
@@ -354,11 +354,19 @@ for (const missing of ["description", "about", "background", "reason"]) {
 }
 
 test("while a person searches, vectors are made of shared items only, go with the item, and no view of an agent takes any away", { tags: ["search.meaning", "search.items"] }, async t => {
-  const disk = new VectorDisk(), v = await setup(t, [], 1, { disk }), kept = () => disk.size("items");
-  const create = async (title: string, isPrivate = false) => (await v.world.finish(v.me.call(createTask, { title, ...(isPrivate && { private: true }) }))).out.tasks[0]!;
-  const first = await create("Delta task");
-  await create("Second task");
-  await create("Delta secret", true);
+  const secretRows = collection({ id: "secret.rows", feature: "search.items", name, key: { key: key("secret") }, fields: { title: text(200) } });
+  const addSecret = operation({ id: "secret.add", feature: "search.items", does: "write", agent: "never", name, what: name, input: shape({ title: text(200), private: maybe(flag()) }), output: shape({ item: key("secret") }), writes: [writes(secretRows, { create: true })], says: () => "add" });
+  const secretOf = contract({ id: "secret", name, collections: [secretRows], operations: { addSecret }, gives: [give(itemSources, { id: "secret.found", feature: "search.items", data: { kind: "secret", name, icon: "lock" } })] });
+  const secretModule: Module = { of: secretOf, load: async () => ({ default: implement(secretOf, context => ({
+    operations: { addSecret: (tx, { title, private: isPrivate }) => ({ item: tx.create(secretRows, { title }, { private: !!isPrivate }) }) },
+    gives: { "secret.found": itemSource(context, [secretRows], async function* (eye, scope) {
+      for (const row of eye.all(secretRows, scope === "shared" ? scope : undefined)) yield { item: row.key, title: row.title };
+    }) },
+  })) }) };
+  const disk = new VectorDisk(), v = await setup(t, [secretModule], 1, { disk }), kept = () => disk.size("items");
+  const first = (await v.world.finish(v.me.call(createTask, { title: "Delta task" }))).out.tasks[0]!;
+  await v.world.finish(v.me.call(createTask, { title: "Second task" }));
+  await v.world.finish(v.me.call(addSecret, { title: "Delta secret", private: true }, { press: v.orbit.press() }));
   const view = v.open(), rest = () => v.world.run(v.world.now + 500);
   for (let turn = 0; turn < 3; turn++) { await v.query("Delta"); await rest(); }
   await v.world.finish(v.me.call(find, { words: "Delta", private: true }));

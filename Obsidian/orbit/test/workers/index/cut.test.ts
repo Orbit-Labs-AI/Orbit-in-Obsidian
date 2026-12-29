@@ -20,7 +20,7 @@ test("neighbours below one heading go together, a long paragraph is parted at th
   ok(pieces.length > 3);
   ok(pieces.every(({ words }) => words.length <= 400));
   ok(pieces.slice(0, -2).every(({ words }) => /[.]$/.test(words)));
-  strictEqual(pieces.map(({ from, to }) => text.slice(from, to)).join("").replace(/\s+/g, " ").trim(), text.replace(/\s+/g, " "));
+  strictEqual(pieces.map(({ from, to }) => text.slice(from, to)).join(" ").replace(/\s+/g, " ").trim(), text.replace(/\s+/g, " "));
   ok(cut("鲸鱼睡觉时只有一半的大脑休息。".repeat(60)).every(({ words }) => words.length <= 400 && words.endsWith("。")));
 });
 

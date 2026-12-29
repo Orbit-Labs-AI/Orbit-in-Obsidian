@@ -3,9 +3,12 @@ import type { TestContext } from "node:test";
 import { keyEntry, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
 import { checkServer, choose, chooseAccount, createConsent, createServer, status, type Work } from "../../../src/contracts/model.ts";
-import { closedFolders, find, searchStatus, type Answer, type FindInput } from "../../../src/contracts/search.ts";
+import { closedFolders, find, itemSource, itemSources, searchStatus, type Answer, type FindInput } from "../../../src/contracts/search.ts";
 import { secrets, type Secrets } from "../../../src/contracts/services.ts";
-import { agentEntry, contract, implement, offer, updateSettings, type AnyOperation, type Context, type Speaker } from "../../../src/kernel/index.ts";
+import {
+  agentEntry, collection, contract, flag, give, implement, key, maybe, offer, operation, shape, text, updateSettings, writes,
+  type AnyOperation, type Context, type Speaker,
+} from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import type { ToIndex } from "../../../src/shared/search/types.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
@@ -21,6 +24,22 @@ import { VectorDisk } from "../../kit/vectors.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const tool = contract({ id: "tool", name: { en: "Tool", zh: "工具" }, uses: [agentEntry] });
+const secretRows = collection({
+  id: "secret.rows", feature: "search.items", name: { en: "Secret rows", zh: "秘密条目" },
+  key: { key: key("secret") }, fields: { title: text(200) },
+});
+export const addSecret = operation({
+  id: "secret.add", feature: "search.items", does: "write", agent: "never",
+  name: { en: "Add secret", zh: "添加秘密" }, what: { en: "Creates a shared or private test item.", zh: "创建共享或私密测试条目。" },
+  input: shape({ title: text(200), private: maybe(flag()) }), output: shape({ item: key("secret") }),
+  writes: [writes(secretRows, { create: true })], says: () => "add",
+});
+const secretMod = contract({
+  id: "secret", name: { en: "Secret", zh: "秘密" },
+  collections: [secretRows], operations: { addSecret },
+  gives: [give(itemSources, { id: "secret.found", feature: "search.items", data: { kind: "secret", name: { en: "Secret", zh: "秘密" }, icon: "lock" } })],
+});
+
 export const EMBEDS = "embeddinggemma-2:270m", RANKS = "bge-reranker-v2-m3";
 const firstKey = "own-server-sample-key-not-real";
 
@@ -28,30 +47,43 @@ const firstKey = "own-server-sample-key-not-real";
 export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), disk = new VectorDisk() } = {}) {
   const world = new World(5);
   /** The keychain of the computer. While it `waits`, as behind a question for a password, no key is read. */
-  const raw = new Map<string, string>(), keychain = { waits: Promise.resolve() as Promise<unknown> };
+  const raw = new Map<string, string>(), keychain = { asks: 0, waits: Promise.resolve() as Promise<unknown> };
   const kept: Secrets = {
-    async get(name) { await keychain.waits; return raw.get(name); },
+    async get(name) { keychain.asks++; await keychain.waits; return raw.get(name); },
     async set(name, value) { if (value === null) raw.delete(name); else raw.set(name, value); },
   };
-  let agents!: Context, kit!: TestServicesKit;
-  const all = [...appModules, { of: tool, load: async () => ({ default: implement(tool, context => { agents = context; return {}; }) }) }];
+  let agents!: Context;
   class Here extends Device {
-    override setup() {
-      const before = kit;
-      kit = createTestServices({ clock: this.clock, omit: ["secrets"], surroundings: { form } });
-      if (before) for (const file of before.files.service.all()) if (!file.folder) kit.files.seed(file.path, texts.get(file.path) ?? "");
+    readonly kit: TestServicesKit;
+    constructor() {
+      const kit = createTestServices({ clock: { now: () => world.now, wait: (ms, signal) => new Promise(resolve => { const cancel = world.later(ms, () => resolve()); signal.addEventListener("abort", () => { cancel(); resolve(); }, { once: true }); }), woke: () => {}, frame: () => world.pause(1), idle: () => world.pause(2) }, omit: ["secrets"], surroundings: { form } });
       kit.net.setHandler((request, signal) => server.answer(request, signal));
       kit.workers.register("alphaino", listsModels);
       kit.workers.register("index", worker => {
-        const post = createIndex({ store: disk.store(), readQuestion, sheetOf, placesOf, nameFit, scoreOf, send: worker.post, now: this.clock.now, later: (ms, run) => world.later(ms, run) });
+        const post = createIndex({ store: disk.store(), readQuestion, sheetOf, placesOf, nameFit, scoreOf, send: worker.post, now: () => world.now, later: (ms, run) => world.later(ms, run) });
         worker.onMessage(message => post(message as ToIndex));
       });
-      const base = kit.setup(super.setup());
+      super(world, [
+        ...kit.modules,
+        ...appModules,
+        { of: tool, load: async () => ({ default: implement(tool, context => { agents = context; return {}; }) }) },
+        { of: secretMod, load: async () => ({ default: implement(secretMod, context => ({
+          operations: { addSecret: (tx, { title, private: isPrivate }) => ({ item: tx.create(secretRows, { title }, { private: !!isPrivate }) }) },
+          gives: { "secret.found": itemSource(context, [secretRows], async function* (eye, scope) {
+            for (const row of eye.all(secretRows, scope === "shared" ? scope : undefined)) yield { item: row.key, title: row.title };
+          }) },
+        })) }) },
+      ]);
+      this.kit = kit;
+    }
+    override setup() {
+      const base = this.kit.setup(super.setup());
       return { ...base, workspace: { kind: "solo" as const, name: "Harbour" }, services: [...base.services!, offer(secrets, kept), offer(settingsTab, { device: { form } } as unknown as SettingsTab)] };
     }
   }
-  const texts = new Map<string, string>(), here = new Here(world, all);
-  t.after(async () => { const { orbit } = here; if (orbit) await soon(orbit.close()); });
+  const here = new Here();
+  for (const [path, text] of Object.entries(notes)) here.kit.files.seed(path, text);
+  t.after(async () => { const { orbit } = here; if (orbit) await soon(orbit.close()); await here.kit.dispose(); });
   /** Lets `ms` go by, with everything that is due until then. */
   const pass = async (ms: number) => { const until = world.now + ms; for (let turn = 0; turn < 6; turn++) { await world.run(until); await new Promise(setImmediate); } };
   async function soon<T>(work: PromiseLike<T>, most = 120_000): Promise<T> {
@@ -63,11 +95,11 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
   }
   const begin = async () => {
     const orbit = await soon(here.open());
-    for (const id of ["tool", "document", "search"]) await soon(orbit.part(id).start());
+    await soon(here.kit.attach(orbit));
+    for (const id of ["tool", "secret", "document", "search"]) await soon(orbit.part(id).start());
   };
-  const write = (path: string, text: string) => { texts.set(path, text); kit.files.put(path, text); };
+  const write = (path: string, content: string) => { here.kit.files.put(path, content); };
   await begin();
-  for (const [path, text] of Object.entries(notes)) write(path, text);
   const me = () => here.orbit.me;
   type Checked<I, O> = AnyOperation & { readonly input: { check(value: unknown, path?: string): I }; readonly output?: { check(value: unknown, path?: string): O } };
   const press = async <I, O>(operation: Checked<I, O>, input: NoInfer<I>) => (await soon(me().call(operation, input, { press: here.orbit.press() }))).out as O;
@@ -109,11 +141,11 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
   };
   return {
     add, agree, begin, connect, disk, here, keychain, look, made, me, pass, press, ready, server, soon, steps, use, world, write,
-    kit: () => kit,
+    kit: () => here.kit,
     agent: () => agents.use(agentEntry).open({ from: me(), agent: { id: "assistant", session: "s1", model: "local" }, bounds: () => ({ yes: true }), signal: new AbortController().signal, answer: { at: "own-chat" } }),
     close: async () => { await soon(here.orbit.close()); },
     closes: (...folders: string[]) => soon(me().call(updateSettings, { for: "person", set: { [closedFolders.id]: folders } })),
-    remove: (path: string) => { texts.delete(path); kit.files.remove(path); },
+    remove: (path: string) => { here.kit.files.remove(path); },
     /** Every text that has reached the server to be made into a vector, without the prompt before it. */
     sent: () => server.asks("/embeddings").flatMap(({ body }) => body.input as readonly string[]),
   };
