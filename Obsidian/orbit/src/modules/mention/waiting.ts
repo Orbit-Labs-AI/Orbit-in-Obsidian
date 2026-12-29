@@ -37,7 +37,7 @@ export interface Ground {
 interface Pane { lined: ReadonlySet<string>; note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null; tree: MarkdownTree | null; at: number; left: AllLeft }
 const CLOSED = { picks: [], text: null, refresh: (): void => undefined, tree: null, at: 0, lined: new Set<string>() } as const satisfies Partial<Pane>;
 const NONE: AllLeft = new Map();
-const timerOf = (pane: NotePaneId): string => `note:${pane}`;
+const timerOf = (pane: NotePaneId): string => `note:${pane}`, firstOf = (pane: NotePaneId): string => `note:${pane}:new`;
 
 /** Where a place of the old text is in the new one, as if one stretch had changed; within that stretch, at its start. */
 function carried(was: string, now: string, at: number): number {
@@ -116,7 +116,7 @@ export class Waiting {
   /** Without a box and without names the pane is over; what a name needs on its return is kept by its own id. */
   #release(pane: NotePaneId, one: Pane): void {
     if (one.panels || one.picks.length) return;
-    this.#ground.forget(timerOf(pane));
+    for (const timer of [timerOf(pane), firstOf(pane)]) this.#ground.forget(timer);
     this.#panes.delete(pane);
   }
   #heard({ pane, note, picks, why, refresh }: PicksUpdate): void {
@@ -139,8 +139,11 @@ export class Waiting {
     const one = this.#paneOf({ pane, note });
     one.text = text;
     if (!one.picks.some(({ id }) => id === pick.id)) one.picks = [...one.picks, pick];
-    if (!this.#stands.has(pick.id)) this.#stands.set(pick.id, this.#asks(pick, parse(text())));
-    this.#later(pane, one);
+    if (this.#stands.has(pick.id)) this.#later(pane, one);
+    else {
+      this.#stands.set(pick.id, this.#asks(pick, parse(text())));
+      this.#ground.after(0, firstOf(pane), () => this.#look(one));
+    }
     if (!this.#waits(pick)) return null;
     const at = this.#ground.host.language.peek() === "zh" ? 0 : 1;
     return { label: words.askHere[at], ariaLabel: words.askAbout[at].replace("{agent}", this.#ground.nameOf(choice.target)[at]) };

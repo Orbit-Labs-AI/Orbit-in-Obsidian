@@ -131,6 +131,14 @@ test("a press before the box below shows the terms asks nobody, whatever another
   assert.deepEqual([note.asked.map(({ words }) => words), note.waiting], [[`${NAME} second?`], ["a"]]);
 });
 
+test("the box stands while the question is still being typed, so one press right after the last letter asks", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open(around(NAME)).open(), { from } = await note.pick("a", 0, false);
+  for (const letter of " why?") { await note.pass(100); note.type(NAME, NAME + letter); }
+  assert.equal(note.panels.length, 1);
+  await note.press(from);
+  assert.equal(note.asked.length, 1);
+});
+
 test("terms that changed since the box was drawn ask nobody until they were shown", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
   const note = await new Open().open(), { from } = await note.pick(), { terms } = note.program;
   note.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
