@@ -8,7 +8,7 @@ import type {
   PdfSettings,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
-import { CJK_RE, cjkFallbackFonts, fontList } from "./fonts.ts";
+import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
   BASE_CSS,
@@ -52,11 +52,6 @@ export interface PreparedPage {
   readonly document: Document;
   readonly root: HTMLElement;
   readonly geometry: PageGeometry;
-}
-
-interface FontPatch {
-  readonly node: HTMLElement;
-  readonly prev: string;
 }
 
 interface WindowWithEnhance extends Window {
@@ -567,38 +562,7 @@ export class PrintDocument {
         + (fontSize > 0 ? "body.pb{--font-text-size:" + clamp(fontSize, 6, 72) + "px!important}" : "");
     }
 
-    for (const patch of this.patches) {
-      if (patch.prev) sp(patch.node, "font-family", patch.prev);
-      else rp(patch.node, "font-family");
-    }
-    this.patches = [];
-
-    const cjk = cjkFallbackFonts(settings.cjkFont, this.host.isMacOS, win.navigator?.languages, doc);
-    if (cjk) {
-      const marker = (cjk.split(",")[0] ?? "").replace(/["']/g, "").trim().toLowerCase();
-      const hasMarker = (val: string) => val.toLowerCase().includes(marker);
-      const bodyStyle = cs(doc.body);
-      const varsCss = ["--font-text", "--font-interface", "--font-monospace", "--font-mermaid"]
-        .map(key => {
-          const val = bodyStyle.getPropertyValue(key).trim();
-          return val && !hasMarker(val) ? key + ":" + val + "," + cjk + "!important;" : "";
-        })
-        .join("");
-      if (varsCss && this.optS) this.optS.textContent += "body.pb{" + varsCss + "}";
-
-      const walker = doc.createTreeWalker(root, 4);
-      const seen = new Set<HTMLElement>();
-      for (let node: Node | null; (node = walker.nextNode());) {
-        const parent = node.parentElement;
-        if (!parent || seen.has(parent) || !CJK_RE.test(node.nodeValue || "")) continue;
-        seen.add(parent);
-        const currentFont = cs(parent).fontFamily;
-        if (!currentFont || hasMarker(currentFont)) continue;
-        this.patches.push({ node: parent, prev: parent.style.getPropertyValue("font-family") });
-        sp(parent, "font-family", currentFont + "," + cjk);
-      }
-    }
-
+    this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
     applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName());
 
     const geom = computeGeometry(settings, this.noteW);

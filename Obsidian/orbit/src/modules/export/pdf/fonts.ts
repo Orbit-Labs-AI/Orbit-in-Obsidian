@@ -1,4 +1,4 @@
-export const CJK_RE = /[\u2E80-\u2FDF\u3000-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF]|[\uD840-\uD88F][\uDC00-\uDFFF]/;
+const CJK_RE = /[\u2E80-\u2FDF\u3000-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF]|[\uD840-\uD88F][\uDC00-\uDFFF]/;
 
 const MAC_CJK = ["PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo"] as const;
 const CJK = [
@@ -81,4 +81,61 @@ export function cjkFallbackFonts(
   const stack = new Set(configured ? configured.split(", ") : []);
   for (const [name] of fontChoices(true, doc)) stack.add(name);
   return [...stack].join(", ");
+}
+
+export interface FontPatch {
+  readonly node: HTMLElement;
+  readonly previous: string;
+  readonly priority: string;
+}
+
+function withFallback(current: string, fonts: string, isMacOS: boolean): string {
+  if (isMacOS) return current + "," + fonts;
+  const families = current.split(/,\s*/);
+  const generic = families.findIndex(family => FONT_KEYWORD.test(family));
+  families.splice(generic < 0 ? families.length : generic, 0, fonts);
+  return families.join(", ");
+}
+
+export function applyCjkFonts(
+  win: Window,
+  root: HTMLElement,
+  style: HTMLStyleElement | null,
+  custom: string,
+  isMacOS: boolean,
+  previous: readonly FontPatch[],
+): FontPatch[] {
+  for (const patch of previous) {
+    if (patch.previous) patch.node.style.setProperty("font-family", patch.previous, patch.priority);
+    else patch.node.style.removeProperty("font-family");
+  }
+  const doc = root.ownerDocument;
+  const fonts = cjkFallbackFonts(custom, isMacOS, win.navigator?.languages, doc);
+  if (!fonts) return [];
+  const marker = fonts.split(",")[0]!.replace(/["']/g, "").trim().toLowerCase();
+  const needsFallback = (current: string) => current && !current.toLowerCase().includes(marker);
+  const body = win.getComputedStyle(doc.body);
+  const variables = ["--font-text", "--font-interface", "--font-monospace", "--font-mermaid"]
+    .map(key => {
+      const current = body.getPropertyValue(key).trim();
+      return needsFallback(current) ? key + ":" + withFallback(current, fonts, isMacOS) + "!important;" : "";
+    })
+    .join("");
+  if (variables && style) style.textContent += "body.pb{" + variables + "}";
+
+  const walker = doc.createTreeWalker(root, 4);
+  const seen = new Set<HTMLElement>();
+  const patches: FontPatch[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || seen.has(parent) || !CJK_RE.test(node.nodeValue || "")) continue;
+    seen.add(parent);
+    const current = win.getComputedStyle(parent).fontFamily;
+    if (!needsFallback(current)) continue;
+    const previous = parent.style.getPropertyValue("font-family");
+    const priority = parent.style.getPropertyPriority("font-family");
+    patches.push({ node: parent, previous, priority });
+    parent.style.setProperty("font-family", withFallback(current, fonts, isMacOS), priority);
+  }
+  return patches;
 }
