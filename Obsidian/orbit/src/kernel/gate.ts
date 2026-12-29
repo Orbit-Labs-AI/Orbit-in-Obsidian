@@ -363,9 +363,9 @@ export class Gate {
       fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
       wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
       text: async (of, id, field) => {
-        if (!allowed(of, id)) throw new Refusal("not-allowed", "this text is private");
+        if (!allowed(of, id) || lookUp.fate(of, id) === "unknown") throw privateRead();
         const value = await archive.text(of, id, field);
-        if (!allowed(of, id)) throw new Refusal("not-allowed", "this text is private");
+        if (!allowed(of, id)) throw privateRead();
         return value;
       },
       texts: async (of, ids, field) => {

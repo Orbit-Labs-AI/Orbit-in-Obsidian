@@ -127,6 +127,9 @@ test("a shared answer omits private records before reading, including deleted ro
   const visible = common.title + ":false";
   const stay = orbit.stay(open(), new AbortController().signal);
   assert.deepEqual([...stay.all(notes)].map(row => row.title), [common.title]);
+  for (const key of [id, gone, "note:never"] as const) {
+    await assert.rejects(stay.text(notes, key, "title"), { code: "missing", message: "The record is not here." });
+  }
   const pages: string[][] = [];
   const stop = stay.live(notes, {}, rows => { pages.push(rows.map(row => row.title)); });
   await orbit.still();
