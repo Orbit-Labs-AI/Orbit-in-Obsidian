@@ -1,26 +1,23 @@
-import { createElement, createRef } from "preact";
+import { createElement } from "preact";
+import { ChartCursor } from "../../chart-cursor.ts";
+import { chartFrame } from "../../chart-frame.ts";
 import {
   clamp,
-  createTextMeasurer,
   formatTicks,
   formatValue,
   limitSeries,
   markerPath,
   niceScale,
   pickXTicks,
-  readChartFont,
   round1,
   stackLabels,
   toneVar,
-  type ChartFont,
   type ChartTone,
   type ValueFormat,
 } from "../../charts.ts";
 import { component, state } from "../../component.ts";
-import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
-import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type TrendPoint = {
   readonly key: string;
@@ -93,81 +90,12 @@ export const TrendChart = component({
     frozen: ["静态导出", "Frozen export"],
   },
 }, ui => {
-  const root = createRef<HTMLElement>();
-  const width = state(520);
-  const font = state<ChartFont>({ px: 13, family: "sans-serif" });
-  const active = state<number | null>(null);
+  const frame = chartFrame(ui, 520);
+  const cursor = new ChartCursor();
   const highlight = state<string | null>(null);
-  const tableMode = state(false);
-  let watching: Element | null = null;
-  let stopSize: (() => void) | null = null;
-
-  const syncFont = (el: Element) => {
-    const next = readChartFont(el);
-    const cur = font.peek();
-    if (Math.abs(next.px - cur.px) > 0.05 || next.family !== cur.family) font.value = next;
-  };
-
-  ui.drawn(() => {
-    const el = root.current;
-    if (!el) return;
-    syncFont(el);
-    if (el === watching) return;
-    stopSize?.();
-    watching = el;
-    const measured = Math.round(el.getBoundingClientRect().width);
-    if (measured > 0) width.value = measured;
-    stopSize = ui.life.size(el, size => {
-      syncFont(el);
-      const next = Math.round(size.width);
-      if (next > 0 && Math.abs(next - width.peek()) > 2) width.value = next;
-    });
-  });
-
-  const pickAt = (index: number) => {
-    const { points, onPick } = ui.props.peek();
-    const pt = points[index];
-    if (pt && onPick) onPick(index, pt);
-  };
-
-  const startIndex = () => {
-    const { points, selected } = ui.props.peek();
-    if (!points.length) return null;
-    if (selected) {
-      const found = points.findIndex(pt => pt.key === selected);
-      if (found >= 0) return found;
-    }
-    return points.length - 1;
-  };
-
-  const onKey = (event: KeyboardEvent) => {
-    if (composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const { points, frozen } = ui.props.peek();
-    const count = points.length;
-    if (frozen || count === 0) return;
-    const cur = active.peek() ?? startIndex() ?? count - 1;
-    let next: number | null = null;
-    if (event.key === "ArrowLeft") next = clamp(cur - 1, 0, count - 1);
-    else if (event.key === "ArrowRight") next = clamp(cur + 1, 0, count - 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = count - 1;
-    else if (event.key === "Enter") { event.preventDefault(); active.value = cur; pickAt(cur); return; }
-    else return;
-    event.preventDefault();
-    active.value = next;
-  };
-
-  const onPlotFocus = () => {
-    const { frozen, points } = ui.props.peek();
-    if (frozen || !points.length) return;
-    if (active.peek() === null) active.value = startIndex();
-  };
 
   return ({ title, unit, format, points, series, variant, selected, fromZero, loading, frozen, empty, onPick }) => {
     const lang = ui.host.language.value;
-    const curFont = font.value;
-    const fontPx = curFont.px;
-    const measure = createTextMeasurer(root.current, curFont);
     const items = limitSeries(series, 4);
     const n = points.length;
     const flat: number[] = [];
@@ -178,8 +106,13 @@ export const TrendChart = component({
       }
     }
     const hasData = n > 0 && flat.length > 0;
-    const idx = active.value !== null && active.value < n ? active.value : null;
+    const idx = cursor.index(n);
     const selectedIdx = selected ? points.findIndex(pt => pt.key === selected) : -1;
+    const controls = (hit: (el: Element, clientX: number) => number) => cursor.controls({
+      items: points, frozen, hit,
+      start: () => selectedIdx >= 0 ? selectedIdx : n - 1,
+      pick: (point, index) => onPick?.(index, point),
+    });
     const fmtOpts = format ? { format } : {};
     const fmtVal = (v: number | null | undefined, compactNum = false) => formatValue(v, lang, { compact: compactNum, ...fmtOpts });
 
@@ -203,7 +136,7 @@ export const TrendChart = component({
       };
       return createElement("span", {
         ...ui.at(undefined, { variant: "sparkline", frozen }),
-        ref: root,
+        ref: frame.root,
         role: "group",
         "aria-labelledby": ui.id("title"),
       },
@@ -212,18 +145,8 @@ export const TrendChart = component({
           ? createElement("span", {
               ...ui.at("spark-plot"),
               role: "img",
-              tabIndex: frozen ? undefined : 0,
               "aria-labelledby": ui.id("title"),
-              onKeyDown: onKey,
-              onFocus: onPlotFocus,
-              onPointerMove: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse" || event.buttons > 0 || event.pointerType === "touch") active.value = sparkHit(event.currentTarget as Element, event.clientX); },
-              onPointerDown: frozen ? undefined : (event: PointerEvent) => { active.value = sparkHit(event.currentTarget as Element, event.clientX); },
-              onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") active.value = null; },
-              onBlur: frozen ? undefined : () => { active.value = null; },
-              onClick: frozen ? undefined : (event: MouseEvent) => {
-                const hit = event.detail > 0 ? sparkHit(event.currentTarget as Element, event.clientX) : (active.peek() ?? startIndex());
-                if (hit !== null) { active.value = hit; if (onPick) pickAt(hit); }
-              },
+              ...controls(sparkHit),
             },
             createElement("svg", {
               ...ui.at("svg"),
@@ -239,8 +162,7 @@ export const TrendChart = component({
           `${inLanguage(activePoint.short ?? activePoint.label, lang)} ${fmtVal(activeVal)}${unit ? ` ${ui.say(unit)}` : ""}`));
     }
 
-    const boxW = Math.max(160, Math.min(width.value, 960));
-    const compact = boxW < 440;
+    const { boxW, compact, fontPx, measure } = frame.metrics();
     const scale = hasData ? niceScale(Math.min(...flat), Math.max(...flat), { count: 4, fromZero }) : { min: 0, max: 1, step: 1, ticks: [0, 1] };
     const yTickTexts = formatTicks(scale.ticks, scale.step, lang, { compact: true, ...fmtOpts });
     const maxYW = Math.max(0, ...yTickTexts.map(text => measure(text, fontPx, 400)));
@@ -302,34 +224,18 @@ export const TrendChart = component({
       return n <= 1 ? 0 : Math.round(ratio * (n - 1));
     };
 
-    const scrub = (event: PointerEvent) => {
-      if (frozen || !hasData) return;
-      if (event.type === "pointermove" && event.pointerType !== "mouse" && event.buttons === 0 && event.pointerType !== "touch") return;
-      active.value = hitIndex(event.currentTarget as Element, event.clientX);
-    };
-
     return createElement("section", {
-      ...ui.at(undefined, { loading, empty: !loading && !hasData, frozen, table: tableMode.value }),
-      ref: root,
+      ...ui.at(undefined, { loading, empty: !loading && !hasData, frozen, table: frame.table }),
+      ref: frame.root,
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
-      createElement("header", ui.at("head"),
-        createElement("div", ui.at("titles"),
-          createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-          unit && createElement("p", ui.at("unit"), ui.say(unit))),
-        !frozen && !loading && hasData && createElement("div", ui.at("tools"),
-          createElement(UnfoldingAction, {
-            icon: "table-2",
-            label: tableMode.value ? WORDS.asChart : WORDS.asTable,
-            pressed: tableMode.value,
-            onPress: () => { tableMode.value = !tableMode.value; },
-          }))),
+      frame.header(title, unit && createElement("p", ui.at("unit"), ui.say(unit)), !frozen && !loading && hasData),
       loading
         ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
         : !hasData
           ? createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty))
-          : tableMode.value && !frozen
+          : frame.table && !frozen
             ? createElement("div", ui.at("table-wrap"),
                 createElement("table", ui.at("table"),
                   createElement("thead", null,
@@ -380,21 +286,8 @@ export const TrendChart = component({
                 createElement("div", {
                   ...ui.at("plot"),
                   role: "img",
-                  tabIndex: frozen ? undefined : 0,
                   "aria-labelledby": ui.id("title"),
-                  onKeyDown: onKey,
-                  onFocus: onPlotFocus,
-                  onPointerMove: scrub,
-                  onPointerDown: scrub,
-                  onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") active.value = null; },
-                  onBlur: frozen ? undefined : () => { active.value = null; },
-                  onClick: frozen ? undefined : (event: MouseEvent) => {
-                    const hit = event.detail > 0 ? hitIndex(event.currentTarget as Element, event.clientX) : (active.peek() ?? startIndex());
-                    if (hit !== null) {
-                      active.value = hit;
-                      if (onPick) pickAt(hit);
-                    }
-                  },
+                  ...controls(hitIndex),
                 },
                 createElement("svg", {
                   ...ui.at("svg"),
