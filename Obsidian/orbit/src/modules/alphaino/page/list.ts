@@ -1,5 +1,5 @@
 import { isActive, requests, stopRequest, type RequestRow } from "../../../contracts/agent.ts";
-import { chats, deleteChat, restoreChat, turns, type Chat, type ChatKey, type Turn, type TurnKey } from "../../../contracts/alphaino.ts";
+import { chats, deleteChat, inChat, memberChat, restoreChat, turns, type Chat, type ChatKey, type Turn, type TurnKey } from "../../../contracts/alphaino.ts";
 import { Refusal, undo } from "../../../kernel/index.ts";
 import { createMatchIndex } from "../../../shared/match/index.ts";
 import {
@@ -14,6 +14,7 @@ export type ChatGroup = "now" | "today" | "earlier" | "deleted";
 
 export interface ListedChat {
   readonly chat: ChatKey;
+  readonly member?: string;
   readonly title: string;
   readonly last: string;
   readonly turns: number;
@@ -37,10 +38,12 @@ export function groupChats(
   nowMs: number,
 ): readonly ListedChat[] {
   const today = localDay(nowMs);
+  const parents = new Map([...active, ...deleted].map(row => [row.chat, row]));
   const turnChat = new Map<TurnKey, ChatKey>();
   const stats = new Map<ChatKey, { turns: number; last: string }>();
   for (const row of allTurns) {
-    if (!row.$.private || !row.chat) continue;
+    const parent = row.chat && parents.get(row.chat);
+    if (!row.chat || !parent || !inChat(row, parent)) continue;
     turnChat.set(row.turn, row.chat);
     const cur = stats.get(row.chat) ?? { turns: 0, last: "" };
     cur.turns += 1;
@@ -71,11 +74,11 @@ export function groupChats(
         : !Number.isNaN(parsed) && localDay(parsed) === today
           ? "today"
           : "earlier";
-    return { chat: row.chat, title: row.title, last, turns: stat?.turns ?? 0, revision: row.$.revision, group, working };
+    return { chat: row.chat, ...row.member && { member: row.member }, title: row.title, last, turns: stat?.turns ?? 0, revision: row.$.revision, group, working };
   };
 
   const rows: ListedChat[] = [
-    ...active.filter(row => row.$.private).map(row => build(row, false)),
+    ...active.filter(row => row.$.private || memberChat(row)).map(row => build(row, false)),
     ...deleted.filter(row => row.$.private).map(row => build(row, true)),
   ];
   rows.sort((a, b) =>
@@ -116,8 +119,8 @@ const FACTS: readonly Fact<ListedChat>[] = [
 
 export const drawList: DrawList = ({ context, surface: { stay, screen, ground, live } }, open) => {
   const query = state(""), tick = state(0);
-  const active = live<Chat>(chats, { where: (row: Chat) => row.$.private });
-  const allTurns = live<Turn>(turns, { where: (row: Turn) => row.$.private });
+  const active = live<Chat>(chats, { where: (row: Chat) => row.$.private || context.workspace.kind === "team" && memberChat(row) });
+  const allTurns = live<Turn>(turns, {});
   const activeReqs = live<RequestRow>(requests, { where: (row: RequestRow) => isActive(row.state) });
 
   const all = derived<readonly ListedChat[]>(() => {
@@ -126,7 +129,8 @@ export const drawList: DrawList = ({ context, surface: { stay, screen, ground, l
     return groupChats(active.value, deleted, allTurns.value, activeReqs.value, ground.clock.now());
   });
 
-  const index = derived(() => createMatchIndex(all.value.map(row => ({ id: row.chat, name: row.title, data: row }))));
+  const label = (row: ListedChat) => row.member ? fill(words.teamTitle, { member: asWritten(row.member), title: asWritten(row.title) })[ground.host.language.value === "zh" ? 0 : 1] : row.title;
+  const index = derived(() => createMatchIndex(all.value.map(row => ({ id: row.chat, name: label(row), data: row }))));
   const shown = derived<readonly ListedChat[]>(() => {
     const q = query.value.trim();
     if (!q) return all.value;
@@ -186,7 +190,7 @@ export const drawList: DrawList = ({ context, surface: { stay, screen, ground, l
     }
   };
 
-  const rowActions = (row: ListedChat): readonly ToolbarAction[] => row.group === "deleted"
+  const rowActions = (row: ListedChat): readonly ToolbarAction[] => row.member ? [] : row.group === "deleted"
     ? [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restore(row) }]
     : [
       { id: "rename", icon: "pencil", label: words.renameAct, onPress: renaming(stay, row.chat, row.title) },
@@ -214,7 +218,7 @@ export const drawList: DrawList = ({ context, surface: { stay, screen, ground, l
         place: "alphaino.chats",
         rows: shown.value,
         id: row => row.chat,
-        name: row => row.title,
+        name: label,
         sign,
         facts: FACTS,
         group: row => row.group,

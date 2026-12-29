@@ -55,7 +55,7 @@ In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with 
 
 ### Instructions for AlphainO (`alphaino.instructions`)
 
-Sent to the selected model with every question. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history.
+Team chats omit these instructions. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history.
 
 | Property | Value |
 | --- | --- |
@@ -104,6 +104,7 @@ Writes the answer to a request, once; the request says which chat and question. 
 | `empty` | Nothing is written yet |
 | `not-yours` | Only the run that works on this request may write its answer |
 | `over` | The request was withdrawn or its time has passed |
+| `secret` | This reply may contain a key or sign-in credential. It was not added to the team chat. |
 
 ### Clear attachments and choices for the next question (`alphaino.clear-next`)
 
@@ -130,7 +131,7 @@ Clear what this sending used on this device, without clearing anything added sin
 
 ### Write a question into a chat (`alphaino.create-question`)
 
-Writes a question; without chat a new one begins. It only writes the words and asks no agent.
+Omit chat to start a conversation. Questions are private unless the member supplies a share key for a team chat. This operation does not call an agent.
 
 | Property | Value |
 | --- | --- |
@@ -142,6 +143,7 @@ Writes a question; without chat a new one begins. It only writes the words and a
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `share` | `string (<= 240)` | No | Share this new question and its reply with the team. Reuse the same sending key for a retry. |
 | `turn` | `key(turn)` | No | The key that the question gets, made from the key of the sending; made up without it |
 | `chat` | `key(chat)` | No | Which chat |
 | `words` | `string (<= 1000000)` | Yes | The words, in Markdown |
@@ -162,6 +164,7 @@ Writes a question; without chat a new one begins. It only writes the words and a
 
 | Code | Meaning |
 | --- | --- |
+| `audience` | Only the member who started a team chat can send text to it. Keep private context, attachments and credentials out of team chats. |
 | `deleted` | This chat was deleted, so nothing was written; your words are still here |
 | `empty` | Nothing is written yet |
 | `taken` | Something else stands under this key. Nothing was written, and your words are still here |
