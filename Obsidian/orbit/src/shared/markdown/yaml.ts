@@ -65,7 +65,6 @@ export type {
 };
 
 function precheckText(rest: string, limits: YamlLimits, comments: Map<number, string>): YamlError | null {
-  if (rest.length > limits.maxChars) return limitError("limit-chars", rest.length, limits.maxChars);
   let lines = 1;
   for (const line of rest.matchAll(/\r\n?|\n/g)) {
     if (line.index + line[0].length < rest.length && ++lines > limits.maxLines) {
@@ -228,11 +227,13 @@ function parseCore(
 ): { readonly ok: true; readonly core: ParsedCore } | { readonly ok: false; readonly error: YamlError } {
   const bom = text.charCodeAt(0) === 0xfeff ? "\uFEFF" : "";
   const rest = bom ? text.slice(1) : text;
-  const comments = new Map<number, string>();
-  const preErr = precheckText(rest, limits, comments);
-  if (preErr) return { ok: false, error: preErr };
-
+  if (rest.length > limits.maxChars) {
+    return { ok: false, error: limitError("limit-chars", rest.length, limits.maxChars) };
+  }
   const normalized = rest.includes("\r") ? rest.replace(/\r(?!\n)/g, "\n") : rest;
+  const comments = new Map<number, string>();
+  const preErr = precheckText(normalized, limits, comments);
+  if (preErr) return { ok: false, error: preErr };
   const lineCounter = new LineCounter();
   const doc = parseDocument(normalized, {
     lineCounter,
@@ -351,6 +352,7 @@ interface Note {
 }
 
 const newline = /\r\n?|\n/;
+const possibleHead = /^---[ \t]*(?:\r\n?|\n|$)/;
 
 function splitNote(text: string): Note {
   const bom = text.startsWith("\ufeff") ? "\ufeff" : "";
@@ -501,7 +503,7 @@ interface Entry {
   valueEnd: number;
   indent: string;
   eol: string;
-  node: Node;
+  mode: "opaque" | "block-list" | "flow-list" | "block-text" | "scalar";
   items: Item[];
   comments: string[];
 }
@@ -516,6 +518,45 @@ function blockText(node: unknown) {
 
 function plain(node: unknown) {
   return isScalar(node) && !node.anchor && !node.tag && !blockText(node);
+}
+
+function listParts(node: Node, at: number, lines: Line[], lineCounter: LineCounter, raw: string) {
+  if (!isSeq(node) || !node.range || !node.items.every(plain)) return null;
+  const items: Item[] = [];
+  const owners = new Map<number, string>();
+  let [valueStart, valueEnd] = node.range;
+  const seen = new Map<string, number>();
+  for (const child of node.items) {
+    if (!isScalar(child) || !child.range) return null;
+    const [a, b] = child.range;
+    const start = lineCounter.linePos(a).line - 1;
+    const finish = lineCounter.linePos(Math.max(a, b - 1)).line - 1;
+    const left = lines[start]!, right = lines[finish]!;
+    const id = itemKey(child.value as YamlScalar);
+    const count = seen.get(id) ?? 0;
+    seen.set(id, count + 1);
+    const owner = JSON.stringify([id, count]);
+    let before = start;
+    if (start > at && (!node.flow || !raw.slice(left.from, a).trim())) {
+      while (before > at + 1 && lines[before - 1]!.standalone) owners.set(--before, "above" + owner);
+    }
+    const prefix = raw.slice(lines[before]!.from, left.from);
+    if (!node.flow) {
+      if (!/^ *-[ \t]*$/.test(raw.slice(left.from, a))) return null;
+      if (!items.length) valueStart = lines[before]!.from;
+      valueEnd = right.from + right.text.length;
+    }
+    let inline = "";
+    if (right.comment && (!node.flow || right.from + right.text.length < node.range[1])) {
+      const rest = raw.slice(b, right.from + right.text.length).replace(/^[ \t]*,/, "");
+      if (rest.trimStart() === right.comment) {
+        inline = rest;
+        owners.set(finish, "beside" + owner);
+      }
+    }
+    items.push({ id, before: prefix, text: raw.slice(a, b), inline });
+  }
+  return { items, owners, valueStart, valueEnd };
 }
 
 function layout(raw: string, core: ParsedCore, data: Mapping) {
@@ -541,61 +582,36 @@ function layout(raw: string, core: ParsedCore, data: Mapping) {
 
     let first = at, last = (data.entries[i + 1]?.line ?? lines.length + 1) - 2;
     while (first && lines[first - 1]!.standalone) first--;
-    const keptEnd = blockText(node) && /^[|>][1-9]?\+/.test(raw.slice(node.range[0])) ? node.range[1] : 0;
+    const indicator = blockText(node) ? /^[|>][1-9+-]*/.exec(raw.slice(node.range[0]))?.[0] : undefined;
+    const keptEnd = indicator?.includes("+") ? node.range[1] : 0;
     while (last > at && lines[last]!.from >= keptEnd && (lines[last]!.standalone || !lines[last]!.text.trim())) last--;
     const from = lines[first]!.from, end = lines[last]!.end;
     if (from < cursor) return null;
     gaps.push(raw.slice(cursor, from));
     cursor = end;
 
-    const items: Item[] = [];
-    const owners = new Map<number, string>();
-    let valueStart = node.range[0], valueEnd = node.range[1];
-    if (isSeq(node) && node.items.every(plain)) {
-      const seen = new Map<string, number>();
-      for (const child of node.items) {
-        if (!isScalar(child) || !child.range) return null;
-        const [a, b] = child.range;
-        const start = lineCounter.linePos(a).line - 1;
-        const finish = lineCounter.linePos(Math.max(a, b - 1)).line - 1;
-        const left = lines[start]!, right = lines[finish]!;
-        const id = itemKey(child.value as YamlScalar);
-        const count = seen.get(id) ?? 0;
-        seen.set(id, count + 1);
-        const owner = JSON.stringify([id, count]);
-        let before = start;
-        if (start > at && (!node.flow || !raw.slice(left.from, a).trim())) {
-          while (before > at + 1 && lines[before - 1]!.standalone) owners.set(--before, "above" + owner);
-        }
-        const prefix = raw.slice(lines[before]!.from, left.from);
-        if (!node.flow) {
-          if (!/^ *-[ \t]*$/.test(raw.slice(left.from, a))) return null;
-          if (!items.length) valueStart = lines[before]!.from;
-          valueEnd = right.from + right.text.length;
-        }
-        let inline = "";
-        if (right.comment && (!node.flow || right.from + right.text.length < node.range[1])) {
-          const rest = raw.slice(b, right.from + right.text.length).replace(/^[ \t]*,/, "");
-          if (rest.trimStart() === right.comment) {
-            inline = rest;
-            owners.set(finish, "beside" + owner);
-          }
-        }
-        items.push({ id, before: prefix, text: raw.slice(a, b), inline });
-      }
+    const list = listParts(node, at, lines, lineCounter, raw);
+    const valueStart = list?.valueStart ?? node.range[0];
+    const valueEnd = indicator ? valueStart + indicator.length : list?.valueEnd ?? node.range[1];
+    let mode: Entry["mode"] = "opaque";
+    if (!isAlias(node) && !node.anchor && !node.tag && !keptEnd) {
+      if (list && isSeq(node)) mode = node.flow ? "flow-list" : "block-list";
+      if (isScalar(node)) mode = indicator ? "block-text" : "scalar";
     }
     const attached: string[] = [];
     let own = 0;
     for (let n = first; n <= last; n++) {
       const token = lines[n]!.comment;
-      if (token) attached.push(JSON.stringify([owners.get(n) ?? [own++, n < at ? "above" : lines[n]!.standalone ? "inside" : "beside"], token]));
+      if (!token) continue;
+      const position = n < at ? "above" : lines[n]!.standalone ? "inside" : "beside";
+      attached.push(JSON.stringify([list?.owners.get(n) ?? [own++, position], token]));
     }
     entries.push({
       property, bytes: raw.slice(from, end), keyStart: key.range[0] - from, keyEnd: key.range[1] - from,
       colon: colon + 1 - from, lineEnd: line.from + line.text.length - from,
       valueStart: valueStart - from, valueEnd: valueEnd - from,
       indent, eol: raw.slice(lines[last]!.from + lines[last]!.text.length, end),
-      node, items, comments: attached.sort(),
+      mode, items: list?.items ?? [], comments: attached.sort(),
     });
   }
   gaps.push(raw.slice(cursor));
@@ -638,44 +654,41 @@ function unsupported(line: number | null) {
     "请在笔记中手动修改此属性。Orbit 只能修改独占一行的属性名下的简单值或列表。");
 }
 
-function render(change: Change, data: Mapping, source: Entry | undefined, indent: string, eol: string): string | YamlError {
+function render(change: Change, source: Entry | undefined, indent: string, eol: string): string | YamlError {
   const { key, value } = change;
-  const original = change.source === null ? undefined : data.entries[change.source];
-  const unchanged = original && same(original.value, value);
-  if (source && unchanged && key === original.key) return source.bytes;
-  if (!scalar(value) && !(Array.isArray(value) && value.every(scalar))) return unsupported(original?.line ?? null);
-  const node = source?.node;
-  if (source && node) {
-    if (isAlias(node) || node.anchor) return aliasConflictError();
-    if (node.tag || (isSeq(node) ? !node.items.every(plain) : !isScalar(node))) return unsupported(original!.line);
-    if (blockText(node) && /^[|>][1-9]?\+/.test(source.bytes.slice(source.valueStart))) return unsupported(original!.line);
+  const unchanged = source && same(source.property.value, value);
+  if (source && unchanged && key === source.property.key) return source.bytes;
+  if (source?.mode === "opaque" || (!scalar(value) && !(Array.isArray(value) && value.every(scalar)))) {
+    return unsupported(source?.property.line ?? null);
   }
-  const name = source && original?.key === key ? source.bytes.slice(source.keyStart, source.keyEnd) : literal(key);
-  const prefix = source ? source.bytes.slice(0, source.keyStart) + name : indent + name;
-  const label = prefix + (source ? source.bytes.slice(source.keyEnd, source.colon) : ":");
-  if (source && unchanged) return prefix + source.bytes.slice(source.keyEnd);
-  const lineEnd = source?.eol ?? eol;
-  const block = isSeq(node) && !node.flow;
-  let start = source?.valueStart ?? 0, end = source?.valueEnd ?? 0;
-  if (source && blockText(node)) {
-    end = start + /^[|>][1-9-]*/.exec(source.bytes.slice(start))![0].length;
-  }
-  const empty = source && start === end;
-  if (source && empty) start = end = source.colon;
-  const after = !source ? lineEnd : block ? source.bytes.slice(source.colon, source.lineEnd) + lineEnd :
-    blockText(node) ? source.bytes.slice(end, source.lineEnd) + lineEnd : source.bytes.slice(end);
-  const before = !source || empty || block ? label + " " : prefix + source.bytes.slice(source.keyEnd, start);
 
-  if (Array.isArray(value) && value.length) {
-    const flow = (isSeq(node) && node.flow) || (!block && source && start > source.lineEnd);
-    if (flow) return before + listText(value, source, indent + "  ", lineEnd, true) + after;
-    const spacing = block ? /^( *)-/.exec(source!.bytes.slice(source!.valueStart))?.[1] : undefined;
-    const body = listText(value, source, spacing ?? indent + "  ", lineEnd, false);
-    const header = block ? prefix + source!.bytes.slice(source!.keyEnd, start) : label + after;
-    return header + body + lineEnd;
+  const name = source?.property.key === key ? source.bytes.slice(source.keyStart, source.keyEnd) : literal(key);
+  const prefix = source ? source.bytes.slice(0, source.keyStart) + name : indent + name;
+  if (source && unchanged) return prefix + source.bytes.slice(source.keyEnd);
+
+  const label = prefix + (source ? source.bytes.slice(source.keyEnd, source.colon) : ":");
+  const lineEnd = source?.eol ?? eol;
+  const block = source?.mode === "block-list";
+  const onKeyLine = !source || block || source.valueStart <= source.lineEnd;
+  let before = label + " ", after = lineEnd;
+  if (source) {
+    const { bytes, colon, keyEnd, valueStart, valueEnd } = source;
+    if (block) after = bytes.slice(colon, source.lineEnd) + lineEnd;
+    else if (valueStart === valueEnd) after = bytes.slice(colon);
+    else {
+      before = prefix + bytes.slice(keyEnd, valueStart);
+      after = source.mode === "block-text" ? bytes.slice(valueEnd, source.lineEnd) + lineEnd : bytes.slice(valueEnd);
+    }
   }
-  if (value === null && (!source || block || start <= source.lineEnd)) return label + after;
-  return before + (Array.isArray(value) ? "[]" : literal(value)) + after;
+  if (value === null && onKeyLine) return label + after;
+  if (!Array.isArray(value)) return before + literal(value) + after;
+  if (!value.length) return before + "[]" + after;
+  if (source?.mode === "flow-list" || !onKeyLine) {
+    return before + listText(value, source, indent + "  ", lineEnd, true) + after;
+  }
+  const header = block ? prefix + source.bytes.slice(source.keyEnd, source.valueStart) : label + after;
+  const spacing = block ? /^( *)-/.exec(source.bytes.slice(source.valueStart))?.[1] : undefined;
+  return header + listText(value, source, spacing ?? indent + "  ", lineEnd, false) + lineEnd;
 }
 
 type Layout = NonNullable<ReturnType<typeof layout>>;
@@ -717,12 +730,13 @@ export function editYaml(text: string, operations: readonly YamlOperation[], opt
   const over = budget(operations, limits);
   if (over) return fail(over);
   const note = splitNote(text);
-  if (!note.open && /^---[ \t]*(?:\r\n?|\n|$)/.test(note.body)) {
+  if (!note.open && possibleHead.test(note.body)) {
     return fail(makeError("syntax", 1, 1, "Check the opening and closing lines of the properties.", "请检查属性区的起始行和结束行。"));
   }
   const read = readHead(note, limits);
   if (!read.ok) return fail(read.error);
   const { data, core } = read;
+  if (!operations.length) return { ok: true, changed: false, text, values: data.values, keys: data.keys, notFound: [] };
   const before = layout(note.raw, core, data);
   const result = plan(data, before?.gaps.slice() ?? Array<string>(data.keys.length + 1).fill(""), operations);
   if ("code" in result) return fail(result);
@@ -733,9 +747,8 @@ export function editYaml(text: string, operations: readonly YamlOperation[], opt
     if (!changes.some(c => c.source === owner)) continue;
     for (const anchor of targets) {
       const at = changes.findIndex(c => c.source === anchor);
-      if (at < 0 || changes.some((c, i) => c.source !== null && (c.source < anchor) !== (i < at))) {
-        return fail(aliasConflictError());
-      }
+      const moved = changes.some((c, i) => c.source !== null && (c.source < anchor) !== (i < at));
+      if (at < 0 || moved || !same(changes[at]!.value, data.entries[anchor]!.value)) return fail(aliasConflictError());
     }
   }
   if (!data.keys.length && note.raw) {
@@ -745,13 +758,13 @@ export function editYaml(text: string, operations: readonly YamlOperation[], opt
   const pieces: string[] = [];
   for (const [i, change] of changes.entries()) {
     const entry = change.source === null ? undefined : before.entries[change.source];
-    const rendered = render(change, data, entry, before.entries[0]?.indent ?? "", note.eol);
+    const rendered = render(change, entry, before.entries[0]?.indent ?? "", note.eol);
     if (typeof rendered !== "string") return fail(rendered);
     pieces.push(gaps[i]!, rendered);
   }
   pieces.push(gaps.at(-1)!);
   const raw = pieces.join("");
-  const keep = raw.length > 0 || /^---[ \t]*(?:\r\n?|\n|$)/.test(note.body);
+  const keep = raw.length > 0 || possibleHead.test(note.body);
   const open = keep ? note.open || "---" + note.eol : "";
   const close = keep ? note.close || "---" + note.eol : "";
   const nextText = note.bom + open + raw + close + note.body;

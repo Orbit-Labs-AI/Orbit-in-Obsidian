@@ -7,7 +7,7 @@ const set = (key: string, value: YamlValue): YamlOperation => ({ kind: "set", ke
 const remove = (key: string): YamlOperation => ({ kind: "remove", key });
 const order = (...keys: string[]): YamlOperation => ({ kind: "order", order: keys });
 const rename = (from: string, to: string): YamlOperation => ({ kind: "rename", from, to });
-const note = (yaml: string) => "---\n" + yaml + "\n---\n# Body\n---\nKeep";
+const note = (yaml: string) => ["---", yaml, "---", "# Body", "---", "Keep"].join(/\r\n?|\n/.exec(yaml)?.[0] ?? "\n");
 
 function check(input: string, expected: string, ...ops: YamlOperation[]) {
   const result = editYaml(note(input), ops);
@@ -52,7 +52,12 @@ it("a comment after an empty property never swallows the next property", () => {
   }
   check("a:\n  # odd\nb: 1", 'a: "a\\n"\n  # odd\nb: 1', set("a", "a\n"));
   check("a: 1\nb:\n# footer comment", "a: 1\nb: ready\n# footer comment", set("b", "ready"));
-  check("a:\n# about b\nb: 2", "# about b\nb: 2", remove("a"));
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    const next = "# about b" + eol + "b: 2";
+    check("a:" + eol + next, next, remove("a"));
+    const tags = ["tags:", "- a # first", "- b # second"];
+    check(tags.join(eol), [tags[0], tags[2], tags[1]].join(eol), set("tags", ["b", "a"]));
+  }
   check("a:\n  # odd\nb: 2", "  # odd\nb: 2", remove("a"));
   check('a:   # only comment\n# about next\nb:\n- a\n- b # c',
     'a: "007"   # only comment\n# about next\nb:\n- a\n- b # c', set("a", "007"));
@@ -146,6 +151,10 @@ it("complex entries are opaque: move or remove a self-contained entry, never rew
     refuse(src, set("x", "new"));
     refuse(src, set("x", { name: "Jin", tel: 46 }));
   }
+  const opaque = "tags:\n  - # pinned\n    alpha\n  - beta";
+  check(opaque + "\nstate: done", opaque + "\nstate: open", set("state", "open"));
+  check(opaque + "\nstate: done", "state: done\n" + opaque, order("state"));
+  refuse(opaque, set("tags", ["beta", "alpha"]));
   refuse("a: >-\n  x\n  y\nb: 1\n  # odd\nc: 2", remove("b"));
 });
 
