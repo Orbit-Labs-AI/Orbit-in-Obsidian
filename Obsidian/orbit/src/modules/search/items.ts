@@ -30,7 +30,7 @@ export class SearchItems {
       this.#forget();
       this.#ready.resolve();
     }));
-    context.defer(context.rights(() => this.reset()));
+    context.defer(context.rights(() => this.#invalidate()));
     context.signal.addEventListener("abort", () => {
       this.#ready.resolve();
       this.#forget();
@@ -47,10 +47,16 @@ export class SearchItems {
     this.#kept.clear();
   }
 
+  #invalidate() {
+    const visible = this.#kept.size > 0 && this.#views > 0;
+    this.reset();
+    if (visible && !this.#home.signal.aborted) this.#to.changed();
+  }
+
   #forget() {
     for (const stop of this.#watches.values()) stop();
     this.#watches.clear();
-    this.reset();
+    this.#invalidate();
   }
 
   open(signal: AbortSignal) {
@@ -61,10 +67,7 @@ export class SearchItems {
 
   #watch(source: ItemSource) {
     if (this.#watches.has(source)) return;
-    this.#watches.set(source, source.watch(() => {
-      this.reset();
-      this.#to.changed();
-    }));
+    this.#watches.set(source, source.watch(() => this.#invalidate()));
   }
 
   async #send(set: string, sources: readonly Source[], eye: Eye, all: boolean, reuse: boolean, version: number) {

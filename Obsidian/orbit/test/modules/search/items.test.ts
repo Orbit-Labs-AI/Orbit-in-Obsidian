@@ -83,11 +83,14 @@ async function setup() {
 test("the default agent search gives no hint of a private task and leaves an own-chat run free to write for everyone", async () => {
   const v = await setup();
   const run = v.run(true), other = v.run(false);
+  const outside = v.orbit.as({ person: "bea", agent: { id: "reader", session: "second" } }, "tool");
+  const without = (await v.world.finish(outside.call(find, { words: "secret", private: true }))).out;
   const before = (await v.world.finish(other.call(find, { words: "secret", private: true }))).out;
   const hidden = await v.create("secret task", true);
   await v.create("sediment");
   const after = (await v.world.finish(other.call(find, { words: "secret", private: true }))).out;
   assert.deepEqual(after, before);
+  assert.deepEqual((await v.world.finish(outside.call(find, { words: "secret", private: true }))).out, without);
   const visible = (await v.world.finish(run.call(find, { words: "sediment" }))).out;
   assert.deepEqual(visible.found.map(hit => hit.title), ["sediment"]);
   assert.equal(visible.left.find(item => item.why === "private")?.count, null);
