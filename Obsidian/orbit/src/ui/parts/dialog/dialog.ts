@@ -249,6 +249,7 @@ export const Dialog = component({
       if (scarce) reason = around.value;
       short = scarce;
     }
+    layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [

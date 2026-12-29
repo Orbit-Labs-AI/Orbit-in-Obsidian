@@ -17,4 +17,4 @@ export const KeyHint = component({
   role: "none",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ keys }) => createElement("kbd", { ...ui.at(), "aria-hidden": "true" }, keysOn(ui.host.mod ? ui.host.mod === "⌘" : ui.ground.win.value.document.body.classList.contains("mod-macos"), keys)));
+}, ui => ({ keys }) => ui.host.hands.value.keyboard === "keys" && createElement("kbd", { ...ui.at(), "aria-hidden": "true" }, keysOn(ui.host.mod ? ui.host.mod === "⌘" : ui.ground.win.value.document.body.classList.contains("mod-macos"), keys)));

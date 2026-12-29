@@ -3,7 +3,7 @@ import { createDom } from "../../../orbit-testkit/dom.mjs";
 import type { Ground } from "../../src/ui/component.ts";
 import type { Host } from "../../src/ui/host.ts";
 import { Life, type Win } from "../../src/ui/life.ts";
-import { fakeClock, fakeKeep } from "./fakes.ts";
+import { fakeClock, fakeKeep, fakeFrame } from "./fakes.ts";
 
 /** A window for components in a test without a browser. */
 export function domHost() {
@@ -34,6 +34,7 @@ export function domHost() {
   const around = { win: signal(win as unknown as Win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(around);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,

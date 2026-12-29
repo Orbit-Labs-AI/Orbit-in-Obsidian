@@ -53,6 +53,12 @@ export class Notice {
     Notice.messages.push(this.message);
   }
 }
+export class PopoverSuggest {
+  scope = new Scope();
+  constructor(app) { this.app = app; }
+  open() { this.app.keymap.pushScope(this.scope); }
+  close() { this.app.keymap.popScope(this.scope); }
+}
 export class Scope {
   parent;
   keys = [];
@@ -67,6 +73,8 @@ export class Scope {
     if (at >= 0) this.keys.splice(at, 1);
   }
 }
+export function parseFrontMatterAliases(frontmatter) { return frontmatter?.aliases ?? null; }
+export class TFolder { children = []; }
 export class TFile {
   vault;
   path;

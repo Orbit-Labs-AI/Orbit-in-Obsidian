@@ -43,7 +43,7 @@ import type { Ground } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
-import { fakeClock, fakeKeep } from "../../ui/fakes.ts";
+import { fakeClock, fakeKeep, fakeFrame } from "../../ui/fakes.ts";
 
 let seq = 0;
 
@@ -205,6 +205,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
   const aroundLife = { win: signal(win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(aroundLife);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,
@@ -540,6 +541,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   const aroundLife = { win: signal(win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(aroundLife);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,

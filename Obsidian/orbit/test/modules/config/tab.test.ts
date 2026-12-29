@@ -29,11 +29,13 @@ import {
 } from "../../../src/modules/config/sentence.ts";
 import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
 import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
+import { fakeFrame } from "../../ui/fakes.ts";
 import { state, type Host } from "../../../src/ui/index.ts";
 import { createStandinStay, loadRegisterSettings } from "./standin.ts";
 
 function fakeHost(lang: "zh" | "en" = "zh"): Host {
   return {
+    ...fakeFrame(),
     home: {} as any,
     life: {} as any,
     language: state(lang),

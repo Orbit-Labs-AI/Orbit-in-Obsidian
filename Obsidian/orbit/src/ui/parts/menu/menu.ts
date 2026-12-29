@@ -59,7 +59,7 @@ export const Menu = component({
   /** What may be done is asked at the moment of the act, from the first menu to this one; whether this one is still there is the answer of those above. */
   const ask = () => { from.above?.ask(); asks.value += 1; return layer.open; };
   const shown = derived(() => narrow(all.value, asked.value)), flat = derived(() => shown.value.flat());
-  const searched = all.peek().flat().length >= MANY, touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const searched = all.peek().flat().length >= MANY, touch = ui.host.hands.peek().keyboard === "screen";
   const now = derived(() => flat.value.find(line => line.id === on.value) ?? (asked.value ? flat.value[0] : undefined));
   if (keyed.peek()) on.value = flat.peek()[0]?.id ?? null;
   let inner: Layer | null = null, crossing: End | null = null, typed = "", forget: End | null = null, last = "";
