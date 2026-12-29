@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Refusal } from "../../src/kernel/index.ts";
+import { PickerDraft } from "../../src/ui/parts/picker/draft.ts";
 import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
 import { DateSlip, type DateSlipSpec } from "../../src/ui/parts/date-field/date-field.ts";
 import { createMatchIndex } from "../../src/shared/match/index.ts";
@@ -107,4 +109,55 @@ test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal w
   assert.deepEqual(filterWorkspaceOptions(people, "people", "personal", false).map(o => o.id), ["me", "my-bot", "broken-bot"]);
   assert.deepEqual(filterWorkspaceOptions(people, "people", "personal", true).map(o => o.id), ["me", "my-bot"]);
   assert.deepEqual(filterWorkspaceOptions(people, "people", "team", true).map(o => o.id), ["me", "colleague", "my-bot", "other-bot"]);
+});
+
+test("any order of ticks keeps a missing member until explicitly unticked and sends one change in tick order", { tags: ["ui.members-picker"] }, async () => {
+  function *orders(length: number): Generator<string[]> {
+    if (!length) { yield []; return; }
+    for (const before of orders(length - 1)) for (const id of ["a", "b", "c", "none"]) yield [...before, id];
+  }
+  const event = new Event("click");
+  for (const order of orders(4)) {
+    const calls: unknown[] = [];
+    const draft = new PickerDraft({ selected: ["old", "a"], multiple: true, missing: new Set(["old"]), nobody: "none",
+      apply: (change, press) => { assert.ok(press === event); calls.push(change); } });
+    for (const id of order) {
+      draft.pick(id);
+      assert.ok(draft.ids.peek().has("old"));
+    }
+    assert.equal(calls.length, 0);
+    draft.pick("old");
+    const chosen = [...draft.ids.peek()];
+    assert.ok(await draft.finish(event));
+    assert.deepEqual(calls, [{ add: chosen.filter(id => id !== "a"), remove: chosen.includes("a") ? ["old"] : ["old", "a"] }]);
+  }
+});
+
+test("a refusal preserves the ticks and its reason, prevents overlapping writes and retries as one act", { tags: ["ui.members-picker"] }, async () => {
+  const calls: unknown[] = [], event = new Event("click"), reason = { zh: "已锁定", en: "Locked" };
+  const draft = new PickerDraft({ selected: [], multiple: true, most: 3, apply: async change => {
+    calls.push(change);
+    if (calls.length === 1) throw new Refusal("forbidden", reason);
+  } });
+  for (const id of ["c", "b", "a", "d"]) draft.pick(id);
+  const first = draft.finish(event);
+  draft.pick("a");
+  assert.equal(await draft.finish(event), false);
+  assert.equal(await first, false);
+  assert.deepEqual(draft.error.peek(), [reason.zh, reason.en]);
+  assert.deepEqual([...draft.ids.peek()], ["c", "b", "a"]);
+  assert.ok(await draft.finish(event));
+  assert.deepEqual(calls, Array(2).fill({ add: ["c", "b", "a"], remove: [] }));
+});
+
+test("a single choice replaces, clears only through Unassigned and keeps the slip on false", { tags: ["ui.member-picker"] }, async () => {
+  const calls: unknown[] = [], event = new Event("keydown");
+  const draft = new PickerDraft({ selected: ["a"], multiple: false, nobody: "none",
+    apply: change => { calls.push(change); return false; } });
+  draft.pick("b");
+  assert.equal(await draft.finish(event), false);
+  assert.ok(draft.error.peek());
+  draft.pick("none");
+  assert.equal(await draft.finish(event), false);
+  assert.deepEqual(calls, [{ add: ["b"], remove: ["a"] }, { add: [], remove: ["a"] }]);
 });
