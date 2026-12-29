@@ -294,6 +294,10 @@ function numbersOf(text: string): string {
 function pairProse(en: string, zh: string): Words {
   let cleanEn = escCell(en);
   let cleanZh = escCell(zh);
+  const legacyBuild = /\b(?:legacy|from) (dev\.\d+)\b/.exec(cleanEn)?.[1];
+  if (legacyBuild && !numbersOf(cleanZh) && numbersOf(cleanEn) === numbersOf(legacyBuild)) {
+    cleanZh = cleanZh.replace(/旧版(?:团队版)?/, label => `${label}（${legacyBuild}）`);
+  }
   const enCodes = JSON.stringify(codeOf(cleanEn).sort());
   const zhCodes = JSON.stringify(codeOf(cleanZh).sort());
   if (enCodes !== zhCodes) {
