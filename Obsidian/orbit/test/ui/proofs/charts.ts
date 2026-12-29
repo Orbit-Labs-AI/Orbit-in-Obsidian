@@ -158,11 +158,11 @@ export const charts: readonly Proof[] = [
         hourEnd: charts[3]!.querySelector("text.orbit-trend-chart-end")?.textContent ?? "",
       };
     });
-    assert.match(fracCheck.rateEnd, /0\.96/);
+    assert.match(fracCheck.rateEnd, /^0\.96$/);
     assert.equal(new Set(fracCheck.tinyTicks).size, fracCheck.tinyTicks.length, JSON.stringify(fracCheck.tinyTicks));
     assert.ok(fracCheck.tinyTicks.some(t => t.includes("0.02") || t.includes("0.01")), JSON.stringify(fracCheck.tinyTicks));
     assert.ok(fracCheck.pctTicks.every(t => t.endsWith("%")), JSON.stringify(fracCheck.pctTicks));
-    assert.match(fracCheck.hourEnd, /2\.5 小时/);
+    assert.match(fracCheck.hourEnd, /^2\.5 小时$/);
 
     await screen.run(() => { orbit.speak("en"); });
     await screen.rest(30);

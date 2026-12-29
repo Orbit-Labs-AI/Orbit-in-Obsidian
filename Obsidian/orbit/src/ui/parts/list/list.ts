@@ -37,7 +37,7 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     direct.map(action => entryAction(action, action.id)),
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
   const name = createElement("div", { ...at("name"), role: "gridcell" }, begin,
-    createElement("span", at("words"), ...entryName(row, how, say)), !slim && quiet);
+    createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
   if (!slim) return [
     name,
     facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
@@ -86,12 +86,12 @@ export const List = component({
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
-    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, rows } = ui.props.value;
+    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, rows, formatted } = ui.props.value;
     const finger = ground.win.value.matchMedia("(hover: none)").matches, quarter = room.value ? Math.max(1, Math.floor(room.value / 4 / SIGN_EM)) : SIGNS + 1;
     /** One width for the whole list, from its first rows and at most a quarter of its room: a row with more acts keeps the rest behind one sign. */
     const most = actions ? Math.max(1, ...rows.slice(0, SAMPLE).map(row => actions(row)?.length ?? 0)) : 0, signs = Math.min(most, SIGNS + 1, slim.value && finger ? 1 : quarter);
     const least = LEAST_NAME + (chosen ? 1.75 : 0) + signs * SIGN_EM;
-    return { name, title, sign, after, more, belongs, facts, unread, actions, signs, slim: slim.value, finger, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    return { name, title, sign, after, more, belongs, facts, unread, actions, formatted, signs, slim: slim.value, finger, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const grid = entryGrid(set, ui.at, host.language, how, Cells, true);
   let begun = false;

@@ -2,7 +2,7 @@ import type { Span } from "../markdown/tree.ts";
 import type { Cut, FileRef, NoteRef, Ways } from "../outgoing.ts";
 import {
   MEDIA_TAGS, MENTION_BEFORE, PAIRED_MEDIA_TAGS, RESOURCE_TAGS, URL_ATTRS, WEB_SCHEME,
-  classifyTarget, commentWhat, findCloseTag, htmlTagAt, labelForRef, removed, sortedSpansOverlap, summary,
+  classifyTarget, commentWhat, decodeEntities, decodePct, findCloseTag, htmlTagAt, labelForRef, removed, sortedSpansOverlap, summary,
   trimTrailingPunctuation, wikiWords, type HtmlLimits, type HtmlTag,
 } from "./helpers.ts";
 
@@ -26,7 +26,7 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
   const slice = source.slice(from, to);
   const blocked: Span[] = [];
   if (slice.includes(":") || slice.includes("\\\\")) {
-    const bareAddress = /<([a-z][a-z0-9+.-]*:[^>\s]*)>|(?<![\w/\\])(?:([a-z][a-z0-9+.-]*:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/??[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+)|(\\\\[^\s\\/<>)"'`\]]+\\[^\s<>)"'`\]]+))/gi;
+    const bareAddress = /<([a-z][a-z0-9+.-]*:[^<>\s]*)>|(?<![\w/\\])(?:([a-z][a-z0-9+.-]{0,63}:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+)|(\\\\[^\s\\/<>)"'`\]]+\\[^\s<>)"'`\]]+))/gi;
     for (const m of slice.matchAll(bareAddress)) {
       const hitFrom = from + m.index;
       const isBracketed = m[1] !== undefined;
@@ -35,7 +35,8 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
       const hitTo = hitFrom + trimmedLen;
       const inner = isBracketed ? m[1]! : m[0].slice(0, trimmedLen);
       if (WEB_SCHEME.test(inner)) { blocked.push({ from: hitFrom, to: hitTo }); continue; }
-      if (isBracketed && !/^(?:obsidian|file|app|vscode|cursor|zotero|zed|windsurf|subl|idea|notion|bear|raycast|alfred|things|omnifocus|hook|logseq|craftdocs|javascript|data|vbscript|about|blob):|[a-z][a-z0-9+.-]*:\/\//i.test(inner)) continue;
+      if (isBracketed && !/^(?:obsidian|file|app|vscode(?:-insiders)?|cursor|zotero|zed|windsurf|subl|idea|notion|bear|raycast|alfred|things|omnifocus|hook|logseq|craftdocs|javascript|data|vbscript|about|blob):|[a-z][a-z0-9+.-]*:\/\//i.test(inner)) continue;
+      if (m[3] !== undefined && !bareLocalUri(m[0])) continue;
       if (addCut(removed(hitFrom, hitTo, "local-address", summary(inner)))) {
         blocked.push({ from: hitFrom, to: hitTo });
       }
@@ -240,4 +241,18 @@ function stripPrivateUrlAttrs(tag: HtmlTag, addCut: (cut: Cut) => boolean, skipH
       }
     }
   }
+}
+
+function bareLocalUri(raw: string): boolean {
+  let decoded = raw;
+  if (raw.includes("&") || raw.includes("%")) {
+    for (let round = 0; round < 5; round++) {
+      const next = decodeEntities(decoded).replace(/(?:%[\da-f]{2})+/gi, run => decodePct(run));
+      if (next === decoded) break;
+      decoded = next;
+    }
+  }
+  const colon = raw.indexOf(":");
+  if (decoded.lastIndexOf("/") > colon || decoded.lastIndexOf("\\") > colon) return true;
+  return /^obsidian:/i.test(decoded) && decoded.lastIndexOf("?") > colon;
 }
