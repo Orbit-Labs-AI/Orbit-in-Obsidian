@@ -2893,9 +2893,10 @@
           "owns": [
             "notify.kind-settings",
             "notify.news",
-            "notify.banner-preview"
+            "notify.banner-preview",
+            "notify.folding"
           ],
-          "says": "What it shows on a locked screen."
+          "says": "What appears on a locked screen and how to group repeated notifications."
         },
         {
           "id": "none",

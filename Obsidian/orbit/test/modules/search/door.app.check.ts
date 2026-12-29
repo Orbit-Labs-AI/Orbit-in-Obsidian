@@ -41,10 +41,14 @@ if (phone) {
       await touch.until("the left drawer", () => !(window as any).app.workspace.leftSplit.collapsed && document.querySelector(".orbit-search mark")?.textContent === "quay");
       await touch.tap(input);
       await touch.keyboard(336);
-      await touch.visible("field above keyboard", input);
-      await touch.target("filter trigger", ".orbit-search .orbit-page-tool button");
+      await touch.visible("field above keyboard", ".orbit-search .orbit-page-field");
       await touch.keyboard(0);
-      await touch.tap(".orbit-search .orbit-page-tool button");
+      await touch.tap(".orbit-search .orbit-page-find > button");
+      await touch.until("search header restored", () => !document.querySelector(".orbit-search .orbit-page-top[data-finding]"));
+      await touch.target("filter menu trigger", ".orbit-search .orbit-page-more button");
+      await touch.tap(".orbit-search .orbit-page-more button");
+      await touch.until("filter item", () => document.querySelector('.orbit-menu-line[data-line="search.filter"]'));
+      await touch.tap('.orbit-menu-line[data-line="search.filter"]');
       await touch.until("filters", () => document.querySelector(".orbit-popover"));
       await touch.dismiss(".orbit-popover");
       await touch.tap(".orbit-search .orbit-list-more");
