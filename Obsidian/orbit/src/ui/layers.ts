@@ -113,6 +113,7 @@ function probeStyle(win: Win): CSSStyleDeclaration | null {
       ...["top", "right", "bottom", "left"].map(side =>
         `padding-${side}:var(--safe-area-inset-${side}, env(safe-area-inset-${side}, 0px))`),
       "margin-top:var(--window-inset-top, 0px)",
+      "margin-right:var(--orbit-navbar, 0px)",
       "margin-bottom:var(--keyboard-height, 0px)",
       "margin-left:var(--mobile-toolbar-height, 0px)",
     ].join(";");
@@ -125,7 +126,7 @@ function probeStyle(win: Win): CSSStyleDeclaration | null {
 function insetPx(
   win: Win,
   name: string,
-  field: "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft" | "marginTop" | "marginBottom" | "marginLeft",
+  field: "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft" | "marginTop" | "marginRight" | "marginBottom" | "marginLeft",
   fallbackEnv: boolean,
 ): number {
   const raw = readVar(win, name);
@@ -138,16 +139,47 @@ function insetPx(
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-function mobileToolbarTop(win: Win, baseBottom: number, vBottom: number, winH: number, keyboard: number): number {
-  const bar = win.document.querySelector<HTMLElement>(".mobile-toolbar");
-  if (!bar) return baseBottom;
+const BAR_SELECTOR = ".mobile-navbar, .mobile-toolbar";
+
+type BottomBar = { readonly height: number; readonly top: number | null; readonly bottom: number | null };
+
+function visibleBottomBar(win: Win, bar: Element): BottomBar | null {
   let cs: CSSStyleDeclaration | null = null;
   try { cs = win.getComputedStyle(bar); } catch { cs = null; }
-  if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0)) return baseBottom;
+  if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0)) return null;
   const rect = bar.getBoundingClientRect();
-  const height = rect.height > 0 ? rect.height : insetPx(win, "--mobile-toolbar-height", "marginLeft", false);
-  if (height <= 0) return baseBottom;
-  return Math.min(baseBottom, Math.min(vBottom, winH - keyboard) - height);
+  const navbar = bar.matches(".mobile-navbar");
+  const height = rect.height > 0 ? rect.height : navbar
+    ? insetPx(win, "--orbit-navbar", "marginRight", false)
+    : insetPx(win, "--mobile-toolbar-height", "marginLeft", false);
+  if (height <= 0) return null;
+  return rect.height > 0 ? { height, top: rect.top, bottom: rect.bottom } : { height, top: null, bottom: null };
+}
+
+function mobileBottomTop(win: Win, baseBottom: number, vBottom: number, winH: number, keyboard: number): number {
+  const dock = Math.min(vBottom, winH - keyboard);
+  const bars: BottomBar[] = [];
+  let navbar = false;
+  for (const bar of win.document.querySelectorAll(BAR_SELECTOR)) {
+    if (bar.matches(".mobile-navbar")) navbar = true;
+    const seen = visibleBottomBar(win, bar);
+    if (!seen) continue;
+    if (seen.top !== null && keyboard > 0 && seen.top >= dock) continue;
+    bars.push(seen);
+  }
+  if (!navbar) {
+    const height = insetPx(win, "--orbit-navbar", "marginRight", false);
+    if (height > 0) bars.push({ height, top: null, bottom: null });
+  }
+  const total = bars.reduce((sum, bar) => sum + bar.height, 0);
+  if (total <= 0) return baseBottom;
+  const band = dock - total;
+  let reach = 0, stacked = 0;
+  for (const bar of bars) {
+    if (bar.top !== null && bar.bottom !== null && bar.bottom > band && bar.top < dock) reach = Math.max(reach, dock - bar.top);
+    else stacked += bar.height;
+  }
+  return Math.min(baseBottom, dock - reach - stacked);
 }
 
 export function keyboardPx(win: Win): number {
@@ -180,7 +212,7 @@ export function roomOf(win: Win): Box {
   const top = Math.max(vTop, safeTop);
   const right = Math.min(vRight, winW - safeRight);
   const baseBottom = Math.min(vBottom, winH - safeBottom, winH - keyboard);
-  const bottom = mobileToolbarTop(win, baseBottom, vBottom, winH, keyboard);
+  const bottom = mobileBottomTop(win, baseBottom, vBottom, winH, keyboard);
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
@@ -188,7 +220,7 @@ function sameBox(a: Box, b: Box): boolean {
   return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
 }
 
-/** Calls `onChange` whenever `roomOf(win)` changes due to resize, viewport scroll, keyboard, safe-area vars, or .mobile-toolbar. */
+/** Calls `onChange` whenever `roomOf(win)` changes due to resize, viewport scroll, keyboard, safe-area vars, or a visible mobile bar. */
 export function watchRoom(win: Win, life: Life, onChange: () => void): End {
   let last = roomOf(win);
   const check = () => {
@@ -206,32 +238,36 @@ export function watchRoom(win: Win, life: Life, onChange: () => void): End {
   }
   const { documentElement, body } = win.document;
   const styleChanges = { attributes: true, attributeFilter: ["style", "class"] };
-  let barEl: Element | null = null;
-  let barLife: Life | null = null;
-  const watchBar = () => {
-    const nextBar = win.document.querySelector(".mobile-toolbar");
-    if (nextBar === barEl) return;
-    barLife?.end();
-    barLife = null;
-    barEl = nextBar;
-    if (!barEl) return;
-    barLife = roomLife.child();
-    barLife.observe(barEl, styleChanges, check);
-    barLife.size(barEl, check);
-    barLife.on(barEl, "transitionend", check);
+  const barLives = new Map<Element, Life>();
+  const isBar = (node: Node) => node.nodeType === 1 && ((node as Element).matches?.(BAR_SELECTOR) || Boolean((node as Element).querySelector?.(BAR_SELECTOR)));
+  const watchBars = () => {
+    const current = new Set(win.document.querySelectorAll(BAR_SELECTOR));
+    for (const [bar, barLife] of barLives) if (!current.has(bar)) { barLife.end(); barLives.delete(bar); }
+    for (const bar of current) {
+      if (barLives.has(bar)) continue;
+      const barLife = roomLife.child();
+      barLife.observe(bar, styleChanges, check);
+      barLife.size(bar, check);
+      barLife.on(bar, "transitionend", check);
+      barLife.on(bar, "animationend", check);
+      const parent = bar.parentElement;
+      if (parent && parent !== body) barLife.observe(parent, { childList: true }, barsChanged);
+      barLives.set(bar, barLife);
+    }
+  };
+  const barsChanged = (records: readonly MutationRecord[]) => {
+    if (!records.some(r => [...r.addedNodes].some(isBar) || [...r.removedNodes].some(isBar))) return;
+    watchBars();
+    check();
   };
   if (documentElement) roomLife.observe(documentElement, styleChanges, check);
   if (body) {
     roomLife.observe(body, styleChanges, check);
-    const hasToolbar = (list: NodeList) => [...list].some(node => node.nodeType === 1 && ((node as Element).matches?.(".mobile-toolbar") || Boolean((node as Element).querySelector?.(".mobile-toolbar"))));
-    roomLife.observe(body, { childList: true }, records => {
-      if (records.some(r => hasToolbar(r.addedNodes) || hasToolbar(r.removedNodes))) {
-        watchBar();
-        check();
-      }
-    });
+    roomLife.observe(body, { childList: true }, barsChanged);
   }
-  watchBar();
+  const container = win.document.querySelector(".app-container");
+  if (container) roomLife.observe(container, { childList: true }, barsChanged);
+  watchBars();
   return () => roomLife.end();
 }
 
