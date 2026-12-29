@@ -28,6 +28,10 @@ In a team workspace, Orbit also checks the team’s private folder setting. Priv
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
+## Team chats with AlphainO
+
+Choose **New team chat** to share a new text conversation under your name. Only your own local AlphainO answers; teammates can read but not continue your chat. Private conversations, personal instructions, drafts and files are not copied. See [What the others see of you](../../docs/guide/join.md#what-the-others-see-of-you).
+
 ## Words you have not sent
 
 What you type into a comment, a reply, a title or a description goes to this device with every change, before you send or save it. If Obsidian is ended or its web view crashes, the words are back in the same field. A word that an input method was still composing comes back as the letters that stood there. Nothing is sent by itself.

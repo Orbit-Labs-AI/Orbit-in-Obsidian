@@ -55,8 +55,8 @@
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 静默本机写入 |
-| 权限 | 本人或 Agent；依赖服务 `net` |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `net` |
 | 所属功能 | `model.own-server` |
 
 #### 输入
@@ -407,6 +407,39 @@
   }
 }
 ```
+
+### 保存模型服务检查结果 (`model.record-server-check`)
+
+仅由 Orbit 在这台设备上保存刚刚查询到的模型列表或检查结果。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+| `revision` | `integer (>= 1)` | 是 | — |
+| `models` | `array<object> (<= 200)` | 否 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | 是 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 这台设备上没有这个模型服务了。 |
+| `not-allowed` | 只有 Orbit 能保存检查结果。 |
 
 ### 为一次请求预留额度 (`model.reserve-request`)
 

@@ -55,8 +55,8 @@ Asks the server which models it has and notes them. Nothing of your notes is sen
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person or agent; uses `net` |
+| Kind | External action |
+| Rights | Person only; uses `net` |
 | Feature | `model.own-server` |
 
 #### Input
@@ -407,6 +407,39 @@ Review the licence and size of EmbeddingGemma 2, download and enable it after co
   }
 }
 ```
+
+### Save a model server check (`model.record-server-check`)
+
+Only Orbit can save the model list or problem from the check on this device.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+| `revision` | `integer (>= 1)` | Yes | — |
+| `models` | `array<object> (<= 200)` | No | — |
+| `trouble` | `enum: unreachable \| refused \| no-list` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | Yes | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `gone` | This model server is no longer on this device. |
+| `not-allowed` | Only Orbit can save a check result. |
 
 ### Reserve what a request can cost (`model.reserve-request`)
 

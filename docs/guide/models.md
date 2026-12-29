@@ -28,6 +28,8 @@ Under **Model and accounts**, choose **Check the local search model** on the **S
 
 Review what leaves your notes before any question is sent.
 
+On a computer, you can use a configured local server without a cloud subscription or API key if the server accepts requests without a key. Only you can check its model list. That check sends no notes and does not give permission to send content. Choose a model and agree separately for each use, such as answering questions or searching.
+
 Press **Read and decide** on **Agents** to open **Who receives what you ask**. It names the provider, model, address, paying account, price per million tokens (or notes when the price is unknown), and your limits. For Google, it also notes that on the free tier Google may use sent content to improve its products, because Orbit cannot tell which tier your key uses. Press **Agree** to allow sending.
 
 Any change to the address, model, account, key, price, or notice wording ends the old permission and asks again, showing **What you read last time**. Open the provider link in the summary sentence and press **Stop sending** to withdraw permission at any time; an agent can withdraw permission, too, while only you can grant it again.

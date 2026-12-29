@@ -200,8 +200,14 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
             : fill(["已新建“{path}”", "Created “{path}”"], { path: asWritten(out.path) }),
           action: {
             label: ["撤回", "Take back"],
-            onPress: from => {
-              void Promise.resolve(stay.call(undoTemplate, { run: out.run, path: out.path }, { press: screen.pressed(from.event) })).catch((err: unknown) => ground.report(err));
+            onPress: async from => {
+              const done = new AbortController();
+              try {
+                const caller = ui.stay(AbortSignal.any([context.signal, done.signal]));
+                await caller.call(undoTemplate, { run: out.run, path: out.path }, { press: ui.pressed(from.event) });
+              } finally {
+                done.abort();
+              }
             },
           },
           lasting: true,

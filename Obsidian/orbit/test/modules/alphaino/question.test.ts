@@ -24,6 +24,25 @@ test("what the person asks of every answer stands before the material and outsid
   doesNotMatch(ask(plain), /Keep the answer short|Answer in detail|written down/);
 });
 
+test("model prompts redact named subscription credentials and provider keys in otherwise readable material", { tags: ["context.privacy", "alphaino.chat"] }, () => {
+  const token = "synthetic".repeat(3);
+  const prompt = questionFor({ answer: "reply" }, packet([source({ text: JSON.stringify({ refresh_token: token, state: "available" }) })]),
+    { ...plain, instructions: "Bearer " + token });
+  strictEqual(prompt.includes(token), false);
+  match(prompt, /available/);
+  match(prompt, /\[redacted\]/);
+});
+
+test("provider-prefixed keys and OAuth values in a source never reach the outgoing prompt", { tags: ["context.privacy", "alphaino.chat"] }, () => {
+  const payload = "synthetic".repeat(3);
+  const names = ["OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_REFRESH_TOKEN", "OAUTH_ACCESS_TOKEN", "oauth_token", "subscription_token"];
+  const text = [...names.map(name => name + "=" + payload), "ya29." + payload, "1//0g" + payload, "Harbour"].join("\n");
+  const prompt = questionFor({ answer: "reply" }, packet([source({ text })]), plain);
+  strictEqual(prompt.includes(payload), false);
+  strictEqual(prompt.split("[redacted]").length - 1, names.length + 2);
+  match(prompt, /Harbour/);
+});
+
 test("what is private is read only for an answer that stays in a private place", { tags: ["context.privacy"] }, () => {
   const secret = source({ id: "S3", address: "file:salaries", private: true, why: "chosen", text: "Ada earns 12." });
   const shared = questionFor({ answer: "reply" }, packet([source({}), secret]), plain);
