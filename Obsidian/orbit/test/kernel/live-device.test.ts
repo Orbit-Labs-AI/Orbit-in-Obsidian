@@ -13,6 +13,30 @@ const reason = (wanted: string) => (error: unknown): boolean => {
   return true;
 };
 
+test("a used plan cannot recreate a device record after deletion", { tags: ["ops.dispatch"] }, async () => {
+  const rows = collection({ id: "local.rows", feature: "local.rows", place: "device", key: { id: key("row") }, fields: { title: text(50) } });
+  const spec = { name: words("local"), what: words("local"), feature: "local.rows", does: "write", silent: true, agent: "may" } as const;
+  const add = operation({ ...spec, id: "local.add", input: shape({}), output: key("row"), writes: [writes(rows, { create: true })] });
+  const remove = operation({ ...spec, id: "local.remove", input: shape({ id: key("row") }), writes: [writes(rows, { delete: true })] });
+  const of = contract({ id: "local", collections: [rows], operations: { add, remove } });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    add: tx => tx.create(rows, { title: "example" }),
+    remove: (tx, { id }) => tx.delete(rows, id),
+  } })) }) }]);
+  const { me } = await device.open();
+  const { plan, out: id } = await world.finish(me.call(add, {}, { dry: true }));
+  const confirm = () => world.finish(me.call(add, {}, { plan: plan!.seal }));
+  strictEqual((await confirm()).out, id);
+  await world.finish(me.call(remove, { id }, { expect: me.get(rows, id)!.$.revision }));
+  await rejects(confirm(), reason("plan-changed"));
+  strictEqual(me.get(rows, id), undefined);
+  const fresh = (await world.finish(me.call(add, {}, { dry: true }))).plan!.seal;
+  const results = await world.finish(Promise.allSettled([1, 2].map(() => me.call(add, {}, { plan: fresh }))));
+  deepStrictEqual(results.map(r => r.status === "fulfilled" ? "created" : r.reason.code).sort(), ["created", "plan-changed"]);
+  strictEqual([...me.all(rows)].length, 1);
+  await device.close();
+});
+
 test("a watched answer follows writes, updates and deletions in a device collection once per act and preserves the local caller", async () => {
   for (const place of ["space", "device"] as const) {
     const rows = collection({

@@ -1,15 +1,15 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
-import { kernel, type Host } from "./kernel.ts";
-import { busy, changed, failed, lost, type Tell } from "./messages.ts";
+import { kernel, localDisk, type Host } from "./kernel.ts";
+import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void): Disk["watch"] {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
   const notify = (path: string) => {
@@ -27,7 +27,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
   return (changed, signal) => {
     if (signal.aborted) return;
     report = changed;
-    time.woke(() => changed(), signal);
+    time.woke(() => { arrived(); changed(); }, signal);
     signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
 }
@@ -35,6 +35,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;
 }
 
@@ -106,16 +107,25 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const time = clock(window, document, lifetime.signal, place.mobile);
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
-      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay on this device.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。" });
+      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
+        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
       options.restart();
     });
     const observe = watch(app, time, lifetime.signal, status.arrived);
     const space = await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
-    const files = await recover(storage, memory.local, () => tell(changed));
-    const identity = await device(memory.local, async (id, why) => {
+    const vault = app.vault as { getConfig?(key: string): unknown };
+    let userName: unknown;
+    try { userName = vault.getConfig?.("userName"); }
+    catch { userName = undefined; }
+    const who = await person(memory.local, userName, options.language);
+    const id = setup.person ?? who.id;
+    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
+    const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
+    if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
+    const files = await recover(storage, local, () => tell(changed), space.kind, tell);
+    const identity = await device(local, async (id, why) => {
       await memory.registration?.remember(id);
       if (why === "copied" && !signal.aborted) {
         tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
@@ -131,21 +141,18 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
-      async list(folder) {
+      async list(folder, _, also) {
         const before = cleanBefore;
         cleanBefore = undefined;
-        return files.list(folder, before);
+        return files.list(folder, before, also);
       },
     };
-    const vault = app.vault as { getConfig?(key: string): unknown };
-    let userName: unknown;
-    try { userName = vault.getConfig?.("userName"); }
-    catch { userName = undefined; }
     const host: Running["host"] = {
-      person: await person(memory.local, userName, options.language),
-      ...offline(disk),
+      person: { ...who, id }, profile: account,
+      ...offline(disk, () => options.carrier ?? setup.environment?.carrier ?? "folder"),
       ...(memory.versions && { versions: memory.versions }),
-      local: memory.local, device: identity, clock: time,
+      local, device: identity, clock: time,
+      privacy: { tell },
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();

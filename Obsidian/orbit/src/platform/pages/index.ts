@@ -1,5 +1,5 @@
 export * from "./contract.ts";
-export { bare, cursorBehindSplit, diffKeys, inFile, inStyle, minimalChanges, patchRaw, plain, smallestChange, styleOf, takeBack, type DiffHunk, type TextChange, type TextStyle } from "./text.ts";
+export { bare, cursorBehindSplit, inFile, inStyle, minimalChanges, patchRaw, plain, smallestChange, styleOf, takeBack, type TextChange, type TextStyle } from "./text.ts";
 export { bothVersions, clashKeys, clashRecord, deviceClashes, pagesModule, versionsOf, type ClashStore } from "./clash.ts";
 export { joinPages, type Clash, type JoinFn, type JoinResult } from "./join.ts";
 export { PageRestEmitter } from "./rest.ts";

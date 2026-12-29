@@ -80,7 +80,12 @@ export default class OrbitPlugin extends Plugin {
         get carrier() { return services.surroundings.service.carrier; },
       } });
       this.register(() => tab.dispose());
-      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
+      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
+        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        report: (where, error) => {
+          void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
+        },
+      });
       return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor };
     });
     const restart = () => {
@@ -98,7 +103,7 @@ export default class OrbitPlugin extends Plugin {
         }
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
+        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);

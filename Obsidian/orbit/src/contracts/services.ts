@@ -33,6 +33,33 @@ export const net: Service<Net> = service<Net>("net", {
   zh: "此设备当前无法访问网络。",
 }, "named");
 
+type OperationCheckedPress = Gesture;
+
+export interface WebRequest {
+  readonly url: string;
+  readonly press?: OperationCheckedPress | undefined;
+  readonly kind: "head" | "page" | "picture";
+  readonly most: number;
+}
+
+export type WebRoute = "direct" | "verified" | "http" | "http-verified" | "socks5" | "socks5-verified" | "phone";
+
+export interface WebResponse extends NetResponse {
+  readonly route: readonly WebRoute[];
+  readonly unchecked?: { readonly en: string; readonly zh: string };
+}
+
+export interface Web {
+  readonly online: boolean;
+  readonly needsPress: boolean;
+  fetch(request: WebRequest, signal: AbortSignal): Promise<WebResponse>;
+}
+
+export const web: Service<Web> = service<Web>("web", {
+  en: "Public web pages are unavailable on this device.",
+  zh: "此设备无法访问公开网页。",
+}, "named");
+
 export interface Secrets {
   get(name: string): Promise<string | undefined>;
   set(name: string, value: string | null): Promise<void>;
