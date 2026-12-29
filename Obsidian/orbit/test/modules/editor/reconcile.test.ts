@@ -245,13 +245,14 @@ test("indents keeps Tab inside lists and releases Tab outside lists, while Mod-E
   const esc = allBindings.findLast(b => b.key === "Escape");
   assert.ok(modEnter?.run && esc?.run);
 
-  plain.view.composing = true;
+  const view = plain.view as unknown as { composing: boolean };
+  view.composing = true;
   assert.equal(modEnter.run(plain.view), false);
   assert.equal(esc.run(plain.view), false);
   assert.equal(submitted, 0);
   assert.equal(escaped, 0);
 
-  plain.view.composing = false;
+  view.composing = false;
   assert.equal(modEnter.run(plain.view), true);
   assert.equal(esc.run(plain.view), true);
   assert.equal(submitted, 1);
