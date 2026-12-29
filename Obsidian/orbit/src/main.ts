@@ -1,4 +1,5 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -32,6 +33,39 @@ export default class OrbitPlugin extends Plugin {
   #diagrams: ObsidianDiagramRuntime | undefined;
   #diagramStop: (() => void) | undefined;
   #closing: Promise<void> | undefined;
+  #clearWarning: (() => void) | undefined;
+
+  #watchSync(shell: Shell, services: HostServicesRuntime, language: "zh" | "en") {
+    const warning = shell.host.pageWarning;
+    if (!warning) return;
+    let told = false, notice: Notice | undefined;
+    const clear = () => { notice?.hide(); notice = undefined; warning.value = null; };
+    const update = (report: ObsidianSyncReport) => {
+      if (!report.otherTypesOff && notice) { notice.hide(); notice = undefined; }
+      if (report.phase !== "failed" && report.phase !== "paused") return clear();
+      const action = report.canEnableOtherTypes ? enableObsidianSyncOtherTypes : report.canOpenSettings ? openObsidianSyncSettings : null;
+      if (report.otherTypesOff && !told) {
+        told = true;
+        notice = new Notice(report.summary[language], 10_000);
+      }
+      const shown = warning.peek();
+      if (shown?.text[1] === report.summary.en && shown.action?.label[1] === action?.name.en) return;
+      warning.value = {
+        text: [report.summary.zh, report.summary.en],
+        ...action && { action: {
+          label: [action.name.zh, action.name.en],
+          onPress: ({ event }) => {
+            const press = shell.pressed(event);
+            if (press && this.running) return this.running.orbit.me.call(action, {}, { press });
+          },
+        } },
+      };
+    };
+    const stop = services.obsidianSync.watch(update);
+    const active = this.app.workspace.on("active-leaf-change", () => services.obsidianSync.refreshOnline());
+    this.#clearWarning = () => { this.app.workspace.offref(active); stop(); clear(); };
+    update(services.obsidianSync.inspect());
+  }
 
   override async onload() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
@@ -78,6 +112,7 @@ export default class OrbitPlugin extends Plugin {
         registerEditorExtension: extension => this.registerEditorExtension(extension),
       });
       this.#services = services;
+      this.#watchSync(shell, services, language);
       this.#pages = pages;
       const tab = createObsidianSettingsTab(this.app, this, { device: {
         form: services.desktop ? "computer" : "phone",
@@ -115,7 +150,7 @@ export default class OrbitPlugin extends Plugin {
         }
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
@@ -174,6 +209,8 @@ export default class OrbitPlugin extends Plugin {
   override onExternalSettingsChange() { void this.exportModule?.onExternalSettingsChange(); }
 
   close(): Promise<void> {
+    this.#clearWarning?.();
+    this.#clearWarning = undefined;
     this.running = undefined;
     this.#diagramStop?.();
     this.#diagramStop = undefined;

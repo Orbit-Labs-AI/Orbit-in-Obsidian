@@ -102,6 +102,13 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
 
   assert.equal(ctrl.service.form, "computer");
   assert.equal(ctrl.service.carrier, "git");
+  const plugin = fakeApp.internalPlugins.plugins.sync;
+  plugin.enabled = true;
+  assert.equal(ctrl.service.carrier, "git");
+  Object.assign(plugin, { instance: { initialized: true, vaultId: "test", getRemoteVaultId: () => "test" } });
+  assert.equal(ctrl.service.carrier, "obsidian-sync");
+  plugin.enabled = false;
+  assert.equal(ctrl.service.carrier, "git");
   assert.equal(ctrl.service.fontSize, 17);
   assert.equal(ctrl.service.reducedMotion, false);
 
