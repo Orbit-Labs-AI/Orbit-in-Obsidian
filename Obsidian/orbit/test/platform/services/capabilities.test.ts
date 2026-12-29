@@ -10,6 +10,7 @@ const gesture = {} as Gesture;
 test("a tablet has the phone's routes, while Windows runs Git but cannot promise a directory flush", () => {
   for (const device of ["tablet", "phone"] as const) {
     assert.equal(platformException("cli", device)?.kind, "no");
+    assert.equal(platformException("banners", device)?.kind, "another way");
     assert.equal(platformException("link", device), undefined);
     assert.equal(platformException("themes", device), undefined);
     assert.match(platformException("git", device)!.says.en, /Obsidian Sync/);
@@ -20,6 +21,7 @@ test("a tablet has the phone's routes, while Windows runs Git but cannot promise
     assert.equal(platformException("git", device), undefined);
     assert.equal(platformException("themes", device), undefined);
     assert.equal(platformException("cli", device), undefined);
+    assert.equal(platformException("banners", device), undefined);
     assert.equal(platformException("disk", device)?.kind, device === "windows" ? "another way" : undefined);
   }
 });

@@ -245,13 +245,20 @@ export const dependencyGraph: readonly Proof[] = [
     assert.match((await listed())[0]!, /^Ship TideLog 2\.4 offline-first sync release/);
   } },
   { name: "red is only what is late already and the contradiction to settle first, and the sentence leads from one to the next", async run({ screen }) {
+    await screen.run(() => {
+      const today = new Date(orbit.ugly().today + "T12:00:00").getTime();
+      orbit.host.clock.now = () => today;
+    });
     const red = () => screen.run(root => {
-      const probe = document.createElement("i"), whole = document.querySelector(root)!;
+      const probe = document.createElement("i"), overdue = document.createElement("time"), whole = document.querySelector(root)!;
       probe.style.color = "var(--orbit-crit)";
-      whole.append(probe);
-      const crit = getComputedStyle(probe).color;
+      overdue.className = "orbit orbit-time";
+      overdue.dataset.tone = "crit";
+      whole.append(probe, overdue);
+      const crit = getComputedStyle(probe).color, redText = new Set([crit, getComputedStyle(overdue).color]);
       probe.remove();
-      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : getComputedStyle(at).color === crit && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-head`)?.getAttribute("class")))];
+      overdue.remove();
+      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : redText.has(getComputedStyle(at).color) && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-head`)?.getAttribute("class")))];
     }, root);
     await open(screen, 1440);
     assert.deepEqual(await red(), ["U-006", "U-002"], "three days late, and a parent that is due before its own subtask");
