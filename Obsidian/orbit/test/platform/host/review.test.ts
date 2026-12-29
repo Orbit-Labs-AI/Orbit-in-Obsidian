@@ -743,7 +743,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { attachRole } = await import("../../../src/platform/host/role.ts");
   const { contract, give, implement } = await import("../../../src/kernel/index.ts");
   const { identityReads } = await import("../../../src/contracts/identity.ts");
-  const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
+  const { approvedBuilds, handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
   const { SigningWorld } = await import("../../kit/world/platform/keys.ts");
   const { verifiedGit } = await import("../../modules/guard/team-fixtures.ts");
@@ -802,8 +802,9 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
     }
   };
   const stamp = async ({ orbit, person }: Device): Promise<Stamp> => {
-    const { act, n, at, by, device } = await world.finish(orbit.store.commit({ by: { person }, op: "test.wrote", via: "window", do: [] }));
-    owners.set(device, person);
+    owners.set(orbit.store.device, person);
+    const build = orbit.store.table(approvedBuilds).change("plugin:" + (owners.size + world.now), { pluginId: "demo" }, true);
+    const { act, n, at, by, device } = await world.finish(orbit.store.commit({ by: { person }, op: "test.wrote", via: "window", do: [build] }));
     return { act, n, at, by, device };
   };
   const first = await stamp(alice);

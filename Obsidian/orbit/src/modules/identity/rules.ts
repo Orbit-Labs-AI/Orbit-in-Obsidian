@@ -1,5 +1,5 @@
 import { readReceipt } from "../../contracts/git-backup.ts";
-import { card as cardType, heardRoom } from "../../contracts/identity.ts";
+import { card as cardType, heardRoom, seenRoom } from "../../contracts/identity.ts";
 import { oldAgentDisplayName, oldDisplayName, oldFromOf, oldName } from "./old-authors.ts";
 import { ME } from "./legacy.ts";
 export { oldDisplayName, oldName } from "./old-authors.ts";
@@ -140,7 +140,10 @@ export class Proven {
     const said = (await fits("identity", signed)) ? readJson(signed.line) : null;
     if (!said) return null;
     const checked = cardType.check(Object.fromEntries(Object.keys(cardType.fields).map(name => [name, said[name]])));
-    return checked.ok && checked.value.key === signed.key ? new Proven(checked.value, [signed.signature], [checked.value]) : null;
+    if (!checked.ok || checked.value.key !== signed.key) return null;
+    return Object.values(checked.value.until ?? {}).every(seen => Seen.valid(seen.acts))
+      ? new Proven(checked.value, [signed.signature], [checked.value])
+      : null;
   }
 
   static together(versions: readonly Proven[]): Proven | undefined {
@@ -233,11 +236,11 @@ const seenOf = (list: List, me: Me, key: KeyText, person: PersonId | null = me.p
 export function arrived(list: List, me: Me, found: Found, key: KeyText, acts: Seen, signed: readonly { readonly key: KeyText | null; readonly device: DeviceId; readonly person: PersonId; readonly sum: string }[], late = false): SeenActs {
   const row = list.get(key), card = row?.card ?? found.get(key)?.card;
   if (!card || row?.answer === "no") return unnamed;
-  const cut = late ? [] : removals(list, me, key, card.person), before = late && row ? new Map(list).set(key, { ...row, gone: false }) : list;
+  const runs = acts.toString(), cut = late ? [] : removals(list, me, key, card.person), before = late && row ? new Map(list).set(key, { ...row, gone: false }) : list;
   return {
-    acts: acts.toString().split(";").slice(-5_000).join(";"),
+    acts: runs.length <= seenRoom.acts ? runs : runs.slice(0, Math.max(0, runs.lastIndexOf(",", seenRoom.acts), runs.lastIndexOf(";", seenRoom.acts))),
     sums: signed.filter(one => one.person === card.person && (one.key === key ? one.device === card.device && cut.every(seen => seen.sums.includes(one.sum))
-      : one.key !== null && one.key !== me.key && list.get(one.key)?.answer !== "yes" && [list, before].some(at => signedFor(at, me, found, one.key!, one.device, one.person, one)))).map(one => one.sum).slice(-5_000),
+      : one.key !== null && one.key !== me.key && list.get(one.key)?.answer !== "yes" && [list, before].some(at => signedFor(at, me, found, one.key!, one.device, one.person, one)))).map(one => one.sum).slice(0, seenRoom.sums),
     ...late && { late },
   };
 }

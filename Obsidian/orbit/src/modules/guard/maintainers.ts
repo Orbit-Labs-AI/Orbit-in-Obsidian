@@ -450,7 +450,7 @@ export function createMaintainersPart(
         const author = act.personal || !act.known ? "" : resolveCanonical(act.person);
         return added.includes(author) || act.counts && removed.includes(author);
       }).map(act => act.sum))];
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(-MAX_PINNED), ...(erased.length ? { erased } : {}) };
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(0, MAX_PINNED), ...(erased.length ? { erased } : {}) };
       termsPatch = patch;
     }
 

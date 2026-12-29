@@ -1,6 +1,9 @@
 import { deepStrictEqual, equal, notEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { seenActs, type Card } from "../../../src/contracts/identity.ts";
+import { Seen } from "../../../src/kernel/index.ts";
 import { Judge } from "../../../src/modules/access/judge.ts";
+import * as rules from "../../../src/modules/identity/rules.ts";
 import { createHarness, orbit, type Seat } from "./exam-harness.ts";
 
 const { access: { localRights, places }, comment: { comments }, guardTeam: { approvedBuilds }, identity: { devices, known, removeDevice, unlinkRecords } } = orbit;
@@ -105,6 +108,71 @@ test("neither an unsigned file nor a leap in the numbers makes an act count that
     notEqual(seat.maint().maintained(stampOf(after)), true, seat.name);
   }
   deepStrictEqual(["After", "Unsigned", "Again", "Nobody"].map(path => ruleOf(cold, path)), [undefined, undefined, undefined, undefined], "a device that hears all of it at the end and in reverse");
+});
+
+test("a flood of acts neither keeps a stolen device from being removed nor pushes out what the team rests on", { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh } = createHarness(t, "dev23-team");
+  const stolen = await openSeat("admin", "Admin-1"), mine = await openSeat("admin", "Admin-2");
+  await trustMesh(stolen, mine);
+  for (const path of ["Junk", "More", "Most"]) await rule(stolen, path);
+  await mine.receive(stolen.files());
+  const junk = new Set((await mine.store.teamActs()).map((act: any) => act.sum));
+  await stolen.handOver({ add: ["bob"] });
+  await mine.receive(stolen.files());
+  const acts = await mine.store.teamActs();
+  equal(junk.has(acts[0].sum), false, "the roster stands before the rules that were there first");
+
+  const me = { key: "k".repeat(43), device: "here", person: "ann" }, key = "s".repeat(43), card: Card = { n: 1, key, device: "gone", person: "ann", name: "Old", form: "computer", called: "", agents: [], knows: [], gone: [] };
+  const list = rules.begin(me, { name: "New", form: "computer", called: "Ann" }).set(key, { ...rules.blank(key, card), answer: "yes", whose: "ann" });
+  const gaps = Seen.from("run:" + Array.from({ length: 30_000 }, (_, i) => `${2 * i + 1}-${2 * i + 1}`).join(",")), sum = (i: number) => String(i).padStart(32, "0");
+  const named = rules.arrived(list, me, new Map(), key, gaps, Array.from({ length: 6_000 }, (_, i) => ({ key, device: "gone", person: "ann", sum: sum(i) })));
+  equal(seenActs.check(named).ok, true, "it can be written down");
+  deepStrictEqual([named.sums[0], named.sums.length, Seen.from(named.acts).has("run.1"), Seen.from(named.acts).has("run.2")], [sum(0), 5_000, true, false]);
+});
+
+test("malformed until.acts in a stranger's concurrent signed cards neither block removal nor trust", { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh } = createHarness(t, "dev23-team");
+  const mine = await openSeat("admin", "Admin-1"), stolen = await openSeat("admin", "Stolen-Laptop"), carol = await openSeat("carol", "Carol-1");
+  await trustMesh(mine, stolen);
+  const evil = await openSeat("mallory", "Evil-Stranger"), baseCard = JSON.parse(evil.orbit.me.get(devices, evil.host.key).line);
+  const signCard = (n: number, acts: string) => evil.host.sign("identity", JSON.stringify({
+    ...baseCard, n: baseCard.n + n, gone: [stolen.host.key], until: { [stolen.host.key]: { acts, sums: [] } },
+  }));
+  const sigA = await signCard(1, "malformed-a"), sigB = await signCard(2, "malformed-b");
+  const drop = (writer: string, sig: { line: string; signature: string }) => evil.rawAct({
+    v: 1, act: writer + ".1", n: 100, at: "2026-01-01T00:00:00.000Z", device: evil.host.id, by: { person: evil.person }, via: "window", op: "identity.set-device",
+    do: [{ in: devices.id, id: evil.host.key, made: true, seen: [], set: { line: sig.line, signature: sig.signature } }],
+  }, { unsigned: true });
+  await mine.receive([await drop("aaaaaaaaaaaa", sigA), await drop("bbbbbbbbbbbb", sigB), ...carol.files()]);
+  await mine.remove(stolen.host.key);
+  equal(mine.identity().owner(stolen.host.key)?.standing, "gone", "honest admin still removes the stolen laptop");
+  await mine.trust(carol);
+  equal(mine.identity().owner(carol.host.key)?.standing, "alive", "honest admin still trusts a colleague");
+});
+
+test("a peer card with malformed until.acts is refused by Proven.read and never crashes author()", { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh, syncAll } = createHarness(t, "dev23-team");
+  const bob1 = await openSeat("bob", "Bob-1"), bob2 = await openSeat("bob", "Bob-2"), carol = await openSeat("carol", "Carol-1");
+  await trustMesh(bob1, bob2, carol);
+  const act = await bob1.store.commit({ by: { person: "bob" }, op: "comment.create", via: "window", do: [bob1.store.table(comments).change("c:1", { said: { text: "hi", names: [] } }, true)] });
+  const stamp = { act: act.act, n: act.n, at: act.at, device: bob1.host.id, by: { person: "bob" } };
+  await syncAll(bob1, bob2, carol);
+
+  const baseCard = JSON.parse(bob2.orbit.me.get(devices, bob2.host.key).line);
+  for (const bad of ["not-valid", "writer", ":1-2", "w:0-1", "w:3-2", "w:1.5-2", "w:1-2-3"]) {
+    const badCard = { ...baseCard, n: baseCard.n + 1, gone: [bob1.host.key], until: { [bob1.host.key]: { acts: bad, sums: [] } } };
+    equal(await rules.Proven.read(await bob2.host.sign("identity", JSON.stringify(badCard))), null, "Proven.read refuses " + bad);
+  }
+  const badCard = { ...baseCard, n: baseCard.n + 1, gone: [bob1.host.key], until: { [bob1.host.key]: { acts: "not-valid", sums: [] } } };
+  const sig = await bob2.host.sign("identity", JSON.stringify(badCard));
+  await bob2.store.commit({ by: { person: "bob" }, op: "identity.set-device", via: "window", do: [bob2.store.table(devices).change(bob2.host.key, { line: sig.line, signature: sig.signature })] });
+  await carol.receive(bob2.files());
+  carol.identity().author(stamp);
+
+  deepStrictEqual([...Seen.from("good:1-3;missingcolon;w:4;:5-6;x:0-2;y:5-4;z:1.5-2;bad:1-2-3;good:5-6").runs()], [["good", 1, 3], ["good", 5, 6]]);
+  equal(Seen.valid(""), true);
+  equal(Seen.valid("run:1-3,5-5;other:2-4"), true);
+  equal(Seen.valid("run:3-2"), false);
 });
 
 test("an agent has none of its maintainer's rights over folders, notes and what the team does with them", { tags: ["access.check"] }, () => {
