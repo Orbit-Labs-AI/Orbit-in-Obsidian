@@ -1,9 +1,10 @@
 import { watchPoint } from "../../shared/points.ts";
 import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
+import { members as membersPoint } from "../../contracts/identity.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
-import { askDialogDraw, openAskOperation, type MemberRoster } from "./ask-dialog.ts";
+import { askDialogDraw, openAskOperation } from "./ask-dialog.ts";
 import { reviewBoardCode } from "./board-kind.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
@@ -22,13 +23,15 @@ import { reviewReferences } from "./reference.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
-const makeReview = (members: Roster, roster: MemberRoster) => implement(reviewModule, context => {
+const makeReview = (given?: Roster) => implement(reviewModule, context => {
   const register = watchPoint(context, fileRegister);
+  const watched = given ? undefined : watchPoint(context, membersPoint);
+  const roster: Roster = given ?? (() => context.workspace.kind === "solo" ? [] : watched?.now?.list());
   const getRegister = async (): Promise<FileRegister | undefined> => {
     await register.ready;
     return register.now;
   };
-  const reads = new Reviews(context, getRegister, members), names = new Names(context), panes = createPaneController();
+  const reads = new Reviews(context, getRegister, roster), names = new Names(context), panes = createPaneController();
 
   if (context.has(screens)) {
     const ui = context.use(screens);
@@ -59,11 +62,6 @@ const makeReview = (members: Roster, roster: MemberRoster) => implement(reviewMo
   };
 });
 
-export const reviewFor = (members: Roster) => makeReview(members, members);
+export const reviewFor = (members: Roster) => makeReview(members);
 
-export const reviewWithRoster = (roster: MemberRoster = () => []) => makeReview(
-  () => roster().map(member => ({ key: member.key, name: member.name, ids: member.ids ?? [], also: [], left: member.left ?? false })),
-  roster,
-);
-
-export default reviewWithRoster();
+export default makeReview();

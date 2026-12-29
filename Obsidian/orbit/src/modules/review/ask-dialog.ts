@@ -2,9 +2,11 @@ import {
   askDialog, checkReview, enoughApprovals, enoughs, openAsk, reopenReview, reviewModule, submitReview, updateReview,
   type Enough, type ReviewCheckOutput, type ReviewKey,
 } from "../../contracts/review.ts";
+import { members as membersPoint } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Day, type Draw, type Implementation, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { readYaml } from "../../shared/markdown/yaml.ts";
+import { watchPoint } from "../../shared/points.ts";
 import {
   ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, TextField, toast,
   type Option, type PickerOption, type Screens, type Words,
@@ -14,20 +16,13 @@ import { follow } from "./follow.ts";
 import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
 import { cleanPath, notePrivacy, readVaultFile, refuse } from "./state.ts";
+import type { Member, Roster } from "./team.ts";
 import { peopleOf } from "./told.ts";
-
-export interface AskMember {
-  readonly key: string;
-  readonly name: string;
-  readonly ids?: readonly string[];
-  readonly left?: boolean;
-}
-
-export type MemberRoster = () => readonly AskMember[];
 
 const WORDS = {
   who: ["由谁审阅", "Reviewers"],
   whoHint: ["选择一位或多位成员", "Choose one or more members"],
+  whoLoading: ["正在读取成员名单…", "Loading team members…"],
   whoSuggested: ["笔记属性中推荐", "Suggested by note"],
   whoMissing: ["请选择至少一位审阅人", "Choose at least one reviewer"],
   whoAnsweredLocked: ["已给出审阅意见的成员不能移除：{names}", "Reviewers who already answered cannot be removed: {names}"],
@@ -75,15 +70,15 @@ export function extractFrontmatterReviewers(raw: string): readonly string[] {
 }
 
 export function buildReviewerOptions(
-  members: readonly AskMember[],
+  members: readonly Member[],
   suggestedRaw: readonly string[],
   lockedAnswered: ReadonlySet<string>,
   me: string,
 ): readonly PickerOption[] {
   const norm = (s: string) => s.trim().toLowerCase();
   const wanted = new Set(suggestedRaw.map(norm));
-  const matchesSuggested = (m: AskMember) =>
-    wanted.has(norm(m.key)) || wanted.has(norm(m.name)) || (m.ids ?? []).some(id => wanted.has(norm(id)));
+  const matchesSuggested = (m: Member) =>
+    wanted.has(norm(m.key)) || wanted.has(norm(m.name)) || m.ids.some(id => wanted.has(norm(id)));
 
   const active = members.filter(m => !m.left || lockedAnswered.has(m.key));
   const sorted = [...active].sort((a, b) => {
@@ -133,7 +128,7 @@ function whyOf(error: unknown): Words {
   return error instanceof Refusal ? [error.says.zh, error.says.en] : WORDS.failed;
 }
 
-export function askDialogDraw(context: Context, reads: Reviews, names: Names, roster: MemberRoster = () => []): Draw {
+export function askDialogDraw(context: Context, reads: Reviews, names: Names, roster: Roster): Draw {
   return (screen, stay) => {
     mount(screen, stay, ({ life, ground }) => {
       const initial = (screen.input ?? {}) as Of<typeof openAsk.input>;
@@ -147,6 +142,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
       const enough = state<string>(initial.enough ?? "one");
       const current = state<ReviewCheckOutput | null>(null);
       const suggested = state<readonly string[]>([]);
+      const people = state<readonly Member[] | undefined>(roster());
       const problem = state<Words | null>(null);
       const lockedNotice = state<Words | null>(null);
       const busy = state(false);
@@ -202,7 +198,8 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
         }
       };
 
-      life.own(follow(stay, () => { void refresh(); }));
+      life.own(watchPoint(stay, membersPoint, () => { people.value = roster(); }).dispose);
+      life.own(follow(stay, () => { people.value = roster(); void refresh(); }));
       void refresh();
 
       const answeredSet = (): ReadonlySet<string> => {
@@ -312,12 +309,13 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
         const deleted = out?.fileState === "deleted";
         const mode = modeOf();
         const answered = answeredSet();
-        const rosterMap = new Map<string, AskMember>();
-        for (const m of roster()) rosterMap.set(m.key, m);
+        const members = people.value;
+        const rosterMap = new Map<string, Member>();
+        for (const m of members ?? []) rosterMap.set(m.key, m);
         for (const p of out?.people ?? []) {
           if (!rosterMap.has(p.person)) {
             const label = stay.say(names.of(p.person));
-            rosterMap.set(p.person, { key: p.person, name: label, left: p.is === "left" });
+            rosterMap.set(p.person, { key: p.person, name: label, ids: [], also: [], left: p.is === "left" });
           }
         }
         const options = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me);
@@ -325,23 +323,25 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
         if (lockedEvery && enough.peek() !== "every") enough.value = "every";
         const chosen = selected.value;
         const mainLabel = formatAskLabel(chosen, mode, stay.me, person => names.of(person));
-        const blocked = deleted ? WORDS.noteDeleted : !chosen.length ? WORDS.whoMissing : undefined;
+        const blocked = deleted ? WORDS.noteDeleted : members === undefined && !chosen.length ? WORDS.whoLoading : !chosen.length ? WORDS.whoMissing : undefined;
 
         return [
           deleted ? h(AlertBar, { key: "deleted", tone: "crit", text: WORDS.noteDeleted }) : null,
           problem.value ? h(AlertBar, { key: "problem", tone: "crit", text: problem.value }) : null,
           lockedNotice.value ? h(AlertBar, { key: "locked", tone: "warn", text: lockedNotice.value }) : null,
-          h(Picker, {
-            key: "people",
-            label: WORDS.who,
-            options,
-            selected,
-            multiple: true,
-            kind: "people",
-            workspace: "team",
-            searchable: true,
-            placeholder: WORDS.whoHint,
-          }),
+          members === undefined
+            ? h(AlertBar, { key: "people-loading", tone: "ink", text: WORDS.whoLoading })
+            : h(Picker, {
+                key: "people",
+                label: WORDS.who,
+                options,
+                selected,
+                multiple: true,
+                kind: "people",
+                workspace: "team",
+                searchable: true,
+                placeholder: WORDS.whoHint,
+              }),
           h(DateField, {
             key: "due",
             label: WORDS.due,
