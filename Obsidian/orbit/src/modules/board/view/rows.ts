@@ -86,7 +86,8 @@ export class Rows {
   lanes(): readonly Lane[] {
     const by = this.board.asked.value.group ?? "status", late = this.late.value, lateIn = (value: unknown) => { const n = late.get(value) ?? 0; return n > 0 && { more: fill(words.lateIn, { n }) } }
     if (by === "status") {
-      const lanes = Object.entries(statuses).map(([id, name]): Lane => ({ id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...lateIn(id) }))
+      const asked = !this.board.alone || this.board.people || this.items().some(row => row.item.status === "in-review")
+      const lanes = Object.entries(statuses).filter(([id]) => asked || id !== "in-review").map(([id, name]): Lane => ({ id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...lateIn(id) }))
       return this.items().some(row => row.item.status === "archived") ? [...lanes, { id: "archived", name: pair(archived) }] : lanes
     }
     return (this.board.shown.value?.groups ?? []).map((head): Lane => ({ id: String(head.value ?? ""), name: head.value === null ? noneOf(this.board, by) : asWritten(head.label), folded: head.empty, ...lateIn(head.value) }))

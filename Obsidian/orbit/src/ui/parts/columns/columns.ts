@@ -39,7 +39,7 @@ const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 3
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
-  below: ["下面还有 {count} 项", "{count} more below"], all: ["一共 {count} 项，到底了", "That is all {count}"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
+  below: ["下面还有 {count} 项", "{count} more below"], all: ["到底了", "That is all"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
   whole: ["全文", "Full name"], more: ["更多", "More"], move: ["移到…", "Move to…"], to: ["移到“{name}”", "Move to “{name}”"], is: ["现在就在这里", "It is here now"], add: ["新建", "Add"], unread: ["未读", "Unread"],
   lift: ["拿起“{name}”。左右键选一列，空格放下，Esc 取消。", "Picked up “{name}”. Left and right choose a column, Space drops it, Escape cancels."], back: ["没有移动", "Not moved"],
   wide: ["“{name}”宽 {n} 个字", "“{name}” is {n} letters wide"], least: ["“{name}”不能再窄了", "“{name}” can’t get narrower"], most: ["没有更多位置了，可以先收起别的列", "No more room; collapse another column first"], even: ["这里的列又平分位置", "These columns share the room again"],
@@ -138,12 +138,12 @@ const countOf = (list: readonly Card<Row>[]) => list.reduce((sum, card) => sum +
 /** Says how far the column goes, so that nobody takes the edge of the window for its end. */
 const Foot = component({
   id: "columns-foot", name: ["列底", "Foot of a column"], purpose: ["说明下面还有多少。", "Says how much there is below."], role: "none", keys: [], words: WORDS, states: {},
-  props: { lane: s.text(), count: s.number(), tracks: s.own<Live<ReadonlySet<Joined>>>(), at: s.own<Doing["at"]>(), page: s.own<() => number>() },
+  props: { lane: s.text(), tracks: s.own<Live<ReadonlySet<Joined>>>(), at: s.own<Doing["at"]>(), page: s.own<() => number>() },
 }, ui => {
   const { lane, tracks, page } = ui.props.peek(), mine = derived(() => [...tracks.value].filter(track => track.lane === lane));
   const below = derived(() => mine.value.reduce((sum, { long, cards }) => { const rest = long.rest.value, at = Math.floor(rest), cut = cards.value[at]; return sum + countOf(cards.value.slice(at + 1)) + (cut ? Math.ceil(cut.parts.length * (1 - rest + at)) : 0); }, 0));
-  return ({ at, count }) => createElement("div", { ...at("foot", { more: below.value > 0 }), onClick: () => { if (below.peek()) mine.peek()[0]?.long.scroll(page()); } },
-    below.value > 0 && createElement(Icon, { name: "arrow-down" }), ui.say(fill(below.value > 0 ? WORDS.below : WORDS.all, { count: below.value || count })));
+  return ({ at }) => createElement("div", { ...at("foot", { more: below.value > 0 }), onClick: () => { if (below.peek()) mine.peek()[0]?.long.scroll(page()); } },
+    below.value > 0 && createElement(Icon, { name: "arrow-down" }), ui.say(below.value > 0 ? fill(WORDS.below, { count: below.value }) : WORDS.all));
 });
 
 export const Columns = component({
@@ -510,6 +510,16 @@ export const Columns = component({
     };
   };
 
+  /** Which columns lie beyond an edge of the row of names: a sign stands there as long as there are any. */
+  const beyond = () => {
+    const bar = tabs.current;
+    if (!bar) return;
+    bar.toggleAttribute("data-before", bar.scrollLeft > 1);
+    bar.toggleAttribute("data-after", bar.scrollLeft < bar.scrollWidth - bar.clientWidth - 1);
+  };
+  const roll = (way: 1 | -1) => (event: Event) => { event.stopPropagation(); tabs.current?.scrollBy({ left: way * tabs.current.clientWidth * PAGE, behavior: "smooth" }); };
+  const sign = (side: "before" | "after") => createElement("span", { ...ui.at(`beyond-${side}`), "aria-hidden": "true", onClick: roll(side === "after" ? 1 : -1) }, createElement(Icon, { name: side === "after" ? "chevron-right" : "chevron-left" }));
+
   let begun = false, lastTab: string | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null;
   ui.drawn(() => {
     const at = root.current;
@@ -524,6 +534,7 @@ export const Columns = component({
     if (single.peek() && tabs.current) {
       const openLane = laidOut.peek()[0]?.lane.id ?? null;
       if (openLane !== null && openLane !== lastTab) { lastTab = openLane; showTab(openLane); }
+      beyond();
     } else lastTab = null;
     steps.settle();
   });
@@ -553,7 +564,7 @@ export const Columns = component({
         createElement("div", ui.at("body"), own.rows === 0 && createElement("p", ui.at("none"), ui.say("none")), own.sections.map(({ head, tracks }) => createElement("div", { ...ui.at("section"), key: head?.id ?? "\n" },
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
           createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
-        own.rows > 0 && createElement(Foot, { lane: lane.id, count: own.rows, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
+        own.rows > 0 && createElement(Foot, { lane: lane.id, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
         widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
     };
     return createElement("div", {
@@ -565,7 +576,7 @@ export const Columns = component({
     createElement("div", { ...ui.at("said"), role: "status", "data-unseen": "" }, said.value && inLanguage(said.value, language)),
     !rows.length ? createElement("div", ui.at("empty"), drawCell(ui.say, empty)) : [
       createElement("i", { ...ui.at("guard"), key: "before", ref: steps.before, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard }),
-      one && createElement("div", { ...ui.at("tabs"), key: "tabs", ref: tabs, role: "tablist", "aria-labelledby": ui.id("label") }, lanes.value.map(lane => head(lane, countOf(cardsIn(lane.id)), (shares.value.get(lane.id) ?? 0) > 0))),
+      one && createElement("div", { ...ui.at("tabs"), key: "tabs", ref: tabs, role: "tablist", "aria-labelledby": ui.id("label"), onScroll: beyond }, sign("before"), lanes.value.map(lane => head(lane, countOf(cardsIn(lane.id)), (shares.value.get(lane.id) ?? 0) > 0)), sign("after")),
       createElement("div", { ...ui.at("lanes"), key: "lanes" }, lanes.value.map(body)),
       guard(steps.after),
     ],
