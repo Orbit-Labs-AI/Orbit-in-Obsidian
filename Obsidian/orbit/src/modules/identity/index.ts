@@ -35,6 +35,7 @@ import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { cardOperations } from "./card/index.ts";
+import { directory } from "./team/members/list.ts";
 import { drawCard } from "./card/view.ts";
 import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
@@ -206,6 +207,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       context.emit(identityChanged, null, caller);
     });
 
+    const team = context.workspace.kind === "team", roster = directory(context, now, me);
     const reads: IdentityReads = {
       here() {
         const list = now(), own = list.get(me.key) ?? rules.begin(me, first).get(me.key)!;
@@ -332,11 +334,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             if (list) keep(tx, list, found);
           },
         },
-        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team: context.workspace.kind === "team", claimOf })),
+        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of })),
       },
       gives: {
         "identity.card": drawCard,
         "identity.reads": reads,
+        "identity.members": roster,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, language),

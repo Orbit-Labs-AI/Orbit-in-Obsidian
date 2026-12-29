@@ -508,7 +508,7 @@ export const memberFolders = collection({
 });
 
 /** The ID of somebody who hasn't joined carries his name, so every device makes the same one, and it can be read when his entry is gone. */
-export const idOfUsername = (username: string): PersonId => `gh-${username.trim().replace(/^@/, "").toLowerCase()}`;
+export const idOfUsername = personOfLogin;
 export const idOfName = (name: string): PersonId => `name:${name.trim().normalize("NFKC").toLowerCase()}`;
 
 /** What stands behind a name: a device that I confirmed; his own word; several devices that say it while I confirmed only another one; nobody yet; only a line in a note. */
@@ -811,8 +811,8 @@ export const identityModule = contract({
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
-  collections: [devices, known],
-  points: [cardLines, identityReads],
+  collections: [devices, memberFolders, groups, known, people],
+  points: [cardLines, members, identityReads],
   signals: [identityChanged],
   operations: {
     confirmDevice,
@@ -834,6 +834,7 @@ export const identityModule = contract({
   },
   gives: [
     cardDialog,
+    give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
     overview,
     page,

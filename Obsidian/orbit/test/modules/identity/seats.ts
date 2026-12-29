@@ -10,6 +10,7 @@ import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 let seats = 0;
 
 export interface SeatOptions {
+  readonly team?: boolean;
   readonly form?: Card["form"];
   readonly unsigned?: boolean;
   readonly language?: "zh" | "en";
@@ -17,6 +18,7 @@ export interface SeatOptions {
 }
 
 export class Seat {
+  readonly team: boolean;
   readonly name: string;
   readonly form: Card["form"];
   readonly unsigned: boolean;
@@ -34,6 +36,7 @@ export class Seat {
   renewCalls: ("team" | "removed" | "copied" | "person")[] = [];
 
   private constructor(name: string, options: SeatOptions) {
+    this.team = !!options.team;
     this.name = name;
     this.form = options.form ?? "computer";
     this.unsigned = !!options.unsigned;
@@ -89,7 +92,7 @@ export class Seat {
       },
       [module],
       {
-        workspace: { kind: "solo", name: "Vault" },
+        workspace: { kind: this.team ? "team" : "solo", name: "Vault" },
         language: this.language,
         person: this.person,
         services: deviceServices(host, { name: this.name, form: this.form, called: this.called }),
