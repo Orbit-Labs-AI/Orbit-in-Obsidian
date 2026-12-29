@@ -169,7 +169,7 @@ describe("board-begun proofs in Chrome on the real kernel", { concurrency: 2 }, 
       await press(screen, "Show", ".orbit-page-body .orbit-alert-bar")
       await until(screen, "all 5 fault rows expanded", () => document.querySelectorAll(".orbit-page-body .orbit-action-row").length === 5)
       const expandedText = await screen.run(() => [...document.querySelectorAll(".orbit-page-body .orbit-action-row")].map(o => o.textContent).join("\n"))
-      for (const expected of ["Open both", "Take out of its parent", "Show the note", "Update Orbit", "Loop A", "Broken note task"]) {
+      for (const expected of ["Split into separate task", "Dup entry copy", "Take out of its parent", "Show the note", "Update Orbit", "Loop A", "Broken note task"]) {
         ok(expandedText.includes(expected), `missing ${expected} in:
 ${expandedText}`)
       }

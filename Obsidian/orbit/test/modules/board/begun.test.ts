@@ -125,6 +125,22 @@ test("board.fast-start: off-screen board pauses row updates until visible again 
   close()
 })
 
+test("board.faults: a separate task keeps the exact words, tags and empty due date of the second copy", { tags: ["board.faults"] }, async () => {
+  const { world, me, makeTask, open, close } = await desk()
+  const key = await makeTask({ title: "Second", description: "  keep both lines\n- [ ] Look", tags: ["proof"], due: null, estimate: 2 })
+  const board = await open({ view: { layout: "list" } })
+  const row = me.get(tasks, key)!
+  board.rows.value = [{ ...row, title: "First" }, row]
+  const repair = collectFaults(board).find(f => f.kind === "duplicate-id")!.action!
+  await world.finish(Promise.resolve(repair.onPress({} as never)))
+  const made = [...me.all(tasks)].find(one => one.key !== key)!
+  deepStrictEqual([made.title, made.tags, made.due, made.estimate], ["Second", ["proof"], null, 2])
+  strictEqual((await world.finish(me.text(tasks, made.key, "description"))).text, "  keep both lines\n- [ ] Look")
+  await world.finish(board.undo({} as Event))
+  deepStrictEqual([...me.all(tasks)].map(one => one.key), [key])
+  close()
+})
+
 test("board.faults: collects unreadable, unknown state, conflict, duplicate ID and cycle entries with direct ways out", { tags: ["board.faults"] }, async () => {
   const { makeTask, open, close } = await desk()
   const a = await makeTask({ title: "Normal task" })
@@ -154,6 +170,12 @@ test("board.faults: collects unreadable, unknown state, conflict, duplicate ID a
   ok(board.shown.value!.rows.some(r => r.kind === "item" && r.id === a), "healthy row remains in the list")
   deepStrictEqual(revealed, [])
   strictEqual(taskKind.views.list.fields.length, 2, "list default has at most two facts")
+  board.rows.value = [base, makeSynthetic({ tags: ["second"], estimate: 2 })]
+  const difference = collectFaults(board).find(f => f.kind === "duplicate-id")!.text[1]
+  ok(/tags/i.test(difference) && /estimate/i.test(difference), difference)
+  board.rows.value = [base, makeSynthetic({ $: { ...base.$, private: true } })]
+  const privateFault = collectFaults(board).find(f => f.kind === "duplicate-id")!
+  ok(!privateFault.action?.label[1].startsWith("Split"), "a private record cannot be copied into a shared task")
   board.rows.value = [makeSynthetic({ key: a, title: "Self parent", parent: a })]
   strictEqual(collectFaults(board).some(f => f.kind === "circle"), false, "editable self-parent is auto-cleared instead of asking manual work")
   const cleared = new Set<string>()
