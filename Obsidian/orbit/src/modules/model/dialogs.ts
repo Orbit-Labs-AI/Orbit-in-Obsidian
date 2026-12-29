@@ -206,6 +206,8 @@ const LocalSearch = component({
     if (progress.peek()) return;
     const controller = new AbortController(), { signal } = controller;
     const person = panel.person(), call = person.call(manageLocal, input, { press: screen.pressed(event) });
+    const done = Promise.resolve(call);
+    done.catch(() => {});
     const stop = () => {
       controller.abort();
       if (input.action !== "install") call.cancel();
@@ -214,7 +216,7 @@ const LocalSearch = component({
     progress.value = { received: 0, signal, stop };
     try {
       for await (const received of call) progress.value = { received, signal, stop };
-      seen.value = (await call).out;
+      seen.value = (await done).out;
       await refresh();
       if (input.action === "install" && active.peek()) toast(ui.ground, { text: ["EmbeddingGemma 2 已就绪，正在建立索引。", "EmbeddingGemma 2 is ready. Indexing is under way."] });
     } catch (error) {
@@ -229,15 +231,15 @@ const LocalSearch = component({
     const said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
     if (!now) return said || h(LoadingState, { kind: "line" });
     const lack = offer ? Math.max(0, offer.bytes + offer.reserve - offer.free) : 0;
-    const primary = current ? h(Button, { label: ["停止", "Stop"], onPress: current.stop })
-      : now.sha && now.supported && !active.value ? h(Button, { label: ["启用本地查找", "Use local search"], onPress: async () => {
+    const primary = current ? h(Button, { key: "stop", label: ["停止", "Stop"], onPress: current.stop })
+      : now.sha && now.supported && !active.value ? h(Button, { key: "enable", label: ["启用本地查找", "Use local search"], onPress: async () => {
         try { await stay.call(choose, { work: "vectors", model: localId }); await refresh(); } catch (error) { report(error); }
       } })
       : now.sha || !now.supported ? null : offer ? h(Button, {
-        label: [`同意并下载 ${modelSize(offer.bytes)}`, `Agree and download ${modelSize(offer.bytes)}`], tone: "main",
+        key: "install", label: [`同意并下载 ${modelSize(offer.bytes)}`, `Agree and download ${modelSize(offer.bytes)}`], tone: "main",
         blocked: lack ? [`空间不足，还差 ${modelSize(lack)}`, `Free another ${modelSize(lack)} first`] : undefined,
         onPress: ({ event }) => manage({ action: "install", ticket: offer.ticket }, event),
-      }) : h(Button, { label: trouble.value ? ["重试", "Retry"] : ["到 Hugging Face 查看大小", "Check size on Hugging Face"], tone: "main", onPress: ({ event }) => manage({ action: "review" }, event) });
+      }) : h(Button, { key: "review", label: trouble.value ? ["重试", "Retry"] : ["到 Hugging Face 查看大小", "Check size on Hugging Face"], tone: "main", onPress: ({ event }) => manage({ action: "review" }, event) });
     return h(SettingSheet, { act: [primary, !current && h(Button, { label: primary ? ["取消", "Cancel"] : ["关闭", "Close"], tone: "quiet", onPress: () => screen.close() })] },
       h(SettingIntro, { lead: true, text: ["EmbeddingGemma 2 能找到措辞不同、意思相近的内容。只在本机处理搜索词和允许查找的非私密段落。", "EmbeddingGemma 2 finds the same idea in different words. Your queries and permitted, non-private passages stay on this computer."] }),
       !now.supported && h(AlertBar, { tone: "warn", text: now.storageBlocked ? pair(storageBlocked) : ["请先安装 llama.cpp 的 llama-embedding。现在仍可按文字查找。", "Install llama-embedding from llama.cpp. Search by words still works."] }),

@@ -1,8 +1,14 @@
 import { deepEqual, doesNotMatch, equal, match, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { accountsPart, choose, listModels, localInfo, localSearch, manageLocal, status } from "../../../src/contracts/model.ts";
-import { Refusal, type Given } from "../../../src/kernel/index.ts";
+import { accountsPart, choose, listModels, localInfo, localSearch, manageLocal, modelModule, status } from "../../../src/contracts/model.ts";
+import { localEmbeddings, workers } from "../../../src/contracts/services.ts";
+import { dialogs, offer, Orbit, Refusal, type Draw, type Given } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
+import { modelHost } from "../../kit/models.ts";
+import { createFakeWorkers } from "../../kit/services/workers.ts";
+import { Device, World } from "../../kit/world/world.ts";
 import { drawPartRow } from "../../../src/modules/config/rows.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -20,7 +26,7 @@ function fixture() {
     supported: true, free: 800_000_000, license: "apache-2.0", corrupt: false, cut: false,
     requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "",
     held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
-    pauseDownload: false, discard: Promise.resolve(), discarding: false,
+    pauseDownload: false, downloadSignal: undefined as AbortSignal | undefined, discard: Promise.resolve(), discarding: false,
     appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
   };
   const files: GemmaFiles = {
@@ -65,6 +71,7 @@ function fixture() {
     state.requests.push("weights:" + offset);
     async function* receive() {
       if (state.pauseDownload) {
+        state.downloadSignal = signal;
         yield bytes.subarray(0, 4);
         if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
       }
@@ -113,6 +120,46 @@ test("the desktop Model and accounts row opens the consent sheet by a real butto
   await s.pass(50);
   deepEqual(opened, [localSearch]);
   deepEqual(state.requests, []);
+});
+
+test("Stop in the local search dialog aborts the pending download and discards it without reporting a problem", tags, async t => {
+  const { local, state } = fixture(), dom = domHost(), life = new AbortController(), { signal } = life;
+  const world = new World(), device = new Device(world, modules.filter(part => part.of === modelModule));
+  const fake = createFakeWorkers({ signal }), refused: unknown[] = [];
+  const ui = { host: dom.host, here: dom.ground, stay: (until: AbortSignal) => device.orbit.stay(device.orbit.me, until) } as Screens;
+  const orbit = device.orbit = await world.finish(Orbit.open(device.host(), device.modules, {
+    ...device.setup(), environment: { device: "computer" }, refused: error => refused.push(error),
+    services: [offer(screens, ui), offer(localEmbeddings, local), offer(workers, fake.service), modelHost(signal, "computer")],
+  }));
+  t.after(async () => { life.abort(); await world.finish(orbit.close()); await fake.dispose(); dom.dispose(); });
+  const stay = orbit.stay(orbit.me, signal), ready = Promise.withResolvers<Draw>();
+  stay.items(dialogs, items => {
+    const item = items.find(one => one.id === localSearch.id);
+    if (item) void item.load().then(ready.resolve, ready.reject);
+  });
+  const draw = await world.finish(ready.promise), el = dom.win.document.createElement("div");
+  dom.win.document.body.append(el);
+  await draw({ el, signal, host: dom.host, input: {}, title() {}, close: () => life.abort(), pressed: () => orbit.press() }, stay);
+  const settle = async () => { dom.clock.pass(0); await world.run(world.now + 100); dom.flushFrames(); };
+  const click = async (label: string) => {
+    const button = [...el.querySelectorAll("button")].find(one => one.textContent?.includes(label));
+    ok(button, el.textContent ?? label);
+    button.click();
+    await settle();
+  };
+  await settle();
+  await click("Check size on Hugging Face");
+  state.pauseDownload = true;
+  await click("Agree and download");
+  equal(state.partial.length, 4);
+  equal(state.downloadSignal?.aborted, false);
+  await click("Stop");
+  const stopAbortedAfterClick = state.downloadSignal?.aborted;
+  const discardedAfterClick = state.discarding && !state.staged && !state.partial.length;
+  deepEqual({ stopAbortedAfterClick, discardedAfterClick }, { stopAbortedAfterClick: true, discardedAfterClick: true });
+  deepEqual(orbit.problems, []);
+  deepEqual(refused, []);
+  deepEqual(dom.errors, []);
 });
 
 test("a blocked cache leaves accounts, explicit server choices and literal search usable", tags, async t => {
