@@ -324,6 +324,17 @@ export const noteRegions = point<{ readonly use: string }, (text: string) => Ite
   eager: true,
 });
 
+/** What a note is at this moment, as something to compare with `===`: every edit, seen in an editor or in the file, gives another. Answers at once. */
+export interface NoteMoments {
+  /** Another value as soon as the note is another one. */
+  of(path: string): unknown;
+  /** The whole text as this caller may read it, with what isn't saved yet. */
+  readonly read: ManagedNotes["read"];
+}
+export const noteMoments = point<Record<never, never>, NoteMoments>({
+  id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
+});
+
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
@@ -331,8 +342,11 @@ export const docmodelModule = contract({
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
   operations: { dropIntent, getBlocks, getOutline, patchNote, keepIntent },
-  points: [growingAnswers, managedNotes, noteRegions],
-  gives: [give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} })],
+  points: [growingAnswers, managedNotes, noteMoments, noteRegions],
+  gives: [
+    give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
+    give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
+  ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
     zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小改动优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",

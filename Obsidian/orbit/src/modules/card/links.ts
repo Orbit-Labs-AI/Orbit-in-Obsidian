@@ -1,16 +1,25 @@
+import {
+  insideBlock,
+  parseLinkLine as parseSharedLinkLine,
+  PLAIN_URL,
+  protectedLines,
+  readLines,
+  splitWidth,
+  standaloneLineLink,
+  type ParsedLineLink,
+} from "../../shared/markdown/link-line.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { end as lineEnd, Input, type Line } from "../../shared/markdown/source.ts";
-import type { Inline, MarkdownTree } from "../../shared/markdown/tree.ts";
+import { end as lineEnd } from "../../shared/markdown/source.ts";
+import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { GitHubItemKind } from "../../contracts/card.ts";
 
+export { insideBlock, protectedLines, splitWidth };
+
 export const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
-const LINE_PREFIX = /^(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)/;
-const PLAIN_URL = /^https?:\/\/[^\s<>"]+$/i;
 const GH_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const GH_RESERVED = new Set(
   "about account apps codespaces collections customer-stories dashboard enterprise events explore features issues login logout marketplace new notifications orgs organizations pricing pulls search security settings signup site solutions sponsors stars team topics trending users".split(" "),
 );
-const LITERAL_BLOCKS = new Set(["code", "formula", "comment", "properties", "html", "linkDefinition"]);
 
 export interface GitHubTarget {
   readonly kind: GitHubItemKind;
@@ -143,73 +152,27 @@ export function shortText(href: string): string {
   return tail ? `${host} · ${tail}` : host;
 }
 
-export function splitWidth(label: string): { readonly name: string; readonly width: number | null } {
-  const m = /\|(\d{2,4})$/.exec(label);
-  if (!m) return { name: label, width: null };
-  let slashes = 0;
-  for (let i = m.index - 1; i >= 0 && label[i] === "\\"; i--) slashes++;
-  if (slashes % 2) return { name: label, width: null };
-  return { name: label.slice(0, m.index), width: Number(m[1]) };
-}
-
 const withoutWidth = (name: string): string => {
   const plain = splitWidth(name).name;
   return plain === name ? name : `${plain}\\${name.slice(plain.length)}`;
 };
 
-function standaloneLink(lineText: string, part: Inline, lineFrom: number): ParsedLink | null {
-  if (part.kind !== "link" && part.kind !== "address") return null;
-  if (part.kind === "link" && part.embed) return null;
-  if (!PLAIN_URL.test(part.address)) return null;
-  const rawStart = part.from - lineFrom;
-  const rawEnd = part.to - lineFrom;
-  if (rawStart < 0 || rawEnd > lineText.length) return null;
-  const open = part.kind === "address" && rawStart > 0 && lineText[rawStart - 1] === "<";
-  if (part.kind === "address" && open !== (lineText[rawEnd] === ">")) return null;
-  const start = open ? rawStart - 1 : rawStart;
-  const end = open ? rawEnd + 1 : rawEnd;
-  const prefixLen = LINE_PREFIX.exec(lineText)?.[1]?.length ?? 0;
-  if (start !== prefixLen || lineText.slice(end).trim()) return null;
-  if (part.kind === "address") {
-    return {
-      url: part.address,
-      start,
-      end,
-      bare: true,
-      label: null,
-      name: null,
-      width: null,
-      title: null,
-      id: postIdOf(part.address),
-    };
-  }
-  const { name, width } = splitWidth(part.label);
+const toExternalLink = (link: ParsedLineLink | null): ParsedLink | null => {
+  if (!link || link.isNote) return null;
   return {
-    url: part.address,
-    start,
-    end,
-    bare: false,
-    label: part.label,
-    name,
-    width,
-    title: part.title,
-    id: postIdOf(part.address),
+    url: link.to,
+    start: link.start,
+    end: link.end,
+    bare: link.bare,
+    label: link.label,
+    name: link.name,
+    width: link.width,
+    title: link.title,
+    id: postIdOf(link.to),
   };
-}
+};
 
-export function parseLinkLine(text: string): ParsedLink | null {
-  const prefix = LINE_PREFIX.exec(text)?.[1] ?? "";
-  const tail = text.slice(prefix.length);
-  if (!tail || !/https?:\/\//i.test(tail)) return null;
-  const tree = parse(tail);
-  const block = tree.roots[0];
-  const part = block?.kind === "paragraph"
-    ? tree.inline(block).find(p => p.kind === "link" || p.kind === "address")
-    : undefined;
-  const link = part ? standaloneLink(tail, part, 0) : null;
-  if (!link) return null;
-  return { ...link, start: prefix.length + link.start, end: prefix.length + link.end };
-}
+export const parseLinkLine = (text: string): ParsedLink | null => toExternalLink(parseSharedLinkLine(text));
 
 export const isCard = (link: ParsedLink | null, named = false): boolean =>
   Boolean(link && link.title !== "nocard" && (link.title === "card" || (link.id && (link.bare || named))));
@@ -260,42 +223,8 @@ export const formatPastedUrl = (raw: string, opts: { readonly emptyLine?: boolea
   return linkMarkdown(escapeLabel(shortText(url)), url, opts.emptyLine ? "card" : "");
 };
 
-function readLines(text: string, count?: number): Line[] {
-  const input = new Input(text, 0, 0, { blocks: 0, characters: 0, steps: 0 });
-  const rows: Line[] = [];
-  for (let row = input.at(0); row && (count === undefined || rows.length < count); row = input.at(rows.length)) {
-    rows.push(row);
-  }
-  return rows;
-}
-
-export function protectedLines(textOrTree: string | MarkdownTree, count?: number, rows?: readonly Line[]): Uint8Array {
-  const tree = typeof textOrTree === "string" ? parse(textOrTree) : textOrTree;
-  const lines = rows ?? readLines(tree.text, count);
-  const total = count !== undefined ? Math.min(count, lines.length) : lines.length;
-  const blocked = new Uint8Array(total);
-  for (const block of tree.blocks()) {
-    const loc = tree.locate(block);
-    if (loc.line >= total) continue;
-    const end = Math.min(loc.endLine, total - 1);
-    if (LITERAL_BLOCKS.has(block.kind)) {
-      blocked.fill(1, loc.line, end + 1);
-      continue;
-    }
-    const addrs = new Set(tree.inline(block).filter(p => p.kind === "address").map(p => `${p.from}:${p.to}`));
-    const lits = tree.literals(block).filter(s => !addrs.has(`${s.from}:${s.to}`));
-    for (let i = loc.line; lits.length && i <= end; i++) {
-      const row = lines[i]!;
-      if (!blocked[i] && row.text.length && lits.some(lit => lit.from <= row.from && lit.to >= lineEnd(row))) {
-        blocked[i] = 1;
-      }
-    }
-  }
-  return blocked;
-}
-
-export const insideBlock = (textOrTree: string | MarkdownTree, line: number): boolean =>
-  Boolean(protectedLines(textOrTree, line + 1)[line]);
+const standaloneLink = (lineText: string, part: Parameters<typeof standaloneLineLink>[1], lineFrom: number): ParsedLink | null =>
+  toExternalLink(standaloneLineLink(lineText, part, lineFrom));
 
 export function shouldSkipPath(path: string | undefined, opts: PathOpts = {}): boolean {
   const clean = normPath(path ?? "");
