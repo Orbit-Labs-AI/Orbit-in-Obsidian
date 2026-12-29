@@ -134,7 +134,7 @@ export function locateBlockInTree(
 
 export function nextMidnightIso(nowMs: number): string {
   const next = new Date(nowMs);
-  next.setHours(24, 0, 0, 0);
+  next.setHours(24, 0, 0, 50);
   return next.toISOString();
 }
 
@@ -219,7 +219,7 @@ export class BlockRegistry {
   }
 
   get today(): string {
-    return this.#today;
+    return localDay(this.#context.now());
   }
 
   refreshDay(): void {
@@ -364,7 +364,7 @@ export class BlockRegistry {
       workspace,
       me,
       myAgents,
-      today: this.#today,
+      today: this.today,
       language,
       nameOf: key => opts.extraNameOf?.(key) ?? this.nameOf(key, language),
     };

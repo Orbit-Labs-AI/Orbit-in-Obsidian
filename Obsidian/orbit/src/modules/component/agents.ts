@@ -186,7 +186,7 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
       }
       const tree = parse(note.text);
       const localPlace = input.at.slice(Math.max(0, input.at.indexOf("/"))) as Place;
-      const found = findPlace(tree, localPlace);
+      const found = findPlace(tree, localPlace, !input.since || input.since === note.version);
       if (found.state === "gone" || found.state === "unsure") throw new Refusal("gone", goneBlock);
       const block = found.at.blocks[0];
       if (!isOrbitCode(block)) throw new Refusal("no-block", noBlock);

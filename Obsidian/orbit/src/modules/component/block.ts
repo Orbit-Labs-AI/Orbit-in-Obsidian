@@ -71,6 +71,7 @@ export interface BlockMountOptions {
   readonly pressAct?: PressAct;
   readonly watchNear?: WatchNear;
   readonly onDraw?: () => void;
+  readonly onMount?: () => Stop;
 }
 
 interface NoteSnap {
@@ -137,7 +138,7 @@ function lineSpan(text: string, line: number): { readonly from: number; readonly
 const emptyDraft: BlockDraft = { id: null, values: {}, state: "typing" };
 
 export function mountBlock(options: BlockMountOptions): void {
-  const { text, screen, stay, context, registry, questions, pressAct, watchNear = defaultWatchNear, onDraw } = options;
+  const { text, screen, stay, context, registry, questions, pressAct, watchNear = defaultWatchNear, onDraw, onMount } = options;
   const uiScreens: Screens | null = context.has(screens) ? context.use(screens) : null;
   const host = screen.host ?? uiScreens?.host;
   if (!host) return;
@@ -149,6 +150,7 @@ export function mountBlock(options: BlockMountOptions): void {
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
+    if (onMount) life.own(onMount());
     const near = state(false);
     const tick = state(0);
     const snap = state<NoteSnap>({ path: initialPath, raw: null, from: null, to: null, archived: stands ? stands.archived() : (initialPath ? archivedPath(initialPath) : false), tree: null, block: null, since: null });
@@ -280,14 +282,16 @@ export function mountBlock(options: BlockMountOptions): void {
       const nextBody = repaired(body, [repair]);
       try {
         const { out: doc } = await stay.call(getBlocks, { file: path });
-        const target = doc.blocks.find(b => {
+        const wantedPlace = current.tree && current.block ? placeFor(current.tree, current.block) : null;
+        const matchesBody = (b: typeof doc.blocks[number]) => {
           if (b.kind !== "code") return false;
           const lines = b.text.split(/\r\n?|\n/);
           const first = lines[0]?.trim() ?? "";
           if (!/^(`{3,}|~{3,})\s*orbit\b/i.test(first)) return false;
           const inner = (lines.length >= 2 ? lines.slice(1, -1) : lines.slice(1)).join("\n");
           return inner === body;
-        });
+        };
+        const target = (wantedPlace ? doc.blocks.find(b => b.at === wantedPlace && matchesBody(b)) : undefined) ?? doc.blocks.find(matchesBody);
         if (!target) {
           const lang = ground.host.language.peek();
           sayToast(lang === "zh" ? "这一块刚刚改过，什么也没有做，请再看一眼。" : "This block changed meanwhile. Nothing was written.");

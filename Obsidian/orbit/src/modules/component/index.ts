@@ -43,11 +43,27 @@ export default implement(componentModule, context => {
     onSignal,
   );
 
+  let mountedBlocks = 0;
   const armMidnight = () => {
+    if (mountedBlocks <= 0 || context.signal.aborted) return;
     context.work.at(nextMidnightIso(context.now()), "midnight", () => {
       registry.refreshDay();
-      armMidnight();
+      if (mountedBlocks > 0) armMidnight();
     }, "every-device");
+  };
+  const trackMountedBlock = (): Stop => {
+    mountedBlocks += 1;
+    if (mountedBlocks === 1) {
+      registry.refreshDay();
+      armMidnight();
+    }
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      mountedBlocks = Math.max(0, mountedBlocks - 1);
+      if (mountedBlocks === 0) context.work.forget("midnight");
+    };
   };
 
   const operations = createAgentOperations(context, registry, notes.door);
@@ -55,13 +71,13 @@ export default implement(componentModule, context => {
   return {
     alarms() {
       registry.refreshDay();
-      armMidnight();
+      if (mountedBlocks > 0) armMidnight();
     },
     operations,
     gives: {
       "component.notes": given => { notes.set(given); },
       "component.orbit": (text, screen, stay) => {
-        mountBlock({ text, screen, stay, context, registry, questions });
+        mountBlock({ text, screen, stay, context, registry, questions, onMount: trackMountedBlock });
       },
     },
   };
