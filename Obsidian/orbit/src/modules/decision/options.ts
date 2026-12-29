@@ -1,0 +1,115 @@
+import { conclude, decisionFields, decisionLimits, decisions, sides, standing, updateDecision, wordingOf, type Decision, type DecisionKey, type Point } from "../../contracts/decision.ts";
+import { sends } from "../../contracts/detail.ts";
+import { fields } from "../../contracts/editor.ts";
+import { digest, undo, type Context, type Draw, type Of } from "../../kernel/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, h, mount, Native, PlainField, Segmented, sentence, state, toast, UnfoldingAction, type From, type Keep, type Life, type Option, type State, type Words } from "../../ui/index.ts";
+import { pair, why } from "./list.ts";
+
+const own: Words = ["写下别的决定", "Something else"], add: Words = ["添加选项", "Add option"];
+const edit: Words = ["编辑选项和优缺点", "Edit options and points"];
+const remove: Words = ["移除", "Remove"], other = "other";
+type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
+
+export const options = (context: Context): Draw => (screen, stay) => {
+  mount(screen, stay, surface => {
+    const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface;
+    const send = sends(stay, screen.pressed), choose = state(""), editing = state(false), adding = state(false), ownWords = state("");
+    const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
+    const keep = (id: string): Keep => ({
+      read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
+      write: (key, value) => ground.host.keep.write(`${prefix}:${id}:${key}`, value),
+    });
+    const entries = new Map<string, State<string>>(), error = state<Words | null>(null);
+    const current = surface.watch<Decision | undefined>(show => stay.live(decisions, { where: row => row.key === item }, rows => show(rows[0])), undefined);
+    let shown = "";
+    life.effect(() => {
+      const row = current.value, wording = row && wordingOf(row);
+      if (wording !== shown || row && standing(row)) { choose.value = ""; shown = wording ?? ""; }
+      for (const one of [...row?.options ?? [], ...row?.points ?? []]) {
+        const value = entries.get(one.id);
+        if (value) value.value = one.words; else entries.set(one.id, state(one.words));
+      }
+    });
+    life.on(screen.el, "keydown", event => {
+      if (event.key === "Escape" && choose.peek() && !event.isComposing) { event.preventDefault(); event.stopPropagation(); choose.value = ""; }
+    });
+    return () => {
+      const row = current.value;
+      if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
+      const outcome = standing(row), revision = row.$.revision, wording = wordingOf(row);
+      const blocked = row.archived || !!outcome || row.$.open.some(one => one.is === "other-value");
+      const update = async (change: Changes, event?: Event) => {
+        try {
+          const { act } = await send({ by: updateDecision, input: { decision: item, ...change }, expect: [revision] }, event);
+          error.value = null;
+          if (act && event) toast(ground, { key: item, text: ["已移除", "Removed"], action: { label: ["撤销", "Undo"], onPress: async ({ event }) => {
+            const result = await send({ by: undo, input: { act } }, event);
+            if (result.out.kept.length) toast(ground, { text: ["有些改动无法撤销。", "Some changes could not be undone."] });
+          } } });
+        } catch (failure) { error.value = why(failure); throw failure; }
+      };
+      const input = (id: string, label: Words, change: (words: string) => Changes, drop?: Changes) => {
+        if (!entries.has(id)) entries.set(id, state(""));
+        return h(PlainField, {
+          key: id, label, kind: "words", value: entries.get(id)!, keep: keep(id), clears: !drop,
+          validate: (words: string) => !words.trim() && drop ? ["请写下内容", "Enter some text"] : undefined,
+          onCommit: async (words: string) => { if (words.trim()) await update(change(words)); },
+        });
+      };
+      const change = (id: string, label: Words, point = false) => {
+        const field = point ? "points" : "options", drop = { [field]: { remove: [id] } };
+        return h(ActionRow, { key: id, label, end: h(UnfoldingAction, { label: remove, icon: "minus", onPress: ({ event }: From) => update(drop, event) }) },
+          input(id, label, words => ({ [field]: { words: [{ id, words }] } }), drop));
+      };
+      const notes = (id: string) => (["for", "against"] as const).flatMap(side => {
+        const words = row.points.filter(p => p.option === id && p.side === side).map(p => p.words);
+        return words.length ? [stay.say(sides[side]) + ": " + words.join(stay.say({ zh: "；", en: "; " }))] : [];
+      });
+      const option = (id: string, side: Point["side"]) => [
+        ...row.points.filter(p => p.option === id && p.side === side).map(p => change(p.id, pair(sides[side]), true)),
+        input(id + side, side === "for" ? ["添加优点", "Add a point for"] : ["添加缺点", "Add a point against"], words => ({ points: { add: [{ option: id, side, words }] } })),
+      ];
+      const choice = choose.value, chosen = row.options.find(one => one.id === choice);
+      const deciding = !blocked && !!choice && (choice === other || !!chosen);
+      const draft = digest(JSON.stringify([prefix, choice, wording]));
+      return [
+        error.value && h(AlertBar, { text: error.value, tone: "crit", onDismiss: () => { error.value = null; } }),
+        blocked ? row.options.map(one => sentence(["{name} {note}", "{name} {note}"], { name: asWritten((outcome?.options.includes(one.id) ? "✓ " : "") + one.words), note: asWritten(notes(one.id).join(" · ")) })) :
+          h(Segmented, { value: choose, along: "column", label: pair(decisionFields.options), options: [
+            ...row.options.map(one => ({ id: one.id, label: asWritten(one.words), note: asWritten(notes(one.id).join(" · ")) })),
+            { id: other, label: own },
+          ] as Option[] }),
+        !row.archived && [
+          h(ActionRow, { label: pair(decisionFields.options) },
+            h(Button, { label: add, icon: "plus", onPress: () => { adding.value = !adding.value; } }),
+            !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { editing.value = !editing.value; } })),
+          (adding.value || !row.options.length) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
+          editing.value && row.options.map(one => [
+            change(one.id, pair(decisionFields.options)), option(one.id, "for"), option(one.id, "against"),
+          ]),
+        ],
+        deciding && choice === other && h(PlainField, { kind: "words", value: ownWords, label: own, keep: keep("own") }),
+        deciding && h(Native, { key: draft, mount: (element: HTMLElement, active: Life) => {
+          let event: Event | undefined;
+          active.on(element, "click", e => { event = (e.target as Element).closest("button") ? e : undefined; }, { capture: true });
+          active.on(element, "keydown", e => { event = (e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.isComposing ? e : undefined; }, { capture: true });
+          const label = stay.say(decisionFields.reason), decide = stay.say(conclude.name);
+          context.use(fields)(active).composer(element, {
+            label, hint: label, shape: "short", draft: ["decision", draft], sendLabel: decide, sendEmpty: decide, onCancel: () => { choose.value = ""; },
+            send: async reason => {
+              const press = event;
+              event = undefined;
+              const words = ownWords.peek().trim();
+              if (choice === other && (!words || words.length > decisionLimits.option)) return { failed: stay.say({ zh: "请用 1 到 200 个字写下决定。", en: "Write your choice in 1 to 200 characters." }) };
+              try {
+                await send({ by: conclude, input: { decision: item, wording, ...chosen ? { outcome: [chosen.id] } : { words }, ...reason && { reason } }, expect: [revision] }, press);
+                choose.value = ownWords.value = "";
+                return { done: true };
+              } catch (failure) { return { failed: why(failure)[ground.host.language.peek() === "zh" ? 0 : 1] }; }
+            },
+          });
+        } }),
+      ];
+    };
+  });
+};

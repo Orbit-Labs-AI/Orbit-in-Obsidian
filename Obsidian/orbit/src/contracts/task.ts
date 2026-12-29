@@ -2,7 +2,7 @@ import { createProject, noPerson, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Type } from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 
 export type TaskKey = Key<"task">;
@@ -500,8 +500,39 @@ export const finished = event({ id: "task.finished", feature: "task.status", nam
 export const deleted = event({ id: "task.deleted", feature: "task.delete", name: { zh: "任务已删除", en: "Task deleted" }, ...about, is: "deleted" });
 export const restored = event({ id: "task.restored", feature: "task.delete", name: { zh: "任务已恢复", en: "Task restored" }, ...about, is: "restored" });
 
-export interface TieSource { read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined }
-export const ties = point<{ readonly kind: "decision" | "review" | "github" }, TieSource>({ id: "task.ties", feature: "task.prerequisites", name: { zh: "任务可以等待什么", en: "What a task can wait for" } });
+export class TieSources {
+  readonly #sources = new Map<string, TieSource>();
+  readonly #changes = new Set<() => void>();
+
+  constructor(watch: Watch) {
+    watch.items(ties, items => {
+      this.#sources.clear();
+      for (const { data, code } of items) if (code) this.#sources.set(data.kind, code);
+      for (const changed of this.#changes) changed();
+    });
+  }
+
+  read(key: string, look: Look) { return this.#sources.get(key.split(":", 1)[0]!)?.read(key, look); }
+
+  watch(stay: Stay, refresh: () => void): Stop {
+    let stops: Stop[] = [];
+    const bind = () => {
+      for (const stop of stops) stop();
+      stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
+      refresh();
+    };
+    this.#changes.add(bind);
+    bind();
+    return () => { this.#changes.delete(bind); for (const stop of stops) stop(); };
+  }
+}
+
+export interface TieSource {
+  read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
+  /** Without this the source is read again only when a task changes. */
+  watch?(stay: Stay, refresh: () => void): Stop;
+}
+export const ties = point<{ readonly kind: "decision" | "review" | "github" }, TieSource>({ id: "task.ties", eager: true, feature: "task.prerequisites", name: { zh: "任务可以等待什么", en: "What a task can wait for" } });
 
 export interface Beside {
   threads?(task: TaskKey, eye: Eye): Promise<readonly { readonly key: ThreadKey; readonly open: boolean }[]>;

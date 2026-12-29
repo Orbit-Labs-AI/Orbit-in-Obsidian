@@ -207,7 +207,7 @@ class Source {
     if (this.#shows.size > 1) show();
     else {
       const tell = () => { this.#index = undefined; for (const each of [...this.#shows]) each(); };
-      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell)];
+      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell), this.work.sources.watch(this.stay, tell)];
     }
     return () => {
       if (!this.#shows.delete(show) || this.#shows.size) return;

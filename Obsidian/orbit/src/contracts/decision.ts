@@ -3,7 +3,7 @@ import { createTask, priorities, taskModule, tasks, ties, updateTask } from "./t
 import {
   collection, command, contract, day, digest, each, either, event, flag, give, key, list, long, maybe, moment, one, operation, orNull, patch, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Key, Language, Name, Of, Rec } from "../kernel/index.ts";
+import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
 export type DecisionKey = Key<"decision">;
 export const decisionLimits = { question: 300, option: 200, options: 20, point: 1_000, points: 200, words: 10_000, links: 100, corrections: 200, atOnce: 1_000 } as const;
@@ -17,7 +17,7 @@ export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点"
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
 const correction = shape({ from: text(40), to: text(40) });
-const outcome = shape({ options: list(optionId, limits.options), words: maybe(text(limits.option)), wording: text(40), settled: maybe(flag({ zh: "旧版本中已经关闭，之后不再随选票改变", en: "Closed in an older Orbit; ballots no longer change it" })) });
+const outcome = shape({ options: list(optionId, limits.options), words: maybe(text(limits.option)), wording: text(40) });
 export type Outcome = Of<typeof outcome>;
 
 export const decisions = collection({
@@ -90,6 +90,7 @@ export const decisionRefusals = {
   competing: { zh: "问题或选项有两个版本，请先选定一个。", en: "There are two versions of the question or an option. Choose one first." },
   "nothing-chosen": { zh: "请选一个选项，或写下你的决定", en: "Choose an option or write what you decided" },
   "no-option": { zh: "找不到这个选项", en: "There is no such option" },
+  archived: { zh: "请先从归档恢复这条决策。", en: "Restore this decision from the archive first." },
   circle: { zh: "决策不能取代自己", en: "A decision can't replace itself" },
 } as const satisfies Record<string, Name>;
 const refuses = <const K extends keyof typeof decisionRefusals>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, decisionRefusals[code]])) as Pick<typeof decisionRefusals, K>;
@@ -101,10 +102,10 @@ const newOption = shape({
 
 export const createDecision = operation({
   id: "decision.create", feature: "decision.create", does: "write", agent: "may",
-  name: { zh: "新建决策", en: "New decision" },
+  name: { zh: "记录问题", en: "Record a question" },
   what: { zh: "写下一个要决定的问题，可带选项、优缺点、背景和相关条目。只记录问题，不替人决定。", en: "Writes down a question with its options, what speaks for and against them, background and relations. It never decides." },
   input: shape({
-    question: f.question, options: maybe(list(newOption, limits.options, f.options.says)), background: maybe(text(limits.words, f.background.says)),
+    question: f.question, reason: why, options: maybe(list(newOption, limits.options, f.options.says)), background: maybe(text(limits.words, f.background.says)),
     closes: maybe(until, { zh: "日期或时刻；写日期就到那天结束", en: "A day or a moment; a day means its end" }), again: f.again, priority: maybe(f.priority),
     related: maybe(f.related), follows: maybe(f.follows), replaces: maybe(f.replaces),
     waiting: maybe(list(key("task"), limits.links, { zh: "哪些任务要等它决定", en: "Tasks that have to wait for it" })),
@@ -139,7 +140,7 @@ export const updateDecision = operation({
   }),
   output: written,
   writes: [writes(decisions, { fields: ["question", "options", "points", "same", "background", "reason", "closes", "again", "priority", "related", "follows", "replaces"] })],
-  refuses: refuses("untitled", "same-option", "no-option", "decided", "circle"),
+  refuses: refuses("untitled", "same-option", "no-option", "decided", "circle", "archived", "competing"),
   says: saysOf({ zh: "修改决策", en: "Change the decision" }),
   replaces: ["team/orbit-decisions/operation/decision.edit", "team/orbit-decisions/operation/decision.link", "personal/orbit-personal/operation/choice.update"],
 });
@@ -155,7 +156,7 @@ export const conclude = operation({
   }),
   output: written,
   writes: [writes(decisions, { fields: ["outcome", "reason", "again"] })],
-  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option"),
+  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
   replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
 });
@@ -210,7 +211,7 @@ export const decisionShown = shape({
   step: orNull(text(80), { zh: "下一步可以调用的操作", en: "The operation that comes next" }),
 });
 export const decisionRow = shape({
-  key: decision, question: text(limits.question), state: one(decisionStates), outcome: list(text(limits.option), limits.options), closes: orNull(moment()), again: orNull(day()), due: flag(),
+  key: decision, revision: text<Revision>(20_000), question: text(limits.question), state: one(decisionStates), outcome: list(text(limits.option), limits.options), closes: orNull(moment()), again: orNull(day()), due: flag(),
   priority: one(priorities), archived: flag(), waiting: whole(0, 100_000, { zh: "有几个任务在等", en: "How many tasks wait for it" }),
 });
 export const getDecision = operation({
@@ -229,6 +230,8 @@ export const listDecisions = operation({
   input: shape({
     search: maybe(text(200, { zh: "问题、选项、背景或理由中的文字", en: "Words in question, options, background or reason" })),
     states: maybe(list(one(decisionStates), 10)), archived: maybe(flag({ zh: "也列出已归档的", en: "Archived ones as well" })), due: maybe(flag({ zh: "只列该再看一次的", en: "Only those to look at again" })),
+    archiveOnly: maybe(flag({ zh: "只看归档", en: "Only archived decisions" })),
+    trash: maybe(flag({ zh: "只看回收站", en: "Only decisions in the trash" })),
     about: maybe(relative, { zh: "涉及或等待它的条目", en: "An item that it is about or that waits for it" }), limit: maybe(whole(1, 500)), after: maybe(text(400)),
   }),
   output: shape({ decisions: list(decisionRow, 500), more: orNull(text(400)) }),
@@ -267,14 +270,16 @@ export const decisionItem = on.item({
       name: { zh: "在等这个决定", en: "Waiting for this" }, place: "beside", order: 100, as: "rows",
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
-        chosen: ({ key }, one) => act(updateTask, { tasks: [one.key], set: { prerequisites: { add: [key] } } }, []),
+        chosen: ({ key, revision }, one) => act(updateTask, { tasks: [one.key], set: { prerequisites: { add: [key] } } }, [revision, one.revision]),
       },
     }),
     related: on.part<Related extends Key<infer K> ? K : never>({
       name: decisionFields.related, place: "beside", order: 110, as: "rows",
-      add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key }, one) => act(updateDecision, { decision: key, set: { related: { add: [one.key] } } }, []) },
+      add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { related: { add: [one.key] } } }, [revision]) },
     }),
-    replaces: on.part<"decision">({ name: { zh: "前后决策", en: "Before and after" }, place: "beside", order: 120, as: "rows" }),
+    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "beside", order: 120, as: "rows",
+      add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { replaces: { add: [one.key] } } }, [revision]) },
+    }),
   },
   creates: {
     by: createDecision, name: { zh: "新决策", en: "New decision" }, needs: ["question"], missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
@@ -282,18 +287,26 @@ export const decisionItem = on.item({
   },
 });
 
-export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main" });
+export const openDecisions = operation({
+  id: "decision.open", feature: "decision.browse", does: "read", agent: "may",
+  name: { zh: "打开决策", en: "Open decisions" },
+  what: { zh: "打开可搜索的决策列表。", en: "Opens the searchable list of decisions." },
+  input: shape({}), output: shape({ shown: one(["here", "offered"]) }),
+});
+
+export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", type: "orbit-decisions" });
 
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   when: { workspace: "solo" }, needs: [detailModule, taskModule],
   collections: [decisions], reads: [tasks],
-  operations: { archiveDecision, conclude, createDecision, deleteDecision, getDecision, listDecisions, reopenDecision, restoreDecision, updateDecision },
+  operations: { archiveDecision, conclude, createDecision, deleteDecision, getDecision, listDecisions, openDecisions, reopenDecision, restoreDecision, updateDecision },
   events: [concluded, created, deleted, restored, updated],
   gives: [
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     decisionList,
+    command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
   ],
   labels: {
