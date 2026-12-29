@@ -16,6 +16,8 @@ function items(rows: unknown) {
 
 export async function *oldChanges(source: OldSource, digest: (words: string) => string): AsyncGenerator<OldChange | OldRemark> {
   const seen = new Set<string>();
+  const intents = new Map<string, { action: string; task: string; actor: unknown; values: Snapshot | null }>();
+  const completed: { record: Snapshot; action: string; task: string; path: string; at: string; device: string }[] = [];
   for await (const { path, text } of source.files(taskHistory)) {
     if (path.endsWith(".index.json")) continue;
     const bad = (words: string, line?: number): OldRemark => ({ is: "damaged", says: unread, path, words, ...(line && { line }) });
@@ -49,13 +51,38 @@ export async function *oldChanges(source: OldSource, digest: (words: string) => 
       }
       if (seen.has(record.id)) continue;
       seen.add(record.id);
+      const operation = /^(create-task|accept-candidate|task-update|tasks-api-toggle|source-edit)-(intent|completed)$/.exec(record.action);
+      if (operation && typeof record.taskId === "string") {
+        const action = operation[1]!, task = record.taskId;
+        if (operation[2] === "intent") {
+          const fields = record.patch ?? record.after;
+          intents.set(record.id, { action, task, actor: record.actor, values: plain(fields) ? fields : null });
+        } else {
+          completed.push({ record, action, task, path, at: new Date(timeOf(record.at)).toISOString(), device: typeof record.observedBy === "string" ? record.observedBy : "" });
+        }
+        continue;
+      }
       const before = items(record.before), after = items(record.after);
       const person = typeof record.actor === "string" ? source.person(record.actor) : null;
       const device = typeof record.observedBy === "string" ? record.observedBy : "";
-      for (const task of new Set([...before.keys(), ...after.keys()])) {
+      const ids = Array.isArray(record.ids) ? record.ids.filter((id): id is string => typeof id === "string" && !!id) : [];
+      for (const task of new Set([...before.keys(), ...after.keys(), ...ids])) {
         yield { id: record.id + ":" + task, event: record.action, path, task, device, at: new Date(timeOf(record.at)).toISOString(), person,
-          before: before.get(task) ?? null, after: after.get(task) ?? null };
+          before: before.get(task) ?? null, after: after.get(task) ?? (record.action === "completed" ? { status: "done" } : null) };
       }
     }
+  }
+  const applied = new Set<string>();
+  for (const { record, action, task, path, at, device } of completed) {
+    const id = typeof record.intent === "string" ? record.intent : "", intent = intents.get(id);
+    if (!intent || intent.action !== action || intent.task !== task || intent.actor !== record.actor) {
+      yield { is: "damaged", says: unread, path, words: JSON.stringify(record) };
+      continue;
+    }
+    if (applied.has(id)) continue;
+    applied.add(id);
+    const person = typeof record.actor === "string" ? source.person(record.actor) : null;
+    const event = action === "create-task" || action === "accept-candidate" ? "created" : "changed";
+    yield { id, event, task, path, at, device, person, before: null, after: intent.values };
   }
 }
