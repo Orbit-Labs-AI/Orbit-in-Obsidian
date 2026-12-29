@@ -20,7 +20,7 @@ export function folderMenu(context: Context, folders: ReturnType<typeof bindings
     return { shown: "offered" as const };
   }
   function blocked(path: string, eye: Look, fresh = false) {
-    if (!localRights(context, eye.by).maintains) return "not-allowed";
+    if (!localRights(context, { person: eye.by.person }).maintains) return "not-allowed";
     const why = folders.forbidden(path, eye);
     if (why) return why;
     if (!folders.exists(path)) return "no-folder";

@@ -49,6 +49,16 @@ const DYNAMIC_LOADER_RULES = Object.freeze([
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "coverage", "test-results", "playwright-report"]);
 const SELF_FILES = new Set(["scripts/provenance-guard.mjs", "scripts/provenance-guard.test.mjs"]);
+export const COMMITTED_LEDGER_PATH = "docs/provenance.md";
+export const LEDGER_FILES = Object.freeze(new Set([
+  COMMITTED_LEDGER_PATH,
+  "docs/provenance.zh-CN.md",
+  "docs/provenance-manifest.csv",
+]));
+export const REQUIRED_ADAPTED_TARGETS = Object.freeze([
+  "Obsidian/orbit/src/modules/alphaino/kept-passage.ts",
+  "Obsidian/orbit/src/shared/rewrite.ts",
+]);
 const BINARY_EXTS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf", ".docx",
   ".zip", ".tgz", ".gz", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".wasm",
@@ -116,13 +126,13 @@ function findLineNumber(text, index) {
 }
 
 export function checkForbiddenReferences(rootDir) {
-  const roots = ["Obsidian/orbit", "scripts", "Obsidian/installer"];
+  const roots = ["Obsidian/orbit", "scripts", "Obsidian/installer", "docs"];
   const files = roots.flatMap(dir => collectFiles(rootDir, dir));
   const errors = [];
   let scannedFiles = 0;
 
   for (const { full, rel } of files) {
-    if (SELF_FILES.has(rel) || hasBinaryExtension(rel)) continue;
+    if (SELF_FILES.has(rel) || LEDGER_FILES.has(rel) || hasBinaryExtension(rel)) continue;
     const raw = readFileSync(full);
     if (isBinaryBuffer(raw)) continue;
     scannedFiles += 1;
@@ -434,6 +444,28 @@ function isPlaceholder(value) {
   return !clean || /^(?:\(none(?:\s+yet)?\)|none|n\/a|—|-+|tbd|todo|\?)$/i.test(clean);
 }
 
+function hasBalancedParens(value) {
+  let depth = 0;
+  for (const char of value) {
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+const zeroBeaverClause = /^(?:(?:n\/a\s*\(\s*(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies)\s*\))|(?:n\/a\s*[—–:-]\s*(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies))|(?:(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies)))$/i;
+const beaverNegation = /\b(?:not|never|no|none|pending|tbd|todo|unstripped|unverified|missing|still|remain|remains|remaining|left|keep|keeps|kept|present|unremoved|awaiting|waiting|except|but|unless|imported)\b|@(?:beaver|alphainz)/i;
+
+function confirmsBeaverStripped(value) {
+  const clean = stripCell(value);
+  if (!hasBalancedParens(clean)) return false;
+  if (/^(?:yes|true|verified|stripped)\b/i.test(clean)) return !beaverNegation.test(clean);
+  return zeroBeaverClause.test(clean);
+}
+
 function hasArchivedConsentReference(cell) {
   const clean = stripCell(cell);
   if (isPlaceholder(clean)) return false;
@@ -445,6 +477,7 @@ function hasArchivedConsentReference(cell) {
 
 export function checkAdaptedLedger(markdown, options = {}) {
   const requireConsent = options.requireConsent ?? true;
+  const requiredTargets = options.requiredTargets ?? [];
   const lines = String(markdown).split(/\r?\n/);
   const errors = [];
   const rows = [];
@@ -495,15 +528,17 @@ export function checkAdaptedLedger(markdown, options = {}) {
     const cells = splitMarkdownRow(trimmed);
     if (!cells) break;
     const target = stripCell(cells[iTarget] ?? "");
-    if (isPlaceholder(target)) continue;
-    rowNum += 1;
     const source = stripCell(cells[iSource] ?? "");
     const commit = stripCell(cells[iCommit] ?? "");
     const beaver = stripCell(cells[iBeaver] ?? "");
     const consent = stripCell(cells[iConsent] ?? "");
+    if ([target, source, commit, beaver, consent].every(isPlaceholder)) continue;
+    rowNum += 1;
     rows.push({ row: rowNum, target, source, commit, beaver, consent });
 
-    if (!target.startsWith("Obsidian/orbit/")) {
+    if (isPlaceholder(target)) {
+      errors.push(`Adapted-File Ledger row ${rowNum}: missing Target Path`);
+    } else if (!target.startsWith("Obsidian/orbit/")) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): target path must lie under Obsidian/orbit/`);
     }
     if (isPlaceholder(source)) {
@@ -512,11 +547,17 @@ export function checkAdaptedLedger(markdown, options = {}) {
     if (isPlaceholder(commit) || !/\b[0-9a-f]{7,40}\b/i.test(commit)) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Source Commit must be a 7-40 char git SHA`);
     }
-    if (!/^(?:yes|true|verified|stripped)\b/i.test(beaver)) {
-      errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Beaver Imports Stripped must be confirmed ("yes")`);
+    if (!confirmsBeaverStripped(beaver)) {
+      errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Beaver Imports Stripped must be confirmed ("yes" or an explicit zero-Beaver statement)`);
     }
     if (requireConsent && !hasArchivedConsentReference(consent)) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): MIT Consent Recorded must cite an archived reference (URL, PR/issue #id, commit SHA, or signed file)`);
+    }
+  }
+
+  for (const required of requiredTargets) {
+    if (!rows.some(row => row.target === required)) {
+      errors.push(`Adapted-File Ledger: missing adapted file "${required}"`);
     }
   }
 
@@ -558,11 +599,21 @@ export function checkProvenance(options = {}) {
   const lockfileLicenses = checkLockfileLicenses(rootDir);
   const skillsAttribution = checkSkillsAttribution(rootDir);
 
+  let ledgerPath = options.ledgerPath;
+  if (ledgerPath === undefined && options.defaultLedger !== false) {
+    const committed = join(rootDir, COMMITTED_LEDGER_PATH);
+    if (existsSync(committed)) ledgerPath = committed;
+  }
+
   let adaptedLedger = { ok: true, checked: false, ledgerPath: null, adaptedCount: 0, rows: [], errors: [] };
-  if (options.ledgerPath) {
-    const fullLedger = resolve(options.ledgerPath);
+  if (ledgerPath !== undefined) {
+    const fullLedger = resolve(ledgerPath);
+    if (!existsSync(fullLedger) || !lstatSync(fullLedger).isFile()) {
+      throw new Error(`Ledger file not found: ${fullLedger}`);
+    }
     const markdown = readFileSync(fullLedger, "utf8");
-    const ledgerResult = checkAdaptedLedger(markdown, { requireConsent: options.requireConsent ?? true });
+    const requiredTargets = REQUIRED_ADAPTED_TARGETS.filter(target => existsSync(join(rootDir, target)));
+    const ledgerResult = checkAdaptedLedger(markdown, { requireConsent: options.requireConsent ?? true, requiredTargets });
     adaptedLedger = { ...ledgerResult, checked: true, ledgerPath: fullLedger };
   }
 

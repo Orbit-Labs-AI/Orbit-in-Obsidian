@@ -6,9 +6,8 @@ import {
   agree, type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount, PlainField,
-  screens, sentence, state, toast, UnfoldingAction,
-  type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
+  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount,   screens, sentence, state, toast, UnfoldingAction,
+  WritingField, type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
 import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, textNode, type StayedKey, type StayedReason } from "./shared.ts";
 import {
@@ -22,6 +21,8 @@ export interface QuestionCardOptions {
   readonly approvals: Live<readonly Approval[]>;
   readonly operations: Live<ReadonlyMap<string, AnyOperation>>;
   readonly inline?: boolean;
+  /** In a window of its own what is asked is the title of the window. */
+  readonly titled?: boolean;
 }
 
 export function renderQuestionCard(surface: Surface<Screen, Stay>, options: QuestionCardOptions): () => Child {
@@ -115,6 +116,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
       .filter((step): step is Plan["steps"][number] => !!step && step.state === "next");
     return summarizeSteps(agentLabel(plan.agent.id), active, ops);
   });
+  if (options.titled) surface.title(derived((): Words => options.plan.value?.state === "waits" ? headline.value : words.dialogTitle));
 
   const reasonText = derived((): Words | null => {
     const plan = options.plan.value;
@@ -302,7 +304,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
     const allowTone = hasDestructiveReason(activeSteps) ? "danger" : "main";
 
     return [
-      textNode(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
+      !options.titled && textNode(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
       reasonText.value && textNode(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonText.value),
       showWhy.value && Boolean(plan.why) && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
       trouble.value && h(AlertBar, {
@@ -334,12 +336,10 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
         }),
       ]),
       declining.value && [
-        h(PlainField, {
+        h(WritingField, {
           key: `decline-field-${plan.plan}`,
           label: words.declineNoteLabel,
           placeholder: words.declineNoteHint,
-          kind: "words",
-          place: "dialog",
           value: declineNote,
           first: true,
         }),
@@ -373,6 +373,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
             Boolean(plan.why) && !showWhy.value && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
             drawAskSteps({
               plan,
+              said: reasonText.value,
               operations: ops,
               nameOf: key => stay.nameOf(key),
               checkboxFor,
@@ -406,12 +407,11 @@ export function drawPlanDialog(
       const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
       const current = derived(() => rows.value[0]);
 
-      surface.title(words.dialogTitle);
-
       const drawCard = renderQuestionCard(surface, {
         plan: current,
         approvals: rules,
         operations: ops,
+        titled: true,
       });
 
       return () => drawCard();

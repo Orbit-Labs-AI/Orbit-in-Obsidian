@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { guardModule, transferGuard, type Guard } from "../../../../src/contracts/guard.ts";
-import { layoutHost, layoutModule, saveTabHandoff, setStartupViews, tabHandoff } from "../../../../src/contracts/layout.ts";
-import { offer, Orbit, type Module } from "../../../../src/kernel/index.ts";
+import { layoutHost, layoutModule, saveTabHandoff, tabHandoff } from "../../../../src/contracts/layout.ts";
+import { collection, contract, implement, key, offer, operation, Orbit, shape, text, writes, type Module } from "../../../../src/kernel/index.ts";
 import { snapshot } from "../../../../src/platform/desktop/git-backup/snapshot.ts";
 import { Folder } from "../../../../src/platform/desktop/git-carrier/folder.ts";
 import { blobId } from "../../../../src/platform/desktop/git/index.ts";
@@ -12,9 +12,25 @@ import { orbitFolder } from "../../../../src/shared/orbit-root.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { lab, openLocalGit } from "../git/lab.ts";
 
+const sharedMarks = collection({
+  id: "scrubguard.marks", feature: "scrubguard.mark",
+  name: { zh: "标记", en: "Marks" },
+  key: { id: key("mark") }, fields: { target: text(200) },
+});
+const writeMark = operation({
+  id: "scrubguard.mark", feature: "scrubguard.mark", does: "write", agent: "may",
+  name: { zh: "写入标记", en: "Write mark" }, what: { zh: "写入共享测试标记。", en: "Writes a shared test mark." },
+  input: shape({ target: text(200) }), writes: [writes(sharedMarks, { create: true })],
+  says: ({ target }) => target,
+});
+const markContract = contract({
+  id: "scrubguardmark", name: { zh: "标记", en: "Mark" },
+  collections: [sharedMarks], operations: { writeMark },
+});
 const modules: readonly Module[] = [
   { of: guardModule, load: async () => ({ default: guard }) },
   { of: layoutModule, load: async () => ({ default: layout }) },
+  { of: markContract, load: async () => ({ default: implement(markContract, () => ({ operations: { writeMark: (tx, { target }) => { tx.create(sharedMarks, { target }); } } })) }) },
 ];
 const first = "Notes/Salary review.md", deviceName = "Studio laptop";
 
@@ -37,12 +53,11 @@ test("the backup takes a scrubbed log for a scrub: the removal is not held as a 
   t.after(async () => { clearInterval(driving); await world.finish(orbit.close()); });
   await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("layout").start());
+  await world.finish(orbit.part("scrubguardmark").start());
   await world.finish(orbit.still());
   let g: Guard | undefined;
   orbit.me.items(transferGuard, items => { g = items.find(item => item.module === "guard")?.code; });
-  const mark = (target: string) => orbit.me.call(setStartupViews, {
-    scope: "person", entries: [{ kind: "note", target, place: "tab" }],
-  }, { press: orbit.press() });
+  const mark = (target: string) => orbit.me.call(writeMark, { target }, { press: orbit.press() });
   const oldAct = (id: string) => {
     const key = `me--${id}`;
     return orbit.store.commit({

@@ -13,12 +13,12 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 const ready = () => hand.until("Orbit runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 
-const open = async (path: string, live = false) => {
+const open = async (path: string, live = false, forms = 2) => {
   await hand.run(async (path: string, live: boolean) => {
     const { app } = window as any, leaf = app.workspace.getLeaf(false);
     await leaf.openFile(app.vault.getAbstractFileByPath(path), { state: { mode: live ? "source" : "preview", source: false } });
   }, path, live);
-  await hand.until("the forms stand in " + path, () => [...document.querySelectorAll(".orbit-block[data-orbit-form] input")].filter(one => one.getClientRects().length).length >= 2);
+  await hand.until(`the ${forms} forms stand in ${path}`, (forms: number) => [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length).length >= forms, forms);
 };
 /** The nth input of the nth form that can be seen, in the order of the page; the form stands in the middle of the window, as a person scrolls it. */
 const input = (form: number, nth: number) => {
@@ -129,7 +129,7 @@ const steps: Parameters<typeof walk>[4] = [
   ["immediate Undo inside an embedded part refreshes the table without reopening it", async () => {
     const source = () => readFile(join(session.vault, "Instant.md"), "utf8");
     const original = await source(), around = await file("Quick.md");
-    await open("Quick.md");
+    await open("Quick.md", false, 1);
     await fillIn(0, "斑尾塍鹬", "9");
     await hand.reach("submit in the embedded section", button, 0);
     await toast("斑尾塍鹬");

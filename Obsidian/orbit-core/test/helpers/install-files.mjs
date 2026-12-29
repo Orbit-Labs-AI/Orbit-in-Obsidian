@@ -5,7 +5,7 @@ import { DISK_OPERATIONS } from "../../../orbit-testkit/disk.mjs";
 const files = new AsyncLocalStorage();
 const operation = name => (...args) => files.getStore()[name](...args);
 
-export const { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, writeFile } =
+export const { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } =
   Object.fromEntries(DISK_OPERATIONS.map(name => [name, operation(name)]));
 
 export async function loadInstaller() {

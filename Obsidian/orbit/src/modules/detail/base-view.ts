@@ -42,8 +42,8 @@ export const words = {
   advanced: ["更多信息", "More details"], edited: ["编辑完了", "Done editing"], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], where: ["所属位置", "Location"], out: ["移出“{title}”", "Take it out of {title}"],
   unreadable: ["无法显示这个值。", "This value cannot be shown."],
-  versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
-  versionsLabel: ["两个版本", "Two versions"], keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
+  versionsTitle: ["{name}有两个版本", "Two versions of the {name}"], shownHere: ["这里显示的 · {when}", "Shown here · {when}"], otherOne: ["另一个 · {when}", "The other one · {when}"],
+  keep: ["保留这个", "Keep this one"], showAll: ["展开全文", "Show all of it"], showLess: ["收起", "Show less"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
   clearDue: ["清除截止日期", "Clear due date"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
   save: ["保存", "Save"], keepMine: ["保留我的", "Keep mine"], elsewhereWord: ["别处", "Elsewhere"],
@@ -564,7 +564,7 @@ export abstract class View {
     }
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
-  factRow(said: Name, stateProp: Property | null, whereProp: Property | null, lines: readonly Line[] = [], lineWords?: (line: Line) => Words, extra: readonly Property[] = []): { readonly child: Child; readonly attached: ReadonlySet<string> } {
+  factRow(said: Name, stateProp: Property | null, whereProp: Property | null, lines: readonly Line[] = [], lineWords?: (line: Line) => Words, extra: readonly Property[] = [], more: readonly string[] = [], end?: Child): { readonly child: Child; readonly attached: ReadonlySet<string> } {
     return buildFactRow({
       fields: this.source.data.fields,
       workspace: this.workspace,
@@ -586,7 +586,16 @@ export abstract class View {
         check();
         life.own(life.size(host, check));
       },
-    }, said, stateProp, whereProp, lines, lineWords, extra);
+    }, said, stateProp, whereProp, lines, lineWords, extra, more, end);
+  }
+  /** A fact that can be changed is one more control in the row. What is only read, was overtaken by another fact or waits to be saved keeps a line of its own. */
+  settled(names: readonly string[]): { readonly row: readonly string[]; readonly rest: readonly string[] } {
+    const values = this.source.values(), open = this.openSlips.value;
+    const waits = (name: string) => Boolean(this.restoredDraft(name) || this.restoredDraft(`add:${name}`) || this.focusedRestored.value.has(name));
+    const begun = (name: string) => !hasValue(values[name]) && (open.has(name) || open.has(`add:${name}`));
+    const shown = names.filter(name => waits(name) || !begun(name));
+    const inRow = (name: string) => { const field = this.source.data.fields[name]!; return Boolean(field.write) && field.in !== "sentence" && !waits(name); };
+    return { row: shown.filter(inRow), rest: shown.filter(name => !inRow(name)) };
   }
   facts(names: readonly string[], label: Words = words.facts): Child {
     const values = this.source.values(), properties = names.map((name): Property => {
@@ -619,7 +628,7 @@ export abstract class View {
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }
-  adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: CloseSlip) => Child, more: readonly MenuLine[] = [], iconOnly = false): Child {
+  adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: CloseSlip) => Child, more: readonly MenuLine[] = []): Child {
     if (names.length + more.length === 0) return null;
     const label = this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add;
     const onPress = menu(() => [...names.filter(name => this.offers(name, parts)).map(name => {
@@ -627,7 +636,7 @@ export abstract class View {
       if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : itemLabel, onPress: () => this.begin(name) };
       return { id: `detail.${name}`, label: itemLabel, onPress: (from: From) => popover({ title: itemLabel, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
     }), ...more]);
-    return iconOnly ? h(UnfoldingAction, { key: "add", icon: "plus", words: "icon", label, onPress }) : h(Button, { key: "add", icon: "plus", label, onPress });
+    return h(UnfoldingAction, { key: "add", icon: "plus", label, onPress, ...(this.isPhone() && { words: "icon" }) });
   }
   begin(_name?: string): void {}
   offers(name: string, parts: readonly Part[]): boolean {

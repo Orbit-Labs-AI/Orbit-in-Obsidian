@@ -15,7 +15,6 @@ export interface Held {
 }
 
 const newest = <T extends { readonly at: string }>(all: readonly T[]): T | null => all.reduce<T | null>((last, one) => !last || one.at > last.at ? one : last, null);
-const oldPerson = (id: string): string | null => { const trimmed = id.trim(); return trimmed && trimmed === id && trimmed !== "unknown" && trimmed !== "me" ? trimmed : null; };
 
 export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: Who, solo: boolean): Held {
   const requests = new Map<string, ReviewRequest>(), decisions = new Map<string, ReviewDecision>(), empty = new Map<string, ReviewDecision>(), asked = new Set<string>();
@@ -23,13 +22,17 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
   for (const row of rows) {
     for (const one of row.requests) {
       const stamp = look.wrote(reviews, row.review, "requests", one.id), author = authorOf(stamp);
+      if (!solo && stamp?.old && one.by === "" && (one.kind === "submit" || one.kind === "revise")) {
+        requests.set(one.id, one);
+        continue;
+      }
       const person = stamp && who(one.by, stamp);
       const valid = solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person);
       if (valid) requests.set(one.id, solo ? one : { ...one, by: person! });
     }
     for (const one of row.decisions) {
       const stamp = look.wrote(reviews, row.review, "decisions", one.id), author = authorOf(stamp);
-      const person = stamp ? (stamp.old ? oldPerson(one.by) : who(one.by, stamp)) : null, his = !author?.agent && (solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person));
+      const person = stamp && who(one.by, stamp), his = !author?.agent && (solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person));
       const key = solo ? one.id : `${person ?? ""}\0${one.id}`;
       if (his) { decisions.set(key, solo ? one : { ...one, by: person! }); seenIds.add(one.id); } else empty.set(one.id, one);
     }
@@ -46,8 +49,10 @@ export function askerOf(held: Pick<Held, "requests" | "decisions">): ReviewReque
   const round = Math.max(1, ...held.requests.map(one => one.round), ...held.decisions.map(one => one.round));
   return newest(held.requests.filter(one => one.round === round && one.kind !== "give-back"));
 }
-export const teamOf = (held: Held, left?: (person: string) => boolean): ReviewTeam =>
-  ({ asked: held.asked, enough: held.enough, asker: askerOf(held)?.by || null, ...left && { left } });
+export const teamOf = (held: Held, left?: (person: string) => boolean): ReviewTeam => {
+  const author = askerOf(held)?.by || null;
+  return { asked: held.asked, enough: held.enough, asker: author, author, ...left && { left } };
+}
 
 export interface Actor extends Pick<By, "agent"> {
   readonly person: string; readonly solo: boolean; readonly maintains: boolean;
@@ -67,6 +72,7 @@ export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "p
     const right: { readonly from: readonly string[]; readonly roles: readonly ReviewRole[]; readonly running?: readonly ReviewRole[]; readonly agent: string } = reviewRights[action];
     const needed = right.running && (state === "waiting" || state === "revised") ? right.running : right.roles;
     if (actor.agent && right.agent === "never" || !right.from.includes(state) || !needed.some(role => roles.has(role))) return false;
+    if (!actor.solo && (action === "approve" || action === "send-back") && asker !== null && asker === actor.person) return false;
     if (action === "approve") return actor.solo ? state !== "approved" || review?.approvedVersion === null : own?.is !== "approved" || !own.decision?.version;
     if (action === "give-back") return !actor.solo && !answered;
     return action !== "update" || !actor.solo;

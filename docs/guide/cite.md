@@ -2,9 +2,6 @@
 
 English | [简体中文](cite.zh-CN.md)
 
-> [!CAUTION]
-> This guide is awaiting human review.
-
 ## Cite while you write
 
 Place the cursor after the words you want to support. Type `[^` followed by part of a title or author, or run **Cite…**. Choose a reference. Orbit inserts a named footnote and its entry together. Undo once to take both back. The same source can appear several times with one entry.

@@ -2,9 +2,6 @@
 
 English | [简体中文](find.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 You remember discussing the ferry fare last week. Was it in a note, a task or a comment? Start with the words you remember, then narrow the search by date.
 
 ## Search while you type
@@ -31,15 +28,15 @@ You can also type conditions into the search field:
 
 Choose a matching passage to open it in context. To leave your current tab open, choose **Open in a new tab** from a file result’s menu. If the text has changed, Orbit opens the file without a highlight and tells you why. Search again for the current wording.
 
-Use **Next page** to see more results. To try the same words in Obsidian’s own search, choose **Search in Obsidian** at the bottom.
+Use **Next page** to see more results. To try the same words in Obsidian’s own search, open **More** beside the search field and choose **Search in Obsidian**.
 
 ## Use a search again
 
-Apply your filters first. Reopen **Filter and sort**, choose **Save search**, give it a name and choose **Save search** again. Only you can see it. Save a search with “Today” and run it tomorrow to see tomorrow’s changes.
+Apply your filters first. Open **More** beside the search field, choose **Save search**, give it a name and choose **Save search** again. Only you can see it. Save a search with “Today” and run it tomorrow to see tomorrow’s changes.
 
 Clear the words and remove the filters to see **Saved searches** and **Recent searches**. Choose an entry to run it again. If you delete a saved search by mistake, choose **Undo** in the notice.
 
-With **Remember recent searches** on, a search goes into history on this device only after you open a result. Choose **Remove from recent searches** on one entry or **Clear recent searches** under **Filter and sort**.
+With **Remember recent searches** on, a search goes into history on this device only after you open a result. Choose **Remove from recent searches** on one entry or **Clear recent searches** under **More**.
 
 ## When something isn't found
 

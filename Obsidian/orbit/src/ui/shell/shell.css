@@ -1,4 +1,25 @@
 @layer orbit.parts {
+  .side-dock-ribbon-action[data-orbit-count] {
+    position: relative;
+  }
+
+  .side-dock-ribbon-action[data-orbit-count]::after {
+    content: attr(data-orbit-count);
+    position: absolute;
+    inset: -4px -4px auto auto;
+    min-inline-size: 14px;
+    padding-inline: 3px;
+    border-radius: 7px;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 14px;
+    text-align: center;
+    pointer-events: none;
+  }
+
   .orbit-selection-action {
     position: fixed;
     z-index: var(--layer-popover);

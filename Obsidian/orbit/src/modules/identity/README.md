@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 The page shows a person alone his own name, his agents and this device, each with its name. The “My name” row edits the display name through `identity.update({ called })` using the same slip as Rename and surfaces refusals inline. A generated default device name follows the window language until its owner explicitly renames the device. Waiting devices appear in Inbox (“Waiting for you”) with one-press “It’s mine” and “Not mine” actions instead of duplicating into the status bar or Settings. The pencil in the row changes a name: Enter or a press outside stores it, Escape gives it up. A name that could not be stored stays in the field, and the next Enter tries again. A name has 1 to 40 characters. Settings show the same names. On their page General, the row **Workspace** says whether the vault is a personal or a team workspace, and the list of pages repeats it.
 
 Your agent can change your display name, rename this device and link or unlink earlier records under your name. Each change offers Undo on this device. A name grants no rights. Only you can grant or withdraw device trust.
@@ -61,6 +58,8 @@ Each device keeps its list of trusted and removed devices outside the vault and 
 What stops a device goes out at once, also while a restored device waits for your confirmation: a removal, a device that you no longer count as yours, an agent that you switch off. Until you confirm, the card of this device says that none of its agents answers. Confirming publishes a new card that names the versions it settles. A switch that was off stays off until you turn it on.
 
 A removal that this device has heard of stays, whatever becomes of the device that said it. This device names it in its own card, with the device that said it first, so that others hear it here too. Only “Still mine” on this device lifts it, and only here.
+
+A removal names the signed team changes of the removed device that had counted until then. They keep their effect on every device. Whatever that device signs afterwards has none, in whatever order it arrives. Removing a device that was never confirmed here confirms nothing it wrote. A removal made by an older Orbit names nothing: none of the removed device’s team changes count until you confirm them on the device that removed it (`identity.remove-device` with `late`).
 
 If Orbit makes a new key automatically, confirm your devices again. Only starting anew as yourself can keep your list and your names. If one of this device’s own files is missing at that moment, Orbit cannot check the earlier removals: it warns you and starts with an empty list. A removal under the former key that arrives later still counts.
 

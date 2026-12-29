@@ -19,8 +19,8 @@ This device handles one request at a time, with at most four Swarm subtasks in p
 
 | Property | Value |
 | --- | --- |
-| Normal | `2` subtasks |
-| Type and limits | `integer (1..8), step 1` subtasks |
+| Normal | `2` |
+| Type and limits | `integer (1..8)` |
 | Who may set it | This device only |
 | Level | Advanced |
 
@@ -34,8 +34,8 @@ The limit on this device resets at local midnight and excludes your own devices;
 
 | Property | Value |
 | --- | --- |
-| Normal | `20` requests |
-| Type and limits | `integer (0..1000), step 1` requests |
+| Normal | `20` |
+| Type and limits | `integer (0..1000)` |
 | Who may set it | This device only |
 | Level | Advanced |
 | When | Team space |
@@ -44,9 +44,9 @@ The limit on this device resets at local midnight and excludes your own devices;
 | --- | --- |
 | `20` | Accept at most 20 requests per day from other people on this device. |
 
-### My agents change things directly (`agent.full-access`)
+### Allow my agents to edit directly (`agent.full-access`)
 
-Only for my own agents, and every change can be undone.
+Allows your own agents to modify notes and tasks without asking for confirmation each time; every change remains undoable. Applies only to your own agents—votes, reviews, and final decisions always require a person.
 
 | Property | Value |
 | --- | --- |
@@ -62,12 +62,12 @@ Only for my own agents, and every change can be undone.
 
 ### Longest run (`agent.minutes`)
 
-Then it stops; what is done stays, and it can go on.
+Sets the longest time of a single run. The agent then stops; what is done stays, and the run can be continued.
 
 | Property | Value |
 | --- | --- |
-| Normal | `60` minutes |
-| Type and limits | `integer (1..240), step 1` minutes |
+| Normal | `60` |
+| Type and limits | `integer (1..240)` |
 | Who may set it | Person (all devices) |
 | Level | Advanced |
 
@@ -77,7 +77,7 @@ Then it stops; what is done stays, and it can go on.
 
 ### Where other agent programs are (`agent.program-paths`)
 
-Needed only where Orbit doesn't find an installed program.
+Gives the full path of agent programs. It is needed only where Orbit doesn't find an installed program.
 
 | Property | Value |
 | --- | --- |
@@ -95,7 +95,7 @@ Needed only where Orbit doesn't find an installed program.
 
 ### Try again after an interruption (`agent.try-again`)
 
-It may cost a second request to the model, so it is off at first.
+Tries again by itself after an interruption. This may cost another request to the model, so it is off by default.
 
 | Property | Value |
 | --- | --- |

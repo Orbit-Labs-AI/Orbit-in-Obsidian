@@ -99,9 +99,9 @@ export const Toolbar = component({
       createElement("span", { id: ui.id("label"), hidden: true, class: "orbit" }, ui.say(label)),
       createElement("div", { ...ui.at("group"), ref: group },
         actions.map(({ id, ...action }, index) => createElement(UnfoldingAction, {
-          key: id, ...action, toward, stop: index === (count === 0 ? -1 : current),
+          key: id, ...action, action: id, toward, stop: index === (count === 0 ? -1 : current),
           words: column ? words === "unfold" && !together.value ? "slip" : "column" : index < count ? "row" : "folded",
         })),
-        !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: ui.words("more"), toward, stop: count === 0 || current === actions.length, words: !folds ? "folded" : tight.value ? "unfold" : "row", onPress: rest })));
+        !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: ui.words("more"), action: MORE, toward, stop: count === 0 || current === actions.length, words: !folds ? "folded" : tight.value ? "unfold" : "row", onPress: rest })));
   };
 });

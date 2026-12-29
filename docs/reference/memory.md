@@ -37,9 +37,9 @@ A few memories that fit go along when you ask an agent; below the answer you see
 | `true` | Fitting memories go along with a question. |
 | `false` | Questions go out without memories. |
 
-### Let agents remember by themselves (`memory.by-itself`)
+### Let agents remember things (`memory.by-itself`)
 
-While it answers you, an agent keeps what will still matter later, for you alone. A line below the answer says so, and you can take it back.
+Agents can privately remember useful details as they answer; you can see and undo each addition below the answer.
 
 | Property | Value |
 | --- | --- |
@@ -55,7 +55,7 @@ While it answers you, an agent keeps what will still matter later, for you alone
 
 ### Memories with one question (`memory.most-along`)
 
-More of them say more, cost more and distract more.
+Sets how many memories may go along with one question. More of them give more context and cost more.
 
 | Property | Value |
 | --- | --- |

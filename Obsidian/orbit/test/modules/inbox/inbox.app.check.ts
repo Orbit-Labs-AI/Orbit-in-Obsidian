@@ -67,7 +67,7 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, set 
 
   await focusOn(words.label);
   await hand.key("d", "KeyD", 68);
-  await hand.until("the due date picker popover", words => document.querySelector<HTMLElement>(".orbit-layer[data-kind='popover']")?.innerText.includes(words) ?? false, words.tomorrow);
+  await hand.until("the due date picker popover", words => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='popover']")].some(one => !one.hasAttribute("data-leaving") && one.getClientRects().length > 0 && one.innerText.includes(words)), words.tomorrow);
   await hand.picture("deadline");
   await hand.press("pick tomorrow", words.tomorrow);
   await hand.until("task due date updated to tomorrow", async (taskKey: string, expected: string) => {

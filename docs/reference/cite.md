@@ -30,7 +30,7 @@ When you request a lookup, this device sends only an identifier or title to Cros
 | Normal | `false` |
 | Type and limits | `boolean` |
 | Who may set it | This device only |
-| Level | Main |
+| Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |
@@ -96,7 +96,7 @@ Choose a style for new entries and for existing entries when you tidy a bibliogr
 | Normal | `plain` (Orbit plain) |
 | Type and limits | `plain` (Orbit plain), `gbt` (GB/T 7714—2025, numbered), `apa` (APA, 7th edition), `ieee` (IEEE) |
 | Who may set it | Team (maintainers) |
-| Level | Main |
+| Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |

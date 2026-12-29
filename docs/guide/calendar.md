@@ -2,9 +2,6 @@
 
 English | [简体中文](calendar.zh-CN.md)
 
-> [!CAUTION]
-> This guide is awaiting human review.
-
 Run **Open the calendar** from the command palette to see tasks and decisions by date. Open an item to read it or use its menu to change the date.
 
 ## Open the calendar
@@ -33,6 +30,6 @@ When estimating how many working days you have, leave out days marked as holiday
 
 ## Take it to another calendar
 
-In the calendar menu, choose **Save the calendar as an .ics file**. Select **All dates** or **One project** and pick the project. Check the preview: the export looks from 30 days ago to 370 days ahead, not just at the visible week. Private items and tasks without a date stay out.
+In the calendar menu, choose **Save the calendar as an .ics file**. Select **All dates** or **One project** and pick the project. Check the preview: the export looks from 30 days ago to 370 days ahead, rather than only the visible week. Private items and tasks without a date stay out.
 
 Choose **Save as .ics…** or, on a phone or tablet, **Save to vault** and share the file from there. Import the file into your other calendar. Later changes in Orbit won’t update that copy.

@@ -23,6 +23,7 @@ function createFixtureRepo(): string {
   mkdirSync(join(dir, "Obsidian/orbit/registry/old"), { recursive: true });
   mkdirSync(join(dir, "Obsidian/orbit/scripts/settings"), { recursive: true });
   mkdirSync(join(dir, "docs/guide"), { recursive: true });
+  mkdirSync(join(dir, "docs/wiki"), { recursive: true });
 
   writeFileSync(
     join(dir, "Obsidian/orbit/registry/modules.jsonl"),
@@ -182,6 +183,8 @@ function createFixtureRepo(): string {
       '  what: { en: "Runs small demonstrations in a vault.", zh: "在仓库中运行小型演示。" },',
       "  operations: { runOp },",
       "  settings: [autoRun],",
+      '  collections: [{ id: "demo.notes", feature: "demo.run", name: { en: "Notes", zh: "笔记" } }],',
+      '  events: [{ id: "demo.created", feature: "demo.run", name: { en: "Created", zh: "已创建" } }],',
       "  gives: [",
       '    { kind: "command", id: "demo.run", feature: "demo.run", to: { id: "ways" }, replaces: ["team/orbit-demo/command/old-run"], data: { kind: "command", invokes: runOp, hotkey: "Mod+Shift+D" } },',
       "  ],",
@@ -227,6 +230,7 @@ function createFixtureRepo(): string {
       '  { id: "demo.run", en: "Run a demo", zh: "运行演示", what: "Runs the demo.", platforms: { mobile: "another way: opens as a sheet" } },',
       '  { id: "demo.plain-auto", en: "Auto run", zh: "自动运行", what: "Runs automatically.", platforms: "all" },',
       '  { id: "demo.desktop-only", en: "Desktop tool", zh: "桌面工具", what: "Needs a desktop shell.", platforms: { phone: "no: phones cannot start external programs" } },',
+      '  { id: "demo.tablet-panel", en: "Tablet panel", zh: "平板面板", what: "Opens over the list.", platforms: { tablet: "another way: below 768 px it opens over the list" }, platformsZh: { tablet: "宽度低于 768 px 时覆盖在列表上方打开" } },',
       '  { id: "demo.unsaid", en: "Unstated feature", zh: "未声明平台的特性", what: "Not yet audited." },',
       '  { id: "demo.plain-unbacked", en: "Quiet helper", zh: "静默辅助", what: "Builder text only.", platforms: "all" },',
       "];",
@@ -318,6 +322,10 @@ function createFixtureRepo(): string {
     join(dir, "docs/guide/demo.zh-CN.md"),
     "# 示例指南\n\n[English](demo.md) | 简体中文\n\n使用 `demo.run` 或查看[示例](demo.zh-CN.md)。\n",
   );
+  writeFileSync(
+    join(dir, "docs/wiki/demo.md"),
+    "# Demo wiki\n\nCall `demo.run`, set `demo.auto-run`, watch `demo.created`, keep `demo.notes`, and read `demo.plain-auto`.\n",
+  );
 
   return dir;
 }
@@ -383,8 +391,13 @@ describe("reference generator and stale/name checks", () => {
       const platZh = first.files.get("docs/reference/platforms.zh-CN.md")!;
       assert.match(platEn, /Opens as a sheet on phones and tablets\./);
       assert.match(platZh, /在手机和平板上以底部抽屉打开。/);
+      assert.match(platEn, /below 768 px it opens over the list/);
+      assert.match(platZh, /宽度低于 768 px 时覆盖在列表上方打开/);
+      assert.ok(!first.missing.platformSentencesMissingZh.some(x => x.startsWith("demo.tablet-panel")));
       assert.match(platEn, /phones cannot start external programs/);
       assert.doesNotMatch(platZh, /phones cannot start external programs/);
+      assert.match(demoEn, /\| `demo\.run` \| Run demo \|/);
+      assert.match(demoZh, /\| `demo\.run` \| 运行示例 \|/);
 
       const errEn = first.files.get("docs/reference/errors.md")!;
       const errZh = first.files.get("docs/reference/errors.zh-CN.md")!;
@@ -499,6 +512,46 @@ describe("reference generator and stale/name checks", () => {
     }
   });
 
+  it("accepts declared events, collections and features in wiki pages and still reports invented names", async () => {
+    const dir = createFixtureRepo();
+    try {
+      assert.deepEqual(await checkDeclaredNames(dir), []);
+      const wiki = join(dir, "docs/wiki/demo.md");
+      writeFileSync(wiki, readFileSync(wiki, "utf8").replace("watch `demo.created`", "watch `demo.ghost-event`").replace("keep `demo.notes`", "keep `demo.ghost-collection`").replace("read `demo.plain-auto`", "read `demo.ghost-feature`"));
+      const faults = await checkDeclaredNames(dir);
+      for (const id of ["demo.ghost-event", "demo.ghost-collection", "demo.ghost-feature"]) {
+        assert.ok(faults.some(fault => fault.file === "docs/wiki/demo.md" && fault.message.includes(id)), JSON.stringify(faults));
+      }
+      for (const id of ["demo.created", "demo.notes", "demo.plain-auto", "demo.run", "demo.auto-run"]) {
+        assert.ok(!faults.some(fault => fault.message.includes(id)), id + " " + JSON.stringify(faults));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists for agents only operations, and marks those that only a person may call", async () => {
+    const dir = createFixtureRepo();
+    try {
+      const contract = join(dir, "Obsidian/orbit/src/contracts/demo.ts"), wiki = join(dir, "docs/wiki/demo.md"), start = readFileSync(wiki, "utf8");
+      const table = (heading: string, row: string) => writeFileSync(wiki, start + "\n### " + heading + "\n\n| To do | Operation |\n| --- | --- |\n" + row + "\n");
+      const found = async () => (await checkDeclaredNames(dir)).filter(fault => fault.file === "docs/wiki/demo.md").map(fault => fault.message);
+      table("What an agent can do", "| Run it | `demo.run` |");
+      assert.deepEqual(await found(), []);
+      table("What an agent can do", "| Run it | `demo.plain-auto` |");
+      assert.equal((await found()).length, 1);
+      writeFileSync(contract, readFileSync(contract, "utf8").replace('id: "demo.run", feature: "demo.run", does: "write", agent: "asks"', 'id: "demo.run", feature: "demo.run", does: "write", agent: "never"'));
+      for (const [heading, plain, marked] of [["What an agent can do", "| Run it |", "| Run it (person only) |"], ["Agent 能做什么", "| 运行 |", "| 运行（仅本人） |"]] as const) {
+        table(heading, plain + " `demo.run` |");
+        assert.ok((await found()).some(message => message.includes("only a person may call it")), heading);
+        table(heading, marked + " `demo.run` |");
+        assert.deepEqual(await found(), []);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lets a contract land before its module and holds its skill to the declarations once the package has it", async () => {
     const dir = createFixtureRepo();
     try {
@@ -584,5 +637,61 @@ describe("reference generator and stale/name checks", () => {
     }
     const res = await runDocsCheck(repoRoot, { checkGit: false });
     assert.deepEqual(res.faults, []);
+
+    assert.deepEqual(gen.missing.platformSentencesMissingZh, []);
+    const tableReasons = (content: string) => {
+      const map = new Map<string, string>();
+      for (const line of content.split("\n")) {
+        if (!line.startsWith("| `")) continue;
+        const cols = line.slice(1, -1).split(/(?<!\\)\|/).map(c => c.trim());
+        if (cols.length === 5) map.set(cols[0]!, cols[4]!);
+      }
+      return map;
+    };
+    const enReasons = tableReasons(gen.files.get("docs/reference/platforms.md")!);
+    const zhReasons = tableReasons(gen.files.get("docs/reference/platforms.zh-CN.md")!);
+    assert.ok(enReasons.size > 0);
+    for (const [id, why] of enReasons) {
+      assert.notEqual(why, "—", `English platforms reason missing for ${id}`);
+      assert.equal(zhReasons.has(id), true, `missing Chinese platforms row for ${id}`);
+      assert.notEqual(zhReasons.get(id), "—", `Chinese platforms reason missing for ${id}`);
+    }
+  });
+
+  it("includes every declared operation, command and setting in both reference languages", async () => {
+    const { splitModule } = await import("../../src/contracts/split.ts");
+    const { layoutModule } = await import("../../src/contracts/layout.ts");
+    const { decisionModule } = await import("../../src/contracts/decision.ts");
+    type DeclaredContract = {
+      readonly operations?: Readonly<Record<string, { readonly id: string }>>;
+      readonly settings?: readonly { readonly id: string }[] | Readonly<Record<string, { readonly id: string }>>;
+      readonly gives?: readonly { readonly id: string; readonly kind?: string; readonly data?: { readonly kind?: string } | null }[];
+    };
+    const declared = (contract: DeclaredContract) => {
+      const ops = Object.values(contract.operations ?? {}).map(op => op.id).sort();
+      const sets = (Array.isArray(contract.settings) ? contract.settings : Object.values(contract.settings ?? {}))
+        .map(s => s.id).sort();
+      const cmds = (contract.gives ?? [])
+        .filter(g => (g.kind ?? g.data?.kind) === "command")
+        .map(g => g.id).sort();
+      return { ops, sets, cmds };
+    };
+    const gen = await generateReference(repoRoot);
+    const split = declared(splitModule as DeclaredContract);
+    assert.equal(split.ops.length, 37);
+    assert.equal(split.cmds.length, 13);
+    assert.equal(split.sets.length, 11);
+    const layout = declared(layoutModule as DeclaredContract);
+    assert.ok(layout.cmds.includes("layout.open-offers"));
+    const decision = declared(decisionModule as DeclaredContract);
+    assert.ok(decision.ops.includes("decision.set-tie-breaker"));
+    for (const [modId, items] of [["split", split], ["layout", layout], ["decision", decision]] as const) {
+      const en = gen.files.get(`docs/reference/${modId}.md`)!;
+      const zh = gen.files.get(`docs/reference/${modId}.zh-CN.md`)!;
+      for (const id of [...items.ops, ...items.cmds, ...items.sets]) {
+        assert.ok(en.includes(`\`${id}\``), `${modId}.md misses ${id}`);
+        assert.ok(zh.includes(`\`${id}\``), `${modId}.zh-CN.md misses ${id}`);
+      }
+    }
   });
 });

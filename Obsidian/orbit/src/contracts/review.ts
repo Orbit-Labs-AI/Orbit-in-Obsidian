@@ -2,7 +2,7 @@ import { itemRules } from "./comment-items.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
 import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
-import { detailModule, itemKind, items } from "./detail.ts";
+import { detailModule, tabs, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
@@ -154,6 +154,7 @@ export interface ReviewTeam {
   readonly enough: Enough;
   /** Whoever began the round, a person also where his agent did it: his turn when changes are requested or nobody is left to look. */
   readonly asker: string | null;
+  readonly author?: string | null;
   readonly left?: (person: string) => boolean;
 }
 export interface ReviewKnown {
@@ -201,7 +202,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
   const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
-  const missing = asked.filter(one => !answers.has(one)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
+  const author = team ? team.author ?? team.asker : null, missing = asked.filter(one => !answers.has(one) && one !== author), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
   const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
     : latestRequest?.kind === "revise" ? "revised" : "waiting";
   const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
@@ -211,7 +212,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const waiting = state === "waiting" || state === "revised" || state === "changed";
 
   const left = (one: string) => team?.left?.(one) ?? false, last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
-  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].map((one): ReviewPerson => {
+  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => one !== author || answers.has(one)).map((one): ReviewPerson => {
     const decision = last(one);
     return { person: one, decision, is: !decision ? left(one) ? "left" : "waiting" : decision.kind === "send-back" ? "sent-back" : fits(decision) ? "approved" : "changed" };
   });
@@ -259,6 +260,7 @@ export const reviewRefusals = {
   "too-many": { zh: "请减少审阅人数。", en: "Ask fewer reviewers." },
   "past-due": { zh: "请选择今天或之后的日期。", en: "Choose today or a later date." },
   "nobody-asked": { zh: "请选择由谁审阅。", en: "Choose who should review it." },
+  "self-review": { zh: "团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。", en: "In a team, the person who asked cannot review or approve their own request; choose other reviewers." },
   "members-unavailable": { zh: "暂时无法读取成员名单，请稍后再试。", en: "The member list is unavailable. Try again in a moment." },
   "unknown-person": { zh: "找不到这位成员，或他已离开团队。", en: "This member can’t be found, or has left the team." },
   "already-asked": { zh: "这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。", en: "This note is under review already. Whoever asked can change the people and the day." },
@@ -273,10 +275,10 @@ const refuses = <const K extends keyof typeof reviewRefusals>(...codes: K[]) =>
 const targetFields = { review: maybe(review), file: maybe(fileKey), path: maybe(notePath) };
 const seenVersion = maybe(versionDigest, { zh: "看到的是哪一版，来自 review.check 或 review.list；不写就是这台设备上最后显示的那一版", en: "The version that was seen, from review.check or review.list; without it the one that stood on this screen last" });
 const askFields = {
-  people: maybe(list(person, limits.people, { zh: "请哪些成员审阅；Agent 不写就是请它的使用者", en: "Which members should review it; an agent that names nobody asks its own person" })),
+  people: maybe(list(person, limits.people, { zh: "请哪些成员审阅（团队中必须指定，且不能是当前轮次的发起人）", en: "Which members should review it (required in a team and never the round’s asker)" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
 };
-const askRefusals = ["nobody-asked", "members-unavailable", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
+const askRefusals = ["nobody-asked", "self-review", "members-unavailable", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
 const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly file?: FileKey; readonly path?: string }, language: Language, nameOf: (key: string) => string): string => {
   const label = input.path ?? (input.file ? nameOf(input.file) : input.review ? nameOf(input.review) : "");
   return label ? `${verb[language]}${language === "zh" ? "：" : ": "}${label}` : verb[language];
@@ -324,7 +326,7 @@ export const approveReview = operation({
   what: { zh: "由本人通过他看到的这一版笔记，并保存当时的全文；之后有修改会自动标出。只能由人操作。", en: "Approves the version of a note that the person saw and keeps its text, so later edits show up by themselves. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: maybe(text(limits.reason, { zh: "附注理由（可选）", en: "Optional note" })) }),
   output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
-  refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder", "unseen", "unsaved", "not-asked", "already-approved", "private"),
+  refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder", "unseen", "unsaved", "not-asked", "already-approved", "self-review", "private"),
   says: saysNote({ zh: "通过", en: "Approve" }), replaces: ["personal/orbit-personal/operation/review.approve"],
   example: { input: { path: "Notes/Plan.md" } },
 });
@@ -392,7 +394,7 @@ export const sendBackReview = operation({
   what: { zh: "由本人对当前版本的笔记提出修改要求并写明理由。只能由人操作。", en: "Requests changes to the current version of a note, with a reason. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: maybe(text(limits.reason, { zh: "需要改什么，为什么（写过评论时可不填）", en: "What should change, and why (optional if you have commented)" })) }),
   output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
-  refuses: refuses("no-target", "no-note", "no-reason", "changed", "deleted", "on-its-way", "folder", "unseen", "unsaved", "not-asked", "private"),
+  refuses: refuses("no-target", "no-note", "no-reason", "changed", "deleted", "on-its-way", "folder", "unseen", "unsaved", "not-asked", "self-review", "private"),
   says: saysNote({ zh: "要求修改", en: "Request changes" }), replaces: ["personal/orbit-personal/operation/review.changes"],
   example: { input: { path: "Notes/Plan.md", reason: "Clarify section 2" } },
 });
@@ -536,7 +538,7 @@ export const reviewItem = on.item({
     changes: on.part({ name: { zh: "有什么变化", en: "What changed" }, place: "centre", order: 100, as: "own" }),
     people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "folded", order: 200, as: "own" }),
     comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "folded", order: 300, as: "own" }),
-    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    history: on.part({ name: { zh: "审阅经过", en: "Course of the review" }, place: "folded", order: 400, tab: tabs.history, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 

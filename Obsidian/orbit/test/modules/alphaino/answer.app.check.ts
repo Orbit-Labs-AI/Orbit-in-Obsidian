@@ -82,7 +82,12 @@ const steps: [string, () => Promise<void>][] = [
     asking.say("The first is");
     asking.end({}, "MAX_TOKENS");
     await last("failed: cut");
-    assert.equal(await entries(), 1);
+    await hand.until("the cut partial reply with Undo", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      return !!box && box.innerText.includes("The first is")
+        && [...box.querySelectorAll<HTMLElement>("button")].some(one => one.textContent!.trim() === "Undo the answer");
+    }, SURFACE);
+    assert.equal(await entries(), 2);
     await free();
     await hand.picture("1-cut");
   }],
@@ -96,7 +101,12 @@ const steps: [string, () => Promise<void>][] = [
     providers.refuse(429);
     await ask("and now?");
     await last("failed: rate-limit");
-    assert.equal(await entries(), 3);
+    await hand.until("both partial replies stand with Undo", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      const undo = box ? [...box.querySelectorAll<HTMLElement>("button")].filter(one => one.textContent!.trim() === "Undo the answer").length : 0;
+      return !!box && box.innerText.includes("The first is") && box.innerText.includes("They belong") && undo >= 2;
+    }, SURFACE);
+    assert.equal(await entries(), 5);
     await free();
     await hand.until("both questions show why and what to do next", () => {
       const text = document.body.innerText;

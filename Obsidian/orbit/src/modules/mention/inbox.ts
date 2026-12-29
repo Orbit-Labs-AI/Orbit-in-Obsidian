@@ -130,11 +130,11 @@ export class NoteInbox implements WaitingSource {
     return part ? { source: part.source, file, words: part.words } : null;
   }
 
-  readonly opens: NonNullable<WaitingSource["opens"]> = one => {
+  readonly opens: NonNullable<WaitingSource["opens"]> = (one, beside) => {
     const place = this.place(one);
     if (place && "openConvert" in mentionModule.operations) return act(openConvert, {
       ...place, words: short(place.words, 2_000), reminder: { entry: one.entry, round: one.round },
     }, []);
-    return act(openNote, { file: one.item as FileKey }, []);
+    return act(openNote, { file: one.item as FileKey, ...beside && { beside: true } }, []);
   };
 }

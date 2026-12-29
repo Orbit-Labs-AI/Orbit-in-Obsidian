@@ -22,7 +22,7 @@ async function run(argv) {
     }
   } catch (error) {
     console.error(error.message);
-    console.error("Usage: node scripts/public-readiness.mjs --check-public [--ledger FILE] [--json]");
+    console.error("Usage: node scripts/public-readiness.mjs --check-public [--ledger FILE] [--json] (default ledger: docs/provenance.md)");
     return 2;
   }
 

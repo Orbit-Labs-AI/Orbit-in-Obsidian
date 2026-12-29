@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This format reference was written by an agent and awaits human review.
-
 To reconstruct shared records, copy `Orbit-Ob/log/` from every device. Keep each person’s private files separate. Keep the originals, including renamed files, damaged files and conflict copies. Records come from the lines that survive, not from file names, modification times or delivery order. Drafts and keys live outside the vault; see [the host](../../platform/host/README.md).
 
 ## What a module does with private records
@@ -69,6 +66,8 @@ A change has `in` (collection), `id` (record), `seen`, `set` and optionally `mad
 5. Show a valid judgement first, then the furthest state, a present list member before null and a person before an agent. For concurrent changes to one person’s entry, show the later time recorded in the act. All devices use that time, even if a clock was wrong. A change that saw the earlier one always wins. Break remaining ties by higher `n`, then greater act name. Offer differing alternatives except for quiet fields, plain members, the list order and a person’s own entry.
 6. A judgement counts only while `for` names exactly the heads in its covered fields, including list members and order. `this` means the act itself. A deletion writes only `$gone: true`; `for.$gone["*"]` names the last changes and known gaps, each gap prefixed with `?`. One deletion must cover the whole set. A concurrent restore (`$gone: null`) or unseen work keeps the record visible with a question.
 7. Unknown values remain on disk, read as their natural value and carry an unreadable warning. A current revision may hide them by deletion, not replace or approve them. No approving or settling an incomplete record, even after stopping the wait. A late arrival invalidates a decision based on the incomplete revision.
+
+In a team, collections marked `teamRight` check the original signed log before a change enters the table. The roster owner registers `context.reviewTeamWrites` to decide whether the signer had permission. Personal settings do not enter this check. For `teamRight: "member"`, used by folder rules, only the signature is checked here; what the change may do is judged where the rule is used. Unverified changes stay in history, not in the effective record. If identity or the roster changes, Orbit replays the affected records. It also rechecks these collections when opening a saved workspace.
 
 ## Import and local storage
 

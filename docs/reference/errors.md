@@ -20,8 +20,8 @@ Refusal codes declared by the kernel and by module operations.
 | `invalid` | Only team settings can be locked or unlocked. | 4 |
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
 | `missing` | The record is not here. | 41 |
-| `mixed-scope` | Only private records can be erased together in this operation. | 3 |
-| `not-allowed` | This setting is locked by the team. | 22 |
+| `mixed-scope` | Only private records can be erased together in this operation. | 4 |
+| `not-allowed` | This setting is locked by the team. | 23 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
 | `on-its-way` | The record or part of its content has not reached this device yet. | 5 |
 | `over` | This operation ended. | 25 |
@@ -32,7 +32,7 @@ Refusal codes declared by the kernel and by module operations.
 | `stale` | The action no longer matches the current state. Check the latest version and try again. | 15 |
 | `too-large` | This file is larger than 20 MB and cannot be attached. | 3 |
 | `too-long` | The operation exceeded its time limit. | 5 |
-| `too-many` | This run has reached the limit for private proposals. | 17 |
+| `too-many` | This run has reached the limit for private proposals. | 18 |
 | `uncertain` | This may have happened; check before trying again. | 3 |
 | `unknown` | Orbit cannot find the requested operation, view, part or collection. | 8 |
 | `unreadable` | A newer Orbit wrote this field. Update Orbit to read it before deciding. | 2 |
@@ -70,6 +70,11 @@ Refusal codes declared by the kernel and by module operations.
 | `anchors-off` | [`task.add-passages`](task.md) | Passages can’t be read or kept now. Nothing was written. |
 | `anchors-off` | [`task.create`](task.md) | Passages can’t be read or kept now. Nothing was written. |
 | `anchors-off` | [`task.from-selection`](task.md) | Passages can’t be read or kept now. Nothing was written. |
+| `another-waits` | [`split.continue-move`](split.md) | An interrupted move is still being checked. Try again in a moment. |
+| `another-waits` | [`split.copy`](split.md) | An interrupted move is still being checked. Try again in a moment. |
+| `another-waits` | [`split.move`](split.md) | An interrupted move is still being checked. Try again in a moment. |
+| `another-waits` | [`split.undo-last`](split.md) | An interrupted move is still being checked. Try again in a moment. |
+| `another-waits` | [`split.undo-move`](split.md) | An interrupted move is still being checked. Try again in a moment. |
 | `answer-full` | [`model.reserve-request`](model.md) | This answer has used all the tokens that one answer may have. |
 | `answered` | [`review.give-back`](review.md) | Somebody who has answered can’t be taken off. The answer stays until the next round. |
 | `answered` | [`review.update`](review.md) | Somebody who has answered can’t be taken off. The answer stays until the next round. |
@@ -237,6 +242,7 @@ Refusal codes declared by the kernel and by module operations.
 | `denied` | [`forge.review-pull`](forge.md) | GitHub doesn’t let this account do this here. |
 | `denied` | [`forge.update-item`](forge.md) | GitHub doesn’t let this account do this here. |
 | `denied` | [`guard.hand-over-maintainers`](guard.md) | Only the verified super administrator can appoint or remove maintainers. |
+| `denied` | [`guard.keep-erases`](guard.md) | Only a verified maintainer can sign accepted erases. |
 | `denied` | [`sync.resolve-conflict`](sync.md) | You cannot change this file. Both versions are kept. |
 | `depth-limit` | [`agent.start-part`](agent.md) | Swarm parts can go at most two levels deep. |
 | `details-changed` | [`memory.merge`](memory.md) | The details have changed since they were read. Read them again |
@@ -275,6 +281,7 @@ Refusal codes declared by the kernel and by module operations.
 | `empty` | [`review.hand-in`](review.md) | Write one sentence of summary and name what there is to look at. |
 | `empty` | [`store.erase`](store.md) | Choose at least one item to erase for good. |
 | `empty` | [`store.erase-preview`](store.md) | Choose at least one item to erase for good. |
+| `empty` | [`store.open-erase`](store.md) | Choose at least one item to erase for good. |
 | `empty` | [`store.schedule-erase`](store.md) | Choose at least one item to erase for good. |
 | `empty` | [`tool.allow-steps`](tool.md) | Nothing is chosen |
 | `empty` | [`tool.run-steps`](tool.md) | Nothing is chosen |
@@ -385,6 +392,7 @@ Refusal codes declared by the kernel and by module operations.
 | `kept` | [`project.open-new`](project.md) | The archive and the folders of Orbit can't belong to a project |
 | `label` | [`cite.create-reference`](cite.md) | This label belongs to another reference. |
 | `label` | [`cite.update-reference`](cite.md) | This label belongs to another reference. |
+| `last-catch-all` | [`split.update-pane`](split.md) | One visible Human pane must remain the catch-all pane. |
 | `late` | [`agent.stop-request`](agent.md) | The answer is already being written, so it can’t be stopped |
 | `left` | [`property.credit`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
 | `left` | [`property.hand-over`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
@@ -478,6 +486,7 @@ Refusal codes declared by the kernel and by module operations.
 | `missing-template` | [`layout.delete-team-layout`](layout.md) | The team layout offer to delete was not found. |
 | `mixed-scope` | [`store.erase`](store.md) | Erase private and shared items in separate steps. |
 | `mixed-scope` | [`store.erase-preview`](store.md) | Erase private and shared items in separate steps. |
+| `mixed-scope` | [`store.open-erase`](store.md) | Erase private and shared items in separate steps. |
 | `mixed-scope` | [`store.schedule-erase`](store.md) | Erase private and shared items in separate steps. |
 | `month-limit` | [`model.reserve-request`](model.md) | This request could go beyond the limit for the month, so it wasn't sent. |
 | `more` | [`memory.forget`](memory.md) | Something more was made from it meanwhile. Look at it again before you forget it |
@@ -486,7 +495,6 @@ Refusal codes declared by the kernel and by module operations.
 | `moved` | [`agent.place-answer`](agent.md) | The passage or the answer has changed since you looked; look at what stands there now and decide again |
 | `moved` | [`card.update`](card.md) | The note has changed and no single link fits, so nothing was changed. |
 | `moved` | [`embed.update`](embed.md) | The item no longer stands there. Nothing was changed. |
-| `multiple-offers` | [`layout.apply-team-layout`](layout.md) | Multiple team layout offers are available; choose which one to apply. |
 | `name-is-key` | [`auth.create-account`](auth.md) | The name seems to contain a key, and names are shown. Choose another. |
 | `name-is-key` | [`auth.update-account`](auth.md) | The name seems to contain a key, and names are shown. Choose another. |
 | `name-taken` | [`auth.create-account`](auth.md) | An account at this provider already has this name. Choose another. |
@@ -497,6 +505,8 @@ Refusal codes declared by the kernel and by module operations.
 | `need-question` | [`agent.resume-request`](agent.md) | The original question isn’t kept across restarts; re-enter it to resume |
 | `needs-key` | [`comment.open-new`](comment.md) | Register the note as the agent before opening comments. |
 | `no` | [`mention.ask`](mention.md) | The request was cancelled. |
+| `no-agent-pane` | [`split.mark-kind`](split.md) | No Agent pane is visible; cannot mark items as Agent logs or Agent notes. |
+| `no-agent-pane` | [`split.switch-section`](split.md) | No Agent pane is visible; cannot switch items out of view. |
 | `no-answer` | [`agent.confirm-answer`](agent.md) | This answer is in its place already, or no longer on this device |
 | `no-answer` | [`agent.drop-answer`](agent.md) | This answer is in its place already, or no longer on this device |
 | `no-answer` | [`agent.keep-answer`](agent.md) | This answer is in its place already, or no longer on this device |
@@ -737,11 +747,17 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed` | [`model.settle-request`](model.md) | Only Orbit itself records use, when it sends a request. |
 | `not-allowed` | [`store.erase`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
 | `not-allowed` | [`store.erase-preview`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
+| `not-allowed` | [`store.open-erase`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
 | `not-allowed` | [`store.schedule-erase`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
 | `not-allowed` | [`tool.allow-steps`](tool.md) | Only Orbit itself records this |
 | `not-allowed` | [`tool.forget-plan`](tool.md) | Only Orbit itself records this |
 | `not-allowed` | [`tool.keep-plan`](tool.md) | Only Orbit itself records this |
 | `not-allowed` | [`tool.mark-access`](tool.md) | Only Orbit itself records this |
+| `not-allowed-here` | [`split.continue-move`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
+| `not-allowed-here` | [`split.copy`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
+| `not-allowed-here` | [`split.move`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
+| `not-allowed-here` | [`split.undo-last`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
+| `not-allowed-here` | [`split.undo-move`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
 | `not-alone` | [`embed.update`](embed.md) | It stands in a sentence, a heading or a table, where it can only be a link. |
 | `not-approved` | [`review.reopen`](review.md) | Only an approved note can be reopened. |
 | `not-asked` | [`memory.create`](memory.md) | Somebody else asked this, so nothing goes into the person's memory |
@@ -801,6 +817,8 @@ Refusal codes declared by the kernel and by module operations.
 | `not-trusted` | [`agent.create-request`](agent.md) | This device hasn’t authorized the request |
 | `not-trusted` | [`agent.dismiss-proposal`](agent.md) | Only the person can dismiss a proposed change |
 | `not-trusted` | [`agent.purge-answers`](agent.md) | This device hasn’t authorized the request |
+| `not-trusted` | [`agent.purge-ask-back`](agent.md) | This device hasn’t authorized the request |
+| `not-trusted` | [`agent.purge-proposal`](agent.md) | This device hasn’t authorized the request |
 | `not-trusted` | [`agent.purge-requests`](agent.md) | This device hasn’t authorized the request |
 | `not-trusted` | [`agent.receive-request`](agent.md) | This device hasn’t authorized the request |
 | `not-trusted` | [`agent.resume-request`](agent.md) | This device hasn’t authorized the request |
@@ -855,7 +873,13 @@ Refusal codes declared by the kernel and by module operations.
 | `nothing-chosen` | [`decision.propose`](decision.md) | Choose an option or write what you decided |
 | `nothing-chosen` | [`decision.vote`](decision.md) | Choose an option or write what you decided |
 | `nothing-old` | [`transfer.start`](transfer.md) | This vault has no records of an old Orbit. |
+| `nothing-to-move` | [`split.continue-move`](split.md) | There is nothing to move. |
+| `nothing-to-move` | [`split.copy`](split.md) | There is nothing to move. |
+| `nothing-to-move` | [`split.move`](split.md) | There is nothing to move. |
+| `nothing-to-move` | [`split.undo-last`](split.md) | There is nothing to move. |
+| `nothing-to-move` | [`split.undo-move`](split.md) | There is nothing to move. |
 | `nothing-to-undo` | [`agent.undo-proposal`](agent.md) | This proposed change has nothing to undo |
+| `nothing-to-undo` | [`split.undo-last`](split.md) | There is nothing to undo on this device. |
 | `notice-changed` | [`agent.connect-program`](agent.md) | The notice has just changed. Please read it again. |
 | `off` | [`cite.check-references`](cite.md) | Asking registers is switched off in the settings. |
 | `off` | [`cite.list-candidates`](cite.md) | Asking registers is switched off in the settings. |
@@ -885,6 +909,7 @@ Refusal codes declared by the kernel and by module operations.
 | `open` | [`mention.delete-sending`](mention.md) | A request is still open, so the sending stays |
 | `open` | [`mention.settle-sending`](mention.md) | A request is still open, so the sending stays |
 | `open-below` | [`task.finish`](task.md) | Review the open subtasks before finishing. |
+| `open-failed` | [`layout.open-device-tabs`](layout.md) | Could not open the selected notes; try again later. |
 | `orbit-only` | [`message.create-from-orbit`](message.md) | Only Orbit itself posts this way |
 | `other-item` | [`comment.resolve`](comment.md) | Only threads on the same item can be resolved together. |
 | `other-note` | [`anchor.create`](anchor.md) | The passage evidence belongs to another note |
@@ -1029,6 +1054,7 @@ Refusal codes declared by the kernel and by module operations.
 | `refused` | [`forge.resolve-thread`](forge.md) | GitHub refused this. |
 | `refused` | [`forge.review-pull`](forge.md) | GitHub refused this. |
 | `refused` | [`forge.update-item`](forge.md) | GitHub refused this. |
+| `regex-unsupported` | [`split.update-rules`](split.md) | Section rules support globs only, not regular expressions. |
 | `replaced` | [`decision.conclude`](decision.md) | This decision has been replaced. Open its successor instead. |
 | `replaced` | [`decision.propose`](decision.md) | This decision has been replaced. Open its successor instead. |
 | `replaced` | [`decision.reopen`](decision.md) | This decision has been replaced. Open its successor instead. |
@@ -1044,6 +1070,11 @@ Refusal codes declared by the kernel and by module operations.
 | `reworded` | [`decision.propose`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `reworded` | [`decision.reword`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `reworded` | [`decision.vote`](decision.md) | The question or an option has changed. Read it before you choose. |
+| `rights-unknown` | [`split.continue-move`](split.md) | Orbit doesn't know yet which folders you may change. Try again in a moment. |
+| `rights-unknown` | [`split.copy`](split.md) | Orbit doesn't know yet which folders you may change. Try again in a moment. |
+| `rights-unknown` | [`split.move`](split.md) | Orbit doesn't know yet which folders you may change. Try again in a moment. |
+| `rights-unknown` | [`split.undo-last`](split.md) | Orbit doesn't know yet which folders you may change. Try again in a moment. |
+| `rights-unknown` | [`split.undo-move`](split.md) | Orbit doesn't know yet which folders you may change. Try again in a moment. |
 | `rule` | [`agent.create-request`](agent.md) | Your settings don’t allow this request |
 | `rule` | [`agent.receive-request`](agent.md) | Your settings don’t allow this request |
 | `rule` | [`agent.resume-request`](agent.md) | Your settings don’t allow this request |
@@ -1064,6 +1095,9 @@ Refusal codes declared by the kernel and by module operations.
 | `same-option` | [`decision.create`](decision.md) | This option is there already |
 | `same-option` | [`decision.reword`](decision.md) | This option is there already |
 | `same-option` | [`decision.update`](decision.md) | This option is there already |
+| `save-failed` | [`layout.apply-team-layout`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `save-failed` | [`layout.open-device-tabs`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `save-failed` | [`layout.restore-previous-sidebars`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `secret` | [`alphaino.add-answer`](alphaino.md) | This reply may contain a key or sign-in credential. It was not added to the team chat. |
 | `secret` | [`memory.confirm`](memory.md) | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
 | `secret` | [`memory.create`](memory.md) | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
@@ -1184,6 +1218,7 @@ Refusal codes declared by the kernel and by module operations.
 | `too-many` | [`review.update`](review.md) | Ask fewer reviewers. |
 | `too-many` | [`store.erase`](store.md) | Erase at most 500 items at once. |
 | `too-many` | [`store.erase-preview`](store.md) | Erase at most 500 items at once. |
+| `too-many` | [`store.open-erase`](store.md) | Erase at most 500 items at once. |
 | `too-many` | [`tool.create-access`](tool.md) | 20 programs can be connected at most; disconnect one that you don’t use |
 | `too-many-senders` | [`message.create`](message.md) | Up to 9 co-senders can join (10 senders in all) |
 | `too-much` | [`memory.merge`](memory.md) | Together they have more subjects, sources or details than one memory can hold. Merge fewer, or read them with memory.get and write shorter details |
@@ -1313,6 +1348,7 @@ Refusal codes declared by the kernel and by module operations.
 | `unverified` | [`guard.update-protection`](guard.md) | This device has not verified maintainer authority yet. |
 | `username` | [`identity.create-member`](identity.md) | A GitHub username has only letters, digits and single hyphens. |
 | `voting-rules` | [`decision.create`](decision.md) | Check the voters and voting rules. |
+| `voting-rules` | [`decision.set-tie-breaker`](decision.md) | Check the voters and voting rules. |
 | `wait` | [`cite.list-candidates`](cite.md) | The register asks to wait before the next question. |
 | `waiting` | [`sync.resolve-conflict`](sync.md) | The other version has not arrived yet. Keep both files until it does. |
 | `waiting` | [`task.create`](task.md) | The task still waits |

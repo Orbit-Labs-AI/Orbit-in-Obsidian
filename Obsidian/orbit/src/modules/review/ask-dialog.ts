@@ -8,8 +8,8 @@ import { localDay } from "../../shared/day.ts";
 import { readFrontmatter } from "../../shared/markdown/yaml.ts";
 import { watchPoint } from "../../shared/points.ts";
 import {
-  ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, TextField, toast,
-  type Option, type PickerOption, type Screens, type Words,
+  ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, toast,
+  WritingField, type Option, type PickerOption, type Screens, type Words,
 } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { follow } from "./follow.ts";
@@ -70,13 +70,14 @@ export function buildReviewerOptions(
   suggestedRaw: readonly string[],
   lockedAnswered: ReadonlySet<string>,
   me: string,
+  exclude: string | null = null,
 ): readonly PickerOption[] {
   const norm = (s: string) => s.trim().toLowerCase();
   const wanted = new Set(suggestedRaw.map(norm));
   const matchesSuggested = (m: Member) =>
     wanted.has(norm(m.key)) || wanted.has(norm(m.name)) || m.ids.some(id => wanted.has(norm(id)));
 
-  const active = members.filter(m => !m.left || lockedAnswered.has(m.key));
+  const active = members.filter(m => (!m.left || lockedAnswered.has(m.key)) && (exclude === null || (m.key !== exclude && !m.ids.includes(exclude))));
   const sorted = [...active].sort((a, b) => {
     const sa = matchesSuggested(a) ? 0 : 1;
     const sb = matchesSuggested(b) ? 0 : 1;
@@ -259,20 +260,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
               due: dueValue,
             }, { press });
           } else if (mode === "reopen" && out?.review) {
-            await stay.call(reopenReview, { review: out.review }, { press });
-            if (stay.may(updateReview, { review: out.review }).yes) {
-              const existing = new Set(out.people.filter(one => one.is !== "left").map(one => one.person));
-              const add = chosen.filter(id => !existing.has(id));
-              const remove = [...existing].filter(id => !chosen.includes(id));
-              if (add.length || remove.length || dueValue !== out.due || (chosen.length >= 2 && chosenEnough !== out.enough)) {
-                await stay.call(updateReview, {
-                  review: out.review,
-                  ...((add.length || remove.length) ? { people: { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } } : {}),
-                  ...(chosen.length >= 2 ? { enough: chosenEnough } : {}),
-                  due: dueValue,
-                });
-              }
-            }
+            await stay.call(reopenReview, { review: out.review, people: chosen, enough: chosenEnough, due: dueValue }, { press });
           } else {
             const payload: Record<string, unknown> = {
               ...target,
@@ -314,7 +302,8 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
             rosterMap.set(p.person, { key: p.person, name: label, ids: [], also: [], left: p.is === "left" });
           }
         }
-        const options = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me);
+        const excluded = mode === "update" ? out?.askedBy?.person ?? null : stay.me;
+        const options = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me, excluded);
         const lockedEvery = teamRequiresEvery();
         if (lockedEvery && enough.peek() !== "every") enough.value = "every";
         const chosen = selected.value;
@@ -346,7 +335,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
             clearable: true,
           }),
           mode !== "update"
-            ? h(TextField, {
+            ? h(WritingField, {
                 key: "note",
                 label: WORDS.note,
                 value: note,

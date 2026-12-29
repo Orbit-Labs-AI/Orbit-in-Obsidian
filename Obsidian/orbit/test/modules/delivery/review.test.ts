@@ -58,7 +58,7 @@ test("two requests wake together: the second waits for the first and is answered
   assert.equal((await alice.state(next.request)).state, "answered");
 });
 
-test("a remembered grant stops at the daily limit and tells the sender whose device resets at midnight", { tags: ["agent.limits", "delivery.reach"] }, async t => {
+test("a remembered grant waits at the daily limit instead of refusing the sender at once", { tags: ["agent.limits", "delivery.reach"] }, async t => {
   const { alice, bob } = await pair(t);
   await alice.permit(bob);
   await alice.orbit.me.call(updateSettings, { for: "device", set: { [dailyRemote.id]: 1 } }, { press: alice.orbit.press() });
@@ -69,9 +69,10 @@ test("a remembered grant stops at the daily limit and tells the sender whose dev
   await alice.copy(bob);
   await bob.copy(alice);
   assert.deepEqual(alice.program.runs.map(run => run.request), [first.request]);
-  assert.equal((await bob.state(second.request)).events.at(-1)?.why, "day-limit");
-  assert.match((await progress(t, bob, "en", "second")).textContent!, /Alice's device has taken its requests for today; try after local midnight\./);
-  assert.match((await progress(t, bob, "zh", "second")).textContent!, /Alice 的这台设备今天接收的请求已满，本地零点后再试。/);
+  assert.equal((await alice.state(second.request)).state, "arrived");
+  assert.equal((await bob.state(second.request)).events.at(-1)?.state, "arrived");
+  assert.match((await progress(t, alice, "en", "second")).textContent!, /daily remote request limit \(1\) for today/i);
+  assert.match((await progress(t, alice, "zh", "second")).textContent!, /每日异地请求限额（1 个）/);
   assert.equal(alice.orbit.me.get(requests, second.request), undefined);
 });
 
@@ -134,10 +135,10 @@ test("the team notice explains the remote device, daily limit and account before
     parts.find(part => part.id === "agent.rules")?.code?.(stay, visible => { lines = visible; });
   });
   await alice.rest();
-  const notice = lines.find(line => line.kind === "says" && line.says.en.includes("AlphainO"));
-  assert.ok(notice?.kind === "says");
-  assert.match(notice.says.en, /allow.*device.*shared comments.*daily limit.*my account/i);
-  assert.match(notice.says.zh, /允许.*设备.*共享评论.*每日上限.*我的账号/);
+  const notice = lines.find(line => line.kind === "row" && line.what.en.includes("AlphainO"));
+  assert.ok(notice?.kind === "row");
+  assert.match(notice.what.en, /allow.*device.*shared comments.*daily limit.*my account/i);
+  assert.match(notice.what.zh, /允许.*设备.*共享评论.*每日上限.*我的账号/);
 });
 
 test("taking permission back asks again; only a refusal rule declines a later request without asking", { tags: ["delivery.check", "agent.rules"] }, async t => {

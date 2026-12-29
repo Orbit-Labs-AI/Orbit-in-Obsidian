@@ -77,7 +77,7 @@ const steps: [string, () => Promise<void>][] = [
     await state("answered", 1);
     await hand.picture("4-answer");
   }],
-  ["a request that is stopped writes nothing", async () => {
+  ["a request that is stopped places the unfinished reply once with Undo", async () => {
     await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("", "and at night?");
     await hand.press("reply", "Reply");
@@ -87,17 +87,26 @@ const steps: [string, () => Promise<void>][] = [
     await hand.press("stop", "Stop");
     await state("stopped", 2);
     await standIn("finish");
-    await new Promise(done => setTimeout(done, 600));
-    assert.equal((await entries()).length, 3);
+    await hand.until("the stopped partial reply with Undo", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      const partial = box && [...box.querySelectorAll<HTMLElement>("[data-entry]")].find(one => one.innerText.includes("Twice as"));
+      return !!box && box.innerText.includes("Stopped; the unfinished answer was added") && !!partial
+        && [...partial.querySelectorAll<HTMLElement>("button")].some(one => [one.innerText.trim(), one.textContent?.trim() ?? "", one.getAttribute("aria-label") ?? ""].some(words => words === "Undo the answer"));
+    }, SURFACE);
+    assert.equal((await entries()).length, 4);
     await hand.picture("6-stopped");
   }],
   ["the answer is signed with the name that was asked", async () => {
     assert.match((await entries())[1]!, /^AlphainO /);
   }],
   ["one press takes the answer back, and the question stays", async () => {
-    await hand.press("undo", "Undo the answer");
+    await hand.reach("undo the finished answer", (surface: string) => {
+      const entry = [...document.querySelectorAll<HTMLElement>(surface + " [data-entry]")].find(one => one.innerText.includes("Nine of the twelve boats pay."));
+      return [...(entry?.querySelectorAll<HTMLElement>("button") ?? [])].find(one => [one.innerText.trim(), one.textContent?.trim() ?? "", one.getAttribute("aria-label") ?? ""].some(words => words === "Undo the answer")) ?? null;
+    }, SURFACE);
     await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
     assert.ok((await entries()).some(one => one.includes("how many boats pay?")));
+    assert.ok((await entries()).some(one => one.includes("Twice as")), "the stopped partial reply stays");
     await hand.picture("7-undone");
   }],
   ["a file written from outside, with a fraction of a millisecond in its time, has a key and can be read", async () => {

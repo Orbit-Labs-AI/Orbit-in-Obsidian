@@ -2,9 +2,6 @@
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 本开发指南由 Agent 编写，尚待人工审阅。
-
 服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在契约或操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
 
 ## 服务可用性与缺失提示

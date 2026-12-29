@@ -81,7 +81,7 @@ export const Disclosure = component({
       if (hiddenIds.peek().length) hiddenIds.value = [];
       return;
     }
-    const barWidth = bar.clientWidth;
+    const barWidth = bar.clientWidth, gap = parseFloat(bar.ownerDocument.defaultView!.getComputedStyle(bar).columnGap) || TAB_GAP;
     if (barWidth <= 0) {
       if (hiddenIds.peek().length) hiddenIds.value = [];
       return;
@@ -90,16 +90,16 @@ export const Disclosure = component({
       const id = button.dataset["fold"], width = Math.ceil(button.getBoundingClientRect().width);
       if (id && width > 0) widths.set(id, width);
     }
-    const endWidth = endRef.current ? Math.ceil(endRef.current.getBoundingClientRect().width) + TAB_GAP : 0;
+    const endWidth = endRef.current ? Math.ceil(endRef.current.getBoundingClientRect().width) + gap : 0;
     const widthOf = (fold: Fold) => widths.get(fold.id) ?? Math.max(FALLBACK_TAB, ui.say(fold.name ?? fold.says).length * 14 + (fold.count !== undefined && fold.count !== "" ? String(fold.count).length * 9 + 6 : 0));
-    const total = folds.reduce((sum, fold, index) => sum + widthOf(fold) + (index > 0 ? TAB_GAP : 0), 0);
+    const total = folds.reduce((sum, fold, index) => sum + widthOf(fold) + (index > 0 ? gap : 0), 0);
     if (total + endWidth <= barWidth + 1) {
       if (hiddenIds.peek().length) hiddenIds.value = [];
       return;
     }
     const activeId = currentAt && folds.some(fold => fold.id === currentAt) ? currentAt : null;
     const shown = new Set<string>();
-    let budget = Math.max(0, barWidth - endWidth - MORE_WIDTH - TAB_GAP);
+    let budget = Math.max(0, barWidth - endWidth - MORE_WIDTH - gap);
     if (activeId) {
       const activeFold = folds.find(fold => fold.id === activeId)!;
       shown.add(activeId);
@@ -107,7 +107,7 @@ export const Disclosure = component({
     }
     for (const fold of folds) {
       if (shown.has(fold.id)) continue;
-      const needed = widthOf(fold) + (shown.size > 0 ? TAB_GAP : 0);
+      const needed = widthOf(fold) + (shown.size > 0 ? gap : 0);
       if (needed <= budget) {
         shown.add(fold.id);
         budget -= needed;
@@ -144,6 +144,7 @@ export const Disclosure = component({
       wired = true;
       ui.life.own(() => { stopWatch?.(); pending?.(); });
     }
+    measure();
     schedule();
   });
 

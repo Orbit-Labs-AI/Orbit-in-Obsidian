@@ -47,6 +47,63 @@ test("the public check validates a local ledger, both rulesets and the build wit
   assert.match(broken.stderr, /ledger/i);
 });
 
+test("the committed provenance ledger validates through the public readiness check on the real repository", () => {
+  const repoRoot = resolve(import.meta.dirname, "..");
+  const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+  assert.match(manifest.scripts["check:public"], /--ledger docs\/provenance\.md\b/);
+  const result = spawnSync(process.execPath, ["scripts/public-readiness.mjs", "--check-public", "--ledger", "docs/provenance.md", "--json"], {
+    cwd: repoRoot, encoding: "utf8", timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(JSON.parse(result.stdout), { ok: true, errors: [] });
+});
+
+test("public readiness fails when an adapted-file row loses consent or is omitted", t => {
+  const repoRoot = resolve(import.meta.dirname, "..");
+  const ledger = readFileSync(join(repoRoot, "docs/provenance.md"), "utf8");
+  const targets = {
+    "Obsidian/orbit/src/modules/alphaino/kept-passage.ts": "export const kept = true;\n",
+    "Obsidian/orbit/src/shared/rewrite.ts": "export const risk = true;\n",
+  };
+  const clean = repository(t, { ...targets, "docs/provenance.md": ledger }).run("--check-public", "--json");
+  assert.equal(clean.status, 0, clean.stderr + clean.stdout);
+
+  const unconsented = repository(t, {
+    ...targets,
+    "docs/provenance.md": ledger.replace("Yes (`PR #23 #issuecomment-8173720791`, 2026-12-29)", "pending"),
+  }).run("--check-public", "--json");
+  assert.equal(unconsented.status, 1, unconsented.stderr + unconsented.stdout);
+  assert.match(JSON.parse(unconsented.stdout).errors.join("\n"), /MIT Consent Recorded/);
+
+  const omitted = repository(t, {
+    ...targets,
+    "docs/provenance.md": ledger.split("\n").filter(line => !line.startsWith("| `Obsidian/orbit/src/shared/rewrite.ts`")).join("\n"),
+  }).run("--check-public", "--json");
+  assert.equal(omitted.status, 1, omitted.stderr + omitted.stdout);
+  assert.match(JSON.parse(omitted.stdout).errors.join("\n"), /missing adapted file "Obsidian\/orbit\/src\/shared\/rewrite\.ts"/);
+});
+
+test("a forbidden token outside the committed ledger still blocks publication", t => {
+  const beaverPkg = FORBIDDEN_TOKENS.find(rule => rule.id === "beaver-pkg").label;
+  const beaverCss = FORBIDDEN_TOKENS.find(rule => rule.id === "beaver-css").label;
+  const ledger = [
+    `Mentions ${beaverPkg}* and ${beaverCss} intentionally.`,
+    "",
+    "## 7. Adapted-File Ledger",
+    "| Target Path | Source Path | Source Commit | Provenance Class | Beaver Imports Stripped? | PR / Branch | MIT Consent Recorded? |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    "| *(none yet)* | — | — | — | — | — | — |",
+  ].join("\n");
+  const clean = repository(t, { "docs/provenance.md": ledger }).run("--check-public", "--json");
+  assert.equal(clean.status, 0, clean.stderr + clean.stdout);
+  const blocked = repository(t, {
+    "docs/provenance.md": ledger,
+    "docs/notes.md": `Use ${beaverPkg}core from now on.\n`,
+  }).run("--check-public", "--json");
+  assert.equal(blocked.status, 1, blocked.stderr + blocked.stdout);
+  assert.match(JSON.parse(blocked.stdout).errors.join("\n"), new RegExp(`docs/notes\\.md:1: forbidden provenance reference "${beaverPkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+});
+
 test("a forbidden reference and a leaked Community address both block publication", t => {
   const { run } = repository(t, {
     "Obsidian/orbit/src/main.ts": 'console.log("https://pulse.fhxgs.cc/v1/days");',

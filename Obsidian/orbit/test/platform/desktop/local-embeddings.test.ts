@@ -35,7 +35,7 @@ async function homeOf(t: TestContext) {
   equal(homedir(), home);
   await mkdir(vault);
   const programs = new EmbeddingPrograms(signal);
-  const use = (where = vault) => desktopEmbeddings(where, processes.service, net, programs.command).for({ module: "model", by: { person: "me" }, signal });
+  const use = (where = vault) => desktopEmbeddings(where, processes.service, net, programs).for({ module: "model", by: { person: "me" }, signal });
   return { home, vault, use, signal, net, processes, dir: join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault)) };
 }
 
@@ -95,7 +95,7 @@ test("ending a process controller revokes outstanding handles and prevents furth
   throws(active.check, { code: "forbidden" });
   equal(programs.take(pending.files!), undefined);
   const controller = createDesktopProcesses({ signal: t.signal });
-  const issue = controller.embeddingCommand;
+  const issue = controller.programs.command;
   await controller.dispose();
   throws(() => issue("weights.gguf", ["query"], () => true), { code: "forbidden" });
 });

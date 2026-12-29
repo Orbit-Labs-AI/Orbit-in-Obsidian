@@ -10,37 +10,37 @@ English | [简体中文](write-note.zh-CN.md)
 
 <!-- note: docmodel -->
 
-1. Outline first, then read only the part you need. Call `docmodel.get-outline` on long notes, read the target section with `docmodel.get` (or a line span with `docmodel.excerpt`), and update with `docmodel.patch` instead of rewriting the whole note. Use `dryRun` when you want to verify a patch before saving.
-2. Choose the simplest form that fits. Use plain sentences for reasoning and Markdown tables for compact comparisons. Reach for a structured block only when a sentence or table cannot carry the data or layout clearly.
-3. Ground every figure and claim. Attach a link to the note or source behind each number, quote, or conclusion. When a value is missing from the vault, leave it out and say it is missing instead of inventing it.
-4. Verify before reporting. Check every edited or inserted block before telling the person it is in place, and report only what is actually saved.
+1. Outline first, then read only the part you need. Call `docmodel.get-outline` on a long note, read the section you will change with `docmodel.get` (or a span of lines with `docmodel.excerpt`), and change it with `docmodel.patch` instead of rewriting the note. Pass `dryRun` to see what a patch would do before it is saved.
+2. Choose the simplest form that carries the content. Write reasoning in sentences and compact comparisons in Markdown tables. Use a structured block only where neither a sentence nor a table shows the structure or the interaction clearly.
+3. Give every figure and claim its source. Link the note or the source behind each number, quotation and conclusion. If a value is not in the vault, leave it out and say that it is missing; never invent it.
+4. Verify before you report. Check every block you changed or inserted, then say what is saved, and only that.
 
 <!-- with: component -->
 <!-- note: component -->
 
-Insert a component or generated view only when plain text or a Markdown table would hide structure or interaction. Keep raw source tables intact rather than retyping them into a block.
+Insert a component or a generated view only where plain text or a Markdown table would hide structure or interaction. Leave a source table as it is instead of retyping it into a block.
 <!-- end -->
 
 <!-- with: card -->
 <!-- note: card -->
 
-Use a card to highlight a linked note, record, or structured item without duplicating the content stored in the source.
+Use a card to show a linked note, record or structured item, without copying what the source already holds.
 <!-- end -->
 
 <!-- with: diagram -->
 <!-- note: diagram -->
 
-After writing or editing a Mermaid diagram, heatmap, or folder map, run `diagram.check` on the target note or source, fix any failed block, and use `diagram.redraw` if the rendered view needs refreshing.
+After you write or change a Mermaid diagram, a heatmap or a folder map, run `diagram.check` on the note or the source, repair every block that fails, and call `diagram.redraw` when the drawn view has to be brought up to date.
 <!-- end -->
 
 <!-- with: cite -->
 <!-- note: cite -->
 
-Keep each citation tied to the exact source note, passage, or reference in the vault, and never write a citation that you did not verify.
+Tie every citation to the source note, passage or reference it stands for in the vault, and write no citation that you have not verified.
 <!-- end -->
 
 <!-- with: property -->
 <!-- note: property -->
 
-Edit note properties through the property tools instead of patching raw frontmatter text by hand.
+Change the properties of a note with the property operations, not by patching the frontmatter text by hand.
 <!-- end -->

@@ -1,4 +1,5 @@
 import type { WordHostAdapter } from "../../../../src/platform/word-adapter.ts";
+import { saveVaultExport, type VaultTarget } from "../../../../src/platform/export-files.ts";
 import { renderStillToWordBytes } from "../../../../src/workers/word/render.ts";
 
 export function tinyPng(): Uint8Array {
@@ -25,14 +26,19 @@ export function createMockWordAdapter(options?: {
       return options?.assets?.[assetPath] ?? null;
     },
     ...(options?.pictureToPng ? { pictureToPng: options.pictureToPng } : {}),
-    async saveWordToVault(defaultName, bytes, folder) {
-      const prefix = folder ? folder.replace(/\/+$/, "") + "/" : "";
-      let candidate = prefix + defaultName + ".docx";
-      for (let n = 2; vaultWritten.has(candidate); n++) {
-        candidate = prefix + defaultName + " " + n + ".docx";
-      }
-      vaultWritten.set(candidate, new Uint8Array(bytes));
-      return candidate;
+    async saveWordToVault(defaultName, bytes, folder, check, privateCopy) {
+      const target: VaultTarget = {
+        adapter: {
+          list: async dir => {
+            const prefix = !dir || dir === "/" ? "" : dir.replace(/\/+$/, "") + "/";
+            return { files: [...vaultWritten.keys()].filter(p => p.startsWith(prefix)), folders: [] };
+          },
+          exists: async path => vaultWritten.has(path),
+        },
+        createBinary: async (path, data) => { vaultWritten.set(path, new Uint8Array(data)); },
+        createFolder: async () => {},
+      };
+      return saveVaultExport(target, defaultName, "docx", bytes, folder, undefined, check, privateCopy);
     },
   };
 

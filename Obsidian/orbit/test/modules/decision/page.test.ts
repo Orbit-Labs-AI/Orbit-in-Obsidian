@@ -292,7 +292,7 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
       await open(key);
       if (!await screen.run(() => document.body.innerText.includes("Change the question or options"))) await press("1 of 4 have voted, 沈以宁, Jonas Weber haven’t");
       await press("Change the question or options");
-      await until(() => document.activeElement?.matches("input[data-first]") === true);
+      await until(() => document.activeElement?.matches("[data-first]") === true);
     };
     await edit();
     await screen.key("End");
@@ -302,8 +302,8 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await until(() => !document.querySelector(".orbit-dialog"));
     await edit();
     const expected = PAPER.question + " And the plates?";
-    strictEqual(await screen.run(() => (document.activeElement as HTMLInputElement).value), expected);
-    await screen.run((text: string) => [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")].find(one => one.value === text)!.focus(), PAPER.options[0]!.words);
+    strictEqual(await screen.run(() => (document.activeElement as HTMLTextAreaElement).value), expected);
+    await screen.run((text: string) => [...document.querySelectorAll<HTMLTextAreaElement>(".orbit-dialog textarea")].find(one => one.value === text)!.focus(), PAPER.options[0]!.words);
     await screen.key("End");
     await screen.type(" (recycled)");
     await screen.click(await screen.at(".orbit-dialog .orbit-segmented [role=radio]", 0));
@@ -379,12 +379,12 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
       return key;
     }, PAPER);
     await open(key);
-    await shows("Question has two versions");
+    await shows("Two versions of the question");
     await picture("two-versions");
     const [here, other] = await screen.run((key: DecisionKey) => { const row = votes.row(key); return [row.question, (row.$.open[0] as unknown as { value: string }).value]; }, key);
     deepStrictEqual([here, other].toSorted(), ["Which paper for the cover?", "Which paper for the plates?"]);
     deepStrictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog button.orbit-answers-press:not([aria-disabled=true])").length), 0, "no answer can be pressed");
-    await press("Take the other one");
+    await press("Keep this one");
     await until((key: DecisionKey) => votes.row(key).$.open.length === 0, key);
     strictEqual(await screen.run((key: DecisionKey) => votes.row(key).question, key), other);
     await shows("Voting");
@@ -405,8 +405,8 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
       return theirs;
     }, PAPER);
     await open(key);
-    await shows("130 g lightweight paper"); await shows("110 g lightweight paper"); await shows("has two versions");
-    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].map(one => one.innerText.trim()).filter(words => /Keep the one here|Take the other one/.test(words))), []);
+    await shows("130 g lightweight paper"); await shows("110 g lightweight paper"); await shows("Two versions of the options");
+    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].map(one => one.innerText.trim()).filter(words => /Keep this one/.test(words))), []);
   }));
 
   test("at rest one thing stands out: while a vote runs at most four quiet actions, one folded line and no open field, for the act is the press on an answer", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, until }) => {

@@ -4,7 +4,6 @@ import {
 } from "../../contracts/component.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { archivedPath } from "../../contracts/document.ts";
-import { fields, type FieldsService } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Screen, type Stay, type Stop } from "../../kernel/index.ts";
 import { fill } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
@@ -41,10 +40,9 @@ function defaultWatchNear(element: HTMLElement, life: Life, tell: (near: boolean
     tell(next);
   };
   const checkRect = (): boolean => {
-    if (!win) return true;
+    if (!win || !element.isConnected) return true;
     const rect = element.getBoundingClientRect();
     const vh = win.innerHeight || 800;
-    if (rect.width === 0 && rect.height === 0 && !element.isConnected) return false;
     return rect.bottom >= -vh && rect.top <= vh * 2;
   };
   if (checkRect()) emit(true);
@@ -145,7 +143,6 @@ const emptyDraft: BlockDraft = { id: null, values: {}, state: "typing" };
 export function mountBlock(options: BlockMountOptions): void {
   const { text, fence = "orbit", screen, stay, context, registry, questions, presses, watchNear = defaultWatchNear, onDraw, onMount } = options;
   const uiScreens: Screens | null = context.has(screens) ? context.use(screens) : null;
-  const fieldsService: FieldsService | null = context.has(fields) ? context.use(fields) : null;
   const host = screen.host ?? uiScreens?.host;
   if (!host) return;
 
@@ -638,7 +635,6 @@ export function mountBlock(options: BlockMountOptions): void {
         placeKey: heightKey,
         ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
         onOutcome: sayToast,
-        fieldsService,
         formSession, voteSlots,
       });
       return target.file && blockPlace && !archivedNow && stands && actions

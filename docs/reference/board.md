@@ -17,7 +17,7 @@ Tasks as Today, list, table and columns.
 | --- | --- | --- | --- | --- |
 | `board.open` | Open the board | — | `board.open` | — |
 | `board.open-about-note` | Tasks about this note | — | `board.open` | A note is open |
-| `board.refresh` | Refresh board | — | `board.refresh` | — |
+| `board.refresh` | Fetch now | — | `board.refresh` | — |
 
 ## Operations
 
@@ -211,6 +211,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -234,6 +235,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -417,13 +419,13 @@ Opens the board, with a view or filters if you like, for this visit only.
 }
 ```
 
-### Refresh board (`board.refresh`)
+### Fetch now (`board.refresh`)
 
-Rereads local records and notes and updates the current board view, even offline or with sync off.
+Syncs once, then rereads the records and notes on this device and updates the board. Without sync or offline, it only rereads this device.
 
 | Property | Value |
 | --- | --- |
-| Kind | Read |
+| Kind | External action |
 | Rights | Person or agent |
 | Feature | `board.refresh` |
 

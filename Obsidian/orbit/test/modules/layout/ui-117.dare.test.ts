@@ -5,16 +5,32 @@ import { guardModule, transferGuard, type Guard } from "../../../src/contracts/g
 import {
   layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, startupConfig, tabHandoff,
 } from "../../../src/contracts/layout.ts";
-import { offer, Orbit, Refusal, type Act, type Module } from "../../../src/kernel/index.ts";
+import { collection, contract, implement, key, offer, operation, Orbit, Refusal, shape, text, writes, type Act, type Module } from "../../../src/kernel/index.ts";
 import { SCRUBBED, withoutCollections } from "../../../src/kernel/store/scrub-legacy.ts";
 import guard from "../../../src/modules/guard/index.ts";
 import layout from "../../../src/modules/layout/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
+const sharedMarks = collection({
+  id: "ui117.marks", feature: "ui117.mark",
+  name: { zh: "标记", en: "Marks" },
+  key: { id: key("mark") }, fields: { target: text(200) },
+});
+const writeMark = operation({
+  id: "ui117.mark", feature: "ui117.mark", does: "write", agent: "may",
+  name: { zh: "写入标记", en: "Write mark" }, what: { zh: "写入共享测试标记。", en: "Writes a shared test mark." },
+  input: shape({ target: text(200) }), writes: [writes(sharedMarks, { create: true })],
+  says: ({ target }) => target,
+});
+const markContract = contract({
+  id: "ui117mark", name: { zh: "标记", en: "Mark" },
+  collections: [sharedMarks], operations: { writeMark },
+});
 const modules: readonly Module[] = [
   { of: guardModule, load: async () => ({ default: guard }) },
   { of: layoutModule, load: async () => ({ default: layout }) },
+  { of: markContract, load: async () => ({ default: implement(markContract, () => ({ operations: { writeMark: (tx, { target }) => { tx.create(sharedMarks, { target }); } } })) }) },
 ];
 const first = "Notes/Salary review.md", second = "Notes/未发布预算.md", hidden = "Private/Care plan.md";
 const deviceName = "Studio laptop";
@@ -42,6 +58,7 @@ async function start(t: TestContext, device: Device, options: {
   if (!doomed) t.after(async () => { await world.finish(orbit.close()); });
   await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("layout").start());
+  await world.finish(orbit.part("ui117mark").start());
   await world.finish(orbit.still());
   return {
     orbit, opened,
@@ -79,9 +96,7 @@ function acts(device: Device): Act[] {
 }
 
 async function mixedHistory(world: World, orbit: Orbit) {
-  const mark = (target: string) => orbit.me.call(setStartupViews, {
-    scope: "person", entries: [{ kind: "note", target, place: "tab" }],
-  }, { press: orbit.press() });
+  const mark = (target: string) => orbit.me.call(writeMark, { target }, { press: orbit.press() });
   await world.finish(Promise.all([mark("Welcome.md"), oldAct(orbit, "oldphone"), mark("Index.md"), oldAct(orbit, "oldtablet"), mark("Plan.md")]));
   await world.finish(orbit.still());
 }
@@ -90,9 +105,7 @@ describe("tab handoff stays personal when the vault changes hands", { tags: ["la
   it("creating and replacing a handoff add neither words nor sequence gaps to shared history", async t => {
     const world = new World(117), laptop = new Device(world, modules);
     const { orbit, save } = await start(t, laptop);
-    const mark = (target: string) => world.finish(orbit.me.call(setStartupViews, {
-      scope: "person", entries: [{ kind: "note", target, place: "tab" }],
-    }, { press: orbit.press() }));
+    const mark = (target: string) => world.finish(orbit.me.call(writeMark, { target }, { press: orbit.press() }));
     await mark("Welcome.md");
     await save(first);
     await save(second);
@@ -100,7 +113,7 @@ describe("tab handoff stays personal when the vault changes hands", { tags: ["la
     const shared = log(laptop);
     assert.doesNotMatch(shared, tabDetails);
     const marks = shared.split("\n").filter(Boolean).map(line => JSON.parse(line) as Act)
-      .filter(act => act.op === setStartupViews.id).map(act => act.n).sort((a, b) => a - b);
+      .filter(act => act.op === writeMark.id).map(act => act.n).sort((a, b) => a - b);
     assert.equal(marks.length, 2);
     assert.equal(marks[1], marks[0]! + 1);
     const mine = log(laptop, "private/log/");
@@ -392,12 +405,12 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
       const world = new World(seed), laptop = new Device(world, modules);
       const { orbit } = await start(t, laptop);
       await mixedHistory(world, orbit);
-      const mark = (target: string) => orbit.me.call(setStartupViews, { scope: "person", entries: [{ kind: "note", target, place: "tab" }] }, { press: orbit.press() });
+      const mark = (target: string) => orbit.me.call(writeMark, { target }, { press: orbit.press() });
       await world.finish(Promise.all([laptop.disk.leave(), mark("A.md"), mark("B.md"), laptop.disk.leave()]));
       await world.finish(orbit.still());
       assert.doesNotMatch(log(laptop), tabDetails, String(seed));
       assert.deepEqual([...orbit.store.log.unread], [], String(seed));
-      assert.equal(others(acts(laptop)).filter(act => act.op === setStartupViews.id).length, 5, String(seed));
+      assert.equal(others(acts(laptop)).filter(act => act.op === writeMark.id).length, 5, String(seed));
     }
   });
 });

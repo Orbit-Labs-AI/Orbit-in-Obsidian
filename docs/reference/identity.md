@@ -23,7 +23,7 @@ Who acts here: I, my devices and my agents.
 
 ### Member folders location (`identity.member-folder`)
 
-Each member has their own folder here.
+Sets where the folders of the members are. Each member has a folder of their own there.
 
 | Property | Value |
 | --- | --- |
@@ -39,7 +39,7 @@ Each member has their own folder here.
 
 ### Note with member roster (`identity.roster-note`)
 
-So that members who haven't joined yet can be listed.
+Names the note that holds the roster, so that members who haven't joined yet are listed too.
 
 | Property | Value |
 | --- | --- |
@@ -322,6 +322,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 

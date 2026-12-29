@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -58,6 +58,32 @@ test("repository check:registry passes cleanly and leaves every feature unproven
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
   assert.match(releaseRes.errors.join("\n"), /released and gone/);
   assert.equal(res.summary.platformsMissing, 0);
+});
+
+test("registry declares only real module folders and binds store.erase-shared to its shared erase operation", async () => {
+  const res = await loadRepoRegistry(repoRoot);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.summary.modulesLoaded, res.summary.modulesTotal);
+  const modules = readFileSync(join(realRegistryDir, "modules.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { id: string; needs?: string[]; parts?: string[] });
+  const moduleDir = join(repoRoot, "Obsidian", "orbit", "src", "modules");
+  const folders = readdirSync(moduleDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(moduleDir, entry.name, "features.ts")))
+    .map(entry => entry.name)
+    .sort();
+  assert.deepEqual(modules.map(m => m.id).sort(), folders);
+  assert.ok(!modules.some(m => m.id === "index" || m.id === "semantic"));
+  assert.deepEqual(modules.find(m => m.id === "search")?.parts, ["index", "semantic"]);
+  for (const m of modules) for (const need of m.needs ?? []) assert.ok(modules.some(x => x.id === need), `${m.id} needs missing module ${need}`);
+
+  const shared = res.result.rows.find(r => r.id === "store.erase-shared");
+  assert.ok(shared, "store.erase-shared row exists");
+  assert.equal(shared.state, "tested");
+  assert.ok(shared.items.some(item => item.kind === "operation" && item.id === "store.erase"), "store.erase is bound to store.erase-shared");
+
+  const words = readFileSync(join(realRegistryDir, "words.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { id: string; module: string });
+  for (const id of ["index", "semantic-search", "excerpt"]) {
+    assert.equal(words.find(w => w.id === id)?.module, "search", `${id} belongs to search`);
+  }
 });
 
 test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
@@ -491,6 +517,59 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
   }
 });
 
+test("removing a row for a released key in a follow-up commit is not treated as lost origin growth", async () => {
+  const root = makeRepoFixture(dir => {
+    const put = (rel: string, body: string) => {
+      const abs = join(dir, rel);
+      mkdirSync(resolve(abs, ".."), { recursive: true });
+      writeFileSync(abs, body);
+    };
+    put("Obsidian/orbit/src/modules/ops/old.ts", 'export function readPinNote() { return "pin-note"; }\n');
+    put("Obsidian/orbit/test/modules/ops/old.test.ts", 'import { test } from "node:test";\ntest("reads pin-note command", () => {});\n');
+    const ops = JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" });
+    const sync = JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" });
+    const released = JSON.stringify({
+      old: "team/orbit-demo/command/pin-note",
+      reader: "Obsidian/orbit/src/modules/ops/old.ts#readPinNote",
+      test: "Obsidian/orbit/test/modules/ops/old.test.ts#reads pin-note command",
+    });
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old.jsonl"), [ops, sync, released].join("\n") + "\n");
+  });
+  const gitEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
+    GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  const git = (...args: string[]) => {
+    const run = spawnSync("git", args, { cwd: root, encoding: "utf8", env: gitEnv });
+    assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  try {
+    git("init", "-b", "next");
+    git("add", ".");
+    git("commit", "-m", "base with released row");
+    assert.deepEqual((await loadRepoRegistry(root)).errors, []);
+
+    const file = join(root, "Obsidian", "orbit", "registry", "old.jsonl");
+    writeFileSync(file, [
+      JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }),
+      JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }),
+    ].join("\n") + "\n");
+    git("add", ".");
+    git("commit", "-m", "leave released key open");
+
+    const after = await loadRepoRegistry(root);
+    assert.deepEqual(after.errors, []);
+    const release = await loadRepoRegistry(root, { release: true });
+    const out = release.errors.join("\n");
+    assert.doesNotMatch(out, /have none here/);
+    assert.match(out, /team\/orbit-demo\/command\/pin-note: released and gone/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("unreadable test tags are reported alongside other registry errors instead of aborting the check", async () => {
   const root = makeRepoFixture(dir => {
     const testDir = join(dir, "Obsidian", "orbit", "test");
@@ -661,5 +740,54 @@ test("importStagingRegistry splits staging lists into features.ts and old/<modul
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(staging, { recursive: true, force: true });
+  }
+});
+
+test("loadRepoRegistry checks lives-on reader/test files on disk and fails release check on invented reader or test", async () => {
+  const make = (row: Record<string, unknown>) => makeRepoFixture(dir => {
+    const put = (rel: string, body: string) => {
+      const abs = join(dir, rel);
+      mkdirSync(resolve(abs, ".."), { recursive: true });
+      writeFileSync(abs, body);
+    };
+    rmSync(join(dir, "Obsidian", "orbit-demo", "src"), { recursive: true, force: true });
+    put("Obsidian/orbit/src/modules/ops/old.ts", 'export function readPinNote() { return "pin-note"; }\n');
+    put("Obsidian/orbit/test/modules/ops/old.test.ts", 'import { test } from "node:test";\ntest("reads pin-note command", { tags: ["ops.dispatch"] }, () => {});\n');
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old.jsonl"), [
+      JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }),
+      JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }),
+      JSON.stringify(row),
+    ].join("\n") + "\n");
+  });
+
+  const good = make({
+    old: "team/orbit-demo/command/pin-note",
+    reader: "Obsidian/orbit/src/modules/ops/old.ts#readPinNote",
+    test: "Obsidian/orbit/test/modules/ops/old.test.ts#reads pin-note command",
+  });
+  const badReader = make({
+    old: "team/orbit-demo/command/pin-note",
+    reader: "Obsidian/orbit/src/modules/ops/invented.ts#fakeReader",
+    test: "Obsidian/orbit/test/modules/ops/old.test.ts#reads pin-note command",
+  });
+  const badTest = make({
+    old: "team/orbit-demo/command/pin-note",
+    reader: "Obsidian/orbit/src/modules/ops/old.ts#readPinNote",
+    test: "Obsidian/orbit/test/modules/ops/old.test.ts#invented case",
+  });
+  try {
+    const okRes = await loadRepoRegistry(good);
+    assert.deepEqual(okRes.errors, []);
+    assert.equal(okRes.summary.releasedClaimed, 1);
+
+    const redReader = await loadRepoRegistry(badReader, { release: true });
+    assert.match(redReader.errors.join("\n"), /reader file "Obsidian\/orbit\/src\/modules\/ops\/invented\.ts" does not exist/);
+
+    const redTest = await loadRepoRegistry(badTest, { release: true });
+    assert.match(redTest.errors.join("\n"), /test probe "invented case" not found/);
+  } finally {
+    rmSync(good, { recursive: true, force: true });
+    rmSync(badReader, { recursive: true, force: true });
+    rmSync(badTest, { recursive: true, force: true });
   }
 });

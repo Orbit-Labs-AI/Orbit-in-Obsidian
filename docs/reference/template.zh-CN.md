@@ -23,7 +23,7 @@
 
 ### 模板文件夹 (`template.folder`)
 
-这个文件夹里的笔记都可以当模板用。不填时，沿用 Obsidian 或 Templater 设置的模板文件夹。
+指定模板所在的文件夹，其中的每篇笔记都可以用作模板。留空时沿用 Obsidian 或 Templater 中设置的模板文件夹。
 
 | 属性 | 值 |
 | --- | --- |
@@ -286,6 +286,7 @@
 | `isNew` | `boolean` | 是 | — |
 | `was` | `string (<= 40)` | 否 | 读到的笔记版本 |
 | `version` | `string (<= 40)` | 是 | 读到的笔记版本 |
+| `beforeMarks` | `string (<= 80)` | 否 | — |
 | `back` | `array<object> (<= 100)` | 是 | — |
 | `acts` | `array<string (<= 200)> (<= 100)` | 是 | — |
 | `tasks` | `array<key(task)> (<= 100)` | 是 | — |

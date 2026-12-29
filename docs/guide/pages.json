@@ -128,7 +128,8 @@
           "owns": [
             "system.getting-started-guide",
             "system.guide-reader",
-            "system.interface-tour"
+            "system.interface-tour",
+            "system.module-onboarding"
           ],
           "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },
@@ -2345,7 +2346,7 @@
             "message.for-agents",
             "message.outcome"
           ],
-          "says": "A message starts no agent; a request does."
+          "says": "Only an agent you explicitly pick and send starts; who reads and who is called stay separate."
         },
         {
           "id": "back",
@@ -2679,8 +2680,7 @@
           "zh": "按意思查找",
           "for": "everybody",
           "from": [
-            "search",
-            "semantic"
+            "search"
           ],
           "owns": [
             "search.meaning",
@@ -2694,8 +2694,7 @@
           "zh": "搜索 PDF、图片和表格",
           "for": "everybody",
           "from": [
-            "search",
-            "semantic"
+            "search"
           ],
           "owns": [
             "search.files"
@@ -4425,6 +4424,15 @@
         "index"
       ],
       "sections": [
+        {
+          "id": "team-setup",
+          "en": "Start team setup",
+          "zh": "开始团队设置",
+          "for": "maintainer",
+          "from": [],
+          "owns": [],
+          "says": "Who starts a team that has no roster yet, and what makes Orbit refuse it."
+        },
         {
           "id": "way",
           "en": "Choose how the vault is shared",

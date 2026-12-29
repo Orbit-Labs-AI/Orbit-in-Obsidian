@@ -11,7 +11,7 @@ import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type ExclusiveCleanup, type NoteHost, type Step } from "./exchange.ts";
 import type { DeviceSummary } from "../../../contracts/transfer.ts";
 import { Folder } from "./folder.ts";
-import { isPrivate, most, neverMoves } from "./left-out.ts";
+import { most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
 import { isKeptCopy } from "./aside.ts";
@@ -120,6 +120,11 @@ export class GitCarrier implements Carrier, Transport {
     finally { await repo.dispose(); }
   }
 
+  async ignored(path: string, signal?: AbortSignal): Promise<boolean | null> {
+    const exchange = this.#opened?.exchange, life = signal ?? this.#life;
+    return exchange && life ? exchange.ask(path, life) : null;
+  }
+
   get kind(): "git" | "folder" { return this.#run ? "git" : "folder"; }
   /** Git programs started since this repository was opened. */
   get processes(): number { return this.#opened?.repo.stats.starts ?? 0; }
@@ -186,8 +191,14 @@ export class GitCarrier implements Carrier, Transport {
         if (refresh || target !== this.#guard) {
           refresh = false;
           this.#guard = target;
-          const lookup = (path: string): boolean | null => this.#guard === target && this.#lookup === lookup
-            ? this.#opened?.exchange.ignored(path) ?? null : null;
+          const lookup = (path: string): boolean | null => {
+            if (this.#guard !== target || this.#lookup !== lookup) return null;
+            const exchange = this.#opened?.exchange;
+            if (!exchange) return null;
+            const known = exchange.ignored(path);
+            if (known === null && this.#life) exchange.warm(path, this.#life);
+            return known;
+          };
           this.#lookup = lookup;
           try { target.ignoresChanged(lookup); }
           catch (error) {
@@ -323,7 +334,10 @@ export class GitCarrier implements Carrier, Transport {
       this.#all = true;
       return this.#touch(path);
     }
-    if (this.#opened) this.#opened.exchange.touch(path, byOrbit); else this.#touched.add(path);
+    if (this.#opened) {
+      this.#opened.exchange.touch(path, byOrbit);
+      if (this.#life) this.#opened.exchange.warm(path, this.#life);
+    } else this.#touched.add(path);
     this.#tell();
     this.#touch(path);
   }
@@ -391,7 +405,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   carries(path: string, bytes: number): ReturnType<Carrier["carries"]> {
-    const why = neverMoves(path) ?? (isPrivate(path) ? "private" : bytes > most ? "too-large" : null);
+    const why = neverMoves(path) ?? (bytes > most ? "too-large" : null);
     return why ? { yes: false, why, says: heldReasons[why] } : { yes: true };
   }
 
