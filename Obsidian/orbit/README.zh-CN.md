@@ -33,7 +33,9 @@
 
 设备无法保存这些文字时，输入框会说明。你再次输入、离开输入框或应用转入后台时，Orbit 都会重试。如果两次改动只相隔几毫秒，而应用恰好在这一刻结束，后一次改动可能丢失。
 
-草稿会一直保留，直到你发送或丢弃。输入框关闭后，草稿在你使用 Orbit 满 90 天且期间未作修改时删除。设备时钟出错不会缩短这段时间。
+评论、引文和笔记使用同一个 Markdown 解析器。代码中的标记仍按原文显示，无法识别的图片语法也不会加载远程图片。
+
+草稿会一直保留，直到你发送或丢弃。如果设备暂时无法清除已发送的草稿，再次打开输入框时会重试删除。输入框关闭后，草稿在你使用 Orbit 满 90 天且期间未作修改时删除。设备时钟出错不会缩短这段时间。
 
 ## 个人工作区的决策
 
@@ -95,9 +97,13 @@ npm run test:apps
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,000,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限；`npm run check:budgets` 同时核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
-在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
+在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`。每个文件在独立的进程中运行，全部跑完后统一报告，并列出每个失败用例所在的文件和行号。每个用例限时 60 秒（可用 `--limit` 调整）。仅因超时而失败的用例会单独重跑一次：这次通过，就只列为“慢”，不算失败。再次卡住或阻塞进程的用例会按名称报告为失败，同一文件中的其他用例则会跳过它重新运行。始终不退出的文件会说明还有哪些资源没有关闭。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
+
+需要分开运行测试时，`npm test -- --share 2/4 --times last/round.json --out results` 会根据上一轮记录的耗时，把测试分成时长相当的四份，运行其中第二份，并将结果写入 `results/round.json`。对每一份各用一次 `--join`，即可合并成完整的一轮：不同提交的结果不能合并，没有任何一份运行过的文件会逐一列出。对每台机器各用一次 `--on '<command>'`，测试程序会自行分配任务，某台机器没有完成的文件会转交给另一台。`--at-once` 用来设置同时运行的文件数。
 
 最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
+
+检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
 
@@ -135,6 +141,7 @@ npm run test:apps
 每轮依次单独收集 legacy、candidate、bare 的空闲记录，测三轮。`--mode combine file1.json file2.json …` 会检查记录能否放在一起比较，再报告范围和中位数。打开看板时，基线仍用未装插件且未打开看板的记录。JSON 中，`overBare` 比较新插件各次结果与同轮基线的差，`absolute` 直接检查实测值，`worst` 是这些差值或实测值中的最大值。使用 `--check` 时，只要有指标超限或样本不足以判断，命令就会以失败状态退出。正式构建仍会检查每个文件各自的上限。
 
 每次实测都要独占机器。如果有其他任务干扰，命令会以失败状态退出，把此前未受干扰的结果和 `rejected` 写入 JSON，不保留受干扰的样本。缺样本不等于零。只比较模式、时长、机器和输入摘要均相同的中位数和范围。安装包变小或启动变快，也可能是因为有些功能还没接入。
+[项目中的 GitHub](src/modules/forge/README.zh-CN.md)介绍如何查看议题和拉取请求、使用本机副本并把条目与任务关联起来。
 
 ## 代码放在哪里
 

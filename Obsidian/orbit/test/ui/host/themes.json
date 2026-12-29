@@ -220,7 +220,8 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "anuppuccin-light": {
   "--anim-duration-fast": ".14s",
@@ -443,7 +444,8 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "blue-topaz-dark": {
   "--anim-duration-fast": ".14s",
@@ -673,7 +675,8 @@
   "--h4-color": "hsl(216, 69%, 68%)",
   "--h5-color": "hsl(258, 79%, 77%)",
   "--h6-color": "hsl(290, 85%, 81%)",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "blue-topaz-light": {
   "--anim-duration-fast": ".14s",
@@ -903,7 +906,8 @@
   "--h4-color": "hsl(208, 58%, 49%)",
   "--h5-color": "hsl(209, 70%, 62%)",
   "--h6-color": "hsl(209, 65%, 72%)",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "border-dark": {
   "--anim-duration-fast": "calc(150ms / 1)",
@@ -1126,7 +1130,8 @@
   "--toggle-thumb-shadow": "0px 4px 4px rgba(0, 0, 0, 0.3), 0px 1px 2px rgba(0, 0, 0, 0.2), inset 0px -1px 1px rgba(255, 255, 255, 0.3), inset 0px -4px 6px rgba(0, 0, 0, 0.2), inset 0px 4px 4px rgba(255, 255, 255, 0.4)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "2em"
  },
  "border-light": {
   "--anim-duration-fast": "calc(150ms / 1)",
@@ -1349,7 +1354,8 @@
   "--toggle-thumb-shadow": "0px 4px 4px rgba(0, 0, 0, 0.05), 0px 1px 2px rgba(0, 0, 0, 0.2), inset 0px -1px 1px rgba(255, 255, 255, 0.4), inset 0px -4px 4px rgba(0, 0, 0, 0.05)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "2em"
  },
  "default-dark": {
   "--anim-duration-fast": ".14s",
@@ -1572,7 +1578,8 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "default-light": {
   "--anim-duration-fast": ".14s",
@@ -1795,7 +1802,8 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "minimal-dark": {
   "--anim-duration-fast": ".14s",
@@ -2018,7 +2026,8 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "2em"
  },
  "minimal-light": {
   "--anim-duration-fast": ".14s",
@@ -2241,7 +2250,8 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "2em"
  },
  "orbit-dark": {
   "--anim-duration-fast": ".14s",
@@ -2377,6 +2387,7 @@
   "--link-unresolved-color": "hsl(240, 8.3%, 95.3%)",
   "--link-unresolved-opacity": ".7",
   "--link-weight": "400",
+  "--list-indent": "calc(.5625em * 4)",
   "--menu-backdrop-filter": "none",
   "--menu-background": "#2f2f34",
   "--menu-border-color": "rgba(255, 255, 255, 0.1)",
@@ -2610,6 +2621,7 @@
   "--link-unresolved-color": "hsl(225, 8.0%, 9.8%)",
   "--link-unresolved-opacity": ".7",
   "--link-weight": "400",
+  "--list-indent": "calc(.5625em * 4)",
   "--menu-backdrop-filter": "none",
   "--menu-background": "#ffffff",
   "--menu-border-color": "rgba(23, 24, 27, 0.085)",
@@ -2937,7 +2949,8 @@
   "--h4-color": "#e5b567",
   "--h5-color": "#e83e3e",
   "--h6-color": "hsl(212, 15%, calc(13% + 65%))",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  },
  "things-light": {
   "--anim-duration-fast": ".14s",
@@ -3167,6 +3180,7 @@
   "--h4-color": "#e5b567",
   "--h5-color": "#e83e3e",
   "--h6-color": "hsl( 212, calc(15% - 5%), calc(97% - 60%) )",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--list-indent": "calc(.5625em * 4)"
  }
 }
