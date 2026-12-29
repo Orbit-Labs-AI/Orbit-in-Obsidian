@@ -30,9 +30,9 @@ When Orbit asks whether another device is yours, compare the code that both devi
 
 ## What opens at the start, and what stands around
 
-Use **Places** at the top of each Orbit page to switch between Orbit views in the same tab; when the window is narrow, extra places fold into **More**.
+Press the title of an Orbit page to switch places in the same tab or open settings. **More** holds search and page actions. In a narrow pane it also holds the view switch.
 
-On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under Window. A phone has no status bar; there the same views are in the **Places** menu.
+On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under Window. A phone has no status bar; there the same views are under the page title.
 
 ## Language, look and text width
 
