@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { collectText, validateDocxPackage } from "./word/ooxml-validator.ts";
 
 const [shots] = process.argv.slice(2);
@@ -13,7 +13,7 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportModule && (window as any).app.commands.commands["orbit:export.run-word"]);
 const drawn = () => hand.until("the pages stand", () => document.querySelector(".orbit-dialog .orbit-export-page canvas") && !document.querySelector(".orbit-dialog .orbit-loading-state"));
 const gone = () => hand.until("the dialog is gone", () => !document.querySelector(".orbit-dialog"));
-const says = (words: string) => hand.until(`it says ${words}`, (words: string) => { const letters = (text = "") => text.replace(/[^\p{L}\p{N}]/gu, ""); return letters(document.querySelector(".orbit-dialog")?.textContent ?? "").includes(letters(words)); }, words);
+const says = (words: string) => hand.until(`it says ${words}`, (words: string) => document.querySelector(".orbit-dialog")?.textContent?.includes(words), words);
 const note = (path: string) => hand.run(async (path: string) => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(path)); }, path);
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById(id); }, id);
 const windows = () => hand.run(() => (window as any).require("@electron/remote").BrowserWindow.getAllWindows().length);
@@ -119,6 +119,7 @@ await walk(session, hand, "export-dialog", ready, [
     await new Promise(done => setTimeout(done, 2500));
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
+    await pastFirstPage(hand);
     assert.deepEqual(await hand.run(() => Object.keys((window as any).app.commands.commands).filter(id => id.startsWith("orbit:export")).sort()), ["orbit:export.open", "orbit:export.run-word"]);
     await note("Harbour.md");
     await command("orbit:export.open");
