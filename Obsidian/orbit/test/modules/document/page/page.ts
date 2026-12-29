@@ -1,5 +1,6 @@
-import { documentModule, newNoteDialog } from "../../../../src/contracts/document.ts";
-import { files, offer, Orbit, type Files } from "../../../../src/kernel/index.ts";
+import { documentModule, localNotes, newNoteDialog } from "../../../../src/contracts/document.ts";
+import { auto, propertyModule, teamScheme } from "../../../../src/contracts/property.ts";
+import { contract, files, implement, offer, Orbit, updateSettings, type Files } from "../../../../src/kernel/index.ts";
 import { h, Native, openDialog, screens, state, type Child } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import { Pages } from "../../../ui/shell/pages.ts";
@@ -14,13 +15,22 @@ export async function start() {
   const items = [folder, path].map(name => ({ path: name, folder: name === folder, bytes: 0, changed: 1 }));
   const unexpected = async (): Promise<never> => { throw new Error("A preview must not touch the file."); };
   const vault: Files = { all: () => items, get: name => items.find(item => item.path === name), read: unexpected, bytes: unexpected, write: unexpected, move: unexpected, trash: unexpected };
-  const orbit: Orbit = await Orbit.open(kernel(), [{ of: documentModule, load: () => import("../../../../src/modules/document/index.ts") }], {
+  const properties = contract({ id: propertyModule.id, settings: [auto, teamScheme] });
+  const orbit: Orbit = await Orbit.open(kernel(), [
+    { of: documentModule, load: () => import("../../../../src/modules/document/index.ts") },
+    { of: properties, load: async () => ({ default: implement(properties, () => ({})) }) },
+  ], {
     workspace: { kind: team ? "team" : "solo", name: "Bay" }, person: "ada",
-    services: [offer(files, { for: () => vault }), offer(screens, {
+    services: [offer(localNotes, { watch: () => () => {}, current: () => undefined }), offer(files, { for: () => vault }), offer(screens, {
       host, here: host.home, note: state({ path, selected: false }), notes: { picked: () => null, cursor: () => null, text: unexpected, show: unexpected },
       open: unexpected, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(),
     })],
   });
+  if (query.has("manual")) {
+    orbit.setRole("maintainer");
+    await orbit.me.call(updateSettings, { for: "team", set: { [auto.id]: false } });
+    orbit.setRole(null);
+  }
   const pages = new Pages(orbit, host), heading = state<(() => Child) | null>(null);
   let leave = () => {};
   const layer = openDialog(host.home, host.life, {

@@ -63,7 +63,7 @@ export function newNotes(context: Context, scope: ScopeController, register: Fil
             });
           if (!made.already) checked.made();
           const { path } = made;
-          const credited = !made.already && await record(path, (input.text ?? "").replace(/\r\n?/g, "\n"), turn);
+          const credited = !made.already && await record(path, (input.text ?? "").replace(/\r\n?/g, "\n"), turn, input.creditMe);
           const authors = context.workspace.kind === "team" ? input.authors ?? [] : [];
           const missed = await coauthors(turn, path, authors, made.already, authors.length > 0 && register.privacy(path, turn) === "private");
           const version = credited || (!made.already && authors.length > missed.length)

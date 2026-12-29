@@ -76,7 +76,7 @@ function kill(pid: number, signal: NodeJS.Signals) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ESRCH") return;
     if (code === "EPERM") {
-      const rows = execFileSync("ps", ["-axo", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 1500 });
+      const rows = execFileSync("ps", [process.platform === "darwin" ? "-axo" : "-eo", "pid=,pgid=,stat="], { encoding: "utf8", timeout: 1500 });
       const alive = rows.trim().split("\n").some(line => {
         const [id, group, state] = line.trim().split(/\s+/);
         return !/^Z|E/.test(state ?? "") && (pid < 0 ? Number(group) === -pid : Number(id) === pid);
@@ -133,7 +133,7 @@ async function endProfileProcesses(profile: string): Promise<void> {
       if (row.pid > 1 && row.command.includes("--user-data-dir=" + profile + sep)) pids.add(row.pid);
     }
   } else {
-    const flags = process.platform === "darwin" ? ["-Eww", "-axo", "pid=,command="] : ["eww", "-axo", "pid=,command="];
+    const flags = process.platform === "darwin" ? ["-Eww", "-axo", "pid=,command="] : ["axeww", "-o", "pid=,command="];
     const out = execFileSync("ps", flags, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 5000 });
     const envPattern = new RegExp(`(?:ORBIT_E2E_TMP|TMPDIR)=${profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`);
     for (const line of out.split("\n")) {
