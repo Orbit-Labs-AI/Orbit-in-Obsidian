@@ -18,7 +18,7 @@
     text-decoration-color: var(--orbit-here);
   }
 
-  .orbit-note-top-slot:has(.orbit-kept-passage-watch) {
+  .orbit-note-top:has(> orbit-root .orbit-kept-passage-watch) {
     display: none;
   }
 }
