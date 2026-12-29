@@ -448,7 +448,7 @@ test("undo pressed twice walks back through prior undo acts on fields and restor
   deepStrictEqual([orbit.store.table(tasks).get(id)?.title, backAgain.out], ["One.", { undone: 1, kept: [] }]);
 
   const created1 = await say(me.call(createTask, { title: "Fresh" }));
-  const del1 = await say(me.call(deleteTask, { id: created1.out.id }));
+  const del1 = await say(me.call(deleteTask, { id: created1.out.id }, { expect: me.get(tasks, created1.out.id)!.$.revision }));
   await say(me.call(undo, { act: del1.act! }));
   strictEqual(orbit.store.table(tasks).get(created1.out.id)?.title, "Fresh");
   const undoCreateAfterDel = await say(me.call(undo, { act: created1.act! }));
