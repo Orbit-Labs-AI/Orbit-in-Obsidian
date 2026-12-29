@@ -257,7 +257,7 @@ export const DependencyGraph = component({
 
   return ({ map: given, empty, narrow }) => {
     const small = room.value > 0 && room.value < NARROW, what = given ? telling.value : null, { back, goals, loose } = props.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
-    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? ui.id("label") : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em`, "--orbit-high": `${high.value}px` } },
+    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? ui.id("label") : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
       !given ? createElement("div", at("empty"), drawCell(ui.say, empty)) : [
         createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: ui.id("label"), ...back !== undefined && { back: nameOf(back) }, others: goals.length > 1 || loose !== undefined && loose.count > 0, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
         small ? createElement("div", { ...at("rows"), key: "rows" }, ended(), narrow()) : createElement("div", {

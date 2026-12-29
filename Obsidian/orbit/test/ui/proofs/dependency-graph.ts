@@ -147,6 +147,8 @@ export const dependencyGraph: readonly Proof[] = [
     const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);
     assert.deepEqual(await narrow(), [true, true, true]);
+    await press(screen, leads("ended"));
+    assert.ok(await screen.run(root => { const says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.height > 100 && says.height <= innerHeight * 0.401 && says.bottom <= innerHeight + 1; }, root), "the explanation stands at the lower edge there as well");
     await open(screen, 600);
     assert.deepEqual(await narrow(), [false, false, true]);
     await screen.run(() => { orbit.settings.size.value = "20"; });

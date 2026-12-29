@@ -2,7 +2,7 @@
   .orbit-dependency-graph {
     position: relative;
     display: grid;
-    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    grid-template: auto minmax(0, 1fr) fit-content(40%) / minmax(0, 1fr);
   }
 
   .orbit-dependency-graph[data-beside] {
@@ -407,7 +407,6 @@
 
   .orbit-dependency-graph-explains {
     position: relative;
-    max-block-size: calc(var(--orbit-high) * 0.4);
     min-block-size: 0;
     overflow: hidden auto;
     border-block-start: 1px solid var(--orbit-line);
@@ -417,7 +416,6 @@
   }
 
   .orbit-dependency-graph[data-beside] > .orbit-dependency-graph-explains {
-    max-block-size: none;
     border-block-start: 0;
     padding-block-start: 0;
   }
@@ -425,6 +423,7 @@
   .orbit-dependency-graph[data-narrow] > .orbit-dependency-graph-explains {
     position: sticky;
     inset-block-end: 0;
+    max-block-size: 40vh;
   }
 
   .orbit-dependency-graph-top {
