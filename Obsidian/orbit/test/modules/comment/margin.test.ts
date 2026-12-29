@@ -124,7 +124,8 @@ test("cards stand at their passage offsets, hide self-author and peer reaction c
   const team = await withMargin(t, TEAM);
   await team.share("");
   const ta = await team.keyOf(A);
-  const linThread = await team.fromLin(ta, "Lin asks about the harbour");
+  const lin = await team.lin(), { thread: linThread } = await lin.call(createComment, { on: { item: ta }, text: "Lin asks about the harbour" });
+  await lin.meet();
   await team.settle();
   const teamCard = team.content()?.cards.find(c => c.id === linThread);
   assert.equal(teamCard?.brief.by, "Lin Qiao", "team: names the colleague who wrote it");
@@ -267,7 +268,7 @@ test("toggleMargin, four settings, retired old settings page, and dev.23 hotkey 
   await assert.rejects(h.world.finish(h.me.call(toggleMargin, {})), { code: "no-note" });
 });
 
-test("pointer rest expands collapsed margin when auto-collapse is on, never collapses over a draft or active control, and yields to the sidebar", { tags: ["comment.margin", "comment.margin-fold"] }, async t => {
+test("pointer rest expands collapsed margin when auto-collapse is on, never collapses over a draft or active control, and yields to the sidebar", { tags: ["comment.margin"] }, async t => {
   const h = await withMargin(t);
   const thread = await h.sayOn(A, "40 crowns", "Auto-fold thread");
   h.room.value = "moves";

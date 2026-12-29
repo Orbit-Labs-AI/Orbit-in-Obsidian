@@ -4,7 +4,7 @@ import { linkAddress } from "../../../contracts/links.ts";
 import { createTask, limits } from "../../../contracts/task.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { toast } from "../../../ui/index.ts";
-import { sliceSafe } from "../read/match.ts";
+import { sliceSafe } from "../read/scope.ts";
 import { firstWords } from "../window/preview.ts";
 import { words } from "../window/words.ts";
 import type { ThreadGround } from "./part.ts";

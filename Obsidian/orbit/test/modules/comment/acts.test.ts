@@ -38,6 +38,9 @@ test("a copied link opens the exact comment on another device but never private 
   const shown: ThreadKey[] = [];
   const { one, two, meet } = await start(["me", "me"], { moduleOptions: { window: {
     async openNew() { throw new Error("not a new thread"); },
+    async toggleMargin() { throw new Error("not the margin"); },
+    async openList() { throw new Error("not the list"); },
+    async openOnBlock() { throw new Error("not a new passage"); },
     async openThread({ thread }) { shown.push(thread); return { shown: "here" }; },
   } } });
   const link = commentLink;

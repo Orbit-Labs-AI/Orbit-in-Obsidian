@@ -4,7 +4,9 @@ import {
 } from "../../contracts/comment.ts";
 import { Refusal, resolveConflict, same, type By, type Context, type Eye, type Look, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
 import type { destinations, Destination } from "./privacy.ts";
-import { authorToolsFor, commentStateOf, createPrivateGate, resolveTarget, threadReadable, writerOf, type ReadEnv } from "./read/match.ts";
+import { threadReadable } from "./read/match.ts";
+import { authorToolsFor, commentStateOf, PrivateGate, writerOf } from "./read/scope.ts";
+import { resolveTarget, type ReadEnv } from "./read/targets.ts";
 import { checkAuthorRight, checkEditRight, unsettled, type AuthorCredit } from "./rules.ts";
 
 type Places = ReturnType<typeof destinations>;
@@ -77,7 +79,7 @@ export function changesToComments(places: Places, creditOf: (by: By) => AuthorCr
     }),
     async listWordings({ comment, most = 20, after }: Of<typeof listWordings.input>, eye: Eye) {
       const { row, parent } = visible(eye, comment);
-      const gate = createPrivateGate(eye, env.context.me);
+      const gate = new PrivateGate(eye, env.context.me);
       if (row.$.private && !gate.check()) throw missing();
       if (row.$.private && eye.by.agent) throw new Refusal("private", listWordings.refuses.private);
       const [register, identity] = await Promise.all([env.register(), env.identity()]);
