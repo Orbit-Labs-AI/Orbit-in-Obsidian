@@ -29,6 +29,14 @@ In a team workspace, Orbit also checks the team’s private folder setting. Priv
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
+## Words you have not sent
+
+What you type into a comment, a reply, a title or a description goes to this device with every change, before you send or save it. If Obsidian is ended or its web view crashes, the words are back in the same field. A word that an input method was still composing comes back as the letters that stood there. Nothing is sent by itself.
+
+If the device cannot keep the words, the field says so. Orbit tries again with your next key, when you leave the field and when the app goes into the background. If two changes follow each other within a few milliseconds and the app ends in that moment, the second can be lost.
+
+A draft stays until you send it or throw it away. Once its field is closed it goes after 90 days on which you used Orbit and did not change it. A wrong clock does not shorten that.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.
@@ -79,6 +87,8 @@ npm run test:apps
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
 The last two commands need Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks imports and looks for leftover nodes, listeners and globals after reloads in `lifecycle.mjs`. Run `npm run test:apps` to build Orbit once and run every `test/**/*.app.check.ts` in a fresh profile and synthetic vault. The walkthrough in `test/e2e/person.app.check.ts` goes first when present. The rest run two at a time. To change the limit and keep the results, use `npm run test:apps -- --at-once 1 --json results/apps.json`. The report links to log excerpts and failure screenshots under its own folder. Outside a Git checkout, set `ORBIT_COMMIT` to the full commit ID.
+
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: they start at Orbit’s defaults while the dialog reads its last options from `orbit-pdf`, and a change counts at once for “Export to PDF”. `node Obsidian/orbit/test/modules/export/dialog.app.check.ts` exports by real clicks: a PDF with chosen paper and pages, a Word document, each note of a folder, and Word on a phone.
 
 A check that fails runs once more on its own at the end. A passing retry is `moody` and does not block the run (exit 0). Two failures mean `failed` (exit 1). A missing, interrupted or silent check leaves the run `broken` (exit 2) unless another check failed twice. To add a check, print its result and exit nonzero on failure. For multiple parts, declare a literal array such as `export const appParts = ["desk", "phone"]` and read the selected name from `process.argv[2]`. Save screenshots under `process.env.ORBIT_APP_PICTURES`.
 

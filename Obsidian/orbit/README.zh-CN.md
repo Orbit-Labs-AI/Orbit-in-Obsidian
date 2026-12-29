@@ -29,6 +29,14 @@
 
 移动笔记不会公开私密讨论，也不能收回已经共享的内容。笔记转为私密或被删除后，原来有权限的人仍可删除或恢复早先共享的评论和讨论。这些操作只记录原来的编号，不会写入私密路径、标题或正文。旧讨论不能再回复或解决。笔记转为共享后，原来的私密讨论只能阅读。要按笔记现在的共享范围发表评论，请新建讨论。
 
+## 尚未发送的文字
+
+在评论、回复、标题或描述中输入的内容，每次改动都会立即保存到这台设备，不必先发送或保存。Obsidian 被结束或其网页视图崩溃后，文字会回到原来的输入框。输入法尚未完成的词，会以当时显示的字母恢复。Orbit 不会自动发送任何内容。
+
+设备无法保存这些文字时，输入框会说明。你再次输入、离开输入框或应用转入后台时，Orbit 都会重试。如果两次改动只相隔几毫秒，而应用恰好在这一刻结束，后一次改动可能丢失。
+
+草稿会一直保留，直到你发送或丢弃。输入框关闭后，草稿在你使用 Orbit 满 90 天且期间未作修改时删除。设备时钟出错不会缩短这段时间。
+
 ## 个人工作区的决策
 
 用“新建决策”记下问题，弹窗会保持打开。添加选项和各自的优缺点，选中一项或选择“写下别的决定”。可以写下理由，设定复盘日期。选项有变动时，请看过再选。理由草稿会跟着问题保留。按“作出决定”才会保存结果。
@@ -79,6 +87,8 @@ npm run test:apps
 在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
 
 最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
+
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
 
 失败的检查在最后单独重试一次。重试通过记为 `moody`，不影响通过（退出码 0）。两次失败记为 `failed`（退出码 1）。检查缺失、中断或没有输出时，除非另有检查失败两次，否则整轮记为 `broken`（退出码 2）。新增检查时，请打印结果，失败时以非零状态退出。若有多个部分，用数组字面量声明，例如 `export const appParts = ["desk", "phone"]`，从 `process.argv[2]` 读取本次运行的名称。截图存到 `process.env.ORBIT_APP_PICTURES` 指定的目录。
 
