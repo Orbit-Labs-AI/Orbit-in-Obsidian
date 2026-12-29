@@ -18,7 +18,7 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
 export function vaultKeep(app: App, report: (error: unknown) => void): Keep {
   return {
     read(key) {
-      try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { report(error); return null; }
+      try { return app.loadLocalStorage(KEPT + key) ?? null; } catch (error) { report(error); return undefined; }
     },
     write(key, value) {
       try {

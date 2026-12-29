@@ -449,6 +449,39 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
   };
 }
 
+test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
+  const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
+  const key = ["comment", "commit"] as const;
+  const reopen = async (disk: MemoryDraftStore) => {
+    const box = new HeadlessComposer(
+      makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: key, send: async () => assert.fail("Sent automatically") },
+      { triggers: [], writings: new Writings(disk, clock, { keep, person: "Lin" }), clock },
+    );
+    box.load();
+    await box.ready;
+    return box;
+  };
+  const field = (await reopen(store)).headlessField;
+  field.composing = true;
+  field.append(" 我们明天去hai'bian");
+  await clock.flushMicrotasks();
+  const before = await store.get(key);
+  assert.equal(before?.text, " 我们明天去hai'bian");
+  assert.equal(keep.size, 0);
+  const blocked = store.holdNextPut();
+  field.endComposition();
+  field.typeAt(" 我们明天去".length, field.text.length, "海边", "input.type.compose");
+  const restarted = new MemoryDraftStore();
+  restarted.seed(before!);
+  const restored = await reopen(restarted);
+  blocked.resolve();
+  await clock.flushMicrotasks();
+  assert.equal(restored.headlessField.text, " 我们明天去海边");
+  assert.equal((await restarted.get(key))?.text, " 我们明天去海边");
+  assert.equal(keep.size, 0);
+});
+
 for (const prefixSaved of [false, true]) test(`editor.composer: a crash before IME commit restores the latest preedit without sending (prefix saved: ${prefixSaved})`, async () => {
   const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
   const draft = ["comment", "forms"] as const;

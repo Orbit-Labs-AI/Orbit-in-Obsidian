@@ -6,6 +6,46 @@ import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts"
 
 type Checkpoint = { readonly keep: Keep; readonly person: string };
 
+class Checkpoints {
+  readonly #keep: Keep;
+  readonly #name: string;
+
+  constructor({ keep, person }: Checkpoint) {
+    this.#keep = keep;
+    this.#name = "ime:" + JSON.stringify(person);
+  }
+
+  #read(): Record<string, Draft> | undefined {
+    const entries = this.#keep.read(this.#name);
+    if (entries === null) return {};
+    return entries && typeof entries === "object" && !Array.isArray(entries) ? entries as Record<string, Draft> : undefined;
+  }
+
+  get(key: DraftKey): Draft | undefined {
+    return this.#read()?.[JSON.stringify(key)];
+  }
+
+  write(key: DraftKey, draft: Draft | null): boolean {
+    const entries = this.#read();
+    if (!entries) return false;
+    const id = JSON.stringify(key);
+    if (draft) entries[id] = draft;
+    else if (Object.hasOwn(entries, id)) delete entries[id];
+    else return true;
+    return this.#keep.write(this.#name, Object.keys(entries).length ? entries : null);
+  }
+
+  list(): readonly Draft[] {
+    const entries = this.#read();
+    if (!entries) throw new Error("Cannot read draft checkpoints");
+    return Object.values(entries);
+  }
+
+  remove(key: DraftKey): void {
+    if (!this.write(key, null)) throw new Error("Cannot remove draft checkpoint");
+  }
+}
+
 export type Kept = "nothing" | "kept" | "only here";
 
 export interface Question {
@@ -74,13 +114,12 @@ export class Writing {
   #join: ((found: Draft) => void) | undefined;
   readonly #withdrawnKeys = new Set<string>();
 
-  readonly #keep: Keep | undefined;
-  readonly #name: string;
+  readonly #checkpoints: Checkpoints | undefined;
   #pending = false;
+  #composing = false;
 
   constructor(store: DraftStore, key: DraftKey, clock: FieldClock, checkpoint?: Checkpoint) {
-    this.#keep = checkpoint?.keep;
-    this.#name = "ime:" + JSON.stringify([checkpoint?.person, ...key]);
+    this.#checkpoints = checkpoint && new Checkpoints(checkpoint);
     this.#store = store;
     this.key = key;
     this.#clock = clock;
@@ -158,7 +197,7 @@ export class Writing {
         const forgotten = gen !== this.#forgetGen;
         this.#unread = Boolean(found) && (this.onItsWay || (again && forgotten));
         if (this.#unread || forgotten) return;
-        const pending = this.#keep?.read(this.#name) as Draft | null;
+        const pending = this.#checkpoints?.get(this.key);
         if (pending) {
           this.#pending = true;
           if (typeof pending.text !== "string" || !pending.at || pending.sending
@@ -211,16 +250,20 @@ export class Writing {
     }
     this.mergedNotice = false;
     this.mine = true;
-    if (this.#keep && this.#isLoaded && !this.#unread && !this.away && (this.#pending || [...this.views].some(view => view.composing))) {
-      this.read();
-      if (this.#keep.write(this.#name, this.#draft())) this.#pending = true;
-      else this.#clear();
+    if (this.#checkpoints) {
+      const composing = [...this.views].some(view => view.composing);
+      if (this.#isLoaded && !this.#unread && !this.away && (composing || this.#composing || this.#pending)) {
+        this.read();
+        if (this.#checkpoints.write(this.key, this.#draft())) this.#pending = true;
+        else this.#clear();
+      }
+      this.#composing = composing;
     }
     this.save();
   }
 
   #clear(needed = this.#pending): void {
-    if (needed && this.#keep?.write(this.#name, null)) this.#pending = false;
+    if (needed && this.#checkpoints?.write(this.key, null)) this.#pending = false;
   }
 
   #now(): string {
@@ -328,6 +371,7 @@ export class Writing {
   forget(base?: Base, options?: ForgetOptions): Promise<void> {
     if (options?.withdraw) this.withdrawCurrent();
     else this.#forgetGen++;
+    this.#composing = false;
     this.#clear(true);
     this.settled++;
     this.#editedAt = undefined;
@@ -366,6 +410,7 @@ export class Writings {
 
   constructor(store: DraftStore, clock: FieldClock, checkpoint?: Checkpoint) {
     this.#checkpoint = checkpoint;
+    if (checkpoint) store.attachCheckpoints?.(new Checkpoints(checkpoint));
     this.store = store;
     this.clock = clock;
   }
