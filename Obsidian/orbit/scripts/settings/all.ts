@@ -53,6 +53,8 @@ export function pendingSettings(): RegisterSetting[] {
   return readFileSync(resolve(import.meta.dirname, "register.jsonl"), "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
 }
 
+export const pageDeclared: readonly Setting[] = declared.filter(setting => setting.at !== undefined || setting.order !== undefined);
+
 export function allSettings(): RegisterSetting[] {
-  return [...pendingSettings(), ...declared.map(rowOf)];
+  return [...pendingSettings(), ...pageDeclared.map(rowOf)];
 }

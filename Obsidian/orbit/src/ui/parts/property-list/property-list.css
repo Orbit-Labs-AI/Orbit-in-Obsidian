@@ -53,10 +53,6 @@
     font-size: 0.8125em;
   }
 
-  .orbit-property-list-why[data-wrong] {
-    color: var(--orbit-crit);
-  }
-
   @container orbit-property-list (inline-size < 24em) {
     .orbit-property-list-line {
       grid-template-columns: minmax(0, 1fr);

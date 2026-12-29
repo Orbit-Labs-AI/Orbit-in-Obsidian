@@ -21,7 +21,7 @@ If notes arrive but tasks and comments don't, check whether “Sync all other ty
 
 Use a computer with Git installed. The vault folder itself must be the root of a Git repository. Set your name and email in Git, connect the repository to a remote and push the branch once. On another computer, clone that repository with its history and open the copy as a vault.
 
-On each computer, open Orbit's settings, choose **Sync and backup** and turn on **Keep the vault in step through Git**. Don't have another plugin sync the same repository at the same time.
+On each computer, open Orbit's settings, choose **Sync and backup** and turn on **Sync this vault with Git**. Don't have another plugin sync the same repository at the same time.
 
 ## See whether a change has arrived
 
@@ -35,7 +35,7 @@ On the sync page, expand **Files that aren't in step** to see which files are wa
 
 ## Pause, and work offline
 
-When you're offline, keep writing. Git sync resumes when the connection returns. To leave it off longer, turn off **Keep the vault in step through Git** on this computer. Turn it back on when you want to send and receive changes again.
+When you're offline, keep writing. Git sync resumes when the connection returns. To leave it off longer, turn off **Sync this vault with Git** on this computer. Turn it back on when you want to send and receive changes again.
 
 ## When syncing stops
 

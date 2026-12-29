@@ -10,7 +10,6 @@ const names: Readonly<Record<string, string>> = {
   Obsidian: "The host application",
   "Obsidian Sync": "The host's synchronization service",
   "Orbit Sync": "The legacy plugin named in the simultaneous-carrier warning",
-  Personal: "The name of the earlier Personal edition",
   "Orbit/README.md": "The exact vault path of the storage guide",
   "Orbit/Tasks.md": "The exact vault path of the readable task page",
   "owner/name": "The GitHub repository identifier format",
@@ -35,6 +34,20 @@ const names: Readonly<Record<string, string>> = {
   Mermaid: "The diagram notation",
   CSV: "Comma-separated data files",
   JSON: "The data exchange format",
+  MCP: "Model Context Protocol",
+  SSH: "The protocol used for Git signing",
+  SHA256: "The prefix of an SSH key fingerprint",
+  ".gitattributes": "Git's file attributes configuration",
+  ".obsidian": "The default Obsidian settings directory",
+  "community-plugins.json": "Obsidian's enabled plugin list",
+  "Orbit/store.json": "The legacy store marker",
+  "Orbit/data/scope.json": "The legacy scan scope",
+  "data.json": "The plugin settings filename",
+  "styles.css": "The plugin stylesheet filename",
+  "manifest.json": "The plugin manifest filename",
+  "orbit-identity": "The Team edition identity plugin ID",
+  "--team-vault": "The installer flag for team vaults",
+  "-TeamVault": "The PowerShell installer flag for team vaults",
   SVG: "The vector image format",
   PNG: "The image format",
   HTML: "The web document format",
@@ -55,6 +68,7 @@ const names: Readonly<Record<string, string>> = {
   Codex: "The coding assistant",
   Pi: "The assistant runtime",
   "Claude Code": "The terminal application",
+  "Assisted-by": "Git's trailer for the agent that helped with a commit",
   "GitHub Enterprise": "GitHub's enterprise product",
   "Git LFS": "Git's large file extension",
   "https://api.github.com": "The address of GitHub's public API",
@@ -75,6 +89,9 @@ const names: Readonly<Record<string, string>> = {
   "Pele": "Obsidian's embedded document renderer",
   "Tasks": "The name of the task plugin",
   "Iconic": "The name of the icon plugin",
+  "Templater": "The name of the template plugin",
+  "{{date}}": "The literal template token for today's date",
+  "{{date+7d}}": "The literal template token for a date offset",
   "sourceOf": "The function that derives a stable key for a comment",
   "ensureFile": "The public operation for assigning a stable note key",
   "Base64": "The data encoding",
@@ -108,18 +125,18 @@ function contractSyntax(word: string, english: string, keys: ReadonlySet<string>
   return new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(english);
 }
 
-function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>, inExample = false) {
+/** The source of a block, such as "chart: …" with its lines, is typed as it stands: the words that both languages have in it are its syntax. */
+const blockSource = (text: string) => text.includes("\n") && text.split("\n").every(line => /^[a-z]+: /.test(line));
+
+function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>) {
   if (zh === "zh" && en === "en") return;
   for (const side of ["zh", "en"] as const) {
     const text = side === "zh" ? zh : en;
     const prose = keys && side === "zh" ? text.replace(/(?:\/?[A-Za-z][\w.-]*[/:][\w./:-]+|\/[a-z]+\d[\w]*|[a-z]+:…|\/[a-z]+)/g, example => en.includes(example) ? "" : example) : text;
     const copy = prose.replace(/\{([a-z][A-Za-z0-9]*)\}|<(?:n|first|more|text|mod)>/g, (mark, field: string | undefined) =>
       !field || field === "count" || en.includes("{" + field + "|") || zh.includes(mark) && en.includes(mark) ? "" : mark);
-    const unexpected = mixed(copy, side).filter(word => {
-      if (!keys || side === "en") return true;
-      if (inExample && new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(en)) return false;
-      return !contractSyntax(word, en, keys);
-    });
+    const shared = side === "zh" && blockSource(zh) && blockSource(en) ? new Set(mixed(en, "zh")) : undefined;
+    const unexpected = mixed(copy, side).filter(word => !shared?.has(word) && (!keys || side === "en" || !contractSyntax(word, en, keys)));
     if (unexpected.length) fail(`${where}.${side}: ${[...new Set(unexpected)].join(", ")} in ${text}`);
   }
 }
@@ -146,13 +163,14 @@ export function checkSourceWords(dir: string): string[] {
     for (const file of paths(dir, "src/**/*.ts")) {
       const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
       const keys = file.startsWith("src/contracts/") ? new Set<string>() : undefined;
-      const pairs: [string, string, number, boolean][] = [];
-      function walk(node: ts.Node, inCopy = false, inExample = false) {
+      const pairs: [string, string, number][] = [];
+      function walk(node: ts.Node, inCopy = false) {
         if (keys && !inCopy) {
           if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name)) keys.add(node.name.text);
           if (ts.isStringLiteralLikeNode(node) && /^[a-z][a-zA-Z0-9-]*$/.test(node.text)) keys.add(node.text);
         }
-        const nextExample = inExample || (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "examples");
+        /** A list of words in one language is no pair of texts. */
+        if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && ["zh", "en"].includes(node.name.text) && ts.isArrayLiteralExpression(node.initializer)) return;
         let zh: string | undefined, en: string | undefined;
         if (ts.isObjectLiteralExpression(node)) {
           for (const prop of node.properties) {
@@ -161,20 +179,20 @@ export function checkSourceWords(dir: string): string[] {
             if (key === "zh") zh = literal(prop.initializer);
             if (key === "en") en = literal(prop.initializer);
           }
-        } else if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && !(ts.isPropertyAssignment(node.parent) && ts.isIdentifier(node.parent.name) && node.parent.name.text === "zh")) {
+        } else if (ts.isArrayLiteralExpression(node) && node.elements.length === 2) {
           const start = node.elements[0]!;
           const first = ts.isStringLiteralLikeNode(start) || ts.isTemplateExpression(start) ? literal(start) : undefined;
           if (first && han.test(first)) { zh = first; en = literal(node.elements[1]); }
         }
-        if (zh !== undefined && en !== undefined) {
+        if (zh !== undefined && en !== undefined && !(zh === "zh" && en === "en")) {
           const line = lease.sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
-          pairs.push([zh, en, line, nextExample]);
+          pairs.push([zh, en, line]);
         }
         const inside = inCopy || zh !== undefined && en !== undefined;
-        node.forEachChild(child => walk(child, inside, nextExample));
+        node.forEachChild(child => walk(child, inside));
       }
       try { walk(lease.sourceFile); } finally { lease.dispose(); }
-      for (const [zh, en, line, inExample] of pairs) check(zh, en, file + ":" + line, problem => errors.push(problem), keys, inExample);
+      for (const [zh, en, line] of pairs) check(zh, en, file + ":" + line, problem => errors.push(problem), keys);
     }
   } finally { api.close(); }
   return errors;

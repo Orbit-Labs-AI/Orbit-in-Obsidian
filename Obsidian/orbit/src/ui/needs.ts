@@ -4,7 +4,8 @@ import type { Fact, Row } from "./entries.ts";
 import type { Host } from "./host.ts";
 import type { Life } from "./life.ts";
 
-const TEXT_PX = 16;
+/** The letters of a page where nobody has changed the size of the text: what is given in pixels is meant for them. */
+export const TEXT_PX = 14;
 export type Needs = {
   /** In letters: as wide as the widest entry that was seen, and never wider than the fact says. */
   widthOf(fact: Fact<Row>): number;

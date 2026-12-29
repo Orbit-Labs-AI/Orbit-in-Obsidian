@@ -9,8 +9,7 @@
 
   .setting-item.orbit-settings-row[data-empty],
   .setting-group[data-orbit-empty],
-  .orbit-setting-find-input::-webkit-search-cancel-button,
-  .orbit-setting-find-results:empty {
+  .orbit-setting-find-input::-webkit-search-cancel-button {
     display: none;
   }
 
@@ -35,39 +34,16 @@
   }
 
   .orbit-setting-intro,
-  .orbit-setting-list-editor-empty,
-  .orbit-setting-found-where,
-  .orbit-setting-found-note,
-  .orbit-setting-cause-fine,
-  .orbit-setting-line-label,
-  .orbit-setting-item-beside {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    margin: 0;
+  .orbit-setting-list-editor-empty {
+    margin: 0 0 8px;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     line-height: 1.6;
     overflow-wrap: anywhere;
   }
 
-  .orbit-setting-intro,
-  .orbit-setting-list-editor-empty {
-    margin-block-end: 8px;
-  }
-
   .orbit-setting-intro {
     font-size: var(--orbit-text);
-  }
-
-  .orbit-setting-intro[data-lead] {
-    color: var(--orbit-ink);
-    font-weight: 600;
-  }
-
-  @supports (text-wrap: pretty) {
-    .orbit-setting-intro[data-lead] {
-      text-wrap: pretty;
-    }
   }
 
   .orbit-settings-row .orbit-root {
@@ -148,7 +124,13 @@
     margin-block-start: 10px;
   }
 
-
+  .orbit-setting-found-where,
+  .orbit-setting-found-note,
+  .orbit-setting-cause-fine {
+    margin: 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
 
   .orbit-setting-cause-title {
     margin: 0;
@@ -157,16 +139,18 @@
   }
 
   .orbit-setting-cause-says,
-  .orbit-setting-todo-text,
-  .orbit-setting-cause-fine {
+  .orbit-setting-todo-text {
     margin: 0;
-    padding: 0;
-    list-style: none;
   }
 
   .orbit-setting-cause-act {
     justify-self: start;
     margin-block: 4px;
+  }
+
+  .orbit-setting-cause-fine {
+    padding: 0;
+    list-style: none;
   }
 
   .orbit-setting-cause-looked {
@@ -183,13 +167,18 @@
     padding: 4px 0;
   }
 
-  .orbit-setting-line-value,
-  .orbit-setting-todo-body,
-  .orbit-setting-item-name {
-    min-inline-size: 0;
-    max-inline-size: 100%;
+  .orbit-setting-line-label,
+  .orbit-setting-item-beside {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
     line-height: 1.6;
     overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-line-value,
+  .orbit-setting-todo-body {
+    min-inline-size: 0;
+    line-height: 1.6;
   }
 
   .orbit-setting-todo {
@@ -243,6 +232,13 @@
     padding-block: calc((var(--orbit-setting-item-line) - 1.6em) / 2);
   }
 
+  .orbit-setting-item-name,
+  .orbit-setting-item-beside {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .orbit-setting-item-note {
     flex: 0 0 100%;
     /* Its lines end like those of an alert bar. A limit of its width would let it stand beside the words. */
@@ -252,10 +248,6 @@
     font-size: var(--orbit-side);
     line-height: 1.6;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-setting-item-beside[data-waits] {
-    color: var(--orbit-warn);
   }
 
   .orbit-setting-item-acts {

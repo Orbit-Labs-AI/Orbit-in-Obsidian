@@ -23,7 +23,7 @@ To pick the model or thinking level for one request alone, use the line below th
 
 Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, and payer account before anything leaves your device. Unfold **Thinking level and destination** to see the thinking level and destination. Press **Don’t ask it, keep only the name** to keep the mention as plain text without sending a request.
 
-Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. Private sources are included only when the answer stays in a private place.
+Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources. A colleague’s request leaves out private quotes even in a shared note.
 
 ## Follow it, correct it, stop it
 
@@ -41,7 +41,7 @@ A finished reply in a comment thread posts inside that thread. A finished answer
 
 When Orbit holds an answer back (**Waits for your decision**) because the passage changed, the place is uncertain, a source disappeared, the run stopped early, or it drew on private material, the kept answer stays below the question with its reason.
 
-- Choose the placement button that matches the location: **Insert below the paragraph**, **Add at the end of the note**, **Post reply**, **Post as a comment**, or **Replace the passage**. If the original passage changed before a replacement, the first press reads **Review replacement** and displays **This will be removed** and **This will stand there instead** sign by sign before **Replace what stands there now** writes anything. Stopped runs label these buttons as partial answers.
+- Choose the placement button that matches the location: **Insert below the paragraph**, **Add at the end of the note**, **Post reply**, **Post as a comment**, or **Replace the passage**. If the original passage changed before a replacement, the first press reads **Compare and replace** and displays **This will be removed** and **This will stand there instead** sign by sign before **Replace what stands there now** writes anything. Stopped runs label these buttons as partial answers.
 - Press **Copy the answer** to copy the original text (even when Orbit shows a closing line added for an unfinished code fence, formula, or comment), or press **Throw it away** to drop the kept answer from this device.
 - If a write or undo is interrupted and Orbit cannot verify what stands in the note, press **Check the note**, read the text shown, and pick **It is there** or **It isn’t there**. Orbit checks only the original receipt when the file changes or a pane opens or closes; matching text alone does not confirm a write.
 

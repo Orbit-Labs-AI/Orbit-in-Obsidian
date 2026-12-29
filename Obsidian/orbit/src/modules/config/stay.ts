@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { deviceSettings, fences, personSettings, settings, settingsParts, statusItems, updateSettings, views, ways, type AnyOperation, type Contract, type Gesture, type Given, type Look, type Name, type Stay } from "../../kernel/index.ts";
+import { fences, settingsParts, statusItems, updateSettings, views, ways, type AnyOperation, type Contract, type Gesture, type Given, type Name, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
@@ -15,33 +15,44 @@ export interface Ways {
   note(): string | null;
 }
 
-const layered = (of: Setting) => {
-  const module = of.id.split(".")[0]!;
-  return { module, value: (look: Look, from: typeof settings | typeof deviceSettings, id: string) => look.get(from as typeof settings, id)?.values[of.id] as Json | undefined };
-};
+type ExplainStay = Pick<Stay, "explain" | "me" | "workspace" | "nameOf"> & { say?(name: Name): string };
 
-/** Which layer decides about a value: this device before me, me before the team. */
-export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { setting(of: any): any; say?(name: Name): string }, of: Setting<T>, team: boolean, identity?: IdentityReads): SettingExplain<T> {
-  const { module, value } = layered(of), mine = personSettings(module, stay.workspace.kind === "solo", stay.me);
-  const teamOnly = team && of.for === "team" && of.when?.role === "maintainer";
-  const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
-  const found = layers.find(([scope, from, id]) => (!teamOnly || scope === "team") && id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
-  const wrote = found && stay.wrote(found[1] as typeof settings, found[2]!, "values", of.id);
+function toStamp(stay: ExplainStay, wrote?: KernelStamp | null, identity?: IdentityReads): Stamp | null {
   const by = authorOf(wrote), at = writtenAt(wrote);
-  const label = wrote && by ? authorLabel(nameAuthor(wrote, {
+  if (!wrote || !by || at === null || wrote.device === null) return null;
+  const label = authorLabel(nameAuthor(wrote, {
     me: stay.me,
     workspace: stay.workspace.kind,
     identity,
     nameOf: id => stay.nameOf(id),
-  })) : null;
-  const displayName = label ? (stay.say ? stay.say({ zh: label[0], en: label[1] }) : label[1]) : undefined;
-  const stamp: Stamp | null = wrote && by && at !== null && wrote.device !== null ? {
+  }));
+  const displayName = stay.say ? stay.say({ zh: label[0], en: label[1] }) : label[1];
+  return {
     act: wrote.act, at: Date.parse(at), device: wrote.device,
     by: by.agent
       ? { kind: "agent", id: by.agent.id, owner: by.person, ...(displayName ? { name: displayName } : {}) }
       : { kind: "person", id: by.person, ...(displayName ? { name: displayName } : {}) },
-  } : null;
-  return { value: teamOnly ? suggested ?? of.normal : stay.setting(of), from: found?.[0] ?? "normal", locked: false, wrote: stamp, ...team && suggested !== null && found?.[0] !== "team" ? { team: suggested as T } : {} };
+  };
+}
+
+export function explained<T>(stay: ExplainStay, of: Setting<T>, teamOrIdentity?: boolean | IdentityReads, identity?: IdentityReads): SettingExplain<T> {
+  const resolvedIdentity = typeof teamOrIdentity === "boolean" ? identity : teamOrIdentity ?? identity;
+  const resolved = stay.explain(of as never);
+  const stamp = toStamp(stay, resolved.wrote ?? undefined, resolvedIdentity);
+  const conflicts = resolved.conflicts?.flatMap(item => {
+    const wrote = toStamp(stay, item.wrote, resolvedIdentity);
+    return wrote ? [{ value: item.value as T, locked: item.locked, wrote }] : [];
+  });
+  return {
+    value: resolved.value as T,
+    from: resolved.from,
+    locked: resolved.locked,
+    wrote: stamp,
+    ...(resolved.team !== undefined ? { team: resolved.team as T } : {}),
+    ...(resolved.reset ? { reset: { for: resolved.reset.for, to: resolved.reset.to as T, from: resolved.reset.from } } : {}),
+    ...(conflicts?.length ? { conflicts } : {}),
+    ...(resolved.held ? { held: true as const } : {}),
+  };
 }
 
 const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
@@ -52,6 +63,32 @@ const isReachable = (of: Contract, env: SettingEnv): boolean =>
     REACHABLE.has(g.to)
     || (g.to === ways && (g.kind === "command" || g.kind === "ribbon" || g.kind === "menu"))
   ));
+
+const documentUnread: Readonly<Record<string, { readonly zh: string; readonly en: string }>> = {
+  hidden: { zh: "它在隐藏文件夹里。", en: "It lies in a hidden folder." },
+  archive: { zh: "它在归档中。", en: "It lies in the archive." },
+  excluded: { zh: "它在排除的文件夹里。", en: "It lies in an excluded folder." },
+  outside: { zh: "它不在 Orbit 扫描的文件夹里。", en: "It lies outside the folders that Orbit scans." },
+};
+
+function adaptDocumentCheck(out: unknown): readonly Finding[] | undefined {
+  if (!out || typeof out !== "object") return undefined;
+  if ("findings" in out && Array.isArray((out as { findings?: unknown }).findings)) {
+    return (out as { findings: readonly Finding[] }).findings;
+  }
+  if (!("reads" in out) || typeof (out as { reads?: unknown }).reads !== "boolean") return undefined;
+  const { reads, why, setting } = out as { readonly reads: boolean; readonly why?: string | null; readonly setting?: string | null };
+  if (reads) {
+    return [{ id: "document.check", fine: true, says: { zh: "Orbit 会读取这篇笔记。", en: "Orbit reads this note." } }];
+  }
+  const says = (why && documentUnread[why]) || { zh: "Orbit 不会读取这篇笔记。", en: "Orbit does not read this note." };
+  return [{
+    id: why ? `document.check.${why}` : "document.check",
+    fine: false,
+    says,
+    ...(setting ? { fix: { operation: "config.open", input: { setting }, name: { zh: "打开对应设置", en: "Open the setting" } } } : {}),
+  }];
+}
 
 /** The kernel as the pages of the settings see it. */
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
@@ -69,7 +106,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
-    explain: of => { void identityTick.value; return explained(stay, of, team, identity.value); },
+    explain: of => { void identityTick.value; return explained(stay, of, identity.value); },
     settings: (of, show) => stay.settings(of as never, () => show()),
     leaving: last => stay.leaving(last),
     modules(show) {
@@ -111,9 +148,16 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     },
     async check(id) {
       const of = operations.get(id);
-      return of && (await stay.call(of, note() === null ? {} : { note: note() })).out.findings as readonly Finding[];
+      if (!of) return undefined;
+      const current = note();
+      const props = (of.input.json as { readonly properties?: Readonly<Record<string, unknown>> }).properties;
+      if (id === "document.check" || (props && "path" in props && !("note" in props))) {
+        if (current === null) return [];
+        return adaptDocumentCheck((await stay.call(of, { path: current })).out);
+      }
+      return adaptDocumentCheck((await stay.call(of, current === null ? {} : { note: current })).out);
     },
-    async update(id, value, scope) { await stay.call(updateSettings, { set: { [id]: value }, for: scope }); },
+    async update(id, value, scope, lock) { await stay.call(updateSettings, { set: { [id]: value }, for: scope, ...(lock !== undefined ? { lock } : {}) }); },
     async invoke(act, from) {
       if ("opens" in act) return open(act.opens as Given, act.input);
       await stay.call(act.by as AnyOperation, act.input, { press: pressed(from?.event) });

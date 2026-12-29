@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { commentModule, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, decisions, startVote, updateDecision, vote, wordingOf } from "../../../src/contracts/decision.ts";
 import {
-  classifyHold, holdLine, inboxModule, limits, listWaiting, reportWork, saveSnapshot, updateEntries, waiting,
+  classifyHold, clock, countWaiting, holdLine, inboxModule, limits, listWaiting, marks, reportWork, saveSnapshot, updateEntries, waiting,
   type Found, type Listed, type WaitingSource,
 } from "../../../src/contracts/inbox.ts";
 import { createTask, finishSeen, finishTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Day, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createLeavingFlush, readCachedSnapshot, readSettledSnapshots } from "../../../src/modules/inbox/entries.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -364,4 +364,104 @@ test("inbox.vote-open keeps vote to-do pending when opened without casting a bal
   await bob.me(vote, { decision: key!, wording: wordingOf(bobRow), options: [bobRow.options[0]!.id] }, { expect: bobRow.$.revision });
   const afterVote = (await bob.list("waiting")).entries.find(r => r.item === key);
   assert.equal(afterVote, undefined, "casting a ballot settles the vote to-do");
+});
+
+test("inbox.agent-list lets an agent read waiting entries with metadata, search, limit, and separate read state", { tags: ["inbox.agent-list"] }, async () => {
+  const { me, agent, orbit } = await alone();
+  await agent(createComment, { on: { item: note }, text: "Check harbour lighting" });
+  await agent(createComment, { on: { item: note }, text: "Review dock tariffs" });
+
+  assert.equal([...orbit.me.all(marks)].length, 0);
+  const all = await agent(listWaiting, { limit: 1 });
+  assert.equal(all.entries.length, 1);
+  assert.equal(all.all, 2);
+  const searched = await agent(listWaiting, { search: "tariffs" });
+  assert.equal(searched.entries.length, 1);
+  const [one] = searched.entries;
+  assert.equal(one!.kind, "answer");
+  assert.equal(one!.where, "Harbour guide");
+  assert.equal(one!.from?.agent, "alphaino");
+  assert.equal(one!.from?.model, "claude-opus");
+  assert.ok(one!.since);
+  assert.equal(one!.read, false);
+
+  await agent(updateEntries, { entries: [{ entry: one!.entry, round: one!.round }], set: { read: true } });
+  assert.equal((await agent(listWaiting, { search: "tariffs" })).entries[0]!.read, true);
+  assert.equal((await me(listWaiting, { search: "tariffs" })).entries[0]!.read, false);
+});
+
+test("inbox.badge counts only actionable waiting entries and updates live as items settle", { tags: ["inbox.badge"] }, async () => {
+  const { world, me, agent, finish, orbit } = await alone();
+  const dueSoon = new Date(world.now + 2 * 24 * HOUR).toISOString().slice(0, 10) as Day;
+  const { tasks: [soonTask] } = await me(createTask, { title: "Soon due only", due: dueSoon });
+  const { tasks: [submitted] } = await me(createTask, { title: "Needs acceptance", due: null });
+  await agent(submitTask, { tasks: [submitted!], report: "Ready" }, { expect: orbit.me.get(tasks, submitted!)!.$.revision });
+
+  const listed = (await me(listWaiting, {})).entries;
+  assert.ok(listed.some(e => e.item === soonTask && e.kind === "due"));
+  assert.ok(listed.some(e => e.item === submitted && e.kind === "accept"));
+  assert.equal((await me(countWaiting, {})).count, 1, "due-only tasks stay in the list without inflating actionable badge count");
+
+  await finish(submitted!);
+  assert.equal((await me(countWaiting, {})).count, 0);
+});
+
+test("inbox.snooze puts an entry off across devices and resurfaces it unread when the snooze time arrives", { tags: ["inbox.snooze"] }, async () => {
+  const { world, meet, alice, bob } = await team();
+  const { decisions: [key] } = await alice.me(createDecision, { question: "Pier schedule", options: [{ words: "Early" }, { words: "Late" }] });
+  const created = alice.orbit.me.get(decisions, key!)!;
+  await alice.me(startVote, { decision: key!, review: created.$.revision });
+  await meet();
+
+  const [entry] = (await bob.list("waiting")).entries;
+  assert.ok(entry);
+  const until = new Date(world.now + HOUR).toISOString();
+  await bob.me(updateEntries, { entries: [{ entry: entry.entry, round: entry.round }], set: { read: true } });
+
+  const counts: number[] = [];
+  const stop = bob.orbit.me.answer(countWaiting, {}, ({ count }) => { counts.push(count); });
+  await world.run(world.now + 1000);
+  void bob.orbit.me.call(updateEntries, { entries: [{ entry: entry.entry, round: entry.round }], set: { until } });
+  await world.run(world.now + 1000);
+  assert.equal(counts.at(-1), 0);
+  assert.equal(Boolean(bob.orbit.me.get(clock, "clock:inbox")), false);
+
+  await world.run(world.now + 2 * HOUR);
+  assert.equal(counts.at(-1), 1);
+  stop();
+  const back = (await bob.list("waiting")).entries.find(e => e.entry === entry.entry);
+  assert.ok(back);
+  assert.equal(back.until, null);
+  assert.equal(back.read, false);
+  await assert.rejects(
+    bob.me(updateEntries, { entries: [{ entry: entry.entry, round: entry.round }], set: { until: new Date(world.now - 1).toISOString() } }),
+    only("wrong-time"),
+  );
+});
+
+test("inbox.todo-read marks entries read, unread, and all read without dismissing waiting work", { tags: ["inbox.todo-read"] }, async () => {
+  const { me, agent } = await alone();
+  const { thread: t1 } = await agent(createComment, { on: { item: note }, text: "First note check" });
+  await agent(createComment, { on: { item: note }, text: "Second note check" });
+
+  const initial = (await me(listWaiting, {})).entries;
+  assert.equal(initial.length, 2);
+  const first = initial.find(e => e.title.includes("First"))!;
+
+  await me(updateEntries, { entries: [{ entry: first.entry, round: first.round }], set: { read: true } });
+  const afterRead = (await me(listWaiting, {})).entries;
+  assert.equal(afterRead.length, 2, "marking read must not dismiss waiting entry");
+  assert.equal(afterRead.find(e => e.entry === first.entry)!.read, true);
+
+  await me(updateEntries, { entries: [{ entry: first.entry, round: first.round }], set: { read: false } });
+  assert.equal((await me(listWaiting, {})).entries.find(e => e.entry === first.entry)!.read, false);
+
+  await me(updateEntries, { entries: initial.map(e => ({ entry: e.entry, round: e.round })), set: { read: true } });
+  const afterAll = (await me(listWaiting, {})).entries;
+  assert.equal(afterAll.length, 2, "marking all read keeps entries waiting");
+  assert.ok(afterAll.every(e => e.read === true));
+
+  await agent(replyTo, { thread: t1, text: "New round after readAll" });
+  const refreshed = (await me(listWaiting, {})).entries;
+  assert.equal(refreshed.find(e => e.entry === first.entry)!.read, false);
 });

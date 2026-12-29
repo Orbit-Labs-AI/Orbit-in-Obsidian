@@ -8,4 +8,4 @@ This page covers what a maintainer sets up when sharing a vault with a team. For
 
 Team spaces require Git. Obsidian Sync is for personal vaults only. Use a computer for a team space: phones and tablets cannot run Git.
 
-On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** and turn on **Keep the vault in step through Git**. Before the first upload, [choose which folders stay private](lead-rules.md#protect-files-and-the-top-folders).
+On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** and turn on **Sync this vault with Git**. Before the first upload, [choose which folders stay private](lead-rules.md#protect-files-and-the-top-folders).

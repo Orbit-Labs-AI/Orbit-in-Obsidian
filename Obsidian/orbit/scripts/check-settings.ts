@@ -329,8 +329,9 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const register = [...pending];
   for (const setting of owners) {
     const ctx = `setting(${setting.id})`;
-    if (!setting.at || !Number.isFinite(setting.order)) fail(`${ctx}: give it a place (at) and order`);
     if (!setting.type.check(setting.normal).ok) fail(`${ctx}: normal does not fit its type`);
+    if (!setting.at && setting.order === undefined) continue;
+    if (!setting.at || !Number.isFinite(setting.order)) fail(`${ctx}: give it a place (at) and order`);
     try { register.push({ data: rowOf(setting), num: 0 }); }
     catch (error) { fail(`${ctx}: ${String(error)}`); }
   }

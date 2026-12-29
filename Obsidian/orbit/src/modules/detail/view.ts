@@ -37,7 +37,7 @@ const words = {
   anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
   withWords: ["{name}，并写几句…", "{name} with a few words…"], gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   done: ["{says}，完成 {done} 个", "{says}, {done} done"], allDone: ["{says}，都完成了", "{says}, all done"], counted: ["{name} {n}", "{name} {n}"], more: ["另 {n} 项信息", "{n} more facts"], oneMore: ["另 1 项信息", "1 more fact"], rest: ["其余内容", "Everything else"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
-  advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
+  advanced: ["更多信息", "More details"], edited: ["编辑完了", "Done editing"], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
   unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
@@ -610,22 +610,25 @@ abstract class View {
   adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: () => void) => Child, more: readonly MenuLine[] = []): Child {
     return names.length + more.length > 0 && h(Button, { key: "add", icon: "plus", label: this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add, onPress: menu(() => [...names.filter(name => this.offers(name, parts)).map(name => {
       const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
+      if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : label, onPress: () => this.begin(name) };
       return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
     }), ...more]) });
   }
+  begin(_name: string): void {}
   offers(name: string, parts: readonly Part[]): boolean {
     const field = this.source.data.fields[name], add = parts.find(part => part.name === name)?.data.add;
+    if (parts.some(part => part.name === name && part.data.edit)) return true;
     if (add?.typed || add?.notes || !add && field && !["one", "many", "line"].includes(controlOf(field.type)) || field && this.source.mayMake(name)) return true;
     return this.source.choices(name).length > 0;
   }
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", this.#owner, stay.workspace.name, this.source.key, field]; }
 }
 
-function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>) {
+function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>, begun?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
   const filled = new Set(page.parts.filter(({ name, data }) => {
     if (drafts?.has(`add:${name}`)) return true;
-    if (data.as === "text") return Boolean(page.text(name)?.text);
+    if (data.as === "text") return Boolean(page.text(name)?.text || drafts?.has(name) || begun?.has(name));
     const rows = page.rows[name];
     return rows ? (rows.value?.length ?? 0) > 0 : data.as === "own" && page.says[name]?.value !== null;
   }).map(part => part.name));
@@ -642,6 +645,8 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
 
 export class PageView extends View {
   readonly page: Page;
+  /** What was asked for under Add: a text that has no words yet, or a part that is being changed. */
+  readonly #begun = state<ReadonlySet<string>>(new Set());
   /** What a link leads to stands open, whatever this person has folded. */
   readonly #unfolded = state<Unfolded>(undefined);
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
@@ -765,6 +770,7 @@ export class PageView extends View {
       let last = base.revision;
       page.writes(kept);
       if (field.in === "title") { element.tabIndex = -1; element.setAttribute("data-first", ""); }
+      if (this.#begun.peek().has(name) && !base.text) kept.edit();
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });
     } });
   }
@@ -1035,7 +1041,7 @@ export class PageView extends View {
     if (!this.page.rows[name]) return pair(this.page.says[name]?.value ?? data.name);
     const active = data.waits ? all.filter(row => row.mark !== "canceled") : all;
     const n = active.length, done = active.filter(row => row.over).length;
-    const said = data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
+    const said = !n ? pair(data.name) : data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
   folds(): readonly Fold[] {
@@ -1047,9 +1053,9 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part;
-    if (data.as === "text") return page.data.fields[name]?.shown !== "set" || page.text(name)?.text || this.hasDraft(name) ? this.written(name, "long") : undefined;
+    if (data.as === "text") return this.written(name, "long");
     if (data.as === "own") {
-      const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
+      const at = this.editing() === name ? `${name}/edit` : screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
       const turn = here ? screen.desk.atTurn.value : 0;
       const load = async () => {
         const loaded = code ?? await part.load?.();
@@ -1096,12 +1102,16 @@ export class PageView extends View {
     });
   }
 
-  readonly arranged = derived(() => arrangedOf(this.page, this.otherAccount ? undefined : this.drafts.entries.value, this.otherAccount ? undefined : this.focusedRestored.value));
+  readonly arranged = derived(() => arrangedOf(this.page, this.otherAccount ? undefined : this.drafts.entries.value, this.otherAccount ? undefined : this.focusedRestored.value, this.#begun.value));
+  override begin(name: string): void { this.#begun.value = new Set([...this.#begun.peek(), name]); }
+  /** The part that is being changed, until the person says that he is done. */
+  editing(): string | undefined { const { centre, folded } = this.arranged.value; return this.page.parts.find(({ name, data }) => data.edit && this.#begun.value.has(name) && this.page.may(name) && [...centre, ...folded].includes(name))?.name; }
+  finish(name: string): void { this.#begun.value = new Set([...this.#begun.peek()].filter(one => one !== name)); }
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
-    const { words: said, centre, add } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
+    const { words: said, centre, add } = this.arranged.value, editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
     const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
@@ -1112,7 +1122,7 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
+      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
     ];
   }
@@ -1195,7 +1205,7 @@ export class BlankView extends View {
   heading(): Child {
     if (this.otherAccount && this.#hasDraftContent) return sentence(pair(this.blank.data.creates!.name), {});
     const [name] = Object.entries(this.blank.data.fields).find(([, field]) => field.in === "title")!;
-    return this.typing(name, "line", this.source.data.fields[name]!.name);
+    return this.typing(name, "line", this.blank.data.creates!.asks);
   }
   tools(): readonly ToolbarAction[] { return []; }
   create(event: unknown): Promise<unknown> {

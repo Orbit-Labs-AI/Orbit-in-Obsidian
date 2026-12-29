@@ -20,7 +20,7 @@ Some settings apply **On this device only**, while others apply **On all your de
 
 Turn off features you do not use so they leave nothing running on this device while keeping all of your notes and records intact.
 
-Open Features in Orbit's settings and toggle the feature off. If another feature relies on it, Orbit lists what stops along with it and asks you to confirm with **Switch off**. Turn it back on at any time; if a feature it needs is off, Orbit offers to enable that one first. Agents cannot switch features on or off.
+Open Features in Orbit's settings and turn the feature off. The notice names the features that stopped with it. Press Undo in the notice to turn it back on. You can also turn it on later in Features. If a feature it needs is off, enable that one first. An agent can switch ordinary features on or off. Only you can switch protected features.
 
 ## Your name and your devices
 
@@ -30,7 +30,7 @@ When Orbit asks whether another device is yours, compare the code that both devi
 
 ## What opens at the start, and what stands around
 
-Press the title of an Orbit page to switch places in the same tab or open settings. **More** holds search and page actions. In a narrow pane it also holds the view switch.
+Press the title of an Orbit page to switch places in the same tab or open settings. The views of a page stand below its title, search and the tools of the page at the right. What is rarely needed, and what has no room, is under **More**.
 
 On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, write its name under **Left out of the status bar** in General, under Window. A phone has no status bar; there the same views are under the page title.
 

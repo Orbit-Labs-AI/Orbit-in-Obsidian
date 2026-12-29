@@ -115,13 +115,15 @@ interface CanvasUpdater {
 }
 
 interface InternalMetadataCache {
+  computeMetadataAsync?(data: ArrayBuffer): Promise<CachedMetadata>;
+  getLinkpathDest?(link: string, path: string): TFile[];
+  fileCache?: Record<string, { mtime: number; size: number }>;
   updateInternalLinks?: (updates: unknown, ...rest: unknown[]) => unknown;
   linkUpdaters?: Record<string, CanvasUpdater | undefined>;
 }
 
-interface InternalVault {
-  getAbstractFileByPath(path: string): TAbstractFile | null;
-  process(file: TFile, fn: (data: string) => string): Promise<string>;
+function metadata(app: App): App["metadataCache"] & InternalMetadataCache {
+  return app.metadataCache;
 }
 
 interface InstalledContext {
@@ -145,7 +147,20 @@ const DEFAULT_ORIGIN: Origin = { is: "other" };
 const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const FRONT_MATTER = /^---\r?\n/;
 const FRONT_MATTER_END = /\n(---[ \t]*)(\r?\n|$)/;
-const installedContexts = new WeakMap<App, InstalledContext>();
+class LinkGuards {
+  readonly #installed = new WeakMap<App, InstalledContext>();
+
+  get(app: App): InstalledContext | undefined { return this.#installed.get(app); }
+
+  install(app: App, context: InstalledContext): () => void {
+    this.#installed.set(app, context);
+    return () => {
+      if (this.#installed.get(app) === context) this.#installed.delete(app);
+    };
+  }
+}
+
+const installedContexts = new LinkGuards();
 
 function has(obj: unknown, key: string): boolean {
   return obj !== null && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key);
@@ -429,10 +444,16 @@ interface CanvasView {
   };
 }
 
+function isCanvasView(view: unknown): view is CanvasView {
+  return typeof view === "object" && view !== null &&
+    "getViewData" in view && typeof view.getViewData === "function" &&
+    "save" in view && typeof view.save === "function" &&
+    "canvas" in view && typeof view.canvas === "object" && view.canvas !== null && "nodes" in view.canvas;
+}
+
 function canvasViews(app: App, path?: string): CanvasView[] {
   return (app.workspace?.getLeavesOfType?.("canvas") ?? [])
-    .map(leaf => leaf.view as unknown as CanvasView)
-    .filter(view => view.file && (!path || view.file.path === path));
+    .flatMap(({ view }) => isCanvasView(view) && view.file && (!path || view.file.path === path) ? [view] : []);
 }
 
 function canvasNodes(raw: string): CanvasNode[] {
@@ -596,8 +617,8 @@ export function applyLinkUpdates(
 async function writeUpdates(
   app: App, updates: LinkUpdateMap, options: ApplyLinkUpdatesOptions | undefined, followsMove: (path: string) => boolean,
 ): Promise<UpdateLinksResult> {
-  const vault = app.vault as unknown as InternalVault;
-  const cache = app.metadataCache as unknown as InternalMetadataCache | undefined;
+  const { vault } = app;
+  const cache = metadata(app);
   const host = resolveHost(app, options?.host);
   const pages = resolvePages(app, options?.pages);
   const protectedPath = installedContexts.get(app)?.excluded;
@@ -722,12 +743,6 @@ export interface RememberedNote {
   readonly links: readonly RememberedLink[];
 }
 
-interface LinkIndex {
-  computeMetadataAsync(data: ArrayBuffer): Promise<CachedMetadata>;
-  getLinkpathDest?(link: string, path: string): TFile[];
-  fileCache?: Record<string, { mtime: number; size: number }>;
-}
-
 function indexed(metadata: CachedMetadata, card?: string): IndexedLink[] {
   const kind = metadata.frontmatter?.orbit_kind;
   if (typeof kind === "string" && /^(?:tasks|personal-(?:tasks|board))$/.test(kind)) return [];
@@ -747,8 +762,11 @@ function indexed(metadata: CachedMetadata, card?: string): IndexedLink[] {
 }
 
 async function references(app: App, file: TFile, pages: Pages | undefined): Promise<IndexedLink[]> {
-  const index = app.metadataCache as unknown as LinkIndex;
-  const compute = (text: string) => index.computeMetadataAsync(new TextEncoder().encode(bare(text)).buffer);
+  const index = metadata(app);
+  const compute = (text: string) => {
+    if (!index.computeMetadataAsync) throw new Error("Obsidian cannot index the current note");
+    return index.computeMetadataAsync(new TextEncoder().encode(bare(text)).buffer);
+  };
   if (file.extension === "canvas") {
     const view = canvasViews(app, file.path)[0];
     const nodes = canvasNodes(view ? view.getViewData() : await app.vault.read(file));
@@ -841,7 +859,7 @@ function spellPath(app: App, oldSource: string, source: string, kept: Remembered
   if (was.startsWith("/")) return right("/" + after) ? "/" + after : undefined;
   if (!was.includes("/") || !same(was, before)) {
     const suffix = after.split("/").slice(-was.split("/").length).join("/");
-    const index = app.metadataCache as unknown as LinkIndex;
+    const index = metadata(app);
     if (right(suffix) && (index.getLinkpathDest?.(suffix, source).length ?? 1) === 1) return suffix;
   }
   return right(after) ? after : undefined;
@@ -1021,7 +1039,7 @@ export async function updateLinks(
 
 export function installLinkGuard(app: App, options?: LinkGuardOptions): () => void {
   if (options?.signal?.aborted) return () => {};
-  const cache = app?.metadataCache as unknown as InternalMetadataCache | undefined;
+  const cache = metadata(app);
   const original = cache?.updateInternalLinks;
   if (typeof original !== "function") {
     options?.onWarn?.("links.guard-unavailable", {});
@@ -1033,7 +1051,7 @@ export function installLinkGuard(app: App, options?: LinkGuardOptions): () => vo
     pages: options?.pages,
     excluded: options?.excluded,
   };
-  installedContexts.set(app, context);
+  const uninstall = installedContexts.install(app, context);
   let on = true;
   const guard = function (this: unknown, updates: unknown, ...rest: unknown[]) {
     if (on && isLinkUpdateMap(updates)) {
@@ -1047,7 +1065,7 @@ export function installLinkGuard(app: App, options?: LinkGuardOptions): () => vo
     }
     return original.call(this, updates, ...rest);
   };
-  cache!.updateInternalLinks = guard;
+  cache.updateInternalLinks = guard;
   const rename = app.vault.rename;
   const ownsRename = has(app.vault, "rename");
   const saveBeforeRename: typeof rename = async function (this: App["vault"], file, to) {
@@ -1066,14 +1084,14 @@ export function installLinkGuard(app: App, options?: LinkGuardOptions): () => vo
     if (!on) return;
     on = false;
     options?.signal?.removeEventListener("abort", dispose);
-    if (installedContexts.get(app) === context) installedContexts.delete(app);
+    uninstall();
     if (app.vault.rename === saveBeforeRename) {
       if (ownsRename) app.vault.rename = rename;
       else Reflect.deleteProperty(app.vault, "rename");
     }
-    if (cache!.updateInternalLinks !== guard) return;
-    if (own) cache!.updateInternalLinks = original;
-    else delete cache!.updateInternalLinks;
+    if (cache.updateInternalLinks !== guard) return;
+    if (own) cache.updateInternalLinks = original;
+    else delete cache.updateInternalLinks;
   };
   options?.signal?.addEventListener("abort", dispose, { once: true });
   return dispose;

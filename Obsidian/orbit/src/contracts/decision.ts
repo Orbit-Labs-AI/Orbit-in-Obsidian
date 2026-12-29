@@ -2,6 +2,10 @@ import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
+import { decisionDrafts, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft } from "./decision-drafts.ts";
+import { decisionHistory } from "./decision-history.ts";
+export { DECISION_DRAFT_UNDO_MS, decisionDrafts, discardDecisionDraft, draftSources, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft, type DecisionDraftKey } from "./decision-drafts.ts";
+export { decisionHistory, decisionHistoryKinds, decisionHistoryStates } from "./decision-history.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
@@ -43,9 +47,9 @@ const voteFields = {
   own: flag({ zh: "可以写自己的答案", en: "An answer in one's own words is allowed" }),
   voters: each(person, limits.links, { zh: "谁可以投票；不写就是所有成员", en: "Who may vote; without one every member" }),
   quorum: maybe(whole(1, 1_000, { zh: "至少几个人投票才算数", en: "How many people have to vote for it to count" })),
-  ballots: byPerson(list(cast, CASTS_KEPT), { zh: "每个人的选票，只有本人能写", en: "The ballot of each person, which only he writes" }),
+  ballots: byPerson(list(cast, CASTS_KEPT), { zh: "每个人的选票，只有本人能写", en: "Each person's ballot, writable only by them" }),
   majority: flag({ zh: "单选须获过半数选票", en: "Require more than half of the ballots for a single winner" }),
-  tieBreaker: maybe(person, { zh: "拍板成员，留空由发起人拍板", en: "Who breaks a tie; the owner if left empty" }),
+  tieBreaker: maybe(person, { zh: "平票拍板人，留空由发起人拍板", en: "Tie-breaker; defaults to the owner if left empty" }),
   applied: maybe(text(40, { zh: "已落实的结果", en: "The outcome that was carried out" })),
   objections: byPerson(objection, { zh: "成员对结果的异议", en: "Each person's objection to the outcome" }),
 };
@@ -266,18 +270,18 @@ export const decisionRefusals = {
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
   "draft-first": { zh: "请先创建草稿，再开始投票", en: "Create a draft before starting a vote" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
-  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Review the updated effects before deciding." },
+  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Check the updated effects before deciding." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
   "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
-  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Review it before confirming." },
+  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Check it before confirming." },
   "clock-ahead": { zh: "一张选票的时间过早，请检查设备时间。", en: "A voter's clock is too far ahead. Check the time before closing." },
   "voting-rules": { zh: "请检查投票人和投票规则。", en: "Check the voters and voting rules." },
   untitled: { zh: "请写下要决定的问题", en: "It needs a question" },
   "same-option": { zh: "已经有这个选项", en: "This option is there already" },
   decided: { zh: "已经决定了。请先重新打开，再修改。", en: "This decision has been made. Reopen it before making changes." },
   "ballot-stays": { zh: "投出的选票会保留，不能撤销。投票进行中可以改投或撤回。", en: "A ballot stays as it was cast and can't be undone. While the vote is open, you can vote again or withdraw it." },
-  over: { zh: "投票已经结束。要改动，请由发起人重新决定。", en: "The vote is over. Its owner can decide again to change it." },
+  over: { zh: "投票已经结束。要修改，请由发起人重新决定。", en: "The vote is over. Its owner can decide again to change it." },
   reworded: { zh: "问题或选项刚刚变了，请看过再选。", en: "The question or an option has changed. Read it before you choose." },
   competing: { zh: "问题或选项有两个版本，请先选定一个。", en: "There are two versions of the question or an option. Choose one first." },
   "nothing-chosen": { zh: "请选一个选项，或写下你的决定", en: "Choose an option or write what you decided" },
@@ -427,7 +431,7 @@ export const proposals = collection({
 export const propose = operation({
   id: "decision.propose", feature: "decision.outcome", does: "write", agent: "may",
   name: { zh: "拟好决策", en: "Prepare a decision" },
-  what: { zh: "为自己私下拟好答案、理由和随之落实的改动，轮到自己决定时才显示。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Privately prepares an answer, reason and task changes, shown only when it is your turn to decide. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change." },
+  what: { zh: "为自己私下拟好答案、理由和随之落实的修改，轮到自己决定时才显示。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Privately prepares an answer, reason, and task changes, shown only when it is your turn to decide. Does not vote, decide, or change a task. The suggestion expires when the question or counted ballots change." },
   input: shape({ decision: it, wording: seen, review, ...proposal.fields }), output: written,
   writes: [writes(proposals, { create: true, fields: ["wording", "count", "answer"] })],
   refuses: refuses("reworded", "changed", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated", "task-changed"),
@@ -437,7 +441,7 @@ export const propose = operation({
 export const conclude = operation({
   id: "decision.conclude", feature: "decision.outcome", does: "write", agent: "never", inNotes: true,
   name: { zh: "作出决定", en: "Decide" },
-  what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的改动，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
+  what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的修改，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several, or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
   input: shape({
     decision: it, wording: seen, review: maybe(review),
     ...choice, preparedBy, preparedVersion: maybe(text(40)), reason: why, again: maybe(orNull(day()), f.again.says),
@@ -452,7 +456,7 @@ export const conclude = operation({
 export const applyDecision = operation({
   id: "decision.apply", feature: "decision.apply", does: "write", agent: "may", when: { workspace: "team" },
   name: { zh: "落实结果", en: "Carry it out" },
-  what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。按看到的决策版本执行，可撤销。笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome." },
+  what: { zh: "一次完成结果带来的修改：开始、取消或交办相关任务，新建后续任务。按看到的决策版本执行，可撤销。笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels, or assigns tasks and creates new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome." },
   input: shape({ decision: it, review, ...steps }),
   output: written,
   writes: [writes(decisions, { fields: ["applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
@@ -577,7 +581,7 @@ export const decisionItem = on.item({
     priority: on.field(f.priority, { name: decisionFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
     options: on.field(f.options, { name: decisionFields.options, in: "rows" }),
     reason: on.field(f.reason, { name: decisionFields.reason, in: "text", shown: "set", write: ({ key, revision }, reason) => act(updateDecision, { decision: key, set: { reason: String(reason ?? "") } }, [revision]) }),
-    background: on.field(f.background, { name: decisionFields.background, in: "text", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
+    background: on.field(f.background, { name: decisionFields.background, in: "text", shown: "set", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
   },
   sentences: [
     { for: "team", has: ["choosing", "tie", "anyway"], words: { zh: "{state}，请你在票数相同的选项中选定一个，不必过半数。", en: "{state}: you choose among the answers that are tied, also without more than half." } },
@@ -599,9 +603,9 @@ export const decisionItem = on.item({
     { words: { zh: "{state}，{closes}。", en: "{state}, {closes}." } },
   ],
   parts: {
-    options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" } }),
+    options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" }, edit: { zh: "编辑选项和优缺点", en: "Edit options and points" } }),
     reason: on.part({ name: decisionFields.reason, place: "centre", order: 150, as: "text", empty: { zh: "为什么这样决定，以后回头看时用得着", en: "Why it was decided so, for the day you look at it again" } }),
-    background: on.part({ name: decisionFields.background, place: "folded", order: 90, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
+    background: on.part({ name: decisionFields.background, place: "centre", order: 50, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
     votes: on.part({ name: { zh: "投票情况", en: "The vote" }, place: "folded", order: 50, as: "own", for: "team" }),
     objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 60, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
@@ -621,9 +625,10 @@ export const decisionItem = on.item({
     replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, as: "rows",
       add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { replaces: { add: all.map(one => one.key) } } }, [revision]) },
     }),
+    history: on.part({ name: { zh: "历史记录", en: "History" }, place: "folded", order: 230, as: "own" }),
   },
   creates: {
-    by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
+    by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], asks: { zh: "要决定什么？", en: "What has to be decided?" }, missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
     act: (values: Of<typeof createDecision.input>) => act(createDecision, values, []), made: ({ decisions }: Of<typeof written>) => decisions[0]!,
   },
 });
@@ -642,12 +647,9 @@ export const decisionBlockKind = give(kinds, {
   data: {
     name: "decision", icon: "scale", words: { zh: "决策", en: "Decision" },
     when: { zh: "一个决策或投票，在讨论它的地方直接回答。", en: "One decision or vote, answered where it is discussed." },
-    examples: [
-      { zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" },
-    ],
+    examples: [{ zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" }],
   },
 });
-
 export const decisionsBlockKind = give(kinds, {
   id: "decision.list-block", feature: "decision.card", order: 65,
   data: {
@@ -669,8 +671,8 @@ const metrics: readonly Metric[] = [
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
-  collections: [decisions, proposals], reads: [tasks],
-  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  collections: [decisions, decisionDrafts, proposals], reads: [tasks],
+  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importLegacyDecisionDrafts, keepDecisionDraft, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, propose, purgeDecisionDraft, reopenDecision, restoreDecision, restoreDecisionDraft, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,
@@ -690,7 +692,7 @@ export const decisionModule = contract({
   ],
   labels: { ...decisionFields, ...sides },
   skill: {
-    zh: "用户在几个办法之间犹豫时，用 decision.create 写下问题、选项和各自的优缺点，再用 decision.update 补充。不要替他决定：decision.conclude 只接受人的按键。要回答“当初为什么这样定”，用 decision.list 和 decision.get。任务要等决定时，把决策加为任务的前置。",
-    en: "When somebody hesitates between several ways, write the question, the options and what speaks for and against them with decision.create, and add to it with decision.update. Never decide for him: decision.conclude takes only a person's press. To answer why something was settled so, use decision.list and decision.get. When a task has to wait for a decision, add the decision to its prerequisites.",
+    zh: "使用者在几个办法之间犹豫时，用 decision.create 写下问题、选项和各自的优缺点，再用 decision.update 补充。不要代为决定：decision.conclude 只接受人的按键。要回答“当初为什么这样定”，用 decision.list 和 decision.get。任务要等决定时，把决策加为任务的前置。",
+    en: "When somebody hesitates between several ways, write the question, the options, and what speaks for and against them with decision.create, and add to it with decision.update. Never decide for them: decision.conclude takes only a person's press. To answer why something was settled so, use decision.list and decision.get. When a task has to wait for a decision, add the decision to its prerequisites.",
   },
 });

@@ -1,16 +1,19 @@
-import { createDecision, decisionStates, listDecisions, turned } from "../../contracts/decision.ts";
+import {
+  createDecision, decisionDrafts, decisionStates, discardDecisionDraft, importLegacyDecisionDrafts,
+  listDecisionDrafts, listDecisions, restoreDecisionDraft, turned,
+} from "../../contracts/decision.ts";
 import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../contracts/detail.ts";
-import { one, Refusal, shape, text, type Draw, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Key, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
+import { readLegacyStorageEntries } from "./drafts.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, Chip, EmptyState, FootLine, dayWords, h, list, mount, Page, pair, sentence, state, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, Chip, dayWords, EmptyState, fill, FootLine, h, list, mount, Page, pair, sentence, state, toast, type From, type Words } from "../../ui/index.ts";
 
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
 const tabs = [
-  { id: "current", label: ["当前", "Current"] }, { id: "archive", label: ["归档", "Archive"] }, { id: "trash", label: ["回收站", "Trash"] },
+  { id: "current", label: ["当前", "Current"], icon: "scale" }, { id: "archive", label: ["归档", "Archive"], icon: "archive" }, { id: "trash", label: ["回收站", "Trash"], icon: "trash-2" },
 ] as const;
-const look = shape({ search: text(200), tab: one("current", "archive", "trash") });
 const teamGroups = [
   { id: "draft", name: pair(decisionStates.draft) }, { id: "open", name: ["投票中", "Voting"] },
   ...(["counting", "tie", "unanswered", "incomplete"] as const).map(id => ({ id, name: pair(decisionStates[id]) })),
@@ -20,7 +23,7 @@ const groups = [
   { id: "decided", name: pair(decisionStates.decided) }, { id: "replaced", name: pair(decisionStates.replaced) },
 ] as const;
 
-export const listView: Draw = (screen, stay) => {
+export const listView = (context: Context): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     surface.title(title);
     const tick = state(0);
@@ -40,30 +43,86 @@ export const listView: Draw = (screen, stay) => {
     }));
     surface.life.own(() => { stopComments?.(); });
     stay.on(turned, () => { tick.value++; });
-    const kept = surface.keeps(look, { search: "", tab: "current" });
-    const search = state(kept.peek().search), tab = state(kept.peek().tab), after = state(""), failure = state<Words | null>(null);
+    const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
+    const draftRows = surface.live(decisionDrafts, {});
+    const legacy = readLegacyStorageEntries(surface.ground.host.keep, surface.ground.win.peek());
+    if (legacy.length) void Promise.resolve(context.own.call(importLegacyDecisionDrafts, { entries: legacy })).catch(() => {});
+    const savedDrafts = surface.answer<Of<typeof listDecisionDrafts.output>>(listDecisionDrafts, () => {
+      draftRows.value;
+      return {};
+    });
+    const resumeDraft = async (one: Of<typeof listDecisionDrafts.output>["drafts"][number], event: Event) => {
+      try {
+        if (one.target) {
+          await stay.call(openItem, { item: one.target });
+        } else {
+          await send({
+            by: openNew,
+            input: {
+              by: createDecision.id,
+              with: {
+                ...(one.question ? { question: one.question } : {}),
+                ...(one.options.length ? { options: one.options.map(words => ({ words })) } : {}),
+                ...(one.background ? { background: one.background } : {}),
+                ...(one.priority !== "none" ? { priority: one.priority } : {}),
+                ...(one.closes ? { closes: one.closes } : {}),
+              },
+            },
+          }, event);
+        }
+      } catch (error) {
+        failure.value = why(error);
+      }
+    };
+    const discardDraft = async (one: Of<typeof listDecisionDrafts.output>["drafts"][number], event: Event) => {
+      try {
+        await send({ by: discardDecisionDraft, input: { draft: one.draft } }, event);
+        toast(surface.ground, {
+          key: `decision-draft:${one.draft}`,
+          text: ["已丢弃未保存的决策草稿。", "Discarded unsaved decision draft."],
+          action: {
+            label: ["撤销", "Undo"],
+            onPress: async ({ event: undoEvent }) => {
+              try {
+                await send({ by: restoreDecisionDraft, input: { draft: one.draft } }, undoEvent);
+              } catch (error) {
+                toast(surface.ground, { text: why(error), tone: "warn" });
+              }
+            },
+          },
+        });
+      } catch (error) {
+        failure.value = why(error);
+      }
+    };
     const create = async ({ event }: From) => {
       try { await send({ by: openNew, input: { by: createDecision.id } }, event); }
       catch (error) { failure.value = why(error); }
     };
-    surface.life.effect(() => { kept.value = { search: search.value, tab: tab.value }; after.value = ""; });
+    surface.life.effect(() => { screen.keep?.({ search: search.value, tab: tab.value }); after.value = ""; });
     const result = surface.answer<Of<typeof listDecisions.output>>(listDecisions, () => {
       tick.value;
       return { search: search.value, archiveOnly: tab.value === "archive", trash: tab.value === "trash", ...after.value && { after: after.value } };
     });
     return () => {
       const page = result.value.value, rows = page?.decisions ?? [];
+      const pendingDraft = savedDrafts.value.value?.drafts[0] ?? null;
       const error = result.error.value ? why(result.error.value) : failure.value;
-      const scope = tabs.find(one => one.id === tab.value)!.label;
-      const filter = (at: 0 | 1) => [tab.value !== "current" && scope[at], search.value].filter(Boolean).join(" · ");
-      const clear = () => { search.value = ""; tab.value = "current"; };
+      const draftBanner = pendingDraft && h(AlertBar, {
+        key: `draft:${pendingDraft.draft}`,
+        text: fill(["“{title}”写到一半，还没有保存。", "“{title}” has unsaved words."], { title: pendingDraft.question ? asWritten(pendingDraft.question) : ["未命名决策", "Untitled decision"] }),
+        exits: [
+          { label: ["接着写", "Continue"], onPress: ({ event }: From) => { void resumeDraft(pendingDraft, event); } },
+          { label: ["丢弃", "Discard"], onPress: ({ event }: From) => { void discardDraft(pendingDraft, event); } },
+        ],
+      });
+      const errorBanner = error && h(AlertBar, { tone: "crit", text: error });
       return h(Page, {
-        title, act: { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create },
+        title: tab.value === "current" ? title : tabs.find(one => one.id === tab.value)!.label, act: { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create },
         find: { label: ["查找决策", "Find decisions"], value: search },
-        more: tabs.map(({ id, label }) => ({ id: `decision.${id}`, label, icon: tab.value === id ? "check" : undefined, onPress: () => { tab.value = id; } })),
-        ...filter(0) && { narrowed: { text: [filter(0), filter(1)], clear: { label: ["全部清除", "Clear all"], onPress: clear } } },
-        news: error && h(AlertBar, { tone: "crit", text: error }),
+        views: { label: ["哪些决策", "Which decisions"], value: tab, options: tabs },
+        news: draftBanner && errorBanner ? [draftBanner, errorBanner] : (draftBanner || errorBanner || undefined),
         foot: (page?.more || after.value) && h(FootLine, {}, [
           page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),
           !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }),
@@ -73,12 +132,8 @@ export const listView: Draw = (screen, stay) => {
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
         after: row => {
-          const summary = row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null;
-          const count = commentCounts.value.get(row.key) ?? 0;
-          const comments = count > 0 ? h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" }) : null;
-          if (!summary) return comments;
-          if (!comments) return summary;
-          return [sentence(summary, {}), comments];
+          const count = commentCounts.value.get(row.key) ?? 0, said = row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null;
+          return count ? [said && sentence(said, {}), h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" })] : said;
         },
         facts: [{ id: "when", name: ["日期", "Date"], width: 148, end: true, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;

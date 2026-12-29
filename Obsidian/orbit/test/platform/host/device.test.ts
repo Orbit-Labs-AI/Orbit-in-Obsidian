@@ -1,8 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { device, hash, random, person, logKeys } from "../../../src/platform/host/device.ts";
-import { profile } from "../../../src/kernel/index.ts";
-import { localDisk } from "../../../src/platform/host/kernel.ts";
+import { changePerson, currentOf, loadRoster, profileFor } from "../../../src/platform/host/people.ts";
 import { register } from "../../../src/platform/host/location.ts";
 import { memoryProfile } from "./profile.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -223,16 +222,19 @@ test("only an explicit same-author renewal links to exactly one prior public key
 
 test("a crash on either side of a change of author keeps each profile's keys and drafts separate, including on return", { tags: ["identity.devices", "identity.trust"] }, async () => {
   const area = memoryProfile(), root = area("vault");
-  const view = async (as?: string) => {
-    const active = (await person(root, "", "en")).id, id = as ?? active;
-    const account = await profile(localDisk(root), id, true, true, (await root.read(["device"])).has("device"));
+  const init = await changePerson(root, { kind: "fresh" });
+  const firstId = init.roster.present;
+  const view = async () => {
+    const roster = (await loadRoster(root))!.roster;
+    const current = currentOf(roster);
+    const account = await profileFor(root, roster);
     const local = account.prefix ? area("vault/" + account.prefix.slice(0, -1)) : root;
-    return { id, account, local };
+    return { id: current.id, account, local, roster };
   };
   const a = await view(), first = await device(a.local);
   await a.local.write(new Map([["draft", "A"]]));
   for (const words of ["A", "B"]) {
-    const { local, account, id } = await view(), old = await device(local);
+    const { local, id } = await view(), old = await device(local);
     await local.write(new Map([["draft", words]]));
     for (const exit of ["before", "after"]) {
       const cut: Local = {
@@ -242,7 +244,7 @@ test("a crash on either side of a change of author keeps each profile's keys and
           throw new Error("exit");
         },
       };
-      const changing = await device(local, undefined, { root: cut, account });
+      const changing = await device(local, undefined, { root: cut });
       await assert.rejects(changing.renew("person"), /exit/);
       const fresh = await view(), record = await fresh.local.read(["device", "draft"]);
       assert.ok(record.has("device"), "the selected profile already has its key before it reopens");
@@ -251,16 +253,28 @@ test("a crash on either side of a change of author keeps each profile's keys and
       assert.equal(current.previous, undefined);
       assert.equal(fresh.id === id, exit === "before");
       assert.equal(record.get("draft"), exit === "before" ? words : undefined);
-      const retired = (await local.read(["device"])).get("device");
-      assert.equal(retired === null, exit === "after");
+      const retired = (await local.read(["device"])).get("device") as { id?: string; key?: string; privateKey?: unknown; retired?: boolean } | undefined;
+      if (exit === "after") {
+        assert.equal(retired?.retired, true);
+        assert.equal(retired?.key, old.key);
+        assert.equal(retired?.privateKey, undefined);
+      } else {
+        assert.equal(retired?.retired, undefined);
+      }
     }
   }
-  const back = await view(a.id), replacement = await device(back.local);
+  await changePerson(root, { kind: "existing", id: firstId });
+  const back = await view(), replacement = await device(back.local);
   assert.equal((await back.local.read(["draft"])).get("draft"), "A");
   assert.notEqual(replacement.key, first.key);
   assert.equal(replacement.previous, undefined);
+  assert.ok(replacement.former?.some(f => f.key === first.key && f.id === first.id));
   assert.equal((await replacement.sign("identity", "back")).key, replacement.key);
-  const stranger = await view("someone-else");
+  await changePerson(root, { kind: "signIn", name: "alice" });
+  const claimed = await view();
+  assert.equal((await claimed.local.read(["draft"])).get("draft"), "A");
+  await changePerson(root, { kind: "signIn", name: "someone-else" });
+  const stranger = await view();
   assert.equal((await stranger.local.read(["draft"])).has("draft"), false);
 });
 

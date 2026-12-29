@@ -41,6 +41,8 @@ function cell(board: Board, item: Item, field: BoardField, dense: boolean): Chil
   if (field === "status") return stateWord(board, item)
   if (field === "waits") return about(board, item)
   const value = field === "due" ? dueOf(item, board.today.value, dense).said : field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
+  /** Nothing points at a word there, so an empty one is left out instead of waiting unseen; it can be set in the task. */
+  if (!value && board.phone.value) return null
   if (!value && !dense && (field === "priority" || field === "assignees" && board.alone)) return null
   const priority = field === "priority" && item.row.priority !== "none" ? item.row.priority : undefined
   if (!edits || (field === "due" && closed(item.row)) || !board.mayField(item, edits)) return priority ? h(PriorityMark, { priority, label: value }) : value && sentence(value, {})
@@ -50,7 +52,8 @@ function cell(board: Board, item: Item, field: BoardField, dense: boolean): Chil
 
 /** The fields that a view shows, in its order; a card says who does it and how urgent it is in one place. */
 export function factsOf(board: Board, fields: readonly BoardField[], layout: string): readonly Fact<Row>[] {
-  const facts = fields.map((id): Fact<Row> => ({ id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0, draw: row => cell(board, row.item, id, layout === "table"), ...AT_END.has(id) && { end: true } }))
+  /* What the groups say already stands in no column. */
+  const grouped = board.asked.value.group, facts = fields.filter(id => layout === "list" || id !== grouped).map((id): Fact<Row> => ({ id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0, draw: row => cell(board, row.item, id, layout === "table"), ...AT_END.has(id) && { end: true }, ...id === "status" && { beside: true } }))
   const who = facts.find(one => one.id === "assignees"), urgent = facts.find(one => one.id === "priority")
   if (layout !== "columns" || !who || !urgent) return facts
   const both: Fact<Row> = { ...who, draw: row => { const first = who.draw(row) as Child, second = urgent.draw(row) as Child; return first && second ? sentence(["{first} · {second}", "{first} · {second}"], { first, second }, "side") : first || second } }

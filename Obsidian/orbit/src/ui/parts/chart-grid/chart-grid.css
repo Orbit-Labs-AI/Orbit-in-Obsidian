@@ -1,9 +1,4 @@
 @layer orbit.parts {
-  .orbit-chart-grid {
-    display: block;
-    inline-size: 100%;
-  }
-
   .orbit-chart-grid-bar {
     display: flex;
     flex-wrap: wrap;
@@ -91,12 +86,6 @@
     font-weight: 600;
   }
 
-  .orbit-chart-grid-tile-tools {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
   .orbit-chart-grid-tile-btn,
   .orbit-chart-grid-restore {
     min-block-size: var(--orbit-target);
@@ -108,16 +97,6 @@
     cursor: pointer;
   }
 
-  .orbit-chart-grid-tile-btn:hover,
-  .orbit-chart-grid-restore:hover {
-    background: var(--orbit-near);
-  }
-
-  .orbit-chart-grid-tile-btn:disabled {
-    color: var(--orbit-soft);
-    cursor: default;
-  }
-
   .orbit-chart-grid-hidden {
     display: flex;
     flex-wrap: wrap;
@@ -126,10 +105,5 @@
     margin-block-start: 16px;
     padding-block-start: 10px;
     border-block-start: 1px solid var(--orbit-line);
-  }
-
-  .orbit-chart-grid-hidden-label {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
   }
 }

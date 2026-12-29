@@ -45,6 +45,61 @@ test("only the owner can check visible old sums by record and source, even after
   assert.deepEqual(read(true).oldSums(article, id, "team", !privateProof), []);
 });
 
+test("a large checkpoint lets a later edit finish between slices without folding it into the old image", { tags: ["store.device-caches"] }, async () => {
+  const d = await open(1);
+  await decide(d, tx => {
+    for (let i = 0; i < 600; i++) tx.create(article, { title: String(i), stage: "draft" }, { key: `note:${i}` });
+  });
+  const last = "note:599";
+  let slices = 0;
+  d.clock.date += 100;
+  d.clock.frame = async () => {
+    d.clock.date += 10;
+    if (++slices === 1) await decide(d, tx => tx.change(article, last, { title: "during save" }));
+  };
+  await d.save();
+  assert.ok(slices > 0, "checkpoint blocked the scheduler");
+  const image = [...d.local.data].find(([file]) => file.startsWith("kernel/article.notes."))![1];
+  assert.ok(!image.includes("during save"));
+  const cold = await open(2, { local: d.local.fork(), disk: d.disk.fork() });
+  await cold.store.load(article);
+  assert.equal(cold.store.table(article).get(last)?.title, "during save");
+  await d.save();
+  const warm = await open(3, { local: d.local.fork(), disk: d.disk.fork() });
+  await warm.store.load(article);
+  assert.equal(warm.store.table(article).get(last)?.title, "during save");
+});
+
+test("an imported image records a stamp once and restores the source after a local edit", { tags: ["store.late-files", "store.device-caches"] }, async () => {
+  const d = await open(1), source = { from: "team/articles", place: "a.md" };
+  const taken = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "old", stage: "draft", point: "from source" } }));
+  await decide(d, tx => tx.change(article, id, { title: "changed here" }));
+  await d.save();
+  const image = [...d.local.data].find(([file]) => file.startsWith("kernel/article.notes."))![1];
+  assert.equal(image.split(`"act":"${taken!.act}"`).length - 1, 1);
+  const warm = await open(2, { local: d.local.fork(), disk: d.disk.fork() });
+  const next = await decide(warm, tx => tx.takeOver(article, id, { ...source, previous: taken!.do[0]!.old!.sum, values: { title: "changed there", stage: "ready" } }));
+  assert.equal(next!.do[0]!.over!["title"]![0], taken!.act);
+  assert.equal(warm.store.table(article).rivals(id).length, 1);
+});
+
+test("reading a page does not compute every revision and a later edit cannot change the displayed revision", { tags: ["store.field-merge"] }, async t => {
+  const d = await open(1);
+  await decide(d, tx => {
+    for (let i = 0; i < 100; i++) tx.create(article, { title: String(i), stage: "draft" }, { key: `note:${i}` });
+  });
+  const table = d.store.table(article), expected = table.revision("note:0");
+  const version = t.mock.method(table, "revision");
+  const page = [...table.all()];
+  assert.equal(page.length, 100);
+  assert.equal(version.mock.callCount(), 0);
+  const shown = page.find(row => row.key === "note:0")!;
+  await decide(d, tx => tx.change(article, "note:0", { title: "changed" }));
+  assert.equal(shown.$.revision, expected);
+  assert.notEqual(table.get("note:0")!.$.revision, expected);
+  await assert.rejects(decide(d, tx => tx.change(article, "note:0", { title: "stale" }), article, shown.$.revision), { reason: "changed" });
+});
+
 test("a claim never accepts a version the reviewer did not see; confirming the new version resolves it", async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "ten", stage: "draft" }, { key: id }));

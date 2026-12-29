@@ -137,7 +137,8 @@ export const PAGES: readonly Page[] = [
       {
         "of": [
           "sync.",
-          "obsidian-sync."
+          "obsidian-sync.",
+          "git.backup"
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
@@ -175,6 +176,13 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
+      {
+        "of": [
+          "guard.private-sort"
+        ],
+        "zh": "是否在这台设备上整理 Git 忽略文件",
+        "en": "whether to sort Git-ignored files on this device"
+      },
       {
         "of": [
           "git."
@@ -334,6 +342,20 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "导出",
         "en": "export"
+      },
+      {
+        "of": [
+          "lint."
+        ],
+        "zh": "笔记检查",
+        "en": "note checks"
+      },
+      {
+        "of": [
+          "template."
+        ],
+        "zh": "模板",
+        "en": "templates"
       }
     ],
     "groups": [

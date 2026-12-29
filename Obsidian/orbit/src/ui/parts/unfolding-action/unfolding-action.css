@@ -3,7 +3,6 @@
     --orbit-inset: calc((var(--orbit-target) - var(--orbit-text) * 1.125) / 2);
     position: relative;
     display: inline-flex;
-    flex: none;
     align-items: center;
     gap: 6px;
     min-inline-size: var(--orbit-target);
@@ -25,6 +24,7 @@
     margin-inline-start: max(-14px, calc(-1 * var(--orbit-inset)));
   }
 
+  .orbit-unfolding-action[data-words="icon"],
   .orbit-unfolding-action[data-words="icon"] {
     padding-inline: var(--orbit-inset);
   }
@@ -43,10 +43,6 @@
   .orbit-unfolding-action[data-tone="here"] {
     color: var(--orbit-here);
     font-weight: 600;
-  }
-
-  .orbit-unfolding-action[data-tone="danger"]:is([data-words="shown"], :hover, :focus-visible) {
-    color: var(--orbit-crit);
   }
 
   .orbit-unfolding-action:is([data-blocked], [aria-busy]) {

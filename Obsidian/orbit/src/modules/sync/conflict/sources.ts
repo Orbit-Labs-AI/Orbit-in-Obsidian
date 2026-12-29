@@ -1,8 +1,8 @@
-import type { ConflictVersion, Divergence, Landing } from "../../../contracts/conflict.ts";
+import { checksum, type ConflictVersion, type Divergence, type Landing } from "../../../contracts/conflict.ts";
 import { registerChanged, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { getVersion, historyModule, listVersions } from "../../../contracts/history.ts";
 import { files as vaultFiles, filesChanged, Refusal, type Context, type Speaker } from "../../../kernel/index.ts";
-import { checksum, type CompareHooks, type JoiningFiles } from "./join.ts";
+import type { CompareHooks, JoiningFiles } from "./join.ts";
 
 type Candidate = { from: string; path: string; moved?: FileKey };
 type Done = { key: FileKey | null; path: string; sum: string };

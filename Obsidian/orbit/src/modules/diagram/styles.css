@@ -312,7 +312,9 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.accent, .ok, .warn, 
   --orbit-diagram-label: color-mix(in oklab, var(--orbit-diagram-tone) 50%, var(--orbit-diagram-ti));
 }
 
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :not(.pele-marker, text, g) {
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :not(.pele-marker, text, g),
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
+body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > rect {
   fill: var(--orbit-diagram-fill);
   stroke: var(--orbit-diagram-stroke);
 }
@@ -332,11 +334,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-clu
 }
 
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
-body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > rect {
-  fill: var(--orbit-diagram-fill);
-  stroke: var(--orbit-diagram-stroke);
-}
 
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note .pele-label { fill: var(--orbit-diagram-ink); }
 

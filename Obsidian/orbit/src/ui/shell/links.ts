@@ -3,6 +3,8 @@ import { ways, type Contract, type Orbit, type Way } from "../../kernel/index.ts
 import { bounded, readLink, safe, short, type Params } from "../../contracts/links.ts";
 import { pair, type Words } from "../words.ts";
 import { absence, deviceNotice } from "./absence.ts";
+import { commandLine } from "../../contracts/platform.ts";
+import { fromLink, takeOutside } from "./external.ts";
 
 export { linkAddress, readLink } from "../../contracts/links.ts";
 
@@ -43,7 +45,23 @@ export function registerLinks(plugin: Receiver, contracts: Iterable<Contract>, l
       const orbit = live();
       if (!orbit) { say(unavailable); return false; }
       if (vault !== undefined && (!vault || !safe(vault) || vault.toLowerCase() !== orbit.me.workspace.name.toLowerCase()) || !bounded(params)) { say(unavailable); return true; }
+      if (action === "orbit" && Object.hasOwn(params, "operation")) {
+        const request = vault && fromLink(params);
+        if (!request) { say(unavailable); return true; }
+        const answer = await takeOutside(orbit, "link", request, crypto.randomUUID(), orbit.me.signal);
+        if (!answer.ok) say(answer.code === "tool-off" ? [commandLine.disabled.zh, commandLine.disabled.en] : unavailable);
+        return true;
+      }
       let target: Params | null = params;
+      if (action === "orbit" && !target.open) {
+        for (const kind of ["task", "decision", "review", "project", "thread", "message"]) {
+          const val = target[kind];
+          if (val) {
+            target = { open: "item", item: val.includes(":") ? val : `${kind}:${val}`, ...(target.at && { at: target.at }) };
+            break;
+          }
+        }
+      }
       if (action !== "orbit") {
         const owner = old.get(action);
         const ownerAbsent = owner ? absence(orbit, owner.module, owner.data.when) ?? absence(orbit, owner.module, owner.data.invokes.when) : undefined;

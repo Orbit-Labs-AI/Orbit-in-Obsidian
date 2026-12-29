@@ -57,7 +57,7 @@ export const columns: readonly Proof[] = [
           await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
           if (Math.abs(at.scrollTop - before) < 1) break;
         }
-        if (foot() !== "到底了") wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
+        if (foot() !== "") wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
       }
       const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
       if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);
@@ -283,7 +283,7 @@ export const columns: readonly Proof[] = [
     await screen.run(() => {
       const names = ["校对", "Recalculate the autumn body-condition index for five affected shorebird species", "核对二零二六年秋季环志数据里缺少环号的记录，能从照片认出的补上"], widths = orbit.state<Readonly<Record<string, number>>>({});
       const list = Array.from({ length: 24 }, (_, index) => ({ id: `t${index}`, title: names[index % 3]!, lane: "abc"[index % 3]! }));
-      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acknowledgement"], sign: orbit.h(orbit.StateMark, { state: "in-review", words: "none" }), more: ["逾期 3", "3 overdue"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:1040px;overflow:auto");
+      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acknowledgement"], sign: orbit.h(orbit.StateMark, { state: "in-review", words: "none" }), more: ["逾期 3", "3 overdue"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:910px;overflow:auto");
       Object.assign(window, { held: { widths } });
     });
     await screen.rest(90);

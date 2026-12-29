@@ -55,6 +55,9 @@
     justify-content: flex-end;
   }
 
+  .orbit-split-head .orbit-action-row-end > .orbit-unfolding-action {
+    flex: none;
+  }
 }
 
 .orbit-split-height {
