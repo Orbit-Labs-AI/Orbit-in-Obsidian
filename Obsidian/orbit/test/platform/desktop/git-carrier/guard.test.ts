@@ -210,12 +210,12 @@ test("a private folder stays here even if the guard says nothing about it", asyn
 });
 
 test("a fetched log must land and be read before anything leaves on older rules", { tags: ["sync.exact-commit"] }, async t => {
-  const s = await shared(t), log = "Orbit-Ob/log/team/policy.jsonl", secret = "Restricted/salary.txt";
+  const s = await shared(t), record = "log/team/policy.jsonl", log = "Orbit-Ob/" + record, secret = "Restricted/salary.txt";
   let busy = true, received = false, attempts = 0;
   const guard: Guard = { ...simpleGuard, privacy: path => received && path === secret ? "private" : "shared" };
   const a = await s.add("A", { guard, waits: path => busy && path === log ? "busy" : null }), b = await s.add("B");
   const readLog = async (paths: readonly string[]) => {
-    if (!paths.includes(log.slice(6)) || await a.read(log) !== "restrict") return;
+    if (!paths.includes(record) || await a.read(log) !== "restrict") return;
     if (++attempts === 1) throw new Error("store not ready");
     received = true;
   };

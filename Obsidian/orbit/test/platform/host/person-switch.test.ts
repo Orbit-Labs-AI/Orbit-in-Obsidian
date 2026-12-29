@@ -4,6 +4,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { getIdentity, identityModule, identityReads, listDevices, renewDevice, update, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { collection, contract, flag, implement, key, leaving, operation, shape, text, writes, type Module, type Orbit } from "../../../src/kernel/index.ts";
 import { pageSays } from "../../../src/modules/identity/page.ts";
+import { phone } from "../../../src/platform/host/disk.ts";
 import { changePerson, discoverVaultPersons, type PersonChange } from "../../../src/platform/host/people.ts";
 import { createFakeClock } from "../obsidian-sync/fake-app.ts";
 import type { PendingIdentity, Running } from "../../../src/platform/host/start.ts";
@@ -754,21 +755,7 @@ test("rule 8: lost local memory recovers solo 1-person automatically, asks for s
   assert.equal(unclaimedTeam.identity.who("ada", { device: teamAdaDev }), null);
   assert.equal((await unclaimedTeam.identity.verify("delivery", teamAdaSigned)).ok, false);
 
-  const discovered = await discoverVaultPersons(
-    {
-      list: async folder => {
-        const res = await teamAdapter.list("Orbit-Ob/" + folder).catch(() => ({ files: [], folders: [] }));
-        const out: { path: string; bytes: number; changed: number }[] = [];
-        for (const f of res.folders) {
-          const inner = await teamAdapter.list(f).catch(() => ({ files: [], folders: [] }));
-          for (const p of inner.files) out.push({ path: p.slice(6), bytes: 1, changed: 1 });
-        }
-        return out;
-      },
-      read: async path => teamAdapter.read("Orbit-Ob/" + path).catch(() => undefined),
-    },
-    false,
-  );
+  const discovered = await discoverVaultPersons(phone(teamAdapter), false);
   assert.ok(discovered.some(d => d.id === "ada" && d.name === "Ada Team"));
 });
 
