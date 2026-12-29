@@ -9,14 +9,14 @@ import { takeBack, writeRow } from "./row.ts";
 const SAYS = {
   done: { zh: "已完成：{what}", en: "Done: {what}" },
   own: { zh: "只有本人在笔记中点击才会执行。", en: "Only a person's own press does this." },
-  stale: { zh: "这一块刚刚改过，什么也没有做，请再看一眼。", en: "This block has just changed. Nothing was done; look at it again." },
-  left: { zh: "没有执行。", en: "Nothing was done." },
-  off: { zh: "这项操作现在不可用。", en: "This isn't available right now." },
-  other: { zh: "上一次提交还没有写完，请稍等。", en: "What you sent before is still on its way. Wait a moment." },
+  stale: { zh: "这个块刚被修改，未执行操作，请重新查看。", en: "This block has just changed. Nothing was run; check it again." },
+  left: { zh: "未执行操作。", en: "No action was run." },
+  off: { zh: "这项操作当前不可用。", en: "This action is not available right now." },
+  other: { zh: "上一次提交尚未保存完成，请稍候。", en: "Your previous submission is still being saved. Please wait a moment." },
   failed: { zh: "操作未完成，请重试。", en: "Action could not be completed. Try again." },
-  unsure: { zh: "这一次可能已经完成，请先看一下。", en: "This may have been done already. Look before you try again." },
+  unsure: { zh: "这次操作可能已完成，请先确认后再重试。", en: "This action may already have completed. Check before trying again." },
   undone: { zh: "已撤销。", en: "Undone." },
-  undoneSoon: { zh: "已从打开的笔记中撤回，会随笔记一起保存。", en: "Taken out of the open note; it is saved with the note." },
+  undoneSoon: { zh: "已从打开的笔记中撤销，将随笔记一起保存。", en: "Removed from the open note; this change will be saved with the note." },
   kept: { zh: "之后又有修改，所以未撤销。", en: "It has been changed since, so nothing was undone." },
 } satisfies Record<string, Words>;
 type Why = Exclude<PressOutcome, { readonly done: true }>["why"];

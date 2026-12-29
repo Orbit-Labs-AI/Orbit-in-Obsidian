@@ -26,7 +26,7 @@ function remarkWords(path: string, kind: "newer" | "damaged"): Words {
   return kind === "newer"
     ? {
       zh: `旧保护文件 ${path} 由更新版本的 Orbit 写入，未导入；原文件保持原样。`,
-      en: `Legacy protection file ${path} was written by a newer Orbit schema and was not imported; the file stays as it is.`,
+      en: `Legacy protection file ${path} was written by a newer version of Orbit and was not imported; the file stays as it is.`,
     }
     : {
       zh: `旧保护文件 ${path} 无法读取或格式损坏，未导入；原文件保持原样。`,

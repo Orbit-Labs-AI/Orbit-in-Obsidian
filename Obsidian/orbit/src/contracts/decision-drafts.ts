@@ -33,7 +33,7 @@ export const decisionDrafts = collection({
     closes: maybe(moment({ zh: "未保存的截止时间", en: "Unsaved deadline" })),
     priority: one(priorities, { zh: "未保存的优先级", en: "Unsaved priority" }),
     source: one(draftSources, { zh: "草稿来源", en: "Where the draft came from" }),
-    legacyKey: maybe(text(200, { zh: "旧版本机存储键，用于去重", en: "Legacy device storage key for idempotent import" })),
+    legacyKey: maybe(text(200, { zh: "旧版在这台设备上的存储键，用于去重", en: "Legacy device storage key for idempotent import" })),
     updatedAt: maybe(moment({ zh: "最后保存时间", en: "When the draft was last updated" })),
     discardedAt: maybe(moment({ zh: "丢弃时间；10 秒内可撤销找回", en: "When discarded; restorable within 10 seconds" })),
   },
@@ -63,7 +63,7 @@ export const keepDecisionDraft = operation({
   agent: "never",
   name: { zh: "保留未保存的决策草稿", en: "Keep an unsaved decision draft" },
   what: {
-    zh: "把写到一半的决策内容保存在本机并按账号和工作空间隔离，切换语言、窗口、账号或重启后不丢失。",
+    zh: "把写到一半的决策内容保存在这台设备上并按账号和工作空间隔离，切换语言、窗口、账号或重启后不丢失。",
     en: "Saves half-written decision words on this device scoped by account and workspace so they survive language, window or account switches and restarts.",
   },
   input: shape({
@@ -91,11 +91,11 @@ export const listDecisionDrafts = operation({
   agent: "may",
   name: { zh: "列出未保存的决策草稿", en: "List unsaved decision drafts" },
   what: {
-    zh: "列出当前账号与工作空间在本机保留的未保存决策草稿（含从旧版导入的草稿）。",
-    en: "Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from dev.23 or Personal.",
+    zh: "列出当前账号与工作空间在这台设备上保留的未保存决策草稿（含从旧版导入的草稿）。",
+    en: "Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from earlier Team or Personal versions.",
   },
   input: shape({
-    includeDiscarded: maybe(flag({ zh: "是否包含 10 秒撤回窗口内刚丢弃的草稿", en: "Whether to include drafts discarded within the 10-second Undo window" })),
+    includeDiscarded: maybe(flag({ zh: "是否包含 10 秒撤销窗口内刚丢弃的草稿", en: "Whether to include drafts discarded within the 10-second Undo window" })),
   }),
   output: shape({ drafts: list(draftSummary, 100) }),
   example: { input: {} },
@@ -150,8 +150,8 @@ export const restoreDecisionDraft = operation({
   output: shape({ draft: draftKey, question: text(300) }),
   refuses: {
     missing: { zh: "找不到这份草稿。", en: "This draft cannot be found." },
-    "wrong-account": { zh: "请切回写下这份草稿的账号再恢复。", en: "Reopen drafts with the account that wrote them." },
-    expired: { zh: "这份草稿的 10 秒撤回时间已过，无法恢复。", en: "The 10-second Undo window for this draft has passed." },
+    "wrong-account": { zh: "请切回写下这份草稿的账号再恢复。", en: "Switch back to the account that wrote this draft to restore it." },
+    expired: { zh: "这份草稿的 10 秒撤销时间已过，无法恢复。", en: "The 10-second Undo window for this draft has passed." },
   },
   writes: [writes(decisionDrafts, { fields: ["discardedAt", "updatedAt"] })],
 });
@@ -162,10 +162,10 @@ export const importLegacyDecisionDrafts = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "导入旧版本机决策草稿", en: "Import legacy decision drafts" },
+  name: { zh: "导入旧版决策草稿", en: "Import legacy decision drafts" },
   what: {
-    zh: "把旧版团队版与个人版留在本机的未保存决策草稿一次性迁入，不重复导入。",
-    en: "Imports legacy dev.23 (orbit-decisions-drafts) and Personal (orbit-ui-draft:choice) unsaved decision drafts from device storage without duplicates.",
+    zh: "把旧版团队版与个人版留在这台设备上的未保存决策草稿一次性迁入，不重复导入。",
+    en: "Imports unsaved decision drafts left on this device by earlier Team and Personal versions without duplicates.",
   },
   input: shape({
     entries: list(shape({
