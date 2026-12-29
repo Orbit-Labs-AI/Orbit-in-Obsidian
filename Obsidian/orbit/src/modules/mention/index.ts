@@ -148,9 +148,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     look(going) { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
-    draw(request, el, life, hide) {
+    draw(request, el, life, hide, again) {
       const { draw } = seen.peek() ?? {};
-      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
     },
     async fileOf(path) {
       const known = register.peek()?.keyOf(path, stay);

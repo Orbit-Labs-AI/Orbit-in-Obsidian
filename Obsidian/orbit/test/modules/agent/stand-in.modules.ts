@@ -24,6 +24,7 @@ export interface StandIn {
   account: string;
   say(whole: string): void;
   finish(): void;
+  fail(why: Why): void;
 }
 const standIn = contract({ id: "standin", gives: [
   give(drivers, { id: "standin.driver", feature: "agent.request", data: { agent: BUILT_IN } }),
@@ -34,7 +35,7 @@ const standIn = contract({ id: "standin", gives: [
 const driver = implement(standIn, context => {
   let writer: Promise<Answering> | undefined, now: { draft: Draft; end(why: Promise<Why | null>): void } | undefined;
   context.items(answering, ([item]) => { writer = item?.load(); });
-  const page: StandIn = { asked: [], account: "nobody", say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
+  const page: StandIn = { asked: [], account: "nobody", say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()), fail: why => now?.end(Promise.resolve(why)) };
   Object.assign(globalThis, { standIn: page });
   let view: Draw | undefined;
   context.items(requestsView, ([item]) => { view = item?.code?.draw; });
