@@ -122,6 +122,8 @@ export const workers: Service<Workers> = service<Workers>("workers", {
 }, "named", ["start"]);
 
 export interface Surroundings {
+  readonly app: string;
+  readonly system: "mac" | "windows" | "linux" | "ios" | "android" | "other";
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;

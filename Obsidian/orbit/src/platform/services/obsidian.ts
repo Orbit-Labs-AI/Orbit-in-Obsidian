@@ -1,6 +1,6 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
-import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { apiVersion, editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
@@ -173,7 +173,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
 
   const surroundingsCtrl = createObsidianSurroundings({
-    app,
+    app, apiVersion, platform: Platform,
     clock: time,
     borrowed,
     getLanguage,

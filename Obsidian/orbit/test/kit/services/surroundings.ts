@@ -11,6 +11,7 @@ export function createFakeSurroundings(options: {
   readonly signal: AbortSignal;
 }): FakeSurroundings {
   let state: Surroundings = {
+    app: "1.16", system: "other",
     language: "zh",
     dark: false,
     fontSize: 16,

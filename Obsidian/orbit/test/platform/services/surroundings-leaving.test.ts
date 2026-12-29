@@ -32,6 +32,8 @@ test("surroundings tracks all fields through one source and emits only on real c
   assert.equal(seen.length, 3);
   assert.deepEqual(seen[2], {
     language: "en",
+    app: "1.16",
+    system: "other",
     dark: true,
     fontSize: 18,
     timeZone: "UTC",
@@ -90,6 +92,8 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   const borrowed = probeBorrowed(fakeApp, { desktop: true });
   const ctrl = createObsidianSurroundings({
     app: fakeApp as any,
+    apiVersion: "1.16.2-beta.1",
+    platform: { isIosApp: true, isAndroidApp: false, isMacOS: true, isWin: false, isLinux: false },
     clock: device.clock,
     borrowed,
     emit: (_sig, snap) => emitted.push(snap),
@@ -98,6 +102,8 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   });
 
   assert.equal(ctrl.service.carrier, "git");
+  assert.equal(ctrl.service.app, "1.16");
+  assert.equal(ctrl.service.system, "ios");
   assert.equal(ctrl.service.fontSize, 17);
   assert.equal(ctrl.service.reducedMotion, false);
 
