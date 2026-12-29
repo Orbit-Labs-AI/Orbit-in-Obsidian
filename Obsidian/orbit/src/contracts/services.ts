@@ -36,7 +36,7 @@ export interface Net {
 
 export const net: Service<Net> = service<Net>("net", {
   en: "Network access is not available on this device.",
-  zh: "此设备当前无法访问网络。",
+  zh: "这台设备当前无法访问网络。",
 }, "named");
 
 type OperationCheckedPress = Gesture;
@@ -63,7 +63,7 @@ export interface Web {
 
 export const web: Service<Web> = service<Web>("web", {
   en: "Public web pages are unavailable on this device.",
-  zh: "此设备无法访问公开网页。",
+  zh: "这台设备无法访问公开网页。",
 }, "named");
 
 export interface Secrets {
@@ -73,7 +73,7 @@ export interface Secrets {
 
 export const secrets: Service<Secrets> = service<Secrets>("secrets", {
   en: "Secure key storage is not available on this device.",
-  zh: "此设备不支持安全密钥存储。",
+  zh: "这台设备不支持安全密钥存储。",
 }, "named");
 
 export interface ProcessCommand {
@@ -126,7 +126,7 @@ export interface Workers {
 
 export const workers: Service<Workers> = service<Workers>("workers", {
   en: "Background workers are not available on this device.",
-  zh: "此设备不支持后台工作线程。",
+  zh: "这台设备不支持后台工作线程。",
 }, "named", ["start"]);
 
 export interface Surroundings extends HostDevice {
@@ -200,7 +200,7 @@ export interface Clipboard {
 
 export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
   en: "Clipboard access is not available on this device.",
-  zh: "此设备不支持写入剪贴板。",
+  zh: "这台设备不支持写入剪贴板。",
 }, "named");
 
 export type BannerState = "allowed" | "undecided" | "blocked";
@@ -238,7 +238,7 @@ export interface SaveAs {
 
 export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   en: "Saving a file to another folder is not available on this device.",
-  zh: "此设备不支持将文件另存到其他位置。",
+  zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
 export interface Printing {
