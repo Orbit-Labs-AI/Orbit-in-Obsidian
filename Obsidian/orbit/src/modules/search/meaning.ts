@@ -1,7 +1,7 @@
 import { vectorMakers, type Answer, type FindInput, type LeftOut, type searchStatus, type VectorMaker } from "../../contracts/search.ts";
 import { digest, Refusal, type Context, type Eye, type Of, type Words } from "../../kernel/index.ts";
 import type { FromIndex, ToIndex, Wanted } from "../../shared/search/types.ts";
-import { readQuestion } from "../../shared/search/words.ts";
+import { freeWords } from "../../shared/search/conditions.ts";
 import { Chosen, Remembered, type Choice } from "./chosen.ts";
 
 type Pages = AsyncGenerator<Answer, Answer>;
@@ -160,7 +160,7 @@ export class Meaning {
 
   /** First what is found by words, then the same once more with what means the same. */
   async *find(input: FindInput, eye: Eye, run: (sense?: Int8Array) => Pages): Pages {
-    const words = input.meaning === false ? "" : readQuestion(input.words, input.matchCase ?? false).free;
+    const words = input.meaning === false ? "" : freeWords(input.words, input.matchCase ?? false);
     if (!words) return yield* run();
     this.begin();
     const known = this.#chosen.for(eye) && this.#questions.get(words);

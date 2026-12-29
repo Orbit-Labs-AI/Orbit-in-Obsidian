@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { documentModule } from "../../../src/contracts/document.ts";
 import { forgeModule, type Item } from "../../../src/contracts/forge.ts";
 import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { newPullUrl, projectForFolder, select, foreign, urlOf } from "../../../src/modules/forge/display.ts";
-import { ageOf } from "../../../src/modules/forge/view.ts";
+import { ageOf, rowStatus } from "../../../src/modules/forge/view.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { taskModules } from "../task/fixture.ts";
+import { forgeModules } from "./fixture.ts";
 import { FakeGitHub } from "./fake-github.ts";
 
 test("a clock set backwards does not make an old copy look recent", () => {
@@ -20,6 +19,15 @@ const base: Item = {
   state: "open", updated: "2026-11-27T12:00:00Z", checks: "none",
 };
 const items: Item[] = [base, { ...base, number: 2, title: "Guide", kind: "pull", state: "merged", author: "bob", labels: ["change"] }];
+
+test("a compact Forge row shows just the most important signal, never solo review requests", () => {
+  const pull = { ...base, kind: "pull", checks: "pending", facts: { pull: { decision: "waiting", merges: "clean" } } } as Item;
+  assert.deepEqual(rowStatus(base, false), ["#1 · docs", "#1 · docs"]);
+  assert.equal(rowStatus(pull, true)[1], "#1 · Pending");
+  assert.equal(rowStatus({ ...pull, checks: "none" }, false)[1], "#1");
+  assert.equal(rowStatus({ ...pull, checks: "none" }, true)[1], "#1 · Review required");
+  assert.equal(rowStatus({ ...pull, checks: "failure" }, true)[1], "#1 · Checks failed");
+});
 
 test("filter by kind, state and every search term; closed includes merged", { tags: ["forge.scope"] }, () => {
   const filter = (search: string, kind = "all", state = "all") => select(items, search, kind, state).map(one => one.number);
@@ -59,11 +67,7 @@ test("mine filter, folder-to-project switcher and ribbon/folder entry ways work 
 
 test("forge module stays idle with zero secret or network calls until first use", { tags: ["forge.lazy-start"] }, async () => {
   const world = new World();
-  const modules = [
-    ...taskModules,
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
-  ];
+  const modules = forgeModules;
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub();
   let secretReads = 0;

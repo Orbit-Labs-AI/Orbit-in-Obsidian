@@ -13,7 +13,7 @@ const unified = existsSync(unifiedPath)
 const PERSONAL_CORE = Object.freeze(["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-diagrams", "orbit-pdf"]);
 const PERSONAL_OPTIONAL = Object.freeze(["orbit-projects", "orbit-tweet-card"]);
 const PERSONAL_PLUGINS = Object.freeze([...PERSONAL_CORE, ...PERSONAL_OPTIONAL]);
-const LEGACY_PLUGINS = Object.freeze([...new Set([...PLUGIN_IDS, ...PERSONAL_PLUGINS])]);
+const LEGACY_PLUGINS = Object.freeze([...new Set([...PLUGIN_IDS, ...PERSONAL_PLUGINS, "orbit-collab"])]);
 const REPO = "Orbit-Labs-AI/Orbit-in-Obsidian";
 
 export const EDITIONS = Object.freeze({
@@ -69,9 +69,11 @@ export const CHECKSUMS_FILE = "SHA256SUMS";
 export const RELEASE_DESCRIPTOR_FILE = "release.json";
 export const BUILD_FILES = Object.freeze(["main.js", "manifest.json", "styles.css"]);
 export const INSTALLER_FILES = Object.freeze(["install.sh", "install.ps1", "Install-Orbit.command", "Install-Orbit.cmd"]);
-export const INSTALLER_BUNDLES = Object.freeze({
+export const OFFLINE_INSTALLER = "orbit-installer.zip";
+export const NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
+export const LEGACY_INSTALLER_BUNDLES = Object.freeze({
   "orbit-installer-macos-linux.zip": Object.freeze(["Install-Orbit.command", "install.sh"]),
   "orbit-installer-windows.zip": Object.freeze(["Install-Orbit.cmd", "install.ps1"]),
 });
 export const EXECUTABLE_FILES = Object.freeze(["install.sh", "Install-Orbit.command"]);
-export const CRLF_FILES = Object.freeze(["Install-Orbit.cmd"]);
+export const CRLF_FILES = Object.freeze(["Install-Orbit.cmd", "install.ps1"]);
