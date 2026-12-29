@@ -62,7 +62,13 @@ export interface NewRequest { readonly ask: Ask; readonly until: string }
 
 export type CannotAsk = "off" | "no-home" | "left" | "not-trusted" | "rule" | "limit" | "loop" | "unavailable" | "reused" | "over" | "too-long" | "ask-first";
 
-export interface Offer {
+export interface Runs {
+  readonly model: string;
+  readonly thinking: string | null;
+  readonly account: string;
+  readonly destination: string;
+}
+export interface Offer extends Runs {
   readonly device: string | null;
   readonly pays: string;
   readonly stays: "device" | "workspace";
@@ -156,6 +162,7 @@ export interface Picked extends Span { readonly trigger: string; readonly value:
 export type Taken = Target | { readonly to: "file"; readonly path: string };
 export interface Choice { readonly target: Taken; readonly wish: Wish; readonly ask: boolean }
 export const noWish: Wish = { model: null, thinking: null };
+const isWish = ({ model, thinking }: Wish): boolean => model !== null || thinking !== null;
 
 export interface Part extends Span { readonly kind: string; readonly embed?: boolean; readonly address?: string }
 export interface Syntax<Block extends { readonly kind: string }> {
@@ -217,7 +224,7 @@ export function recipients<Block extends { readonly kind: string }>(picks: reado
     if (choice && (choice.target.to !== "agent" || !choice.ask)) continue;
     if (choice?.target.to !== "agent") { lost.push({ pick, who: null }); continue; }
     const { person, agent } = choice.target, who = addressKey(choice.target);
-    if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: choice.wish });
+    if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: isWish(choice.wish) ? choice.wish : to.get(who)?.wish ?? choice.wish });
     else lost.push({ pick, who });
   }
   const dropped = lost.filter(({ who }) => who === null || !to.has(who)).map(({ pick }) => pick);
@@ -263,7 +270,7 @@ export interface Send extends Instruction {
 }
 
 export interface Stopped {
-  readonly stopped: "leaving" | "sent" | "unsure" | "not-sent" | "dropped" | "no" | "closed" | "changed" | "other-person" | "not-shared" | "unusable" | CannotAsk;
+  readonly stopped: "leaving" | "sent" | "unsure" | "not-sent" | "dropped" | "no" | "closed" | "changed" | "terms" | "other-person" | "not-shared" | "unusable" | CannotAsk;
   readonly to?: Ask["to"];
   readonly dropped?: Chosen["dropped"];
   readonly says?: Words | undefined;
@@ -290,6 +297,7 @@ export const stops = {
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
   dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
   changed: { zh: "原文或讨论已有变化，没有发送", en: "The passage or its discussion changed; nothing was sent" },
+  terms: { zh: "模型、账号或去向刚有变化，没有发送。请看过新的条件再发送", en: "The model, the account or where the words go has changed; nothing was sent. Look at the new terms, then send again" },
   "other-person": { zh: "这属于另一个人，没有发送", en: "This belongs to another person; nothing was sent" },
   "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发送", en: "This agent may not read the passage; nothing was sent" },
   unusable: { zh: "无法请求这个 Agent，没有发送", en: "This agent can’t be asked; nothing was sent" },

@@ -10,8 +10,9 @@ export function questionOf({ content, terms }: Shown, nameOf: (agent: { readonly
   const names = terms.map(nameOf);
   return {
     title: fill(words.question, { agent: [names.map(([zh]) => zh).join("、"), names.map(([, en]) => en).join(", ")] }),
-    says: together([asWritten(content), ...terms.flatMap(({ pays, stays, starts, change, tools }) => [
+    says: together([asWritten(content), ...terms.flatMap(({ pays, stays, starts, change, model, destination, tools }) => [
       fill(words.terms, { pays, stays: words[stays], starts: startOf(starts), change }),
+      fill(words.uses, { model, to: destination }),
       ...tools.map(({ tool, to }) => fill(words.tool, { tool, to })),
     ])]),
     items: terms.length > 1 ? names.map(([, en]) => en) : [],
@@ -22,10 +23,10 @@ export function askPerson({ here }: Screens, shown: Shown, signal: AbortSignal, 
   return new Promise(resolve => {
     let yes = false;
     const at = here.win.peek().document.body, spec = { ...questionOf(shown, nameOf), tone: "main" as const, act: { label: words.request, onPress: () => { yes = true; } } };
-    const layer = signal.aborted ? null : confirm(spec)({ at, ground: here, life: here.view, event: new Event("question") });
+    const layer = signal.aborted ? null : confirm(spec)({ at, ground: here, life: here.view, event: new (here.win.peek().Event)("question") });
     if (!layer) return resolve(false);
-    const stop = (): void => layer.close("closed");
-    signal.addEventListener("abort", stop, { once: true });
-    layer.life.own(() => { signal.removeEventListener("abort", stop); resolve(yes); });
+    const over = AbortSignal.any([signal]);
+    over.onabort = () => layer.close("closed");
+    layer.life.own(() => { over.onabort = null; resolve(yes); });
   });
 }

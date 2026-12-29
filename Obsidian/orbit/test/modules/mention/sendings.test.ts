@@ -23,11 +23,12 @@ class Evident implements Around {
   answer: () => boolean | Promise<boolean> = () => true;
   me() { return this.who; }
   shares() { return true; }
+  isShown() { return true; }
   outside() { return null; }
   stands() { return true; }
   watch() {}
   async question(shown: Shown) { this.shown.push(shown); return this.answer(); }
-  async offer({ ask }: NewRequest) { return { seal: ask.digest, offer: { device: null, pays: ask.to.person, stays: "workspace", starts: "at-once", change: "suggest" } as const }; }
+  async offer({ ask }: NewRequest) { return { seal: ask.digest, offer: { device: null, pays: ask.to.person, stays: "workspace", starts: "at-once", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example" } as const }; }
   async create(request: NewRequest, seal: string) { assert.equal(seal, request.ask.digest); this.given.push(JSON.stringify(request)); this.here.add(request.ask.request); return null; }
   async stop(request: RequestKey) { this.here.add(request); }
   known(request: RequestKey): Known { return this.loading ? "unsure" : this.here.has(request) ? "here" : "never"; }

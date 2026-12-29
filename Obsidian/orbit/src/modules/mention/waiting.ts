@@ -25,7 +25,6 @@ export interface Ground {
   nameOf(agent: Going["agent"]): Words;
   fileOf(path: string): Promise<FileKey>;
   read(path: string, at: Place): Promise<{ readonly version: string; readonly text: string }>;
-  hasChoice(): boolean;
   draw(request: RequestKey, el: HTMLElement, life: Life, hide: () => void): void;
   lines(going: readonly Going[], change: (id: string, value: string) => void, label: Words): Child;
 }
@@ -131,7 +130,7 @@ export class Waiting {
   #draw(one: Pane, tree: MarkdownTree): void {
     this.#drawn.value += 1;
     if (!one.panels) return;
-    const shown = one.picks.filter(pick => this.#said.has(pick.id) || this.#asked.has(pick.id) || this.#waits(pick) && this.#ground.hasChoice());
+    const shown = one.picks.filter(pick => this.#said.has(pick.id) || this.#asked.has(pick.id) || this.#waits(pick));
     one.panels.set([...Map.groupBy(shown, pick => tree.blockAt(pick.from)).values()].map(picks => {
       const [{ id, to }] = picks as [PickedItem, ...PickedItem[]], ids = new Set(picks.map(({ id }) => id));
       return {
@@ -158,7 +157,7 @@ export class Waiting {
         this.#look(one);
       }) })),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.zh, said.en] }),
-      this.#ground.hasChoice() && this.#ground.lines([...going.values()], (id, value) => { this.#values.set(id, value); this.#look(one); }, words.asked),
+      this.#ground.lines([...going.values()], (id, value) => { this.#values.set(id, value); this.#look(one); }, words.asked),
     ];
   }
 

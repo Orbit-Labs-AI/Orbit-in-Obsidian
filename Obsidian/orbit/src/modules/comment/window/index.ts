@@ -47,14 +47,8 @@ type ThreadRow = Rec<typeof threads>;
 type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
-const agentsIn = ({ said }: CommentRow, me: boolean, say: (text: Words) => string) => said.names.flatMap(({ from, to, target }) => {
-  const agent = target as { readonly to?: string; readonly person?: string } | null;
-  return agent?.to === "agent" ? [{ from, to, title: say(me ? words.myAgent : words.agent) }] : [];
-});
 
 const both = ({ zh, en }: Name): Words => [zh, en];
-
-
 
 function windowOf(
   { host, fields, about, same, trash, myIds: extraIds, agentName, asker, fileOf }: Around,
@@ -249,7 +243,7 @@ function windowOf(
     return {
       id: row.comment,
       at: writtenAt(made) ?? "",
-      body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path, names: agentsIn(row, me, say) }); } },
+      body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       author: agent ? { kind: "agent", name: agentLabel!, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
       actions,
       block: [

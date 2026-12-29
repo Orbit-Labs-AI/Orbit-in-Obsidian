@@ -28,6 +28,7 @@ class Device implements Around, Kept {
   says: { readonly zh: string; readonly en: string } | undefined;
   refuses = new Map<string, "plan-changed" | CannotAsk>();
   hidden = new Set<string>();
+  terms: string | null = null;
   passage: string | null = here.words;
   watchers = new Set<() => void>();
   exa = "exa.ai";
@@ -47,7 +48,7 @@ class Device implements Around, Kept {
     write();
     this.writes.push(what);
   }
-  #offer({ to: { person } }: Ask): Offer { return { device: "mac-1", pays: person, stays: "device", starts: "at-once", change: "suggest", ...this.offers.get(person) }; }
+  #offer({ to: { person } }: Ask): Offer { return { device: "mac-1", pays: person, stays: "device", starts: "at-once", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example", ...this.offers.get(person) }; }
   me() { return this.who; }
   async offer({ ask }: NewRequest) {
     const cannot = this.cannot.get(ask.to.person);
@@ -69,6 +70,7 @@ class Device implements Around, Kept {
   known(request: RequestKey): Known { return this.loading.requests ? "unsure" : this.requests.has(request) || this.stopped.has(request) ? "here" : "never"; }
   async stop(request: RequestKey) { this.#write("stop", () => this.stopped.add(request)); }
   shares(ask: Ask) { return !this.hidden.has(ask.to.person); }
+  isShown(_ask: Ask, offer: Offer) { const same = !this.terms || this.terms === offer.account; this.terms &&= offer.account; return same; }
   outside(tool: string) { return tool === "exa" ? this.exa : null; }
   made(source: Key): Known { return this.loading.sources ? "unsure" : this.sources.has(source) ? "here" : "never"; }
   stands({ words }: Handle) { return words === null || words === this.passage; }
@@ -134,12 +136,21 @@ test("the question shows what the sealed dry run says, and the request carries t
   device.offers.set("gh-bob", { stays: "workspace", pays: "gh-bob", starts: "after-his-yes" });
   device.create = (request, seal) => { used.push(seal); return create(request, seal); };
   await send(device, says());
-  assert.deepEqual(device.asked[0]!.terms, [{ person: "gh-bob", agent: "alphaino", device: "mac-1", pays: "gh-bob", stays: "workspace", starts: "after-his-yes", change: "suggest", tools: [] }]);
+  assert.deepEqual(device.asked[0]!.terms, [{ person: "gh-bob", agent: "alphaino", device: "mac-1", pays: "gh-bob", stays: "workspace", starts: "after-his-yes", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example", tools: [] }]);
   assert.deepEqual([used, device.asked.length], [["seal-1"], 1]);
 });
 
+test("a Send on other terms than those that were shown writes, stores and asks nothing; the next one goes out on the new ones", async () => {
+  const device = new Device();
+  device.terms = "account-1";
+  device.offers.set(me, { account: "account-2" });
+  assert.deepEqual(await send(device, says({ to: [mine] })), { stopped: "terms", to: { to: "agent", person: me, agent: "alphaino" } });
+  assert.deepEqual([device.writes, device.asked], [[], []]);
+  assert.equal(done(await send(device, says({ to: [mine] }))).asked.length, 1);
+});
+
 test("what changes while the question is open is asked again with what holds now", async () => {
-  for (const change of [{ stays: "workspace" }, { pays: me }, { change: "act" }, { starts: "after-his-yes" }, { device: null }] as Partial<Offer>[]) {
+  for (const change of [{ stays: "workspace" }, { pays: me }, { change: "act" }, { starts: "after-his-yes" }, { device: null }, { model: "large-1" }, { destination: "elsewhere.example" }] as Partial<Offer>[]) {
     const device = new Device();
     device.answer = () => { device.offers.set("gh-bob", change); return true; };
     await send(device, says());

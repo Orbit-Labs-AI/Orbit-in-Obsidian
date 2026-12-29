@@ -9,24 +9,24 @@ const refuse = (code: keyof typeof refusals): never => { throw new Refusal(code,
 const shut: TriggerCode = { find: () => [], show: () => undefined, text: () => undefined };
 const noPanels: NotePanelsCode = { watch: () => () => undefined };
 
-export interface Window {
+export interface Front {
   readonly list: TriggerCode<any>;
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
-export const createMentionModule = (around: Around, window?: Window) => implement(mentionModule, context => {
+export const createMentionModule = (around: Around, front?: Front) => implement(mentionModule, context => {
   const only: Asker = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
-  const asker: Asker = window ? {
-    send: from => window.paying(from.key, from.press, () => only.send(from)),
-    again: (key, signal, press) => window.paying(key, press, () => only.again(key, signal)),
+  const asker: Asker = front ? {
+    send: from => front.paying(from.key, from.press, () => only.send(from)),
+    again: (key, signal, press) => front.paying(key, press, () => only.again(key, signal)),
     discard: key => only.discard(key),
     unfinished: () => only.unfinished(),
   } : only;
-  window?.by(asker);
+  front?.by(asker);
   return {
-    gives: { "mention.asker": asker, "mention.at": window?.list ?? shut, "mention.waiting": window?.panels ?? noPanels },
+    gives: { "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels },
     operations: {
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;

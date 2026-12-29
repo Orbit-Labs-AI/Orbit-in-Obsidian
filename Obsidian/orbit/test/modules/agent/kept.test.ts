@@ -34,7 +34,7 @@ test("a stop and a delivery are never deleted after 31 days or clock jumps, even
   const around: Around = {
     offer: request => now.port!.offer(request), create: (request, seal) => now.port!.create(request, seal),
     known: request => now.port!.known(request), stop: request => now.port!.stop(request),
-    made: () => "never", me: () => "ada", shares: () => true, outside: () => null, stands: () => true, watch: () => undefined, question: async () => true,
+    made: () => "never", me: () => "ada", shares: () => true, isShown: () => true, outside: () => null, stands: () => true, watch: () => undefined, question: async () => true,
   };
   const bench = await new Bench({ more: [{ of: mentionModule, load: async () => ({ default: createMentionModule(around) }) }] }).open();
   let asker: Promise<Asker> | undefined;
