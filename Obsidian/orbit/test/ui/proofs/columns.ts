@@ -76,6 +76,31 @@ export const columns: readonly Proof[] = [
     await screen.click(await screen.at(".orbit-path-step", 1));
     assert.deepEqual(await screen.run(log), ["open whole"]);
   } },
+  { name: "on a card the way down runs on as one text, set as closely as its other lines, and on a phone a card shows no more-sign and only the chosen column has a line", async run({ screen }) {
+    const stand = (width: number) => {
+      orbit.clear();
+      const rows = [{ id: "top", lane: "b", of: undefined }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
+      orbit.stand("cards", () => orbit.columns({
+        label: ["看板", "Board"], place: "cards", empty: ["空", "Empty"], rows, id: row => row.id, name: row => row.id === "top" ? "交付《长江口海岸候鸟手册》第一版给印厂" : "定稿第三章", parent: row => row.of ?? null, lane: row => row.lane, onOpen: () => {}, onMove: () => {},
+        group: () => "guide", groups: [{ id: "guide", name: ["长江口海岸候鸟手册的全部附录", "Guide to migratory birds"] }], more: () => ["等“封面用哪种纸？”完成", "Waits for the paper"],
+        facts: [{ id: "due", name: ["截止日期", "Due"], width: 90, draw: () => orbit.createElement(orbit.EditableWord, { name: ["截止日期", "Due"], value: ["今天", "Today"], change: { turn: () => {} } }) }],
+        lanes: [{ id: "a", name: ["待处理", "Todo"] }, { id: "b", name: ["进行中", "In progress"] }, { id: "c", name: ["已完成", "Done"] }, { id: "d", name: ["已取消", "Canceled"] }],
+      }), `width:${width}px;height:600px`);
+    };
+    await screen.size(1000, 800);
+    await screen.run(stand, 560);
+    await screen.rest(80);
+    const wide = await screen.run(() => {
+      const card = document.querySelector<HTMLElement>('[data-id="part"]')!, steps = [...card.querySelectorAll<HTMLElement>(".orbit-path-step")].map(one => [...one.getClientRects()]);
+      return { steps: steps.length, on: Math.abs(steps[1]![0]!.top - steps[0]!.at(-1)!.top) < 2, left: Math.abs(steps[1]!.at(-1)!.left - steps[0]![0]!.left) < 2, lines: steps[1]!.length, high: getComputedStyle(card.querySelector(".orbit-path-step")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight && getComputedStyle(card.querySelector(".orbit-columns-quiet")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight };
+    });
+    assert.ok(wide.steps === 2 && wide.on && wide.left && wide.lines > 1 && wide.high, JSON.stringify(wide));
+    await screen.size(390, 800, true);
+    await screen.run(stand, 334);
+    await screen.rest(80);
+    const narrow = await screen.run(() => ({ more: document.querySelectorAll(".orbit-columns-line > .orbit-unfolding-action").length, high: Math.round(document.querySelector('[data-id="alone"]')!.getBoundingClientRect().height), bar: getComputedStyle(document.querySelector(".orbit-columns-tabs")!).scrollbarWidth }));
+    assert.ok(narrow.more === 0 && narrow.bar === "none" && narrow.high < 100, JSON.stringify(narrow));
+  } },
   { name: "while a card is carried, what the drop means is said at the pointer; a refused one changes nothing, a strip takes it too, Escape puts it back", async run({ screen }) {
     await start(screen, rows);
     const from = await screen.run(middle, '[data-id="a1"] .orbit-columns-name');
