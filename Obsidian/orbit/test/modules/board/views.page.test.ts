@@ -125,7 +125,11 @@ describe("saved board views in Chrome on the real kernel", () => {
 
       await openMenu()
       await press(screen, "Urgent solo", ".orbit-menu")
-      await until(screen, "saved view restored", () => !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters"))
+      await until(screen, "saved view restored", () => {
+        const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close"))
+        close?.click()
+        return !close && !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters")
+      })
 
       await press(screen, "Columns", ".orbit-page-controls")
       await until(screen, "changed strip", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"))

@@ -22,6 +22,7 @@ export class Rows {
   readonly board: Board
   readonly facts: Live<readonly Fact<Row>[]>
   readonly late: Live<ReadonlyMap<unknown, number>>
+  readonly #projectTotals: Live<ReadonlyMap<unknown, { all: number; done: number; overdue: number }> | null>
   readonly projects: Live<readonly Group[]>
   readonly moves: Moves<Row>
   constructor(board: Board) {
@@ -29,8 +30,27 @@ export class Rows {
     this.moves = movesOf(board)
     this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
     this.facts = derived(() => factsOf(board, board.fields.value, board.layout.value))
+    this.#projectTotals = derived(() => {
+      const all = board.tasks?.value?.items
+      if (!all) return null
+      const found = new Map<unknown, { all: number; done: number; overdue: number }>()
+      for (const item of all) {
+        if (item.status === "archived" || item.status === "canceled") continue
+        const key = item.project
+        let counts = found.get(key)
+        if (!counts) found.set(key, counts = { all: 0, done: 0, overdue: 0 })
+        counts.all += 1
+        if (item.status === "done") counts.done += 1
+        if (item.overdue) counts.overdue += 1
+      }
+      return found
+    })
     this.late = derived(() => {
       const found = new Map<unknown, number>()
+      if (board.asked.value.group === "project" && this.#projectTotals.value) {
+        for (const [key, { overdue }] of this.#projectTotals.value) if (overdue > 0) found.set(key, overdue)
+        return found
+      }
       for (const { group, item } of this.items()) if (item.overdue) found.set(group, (found.get(group) ?? 0) + 1)
       return found
     })
@@ -88,9 +108,10 @@ export class Rows {
 
   heads(groups: readonly Head[], rows: readonly Row[] = []): readonly Group[] {
     const { board } = this, by = board.asked.value.group ?? "project", late = this.late.value, { search, filters } = board.view.value
+    const projectTotals = by === "project" ? this.#projectTotals.value : null
     const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
     return groups.filter(head => !head.empty).map(head => {
-      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
+      const own = projectTotals?.get(head.value), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
       const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
       return { id, name, ...!this.defaults(id) && { adds: false as const },
         ...project && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },
@@ -107,7 +128,7 @@ export class Rows {
   }
   today(): readonly Row[] {
     const seen = new Map<unknown, number>()
-    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return row.group === "for-me" || n <= SEVEN })
+    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return n <= SEVEN })
   }
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
 }

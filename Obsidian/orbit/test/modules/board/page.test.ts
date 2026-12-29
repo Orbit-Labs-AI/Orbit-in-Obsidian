@@ -66,7 +66,8 @@ class Page {
 describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   test("Today says why each task stands there; typing goes to the list, and emptying the search comes back", { timeout: 40_000, tags: ["board.today", "board.search"] }, () => stand({ lang: "en" }, async page => {
     const words = await page.text()
-    for (const part of ["Today", "Waiting for you", "Overdue", "Go on with", "Waits for you to accept"]) ok(words.includes(part), part)
+    for (const part of ["Today", "Overdue", "Go on with"]) ok(words.includes(part), part)
+    ok(!words.includes("Waiting for you"), "Today has no duplicate Waiting for you section")
     await page.screen.click(await page.screen.at("input"))
     await page.screen.type("TideLog")
     await page.until("the list with its words", () => document.querySelector("h2")!.innerText === "All tasks" && document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 2)
@@ -436,7 +437,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     }
   }))
 
-  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "priority", "due"] } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).priority === "high" && document.querySelector(`[data-id="${board.keys.get(id)}"]`))![0])
     await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=priority] .orbit-editable-word`))
     await page.press("Urgent", ".orbit-layer")
@@ -533,7 +534,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       return [row ? "first row" : one.innerText.replace(/[\d\s]+/g, ""), left, top, ...row ? [] : [width, height]].map(part => typeof part === "number" ? Math.round(part * 10) / 10 : part).join(" ")
     }), LINE)
     const shown = await screen.run(() => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]))
-    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `new-user-${n}` }] }) })
+    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `person:new-user-${n}` }] }) })
     await page.until("eight more", (all: number) => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]) === all, shown + 8)
     const before = await stands(), eight = (await faces()).map(one => one.split(" ").slice(0, -1).join(" "))
     strictEqual(eight.length, 8)

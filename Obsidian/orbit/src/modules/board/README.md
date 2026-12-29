@@ -6,9 +6,9 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 
 ## What it does
 
-- Today shows what waits for you, what is overdue, what to go on with, what can begin and what waits. It takes no filter; a search, or a press on a person, leads to the list.
+- Today shows what is overdue, what to go on with, what can begin and what waits. What waits for you stands in the Inbox alone; when the Inbox reports waiting items, Today shows one word leading there, and nothing without the Inbox module. It takes no filter; a search, or a press on a person, leads to the list.
 - “Repeats” filters the board to [repeating tasks](../../../README.md#repeating-tasks). The sign after a title names the rule.
-- The list groups by project and shows levels, the path to what a task belongs to, and what it waits for. A task names its project wherever neither its heading, a column nor the row above says it, also without levels.
+- The list groups by project, shows at most two default facts (status and due date), levels, the path to what a task belongs to, and what it waits for. A task names its project wherever neither its heading, a column nor the row above says it, also without levels.
 - The table shows single-height rows with every chosen field as a column. The line after a column, the title's too, is its handle: it goes with the pointer both ways, the other columns keep their width, and the table scrolls sideways. Shift with an arrow does the same by key, a double click fits the content, a drag or Alt with an arrow moves a column, and a click on a head sorts. The widths belong to the person and the view; below 510 px the list takes its place.
 - A value that somebody else changes while it is being edited is not overwritten: the draft stays, the new value stands beside it with who changed it, and the person decides.
 - Drag a task to the top or bottom quarter of a row to place it before or after that row. The middle nests it when levels are on. Pause before dragging with a finger; moving immediately scrolls. The preview says what the move changes or why it is unavailable. Undo also restores the previous order when a drop switched to manual order. Dropping a parent into Done finishes its open subtasks immediately. Focus, point to or tap the count in the message for their names. One Undo brings them all back.
@@ -28,7 +28,8 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 - A field that two devices changed differently is marked on the row. The choice is made in the dialog of the task.
 - Views can be saved under a name, switched from the heading, renamed, updated with Undo, reset or deleted. Keep writes only what one has changed; what somebody else changed beside it stays, and where both changed the same the person decides. Rename and Delete are about the version that the question showed. When the open view is deleted elsewhere, All tasks opens without its filters and offers one's changes as a new view, also when it was deleted while the board was closed. Today is a page of its own and can't be saved as a view. In a team, personal views stay on this device (`board.own-views`) while shared views sync in `board.views`; alone there is no mention of sharing. The first view of a team waits for maintainers, so `board.update-view` refuses it for now.
 - Another module can draw the rows in its own way through the point `board.layouts`. It brings a name, the view it begins with and which parts of a view it uses; it gets the rows as the list gets them, the one reading of all tasks, and a way to change them with the refusals and the Undo of the board. Display offers only what has an effect there. A layout that few need stands in it under Advanced, beside what other modules offer for the tasks that are shown (`way("menu", …, { at: "board" })`). While the module is off the list stands there and the view keeps the name; when the layout fails, the rest of the board goes on.
-- A visit through an operation changes nothing that this device keeps.
+- Reading shows a skeleton after 150 ms and turns into a failed state with Try again after 15 seconds without rows; an empty Today or empty board draws no foot line. Data faults (duplicate IDs, cycles, unreadable fields, unknown states, conflicts, missing parents and read-only reasons) collapse into one warning line that opens with a direct way out for each while keeping healthy rows visible.
+- Group folds stay on this device across list, table and columns; a visit through an operation or link keeps folds ephemeral and changes nothing that this device keeps. Project headings keep total done and overdue counts even when filters hide them, and the foot line shows filtered completion progress. `board.menu()` exposes `at: "board"` lines for head menus without naming other modules.
 - `board.list` returns the groups, rows and counts of any visible view, cut to what the caller may see. It begins where the screen does (`startOf` in `views.ts`). Views that ask for features not yet available (such as canvas layout or swimlanes) are shown without them, and the foot says so.
 
 ## Where things are
@@ -41,15 +42,15 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 | `views.ts`, `list.ts` | Saved views (personal and shared), where the board begins, and `board.list` |
 | `view/fields.ts` | The one catalogue of fields: what each says, how it is edited and how wide it is, for every layout |
 | `view/opened.ts` | Which view is open, what was changed in it, and what of that the device keeps |
-| `view/` | The page; `views` draws saved views, `change` the slips and the menu of a task, `table` and `display` the table and its options, `trash` the trash, `guest` the layout of another module. Everything that is drawn comes from `src/ui`. |
+| `view/` | The page; `faults` collects data faults into one expandable line, `foot` draws the foot summary and progress, `views` draws saved views, `change` the slips and the menu of a task, `table` and `display` the table and its options, `trash` the trash, `guest` the layout of another module. Everything that is drawn comes from `src/ui`. |
 
 The board decides nothing about rights: it asks `stay.may` and shows the answer.
 
 ## Tests
 
 ```sh
-node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
-node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
+node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
+node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/begun.page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
 node Obsidian/orbit/test/modules/board/views.app.check.ts
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
