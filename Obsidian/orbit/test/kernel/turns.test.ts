@@ -10,7 +10,7 @@ import { created, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { comments, postComment } from "../kit/world/contracts/comments.ts";
 
 test("an unfinished start cannot hold quit open past the shutdown budget", { tags: ["runtime.quit-flush"] }, async () => {
-  const world = new World(), of = contract({ id: "stuck", words: { en: "Paused", zh: "暂停" } });
+  const world = new World(), of = contract({ id: "stuck", name: { en: "Paused", zh: "暂停" } });
   const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, async () => {
     await new Promise<void>(() => {});
     return {};
@@ -41,7 +41,7 @@ test("two paused followers cannot starve an independent third follower", async (
 
 test("a follow handler cannot post a reply after its module is switched off", async () => {
   const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
-  const world = new World(), of = contract({ id: "reply", words: { en: "Reply", zh: "回复" }, follows: { reply: { fact: created, from: "here" } } });
+  const world = new World(), of = contract({ id: "reply", name: { en: "Reply", zh: "回复" }, follows: { reply: { event: created, runs: "once", feature: "task.create" } } });
   const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, () => ({
     follows: { async reply(_, speaker) {
       entered.resolve();
@@ -61,7 +61,7 @@ test("a follow handler cannot post a reply after its module is switched off", as
 });
 
 test("a handler cannot start a new chain using the module context", async () => {
-  const world = new World(), of = contract({ id: "rule", words: { en: "Rule", zh: "规则" } });
+  const world = new World(), of = contract({ id: "rule", name: { en: "Rule", zh: "规则" } });
   let ambient = true;
   const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
     ambient = "call" in context;
@@ -139,7 +139,7 @@ test("renewing the device keeps the workspace and uses the new device on the nex
 });
 
 test("an asynchronous job waiting for its own key is refused before the timeout", async () => {
-  const world = new World(), of = contract({ id: "wait", words: { en: "Jobs", zh: "作业" } });
+  const world = new World(), of = contract({ id: "wait", name: { en: "Jobs", zh: "作业" } });
   let result: string | undefined;
   const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
     void context.work.run({ keys: ["save"] }, async caller => {
@@ -154,7 +154,7 @@ test("an asynchronous job waiting for its own key is refused before the timeout"
 });
 
 test("work that yields to the window keeps its slot while a silent job releases it", async () => {
-  const world = new World(), of = contract({ id: "jobs", words: { en: "Jobs", zh: "作业" } });
+  const world = new World(), of = contract({ id: "jobs", name: { en: "Jobs", zh: "作业" } });
   const results: string[] = [];
   const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
     void context.work.run({ keys: ["progress"] }, async () => {
@@ -172,7 +172,7 @@ test("work that yields to the window keeps its slot while a silent job releases 
 });
 
 test("a frozen cleanup cannot hold the next cleanup or quitting hostage", async () => {
-  const world = new World(), of = contract({ id: "slow", words: { en: "Slow", zh: "慢" } });
+  const world = new World(), of = contract({ id: "slow", name: { en: "Slow", zh: "慢" } });
   let done = false;
   const mac = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
     context.defer(() => { done = true; });

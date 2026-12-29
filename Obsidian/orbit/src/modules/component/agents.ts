@@ -56,7 +56,7 @@ function withOffModule(
   const firstLine = text.split(/\r\n?|\n/, 1)[0] ?? "";
   const off = registry.offKind(firstLine, workspace);
   if (!off) return findings;
-  const modName = off.module.of.name ?? off.module.of.words ?? words(off.module.of.id, off.module.of.id);
+  const modName = off.module.of.name ?? words(off.module.of.id, off.module.of.id);
   const offFinding: Finding = {
     line: 1,
     from: 0,

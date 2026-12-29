@@ -52,6 +52,7 @@
 @import "./parts/plane/plane.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
+@import "./parts/pair/pair.css";
 @import "./parts/tree-table/tree-table.css";
 @import "./parts/trend-chart/trend-chart.css";
 @import "./parts/bar-chart/bar-chart.css";
@@ -70,14 +71,19 @@
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
+@import "../modules/alphaino/page/page.css";
+@import "../modules/alphaino/kept-passage.css";
 @import "../modules/export/dialog.css";
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
+@import "../modules/search/styles.css";
 @import "../modules/review/ask-dialog.css";
 @import "../modules/review/panes.css";
 @import "../modules/diagram/styles.css";
 @import "../modules/cite/styles.css";
 @import "../modules/mention/buttons.css";
+@import "../modules/tool/view/question.css";
+@import "../modules/logs/logs.css";
 @import "../modules/lint/styles.css";
 @import "../modules/embed/link.css";
 @import "../modules/component/styles.css";

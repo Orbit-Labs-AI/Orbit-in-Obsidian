@@ -355,8 +355,11 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
   strictEqual(me.get(drafts, changed)?.key, changed);
   await world.finish(me.call(deleteDraft, { draft: changed }, { expect: me.get(drafts, changed)!.$.revision }));
 
+  const captured = me.get(requests, keepReqKey)!.run!;
+  const targetCapture = me.get(requests, targetReqKey)!.run!;
+  deepStrictEqual([...me.all(runs)].map(r => r.run).sort(), [captured, targetCapture, indirectRun, targetRun, keepRun].sort());
   const preCount = await countLocalCopies(storeCtx, targets);
-  strictEqual(preCount, 10);
+  strictEqual(preCount, 12);
 
   const aborted = new AbortController();
   aborted.abort(new DOMException("Cancelled", "AbortError"));
@@ -365,14 +368,14 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
 
   const outcome = await world.finish(eraseLocalCopies(storeCtx, targets, new AbortController().signal));
   strictEqual(me.get(answers, indirect.request)?.request, undefined);
-  strictEqual(outcome.scrubbedCopies, 10);
+  strictEqual(outcome.scrubbedCopies, preCount);
   strictEqual(outcome.purgedVersions, 1);
 
   strictEqual([...me.all(drafts)].map(r => r.key).join(","), "comment:unrelated-text");
   strictEqual([...me.all(nexts)].map(r => r.next).join(","), nextOf(keepChat.out.chat));
   strictEqual([...me.all(requests)].map(r => r.request).join(","), keepReqKey);
   strictEqual([...me.all(answers)].map(r => r.request).join(","), keepReqKey);
-  strictEqual([...me.all(runs)].map(r => r.run).join(","), keepRun);
+  deepStrictEqual([...me.all(runs)].map(r => r.run).sort(), [captured, keepRun].sort());
   const remainingDays = [...me.all(incidentDays)];
   strictEqual(remainingDays.length, 1);
   strictEqual(remainingDays[0]!.date, "2026-12-20");
@@ -397,7 +400,7 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
   strictEqual([...cold.all(nexts)].map(r => r.next).join(","), nextOf(keepChat.out.chat));
   strictEqual([...cold.all(requests)].map(r => r.request).join(","), keepReqKey);
   strictEqual([...cold.all(answers)].map(r => r.request).join(","), keepReqKey);
-  strictEqual([...cold.all(runs)].map(r => r.run).join(","), keepRun);
+  deepStrictEqual([...cold.all(runs)].map(r => r.run).sort(), [captured, keepRun].sort());
   strictEqual([...cold.all(incidentDays)].length, 1);
 
   const nonUnrelatedDump = JSON.stringify([

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
+import { act, detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
@@ -22,26 +22,19 @@ class EmbedDevice extends Device {
   ]);
 
   constructor(world: World) {
+    const linked = (kind: string, zh: string, en: string, icon: string) => give(linkedKinds, {
+      id: `fakeembed.${kind}`,
+      feature: "embed.link",
+      data: { kind, name: { zh, en }, icon, opens: item => act(openHere, { path: item }, []) },
+    });
     const fakeKinds = contract({
       id: "fakeembed",
       name: { zh: "测试条目", en: "Fake items" },
       what: { zh: "测试", en: "Test" },
       gives: [
-        give(linkedKinds, {
-          id: "fakeembed.task",
-          feature: "embed.link",
-          data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: item => ({ by: openHere, input: { path: item } } as never) },
-        }),
-        give(linkedKinds, {
-          id: "fakeembed.decision",
-          feature: "embed.link",
-          data: { kind: "decision", name: { zh: "决策", en: "Decision" }, icon: "scale", opens: item => ({ by: openHere, input: { path: item } } as never) },
-        }),
-        give(linkedKinds, {
-          id: "fakeembed.project",
-          feature: "embed.link",
-          data: { kind: "project", name: { zh: "项目", en: "Project" }, icon: "folder", opens: item => ({ by: openHere, input: { path: item } } as never) },
-        }),
+        linked("task", "任务", "Task", "check"),
+        linked("decision", "决策", "Decision", "scale"),
+        linked("project", "项目", "Project", "folder"),
       ],
     });
     const fakeMod: Module = {

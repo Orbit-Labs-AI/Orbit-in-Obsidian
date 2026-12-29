@@ -1,16 +1,16 @@
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
-import { follow } from "../../../src/shared/merge/old/tasks.ts"
+import { align } from "../../../src/shared/merge/align.ts"
+import type { Draft, Three } from "../../../src/shared/merge/types.ts"
+import { mergeText as mergeParts } from "../../../src/shared/merge/text.ts"
 import { apply, locate, merge, type Kind, type Versions, type Clash } from "../../../src/shared/merge/index.ts"
 import { read } from "../../../src/shared/merge/rows.ts"
 import { space } from "../../../src/shared/merge/keep.ts"
 
 const compare = process.env.MERGE_COMPARE ? createRequire(import.meta.url)("./compare.ts").compare : undefined
 const require = createRequire(import.meta.url)
-const codec = {
-  ...require("../../../../orbit-core/collab/task-note-merge.js"),
-  ...require("../../../../orbit-core/collab/task-block.js")
-}
+const { mergeTaskNotes } = require("../../../../orbit-core/collab/task-note-merge.js")
+export const { rejoinMovedTasks } = require("../../../../orbit-sync/src/moved-tasks.js")
 
 export function available(r: { published?: string; text: string; conflicts: Clash[] }) {
   return [r.published ?? r.text, ...r.conflicts.flatMap(c => [c.ours, c.theirs])].join("\n")
@@ -34,13 +34,8 @@ function publish(kind: Kind, input: Versions, path?: string) {
   assert.ok(result.text === peer.text, "Devices published different bytes")
   if (kind !== "json" && kind !== "canvas") assert.ok(!result.clashes.some(c => c.reason === "unsafe"))
   if (path) compare?.(kind, input, result, path)
-  const swapped = input.theirs < input.ours
   let text = result.text, shift = 0
   const clashes = result.clashes.map(c => {
-    if (c.reason === "managed") {
-      assert.ok(apply(text, c, "ours") === null)
-      return swapped ? { ...c, ours: c.theirs, theirs: c.ours } : c
-    }
     assert.ok(apply(result.text, c, "theirs") !== null, "A fresh incoming choice must apply")
     const chosen = apply(text, c, "ours")
     if (chosen === null) throw new Error("Cannot apply a fresh " + c.kind + " choice: " + JSON.stringify(c))
@@ -55,7 +50,26 @@ function publish(kind: Kind, input: Versions, path?: string) {
 type File = { path: string; base: Buffer | null; ours: Buffer; theirs: Buffer }
 export function mergeFile({ path, base, ours, theirs }: File) {
   const kind = path.endsWith(".md") ? "note" : path.endsWith(".txt") ? "text" : path.endsWith(".json") ? "json" : "lines"
-  const input = { base: base?.toString() ?? null, ours: ours.toString(), theirs: theirs.toString(), tasks: { path, codec } }
+  const input = { base: base?.toString() ?? null, ours: ours.toString(), theirs: theirs.toString() }
+  if (kind === "note" && [input.base, input.ours, input.theirs].some(s => s?.includes("<!-- orbit-tasks:"))) {
+    const [first, second] = [input.ours, input.theirs].sort() as [string, string]
+    const clean = (s: string) => s.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n")
+    const value: Draft = mergeTaskNotes(clean(input.base ?? ""), clean(first), clean(second), {
+      path,
+      mergeText: (...v: Three<string>) => mergeParts(v, "text", { steps: 0 }),
+      mergeNote: (base: string | null, ours: string, theirs: string) => {
+        const result = merge("note", { base, ours, theirs })
+        return { text: result.text, conflicts: result.clashes }
+      },
+      matches: (a: string[], b: string[]) => align(a, b, { steps: 0 }).flatMap((j, i) => j < 0 ? [] : [[i, j]])
+    })
+    const bom = input.ours.startsWith("\uFEFF") ? "\uFEFF" : ""
+    const show = (s: string) => input.ours.includes("\r\n") ? s.replaceAll("\n", "\r\n") : s
+    const published = bom + show(value.text)
+    const at = (i: number) => bom.length + show(value.text.slice(0, i)).length
+    const conflicts = value.conflicts.map(c => ({ ...c, ...locate(published, at(c.from), at(c.to)) }))
+    return { published, content: Buffer.from(published), conflicts }
+  }
   const value = publish(kind, input, path)
   return { published: value.published, content: Buffer.from(value.text), conflicts: value.clashes.map(c => ({ ...c, base: c.base.replaceAll("\r\n", "\n"), ours: c.ours.replaceAll("\r\n", "\n"), theirs: c.theirs.replaceAll("\r\n", "\n") })) }
 }
@@ -86,33 +100,4 @@ export function withSpacing({text, conflicts, origins}: Example, versions: strin
     const from = map(places.indexOf(c.from)).length
     return { from, to: from + text.slice(c.from, c.to).length }
   }) }
-}
-
-type Tools = {
-  records: (Clash & { path: string })[]
-  read(name: string): Promise<Buffer | null>
-  put(name: string, bytes: Buffer): Promise<void>
-  changed(side: string): Promise<string[]>
-  settle(path: string, conflicts: unknown, other: Buffer, names: unknown): Promise<void>
-}
-const lf = (buf: Buffer | null) => (buf?.toString() ?? "").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n")
-export async function rejoinMovedTasks(notes: File[], tools: Tools) {
-  for (const { path, base, ours, theirs } of notes) {
-    for (const name of await tools.changed("ours")) {
-      if (name === path || !name.endsWith(".md") || name.includes(" (conflict ")) continue
-      const current = lf(await tools.read(path)), dest = await tools.read(name)
-      if (!dest) continue
-      const result = follow(codec, [lf(base), lf(ours), lf(theirs)], current, lf(dest), name, "ours")
-      if (!result) continue
-      const { old, text, conflicts, removed } = result
-      await tools.put(path, Buffer.from(old))
-      const style = dest.toString()
-      await tools.put(name, Buffer.from((style.startsWith("\uFEFF") ? "\uFEFF" : "") + (style.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text)))
-      await tools.settle(name, conflicts, theirs, { oursPath: name, theirsPath: path })
-      for (const record of tools.records) if (record.path === path) {
-        const offset = removed.reduce((at, [pos, size]) => pos < at ? at - size : at, record.from)
-        Object.assign(record, locate(old, offset, offset + record.to - record.from))
-      }
-    }
-  }
 }
