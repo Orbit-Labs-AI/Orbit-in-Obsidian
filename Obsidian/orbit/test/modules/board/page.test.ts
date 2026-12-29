@@ -72,7 +72,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("Today again", () => document.querySelector("h2")!.innerText === "Today")
   }))
 
-  test("a press on a count shows exactly so many, a second one all again; what is hidden is said in the foot", { timeout: 40_000, tags: ["board.filter", "board.hidden-said"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+  test("a press on a count shows exactly so many, a second one all again; what is hidden is said in the foot", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const shown = (count: number) => document.querySelector(".orbit-foot-line")!.textContent!.startsWith(`${count} shown`), before = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!)), count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
     await page.press("Overdue", ".orbit-page-controls")
     await page.until("only those", (count: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count)
@@ -92,7 +92,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("an empty dialog", () => document.querySelector(".orbit-dialog"))
   }))
 
-  test("the state changes at the word in the row, the foot says so, and Mod+Z takes it back", { timeout: 40_000, tags: ["board.in-place"] }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("the state changes at the word in the row, the foot says so, and Mod+Z takes it back", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).status === "backlog" && document.querySelector(`[data-id="item:0:${board.keys.get(id)}"]`))![0])
     await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=status] .orbit-editable-word`))
     await page.press("Start", ".orbit-layer")
@@ -168,7 +168,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("away again", (line: string) => !document.querySelector(line), line)
   }))
 
-  test("Delete stands apart in the menu and asks with the names of the open subtasks; Undo in the message, the trash and Restore bring them back", { timeout: 40_000, tags: ["board.show-closed"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+  test("Delete stands apart in the menu and asks with the names of the open subtasks; Undo in the message, the trash and Restore bring them back", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const [parent, child] = await page.screen.run(() => { const keys = [...board.keys], open = (id: string) => !["done", "canceled"].includes(board.get(id).status); for (const [id, key] of keys) if (open(id) && document.querySelector(`[data-id="item:0:${key}"]`)) { const below = keys.filter(([one]) => board.get(one).parent === key); const child = below.find(([one]) => open(one)); if (child) return [id, child[0]] as const } throw new Error("no such family") })
     const line = lineOf(page.key(parent)), names = { parent: (await page.get(parent)).title, child: (await page.get(child)).title }, gone = (id: string, is: boolean) => page.until(`${id} gone: ${is}`, (id: string, is: boolean) => (board.get(id) === undefined) === is, id, is)
     const remove = async () => {
@@ -295,7 +295,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     ok(Math.abs(await wide() - pulled) <= 1)
   }))
 
-  test("keys on a row: s opens its state, d its day, slash the search; nothing happens while one types", { timeout: 40_000, tags: ["board.keyboard", "board.in-place"] }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("keys on a row: s opens its state, d its day, slash the search; nothing happens while one types", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
     const [first] = await page.titles()
     const focus = () => page.screen.run((selector: string) => { document.querySelector<HTMLElement>(selector)!.focus() }, lineOf(first!))
     for (const [key, shows] of [["s", "Done"], ["d", "Due date"]] as const) {
@@ -312,7 +312,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(await page.screen.run(() => document.querySelectorAll(".orbit-layer").length), 0)
   }))
 
-  test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and the menu changes the state", { timeout: 40_000, tags: ["board.layout-list", "board.narrow"] }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
+  test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and the menu changes the state", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
       small: [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], input")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]")).map(one => ({ name: one.className, high: Math.round(one.getBoundingClientRect().height) })).filter(one => one.high < 44),
       sideways: [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length,

@@ -73,7 +73,7 @@ const tasks: Task[] = [
   { id: "t10", status: "todo", project: "extra", assignees: ["carol"], overdue: true },
 ]
 
-test("tally chip counts agree with boardRows across open, done limits, search, and ref filters", { tags: ["board.filter"] }, () => {
+test("tally chip counts agree with boardRows across open, done limits, search, and ref filters", () => {
   const chipFilters: Record<string, Readonly<Record<string, Filter>>> = {
     overdue: { overdue: [true] },
     accept: { status: ["in-review"], acceptor: [{ ref: "me" }] },
@@ -110,7 +110,7 @@ test("tally chip counts agree with boardRows across open, done limits, search, a
   assert.deepEqual(tally(tasks, source, { done: 1 }, { chips: { book: { project: ["book"] }, away: { archived: [true] } } }).chips, { book: 3, away: 1 })
 })
 
-test("the number at a value of a field is what a press on it shows, whatever the view shows of closed ones, in the order of the field", { tags: ["board.filter"] }, () => {
+test("the number at a value of a field is what a press on it shows, whatever the view shows of closed ones, in the order of the field", () => {
   const values = (view: BoardView, items = tasks) => tally(items, source, view, { fields: ["project", "assignees", "status", "missing"] }).values
   assert.deepEqual(values({}).project, [{ value: "book", label: "Book", count: 2 }, { value: "map", label: "Map", count: 1 }, { value: "extra", label: "extra", count: 1 }, { value: null, label: "No project", count: 1 }])
   assert.deepEqual(values({}).missing, [])

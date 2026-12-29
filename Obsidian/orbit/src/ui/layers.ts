@@ -127,9 +127,23 @@ class Stack {
   }
 
   #cycle(dialog: Layer, back: boolean): boolean {
-    const within = dialog.element, stops = this.both(dialog).flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
-    if (stops.length && at >= 0 && at !== (back ? 0 : stops.length - 1)) return false;
-    (stops.at(back ? -1 : 0) ?? within).focus();
+    const within = dialog.element, layers = this.both(dialog), stops = layers.flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement as HTMLElement | null;
+    if (!stops.length) { within.focus(); return true; }
+    const at = active ? stops.indexOf(active) : -1;
+    if (at >= 0) {
+      if (at !== (back ? 0 : stops.length - 1)) return false;
+      stops.at(back ? -1 : 0)!.focus();
+      return true;
+    }
+    const holder = active && layers.find(({ element }) => element.contains(active));
+    if (holder && active !== holder.element) {
+      const own = tabbable(holder.element), mask = back ? 2 : 4;
+      if (own.some(stop => (active.compareDocumentPosition(stop) & mask) !== 0)) return false;
+      const next = layers[layers.indexOf(holder) + (back ? -1 : 1)];
+      (next && tabbable(next.element).at(back ? -1 : 0) || stops.at(back ? -1 : 0))!.focus();
+      return true;
+    }
+    stops.at(back ? -1 : 0)!.focus();
     return true;
   }
 

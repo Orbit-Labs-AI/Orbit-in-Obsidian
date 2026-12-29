@@ -111,7 +111,7 @@ test("a parent steps back for its open subtask, however deep, but never when it 
   deepEqual(parts(one("a", { parent: "b", overdue: true }), one("b", { parent: "a", overdue: true })), { a: "overdue", b: "overdue" })
 })
 
-test("heads count tasks, done ones too, and a subtask that has a project of its own stands there with its whole path", { tags: ["board.layout-list"] }, () => {
+test("heads count tasks, done ones too, and a subtask that has a project of its own stands there with its whole path", () => {
   const { items, source } = reading(data("ugly")), rows = boardRows(items, source, { group: "status", done: "all", levels: true }), real = items.filter(one => one.status === "done").length
   equal(rows.groups.find(one => one.value === "done")!.count, real)
   const byProject = boardRows(items, source, taskKind.views.list), five = byProject.rows.find(one => one.kind === "item" && one.id === "task:U-005" && !one.context)
@@ -127,7 +127,7 @@ test("a finished task moved to the archive is found by asking for the archive, a
   equal(shown({ done: "all", showCanceled: true }).includes(away), false)
 })
 
-test("finished, canceled and archived tasks are each shown at a word, and counted as hidden until then", { tags: ["board.hidden-said", "board.show-closed"] }, () => {
+test("finished, canceled and archived tasks are each shown at a word, and counted as hidden until then", () => {
   const away = "task:U-001", { items, source } = reading(data("ugly"), "linche", rows => rows.map(row => row.key === away ? { ...row, archived: true } : row)), view = { ...taskKind.views.columns, levels: false }
   equal(boardRows(items, source, view).hidden.archived, 1)
   const shown = boardRows(items, source, { ...view, showArchived: true })
@@ -135,7 +135,7 @@ test("finished, canceled and archived tasks are each shown at a word, and counte
   equal(tally(items, source, { ...taskKind.views.list, showArchived: true }, { chips: { all: {} } }).chips["all"], boardRows(items, source, { ...taskKind.views.list, showArchived: true }).count)
 })
 
-test("the overdue number of a heading and of a column counts the rows that stand there, also where a task has several tags", { tags: ["board.layout-lanes"] }, () => {
+test("the overdue number of a heading and of a column counts the rows that stand there, also where a task has several tags", () => {
   const { items, source } = reading(data("ugly")), rowsOf = (view: BoardView) => {
     const asked = askedOf({ layout: "columns", ...view }), shown = boardRows(items, source, asked)
     return new Rows({ shown: { value: shown }, asked: { value: asked }, view: { value: view }, projects: { value: [] }, stay: { me: "linche" } } as never)
@@ -150,7 +150,7 @@ test("the overdue number of a heading and of a column counts the rows that stand
   }
 })
 
-for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, { tags: ["board.filter"] }, () => {
+for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, () => {
   const { items, source, known } = reading(data(name)), counts = tally(items, source, askedOf({ layout: "list" }), { fields: ["assignees"] }).values["assignees"]!
   ok(known.length > 1)
   for (const { value, count } of counts) equal(count, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
@@ -279,7 +279,7 @@ test("a task says its project where neither heading, column nor the row above it
   deepEqual(named("U-005", { layout: "list" }, true), ["task:U-001", "task:U-002", "task:U-003", "task:U-004"])
 })
 
-test("the trash asks for older ones up to what the operation gives, and offers no more than that", { tags: ["board.show-closed"] }, () => {
+test("the trash asks for older ones up to what the operation gives, and offers no more than that", () => {
   const asked = [200]
   for (let next; (next = older(asked.at(-1)!, true)) !== null;) asked.push(next)
   deepEqual([asked.at(-1), Math.max(...asked) <= limits.trash, older(200, false)], [limits.trash, true, null])

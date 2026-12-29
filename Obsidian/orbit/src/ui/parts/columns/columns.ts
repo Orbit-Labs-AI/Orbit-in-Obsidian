@@ -234,7 +234,7 @@ export const Columns = component({
     const { widths } = ui.props.peek(), now = stands.peek(), at = now.ids.indexOf(id), way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!widths || single.peek() || at < 0 || !event.shiftKey || !way && event.key !== "Enter") return false;
     if (!way) { even(at); return true; }
-    const last = at === now.ids.length - 1 && at > 0, lines = way > 0 ? [[at, STEP], ...at > 0 ? [[at - 1, -STEP]] : []] as const : now.widths[at]! - STEP < LEAST ? [] : last ? (now.spare > 0 ? [[at, -STEP], [at - 1, STEP]] as const : [[at - 1, STEP]] as const) : [[at, -STEP]] as const, name = lanes.peek().find(one => one.id === id)!.name;
+    const last = at === now.ids.length - 1 && at > 0, lines = way > 0 ? [[at, STEP], ...at > 0 ? [[at - 1, -STEP]] : []] as const : now.widths[at]! - STEP < LEAST ? [] : [last && now.spare <= 0.01 ? [at - 1, STEP] : [at, -STEP]] as const, name = lanes.peek().find(one => one.id === id)!.name;
     for (const [line, by] of lines) {
       const { widths: next } = pulled(now, line!, by!, false);
       if (Math.abs((next[id] ?? now.widths[at]!) - now.widths[at]!) < 0.1) continue;
@@ -319,6 +319,11 @@ export const Columns = component({
   }, derived(() => ways.value.steps), {
     fold() {}, enter: (id, event) => enter(id, event.metaKey || event.ctrlKey),
     key(event, id) {
+      if (cancelledDrop !== null) {
+        const dropped = cancelledDrop === id;
+        cancelledDrop = null;
+        if (dropped && (event.key === " " || event.key === "Enter")) { said.value = WORDS.back; return true; }
+      }
       const { steps: list, columnOf, places, entryOf } = ways.peek(), at = places.get(id)!, column = columnOf.get(id), entry = entryOf.get(id);
       const along = (from: number, way: 1 | -1) => { for (let next = from; list[next]; next += way) if (columnOf.get(list[next]!.id) === column) return next; return -1; };
       if (event.altKey && entry?.kind === "row" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { lift(entry); choose(event.key === "ArrowRight" ? 1 : -1); return true; }
@@ -350,12 +355,17 @@ export const Columns = component({
     const verdict = target === null ? null : target.id === current.lane ? WORDS.is : verdictOf(current.row, target.id);
     return { ...now, row: current.row, from: current.lane, to: target?.id ?? null, verdict };
   });
-  let stopMove: (() => void) | null = null;
+  let stopMove: (() => void) | null = null, keyboardLift = false, cancelledDrop: string | null = null;
   life.effect(() => {
     const now = moving.value;
     if (!now) return;
     const current = byId.value.get(now.id);
-    if (!current || !lanes.value.length || current.lane !== now.from) { stopMove?.(); moving.value = null; said.value = WORDS.back; }
+    if (!current || !lanes.value.length || current.lane !== now.from) {
+      if (keyboardLift && current && current.lane !== now.from) cancelledDrop = now.id;
+      stopMove?.();
+      moving.value = null;
+      said.value = WORDS.back;
+    }
   });
   /** Re-resolves row, target lane and verdict by ID at the moment of the act, and announces success only after onMove settles without error. */
   const move = (id: string, to: string, event: Event, expectedFrom?: string) => {
@@ -373,8 +383,10 @@ export const Columns = component({
     const current = byId.peek().get(entry.id);
     if (!ui.props.peek().onMove || stopMove || !current || !lanes.peek().length) return;
     const one = life.child();
+    keyboardLift = true;
+    cancelledDrop = null;
     stopMove = () => one.end();
-    one.own(() => { stopMove = null; moving.value = null; });
+    one.own(() => { keyboardLift = false; stopMove = null; moving.value = null; });
     moving.value = { id: entry.id, from: current.lane, to: null, x: 0, y: 0 };
     said.value = fill(WORDS.lift, { name: ui.props.peek().name(current.row) });
     one.on(ground.win.peek(), "pointerdown", () => one.end(), { capture: true });
@@ -505,7 +517,7 @@ export const Columns = component({
     if (at && !begun) {
       begun = true;
       watch();
-      life.on(at, "pointerdown", () => { carried = false; }, { capture: true });
+      life.on(at, "pointerdown", () => { carried = false; cancelledDrop = null; }, { capture: true });
       drag(ground, life, at, carry, { hold: true });
       drag(ground, life, at, stretch);
     }

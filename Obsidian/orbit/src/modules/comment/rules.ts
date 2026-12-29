@@ -35,7 +35,7 @@ const sameComment = (
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -46,8 +46,8 @@ const sameComment = (
 ): boolean =>
   !isOld(comment.$.made)
   && (!comment.$.open || !unsettled({ $: { open: comment.$.open } }, ["thread", "after", "said"]))
-  && comment.$.made.by.person === now.by.person
-  && comment.$.made.by.agent?.id === now.by.agent?.id
+  && comment.$.made.by?.person === now.by.person
+  && comment.$.made.by?.agent?.id === now.by.agent?.id
   && comment.thread === now.thread
   && comment.after === now.after
   && canonical(comment.said) === canonical(now.said);
@@ -57,7 +57,7 @@ export function sameAgain(
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -124,7 +124,8 @@ export function mayChange(
   known: (old: By, device: string) => boolean = () => false,
   device?: string,
 ): boolean {
-  const made = comment.$.made;
+  const { made } = comment.$;
+  if (!made.by || made.device === null) return false;
   if ("old" in made && made.old) return !by.agent && known(made.by, made.device);
   if (made.by.person === "me" && (device === undefined || made.device !== device)) {
     return !by.agent && known(made.by, made.device);
@@ -135,13 +136,13 @@ export function mayChange(
 export type Standing =
   | { readonly is: "open" }
   | { readonly is: "resolved" }
-  | { readonly is: "resolved-unseen"; readonly by: By; readonly at: string };
+  | { readonly is: "resolved-unseen"; readonly by?: By; readonly at?: string };
 
 export function standingOf(thread: { readonly resolved: Thread["resolved"]; readonly $: { readonly open: readonly Open[] } }): Standing {
   if (thread.resolved) return { is: "resolved" };
   const asked = thread.$.open.find(one => one.is === "in-question" && one.field === "resolved" && one.value === true);
   return asked && "wrote" in asked
-    ? { is: "resolved-unseen", by: asked.wrote.by, at: asked.wrote.at }
+    ? { is: "resolved-unseen", ...asked.wrote.by && { by: asked.wrote.by }, ...asked.wrote.at !== undefined && { at: asked.wrote.at } }
     : { is: "open" };
 }
 

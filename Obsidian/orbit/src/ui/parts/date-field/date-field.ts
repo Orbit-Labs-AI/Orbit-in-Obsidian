@@ -40,6 +40,7 @@ export type DateSlipSpec = {
   readonly onCommit: (day: Day, time: string, repeat: string) => void;
   readonly onClear: () => void;
   readonly onClose: (reason?: "done" | "closed" | "escape") => void;
+  readonly onBindCommit?: (commit: () => void) => void;
 };
 
 export const DateSlip = component({
@@ -171,6 +172,18 @@ export const DateSlip = component({
       onClose("done");
     }
   };
+
+  const commitPending = () => {
+    const { today, onCommit } = ui.props.peek().spec;
+    const parsed = parseNaturalDate(typed.peek(), today);
+    const hasParsed = Boolean(parsed && "value" in parsed);
+    if (!dayTouched && !timeTouched && !repeatTouched && !hasParsed) return;
+    const chosen = hasParsed ? (parsed as { readonly value: Day }).value : pendingDay.peek();
+    if (!chosen || !isDay(chosen) || !inRange(chosen)) return;
+    onCommit(chosen, pendingTime.peek(), currentRepeatString());
+  };
+
+  ui.props.peek().spec.onBindCommit?.(commitPending);
 
   const applyAll = () => {
     const { today, onCommit, onClose } = ui.props.peek().spec;
@@ -472,10 +485,12 @@ export const DateField = component({
     if (p.locked || !triggerRef.current) return;
     if (layer?.open) return layer.close("closed");
     const baseToday = p.today && isDay(p.today) ? p.today : todayDay();
+    let commitPending: (() => void) | null = null;
     const opened = openLayer(ui.ground, ui.life, {
       kind: "popover",
       anchor: triggerRef.current,
-      onClose: () => {
+      onClose: reason => {
+        if (reason === "outside") commitPending?.();
         if (layer === opened) { layer = null; open.value = false; }
       },
       draw: l => {
@@ -483,6 +498,7 @@ export const DateField = component({
         return createElement(DateSlip, {
           spec: {
             label: cur.label,
+            onBindCommit: fn => { commitPending = fn; },
             savedDate: cur.value.value,
             savedTime: cur.time?.value ?? "",
             savedRepeat: cur.repeat?.value ?? "",
