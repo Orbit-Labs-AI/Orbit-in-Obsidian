@@ -7,7 +7,7 @@
   .orbit-field-frame[data-framed] > .orbit-field-frame-control:focus-within {
     border-block-end-color: var(--orbit-here);
     /* A shadow would draw a hair at both sides where the field stands on half a pixel. */
-    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
+    background: linear-gradient(var(--orbit-here) 0 0) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-field-frame[data-framed][data-wrong] > .orbit-field-frame-control {

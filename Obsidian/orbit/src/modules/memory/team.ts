@@ -3,7 +3,7 @@ import { commentModule, comments, threads } from "../../contracts/comment.ts";
 import { decisionModule, decisions } from "../../contracts/decision.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
-  createEntry, endCopy, entries, lendEntries, memoryRefusals, sharedRights, shareEntry, unshareEntry, type Memory, type MemoryKey, type Source,
+  canRemoveEntry, createEntry, endCopy, entries, lendEntries, memoryRefusals, shareEntry, unshareEntry, type Memory, type MemoryKey, type Source,
 } from "../../contracts/memory.ts";
 import { projectModule, projects } from "../../contracts/project.ts";
 import { taskModule, tasks } from "../../contracts/task.ts";
@@ -12,19 +12,19 @@ import { fileOfPlace } from "../../shared/passage/rules.ts";
 import { refuse } from "./about.ts";
 import { checkVersions, missing } from "./entries.ts";
 
-export function canForget(row: Memory, person: string, maintains: boolean) {
-  return row.$.private || sharedRights.forget.some(role =>
-    role === "author" ? row.$.made.by?.person === person : role === "about" ? row.about.includes("person:" + person) : maintains);
+export function canForget(row: Memory, person: string, _maintains?: boolean) {
+  return canRemoveEntry(row, { person });
 }
 
 export const mayChangeEntry: MayChange<typeof entries> = (change, by) => {
   const denied = { yes: false, code: "not-allowed", says: memoryRefusals["not-author"] } as const;
   if (change.is === "create") return change.set.lent ? denied : { yes: true };
   if (change.is === "change") {
+    if (change.field === "merged" && !canRemoveEntry(change.before, by)) return denied;
     if (change.field === "lent" && change.new && (!change.before.$.private || by.agent || by.restores)) return denied;
     return { yes: true };
   }
-  return canForget(change.before, by.person, by.maintains) ? { yes: true } : denied;
+  return canRemoveEntry(change.before, by) ? { yes: true } : denied;
 };
 
 type Turn = Eye & Speaker & { readonly key: string };
@@ -61,7 +61,7 @@ export function teamEntries(context: Context) {
     const row = turn.get(entries, entry);
     if (!row) throw missing();
     if (row.$.private !== share) return refuse("not-moved");
-    if (!share && row.$.made.by?.person !== context.me) return refuse("not-author");
+    if (!canRemoveEntry(row, turn.by)) return refuse("not-author");
     checkVersions(row);
     const key = digest(JSON.stringify([turn.key, entry, row.$.revision, share]));
     const details = share ? input.details : (await turn.text(entries, entry, "details")).text;

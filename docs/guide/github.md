@@ -16,7 +16,7 @@ Press **Disconnect** to remove the saved token and delete the local copies on th
 
 In the **GitHub** tab, choose a **Project** and pick a **GitHub repository**, or press **Add repository** and enter `owner/name` (for example, `Orchard/Guide`). A project can list up to 50 repositories; capitalization does not change which repository is matched. Orbit remembers your last selected project on this device.
 
-Use **Search title, number, author or label** to narrow the list, then filter by **Type** (**All**, **Issues**, **Pull requests**) and **State** (**All**, **Open**, **Closed**, **Merged**). Filtering by **Closed** includes merged pull requests. Pull requests show their check status (**No checks**, **Unknown**, **Pending**, **Checks passed**, or **Checks failed**).
+Choose **Pull requests** or **Issues**, then use **Search title, number, author or label** to narrow the list. Select **Open**, **Closed**, or **Merged** to filter by state. Select the active filter again to show all states. **Closed** includes merged pull requests. Pull requests show their check status (**No checks**, **Unknown**, **Pending**, **Checks passed**, or **Checks failed**).
 
 ## Read it, and tie it to a task
 

@@ -37,7 +37,7 @@ const says = (words: Words | null | undefined, zh: string | RegExp, en: string |
   assert.ok(words, `nothing is said; expected ${en}`);
   for (const [at, wanted] of [zh, en].entries()) if (typeof wanted === "string") assert.equal(words[at], wanted); else assert.match(words[at]!, wanted);
 };
-const all = (one: PageSays) => [one.lead, ...one.bars.map(bar => bar.text), ...one.agents.map(row => row.beside), ...one.elsewhere.map(row => row.beside), ...[...one.devices, ...one.removed, ...one.earlier].flatMap(row => [row.beside, ...row.notes])].filter(words => words !== null);
+const all = (one: PageSays) => [one.lead, one.diagnostics, ...one.bars.map(bar => bar.text), ...one.agents.map(row => row.beside), ...one.elsewhere.map(row => row.beside), ...[...one.devices, ...one.removed, ...one.earlier].flatMap(row => [row.beside, ...row.notes])].filter(words => words !== null);
 
 test("somebody alone reads that he uses the vault, his agent and his device, and nothing about other devices", { tags: ["identity.overview"] }, async t => {
   const [mac] = await seats(t, "Mac") as [Seat];
@@ -46,6 +46,7 @@ test("somebody alone reads that he uses the vault, his agent and his device, and
   assert.deepEqual([now.bars, now.elsewhere, now.removed, now.earlier], [[], [], [], []]);
   assert.deepEqual(now.agents.map(({ name, beside, turn }) => [name, beside, turn]), [["AlphainO", null, null]]);
   assert.deepEqual(now.devices.map(({ row, beside, notes }) => [row.name, beside[1], notes]), [["Mac", "This device", []]]);
+  says(now.diagnostics, new RegExp(`^核对码 ${mac.identity.here().code}，1 台设备，1 个 Agent$`), new RegExp(`^Code ${mac.identity.here().code}, 1 device, 1 agent$`));
 });
 
 test("each step that the page names is the one that is missing: a request is refused before it and starts after the last one", { tags: ["identity.trust", "identity.agents", "identity.overview"] }, async t => {
@@ -54,7 +55,7 @@ test("each step that the page names is the one that is missing: a request is ref
 
   let now = await page(mac);
   says(now.lead, "你在这台设备上使用这个仓库。“iPad”也在用它，是你的吗？", "You use this vault on this device. iPad uses it too. Is it yours?");
-  says(line(now, "iPad").notes[0], /“iPad”.*核对码/, /on iPad: it must show the same code/);
+  says(line(now, "iPad").notes[0], /“iPad”.*核对码/, /code matches what iPad shows/);
   assert.equal(now.agents[0]!.turn, null, "nobody could ask it yet");
 
   await yes(mac, pad);
@@ -62,7 +63,7 @@ test("each step that the page names is the one that is missing: a request is ref
   says(now.lead, "你在 2 台设备上使用这个仓库。", "You use this vault on 2 devices.");
   const code = mac.identity.here().code!, step = line(now, "iPad").notes;
   assert.equal(step.length, 1);
-  says(step[0], /^还差一步，在“iPad”上：.*确认这台设备/, /^One step left, on iPad: .*confirm this device/);
+  says(step[0], /^还差一步：在“iPad”上点一下，它已在那里等你/, /^One step left: press once on iPad, it waits there for you/);
   for (const words of step[0]!) assert.ok(words.includes(code), words);
   says(step[0], /还要在上面按“开始接受”。$/, /also press “Allow requests” above\.$/);
   assert.doesNotMatch(step[0]![1], /Then you can ask/);
@@ -91,7 +92,7 @@ test("agents elsewhere are named only when one of them may be asked; until then 
   let now = await page(mac);
   assert.equal(await asked(), "waiting");
   assert.deepEqual(now.elsewhere, [], "iPad does not know this device yet");
-  assert.match(line(now, "iPad").notes[0]![1], /^One step left, on iPad/);
+  assert.match(line(now, "iPad").notes[0]![1], /^One step left: press once on iPad/);
 
   await yes(pad, mac);
   await meet(mac, pad);
@@ -161,7 +162,7 @@ test("a removed device has one row; below it stand, with both names, only those 
   const notes = Object.fromEntries(now.removed[0]!.notes.map(note => [note[1].split(" ")[0], note]));
   assert.deepEqual(Object.keys(notes).sort(), ["Air", "iPhone"]);
   says(notes.iPhone, "“iPhone”还接受“iPad”，下次同步后停止。着急的话，在“iPhone”上也移除它。", "iPhone still lets iPad in until its next sync. If it is urgent, remove iPad on iPhone too.");
-  says(notes.Air, "“Air”还接受“iPad”，而且不会自己停止，因为它没有确认这台设备。请在“Air”上移除“iPad”。", "Air still lets iPad in and won’t stop by itself, because it hasn’t confirmed this device. Remove iPad on Air.");
+  says(notes.Air, "“Air”还接受“iPad”，因为它没有确认这台设备；在“Air”上点一下移除即可。", "Air still lets iPad in because it hasn’t confirmed this device; press once on Air to remove it.");
   assert.equal(await phone.is(pad), "mine", "it is true of the phone");
   assert.equal(await air.is(pad), "mine");
   await meet(mac, phone, air);

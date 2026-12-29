@@ -484,7 +484,7 @@ export async function changePerson(
   if (target.kind === "new" || target.kind === "fresh" || (target.kind === "adopt" && target.mode === "team")) {
     const words = target.kind === "adopt" ? target.person : undefined;
     const damagedTeam = target.kind !== "new" && target.mode === "team";
-    const retired = { ...retireCurrent(), ...(damagedTeam && { quarantined: true as const }) };
+    const retired = retireCurrent();
     const existingIds = new Set(list.map(p => p.id));
     let id = randomHex(32);
     while (existingIds.has(id)) id = randomHex(32);
@@ -496,7 +496,10 @@ export async function changePerson(
       id, prefix, lastDay: day, groups: [], ...(words?.name && { name: words.name }),
       ...(devRef && { device: devRef }), ...(dev.former && { former: dev.former }),
     };
-    const nextList = list.map((p, i) => (i === currentIdx ? retired : p));
+    const nextList = list.map((p, i): StoredPerson => {
+      const entry = i === currentIdx ? retired : p;
+      return damagedTeam ? { ...entry, quarantined: true as const } : entry;
+    });
     nextList.push(added);
     const nextRoster: Roster = { present: id, list: nextList };
     put.set(prefix + "device", dev);
