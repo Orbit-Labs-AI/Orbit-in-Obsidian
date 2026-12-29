@@ -21,8 +21,9 @@ const layered = (of: Setting) => {
 /** Which layer decides about a value: this device before me, me before the team. */
 export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { setting(of: any): any; say?(name: Name): string }, of: Setting<T>, team: boolean, identity?: IdentityReads): SettingExplain<T> {
   const { module, value } = layered(of), mine = personSettings(module, stay.workspace.kind === "solo", stay.me);
+  const teamOnly = team && of.for === "team" && of.when?.role === "maintainer";
   const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
-  const found = layers.find(([, from, id]) => id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
+  const found = layers.find(([scope, from, id]) => (!teamOnly || scope === "team") && id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
   const wrote = found && stay.wrote(found[1] as typeof settings, found[2]!, "values", of.id);
   const by = authorOf(wrote), at = writtenAt(wrote);
   const label = wrote && by ? authorLabel(nameAuthor(wrote, {
@@ -38,7 +39,7 @@ export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { set
       ? { kind: "agent", id: by.agent.id, owner: by.person, ...(displayName ? { name: displayName } : {}) }
       : { kind: "person", id: by.person, ...(displayName ? { name: displayName } : {}) },
   } : null;
-  return { value: stay.setting(of), from: found?.[0] ?? "normal", locked: false, wrote: stamp, ...team && suggested !== null && found?.[0] !== "team" ? { team: suggested as T } : {} };
+  return { value: teamOnly ? suggested ?? of.normal : stay.setting(of), from: found?.[0] ?? "normal", locked: false, wrote: stamp, ...team && suggested !== null && found?.[0] !== "team" ? { team: suggested as T } : {} };
 }
 
 const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
