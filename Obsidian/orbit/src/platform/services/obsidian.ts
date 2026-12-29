@@ -50,11 +50,13 @@ import { createObsidianProcesses, type ProcessesController } from "./processes.t
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
 import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
@@ -313,6 +315,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
+    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);

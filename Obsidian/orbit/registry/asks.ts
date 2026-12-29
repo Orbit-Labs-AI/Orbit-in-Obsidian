@@ -159,6 +159,8 @@ export const stays = [
   { kind: "operation", id: "task.import-tasks-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
   { kind: "operation", id: "task.set-acceptor", gate: "never", zone: "work", rule: "rights", why: "Transfers final-act acceptance authority on a task to another member." },
   { kind: "operation", id: "task.set-permission", gate: "asks", zone: "work", rule: "rights", why: "Widens who may edit a task." },
+  { kind: "operation", id: "template.keep-run", gate: "never", zone: "content", rule: "internal", why: "Keeps on this device how far a template run got, for recovery and undo; only the module itself calls it." },
+  { kind: "operation", id: "template.undo", gate: "asks", zone: "content", rule: "only-person-knows", why: "Moves a note created from a template to the trash and reverses its tasks; an agent asks the person first." },
   { kind: "operation", id: "transfer.handback", gate: "never", zone: "core", rule: "irreversible", why: "Disables Orbit, restores the legacy plugin list outside the undoable store, and reloads Obsidian." },
   { kind: "operation", id: "transfer.keep-both", gate: "never", zone: "core", rule: "only-person-knows", why: "Resolves an ambiguous legacy duplicate-ID collision by importing the second record under a new ID." },
   { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },

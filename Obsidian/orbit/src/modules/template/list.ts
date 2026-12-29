@@ -1,0 +1,198 @@
+import { fileRegister } from "../../contracts/document.ts";
+import { folderSetting, templateHost, type TemplateHost } from "../../contracts/template.ts";
+import { files, Refusal, type Context, type Eye, type Files } from "../../kernel/index.ts";
+import { hash } from "../../shared/markdown/units.ts";
+import { createMatchIndex } from "../../shared/match/index.ts";
+import { parseTemplate, type ParsedTemplate } from "./read.ts";
+
+const NO_TEMPLATE = { zh: "没有这个模板。", en: "There is no such template." };
+const SEVERAL = { zh: "有几个同名模板，请写路径。", en: "Several templates have this name; give the path." };
+
+export const cleanPath = (raw: string) => raw.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+export const templateBaseName = (path: string) => path.replace(/^.*\//, "").replace(/\.md$/i, "");
+
+export const fallbackTemplateHost: TemplateHost = {
+  folders: [],
+  dayFormat: "YYYY-MM-DD",
+  timeFormat: "HH:mm",
+  ofFolders: {},
+  write(at, format) {
+    const d = new Date(at);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return (format || "YYYY-MM-DD")
+      .replaceAll("YYYY", String(d.getFullYear()).padStart(4, "0"))
+      .replaceAll("MM", pad(d.getMonth() + 1))
+      .replaceAll("DD", pad(d.getDate()))
+      .replaceAll("HH", pad(d.getHours()))
+      .replaceAll("mm", pad(d.getMinutes()))
+      .replaceAll("ss", pad(d.getSeconds()));
+  },
+};
+
+export function getTemplateHost(context: Context): TemplateHost {
+  return context.has(templateHost) ? context.use(templateHost) : fallbackTemplateHost;
+}
+
+export function resolveTemplateFolder(context: Context): string | null {
+  const configured = cleanPath(context.setting(folderSetting));
+  if (configured) return configured;
+  const host = getTemplateHost(context);
+  for (const folder of host.folders) {
+    const cleaned = cleanPath(folder);
+    if (cleaned) return cleaned;
+  }
+  return null;
+}
+
+function canReadPath(context: Context, path: string, eye: Eye): boolean {
+  let allowed = true;
+  const stop = context.items(fileRegister, items => {
+    const reg = items[0]?.code;
+    if (!reg) return;
+    const priv = reg.privacy(path, eye);
+    if (priv === "private" && !eye.readPrivate()) allowed = false;
+  });
+  stop();
+  return allowed;
+}
+
+export function listTemplatePaths(context: Context, store: Files, eye: Eye): { readonly folder: string | null; readonly paths: readonly string[] } {
+  const folder = resolveTemplateFolder(context);
+  if (!folder) return { folder: null, paths: [] };
+  const prefix = folder + "/";
+  const paths: string[] = [];
+  for (const info of store.all()) {
+    if (info.folder || !info.path.endsWith(".md")) continue;
+    if (!info.path.startsWith(prefix)) continue;
+    if (!canReadPath(context, info.path, eye)) continue;
+    paths.push(info.path);
+  }
+  paths.sort((a, b) => a.localeCompare(b));
+  return { folder, paths };
+}
+
+export interface LoadedTemplate {
+  readonly path: string;
+  readonly name: string;
+  readonly raw: string;
+  readonly version: string;
+  readonly parsed: ParsedTemplate;
+  readonly includes: ReadonlyMap<string, string>;
+}
+
+async function preloadIncludes(
+  context: Context,
+  store: Files,
+  eye: Eye,
+  folder: string | null,
+  raw: string,
+  loaded: Map<string, string>,
+  depth: number,
+): Promise<void> {
+  if (depth >= 5) return;
+  const includeRe = /tp\.file\.include\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
+  for (const match of raw.matchAll(includeRe)) {
+    const target = match[1]!.replace(/^\[\[|\]\]$/g, "").trim();
+    if (!target || loaded.has(target)) continue;
+    const candidate = findSingleTemplatePath(context, store, eye, folder, target);
+    if (!candidate) continue;
+    const text = await store.read(candidate).catch(() => null);
+    if (text === null) continue;
+    loaded.set(target, text);
+    await preloadIncludes(context, store, eye, folder, text, loaded, depth + 1);
+  }
+}
+
+function findSingleTemplatePath(context: Context, store: Files, eye: Eye, folder: string | null, query: string): string | null {
+  const cleaned = cleanPath(query);
+  const withExt = cleaned.endsWith(".md") ? cleaned : cleaned + ".md";
+  if (store.get(withExt) && !store.get(withExt)!.folder && canReadPath(context, withExt, eye)) return withExt;
+  if (folder) {
+    const inFolder = `${folder}/${withExt}`;
+    if (store.get(inFolder) && !store.get(inFolder)!.folder && canReadPath(context, inFolder, eye)) return inFolder;
+  }
+  const { paths } = listTemplatePaths(context, store, eye);
+  const low = templateBaseName(withExt).toLowerCase();
+  const hits = paths.filter(p => templateBaseName(p).toLowerCase() === low);
+  return hits.length === 1 ? hits[0]! : null;
+}
+
+export function resolveTemplatePath(context: Context, store: Files, eye: Eye, which: string): string {
+  const cleaned = cleanPath(which);
+  if (!cleaned) throw new Refusal("no-template", NO_TEMPLATE);
+  const withExt = cleaned.endsWith(".md") ? cleaned : cleaned + ".md";
+
+  const direct = store.get(withExt);
+  if (direct && !direct.folder && canReadPath(context, withExt, eye)) return withExt;
+
+  const { folder, paths } = listTemplatePaths(context, store, eye);
+  if (folder) {
+    const inFolder = `${folder}/${withExt}`;
+    const found = store.get(inFolder);
+    if (found && !found.folder && canReadPath(context, inFolder, eye)) return inFolder;
+  }
+
+  const targetName = templateBaseName(withExt).toLowerCase();
+  const matches = paths.filter(p => templateBaseName(p).toLowerCase() === targetName);
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) throw new Refusal("several", SEVERAL);
+  throw new Refusal("no-template", NO_TEMPLATE);
+}
+
+export async function loadTemplate(context: Context, eye: Eye, which: string): Promise<LoadedTemplate> {
+  const store = context.use(files);
+  const path = resolveTemplatePath(context, store, eye, which);
+  const raw = await store.read(path).catch(() => { throw new Refusal("no-template", NO_TEMPLATE); });
+  const folder = resolveTemplateFolder(context);
+  const includes = new Map<string, string>();
+  await preloadIncludes(context, store, eye, folder, raw, includes, 0);
+  const parsed = parseTemplate(raw, target => includes.get(target) ?? null);
+  return {
+    path,
+    name: templateBaseName(path),
+    raw,
+    version: hash(raw, 10),
+    parsed,
+    includes,
+  };
+}
+
+export async function listVaultTemplates(context: Context, eye: Eye, words?: string) {
+  const store = context.use(files);
+  const { folder, paths } = listTemplatePaths(context, store, eye);
+  const rows: {
+    readonly template: string;
+    readonly name: string;
+    readonly about?: string;
+    readonly blanks: number;
+    readonly tasks: number;
+    readonly left: number;
+  }[] = [];
+
+  for (const path of paths.slice(0, 2_000)) {
+    const raw = await store.read(path).catch(() => null);
+    if (raw === null) continue;
+    const parsed = parseTemplate(raw);
+    rows.push({
+      template: path,
+      name: templateBaseName(path),
+      ...(parsed.about ? { about: parsed.about } : {}),
+      blanks: parsed.blanks.length,
+      tasks: parsed.tasks.length,
+      left: parsed.left.length,
+    });
+  }
+
+  const query = words?.trim();
+  if (!query) return { folder, templates: rows };
+
+  const index = createMatchIndex(rows.map(row => ({
+    id: row.template,
+    name: row.name,
+    ...(row.about ? { altName: row.about } : {}),
+    oldNames: [row.template],
+    data: row,
+  })));
+  const hits = index.search(query).map(hit => hit.entry.data!);
+  return { folder, templates: hits };
+}

@@ -1,0 +1,73 @@
+import { patchNote, type ManagedNotes } from "../../contracts/docmodel.ts";
+import { keepRun, templateRuns, undoTemplate } from "../../contracts/template.ts";
+import { files, Refusal, undo, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
+
+const NO_RUN = { zh: "这台设备上没有这次套用的记录。", en: "This device doesn't know of this use." };
+const BUSY = { zh: "暂时无法写入这篇笔记。", en: "The note can't be written at this moment." };
+
+export function createUndoer(context: Context, getManaged: () => ManagedNotes | undefined) {
+  return async (
+    input: Of<typeof undoTemplate["input"]>,
+    turn: Eye & Speaker,
+  ): Promise<Of<typeof undoTemplate["output"]>> => {
+    const row = context.own.get(templateRuns, input.run);
+    if (!row || row.state === "back") throw new Refusal("no-run", NO_RUN);
+
+    let undoneTasks = 0;
+    const keptTasks: Key<"task">[] = [];
+
+    for (let i = row.acts.length - 1; i >= 0; i--) {
+      const act = row.acts[i]!;
+      const taskKey = row.tasks[i];
+      try {
+        await turn.call(undo, { act });
+        undoneTasks++;
+      } catch {
+        if (taskKey) keptTasks.push(taskKey);
+      }
+    }
+
+    const managed = getManaged();
+    if (!managed) throw new Refusal("busy", BUSY);
+
+    let noteOutcome: "gone" | "kept" = "kept";
+    const current = await managed.read({ file: row.path }, turn).catch(() => null);
+    if (!current) {
+      noteOutcome = "gone";
+    } else if (current.version === row.version) {
+      if (row.isNew) {
+        const store = context.use(files);
+        await store.trash(row.path);
+        noteOutcome = "gone";
+      } else if (row.back.length) {
+        try {
+          await turn.call(patchNote, { file: row.path, since: row.version, edits: [...row.back] });
+          noteOutcome = "gone";
+        } catch {
+          noteOutcome = "kept";
+        }
+      }
+    }
+
+    await context.own.call(keepRun, {
+      run: input.run,
+      template: row.template,
+      path: row.path,
+      isNew: row.isNew,
+      ...(row.was ? { was: row.was } : {}),
+      version: row.version,
+      back: [...row.back],
+      acts: [...row.acts],
+      tasks: [...row.tasks],
+      state: "back",
+      at: row.at ?? new Date(context.now()).toISOString(),
+    });
+
+    return {
+      path: row.path,
+      note: noteOutcome,
+      tasks: undoneTasks,
+      kept: keptTasks,
+    };
+  };
+}
