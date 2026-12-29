@@ -368,7 +368,7 @@
     padding: 0 0 4px;
   }
 
-  .orbit-thread[data-look="exchange"] .orbit-thread-item:not(:nth-child(2)) > .orbit-thread-entry[data-author="me"] {
+  .orbit-thread[data-look="exchange"] .orbit-thread-item:not([data-first]) > .orbit-thread-entry[data-author="me"] {
     padding-block-start: 24px;
   }
 
