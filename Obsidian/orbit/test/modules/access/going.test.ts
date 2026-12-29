@@ -16,6 +16,7 @@ const mine = (id: string) => id === "decision:my-vote";
 
 test("only an independent vote of the writer passes; prose, quoted blocks, changed endings and a surrounding code fence stop it", { tags: ["access.vote-block"] }, () => {
   assert.ok(voteOnly(block, mine));
+  assert.ok(voteOnly("```orbit\ndecision:\nid: decision:my-vote\n```", mine));
   assert.ok(voteChange("Note\n", "Note\n\n" + block, mine));
   assert.ok(voteChange("Note\n\n" + block, "Note\n", mine));
   for (const addition of [block + "more", "> " + block, block.replace("my-vote", "foreign")])

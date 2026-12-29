@@ -6,7 +6,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { minimalChange, type MarkdownTree } from "../../shared/markdown/tree.ts";
 import { readYaml } from "../../shared/markdown/yaml.ts";
 import { banner } from "../../shared/merge/old/review.ts";
-import { plain } from "../../shared/old.ts";
+import { decisionKey, oldDecisionKey } from "../../shared/decision-key.ts";
 import type { People } from "./judge.ts";
 
 export const uncertain: People = { owner: null, authors: [], unclear: true };
@@ -37,13 +37,10 @@ export function ownsVote(look: Pick<Look, "get" | "deleted">, by: By) {
 type Owns = ReturnType<typeof ownsVote>;
 
 export function voteOnly(text: string, owns: Owns, adding = true) {
-  const match = /^[\r\n]*```orbit-(?:decision|choice)[ \t]*\r?\n([^\r\n]+)\r?\n```[ \t]*[\r\n]*$/.exec(text);
-  if (!match || match[1]!.length > 512) return false;
-  let data: unknown;
-  try { data = JSON.parse(match[1]!); } catch { return false; }
-  if (!plain(data) || Object.keys(data).length !== 1 || typeof data.id !== "string") return false;
-  const id = data.id.replace(/^decision:/, "");
-  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,180}$/.test(id) && owns(`decision:${id}`, adding);
+  const modern = /^[\r\n]*```orbit\r?\ndecision:[ \t]*\r?\nid:[ \t]*(decision:[\w.-]+)\r?\n```[ \t]*[\r\n]*$/.exec(text);
+  const old = /^[\r\n]*```orbit-(?:decision|choice)[ \t]*\r?\n([^\r\n]+)\r?\n```[ \t]*[\r\n]*$/.exec(text);
+  const id = modern ? decisionKey(modern[1]) : old && oldDecisionKey(old[1]!, true);
+  return !!id && owns(id, adding);
 }
 
 export function voteChange(before: string, after: string, owns: Owns) {
