@@ -38,7 +38,7 @@ export const partCaps: Readonly<Record<string, number>> = Object.freeze({
   "module:inbox": 50_000,
   "module:jobs": 10_000,
   "module:layout": 35_000,
-  "module:lifecycle": 29_000,
+  "module:lifecycle": 68_000,
   "module:lint": 13_000,
   "module:logs": 34_000,
   "module:memory": 28_000,

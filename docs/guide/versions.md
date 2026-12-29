@@ -19,7 +19,7 @@ Choose **With previous** to see what changed in the version you picked. **Highli
 
 To recover the paragraph, choose **With note now**. Find the passage in the comparison and choose the earlier wording there. Check the changes in one column with **Inline** or side by side with **Split**.
 
-Use **Restore this version** only if you want the whole note back as it was. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, press **Refresh** and compare again before restoring.
+Choose **Restore this version** only to restore the entire note. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, press **Refresh** and compare again before restoring.
 
 ## Where versions come from
 
