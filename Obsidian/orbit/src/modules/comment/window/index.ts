@@ -60,6 +60,7 @@ type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
 const both = ({ zh, en }: Name): Words => [zh, en];
+const writeKey = (about: Around["about"], on: Key) => about(on)?.key ?? on;
 
 function windowOf(
   { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf }: Around,
@@ -113,7 +114,7 @@ function windowOf(
 
   const credit = derived(() => creditFor(stay.by, device, identity, extraIds));
   const canWrite = (row: ThreadRow, change: DiscussionChange = "content") =>
-    matchesScope(privacy(about(row.on)?.key ?? row.on, change), row, change) && matchesScope(privacy(row.on, change), row, change);
+    matchesScope(privacy(writeKey(about, row.on), change), row, change) && matchesScope(privacy(row.on, change), row, change);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
     return parent && row.$.private === parent.$.private && canWrite(parent, "visibility") && canRestoreComment(row, stay.by, credit.value);
@@ -339,7 +340,8 @@ function windowOf(
       ...unsent.map(({ selection, preview }) => h(ItemLink, { key: selection, title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => { writing.value = selection; } })));
   };
 
-  const notePage = (aboutKey: Key): Child => {
+  const notePage = (requested: Key): Child => {
+    const aboutKey = writeKey(about, requested);
     const viewOf = views(), goneThreads: Child[] = [], visibleThreads: { readonly row: ThreadRow; readonly first: CommentRow }[] = [], goneComments: CommentRow[] = [];
     const keys = about(aboutKey)?.keys;
     for (const row of all.value) {
@@ -404,7 +406,7 @@ function windowOf(
     }
     const visibleComments = view.visible;
     const standing = standingOf(row).is, resolved = standing === "resolved";
-    const target = about(row.on)?.key ?? row.on, scope = privacy(target), writable = canWrite(row);
+    const target = writeKey(about, row.on), scope = privacy(target), writable = canWrite(row);
     const canPoint = writable && scope === "shared";
     const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
@@ -448,14 +450,15 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 };
 
 export interface Shell {
+  readonly about: Around["about"];
   /** The open note and what is selected in it, taken at the moment of asking. */
   here(): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open }: Shell) => ({
+export const commentWindow = ({ here, open, about: locate }: Shell) => ({
   async openNew({ on }: { readonly on?: Key | null }) {
-    const about = on ? { on } : await here();
+    const about = on ? { on: writeKey(locate, on) } : await here();
     if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(about);
     return { shown: "here" } as const;

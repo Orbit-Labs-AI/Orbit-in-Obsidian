@@ -104,7 +104,11 @@ test("a live draft keeps its passage through other selections and a missing pass
   const h = await createHarness({ seed: 32, withAnchors: true });
   try {
     await h.open();
-    const { me } = h.device.orbit, input = { file: "file:note000001" as const, reads: [read("fee")] };
+    const { me } = h.device.orbit;
+    h.services.files.put(NOTE_A, NOTE_BODY);
+    h.services.files.flush();
+    const { out: { file } } = await h.world.finish(me.call(ensureFile, { path: NOTE_A }));
+    const input = { file, reads: [{ ...read("fee"), place: `${file}/p/abc` }] };
     const first = (await h.world.finish(me.call(setSelection, input))).out.selection;
     const missing = "selection:lost123456";
     for (const selection of [first, missing] as const) {
@@ -464,6 +468,26 @@ test("after moving a note into Private only deletion, restoration and their undo
   const changes = log("log/").split("\n").filter(line => !common.has(line)).join("\n");
   assert.ok(changes.includes(comment) && changes.includes(thread) && changes.includes(hidden.act!) && changes.includes(removed.act!));
   for (const token of [path, "Sealed plans", body, "A private word", NOTE_BODY, mine, secret.comment, secret.thread]) assert.ok(!changes.includes(token));
+});
+
+test("opening all discussions from a former key uses today's write key, not the old discussion's key", { tags: ["comment.follow-note", "comment.write"] }, async t => {
+  const h = await createHarness(), path = "Private/Back.md";
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { me } = h.device.orbit;
+  const old = (await h.world.finish(me.call(ensureFile, { path: NOTE_A }))).out.file;
+  const { thread } = (await h.world.finish(me.call(createComment, { on: { item: old }, text: "Before" }))).out;
+  h.services.files.rename(NOTE_A, path, { is: "other" });
+  h.services.files.flush();
+  await h.world.run();
+  const current = (await h.world.finish(me.call(ensureFile, { path }))).out.file;
+  assert.notEqual(old, current);
+  const original = me.get(threads, thread)!.on;
+  await h.world.finish(me.call(openNew, { on: original }));
+  assert.equal((h.openedDialogs.at(-1)?.input as { on: string }).on, current);
+  assert.equal(me.get(threads, thread)?.on, old);
 });
 
 test("solo registered note supports rapid double-send, reply, resolve, reopen, restart, @ text isolation, and leaves note untouched", async () => {
