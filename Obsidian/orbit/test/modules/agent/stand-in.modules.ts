@@ -10,6 +10,7 @@ import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { exportModule } from "../../../src/contracts/export.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule } from "../../../src/contracts/mention.ts";
 import { modelModule } from "../../../src/contracts/model.ts";
@@ -78,6 +79,7 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: exportModule, load: () => import("../../../src/modules/export/index.ts") },
+  { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
   { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
   { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
   { of: modelModule, load: () => import("../../../src/modules/model/index.ts") },
