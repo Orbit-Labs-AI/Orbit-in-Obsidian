@@ -22,7 +22,7 @@ import {
   type StartupEntry,
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
-import { screens, type Screens } from "../../../src/ui/index.ts";
+import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import {
   closedCoreTabs,
@@ -36,7 +36,7 @@ import { Device, World } from "../../kit/world/world.ts";
 
 function fakeScreens(getOrbit: () => Orbit): Screens {
   return {
-    host: { language: { value: "en", peek: () => "en" } as never, report: () => {}, life: { ended: false } as never } as never,
+    host: { language: signal<"en" | "zh">("en"), report: () => {}, life: { ended: false } as never } as never,
     stay: signal => { const orbit = getOrbit(); return orbit.stay(orbit.me, signal); },
     again() {},
     pressed: () => undefined,

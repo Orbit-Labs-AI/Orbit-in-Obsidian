@@ -46,7 +46,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 }
 
 interface Options {
-  readonly language: "en" | "zh";
+  readonly language: () => "en" | "zh";
   readonly clock: Clock;
   readonly device: HostDevice;
   readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
@@ -58,7 +58,7 @@ interface Options {
 async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   const { Modal, ButtonComponent } = await import("obsidian");
   signal.throwIfAborted();
-  const zh = language === "zh";
+  const zh = language() === "zh";
   const modal = new Modal(app);
   modal.setTitle("Obsidian Sync");
   modal.contentEl.createEl("p", { text: zh
@@ -92,7 +92,7 @@ async function location(app: App, tell: Tell, desktop: boolean) {
 async function askSharing(language: Options["language"], signal: AbortSignal, tell: Tell, choose: (answer: "solo" | "team") => Promise<void>) {
   const { Notice, ButtonComponent } = await import("obsidian");
   if (signal.aborted) return;
-  const zh = language === "zh", fragment = document.createDocumentFragment();
+  const zh = language() === "zh", fragment = document.createDocumentFragment();
   fragment.createDiv({ text: zh
     ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
     : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
@@ -119,13 +119,13 @@ async function askMove(offer: { question: { en: string; zh: string }; samePath: 
   const key = "orbit:move:" + offer.device;
   if (sessionStorage.getItem(key)) return;
   sessionStorage.setItem(key, "asked");
-  const zh = options.language === "zh", fragment = document.createDocumentFragment();
-  fragment.createDiv({ text: offer.question[options.language] });
+  const zh = options.language() === "zh", fragment = document.createDocumentFragment();
+  fragment.createDiv({ text: offer.question[options.language()] });
   const actions = fragment.createDiv({ cls: "setting-item-control" });
   const notice = new Notice(fragment, 30_000);
   signal.addEventListener("abort", () => { notice.hide(); notice.containerEl.remove(); }, { once: true });
   const keep = offer.samePath ? { en: "New vault", zh: "这是新仓库" } : { en: "Keep as copy", zh: "这是副本" };
-  new ButtonComponent(actions).setButtonText(keep[options.language]).onClick(async event => {
+  new ButtonComponent(actions).setButtonText(keep[options.language()]).onClick(async event => {
     if (!event.isTrusted || signal.aborted) return;
     notice.hide();
     try { await offer.decline(); } catch { if (!signal.aborted) tell(failed); }
@@ -189,7 +189,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     let userName: unknown;
     try { userName = vault.getConfig?.("userName"); }
     catch { userName = undefined; }
-    const who = await person(memory.local, userName, options.language);
+    const who = await person(memory.local, userName, options.language());
     const id = setup.person ?? who.id;
     if (id !== who.id && (!anonymous(who.id) || anonymous(id))) throw new Refusal("forbidden", personChangeUnavailable);
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));

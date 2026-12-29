@@ -114,7 +114,7 @@ export type IncidentDay = Rec<typeof incidentDays>;
 
 const readRef = shape({
   at: text(logLimits.address, { zh: "读取的位置编号", en: "Address of what was read" }),
-  kind: text(40, { zh: "来源类型，如 note、task、memory", en: "Source kind such as note, task or memory" }),
+  kind: text(40, { zh: "来源类型，如 note、task、memory", en: "Source kind such as `note`, `task` or `memory`" }),
   title: text(logLimits.title, { zh: "读取时的标题", en: "Title when it was read" }),
   private: flag({ zh: "是否为私密来源", en: "Whether the source is private" }),
 });

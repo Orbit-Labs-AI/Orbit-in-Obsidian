@@ -292,7 +292,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       try {
         await runExportOperation(
           { files: ["Harbour.md"], format: "docx", destination: "/exports/Harbour.docx" },
-          { adapter: { ...world.adapter, getLanguage: () => lang }, wordAdapter: world.word.adapter, pdf: world.module },
+          { language: lang === "zh" ? "zh" : "en", adapter: world.adapter, wordAdapter: world.word.adapter, pdf: world.module },
         );
         const bytes = world.word.written.get("/exports/Harbour.docx");
         assert.ok(bytes, lang);

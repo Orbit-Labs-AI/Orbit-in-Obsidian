@@ -140,6 +140,6 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   assert.match(await row(say("要不要加一篇后记？", "Do we add an afterword?")), new RegExp(say("开始投票", "Start the vote")));
   const high = (question: string) => hand.run(question => [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(question))!.getBoundingClientRect().height, question);
   assert.ok(await high(say("封面与彩插用哪种纸？", "Which paper for the cover and the plates?")) <= await high(say("交给哪家印厂？", "Which printer do we take?")), "a day stands in one line");
-  const head = await hand.run(() => { const middle = (selector: string) => { const at = document.querySelector(selector)!.getBoundingClientRect(); return Math.round(at.top + at.height / 2); }; return [middle(".orbit-page-find input"), middle(".orbit-page-tools button")]; });
-  assert.ok(Math.abs(head[0]! - head[1]!) <= 3, "search and main button stand in one line: " + head.join(", "));
+  const head = await hand.run(() => { const middle = (selector: string) => { const at = document.querySelector(selector)!.getBoundingClientRect(); return Math.round(at.top + at.height / 2); }; return [middle(".orbit-page-more button"), middle(".orbit-page-actions > button")]; });
+  assert.ok(Math.abs(head[0]! - head[1]!) <= 3, "More and the main action stand in one line: " + head.join(", "));
 }]]);

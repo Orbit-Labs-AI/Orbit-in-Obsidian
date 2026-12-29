@@ -116,9 +116,15 @@ export const page: Draw = (screen, stay) => {
     return () => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
+      const sync = through && !troubled(status)?.step;
+      const configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
-        title, ...status.by.length && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        tools: [through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
+        title,
+        ...status.by.length && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
+        ...sync ? {
+          act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
+          more: [{ id: "sync.settings", ...configure }],
+        } : status.by.length ? { act: configure } : {},
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       !status.by.length && none(computer),

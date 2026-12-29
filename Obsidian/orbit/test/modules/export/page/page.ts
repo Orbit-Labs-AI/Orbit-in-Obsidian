@@ -57,7 +57,8 @@ export function start() {
   const note = (path: string): ExportNoteRef => ({ kind: "note", path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md" });
   const desktop = { pickSavePath: async () => bench.target, pickFolder: async () => bench.target && "/Users/lin/Documents", openPath: (path: string) => { opened.push(path); }, writeFile: async (path: string) => { written.push(path); }, folder: async (dir: string) => exportFolder(dir, [], (base, name) => base + "/" + name), dirnamePath: (path: string) => path.replace(/\/[^/]*$/, "") };
   const adapter = {
-    isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getLanguage: () => lang, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
+    paperLocale: () => lang,
+    isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
     getNoteByPath: (path: string) => paths.includes(path) ? note(path) : null, listNotesInFolder: () => paths.map(note), readNoteMarkdown: async () => { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Note not found: Guide/Harbour.md"); return asked.has("empty") ? "" : GUIDE; },
     resolveLink: () => null, parseFrontmatter: () => ({ author: "Lin" }), formatDateNow: () => ({ date: "2026-12-29", time: "10:00" }), readOldChoices: async () => ({}),
     formulas: async () => (latex: string) => { const drawn = document.createElement("i"); drawn.textContent = latex.replace("\\cdot", "·"); return drawn; },

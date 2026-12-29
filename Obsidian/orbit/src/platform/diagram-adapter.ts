@@ -26,7 +26,7 @@ const WORDS = {
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
-export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly getLanguage: () => Language; readonly getSplit?: () => SplitViewLike | null; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
+export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly language: () => Language; readonly getSplit?: () => SplitViewLike | null; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
 export interface ObsidianDiagramRuntime { readonly host: DiagramHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; dispose(): void }
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
@@ -68,7 +68,7 @@ function makeCanvasMeasurer(doc: Document) {
 
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
   const { app, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>);
-  const readLanguage = (): Language => (options.getLanguage() === "zh" ? "zh" : "en");
+  const readLanguage = options.language;
   let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = readLanguage();
   let folderSections: DiagramFolderSections | null = null;
   let fullViewHandler: ((svg: SVGSVGElement) => void) | null = null;

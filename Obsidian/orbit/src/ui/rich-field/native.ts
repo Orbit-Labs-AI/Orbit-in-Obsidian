@@ -1,6 +1,6 @@
 import type { App, EventRef, TFile } from "obsidian";
 import { Prec, type Extension } from "@codemirror/state";
-import { EditorView, keymap, placeholder, type ViewUpdate } from "@codemirror/view";
+import { EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { Language, StreamLanguage, syntaxTree, type StreamParser } from "@codemirror/language";
 import {
   appendFieldMenuItems,
@@ -211,7 +211,7 @@ function classOf(Base: ObsidianEditorClass) {
         Prec.lowest(keymap.of([{ key: "Escape", run: view => !view.composing && options.onEscape() }])),
       );
       if (line) found.push(oneLine);
-      if (options.hint) found.push(placeholder(options.hint));
+      found.push(options.hint);
       return found;
     }
 
@@ -393,6 +393,7 @@ export function nativeCore(
   (editor as unknown as { canAct: () => boolean }).canAct = restoreFocus;
 
   const scope = attachFieldScope(app, parent, cm, {
+    language: options.language,
     shape: options.shape,
     allowCommands: true,
     restoreFocus,

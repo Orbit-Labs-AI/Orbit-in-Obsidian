@@ -12,7 +12,7 @@ import { noneOf } from "./words.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
-  openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"],
+  openProject: ["打开项目", "Open project"], children: ["{all} 个子任务，完成 {done} 个", "{all} subtasks, {done} done"], child: ["1 个子任务，完成 {done} 个", "1 subtask, {done} done"],
   tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
@@ -61,10 +61,12 @@ export class Rows {
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
     const { repeat, due } = item.row
-    const progress = item.subtasks.all ? fill(words.children, item.subtasks) : null
-    if (!repeat) return progress
-    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
-    return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+    const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
+    const layout = this.board.layout.value
+    const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
+    if (!repeat && !waits) return progress
+    const label: Words | null = repeat ? [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)] : null
+    return [progress && sentence(progress, {}), label && h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })), waits]
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
@@ -99,7 +101,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...layout === "columns" && !board.fields.value.includes("waits") && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
       ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
       belongs: this.belongs,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },

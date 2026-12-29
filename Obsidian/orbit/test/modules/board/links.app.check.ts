@@ -73,16 +73,22 @@ const activePage = () => hand.run(() => {
     columns: Boolean(root.querySelector(".orbit-columns")),
     table: Boolean(root.querySelector(".orbit-table-view")),
     list: Boolean(root.querySelector(".orbit-list")),
-    controls: root.querySelector(".orbit-page-controls")?.textContent ?? "",
+    controls: root.querySelector(".orbit-page-narrowed")?.textContent ?? "",
     search: find?.value ?? "",
   }
 })
+const moreLine = async (id: string) => {
+  await hand.run(() => { (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-more button").click() })
+  await hand.until("menu choice " + id, id => !!document.querySelector(`.orbit-menu-line[data-line="${id}"]`), id)
+  await hand.run(id => document.querySelector<HTMLElement>(`.orbit-menu-line[data-line="${id}"]`)!.click(), id)
+}
 const typeSearch = async (text: string) => {
+  await moreLine("page.find")
+  await hand.until("focus in search", () => !!document.activeElement?.closest(".orbit-page-find"))
   await hand.run(() => {
     const leaf = (window as any).app.workspace.activeLeaf
     const input = (leaf?.view?.containerEl ?? document).querySelector(".orbit-page-find input") as HTMLInputElement | null
     if (!input) throw new Error("missing search input")
-    input.focus()
     input.select()
   })
   await hand.type(text)
@@ -91,6 +97,7 @@ const typeSearch = async (text: string) => {
     const input = (leaf?.view?.containerEl ?? document).querySelector(".orbit-page-find input") as HTMLInputElement | null
     return input?.value === wanted
   }, text)
+  await hand.run(() => { (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-find button").click() })
 }
 
 let taskKey = "", savedViewKey = "", commentKey = "", vaultName = ""
@@ -113,11 +120,11 @@ step("two tabs keep independent looks, Back restores filter and layout, and work
   await hand.until("tab 1 list", () => Boolean((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-list")))
   await pressOne("tab 1 columns", ["Columns", "分列"])
   await hand.until("tab 1 columns shown", () => Boolean((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-columns")))
-  await pressOne("open filter", ["Filter", "筛选"])
+  await moreLine("board.filter")
   await hand.until("filter popover open", () => Boolean(document.querySelector(".orbit-layer")))
   await clickInLayer("choose high", /^(High|高)/)
   await hand.key("Escape", "Escape", 27)
-  await hand.until("high chip shown", () => /(High|高)/.test((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-controls")?.textContent ?? ""))
+  await hand.until("high chip shown", () => /(High|高)/.test((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-narrowed")?.textContent ?? ""))
   await typeSearch("secret-alpha-query")
 
   await openBoardLeaf(true)
@@ -127,11 +134,11 @@ step("two tabs keep independent looks, Back restores filter and layout, and work
   await hand.until("tab 2 list", () => Boolean((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-list")))
   await pressOne("tab 2 table", ["Table", "表格"])
   await hand.until("tab 2 table shown", () => Boolean((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-table-view")))
-  await pressOne("tab 2 filter", ["Filter", "筛选"])
+  await moreLine("board.filter")
   await hand.until("tab 2 filter popover open", () => Boolean(document.querySelector(".orbit-layer")))
   await clickInLayer("choose medium", /^(Medium|中)/)
   await hand.key("Escape", "Escape", 27)
-  await hand.until("medium chip shown", () => /(Medium|中)/.test((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-controls")?.textContent ?? ""))
+  await hand.until("medium chip shown", () => /(Medium|中)/.test((window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-narrowed")?.textContent ?? ""))
   await typeSearch("secret-beta-query")
 
   await hand.run(async () => {
@@ -160,7 +167,7 @@ step("two tabs keep independent looks, Back restores filter and layout, and work
   await hand.run(() => { (window as any).app.commands.executeCommandById("app:go-back") })
   await hand.until("Back restored columns and high filter", () => {
     const root = (window as any).app.workspace.activeLeaf?.view?.containerEl
-    return Boolean(root?.querySelector(".orbit-columns")) && /(High|高)/.test(root?.querySelector(".orbit-page-controls")?.textContent ?? "")
+    return Boolean(root?.querySelector(".orbit-columns")) && /(High|高)/.test(root?.querySelector(".orbit-page-narrowed")?.textContent ?? "")
   })
   await hand.picture("two-tabs-back")
 })

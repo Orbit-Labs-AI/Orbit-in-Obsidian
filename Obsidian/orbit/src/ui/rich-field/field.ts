@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
-import type { EditorView, ViewUpdate } from "@codemirror/view";
+import { Compartment } from "@codemirror/state";
+import { placeholder, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { onScreenKeyboard, setLocked, type Core, type CoreOptions } from "./core.ts";
 import { picksChangeReason, picksEqual, picksOf } from "./picks.ts";
 import { bindFrameControl, resolveFrame } from "./frame.ts";
@@ -9,7 +10,7 @@ import { nativeCore } from "./native.ts";
 import { plainCore } from "./plain.ts";
 import { registeredTriggers } from "./triggers.ts";
 import type { Field, FieldHost, FieldOptions, Picked, PicksChangeReason, Trigger } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { standalone, FIELD_WORDS, say } from "./words.ts";
 
 export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string {
   if (typeof note !== "string") return note;
@@ -37,7 +38,7 @@ export class OrbitField extends Component implements Field {
   #lastPicks: readonly Picked[] = [];
   #locked = false;
 
-  constructor(host: Pick<FieldHost, "app">, parent: HTMLElement, options: FieldOptions, inner: Inner) {
+  constructor(host: Pick<FieldHost, "app" | "language">, parent: HTMLElement, options: FieldOptions, inner: Inner) {
     super();
     const { app } = host;
     const { shape = "short" } = options;
@@ -48,11 +49,13 @@ export class OrbitField extends Component implements Field {
     this.el = parent.createDiv({ cls: "orbit-field", attr: { "data-shape": shape } });
     const win = parent.ownerDocument.defaultView;
     if (win && options.enter === "send") onScreenKeyboard(win);
+    const language = host.language ?? standalone, hint = new Compartment();
+    let shown = options.hint ?? "";
     const core: CoreOptions = {
       parent,
       shape,
       text: options.text ?? "",
-      hint: options.hint ?? "",
+      hint: hint.of(shown ? placeholder(shown) : []), language,
       get enterSends() { return shape === "line" || options.enter === "send" && !(win && onScreenKeyboard(win)); },
       sends: inner.sends ?? false,
       ...(inner.clock ? { clock: inner.clock } : {}),
@@ -79,26 +82,29 @@ export class OrbitField extends Component implements Field {
         return true;
       },
     };
-    const { Base } = look(app);
+    const { Base } = look(app, language);
     let made: Core | undefined;
     if (Base) {
       try {
         made = nativeCore(app, this.el, core, Base);
       } catch (error) {
-        giveUp(app, error);
+        giveUp(app, error, language);
         this.el.empty();
       }
     }
     this.#core = made ?? plainCore(app, this.el, core, inner.triggers ?? registeredTriggers(app));
     this.el.dataset.kind = this.#core.kind;
     const box = this.#core.view.contentDOM;
-    const lang = detectLanguage(parent.ownerDocument.defaultView);
-    const tabDesc = say(
-      Platform.isMacOS ? FIELD_WORDS.tabDescriptionMac : FIELD_WORDS.tabDescriptionOther,
-      lang,
-    );
     const frame = resolveFrame(parent, options.frame);
-    bindFrameControl(box, options.label, shape !== "line", shape === "line" ? undefined : tabDesc, frame, this.el);
+    this.register(language.subscribe(now => {
+      const description = say(Platform.isMacOS ? FIELD_WORDS.tabDescriptionMac : FIELD_WORDS.tabDescriptionOther, now);
+      bindFrameControl(box, options.label, shape !== "line", shape === "line" ? undefined : description, frame, this.el);
+      const next = options.hint ?? "";
+      if (next !== shown) {
+        shown = next;
+        this.view.dispatch({ effects: hint.reconfigure(next ? placeholder(next) : []) });
+      }
+    }));
   }
 
   get kind(): "native" | "plain" {
