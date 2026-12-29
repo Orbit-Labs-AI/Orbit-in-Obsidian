@@ -53,6 +53,15 @@ export function registerLinks(plugin: Receiver, contracts: Iterable<Contract>, l
         return true;
       }
       let target: Params | null = params;
+      if (action === "orbit" && !target.open) {
+        for (const kind of ["task", "decision", "review", "project", "thread", "message"]) {
+          const val = target[kind];
+          if (val) {
+            target = { open: "item", item: val.includes(":") ? val : `${kind}:${val}`, ...(target.at && { at: target.at }) };
+            break;
+          }
+        }
+      }
       if (action !== "orbit") {
         const owner = old.get(action);
         const ownerAbsent = owner ? absence(orbit, owner.module, owner.data.when) ?? absence(orbit, owner.module, owner.data.invokes.when) : undefined;
