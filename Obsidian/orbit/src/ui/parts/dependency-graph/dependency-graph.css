@@ -13,9 +13,16 @@
   .orbit-dependency-graph-head {
     grid-column: 1 / -1;
     display: grid;
-    justify-items: start;
     row-gap: 0.25em;
     padding-block-end: 1.5em;
+  }
+
+  .orbit-dependency-graph-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25em 1em;
   }
 
   .orbit-dependency-graph-back {
@@ -74,7 +81,23 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    column-gap: 0.5em;
+    column-gap: 0.75em;
+    font-size: 0.875em;
+  }
+
+  .orbit-dependency-graph-quiet {
+    color: var(--orbit-soft);
+    white-space: nowrap;
+  }
+
+  .orbit-dependency-graph-leads[data-tone="warn"] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-dependency-graph-leads[data-active] {
+    background: var(--orbit-chosen);
+    border-radius: var(--orbit-round);
+    padding-inline: 0.375em;
   }
 
   .orbit-dependency-graph-leads {
