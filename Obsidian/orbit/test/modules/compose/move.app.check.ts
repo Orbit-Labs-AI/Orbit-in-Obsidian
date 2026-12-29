@@ -60,6 +60,7 @@ const facts = (remove: string) => hand.run(remove => {
     act: dialog.querySelector<HTMLElement>(".orbit-setting-sheet-act [data-tone=main]")?.innerText.trim() ?? null,
     filled: dialog.querySelectorAll("[data-tone=main]").length,
     paths: named.filter(text => text.endsWith(".md")).length,
+    chosen: [...dialog.querySelectorAll<HTMLElement>(".orbit-action-row > .orbit-sentence-pattern")].filter(one => one.getClientRects().length).map(one => one.innerText.trim()),
     removes: named.filter(text => text === remove).length,
     above: row && search ? Boolean(row.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING) : null,
   };
@@ -103,7 +104,10 @@ async function proves(language: "en" | "zh") {
     assert.equal(seen.filled, 1, "one filled button");
     assert.equal(seen.paths, 0, "no button is named by a path");
     assert.equal(seen.removes, name === "join" ? 5 : 0, "each chosen note is removed by its verb");
-    if (name === "join") assert.equal(seen.above, true, "the chosen order stands above the picker");
+    if (name === "join") {
+      assert.equal(seen.above, true, "the chosen order stands above the picker");
+      assert.deepEqual(seen.chosen, parts, "the selected notes are named in order");
+    }
     for (const [width, height] of [[390, 844], [360, 740]] as const) {
       await shape(width, height, true);
       await touch(true);
