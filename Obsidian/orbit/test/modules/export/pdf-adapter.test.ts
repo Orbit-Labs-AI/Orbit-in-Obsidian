@@ -93,6 +93,7 @@ const hooks = registerHooks({
   },
 });
 
+const { createObsidianWordAdapter } = await import("../../../src/platform/word-adapter.ts");
 const adapterMod = await import("../../../src/platform/export-adapter.ts");
 const { ExportPdfModule } = await import("../../../src/modules/export/pdf/module.ts");
 
@@ -116,6 +117,10 @@ function createFakePlugin(opts: {
   const cleanups: (() => void)[] = [];
 
   const vaultAdapter = {
+    async list(dir: string) {
+      const prefix = dir === "/" ? "" : dir + "/";
+      return { files: [...disk.keys()].filter(key => key.startsWith(prefix)), folders: [] };
+    },
     async exists(p: string): Promise<boolean> {
       return disk.has(p);
     },
@@ -151,6 +156,7 @@ function createFakePlugin(opts: {
       vault: {
         configDir: ".obsidian",
         adapter: vaultAdapter,
+        createBinary: (name: string, data: ArrayBuffer) => vaultAdapter.writeBinary(name, data),
         getName: () => "TestVault",
         getConfig: () => undefined,
         getAbstractFileByPath: (p: string) => noteMap.get(p) ?? null,
@@ -188,6 +194,17 @@ function createFakePlugin(opts: {
 }
 
 describe("createObsidianExportAdapter over a vault: old files, patch and notes", () => {
+  it("does not replace a case twin or create a Windows device name when the phone saves Word", { tags: ["export.word"] }, async () => {
+    const { plugin } = createFakePlugin({ files: { "Exports/RÉSUMÉ.docx": "old", "Exports/_CON.docx": "old" } });
+    const adapter = createObsidianWordAdapter(plugin);
+    const bytes = new Uint8Array([1, 2, 3]);
+    assert.equal(await adapter.saveWordToVault("Résumé. ", bytes, "Exports"), "Exports/Résumé 2.docx");
+    assert.equal(await adapter.saveWordToVault("CON.docx", bytes, "Exports"), "Exports/_CON 2.docx");
+    assert.equal(await adapter.saveWordToVault("lpt9.report", bytes), "_lpt9.report.docx");
+    assert.equal(await plugin.app.vault.adapter.read("Exports/_CON.docx"), "old");
+    assert.deepEqual(new Uint8Array(await plugin.app.vault.adapter.readBinary("Exports/_CON 2.docx")), bytes);
+  });
+
   it("reads what the old plugin and this plugin's own file say, the newer one first, and writes neither", { tags: ["export.pdf-replace"] }, async () => {
     const { plugin, writtenPaths } = createFakePlugin({
       files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ replaceBuiltin: false, pageSize: "Letter", customCss: "h1{color:red}" }), ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }) },
@@ -244,10 +261,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
         pickFolder: async () => null,
         openPath() {},
         writeFile: async (p, bytes) => { written.set(p, bytes); },
-        listDirNames: async () => [],
-        isAbsolutePath: () => true,
-        normalizePath: p => p,
-        joinPath: (...parts) => parts.join("/"),
+        folder: async () => { throw new Error("unused"); },
         dirnamePath: p => p,
       }),
     }, { read: () => null, write: async () => {} });

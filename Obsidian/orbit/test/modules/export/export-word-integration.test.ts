@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
-import { ExportRefusalError, inspectNotesForWord, readImageDimensions } from "../../../src/modules/export/run.ts";
+import { readImageDimensions } from "../../../src/modules/export/image-size.ts";
+import { ExportRefusalError, inspectNotesForWord } from "../../../src/modules/export/run.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 import { createMockWordAdapter, tinyPng } from "./helpers/word-host.ts";
 import { collectText, validateDocxPackage, walkXml, type XmlNode } from "./word/ooxml-validator.ts";
@@ -44,11 +45,70 @@ const looked = async (session: { readonly look: { readonly value: unknown } }) =
 };
 
 describe("exporting to Word, on a computer and on a phone", () => {
+  it("explains a held Word target, lets the user pick another and opens only the saved file", { tags: ["export.word"] }, async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "# A" }, language: "en" });
+    try {
+      const desktop = (await world.adapter.desktop())!;
+      const requests: string[] = [];
+      desktop.pickSavePath = async (_name, _dir, format, reason) => {
+        assert.equal(format, "docx");
+        requests.push(reason ?? "");
+        return reason ? "/out/copy.docx" : "/out/A.docx";
+      };
+      const write = desktop.writeFile;
+      desktop.writeFile = async (path, bytes) => {
+        if (path === "/out/A.docx") throw Object.assign(new Error("locked"), { code: "EBUSY" });
+        await write(path, bytes);
+      };
+      const result = await world.exports.run({ files: ["A.md"], format: "docx", openAfter: true });
+      assert.deepEqual(result.written, ["/out/copy.docx"]);
+      assert.deepEqual(world.openedPaths, result.written);
+      assert.equal(requests.length, 2);
+      assert.match(requests[1]!, /Word.*another name/);
+      assert.deepEqual(validateDocxPackage(world.writtenFiles.get("/out/copy.docx")!).errors, []);
+      assert.ok(!world.writtenFiles.has("/out/A.docx"));
+    } finally { world.dispose(); }
+  });
+
+  it("never redirects a scripted destination and never relabels a full disk as a locked document", { tags: ["export.word"] }, async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "# A" }, language: "zh" });
+    try {
+      const desktop = (await world.adapter.desktop())!;
+      const input = { files: ["A.md"], format: "docx", destination: "/out/A.docx", openAfter: true } as const;
+      for (const code of ["EACCES", "EPERM", "ENOSPC"]) {
+        const failure = Object.assign(new Error("write failed"), { code });
+        desktop.writeFile = async () => { throw failure; };
+        await assert.rejects(world.exports.run(input), error => code === "ENOSPC"
+          ? error === failure
+          : error instanceof ExportRefusalError && error.code === "word-in-use" && error.message.includes("换个名称"));
+      }
+      assert.deepEqual(world.asked.save, []);
+      assert.deepEqual(world.openedPaths, []);
+    } finally { world.dispose(); }
+  });
+
+  it("reserves a replacement chosen in the middle of a batch before naming the next file", { tags: ["export.word"] }, async () => {
+    const world = await createMockPdfWorld({ files: { "A.md": "# First", "B.md": "# Second" } });
+    try {
+      const desktop = (await world.adapter.desktop())!;
+      const write = desktop.writeFile;
+      desktop.writeFile = async (path, bytes) => {
+        if (path === "/out/A.docx") throw Object.assign(new Error("locked"), { code: "EPERM" });
+        await write(path, bytes);
+      };
+      desktop.pickSavePath = async () => "/out/b.docx";
+      const result = await world.exports.run({ files: ["A.md", "B.md"], format: "docx", multiMode: "separate" });
+      assert.deepEqual(result.written, ["/out/b.docx", "/out/B 2.docx"]);
+      assert.equal(world.writtenFiles.size, 2);
+    } finally { world.dispose(); }
+  });
+
   it("runs export.run for single, merged, and separate Word exports and reads written .docx files back", async () => {
     const world = await createMockPdfWorld({
       files: { "Report.md": RICH_ZH, "Extra.md": SECOND_NOTE },
       language: "zh-CN",
-      word: { assets: { "chart.png": tinyPng() }, existingFiles: { "/out/report.docx": new Uint8Array([1, 2, 3]) } },
+      word: { assets: { "chart.png": tinyPng() } },
+      existingOutFiles: { "/out/report.docx": "previous export" },
     });
     const { exports: mod, word } = world;
 
@@ -141,7 +201,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
   });
 
   it("names what is left out before anything is written, and says what Word shows differently afterwards", { tags: ["export.word"] }, async () => {
-    const world = await createMockPdfWorld({ files: { "Report.md": RICH_ZH }, word: { assets: { "chart.png": tinyPng() }, savePath: "/exports/FromDialog.docx" } });
+    const world = await createMockPdfWorld({ files: { "Report.md": RICH_ZH }, word: { assets: { "chart.png": tinyPng() } }, saveDialog: async () => "/exports/FromDialog.docx" });
     try {
       const { session } = await world.open(["Report.md"], { format: "docx" });
       await looked(session);
@@ -153,7 +213,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       assert.deepEqual(world.messages, ["已保存到 /exports/FromDialog.docx"]);
     } finally { world.dispose(); }
 
-    const other = await createMockPdfWorld({ files: { "A.md": "$\\badmacro{x}$\n\n```mermaid\nbroken\n```" }, language: "en", word: { savePath: "/out/a.docx" } });
+    const other = await createMockPdfWorld({ files: { "A.md": "$\\badmacro{x}$\n\n```mermaid\nbroken\n```" }, language: "en", saveDialog: async () => "/out/a.docx" });
     Object.assign(other.exports.wordAdapter, { renderMermaid: async () => null });
     try {
       const { session } = await other.open(["A.md"], { format: "docx" });
@@ -172,11 +232,11 @@ describe("exporting to Word, on a computer and on a phone", () => {
       const { session } = await phone.open(["MobileNote.md"], { format: "docx" });
       await looked(session);
       assert.equal(await session.save(), true);
-      assert.deepEqual([phone.resources.desktopLoads, phone.word.getDesktopLoads(), phone.word.vaultWritten.size], [0, 0, 1]);
+      assert.deepEqual([phone.resources.desktopLoads, phone.writtenFiles.size, phone.word.vaultWritten.size], [0, 0, 1]);
       assert.deepEqual(validateDocxPackage([...phone.word.vaultWritten.values()][0]!).errors, []);
     } finally { phone.dispose(); }
 
-    const world = await createMockPdfWorld({ files: { "A.md": "a" }, word: { savePath: null } });
+    const world = await createMockPdfWorld({ files: { "A.md": "a" }, saveDialog: async () => null });
     try {
       const { session } = await world.open(["A.md"], { format: "docx" });
       assert.equal(await session.save(), false);
@@ -204,7 +264,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
 
   it("keeps Word library lazily loaded and reads PNG/SVG dimensions cleanly", async () => {
     const dir = resolve(import.meta.dirname, "../../../src/modules/export");
-    for (const file of ["note.ts", "run.ts", "module.ts", "index.ts", "dialog.ts", "session.ts"]) {
+    for (const file of ["note.ts", "run.ts", "prepare-word.ts", "image-size.ts", "module.ts", "index.ts", "dialog.ts", "session.ts"]) {
       const src = readFileSync(resolve(dir, file), "utf8");
       const staticWord = /^\s*import\s+(?!type\b)[^;]*["'](?:\.\/word\/(?!themes)|docx)/m;
       assert.equal(staticWord.test(src), false, file + " must not statically import word engine or docx");

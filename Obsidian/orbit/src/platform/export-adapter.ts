@@ -18,6 +18,8 @@ import {
   type Plugin,
 } from "obsidian";
 
+import type { ExportExtension, ExportFolder } from "./export-files.ts";
+
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
 export type PdfMarginPreset = "normal" | "narrow" | "wide" | "none" | "custom";
 export type PdfZoomMode = "manual" | "match";
@@ -97,18 +99,18 @@ export interface PrintWindowHandle {
   close(): void;
 }
 
-export interface PdfDesktopBackend {
-  readonly zlib: PdfZlibCodec;
-  openPrintWindow(options: { width: number; height: number }): Promise<PrintWindowHandle>;
-  pickSavePath(defaultName: string, lastDir?: string): Promise<string | null>;
+export interface DesktopExportFiles {
+  pickSavePath(title: string, lastDir?: string, format?: ExportExtension, reason?: string): Promise<string | null>;
   pickFolder(lastDir?: string): Promise<string | null>;
   openPath(targetPath: string): void;
   writeFile(targetPath: string, bytes: Uint8Array): Promise<void>;
-  listDirNames(dirPath: string): Promise<string[]>;
-  isAbsolutePath(targetPath: string): boolean;
-  normalizePath(targetPath: string): string;
-  joinPath(...parts: string[]): string;
+  folder(targetPath: string): Promise<ExportFolder>;
   dirnamePath(targetPath: string): string;
+}
+
+export interface PdfDesktopBackend extends DesktopExportFiles {
+  readonly zlib: PdfZlibCodec;
+  openPrintWindow(options: { width: number; height: number }): Promise<PrintWindowHandle>;
 }
 
 export interface ExportNoteRef {
@@ -150,34 +152,37 @@ export interface PdfJsLib {
 /** Draws one formula, in a line or on a line of its own. */
 export type Formula = (latex: string, block: boolean) => HTMLElement;
 
-export interface ExportHostAdapter {
+export interface PdfRenderHost {
   readonly isMacOS: boolean;
-  availability(): ExportAvailability;
   desktop(): Promise<PdfDesktopBackend | null>;
-  /** The language of Orbit. */
-  getLanguage(): string;
   getVaultName(): string;
   getVaultConfig(key: string): unknown;
+  readNoteMarkdown(note: ExportNoteRef): Promise<string>;
+  getOpenNoteWidth(notePath: string): number | null;
+  createRenderLifetime(): ExportRenderLifetime;
+  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string, lifetime: ExportRenderLifetime): Promise<void>;
+  finishRenderMath(): Promise<void>;
+  parseFrontmatter(markdown: string): Record<string, unknown> | null;
+  parseLinktext(linktext: string): { path: string; subpath: string };
+  resolveLink(linkpath: string, sourcePath: string): string | null;
+  getPropertyType(key: string, value: unknown): { type: string; icon?: string } | null;
+  setIcon(el: HTMLElement, icon: string): void;
+  formatDateNow(): { date: string; time: string };
+  isAppDarkTheme(): boolean;
+}
+
+export interface ExportHostAdapter extends PdfRenderHost {
+  availability(): ExportAvailability;
+  /** The language of Orbit. */
+  getLanguage(): string;
   /** What this plugin's file and that of the old plugin still say; the newer one counts. */
   readOldChoices(): Promise<Record<string, unknown>>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
   onCssChange(handler: () => void): () => void;
   getNoteByPath(notePath: string): ExportNoteRef | null;
   listNotesInFolder(folderPath: string): ExportNoteRef[];
-  readNoteMarkdown(note: ExportNoteRef): Promise<string>;
-  getOpenNoteWidth(notePath: string): number | null;
-  createRenderLifetime(): ExportRenderLifetime;
-  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string, lifetime: ExportRenderLifetime): Promise<void>;
-  finishRenderMath(): Promise<void>;
   formulas(): Promise<Formula>;
-  parseFrontmatter(markdown: string): Record<string, unknown> | null;
-  parseLinktext(linktext: string): { path: string; subpath: string };
-  resolveLink(linkpath: string, sourcePath: string): string | null;
-  getPropertyType(key: string, value: unknown): { type: string; icon?: string } | null;
-  setIcon(el: HTMLElement, icon: string): void;
   loadPdfJs(): Promise<PdfJsLib>;
-  formatDateNow(): { date: string; time: string };
-  isAppDarkTheme(): boolean;
 }
 
 const PHONE_REASON = Object.freeze({
@@ -243,7 +248,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
   };
 
   const loadDesktop = async (): Promise<PdfDesktopBackend | null> => {
-    if (!availability().available) return null;
+    if (isMobileHost()) return null;
     if (!desktopPromise) {
       desktopPromise = import("./desktop/pdf-desktop.ts").then(mod => mod.createDesktopPdfBackend({ requireApiVersion }));
     }

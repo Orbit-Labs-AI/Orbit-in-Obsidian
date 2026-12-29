@@ -7,7 +7,7 @@ import type { PrintDocument } from "./pdf/engine.ts";
 import { inWords } from "./pdf/i18n.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./pdf/preview.ts";
-import { cleanName, settingsKey } from "./pdf/settings.ts";
+import { settingsKey } from "./pdf/settings.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { themeForLanguage } from "./word/themes.ts";
 
@@ -195,7 +195,7 @@ export class ExportSession {
     if (this.#life.ended) return true;
     if (!range.ok) return false;
     const now = this.options.now.peek(), { pdf } = this.#module, desktop = await this.#module.desktop();
-    const path = await desktop.pickSavePath(cleanName(this.title), pdf.settings.lastDir || undefined);
+    const path = await desktop.pickSavePath(this.title, pdf.settings.lastDir || undefined);
     if (this.#life.ended) return true;
     if (!path) return false;
     await pdf.rememberSettings(now, desktop.dirnamePath(path));
