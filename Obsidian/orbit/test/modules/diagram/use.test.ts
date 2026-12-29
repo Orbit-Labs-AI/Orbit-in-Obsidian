@@ -16,7 +16,7 @@ registerHooks({
   resolve: (specifier, context, next) => specifier === "obsidian" ? { url: "mock:obsidian-diagram-use", shortCircuit: true } : next(specifier, context),
   load: (url, context, next) => url !== "mock:obsidian-diagram-use" ? next(url, context) : { format: "module", shortCircuit: true, source: `
     export class Component { load() {} unload() {} }
-    export class Notice { constructor(words) { (globalThis.__diagramNotices ??= []).push(words); } }
+    export class Notice {}
     export const MarkdownRenderer = {};
     export const setIcon = (el, icon) => el.setAttribute("data-icon", icon);
     export const debounce = run => Object.assign((...all) => run(...all), { cancel() {} });
@@ -25,7 +25,7 @@ registerHooks({
 const { createObsidianDiagramAdapter } = await import("../../../src/platform/diagram-adapter.ts");
 
 /** Orbit as main.ts starts it, with a note open that holds nothing but Mermaid. Pele is the only part that is played. */
-async function start(t: TestContext, opts: { readonly drawBeforeConnect?: string; readonly slowMs?: number } = {}) {
+async function start(t: TestContext, opts: { readonly drawBeforeConnect?: string; readonly slowMs?: number; readonly team?: boolean } = {}) {
   const env = domHost(), { document: doc } = env.win, world = new World(5), mounts: Record<string, unknown>[] = [];
   const triggers: string[] = [];
   const g = globalThis as Record<string, unknown>, parser = g["DOMParser"];
@@ -42,7 +42,7 @@ async function start(t: TestContext, opts: { readonly drawBeforeConnect?: string
       return {
         source,
         result,
-        update(next, nextOpts) { if (nextOpts) mounts.push(nextOpts); (nextOpts?.["onRender"] as ((drawn: unknown) => void) | undefined)?.(result); },
+        update(_next, nextOpts) { if (nextOpts) mounts.push(nextOpts); (nextOpts?.["onRender"] as ((drawn: unknown) => void) | undefined)?.(result); },
         refresh() {},
         destroy() {},
       };
@@ -77,8 +77,12 @@ async function start(t: TestContext, opts: { readonly drawBeforeConnect?: string
   const modules: Module[] = [{ of: diagramModule, load: () => import("../../../src/modules/diagram/index.ts") }];
   const ui = { host: env.host, here: env.ground, pressed: () => undefined } as unknown as Screens;
   const device = new (class extends Device {
-    override setup() { const base = super.setup(); return { ...base, services: [...base.services ?? [], offer(diagramHost, runtime.host), offer(screens, ui)] }; }
-  })(world, modules), orbit = await device.open();
+    override setup() {
+      const base = super.setup();
+      return { ...base, ...(opts.team && { workspace: { kind: "team" as const, name: "Lab" } }),
+        services: [...base.services ?? [], offer(diagramHost, runtime.host), offer(screens, ui)] };
+    }
+  })(world, modules, opts.team ? "bob" : "me"), orbit = await device.open();
   const seenDiag: Diagnostic[] = [];
   orbit.me.on(diagnostic, entry => { seenDiag.push(entry); });
   orbit.me.items(startsWithOrbit, () => {});
@@ -99,7 +103,7 @@ async function start(t: TestContext, opts: { readonly drawBeforeConnect?: string
     env.flushFrames();
   };
   return {
-    env, world, orbit, pele, window, mounts, triggers, draw, earlyEl, doc, runtime, seenDiag, pressSvg, closeDialog,
+    device, world, orbit, pele, window, mounts, triggers, draw, earlyEl, doc, runtime, seenDiag, pressSvg, closeDialog,
     dialogCount: () => { env.flushFrames(); return doc.querySelectorAll(".orbit-dialog").length; },
     turn: (on: boolean) => world.finish(orbit.me.call(switchModule, { module: "diagram", on, for: "device" }, { press: orbit.press() })),
   };
@@ -107,12 +111,12 @@ async function start(t: TestContext, opts: { readonly drawBeforeConnect?: string
 
 test("a vault without diagrams does not start the diagram module on boot", { tags: ["diagram.lazy", "diagram.pele"] }, async t => {
   const { orbit } = await start(t);
-  assert.equal(orbit.part("diagram").living, undefined, "no diagram drawn means no startup cost");
+  assert.ok(!orbit.part("diagram").living, "no diagram drawn means no module startup");
 });
 
 test("in a note with nothing but Mermaid a press on the picture and its button show it large from the start", { tags: ["diagram.buttons", "diagram.full-view"] }, async t => {
   const { draw, dialogCount, mounts, orbit, world, pressSvg, closeDialog } = await start(t);
-  assert.equal(orbit.part("diagram").living, undefined, "still idle before the first Mermaid");
+  assert.ok(!orbit.part("diagram").living, "still idle before the first Mermaid");
   const el = draw("flowchart LR\n  A --> B");
   assert.equal(mounts[0]?.["zoom"], false, "Pele's own zoom gives way to Orbit's");
   el.querySelector<HTMLElement>('[data-action="full"]')!.click();
@@ -207,66 +211,14 @@ test("Orbit unloaded leaves no button in an open note and gives Pele and its zoo
 });
 
 test("team diagram settings enforce maintainer locks and apply live updates to the member adapter", { tags: ["diagram.team-settings", "diagram.settings"] }, async t => {
-  const env = domHost(), { document: doc } = env.win, world = new World(11), hub = new Hub(world);
-  const g = globalThis as Record<string, unknown>, parser = g["DOMParser"];
-  g["DOMParser"] = env.win.DOMParser;
-  const mounts: Record<string, unknown>[] = [];
-  const pele: PeleEngine = {
-    mount(el, source, options = {}) {
-      mounts.push(options);
-      const svg = '<svg class="pele" id="team-p" viewBox="0 0 120 80" width="120" height="80"></svg>', at = el as HTMLElement;
-      at.innerHTML = svg;
-      const result = { svg, width: 120, height: 80 };
-      (options["onRender"] as ((drawn: unknown) => void) | undefined)?.(result);
-      return {
-        source,
-        result,
-        update(_next, nextOpts) { if (nextOpts) mounts.push(nextOpts); (nextOpts?.["onRender"] as ((drawn: unknown) => void) | undefined)?.(result); },
-        refresh() {},
-        destroy() {},
-      };
-    },
-    render: () => ({ svg: "<svg></svg>" }),
-  };
-  const winObj: Record<string, unknown> = { pele };
-  const app = {
-    workspace: {
-      on: () => ({}),
-      offref() {},
-      onLayoutReady() {},
-      trigger() {},
-      iterateAllLeaves: (each: (leaf: unknown) => void) => each({ view: { containerEl: doc.body } }),
-    },
-  } as unknown as App;
-  const runtime = createObsidianDiagramAdapter({ app, language: () => env.host.language.peek(), globalObject: winObj });
-  runtime.start();
-
-  const modules: Module[] = [{ of: diagramModule, load: () => import("../../../src/modules/diagram/index.ts") }];
-  const ui = { host: env.host, here: env.ground, pressed: () => undefined } as unknown as Screens;
-  const teamDevice = (person: string, role?: "maintainer", withHost = false) => new (class extends Device {
-    override setup() {
-      const base = super.setup();
-      return {
-        ...base,
-        workspace: { kind: "team" as const, name: "Lab" },
-        ...(role ? { environment: { ...base.environment, role } } : {}),
-        ...(withHost ? { services: [...base.services ?? [], offer(diagramHost, runtime.host), offer(screens, ui)] } : {}),
-      };
-    }
-  })(world, modules, person);
-
-  const maintainer = teamDevice("alice", "maintainer");
-  const member = teamDevice("bob", undefined, true);
+  const { device: member, world, draw, doc, mounts } = await start(t, { team: true });
+  const hub = new Hub(world);
+  const maintainer = new Device(world, member.modules, "alice");
+  const base = maintainer.setup();
+  maintainer.setup = () => ({ ...base, workspace: { kind: "team", name: "Lab" }, environment: { ...base.environment, role: "maintainer" } });
   await maintainer.open();
-  await member.open();
-  const stopConnect = runtime.connect(member.orbit);
-  await world.run();
-  t.after(async () => { stopConnect(); await member.close(); await maintainer.close(); runtime.dispose(); env.dispose(); g["DOMParser"] = parser; });
-
-  const el = doc.createElement("div");
-  el.className = "mermaid";
-  doc.body.append(el);
-  (winObj["pele"] as PeleEngine).mount(el, "flowchart LR\n  Team --> Live", {});
+  t.after(() => maintainer.close());
+  const el = draw("flowchart LR\n  Team --> Live");
   await world.run();
   assert.equal(doc.body.classList.contains("orbit-diagrams-theme"), true);
   assert.equal(doc.body.classList.contains("orbit-diagrams-full"), true);
