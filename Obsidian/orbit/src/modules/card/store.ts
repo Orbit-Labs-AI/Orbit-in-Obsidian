@@ -1,6 +1,6 @@
 import type { Web } from "../../contracts/services.ts";
 import type { CardData, CardDiagnostic, CardRef, CardResult, CardState, GitHubSource, RefusalReason } from "../../contracts/card.ts";
-import { cacheAge, fetchByRef, ttlFor, type CardClock, type FetchContext } from "./sources.ts";
+import { cacheAge, fetchByRef, ghLocalLookup, ttlFor, type CardClock, type FetchContext } from "./sources.ts";
 
 export const RETRY_MAX = 5 * 60_000;
 export const MAX_PARALLEL = 4;
@@ -79,6 +79,7 @@ export class CardStore {
   readonly failures = new Map<string, FailureEntry>();
   readonly loading = new Map<string, Promise<CardResult>>();
   readonly queue: QueueJob[] = [];
+  readonly #textOnly = new Set<string>();
   readonly #active = new Set<(err?: Error) => void>();
   readonly #rateLimits = new WeakMap<object, { until: number }>();
   readonly #opts: CardStoreOptions;
@@ -136,6 +137,10 @@ export class CardStore {
 
   peek(ref: CardRef): CardResult | null {
     const now = this.#clock.now();
+    if (ref.provider === "github") {
+      const local = ghLocalLookup(ref, this.#opts.githubSource?.(), now);
+      if (local) return local;
+    }
     const entry = this.limit > 0 ? this.#backing.get(ref.id) : undefined;
     if (!entry) {
       const f = this.recentFailure(ref.id, now);
@@ -152,18 +157,23 @@ export class CardStore {
     };
   }
 
-  load(ref: CardRef, opts: { readonly force?: boolean; readonly backing?: CardBacking } = {}): Promise<CardResult> {
+  load(ref: CardRef, opts: { readonly force?: boolean; readonly press?: FetchContext["press"]; readonly allowed?: () => boolean } = {}): Promise<CardResult> {
     if (this.disposed) return Promise.resolve({ state: "error" });
-    if (this.#offline) return Promise.resolve({ state: "offline" });
+    const kept = () => {
+      const previous = this.peek(ref);
+      return previous?.state === "ok" ? previous : { state: "offline" as const };
+    };
+    if (this.#offline) return Promise.resolve(kept());
     const inflight = this.loading.get(ref.id);
     if (inflight) return inflight;
 
-    const w = opts.backing ?? this.#backing;
+    const w = this.#backing;
     const startEpoch = w.epoch?.() ?? 0;
     const current = () => this.loading.get(ref.id) === job;
 
     const task = async (signal: AbortSignal): Promise<CardResult> => {
-      if (this.#offline || signal.aborted || !current()) return { state: "error" };
+      if (this.#offline || signal.aborted || !current()) return { state: "offline" };
+      if (opts.allowed && !opts.allowed()) return { state: "refused", reason: "excluded-note" };
       const t0 = this.#clock.now();
       try {
         const res = await (this.#opts.fetcher ?? fetchByRef)(ref, {
@@ -171,6 +181,8 @@ export class CardStore {
           signal,
           clock: this.#clock,
           force: Boolean(opts.force),
+          press: opts.press,
+          textOnly: Boolean(opts.press && this.#textOnly.delete(ref.id)),
           language: this.#opts.language?.() ?? "zh",
           githubSource: this.#opts.githubSource?.() ?? null,
           rateLimits: this.#rateLimits,
@@ -203,7 +215,7 @@ export class CardStore {
     })
       .catch((): CardResult => ({ state: "error" }))
       .then((res): Promise<CardResult> | CardResult => {
-        if (!current()) return { state: this.#offline ? "offline" : "error" };
+        if (!current()) return this.#offline ? kept() : { state: "error" };
         return this.#settle(ref, res, w, startEpoch);
       })
       .finally(() => {
@@ -217,10 +229,16 @@ export class CardStore {
   async #settle(ref: CardRef, res: CardResult, w: CardBacking, startEpoch: number): Promise<CardResult> {
     const now = this.#clock.now();
     const entry = this.limit > 0 ? w.get(ref.id) : undefined;
-    if (res.state === "offline") return res;
+    if (res.state === "refused" && res.reason === "excluded-note") return res;
+    if (res.state === "press") {
+      if (ref.provider === "x") this.#textOnly.add(ref.id);
+      return res;
+    }
+    if (res.state === "offline") return entry ? this.peek(ref)! : res;
     if (res.state === "connect" || res.state === "refused") {
       await this.fail(ref, res.state, res.state === "refused" ? res.reason : undefined, w);
-      return res;
+      const previous = this.peek(ref);
+      return previous?.state === "ok" ? previous : res;
     }
     if (res.state === "gone") {
       await this.fail(ref, "gone", undefined, w);
@@ -320,6 +338,7 @@ export class CardStore {
 
   dispose(): void {
     this.disposed = true;
+    this.#textOnly.clear();
     this.cancelRequests();
   }
 

@@ -6,6 +6,7 @@ import {
   cardDiagnostics,
   cardModule,
   listCards,
+  loadCard,
   deleteCache,
   fetchCard,
   fetchOnline,
@@ -85,10 +86,12 @@ test("web service is required for online fetches; absent web or generic net keep
   t.after(async () => { await world.finish(orbit2.close()); });
 
   const autoBlocked = await world.finish(orbit2.me.call(getCard, { url: "https://example.com/phone", titled: true }));
-  assert.equal(autoBlocked.out.state, "offline");
+  assert.equal(autoBlocked.out.state, "press");
   assert.equal(fakeWeb.requests.length, 0);
 
-  const explicit = await world.finish(orbit2.me.call(fetchCard, { url: "https://example.com/phone", titled: true }));
+  const unpressed = await world.finish(orbit2.me.call(fetchCard, { url: "https://example.com/phone", titled: true }));
+  assert.equal(unpressed.out.state, "press");
+  const explicit = await world.finish(orbit2.me.call(loadCard, { url: "https://example.com/phone", titled: true }, { press: orbit2.press() }));
   assert.equal(explicit.out.state, "ok");
   assert.equal(fakeWeb.requests.length, 1);
 
@@ -149,10 +152,13 @@ test("archive at any depth and vault exclusions block both listCards and getCard
     person: "ada",
     services: [offer(webService, fakeWeb.service)],
   }));
-  await world.finish(orbit.caughtUp());
   t.after(async () => { await world.finish(orbit.close()); });
+  const firstIgnored = await world.finish(orbit.me.call(getCard, { path: "Ignored/first.md", url: "https://first.example/only", titled: true }));
+  assert.equal(firstIgnored.out.state, "refused");
+  assert.equal(fakeWeb.requests.length, 0);
+  await world.finish(orbit.caughtUp());
 
-  for (const path of ["Archive/2025.md", "Project/Archive/report.md", "团队/归档/log.md", "Ignored/report.md"]) {
+  for (const path of ["Archive/2025.md", "Project/Archive/report.md", "团队/归档/log.md", "Ignored/report.md", "Private/Notes.md"]) {
     const checked = await world.finish(orbit.me.call(listCards, { text: '[Guide](https://example.com/guide "card")', path }));
     assert.equal(checked.out.skipped, true, path);
     assert.equal(checked.out.links.length, 0, path);
@@ -399,7 +405,7 @@ test("failures and gone are remembered across restarts, failed renewals show kep
   await world.finish(orbit.me.call(setCache, { put: { refId: "x:99", url: "https://x.com/a/status/99", kind: "x", data: xZh.out.card!, fetched: now, used: now, publicOnly: false, partial: false } }, { press: orbit.press() }));
   await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: false } }));
   assert.equal((await world.finish(orbit.me.call(getCard, { url: "https://x.com/a/status/99", titled: false }))).out.state, "ok");
-  assert.equal((await world.finish(orbit.me.call(getCard, { url: "https://x.com/a/status/99", titled: false, force: true }))).out.state, "offline");
+  assert.equal((await world.finish(orbit.me.call(getCard, { url: "https://x.com/a/status/99", titled: false, force: true }))).out.state, "press");
 });
 
 test("card requests follow live Orbit language changes via surroundingsChanged and ignore legacy language keys", { tags: ["card.language", "card.x-fetch"] }, async t => {

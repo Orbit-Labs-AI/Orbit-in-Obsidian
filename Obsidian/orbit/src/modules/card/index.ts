@@ -6,23 +6,22 @@ import {
   cardModule,
   deleteCache,
   fetchOnline,
-  githubSources,
   namedLinks,
-  pathExclusions,
   refreshHours,
   setCache,
-  showInArchive,
   type CardData,
-  type CardDiagnostic,
+  type CardRef,
+  type CardResult,
   type CardProviderId,
-  type GitHubSource,
-  type PathExclusion,
 } from "../../contracts/card.ts";
 import { oldDevice } from "../../contracts/transfer.ts";
 import { convertLegacyCache } from "./legacy.ts";
-import { surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
-import { digest, implement, type Json, type Key, type Point, type Revision, type Speaker } from "../../kernel/index.ts";
-import { findCardLinks, shouldSkipPath } from "./links.ts";
+import { clipboard, surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
+import { digest, implement, Refusal, updateSettings, type Gesture, type Json, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
+import { cardPolicy, contributions, refresh } from "./refresh.ts";
+import { Pictures } from "./pictures.ts";
+import { picturesOf } from "./draw/media.ts";
+import { findCardLinks } from "./links.ts";
 import { canAutoFetch, resolveCard, type CardClock } from "./sources.ts";
 import { cacheable, CardStore, type CacheEntry, type CardBacking, type FailureEntry } from "./store.ts";
 
@@ -41,22 +40,12 @@ export default implement(cardModule, context => {
   let trimChain: Promise<void> = Promise.resolve();
   let activeLanguage: "zh" | "en" = context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh";
 
-  const ghSources: GitHubSource[] = [];
-  const diagSinks: ((entry: CardDiagnostic) => void)[] = [];
-  const exclusions: PathExclusion[] = [];
+  const pictures = new Pictures();
+  const policy = cardPolicy(context, () => {});
+  const diagnostics = contributions(context, cardDiagnostics, () => {});
   const usedOrder = new Map<Key<"card">, number>();
   const internalDeletes = new Set<Key<"card">>();
   const stops: (() => void)[] = [];
-
-  const watch = <T>(pt: Point<Record<never, never>, T>, target: T[]) => {
-    stops.push(context.items(pt, items => {
-      target.length = 0;
-      for (const item of items) {
-        if (item.code) target.push(item.code);
-        else void item.load().then(c => target.push(c), () => {});
-      }
-    }));
-  };
 
   const clock: CardClock = {
     now: () => Math.floor(context.now()),
@@ -79,11 +68,6 @@ export default implement(cardModule, context => {
     },
     fetch: (req: WebRequest, sig: AbortSignal) => context.use(webService).fetch(req, sig),
   };
-  const noteSkipped = (path?: string): boolean => shouldSkipPath(path, {
-    skipArchive: !context.setting(showInArchive),
-    isIgnored: p => exclusions.some(fn => fn(p)),
-  });
-
   const deleteInternal = async (speaker: Speaker, rows: readonly CacheRowRef[]) => {
     const keys = rows.map(r => r.card);
     for (const k of keys) internalDeletes.add(k);
@@ -178,9 +162,6 @@ export default implement(cardModule, context => {
     },
   });
 
-  watch(githubSources, ghSources);
-  watch(cardDiagnostics, diagSinks);
-  watch(pathExclusions, exclusions);
   context.hear(surroundingsChanged, next => {
     activeLanguage = next.language;
   });
@@ -188,14 +169,14 @@ export default implement(cardModule, context => {
   const store = new CardStore({
     web: webBridge,
     clock,
-    backing: backingFor(),
+    backing: backingFor(context.own),
     language: () => activeLanguage,
     limit: context.setting(cacheLimit),
     staleAfter: context.setting(refreshHours) * 3_600_000,
     offline: !onlineNow(),
-    githubSource: () => ghSources[0] ?? null,
+    githubSource: policy.source,
     onDiagnostic: entry => {
-      for (const sink of diagSinks) sink(entry);
+      for (const sink of diagnostics.items) sink(entry);
     },
   });
 
@@ -232,6 +213,7 @@ export default implement(cardModule, context => {
   scheduleTrim();
   context.defer(() => {
     for (const stop of stops) stop();
+    pictures.dispose();
     store.dispose();
   });
 
@@ -242,50 +224,61 @@ export default implement(cardModule, context => {
     card: card as unknown as Json,
   });
 
-  const runLoad = async (
-    url: string,
-    titled: boolean,
-    force: boolean,
-    path: string | undefined,
-    turn: Speaker,
-    explicit: boolean,
-  ) => {
-    if (noteSkipped(path)) return { state: "refused" as const, refId: null, reason: "excluded-note" as const };
-    const ref = resolveCard(url, titled);
-    if (!ref) return { state: "refused" as const, refId: null, reason: "blocked-url" as const };
-    const peeked = store.peek(ref);
-    const fail = store.recentFailure(ref.id);
-    if (!force && peeked?.state === "ok" && (!peeked.stale || fail)) {
-      return okOut(ref.id, peeked.data, peeked.stale);
-    }
-    if (!force && peeked && peeked.state !== "ok") {
-      return {
-        state: peeked.state,
-        refId: ref.id,
-        ...(peeked.state === "refused" && peeked.reason ? { reason: peeked.reason } : {}),
-      };
-    }
+  const load = async (
+    ref: CardRef, force: boolean, allowed: () => boolean, press?: Gesture,
+  ): Promise<CardResult> => {
+    if (!allowed()) return { state: "refused", reason: "excluded-note" };
+    const kept = store.peek(ref);
+    if (!force && kept && (kept.state !== "ok" || !kept.stale || store.recentFailure(ref.id))) return kept;
     const channel = webChannel();
-    if (!channel || !context.setting(fetchOnline) || !channel.online || (!explicit && !canAutoFetch(channel))) {
-      if (peeked?.state === "ok" && !force) return okOut(ref.id, peeked.data, peeked.stale);
-      const message = missingMsg();
-      return { state: "offline" as const, refId: ref.id, ...(message ? { message } : {}) };
+    if (!channel?.online) return kept?.state === "ok" ? kept : { state: "offline" };
+    if (!press && (!context.setting(fetchOnline) || !canAutoFetch(channel))) {
+      return kept?.state === "ok" && !force ? kept : { state: "press" };
     }
-    context.use(webService, turn);
     store.offline = false;
-    const res = await store.load(ref, { force, backing: backingFor(context.own) });
+    const renew = () => store.load(ref, { force, press, allowed });
+    if (!force && kept?.state === "ok") {
+      context.work.once("renew:" + digest(ref.id), "now", async () => {
+        if (allowed() && onlineNow() && !webBridge.needsPress) await renew();
+      });
+      return kept;
+    }
+    return renew();
+  };
+
+  const runLoad = async (
+    input: { url: string; titled?: boolean; path?: string; picture?: number },
+    turn: Speaker, force: boolean, press?: Gesture,
+  ) => {
+    await policy.wait();
+    const ref = resolveCard(input.url, Boolean(input.titled));
+    const doc = turn.by.agent || input.path?.startsWith("file:")
+      ? await policy.read(input.path, turn, "not-in-note") : null;
+    if (doc && (!ref || !doc.links.some(({ link }) => link.url === input.url))) throw doc.refused();
+    const path = doc?.path ?? input.path;
+    if (policy.skipped(path)) return { state: "refused" as const, refId: null, reason: "excluded-note" as const };
+    if (!ref) return { state: "refused" as const, refId: null, reason: "blocked-url" as const };
+    const allowed = () => doc ? doc.current() : !policy.skipped(path);
+    if (input.picture !== undefined) {
+      const previous = store.peek(ref);
+      const url = previous?.state === "ok" ? picturesOf(previous.data)[input.picture] : undefined;
+      if (!url || !press) throw new Refusal("no-picture", { en: "This link card has no such picture.", zh: "这张链接卡片里没有这张图片。" });
+      if (!webBridge.online) return { state: "offline" as const, refId: ref.id };
+      const shown = await pictures.load(url, webBridge, press);
+      return { state: shown ? "ok" as const : "error" as const, refId: ref.id };
+    }
+    const res = await load(ref, force, allowed, press);
     if (res.state === "ok") return okOut(ref.id, res.data, res.stale);
-    return {
-      state: res.state,
-      refId: ref.id,
-      ...(res.state === "refused" && res.reason ? { reason: res.reason } : {}),
-    };
+    const message = res.state === "offline" && missingMsg();
+    return { state: res.state, refId: ref.id, ...(message ? { message } : {}),
+      ...(res.state === "refused" && res.reason ? { reason: res.reason } : {}) };
   };
 
   return {
     operations: {
-      listCards({ text, path, named }) {
-        if (noteSkipped(path)) return { skipped: true, links: [] };
+      async listCards({ text, path, named }) {
+        await policy.wait();
+        if (policy.skipped(path)) return { skipped: true, links: [] };
         const links = findCardLinks(text, { named: named ?? context.setting(namedLinks) }).flatMap(item => {
           const ref = resolveCard(item.link.url, item.link.title === "card");
           if (!ref) return [];
@@ -296,7 +289,7 @@ export default implement(cardModule, context => {
             url: item.link.url,
             provider: ref.provider as CardProviderId,
             refId: ref.id,
-            width: item.link.width,
+            width: item.link.width === null ? null : Math.max(10, item.link.width),
             bare: item.link.bare,
           }];
         });
@@ -354,11 +347,31 @@ export default implement(cardModule, context => {
         if (!ids?.length && removed === 0) clearEpoch++;
         return { removed };
       },
-      getCard: {
-        run: ({ url, titled, force, path }, turn) => runLoad(url, Boolean(titled), Boolean(force), path, turn, false),
+      getCard: { run: (input, turn) => runLoad(input, turn, Boolean(input.force)) },
+      fetchCard: { run: (input, turn) => runLoad(input, turn, input.force ?? true) },
+      loadCard: {
+        run: (input, turn) => runLoad(input, turn, true, Object.freeze({}) as Gesture),
       },
-      fetchCard: {
-        run: ({ url, titled, force, path }, turn) => runLoad(url, Boolean(titled), force ?? true, path, turn, true),
+      refreshCards: {
+        async run({ path }, turn) {
+          await policy.wait();
+          const note = await policy.read(path, turn, "no-note");
+          return refresh(note.links, async ref => {
+            const result = await load(ref, true, note.current);
+            if (result.state === "ok" && (!webBridge.online || store.recentFailure(ref.id))) return { state: "offline" };
+            return result;
+          });
+        },
+      },
+      setOnline: {
+        async run({ online }, turn) {
+          const next = online ?? !context.setting(fetchOnline);
+          await turn.call(updateSettings, { for: "device", set: { [fetchOnline.id]: next } });
+          return { online: next };
+        },
+      },
+      async copyLink({ url }) {
+        await context.use(clipboard).write({ text: url });
       },
       statusCard() {
         const message = missingMsg();

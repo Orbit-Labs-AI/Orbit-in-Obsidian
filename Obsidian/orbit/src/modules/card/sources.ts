@@ -43,6 +43,7 @@ export interface FetchContext {
   readonly clock?: CardClock;
   readonly force?: boolean;
   readonly press?: Gesture | undefined;
+  readonly textOnly?: boolean;
   readonly language?: "zh" | "en";
   readonly githubSource?: GitHubSource | null;
   readonly rateLimits?: WeakMap<object, { until: number }>;
@@ -175,7 +176,8 @@ async function callWeb(
   } catch (err) {
     if (err instanceof Refusal) {
       const code: string = err.code;
-      if (code === "off" || code === "person-only") return { early: { state: "offline" } };
+      if (code === "person-only") return { early: { state: "press" } };
+      if (code === "off") return { early: { state: "offline" } };
       if (code === "blocked-url" || code === "blocked-address" || code === "blocked-redirect") {
         return { early: { state: "refused", reason: code as RefusalReason } };
       }
@@ -511,20 +513,25 @@ function parseOEmbed(id: string, data: any): XCardData | null {
 export async function fetchX(ref: CardRef, ctx: FetchContext): Promise<CardResult> {
   const now = () => ctx.clock?.now() ?? Date.now();
   const deadline = now() + X_FETCH_BUDGET_MS;
-  const synUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${ref.key}&lang=${ctx.language ?? "en"}&token=${syndicationToken(ref.key)}`;
-  const syn = await fetchFixedWeb(ctx.web, synUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock, ctx.press);
-  if ("early" in syn) return syn.early;
-  if (syn.res.status === 404) return { state: "gone" };
-  const raw = syn.res.status === 200 ? unwrapTweet(decodeJson(syn.res.body)) : null;
-  if (raw?.__typename === "TweetTombstone" || raw?.tombstone) return { state: "gone" };
-  if (raw?.id_str && raw.user) return { state: "ok", data: prunePost(raw) };
+  let status = 0;
+  if (!ctx.textOnly) {
+    const synUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${ref.key}&lang=${ctx.language ?? "en"}&token=${syndicationToken(ref.key)}`;
+    const syn = await fetchFixedWeb(ctx.web, synUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock, ctx.press);
+    if ("early" in syn) return syn.early;
+    if (syn.res.status === 404) return { state: "gone" };
+    const raw = syn.res.status === 200 ? unwrapTweet(decodeJson(syn.res.body)) : null;
+    if (raw?.__typename === "TweetTombstone" || raw?.tombstone) return { state: "gone" };
+    if (raw?.id_str && raw.user) return { state: "ok", data: prunePost(raw) };
+    if (ctx.web.needsPress) return { state: "press" };
+    status = syn.res.status;
+  }
   if (ctx.signal.aborted) throw new Refusal("stopped", { en: "Request stopped.", zh: "请求已中止。" });
   const oeUrl = `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(ref.key))}`;
-  const oe = await fetchFixedWeb(ctx.web, oeUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock).catch(() => null);
+  const oe = await fetchFixedWeb(ctx.web, oeUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock, ctx.textOnly ? ctx.press : undefined);
   if (oe && "res" in oe && oe.res.status === 404) return { state: "gone" };
   const parsed = oe && "res" in oe && oe.res.status === 200 ? parseOEmbed(ref.key, decodeJson(oe.res.body)) : null;
   if (parsed) return { state: "ok", data: parsed, partial: true };
-  throw new Error(`syndication HTTP ${syn.res.status}`);
+  throw new Error(`syndication HTTP ${status || ("res" in oe ? oe.res.status : 0)}`);
 }
 
 export const ghTtl = (key: string): number =>

@@ -230,6 +230,11 @@ test("failed renewal returns kept card with true age, partial never downgrades, 
   }
   assert.equal(store.recentFailure(ref.id)?.state, "error");
 
+  mode = "refused";
+  assert.equal((await store.load(ref, { force: true })).state, "ok");
+  store.offline = true;
+  assert.equal((await store.load(ref, { force: true })).state, "ok");
+  store.offline = false;
   mode = "gone";
   const goneRes = await store.load(ref, { force: true });
   assert.equal(goneRes.state, "gone");

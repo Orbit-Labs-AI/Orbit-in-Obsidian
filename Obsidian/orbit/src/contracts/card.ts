@@ -332,7 +332,7 @@ export const fetchCard = operation({
   says: ({ url }, language) => (language === "zh" ? `联网加载链接卡片：${url}` : `Fetch link card online: ${url}`),
 });
 export const takeOver = operation({
-  id: "card.take-over", feature: "card.cache", does: "reach", agent: "never", uses: [oldDevice],
+  id: "card.take-over", feature: "card.cache", does: "reach", agent: "asks", uses: [oldDevice],
   name: { zh: "接管旧版链接卡片", en: "Import saved link cards" },
   what: { zh: "从这台设备的旧版缓存中读取链接卡片，不覆盖更新的内容。", en: "Read link cards from the previous cache on this device without replacing newer cards." },
   input: shape({}), output: taken,
@@ -458,7 +458,7 @@ export const toggleInMenu = way("menu", updateCard, { ...toggled, at: "editor", 
 export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
-  collections: [cardCache, cardFailures], operations: { deleteCache, fetchCard, getCard, listCards, setCache, statusCard, takeOver },
+  collections: [cardCache, cardFailures], operations: { copyLink, deleteCache, fetchCard, getCard, listCards, loadCard, refreshCards, setCache, setOnline, statusCard, takeOver },
   gives: [give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } })],
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,

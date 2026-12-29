@@ -33,7 +33,7 @@ test("a cache receipt covers one durable device collection and cannot be reused 
   await assert.rejects(call({ put, fail }, "mixed"), { code: "invalid" });
   assert.equal([...orbit.me.all(cardCache)].length, 0);
   await call({ put }, "once");
-  await assert.rejects(call({ fail }, "once"));
+  await assert.rejects(call({ fail }, "once"), { code: "reused" });
   await world.finish(orbit.close());
   const reopened = await open();
   t.after(async () => { await world.finish(reopened.close()); });
@@ -56,7 +56,7 @@ for (const edition of ["team", "personal"] as const) test(`card.take-over reads 
     })],
   }));
   t.after(async () => { await world.finish(orbit.close()); });
-  const take = () => world.finish(orbit.me.call(cardModule.operations.takeOver, {}, { press: orbit.press() }));
+  const take = () => world.finish(orbit.me.call(cardModule.operations.takeOver, {}));
   assert.equal((await take()).out.taken, convertLegacyCache(saved).entries.length);
   assert.equal((await take()).out.taken, 0);
   const kept = [...orbit.me.all(cardCache)];
