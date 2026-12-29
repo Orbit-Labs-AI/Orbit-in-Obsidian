@@ -72,7 +72,7 @@ export const Segmented = component({
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       options.map((option, index) => createElement("button", {
         ...ui.at("option", { blocked: Boolean(option.blocked) }), key: option.id, type: "button", role: "radio", "aria-checked": index === chosen,
-        "aria-disabled": option.blocked ? true : undefined, "aria-describedby": option.blocked ? ui.id(`why-${option.id}`) : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along !== "row" ? "" : undefined,
+        "aria-disabled": option.blocked ? true : undefined, "aria-describedby": option.blocked ? ui.id(`why-${option.id}`) : undefined, tabIndex: index === Math.max(0, chosen) ? 0 : -1, "data-first": index === chosen && along === "column" ? "" : undefined,
         onClick: (event: Event) => pick(option.id, event),
       },
       along === "pictures" && option.picture,

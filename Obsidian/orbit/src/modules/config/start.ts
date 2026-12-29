@@ -12,6 +12,7 @@ const words = {
   later: ["以后想改什么，都在 Obsidian 设置的“Orbit in Obsidian”里。", "Whatever you want to change later is in Obsidian's settings, under Orbit in Obsidian."],
   updated: ["Orbit 更新了", "Orbit was updated"],
   brought: ["更新带来了下面的设置。带下划线的词可以改，以后也能在设置里改。", "This is new. Change any underlined word now, or later in the settings."],
+  choice: ["更新带来了下面的选择。", "The update brings this choice."],
   paletteOne: ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."],
   palette: ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."],
   go: ["开始使用", "Start"],
@@ -34,6 +35,10 @@ export function finished(tx: Tx, { settings }: Settings): void {
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
 export const paletteWords = (count: number): Words => count === 1 ? words.paletteOne : words.palette;
+
+/** Only a setting has underlined words; a choice in pictures says itself what a press does. */
+export const introWords = (again: boolean, lines: readonly Line[]): Words =>
+  lines.some(line => "setting" in line) ? again ? words.brought : words.found : again ? words.choice : words.later;
 
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {
@@ -89,7 +94,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: again ? words.brought : untold.some(line => "setting" in line) ? words.found : words.later, onDone: () => { form.layer.close("done"); } }),
+    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
     onClose: reason => {
       if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
     },
