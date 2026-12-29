@@ -20,8 +20,10 @@ import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-c
 import {
   banners,
   clipboard,
+  localEmbeddings,
   net,
   web,
+  pdf,
   printing,
   privateFiles,
   processes,
@@ -31,8 +33,10 @@ import {
   themes,
   workers,
   type Clipboard,
+  type LocalEmbeddings,
   type Net,
   type Web,
+  type Pdf,
   type Printing,
   type PrivateFiles,
   type Processes,
@@ -52,6 +56,7 @@ import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
+import { createObsidianPdf } from "./pdf.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
@@ -374,10 +379,15 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   }
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
+  if (desktop && processesCtrl && vault) {
+    const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl)));
+  }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
   if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));
   if (printingCtrl) entries.push(offer<Printing>(printing, printingCtrl.service));
+  entries.push(offer<Pdf>(pdf, createObsidianPdf()));
 
   let disposed = false;
   async function dispose(): Promise<void> {
