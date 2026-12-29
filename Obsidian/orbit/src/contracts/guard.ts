@@ -5,13 +5,14 @@ import {
 
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
-  version?: string; device?: string | null; byOrbit?: true;
+  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
+export const portable = (part: string) => !!part && !/[\\/:*?"<>|\u0000-\u001f]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 export const validFolder = (name: unknown): name is string => typeof name === "string" && name.length <= 200
-  && name.trim() === name && !name.startsWith(".") && !name.endsWith(".") && !/[\\/:*?"<>|\u0000-\u001f]/.test(name);
-const folded = (name: string) => name.normalize("NFC").toLowerCase();
+  && (!name || name.trim() === name && !name.startsWith(".") && portable(name));
+const folded = (name: string) => name.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
   const parts = path.replaceAll("\\", "/").split("/");
@@ -20,7 +21,7 @@ export function pathPrivacy(path: string, { folder, additional = [], ignored }: 
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));
   })) return "private";
-  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(part => !part || part.startsWith(".") || part.includes("\0"))) return "unknown";
+  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(part => !portable(part) || part.startsWith("."))) return "unknown";
   return "shared";
 }
 
@@ -87,6 +88,7 @@ export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: R
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
+  readonly limit: number;
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;

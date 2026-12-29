@@ -1,5 +1,5 @@
 import {
-  decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
+  decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, portable, privateFolder,
   setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
 import { excludedFolders } from "../../contracts/document.ts";
@@ -7,7 +7,7 @@ import { deviceSettings, digest, implement, personSettings, Refusal, settings, t
 
 type Direction = "going" | "coming";
 type Decision = Of<typeof decideDeletions.input>["action"];
-type Loss = { path: string; device: string | null; version: string | undefined; record: boolean };
+type Loss = { path: string; device: string | null; version: string | undefined; record: boolean; kind: "gone" | "created" | "changed" };
 interface Review {
   batch: string; direction: Direction; since: string; why: "many" | "unexpected";
   files: Map<string, Loss>; order: readonly Loss[];
@@ -111,10 +111,11 @@ export default implement(guardModule, context => {
       index.set(path, item);
       rows.push(item);
       held.set(path, item.why);
-      if (prior?.why !== why) added.push(item);
+      if (prior?.why !== why && why !== "private" && why !== "excluded" && why !== "restore") added.push(item);
     };
     const covered = logs && await preserved(context, logs, signal);
-    let unexpected = false, overlapping = false, same = !!old;
+    const arrivals = new Map<string, { free: number; held: number; prior: number }>(), earlier: Loss[] = [], goneFiles: Loss[] = [];
+    const reverse = !outgoing && reviews.get("going");
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
         await context.work.breathe();
@@ -124,39 +125,59 @@ export default implement(guardModule, context => {
       const { path, ignored, tracked, gone, version } = file;
       const scope = privacy(path, ignored);
       if (scope === "private") hold(path, tracked ? "shared-before" : ignored && privacy(path, false) !== "private" ? "excluded" : "private");
-      else if (scope === "unknown" && (outgoing || ignored === null)) hold(path, "unknown");
-      else if (gone) {
+      else if (scope === "unknown" && (outgoing || ignored === null || !path.split(/[\\/]/).every(portable))) hold(path, "unknown");
+      if (gone && !held.has(path)) {
         const name = path.replaceAll("\\", "/"), piece = log.test(name), record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
         if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
-        const device = file.device ?? null, previous = old?.files.get(path);
-        missing.set(path, { path, device, version, record });
-        unexpected ||= record;
-        overlapping ||= !!previous && old?.why === "many";
-        same &&= !!version && previous?.version === version && previous.device === device;
+        const prior = reverse && reverse.applied && reverse.decided === "restore" && reverse.files.get(path);
+        if (prior && prior.kind === "created" && version && version === prior.version) continue;
+        goneFiles.push({ path, version, device: file.device ?? null, record, kind: "gone" });
+      } else if (!gone && outgoing && file.earlier && !held.has(path)) {
+        earlier.push({ path, version, device: file.device ?? null, record: false, kind: file.created ? "created" : "changed" });
+      }
+      if (!gone && file.created && version) {
+        const group = arrivals.get(version) ?? { free: 0, held: 0, prior: 0 };
+        if (held.has(path)) group.held++; else if (file.earlier) group.prior++; else group.free++;
+        arrivals.set(version, group);
       }
     }
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
+    let unexpected = false, overlapping = false;
+    for (const loss of goneFiles) {
+      const { path, version, record } = loss, group = version && arrivals.get(version);
+      if (group && !record && group.free > 0) { group.free--; continue; }
+      if (group && group.prior > 0 && !record) { group.prior--; if (earlier.length > rules.limit) hold(path, "unknown"); continue; }
+      if (group && group.held > 0) { group.held--; hold(path, "unknown"); continue; }
+      missing.set(path, loss);
+      unexpected ||= record;
+      overlapping ||= old?.why === "many" && old.files.get(path)?.kind === "gone";
+    }
     const now = context.now(), recentFiles = recent[direction];
     for (const [key, time] of recentFiles) if (now - time >= 600_000) recentFiles.delete(key);
     const fresh = [...missing.values()].map(({ path, version, device }) => JSON.stringify([path, version, device])).filter(key => !recentFiles.has(key));
-    same &&= old?.files.size === missing.size;
+    if (!unexpected && !overlapping && recentFiles.size + fresh.length <= rules.limit) {
+      for (const key of fresh) recentFiles.set(key, now);
+      missing.clear();
+    }
+    if (earlier.length > rules.limit) for (const loss of earlier) missing.set(loss.path, loss);
+    const same = old?.files.size === missing.size && old.order.every(({ path, version, device, kind }) => {
+      const next = missing.get(path);
+      return version && next?.version === version && next.device === device && next.kind === kind;
+    });
     if (same && old?.decided) {
       reviews.set(direction, { ...old, applied: true });
       if (old.decided === "restore") for (const { path, device } of missing.values()) hold(path, "restore", device);
-    } else if (missing.size && (unexpected || recentFiles.size + fresh.length > rules.limit || overlapping)) {
+    } else if (missing.size) {
       const why = unexpected ? "unexpected" : "many";
       if (!same) {
         const batch = digest([context.device, direction, since, ++next].join(":"));
         reviews.set(direction, { batch, direction, since, why, files: missing, order: [...missing.values()], decided: null });
       }
       for (const { path, device } of missing.values()) hold(path, why, device);
-    } else {
-      reviews.delete(direction);
-      for (const key of fresh) recentFiles.set(key, now);
-    }
+    } else reviews.delete(direction);
     lists.set(direction, { index, rows });
     if (added.length) context.emit(filesHeld, added);
     return held;
@@ -164,11 +185,11 @@ export default implement(guardModule, context => {
 
   return {
     gives: { "guard.check": {
-      get generation() { return generation; }, privacy,
+      get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||
-          clean.split("/").some(part => !part || part.startsWith(".") || /^(?:archive|archived|archives|归档)$/.test(part)) ||
+          clean.split("/").some(part => !portable(part) || part.startsWith(".") || /^(?:archive|archived|archives|归档)$/.test(part)) ||
           rules.excluded.some(folder => clean.startsWith(folder + "/"));
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
