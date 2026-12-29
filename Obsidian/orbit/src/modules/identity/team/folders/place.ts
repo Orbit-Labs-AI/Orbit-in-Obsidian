@@ -47,7 +47,7 @@ export function standing(all: Iterable<FileInfo>, path: string): { readonly path
   for (const one of all) {
     const at = folded(one.path);
     if (at === wanted) { found = one.path; if (!one.folder) files += 1; }
-    else if (at.startsWith(`${wanted}/`)) { found ??= one.path.slice(0, path.length); if (!one.folder) files += 1; }
+    else if (at.startsWith(`${wanted}/`)) { found ??= one.path.split("/", path.split("/").length).join("/"); if (!one.folder) files += 1; }
   }
   return found === null ? null : { path: found, files };
 }

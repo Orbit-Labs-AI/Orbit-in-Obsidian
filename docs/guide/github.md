@@ -29,6 +29,8 @@ Under **Related tasks**:
 - Press **Create task** to make a task titled with the repository and number (for example, `owner/name#12`), keeping private titles off the board. If an unarchived task already refers to that item, Orbit opens it instead.
 - Pick an existing task under **Choose task**, then press **Connect an existing task** to link it or **Make task wait for this item** so the task cannot begin until the issue closes or the pull request closes or merges. An item whose state is unknown cannot release a waiting task until Orbit reads its state again.
 
+Before posting an issue, comment or review, Orbit checks links to vault files. If Orbit cannot confirm that a linked file is shared and unchanged, remove the link or check the file before trying again.
+
 ## When GitHub doesn't answer
 
 While the **GitHub** tab or an item view is visible, Orbit checks once a minute whether the shown answer is at least a minute old; closing the view stops those checks. Press **Refresh** to ask GitHub immediately.

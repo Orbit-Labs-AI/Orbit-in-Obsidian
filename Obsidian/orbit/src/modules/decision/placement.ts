@@ -5,6 +5,7 @@ import { cutLines } from "../../shared/block/lines.ts";
 import { text as blockValue, unquote } from "../../shared/block/values.ts";
 import { write } from "../../shared/block/write.ts";
 import { closing } from "../../shared/markdown/close.ts";
+import { codeEnds } from "../../shared/markdown/inline.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 
@@ -46,26 +47,10 @@ function linked(tree: MarkdownTree, block: Block): DecisionKey | null {
 
 type Hidden = { readonly from: number; readonly to: number; readonly closed: boolean };
 
-function codeSpanEnd(text: string, from: number): number {
-  let width = 0;
-  while (text[from + width] === "\x60") width++;
-  let i = from + width;
-  while (i < text.length) {
-    if (text[i] === "\n" && (text[i + 1] === "\n" || text[i + 1] === "\r" && text[i + 2] === "\n")) return 0;
-    if (text[i] === "\x60") {
-      let run = 0;
-      while (text[i + run] === "\x60") run++;
-      if (run === width) return i + run;
-      i += run;
-      continue;
-    }
-    i++;
-  }
-  return 0;
-}
-
 function hiddenSpans(tree: MarkdownTree): Hidden[] {
   const { text } = tree, spans: Hidden[] = [];
+  const ends = codeEnds(text, "candidates"), blank = /\n\r?\n/g;
+  let boundary = -1;
   let i = tree.properties ? tree.properties.to : 0;
   while (i < text.length) {
     const block = tree.blockAt(i);
@@ -76,24 +61,21 @@ function hiddenSpans(tree: MarkdownTree): Hidden[] {
     const c = text[i]!;
     if (c === "\\") { i += 2; continue; }
     if (c === "\x60") {
-      const end = codeSpanEnd(text, i);
-      if (end) { i = end; continue; }
+      const end = ends.get(i);
+      if (boundary < i) {
+        blank.lastIndex = i;
+        boundary = blank.exec(text)?.index ?? text.length;
+      }
+      if (end && end <= boundary) { i = end; continue; }
       while (text[i] === "\x60") i++;
       continue;
     }
-    if (c === "%" && text[i + 1] === "%") {
-      const close = text.indexOf("%%", i + 2);
-      if (close >= 0) { spans.push({ from: i, to: close + 2, closed: true }); i = close + 2; }
-      else { spans.push({ from: i, to: text.length, closed: false }); break; }
-      continue;
-    }
-    if (c === "<" && text.startsWith("<!--", i)) {
-      const close = text.indexOf("-->", i + 4);
-      if (close >= 0) { spans.push({ from: i, to: close + 3, closed: true }); i = close + 3; }
-      else { spans.push({ from: i, to: text.length, closed: false }); break; }
-      continue;
-    }
-    i++;
+    const marker = text.startsWith("%%", i) ? "%%" : text.startsWith("<!--", i) ? "-->" : null;
+    if (!marker) { i++; continue; }
+    const close = text.indexOf(marker, i + (marker === "%%" ? 2 : 4));
+    const to = close < 0 ? text.length : close + marker.length;
+    spans.push({ from: i, to, closed: close >= 0 });
+    i = to;
   }
   return spans;
 }

@@ -160,7 +160,7 @@ export function mountBlock(options: BlockMountOptions): void {
     const { life, ground } = surface;
     const voteSlots = new Map<string, VoteSlot>();
     const formSession = createFormSession();
-    life.own(() => formSession.dispose());
+    life.own(() => { voteSlots.clear(); formSession.dispose(); });
     screen.el.classList.add("orbit-block");
     life.own(() => screen.el.classList.remove("orbit-block"));
     if (onMount) life.own(onMount());

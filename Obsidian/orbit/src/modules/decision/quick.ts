@@ -9,7 +9,8 @@ import type { DecisionNotes } from "./places.ts";
 const question: Words = ["要决定什么？", "What needs deciding?"];
 const options: Words = ["每行一个选项", "One option per line"];
 const deadline: Words = ["截止日期", "Deadline"];
-const incomplete: Words = ["请写下问题和至少两个选项。", "Enter a question and at least two options."];
+export const defaultClose = (context: Context) => addDays(localDay(context.now()), 3);
+export const incomplete: Words = ["请写下问题和至少两个选项。", "Enter a question and at least two options."];
 const title = (context: Context): Words => context.workspace.kind === "solo" ? ["新建决策", "New decision"] : ["发起投票", "Start a vote"];
 const lines = (words: string) => words.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
 
@@ -28,7 +29,7 @@ export function quickForm(context: Context, ui: Screens, target: Of<typeof quick
   });
   const layer = openDialog(ui.here, ui.host.life, {
     key: `decision.quick:${target.path}:${target.at}`, title: label, width: "small",
-    start: { question: "", options: "", closes: String(addDays(localDay(context.now()), 3)) },
+    start: { question: "", options: "", closes: String(defaultClose(context)) },
     names: { question, options, closes: deadline },
     draw: form => [
       editor(question, form.fields.question, true), editor(options, form.fields.options, false),

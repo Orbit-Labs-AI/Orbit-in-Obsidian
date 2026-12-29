@@ -254,6 +254,34 @@ No output.
 }
 ```
 
+### Move threads with their passage (`comment.follow-move`)
+
+Updates positions only for verified moves, without notifying anyone.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `comment.write` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `move` | `key(move)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | `integer (0..100000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-prepared` | No verified move is available. |
+
 ### Release an unused selection (`comment.forget-selection`)
 
 Remove a selection on this device only if no draft uses it.
@@ -530,6 +558,7 @@ Opens the box: on what is selected, else on the whole note. Nothing is written y
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `on` | `string (<= 400)` | No | A whole note or an item; without it, what is selected now |
+| `selection` | `key(selection)` | No | A kept passage selection to continue |
 
 #### Answer
 
