@@ -1,3 +1,5 @@
+import { noteRegions } from "./docmodel.ts";
+import { noteOperations } from "./task-notes.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
@@ -544,9 +546,10 @@ export const ties = point<{ readonly kind: "decision" | "review" | "github" }, T
 export interface Beside {
   threads?(task: TaskKey, eye: Eye): Promise<readonly { readonly key: ThreadKey; readonly open: boolean }[]>;
   runs?(tasks: readonly TaskKey[], look: Look): ReadonlyMap<TaskKey, readonly { readonly key: RunKey; readonly state: RunState | "ended" }[]>;
+  watchReadable?(changed: (items: readonly TaskKey[]) => void): Stop;
   readable?(tasks: readonly TaskKey[], eye: Eye): Promise<ReadonlyMap<TaskKey, string>>;
 }
-export const beside = point<Record<never, never>, Beside>({ id: "task.beside", feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
+export const beside = point<Record<never, never>, Beside>({ id: "task.beside", eager: true, feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
 
 export const steps = {
   plan: { zh: "安排", en: "Plan", from: taskRights["plan"].from, by: updateTask }, start: { zh: "开始", en: "Start", from: taskRights["start"].from, by: updateTask },
@@ -621,14 +624,14 @@ export const taskModule = contract({
   needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
-    updateTask,
+    updateTask, ...noteOperations,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [
 
     beside, ties,
   ],
-  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  gives: [give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }), give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },

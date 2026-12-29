@@ -11,10 +11,12 @@ export class Work {
   readonly sources: TieSources;
   #beside: readonly Item<Record<never, never>, Beside>[] = [];
 
+  onBeside?: () => void;
+
   constructor(context: Context) {
     this.context = context;
     this.sources = new TieSources(context);
-    context.items(beside, items => { this.#beside = items; });
+    context.items(beside, items => { this.#beside = items; this.onBeside?.(); });
   }
 
   get beside() { return this.#beside.flatMap(item => item.code ?? []); }
