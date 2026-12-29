@@ -20,6 +20,9 @@ import {
 
 import { resolveLinkPath } from "./services/links.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
+import { createMobilePdfBackend, type MobilePdfBackend } from "./mobile-pdf.ts";
+
+export type { MobilePdfBackend } from "./mobile-pdf.ts";
 
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
 export type PdfMarginPreset = "normal" | "narrow" | "wide" | "none" | "custom";
@@ -93,11 +96,15 @@ export interface ElectronPrintOptions {
   pageRanges?: string | undefined;
 }
 
-export interface PrintWindowHandle {
+export interface PrintSurfaceHandle {
   readonly win: Window;
   readonly doc: Document;
-  printToBytes(options: ElectronPrintOptions): Promise<Uint8Array>;
+  resize?(width: number, height: number): void;
   close(): void;
+}
+
+export interface PrintWindowHandle extends PrintSurfaceHandle {
+  printToBytes(options: ElectronPrintOptions): Promise<Uint8Array>;
 }
 
 export interface DesktopExportFiles {
@@ -121,9 +128,11 @@ export interface ExportNoteRef {
   readonly extension: string;
 }
 
+export type ExportPdfMode = "desktop" | "mobile";
+
 export type ExportAvailability =
-  | { readonly available: true }
-  | { readonly available: false; readonly reason: { readonly zh: string; readonly en: string } };
+  | { readonly available: true; readonly mode?: ExportPdfMode }
+  | { readonly available: false; readonly reason: { readonly zh: string; readonly en: string }; readonly mobileUnsupported?: boolean };
 
 export interface ExportRenderLifetime {
   load(): void;
@@ -156,6 +165,7 @@ export type Formula = (latex: string, block: boolean) => HTMLElement;
 export interface PdfRenderHost {
   readonly isMacOS: boolean;
   desktop(): Promise<PdfDesktopBackend | null>;
+  mobilePdf?(): Promise<MobilePdfBackend | null>;
   getVaultName(): string;
   getVaultConfig(key: string): unknown;
   readNoteMarkdown(note: ExportNoteRef): Promise<string>;
@@ -186,9 +196,9 @@ export interface ExportHostAdapter extends PdfRenderHost {
   loadPdfJs(): Promise<PdfJsLib>;
 }
 
-const PHONE_REASON = Object.freeze({
-  zh: "手机端不支持打印窗口 PDF 导出。",
-  en: "PDF export via a print window is not available on this device.",
+const MOBILE_VERSION_REASON = Object.freeze({
+  zh: "移动端 PDF 导出需要 Obsidian 1.16 及以上版本，当前可改用 Word 文档。",
+  en: "PDF export on mobile requires Obsidian 1.16 or newer; choose Word document instead.",
 });
 
 const NO_WINDOW_REASON = Object.freeze({
@@ -274,13 +284,19 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
   let desktopPromise: Promise<PdfDesktopBackend> | null = null;
 
   const isMobileHost = (): boolean => Boolean(Platform.isMobile || appInternals.isMobile);
+  const probeMobile = (): MobilePdfBackend | null => createMobilePdfBackend({
+    platform: Platform as unknown as { readonly canExportPdf?: boolean },
+  });
 
   const availability = (): ExportAvailability => {
-    if (isMobileHost()) return { available: false, reason: PHONE_REASON };
+    if (isMobileHost()) {
+      if (probeMobile()) return { available: true, mode: "mobile" };
+      return { available: false, mobileUnsupported: true, reason: MOBILE_VERSION_REASON };
+    }
     if (typeof window === "undefined" || typeof window.open !== "function") {
       return { available: false, reason: NO_WINDOW_REASON };
     }
-    return { available: true };
+    return { available: true, mode: "desktop" };
   };
 
   const loadDesktop = async (): Promise<PdfDesktopBackend | null> => {
@@ -289,6 +305,11 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
       desktopPromise = import("./desktop/pdf-desktop.ts").then(mod => mod.createDesktopPdfBackend({ requireApiVersion }));
     }
     return desktopPromise;
+  };
+
+  const loadMobilePdf = async (): Promise<MobilePdfBackend | null> => {
+    if (!isMobileHost()) return null;
+    return probeMobile();
   };
 
   const readData = async (path: string): Promise<Record<string, unknown>> => {
@@ -318,6 +339,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     isMacOS: Boolean(Platform.isMacOS),
     availability,
     desktop: loadDesktop,
+    mobilePdf: loadMobilePdf,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {

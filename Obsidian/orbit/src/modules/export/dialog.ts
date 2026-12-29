@@ -1,7 +1,7 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
 import { asWritten, counted, Disclosure, EditableWord, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, type Change, type Child, type Fold, type Life, type Place, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
-import { more, PAPER_CHOICES, saving } from "./options.ts";
+import { MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES, saving } from "./options.ts";
 import { MAX_PAGE_MM } from "./pdf/settings.ts";
 import { ExportSession, type Format } from "./session.ts";
 import { drawSheet } from "./sheet.ts";
@@ -40,7 +40,10 @@ const words = {
   rare: ["不常用的选择", "Choices that are rarely needed"],
   changes: ["Word 中有 {count} 处不同", "{things} in Word"],
   goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
-  vault: ["Word 文件会保存在这个仓库里。PDF 要在电脑上的 Obsidian 中导出。", "The Word file will be saved in this vault. For a PDF, use Obsidian on a computer."],
+  vault: ["Word 文件会保存在这个仓库里。移动端 PDF 导出需要 Obsidian 1.16 及以上版本。", "The Word file will be saved in this vault. PDF export on mobile requires Obsidian 1.16 or newer."],
+  vaultCanPdf: ["Word 文件会保存在这个仓库里。", "The Word file will be saved in this vault."],
+  pdfMobileLimit: ["移动端通过 Obsidian 原生 PDF 导出，暂不支持书签、页码范围、页眉页脚、自定义纸张或多篇批量导出。", "Mobile uses Obsidian's native PDF export, which does not support bookmarks, page ranges, headers and footers, custom paper sizes, or batch export."],
+  pdfMobileSingle: ["移动端原生 PDF 每次仅支持导出单篇笔记；如需合并多篇笔记，请改选 Word 文档。", "Mobile native PDF exports one note at a time; switch to Word to export several notes together."],
   drawing: ["正在排版…", "Laying out the pages…"],
   reading: ["正在读取笔记…", "Reading the notes…"],
   noLook: ["预览没有生成：{why}", "The preview could not be made: {why}"],
@@ -48,15 +51,14 @@ const words = {
 } satisfies Record<string, Words>;
 
 const LOOK = "orbit-export-look";
-/** While pages of before are in sight, a new layout says so only when it takes long. */
 const PATIENT_MS = 400;
 const PAPERS = Object.entries(PAPER_CHOICES).map(([id, label]) => ({ id, label }));
+const MOBILE_PAPERS = Object.entries(MOBILE_PAPER_CHOICES).map(([id, label]) => ({ id, label }));
 const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const pagesOf = (count: number) => counted(count, "页", "page", "pages");
 const place = (key: string, fill: (element: HTMLElement, life: Life) => void) => h(Native, { key, mount: (element, life) => { element.classList.add(LOOK); fill(element, life); } });
 const word = (key: string, name: Words, change: Change, value?: Words, wrong?: Words | null) => h(EditableWord, { key, name, change, ...value && { value }, ...wrong && { wrong } });
 
-/** One line of facts, however many there are. */
 const listed = (facts: readonly Place[]) => {
   const names = facts.map((_, index) => `{fact${index}}`);
   return sentence([names.join("，"), names.join(", ")] as Words, Object.fromEntries(facts.map((fact, index) => [`fact${index}`, fact])), "side");
@@ -82,7 +84,17 @@ function sizeWord({ options }: ExportSession): Child {
 function facts(session: ExportSession, module: ExportModule): Child {
   const { options, isWord, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
   const several = session.files.length > 1 ? [word("several", words.several, { options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }], value: options.text("multiMode") })] : [];
-  if (isWord) return several.length ? listed(several) : module.wordAdapter.isMobile && sentence(words.vault, {}, "side");
+  if (isWord) {
+    return several.length ? listed(several) : module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
+  }
+  if (session.isMobilePdf) {
+    if (session.files.length > 1) return null;
+    return listed([
+      word("paper", words.paper, { options: MOBILE_PAPERS, value: options.text("pageSize") }),
+      word("orientation", words.orientation, { turn: () => { flag.value = !flag.peek(); } }, landscape ? words.landscape : words.portrait),
+      ...printed ? [fill(words.dims, { width: Math.round(printed.info.widthMm), height: Math.round(printed.info.heightMm) })] : [],
+    ]);
+  }
   return listed([
     ...several,
     word("paper", words.paper, { options: PAPERS, value: options.text("pageSize") }),
@@ -92,7 +104,9 @@ function facts(session: ExportSession, module: ExportModule): Child {
 }
 
 function preview(session: ExportSession): Child {
-  const { isWord } = session, why = session.failed.value, look = session.look.value, doing = session.doing.value, stands = isWord ? look : session.printed.value;
+  const { isWord } = session, blocked = session.isMobilePdf && !isWord && session.files.length > 1;
+  if (blocked) return null;
+  const why = session.failed.value, look = session.look.value, doing = session.doing.value, stands = isWord ? look : session.printed.value;
   return [
     !isWord ? place("pdf", (element, life) => { element.dataset.sheets = ""; session.show(element, life); })
       : look ? place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula, look.found.later); })
@@ -105,24 +119,26 @@ function preview(session: ExportSession): Child {
 
 function folds(session: ExportSession, module: ExportModule): readonly Fold[] {
   const { options, isWord } = session, omissions = session.look.value?.found.omissions ?? [], { length: count } = omissions;
-  if (!isWord) return more.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) }));
+  if (!isWord) {
+    if (session.isMobilePdf && session.files.length > 1) return [];
+    return moreFor(session.isMobilePdf).map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) }));
+  }
   return [
     ...count ? [{ id: "changes", says: fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") }), draw: () => omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")) }] : [],
     ...module.wordAdapter.isMobile ? [] : [{ id: saving.id, says: saving.title, draw: () => options.draw(saving) }],
   ];
 }
 
-/** What a person should know before the file leaves, each with the word that changes it. */
-function told({ options, isWord, vaultLinks }: ExportSession): Child {
+function told({ options, isWord, isMobilePdf, files, vaultLinks }: ExportSession): Child {
   const count = options.changed.value, plain = options.text("internalLinks");
   if (isWord) return null;
   return [
     count > 0 && sentence(words.changed, { count: asWritten(String(count)), reset: word("reset", words.resets, { turn: () => { options.reset(); } }, words.reset) }, "side"),
     plain.value === "obsidian" && vaultLinks.value > 0 && sentence(words.links, { plain: word("plain", words.linksName, { turn: () => { plain.value = "plain"; } }, words.plain) }, "side"),
+    isMobilePdf && sentence(files.length > 1 ? words.pdfMobileSingle : words.pdfMobileLimit, {}, "side"),
   ];
 }
 
-/** The window of one export. The same notes are never open twice. */
 export function openSession(module: ExportModule, files: readonly ExportNoteRef[], title: string, format: Format): void {
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
   const layer = openDialog(here, host.life, {

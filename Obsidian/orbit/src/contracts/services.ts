@@ -241,13 +241,26 @@ export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
+export type NativePdfPageSize = "A3" | "A4" | "A5" | "Legal" | "Letter" | "Tabloid";
+export type NativePdfMargins = 0 | 1 | 2;
+
+export interface NativePdfRequest {
+  readonly title: string;
+  readonly pageSize: NativePdfPageSize;
+  readonly landscape: boolean;
+  readonly marginsType: NativePdfMargins;
+  readonly html: string;
+  readonly baseUrl: string;
+}
+
 export interface Printing {
   pdf(html: string, options: Json, signal: AbortSignal): Promise<Uint8Array>;
+  printToPdf?(request: NativePdfRequest, signal: AbortSignal): Promise<void>;
 }
 
 export const printing: Service<Printing> = service<Printing>("printing", {
-  en: "PDF printing is only available on desktop.",
-  zh: "仅桌面端支持 PDF 打印。",
+  en: "PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile.",
+  zh: "PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。",
 }, "named");
 
 /** Where the links of notes lead, by Obsidian's own rules. */

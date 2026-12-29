@@ -1,3 +1,4 @@
+import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
@@ -78,6 +79,29 @@ export class ExportPdfModule {
       const bytes = await job.printToBytes(options);
       this.#check(job);
       return bytes;
+    } finally {
+      this.activeJobs.delete(job);
+      job.destroy();
+    }
+  }
+
+  async exportNative(input: ExportNoteInput, overrides?: Partial<PdfPrintOptions>, title?: string, signal?: AbortSignal): Promise<NativePdfRequest> {
+    this.#check();
+    const file = this.adapter.getNoteByPath(typeof input === "string" ? input : input.path);
+    if (!file) throw new Error("There are no notes to export.");
+    const mobile = await this.adapter.mobilePdf?.();
+    if (!mobile) throw new Error(CLOSED);
+    const options: PdfPrintOptions = { ...this.settings, ...overrides };
+    const job = this.createDocument([file], title || file.basename);
+    this.activeJobs.add(job);
+    try {
+      await job.build(options);
+      this.#check(job);
+      await job.apply(options);
+      this.#check(job);
+      const req = await job.printToNative(options, signal);
+      this.#check(job);
+      return req;
     } finally {
       this.activeJobs.delete(job);
       job.destroy();

@@ -12,6 +12,7 @@ interface MockObsidianControl {
   TFile: new (path: string) => { path: string; basename: string; extension: string };
   TFolder: new (path: string) => { path: string; name: string; children: unknown[]; isRoot(): boolean };
   MarkdownView: { prototype: { printToPdf?: () => string }; new (file?: unknown): { file: unknown } };
+  Platform: { isMobile: boolean; isMacOS: boolean; canExportPdf?: boolean | undefined };
 }
 
 const mockObsidianSource = `
@@ -35,7 +36,8 @@ export class Modal {
 export class Notice {
   constructor(message, timeout) { state.notices.push({ message: String(message), timeout }); }
 }
-export const Platform = { isMobile: false, isMacOS: true };
+export const Platform = { isMobile: false, isMacOS: true, canExportPdf: false };
+state.Platform = Platform;
 export class PluginSettingTab {
   constructor(app, plugin) { this.app = app; this.plugin = plugin; this.containerEl = {}; }
 }
@@ -78,6 +80,7 @@ const state: MockObsidianControl = {
   TFile: class { path: string; basename: string; extension: string; constructor(p: string) { this.path = p; this.basename = p; this.extension = "md"; } },
   TFolder: class { path: string; name: string; children: unknown[] = []; constructor(p: string) { this.path = p; this.name = p; } isRoot() { return true; } },
   MarkdownView: class { file: unknown; constructor(f?: unknown) { this.file = f; } } as unknown as MockObsidianControl["MarkdownView"],
+  Platform: { isMobile: false, isMacOS: true, canExportPdf: false },
 };
 
 (globalThis as Record<string, unknown>).__orbitMockObsidian = state;
@@ -350,6 +353,46 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
     const res = await mod.exportFile(mdFile as never, "/out/tfile.pdf");
     assert.equal(res.path, "/out/tfile.pdf");
     assert.equal(new TextDecoder().decode(written.get("/out/tfile.pdf")!), "%PDF-1.4\nTFILE:Notes/One.md");
+  });
+
+  it("reports mobile PDF available on Obsidian 1.16+ with Capacitor App.printToPdf, and names Obsidian 1.16 when absent", { tags: ["export.pdf-engine", "export.pdf-replace"] }, async () => {
+    const { plugin } = createFakePlugin();
+    const prevWin = globalThis.window;
+    const prevMobile = state.Platform.isMobile;
+    const prevCan = state.Platform.canExportPdf;
+    try {
+      state.Platform.isMobile = true;
+      state.Platform.canExportPdf = false;
+      (globalThis as Record<string, unknown>).window = {};
+      const adapter = adapterMod.createObsidianExportAdapter(plugin);
+      const missing = adapter.availability();
+      assert.equal(missing.available, false);
+      assert.match(missing.reason.zh, /1\.16/);
+      assert.match(missing.reason.en, /1\.16/);
+      assert.equal(await adapter.mobilePdf?.(), null);
+
+      const calls: unknown[] = [];
+      state.Platform.canExportPdf = true;
+      (globalThis as Record<string, unknown>).window = {
+        location: { href: "capacitor://localhost/index.html" },
+        Capacitor: {
+          getPlatform: () => "ios",
+          isNativePlatform: () => true,
+          PluginHeaders: [{ name: "App", methods: [{ name: "printToPdf", rtype: "promise" }] }],
+          Plugins: { App: { printToPdf: async (req: unknown) => { calls.push(req); } } },
+        },
+      };
+      const ready = adapter.availability();
+      assert.deepEqual(ready, { available: true, mode: "mobile" });
+      const mobile = await adapter.mobilePdf?.();
+      assert.ok(mobile);
+      await mobile.printToPdf({ title: "Note", pageSize: "A4", landscape: false, marginsType: 0, html: "<!doctype html><html></html>", baseUrl: "capacitor://localhost/" });
+      assert.equal(calls.length, 1);
+    } finally {
+      state.Platform.isMobile = prevMobile;
+      state.Platform.canExportPdf = prevCan;
+      (globalThis as Record<string, unknown>).window = prevWin;
+    }
   });
 });
 

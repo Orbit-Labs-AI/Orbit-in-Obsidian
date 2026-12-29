@@ -6,7 +6,7 @@ import { openSession } from "./dialog.ts";
 import { fontChoices } from "./pdf/fonts.ts";
 import { ExportPdfModule, type ExportMemory } from "./pdf/module.ts";
 import { inspectNotesForWord, runExportOperation, type ExportRunInput, type ExportRunOutput, type ExportRunProgress, type WordInspectionResult } from "./run.ts";
-import { notMade, wasSaved, type Format } from "./session.ts";
+import { notMade, sentToPdf, wasSaved, type Format } from "./session.ts";
 
 /** Everything that exports: the dialog, the command without one, and what scripts call. */
 export class ExportModule {
@@ -27,6 +27,10 @@ export class ExportModule {
 
   get settings(): PdfSettings { return this.pdf.settings; }
   get canPrint(): boolean { return this.adapter.availability().available; }
+  get isMobilePdf(): boolean {
+    const can = this.adapter.availability();
+    return can.available && can.mode === "mobile";
+  }
 
   /** Each note once, those of a folder in the order of their names. */
   notesIn(paths: readonly string[]): readonly ExportNoteRef[] {
@@ -38,12 +42,23 @@ export class ExportModule {
   open(files: readonly ExportNoteRef[], format?: Format, from = files[0]!.path): void {
     const folder = from === files[0]!.path ? null : from.split("/").at(-1) || this.adapter.getVaultName();
     const several = this.inLanguage(counted(files.length, "篇笔记", "note", "notes"));
-    openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), this.canPrint ? format ?? "pdf" : "docx");
+    const initial: Format = !this.canPrint
+      ? "docx"
+      : this.isMobilePdf && files.length > 1
+        ? format ?? "docx"
+        : format ?? "pdf";
+    openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), initial);
   }
 
   /** A PDF with the last options: it only asks where to save. */
   async quick(note: ExportNoteRef): Promise<void> {
     try {
+      if (this.isMobilePdf) {
+        await this.pdf.exportNative(note);
+        if (this.pdf.unloaded) return;
+        this.say(sentToPdf());
+        return;
+      }
       const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
       if (!target || this.pdf.unloaded) return;
       await this.pdf.exportFile(note, target);
