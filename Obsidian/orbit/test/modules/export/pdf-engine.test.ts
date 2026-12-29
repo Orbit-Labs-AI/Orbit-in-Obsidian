@@ -31,6 +31,45 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  it("refuses a private PDF link before reading its note or displaying its path", { tags: ["export.pdf-links"] }, async () => {
+    const { world, job } = await mountedNote('<a class="internal-link" data-href="Local/Diary">Diary</a>', {
+      ...NOTES, "Local/Diary.md": "private",
+    });
+    try {
+      let reads = 0;
+      Object.assign(job.host, { shared: (path: string) => path !== "Local/Diary.md", readNoteMarkdown: async () => { reads++; return "private"; } });
+      job.prepare();
+      await assert.rejects(world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "obsidian" })), { code: "no-note" });
+      assert.equal(reads, 0);
+      assert.equal(job.root!.querySelector("a")!.getAttribute("href"), null);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
+  it("rechecks preview dependencies before handing a previously rendered PDF to its destination", { tags: ["export.pdf-links"] }, async () => {
+    const { world, job } = await mountedNote('<a class="internal-link" data-href="Other">Other</a>');
+    let privateNow = false;
+    try {
+      Object.assign(job.host, { shared: (path: string) => !privateNow || path !== "Notes/Other.md" });
+      job.prepare();
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "obsidian" }));
+      assert.equal(job.root!.querySelector("a")!.getAttribute("href"), "obsidian://open?vault=TestVault&file=Notes%2FOther.md");
+      privateNow = true;
+      assert.throws(job.checkSources, { code: "no-note" });
+    } finally { job.destroy(); world.dispose(); }
+  });
+
+  it("checks nested PDF embeds before the host renderer sees them", { tags: ["export.pdf-engine"] }, async () => {
+    let rendered = 0;
+    const world = await createMockPdfWorld({ files: { "A.md": "![[Other]]", "Other.md": "![[Local/photo.png]]", "Local/photo.png": "secret" },
+      useRealEngine: true, renderMarkdown: async () => { rendered++; } });
+    try {
+      await world.module.load();
+      Object.assign(world.module.engineHost, { shared: (path: string) => !path.startsWith("Local/") });
+      await assert.rejects(world.clock.until(world.module.exportToBytes("A.md")), { code: "no-note" });
+      assert.equal(rendered, 0);
+    } finally { world.dispose(); }
+  });
+
   it("keeps the language named in the note or reads the body, not the interface", () => {
     assert.equal(noteLanguage("Pages", "ja-JP"), "ja-JP");
     assert.equal(noteLanguage("标题 正文"), "zh-CN");
@@ -69,6 +108,28 @@ describe("the standalone PDF print engine", () => {
       job.prepare();
       assert.deepEqual([await hasGround({}), await hasGround({ pageBackground: true })], [false, true]);
       assert.equal(await hasGround({ theme: "dark" }), true);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
+  it("applies custom CSS after the app's styles only in the PDF, leaving the source note untouched", { tags: ["export.pdf-css"] }, async () => {
+    const world = await createMockPdfWorld({ files: NOTES, useRealEngine: true });
+    const path = "Notes/Page.md", file = world.note(path), host = world.module.engineHost;
+    const job = new PrintDocument(host, [file], "Page");
+    try {
+      const app = world.dom.document;
+      app.head.appendChild(app.createElement("style")).textContent = "p { letter-spacing: 1px; }";
+      const live = app.body.appendChild(app.createElement("p"));
+      const settings = { ...DEFAULT_SETTINGS, customCss: "p { letter-spacing: 3px; }" };
+      await world.clock.until(job.build(settings));
+      await world.clock.until(job.apply(settings));
+      const printed = job.preparedPage().root.querySelector("p")!;
+      const spacing = (p: HTMLElement) => p.ownerDocument.defaultView!.getComputedStyle(p).getPropertyValue("letter-spacing");
+      assert.equal(printed.textContent, NOTES[path]);
+      assert.equal(spacing(printed), "3px");
+      assert.equal(spacing(live), "1px");
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS }));
+      assert.equal(spacing(printed), "1px");
+      assert.equal(await host.readNoteMarkdown(file), NOTES[path]);
     } finally { job.destroy(); world.dispose(); }
   });
 
