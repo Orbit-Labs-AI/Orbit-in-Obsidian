@@ -29,9 +29,9 @@ function guard(parts: Part[]) {
   }
 }
 
-function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
+function render(parts: Part[], byLine: boolean, ending: "continued" | "newline" | "no-newline"): Draft {
   const rows = parts.flatMap(p => p.rows)
-  const changes = byLine ? new Map<Row, string>() : space(rows, new Set(parts.flatMap(p => p.clash ? p.rows : [])))
+  const changes = byLine ? new Map<Row, string>() : space(rows, new Set(parts.flatMap(p => p.clash ? p.rows : [])), ending !== "continued")
   recount(rows)
   const conflicts: Draft["conflicts"] = []
   let text = ""
@@ -55,7 +55,7 @@ function render(parts: Part[], nl: boolean, byLine: boolean): Draft {
     }
     text += after
   }
-  if (!nl && text.endsWith("\n")) text = text.slice(0, -1)
+  if (ending === "no-newline" && text.endsWith("\n")) text = text.slice(0, -1)
   for (const c of conflicts) {
     c.from = Math.min(text.length, c.from)
     c.to = Math.min(text.length, c.to)
@@ -73,7 +73,8 @@ export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
     const parts = plan(v, work, byLine)
     preserve(parts, byLine)
     guard(parts)
-    const draft = render(parts, piece.to < base.length || newline(input), byLine)
+    const ending = piece.to < base.length ? "continued" : newline(input) ? "newline" : "no-newline"
+    const draft = render(parts, byLine, ending)
     text += base.slice(from, piece.from)
     for (const c of draft.conflicts) conflicts.push({ ...c, from: c.from + text.length, to: c.to + text.length })
     text += draft.text

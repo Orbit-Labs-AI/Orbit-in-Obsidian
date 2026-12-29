@@ -77,6 +77,15 @@ function borders(to: number[], size: number) {
   return out
 }
 
+function rightFirst(left: Row[], right: Row[]) {
+  if (!left.length || !right.length) return false
+  const startsBlank = blank(left[0]!), endsBlank = blank(right.at(-1)!)
+  if (startsBlank !== blank(right[0]!)) return startsBlank
+  if (endsBlank !== blank(left.at(-1)!)) return endsBlank
+  const top = (rows: Row[]) => rows.reduce((n, r) => Math.min(n, r.rank), Infinity)
+  return top(left) < top(right)
+}
+
 function added(v: Region, work: Work): Part[] {
   const [, a, b] = v
   const pair = link(keys(a), keys(b), work)
@@ -85,14 +94,10 @@ function added(v: Region, work: Work): Part[] {
   function put(x: number, y: number) {
     if (x === i && y === j) return
     const left = a.slice(i, x), right = b.slice(j, y), own: Region = [[], left, right]
-    const top = (s: Row[]) => s.reduce((n, r) => Math.min(n, r.rank), Infinity)
     const key = (r: Row) => r.id ?? r.text.replace(/(\[).\](?= .+)/u, "$1]")
     const taken = new Set(left.filter(r => key(r) !== r.text).map(key))
     if (right.some(r => taken.has(key(r)))) parts.push(ask(own))
-    else {
-      const order = top(left) < top(right)
-      parts.push(slot(own, order ? [...right, ...left] : [...left, ...right]))
-    }
+    else parts.push(slot(own, rightFirst(left, right) ? [...right, ...left] : [...left, ...right]))
   }
   for (const [x, y] of pair.entries()) {
     if (y < 0) continue
