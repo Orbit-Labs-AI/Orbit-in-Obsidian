@@ -900,7 +900,9 @@ test("delete and restore comment and thread keep replies under a deleted placeho
     { expect: [one.comment(reply.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
   );
   assert.equal(one.comment(reply.out.comment), undefined);
-  assert.equal(readThread(one.device.orbit.store.lookUp, thread).last, first.out.comment);
+  const afterDelete = readThread(one.device.orbit.store.lookUp, thread);
+  assert.equal(afterDelete.last, first.out.comment);
+  assert.equal(afterDelete.thread?.last, first.out.comment);
   const trashedAgentReply = one.device.orbit.store.lookUp.deleted(comments, reply.out.comment)!;
   await one.call(restoreComment, { comment: reply.out.comment }, { expect: trashedAgentReply.$.revision });
   assert.equal(one.comment(reply.out.comment)?.said.text, "Agent answer");
@@ -1192,6 +1194,7 @@ test("individual deletions survive offline and later replies; resolve alone cann
     if (action === "resolve") await two.call(resolveThread, { thread }, { expect: two.thread(thread)!.$.revision });
     else if (action === "delete") await hide(two, thread, comment);
     else {
+      two.device.skew = -3_600_000;
       const answer = await two.call(replyTo, { thread, after: comment, text: "Offline" });
       if (action === "hide-answer") await hide(two, thread, answer.out.comment);
     }
@@ -1201,6 +1204,10 @@ test("individual deletions survive offline and later replies; resolve alone cann
       const view = viewOf(who, thread);
       assert.equal(!!view.thread, action === "answer" || action === "hide-root", action);
       assert.equal(!!view.deletedBeforeReply, action === "answer", action);
+      if (action === "answer") {
+        assert.deepEqual(view.visible.map(c => c.said.text), ["Root", "Offline"]);
+        assert.equal(view.last, who.thread(thread)!.last);
+      }
       if (action === "hide-root") {
         assert.deepEqual(view.deleted.map(c => c.comment), [comment]);
         assert.equal(view.last, who.thread(thread)!.last);
