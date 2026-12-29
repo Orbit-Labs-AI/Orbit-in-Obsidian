@@ -2,7 +2,7 @@
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
-export { screens, type Host, type Screens } from "./host.ts";
+export { screens, viewType, type Host, type Screens } from "./host.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
@@ -59,6 +59,7 @@ export { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";
 export { Tooltip } from "./parts/tooltip/tooltip.ts";
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+export { WindowSketch, type SketchPanel, type SketchSide } from "./parts/window-sketch/window-sketch.ts";
 export type { From, Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";

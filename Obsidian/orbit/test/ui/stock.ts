@@ -50,6 +50,8 @@ import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
 import { examples as places } from "./parts/places/examples.ts";
+import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
+import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
 import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
@@ -136,6 +138,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "patterns", declaration: Places.declaration, examples: places },
+  { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
