@@ -5,11 +5,12 @@ import { connected, connecting } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { localEmbeddings, surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
+import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
 import { localPanel, localView, spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
-import { available, inventory, localId, localOnly, localOperations, localOption, localStatus, usingLocal } from "./local.ts";
+import { available, inventory, localId, localOnly, localOperations, localOption, localStatus } from "./local.ts";
 import { dialogFor } from "./next.ts";
 import { drawAccounts } from "./page.ts";
 import { routes } from "../../shared/model/routes.ts";
@@ -37,17 +38,36 @@ interface LoadedSupply {
 }
 
 export default implement(modelModule, async context => {
+  const mine = belongsTo(context), owner = digest(JSON.stringify([context.device, ownerId(context)]));
+  const paying = (look: Look) => [...look.all(payers)].filter(mine), ownServers = (look: Look) => [...look.all(servers)].filter(mine);
+  const choiceKeyOf = (work: Work) => `${choiceFor(work)}-${owner}` as const;
+  const choiceRow = (look: Look, work: Work = "answers") => {
+    const own = look.get(choices, choiceKeyOf(work));
+    if (own && mine(own)) return own;
+    const legacy = look.get(choices, choiceFor(work));
+    if (legacy && mine(legacy)) return legacy;
+    const prefix = `${choiceFor(work)}-`;
+    return [...look.all(choices)].find(row => mine(row) && row.key.startsWith(prefix));
+  };
+  const vectorChoice = (look: Look) => choiceRow(look, "vectors");
+  const usingLocal = (look: Look) => vectorChoice(look)?.model === localId;
+  const approvals = (look: Look) => [...look.all(consents)].filter(row => {
+    if (!mine(row) || !row.notice) return false;
+    if (!row.work || row.work === "answers") return true;
+    const selected = choiceRow(look, row.work);
+    return selected?.model === row.model && selected.$.last.n < row.$.last.n;
+  });
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
   let person: Stay | undefined;
   const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
   const panel = localPanel(() => me(context.use(screens)));
-  const goOn = async (): Promise<void> => {
+  const goOn = async (work: Work = "answers"): Promise<void> => {
     if (!context.has(screens)) return;
-    const ui = context.use(screens), next = dialogFor((await me(ui).call(status, {})).out.blocked);
-    if (next) await ui.open(next, {});
+    const ui = context.use(screens), next = dialogFor((await me(ui).call(status, { work })).out.blocked);
+    if (next) await ui.open(next, work === "answers" ? {} : { work });
   };
-  context.hear(connected, goOn);
+  context.hear(connected, () => goOn());
   context.hear(settingUp, async () => {
     if (!context.has(screens)) return;
     const ui = context.use(screens), [{ out: { blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
@@ -88,7 +108,7 @@ export default implement(modelModule, async context => {
   const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: Catalogue, work: Work): Facts => {
     for (const row of sharedRows) if (row) look.get(settings, row);
     look.get(deviceSettings, "model");
-    return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(look.get(choices, choiceFor(work))) ?? undefined, payers: [...look.all(payers)], servers: [...look.all(servers)], longest: context.setting(longestAnswer) };
+    return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(choiceRow(look, work)) ?? undefined, payers: paying(look), servers: ownServers(look), longest: context.setting(longestAnswer) };
   };
   const monthFrom = (look: Look, all: readonly LoadedSupply[]): { readonly limit: number; readonly used: number | null; readonly problem: "absent" | "failed" } => {
     const here = look.get(deviceSettings, "model")?.values[monthLimit.id];
@@ -122,14 +142,14 @@ export default implement(modelModule, async context => {
       return catalogueOff;
     }
   };
-  const asksOwn = (look: Look, { work, model }: Wanted) => !!work && work !== "answers" || isOwn(model ?? look.get(choices, choiceFor())?.model ?? "");
+  const asksOwn = (look: Look, { work, model }: Wanted) => !!work && work !== "answers" || isOwn(model ?? choiceRow(look)?.model ?? "");
   const need = async (wanted: Wanted = {}) => {
     const [all, catalogue] = await Promise.all([sources(), asksOwn(context, wanted) ? unlisted : catalogueOr()]);
     if ("why" in catalogue) throw new Refusal("unready", choose.refuses.unready);
     return { all, catalogue };
   };
   const listed = async ({ work }: { readonly work?: Work | null | undefined }) => {
-    const [all, catalogue] = await Promise.all([sources(), work === "vectors" ? unlisted : catalogueOr()]);
+    const [all, catalogue] = await Promise.all([sources(), work && work !== "answers" ? unlisted : catalogueOr()]);
     return { all, catalogue: "why" in catalogue ? unlisted : catalogue, unread: "why" in catalogue ? catalogue : null };
   };
   const refuse = (code: string, says: Words): never => { throw new Refusal(code, says); };
@@ -138,21 +158,21 @@ export default implement(modelModule, async context => {
     const work = wanted.work ?? "answers", plan = chooser(factsFrom(look, accountsFrom(all, look), catalogue, work), work).plan(wanted);
     if ("why" in plan) return { terms: null, plan: null, blocked: plan };
     const { problem, ...month } = monthFrom(look, all);
-    const terms = termsOf(plan, month);
-    return { terms, plan, blocked: withheld(terms, [...look.all(consents)], seal, problem) };
+    const terms = termsOf(plan, month, choiceRow(look, work)?.$.revision);
+    return { terms, plan, blocked: withheld(terms, approvals(look), seal, problem) };
   };
   let keys: Keys | undefined;
-  const { door, reserve, settle, spent, used } = doorOf(context, { keys: () => keys, known: need, stands });
+  const { door, reserve, settle, spent, used } = doorOf(context, { keys: () => keys, known: need, stands, choiceRow });
   const accounts = async (look: Look) => { const all = accountsFrom(await sources(), look); return "why" in all ? [] : all; };
 
   return {
     operations: {
       ...serverOperations(context, { keys: () => keys, accounts }),
-      ...localOperations(context, info => { panel.info.value = info; },
+      ...localOperations(context, vectorChoice, info => { panel.info.value = info; },
         ticket => panel.seen.peek()?.ticket === ticket ? panel.progress.peek()?.signal : undefined),
       async status(wanted, eye) {
-        const row = choiceFor(wanted.work ?? "answers"), selected = eye.get(choices, row), choice = choiceOf(selected);
-        if (wanted.work === "vectors" && ((wanted.model ?? choice?.model) === localId || !wanted.model && !selected)) {
+        const work = wanted.work ?? "answers", selected = choiceRow(eye, work), choice = choiceOf(selected);
+        if (wanted.work === "vectors" && ((wanted.model ?? choice?.model) === localId || !wanted.model && !selected && available(context))) {
           return localStatus(await inventory(context), choice?.model === localId, wanted.seal);
         }
         if (wanted.work === "ranking" && usingLocal(eye)) return { choice, terms: null, blocked: localOnly };
@@ -161,13 +181,13 @@ export default implement(modelModule, async context => {
         const catalogue = own ? unlisted : await catalogueOr();
         if ("why" in catalogue) return { choice, terms: null, blocked: catalogue };
         const { terms, blocked } = stands(eye, { all: await sources(), catalogue }, wanted);
-        return { choice: choiceOf(eye.get(choices, row)), terms, blocked };
+        return { choice: choiceOf(choiceRow(eye, work)), terms, blocked };
       },
       async listModels({ work, find }, eye) {
         const { all, catalogue, unread } = await listed({ work }), wanted = work ?? "answers";
         const models = chooser(factsFrom(eye, accountsFrom(all, eye), catalogue, wanted), wanted).models(find ?? undefined);
         if (wanted === "vectors" && (!find || choiceMatches(find))) {
-          const info = await inventory(context), current = eye.get(choices, choiceFor("vectors"));
+          const info = await inventory(context), current = vectorChoice(eye);
           if (info?.supported) return { models: [localOption(info, !current || current.model === localId), ...models], blocked: null };
         }
         return { models, blocked: models.length ? null : unread };
@@ -175,13 +195,13 @@ export default implement(modelModule, async context => {
       async listAccounts({ provider }, eye) {
         const accounts = accountsFrom(await sources(), eye);
         if ("why" in accounts) return { accounts: [], blocked: accounts };
-        const all = accountsOf(accounts, [...eye.all(payers)]).filter(one => provider === undefined || one.provider === provider);
-        return { accounts: all.map(one => ({ ...one, usedUp: isUsedUp(eye, one.account) })), blocked: null };
+        const all = accountsOf(accounts, paying(eye)).filter(one => provider === undefined || one.provider === provider);
+        return { accounts: all.map(one => ({ ...one, usedUp: isUsedUp(eye, one.account, mine) })), blocked: null };
       },
       async listUsage(_, eye) {
         const [all, catalogue] = await Promise.all([sources(), catalogueOr()]), accounts = accountsFrom(all, eye), { month, lines } = spent(eye);
         const names = new Map<string, string>("why" in catalogue ? [] : catalogue.providers.flatMap(({ id, models }) => models.map(one => [`${id}/${one.id}`, one.name] as const)));
-        const own = [...eye.all(servers)], labels = new Map(["why" in accounts ? [] : accounts, own.map(ownAccount)].flat().map(one => [one.account, one.label] as const));
+        const own = ownServers(eye), labels = new Map(["why" in accounts ? [] : accounts, own.map(ownAccount)].flat().map(one => [one.account, one.label] as const));
         for (const { key, models } of own) for (const { id } of models) names.set(`${key}/${id}`, id);
         return {
           month, limit: monthFrom(eye, all).limit, cost: lines.reduce((sum, { cost }) => sum + cost, 0),
@@ -194,11 +214,11 @@ export default implement(modelModule, async context => {
           return { ...await need({ work, model: model ?? undefined }), local: current?.supported && !!current.sha };
         },
         do(tx, { work: asked, model, level }, { all, catalogue, local }) {
-          const work = asked ?? "answers", row = choiceFor(work), current = tx.get(choices, row);
+          const work = asked ?? "answers", current = choiceRow(tx, work);
           const back = { ...asked && { work }, model: current?.model ?? null, ...current?.level && { level: current.level } };
           if (model === null) {
             if (level !== undefined) return refuse("level", choose.refuses.level);
-            if (current) tx.change(choices, row, { model: null, level: null, name: "" });
+            if (current) tx.change(choices, current.key, { model: null, level: null, name: "" });
             return { back };
           }
           const found = local ? { levels: [], name: "EmbeddingGemma 2" } :
@@ -206,8 +226,8 @@ export default implement(modelModule, async context => {
           const levels: readonly string[] = found.levels, chosen = level ?? (levels.length === 1 ? levels[0] : undefined);
           if (levels.length ? !chosen || !levels.includes(chosen) : chosen) return refuse("level", choose.refuses.level);
           const next = { model, name: found.name, level: chosen ?? null };
-          if (current) tx.change(choices, row, next);
-          else tx.create(choices, next, { key: row });
+          if (current) tx.change(choices, current.key, next);
+          else tx.create(choices, next, { key: tx.get(choices, choiceFor(work)) ? choiceKeyOf(work) : choiceFor(work) });
           return { back };
         },
       },
@@ -217,9 +237,9 @@ export default implement(modelModule, async context => {
           const accounts = accountsFrom(all, tx);
           if ("why" in accounts) return refuse(accounts.why, accounts.says);
           const found = accounts.find(one => one.account === account) ?? refuse("gone", chooseAccount.refuses.gone);
-          const key = `payer:${found.provider}` as const, { provider, label } = found;
-          if (tx.get(payers, key)) tx.change(payers, key, { account, label });
-          else tx.create(payers, { provider, account, label }, { key });
+          const { provider, label } = found, payer = paying(tx).find(one => one.provider === provider);
+          if (payer) tx.change(payers, payer.key, { account, label });
+          else tx.create(payers, { provider, account, label });
         },
       },
       createConsent: {
@@ -229,22 +249,30 @@ export default implement(modelModule, async context => {
           const plan = chosen.plan({ model, level });
           if ("why" in plan) return refuse(plan.why, plan.says);
           const { problem: _, ...month } = monthFrom(tx, all);
-          const terms = termsOf(plan, month), read = readOf(terms);
+          const terms = termsOf(plan, month, choiceRow(tx, work)?.$.revision), read = readOf(terms);
           if (plan.payer.account !== account || terms.notice !== notice) return refuse("changed", createConsent.refuses.changed);
-          const own = work === "answers" ? {} : { work }, key = `consent:${digest(JSON.stringify([account, model, ...Object.values(own)]))}` as const;
-          if (tx.get(consents, key)) tx.change(consents, key, { notice, read });
-          else tx.create(consents, { account, ...own, model, notice, read }, { key });
+          const own = work === "answers" ? {} : { work }, base = `consent:${digest(JSON.stringify([account, model, ...Object.values(own)]))}` as const;
+          const scoped = `consent:${digest(JSON.stringify([owner, account, model, ...Object.values(own)]))}` as const;
+          const existing = tx.get(consents, scoped);
+          if (existing && mine(existing)) tx.change(consents, scoped, { notice, read });
+          else {
+            const legacy = tx.get(consents, base);
+            if (legacy && mine(legacy)) tx.change(consents, base, { notice, read });
+            else tx.create(consents, { account, ...own, model, notice, read }, { key: legacy ? scoped : base });
+          }
         },
       },
       reserveRequest: reserve,
       settleRequest: settle,
-      deleteConsent(tx, { account }) {
-        for (const row of [...tx.all(consents)]) if (row.account === account && row.notice) tx.change(consents, row.key, { notice: "" });
+      deleteConsent(tx, { account, work }) {
+        for (const row of [...tx.all(consents)]) {
+          if (mine(row) && row.account === account && row.notice && (!work || (row.work ?? "answers") === work)) tx.change(consents, row.key, { notice: "" });
+        }
       },
     },
-    gives: { "model.accounts": drawAccounts(available(context) ? panel : undefined), "model.local-search": localView(panel), "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
-      "model.own-servers": look => [...look.all(servers)].map(server => serverWay(server)),
+      "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door, () => !usingLocal(context)),
       "model.vectors": vectorMaker(() => door, () => available(context) && usingLocal(context) ? context.use(localEmbeddings) : undefined),
       "model.used": { used },

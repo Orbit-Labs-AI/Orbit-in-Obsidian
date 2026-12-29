@@ -135,6 +135,7 @@ export interface Stay extends Speaker, Watch {
 export interface Context extends Watch {
   look(from: Speaker): Look & { readonly requested: RequestVia | undefined; readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
+  readonly linked?: string | undefined;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -958,6 +959,7 @@ export class Orbit {
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
+      linked: this.store.log.linked,
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");

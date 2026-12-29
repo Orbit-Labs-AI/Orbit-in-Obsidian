@@ -1,14 +1,15 @@
 import { accounts, checkAccount, createAccount, updateAccount, type AccountKey, type Connected, type KeyEntry } from "../../contracts/auth.ts";
 import { Refusal, type Context, type Speaker } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import type { Keychain } from "./keychain.ts";
-import { ownerOf } from "./providers.ts";
+import { loginMaterial, ownerOf } from "./providers.ts";
 import { badKey, notKept, notNoted, othersKey } from "./words.ts";
 
 const whole = /^[\x21-\x7e]{8,1000}$/;
 
 function keyFor(provider: string, typed: string, nameOf: (provider: string) => string): string {
   const key = typed.trim(), owner = ownerOf(key);
-  if (!whole.test(key)) throw new Refusal("bad-key", badKey);
+  if (!whole.test(key) || loginMaterial(key)) throw new Refusal("bad-key", badKey);
   if (owner && owner.id !== provider) throw new Refusal("others-key", othersKey(owner.name, nameOf(provider)));
   return key;
 }
@@ -16,7 +17,7 @@ function keyFor(provider: string, typed: string, nameOf: (provider: string) => s
 export function keyEntryFor(context: Context, chain: Keychain, nameOf: (provider: string) => string): KeyEntry {
   const rowOf = (account: AccountKey) => {
     const row = context.get(accounts, account);
-    if (!row || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
+    if (!row || !belongsTo(context)(row) || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
     return row;
   };
   const take = async (account: AccountKey, revision: number, key: string, person: Speaker): Promise<Connected> => {
@@ -34,7 +35,7 @@ export function keyEntryFor(context: Context, chain: Keychain, nameOf: (provider
   return {
     async connect({ provider, label, key: typed }, { caller, press }) {
       const key = keyFor(provider, typed, nameOf);
-      if (label.includes(key)) throw new Refusal("name-is-key", createAccount.refuses["name-is-key"]);
+      if (label.includes(key) || loginMaterial(label)) throw new Refusal("name-is-key", createAccount.refuses["name-is-key"]);
       const { account, revision } = await context.work.run({ keys: ["auth:admit"], lane: "now" }, async () => {
         const { out } = await caller.call(createAccount, { provider, label }, { press });
         return { account: out.account, revision: rowOf(out.account).revision };

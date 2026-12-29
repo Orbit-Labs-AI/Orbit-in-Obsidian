@@ -31,6 +31,8 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
 - Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
+- Each member can select separate Pi subscription profiles on a computer. Pi keeps the login outside the vault. Orbit also separates API accounts and local model servers by member and device.
+- On a computer, each member can choose and approve separate Google or personal server models for semantic search and result ranking. Switching the paying account stops a pending search. Turning either model off withdraws its permission without affecting the other model or chat.
 
 ### Added
 
@@ -43,6 +45,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.
 - A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
 - Private chat summaries now cite the selected memories instead of relying on automatic matches. Shared questions exclude those selections.
@@ -88,7 +91,7 @@ Confirmed removals by owner decision on 2026-12-29 and items already retired bef
 ### Known limitations
 
 - Preview builds are for a new, empty test vault only. Do not install them into a vault containing important notes.
-- AlphainO has not yet been tested against real Anthropic, OpenAI, or Google APIs, and subscription logins (such as Claude or ChatGPT memberships) are not supported yet.
+- AlphainO has not yet been tested against real Anthropic, OpenAI, or Google APIs, and does not import subscription credentials. To use a supported subscription, ask Pi on a computer. This route has only been tested with stand-ins.
 - Team collaboration (members, notifications, GitHub integration, Git sync and live backup), note history, link cards, the split-pane file explorer, Markdown export, and editing posted comments are not yet available in the preview package.
 - Avoid bulk note-reorganization actions until multi-file crash-safety fixes land.
 - Verified on macOS with Obsidian `1.16.2` (Chinese and English, light and dark). Real-device checks on iPhone and iPad have not run yet; Windows installation and recovery were tried; Android is deferred.
