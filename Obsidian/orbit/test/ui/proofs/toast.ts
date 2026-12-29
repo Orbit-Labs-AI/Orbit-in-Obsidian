@@ -606,7 +606,7 @@ export const toasts: readonly Proof[] = [
     await screen.click(await screen.at("#ask button"));
     await say(screen, ..."一二三".split("").map(name => name + "：核对潮间带样线记录并把结果写回项目页".repeat(2)));
     await screen.rest(60);
-    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
+    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button:first-child"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
     assert.deepEqual([seen, (await texts(screen)).length], [[true, true, true], 1]);
     await screen.key("Escape");
   } },

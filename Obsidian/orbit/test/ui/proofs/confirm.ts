@@ -9,7 +9,7 @@ type Acts = { acts: { did: string[]; end: (() => void) | null; fail: (() => void
 const asks = (screen: Screen) => screen.run(() => document.querySelectorAll(".orbit-confirm").length);
 const focused = (screen: Screen) => screen.run(() => document.activeElement!.textContent);
 const did = (screen: Screen) => screen.run(() => (window as unknown as Acts).acts.did);
-const yes = ".orbit-confirm-foot > button:last-child", ask = "#view button";
+const yes = ".orbit-confirm-foot > button", no = ".orbit-confirm-foot > button:last-child", ask = "#view button";
 
 /** A button in a popover that asks before it deletes; the act ends when the proof says so. */
 const stand = (tone: "danger" | "main") => {
@@ -22,11 +22,11 @@ const stand = (tone: "danger" | "main") => {
 export const confirms: readonly Proof[] = [
   { name: "what destroys begins on Cancel, so a hasty Enter does nothing; Escape and a press outside say no as well", async run({ screen }) {
     await screen.run(stand, "danger" as const);
-    for (const no of [() => screen.key("Enter"), () => screen.key("Escape"), () => screen.click({ x: 5, y: 790 })]) {
+    for (const leave of [() => screen.key("Enter"), () => screen.key("Escape"), () => screen.click({ x: 5, y: 790 })]) {
       await screen.click(await screen.at(ask));
       await screen.rest(40);
       assert.deepEqual([await asks(screen), await focused(screen), await screen.run(() => { const layer = document.querySelector(".orbit-layer")!; return [layer.getAttribute("role"), document.getElementById(layer.getAttribute("aria-describedby")!)!.textContent]; })], [1, "取消", ["alertdialog", "找不回来。"]]);
-      await no();
+      await leave();
       await screen.rest(40);
       assert.deepEqual([await asks(screen), await did(screen), await focused(screen)], [0, [], "删掉"]);
     }
@@ -38,7 +38,7 @@ export const confirms: readonly Proof[] = [
     await screen.click(await screen.at(yes));
     await screen.key("Escape");
     await screen.click({ x: 5, y: 790 });
-    await screen.click(await screen.at(".orbit-confirm-foot > button"));
+    await screen.click(await screen.at(no));
     await screen.rest(40);
     assert.deepEqual([await asks(screen), await did(screen)], [1, ["deleted"]]);
     await screen.run(() => { (window as unknown as Acts).acts.end!(); });
@@ -170,7 +170,7 @@ export const confirms: readonly Proof[] = [
     await screen.type("YES");
     await screen.rest(40);
     assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-confirm input")?.value), "YES");
-    await screen.click(await screen.at(".orbit-confirm-foot > button"));
+    await screen.click(await screen.at(no));
     await screen.rest(40);
     assert.equal(await asks(screen), 0);
 

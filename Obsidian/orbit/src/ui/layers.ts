@@ -143,7 +143,7 @@ function insetPx(
 
 const BAR_SELECTOR = ".mobile-navbar, .mobile-toolbar";
 
-type BottomBar = { readonly navbar: boolean; readonly height: number; readonly top: number | null; readonly bottom: number | null };
+type BottomBar = { readonly navbar: boolean; readonly height: number; readonly top: number | null; readonly bottom: number | null; readonly covered?: true };
 
 function visibleBottomBar(win: Win, bar: Element): BottomBar | null {
   let cs: CSSStyleDeclaration | null = null;
@@ -158,7 +158,17 @@ function visibleBottomBar(win: Win, bar: Element): BottomBar | null {
   return rect.height > 0 ? { navbar, height, top: rect.top, bottom: rect.bottom } : { navbar, height, top: null, bottom: null };
 }
 
-function mobileBottomTop(win: Win, baseBottom: number, vBottom: number, winH: number, keyboard: number): number {
+/** Where something stands among all that covers the window: the outermost place on the way up decides. */
+function levelOf(win: Win, element: Element): number {
+  let level = 0;
+  for (let at: Element | null = element; at && at !== win.document.body; at = at.parentElement) {
+    const own = parseInt(win.getComputedStyle(at).zIndex, 10);
+    if (Number.isFinite(own)) level = own;
+  }
+  return level;
+}
+
+function mobileBottomTop(win: Win, baseBottom: number, vBottom: number, winH: number, keyboard: number, level: number | null): number {
   const dock = Math.min(vBottom, winH - keyboard);
   const scale = win.visualViewport?.scale ?? 1;
   const ceiling = Math.min(winH - keyboard, scale > 1.01 ? winH : vBottom);
@@ -168,7 +178,7 @@ function mobileBottomTop(win: Win, baseBottom: number, vBottom: number, winH: nu
     if (bar.matches(".mobile-navbar")) navbar = true;
     const seen = visibleBottomBar(win, bar);
     if (!seen || (seen.top !== null && seen.top >= ceiling)) continue;
-    bars.push(seen);
+    bars.push(level !== null && levelOf(win, bar) < level ? { ...seen, covered: true } : seen);
   }
   let bottom = baseBottom;
   if (!navbar) {
@@ -176,6 +186,7 @@ function mobileBottomTop(win: Win, baseBottom: number, vBottom: number, winH: nu
     if (height > 0) bottom = Math.min(bottom, winH - height);
   }
   for (const bar of bars) {
+    if (bar.covered) continue;
     const { top, bottom: foot } = bar;
     if (top === null || foot === null) {
       bottom = Math.min(bottom, bar.navbar ? winH - bar.height : dock - bar.height);
@@ -199,8 +210,8 @@ export function keyboardRaised(win: Win): boolean {
   return keyboardPx(win) > 0 || Boolean(view && view.offsetTop + view.height < win.innerHeight - 2);
 }
 
-/** What can be seen of a window: safe areas on all four sides, the keyboard, and Obsidian's mobile bars. */
-export function roomOf(win: Win): Box {
+/** What can be seen of a window: safe areas on all four sides, the keyboard, and Obsidian's mobile bars. A layer of ours `covers` a bar that stands below it, and has its room as well. */
+export function roomOf(win: Win, covers = false): Box {
   const winW = win.innerWidth, winH = win.innerHeight;
   const seen = win.visualViewport;
   const vLeft = seen ? seen.offsetLeft : 0;
@@ -220,7 +231,7 @@ export function roomOf(win: Win): Box {
   const top = Math.max(vTop, safeTop);
   const right = Math.min(vRight, winW - safeRight);
   const baseBottom = Math.min(vBottom, winH - safeBottom, winH - keyboard);
-  const bottom = mobileBottomTop(win, baseBottom, vBottom, winH, keyboard);
+  const bottom = mobileBottomTop(win, baseBottom, vBottom, winH, keyboard, covers ? parsePx(readVar(win, "--layer-modal")) : null);
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
@@ -228,11 +239,11 @@ function sameBox(a: Box, b: Box): boolean {
   return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
 }
 
-/** Calls `onChange` whenever `roomOf(win)` changes due to resize, viewport scroll, keyboard, safe-area vars, or a visible mobile bar. */
-export function watchRoom(win: Win, life: Life, onChange: () => void): End {
-  let last = roomOf(win);
+/** Calls `onChange` whenever `roomOf(win, covers)` changes due to resize, viewport scroll, keyboard, safe-area vars, or a visible mobile bar. */
+export function watchRoom(win: Win, life: Life, onChange: () => void, covers = false): End {
+  let last = roomOf(win, covers);
   const check = () => {
-    const next = roomOf(win);
+    const next = roomOf(win, covers);
     if (sameBox(last, next)) return;
     last = next;
     onChange();
@@ -401,7 +412,7 @@ class Stack {
   constructor(host: Host, win: Win) {
     this.host = host;
     this.win = win;
-    this.#room = roomOf(win);
+    this.#room = roomOf(win, true);
     this.#life = new Life({ win: signal(win), clock: host.clock, report: error => host.report(error) });
     this.#life.on(win, "pointerdown", event => this.#press(event), { capture: true });
     this.#life.on(win, "scroll", event => this.#lay(event.target), { capture: true, passive: true });
@@ -411,7 +422,7 @@ class Stack {
     this.#life.on(win, "pagehide", () => { for (const layer of [...this.layers].reverse()) layer.close("window"); });
     this.#life.on(win, "blur", () => { if (win.document.activeElement?.tagName === "IFRAME") this.#outside(win.document.activeElement); });
     this.#life.on(win.document, "focusin", event => this.#onFocusIn(event.target as Element));
-    watchRoom(win, this.#life, () => this.#onRoom());
+    watchRoom(win, this.#life, () => this.#onRoom(), true);
   }
 
   /** Keeps the stack alive across atomic replacements so closing the last layer does not tear down listeners before its replacement joins. */
@@ -538,7 +549,7 @@ class Stack {
     const holder = [...this.layers].reverse().find(layer => coversChrome(layer.kind) && layer.element.contains(target));
     if (!holder || !target.matches?.(FIELD)) return;
     if (!keyboardRaised(this.win) && !this.win.document.querySelector(".mobile-toolbar")) return;
-    const room = roomOf(this.win);
+    const room = roomOf(this.win, true);
     if (!this.#saved.has(holder)) {
       const scroller = primaryScrollerOf(this.win, holder, target);
       if (scroller) {
@@ -558,7 +569,7 @@ class Stack {
   }
 
   #onRoom() {
-    const prev = this.#room, next = roomOf(this.win);
+    const prev = this.#room, next = roomOf(this.win, true);
     this.#room = next;
     for (const layer of this.layers) applyRoomVars(layer.element, this.win, next);
     this.#lay(null);
@@ -592,7 +603,7 @@ class Stack {
   #scheduleSight() {
     this.#sightWait ??= this.#life.frame(() => {
       this.#sightWait = null;
-      const room = roomOf(this.win);
+      const room = roomOf(this.win, true);
       const restores = this.#restores.splice(0);
       for (const { layer, scroller, before } of restores) {
         if (!layer.open) continue;
@@ -713,7 +724,7 @@ export class Layer implements Steps {
         stack.host.clearDrawers?.(win);
         if (owner.ended) { this.life.end(); return; }
       }
-      applyRoomVars(this.element, win, roomOf(win));
+      applyRoomVars(this.element, win, roomOf(win, true));
       stack.layers.push(this);
       (this.anchor?.closest(".modal.mod-settings") ?? view.body).append(this.element);
       stack.notify();
@@ -835,7 +846,7 @@ export class Layer implements Steps {
     prev.settle();
     (this.anchor?.closest(".modal.mod-settings") ?? next.document.body).append(this.element);
     prev.forgetScroll(this);
-    applyRoomVars(this.element, next, roomOf(next));
+    applyRoomVars(this.element, next, roomOf(next, true));
     const target = stackOf(prev.host, next);
     this.#stack = target;
     target.layers.push(this);
@@ -860,7 +871,7 @@ export class Layer implements Steps {
     const { anchor, element } = this;
     if (!anchor || !this.open) return;
     if (!visible(anchor)) return this.close("anchor");
-    const room = roomOf(this.#stack.win);
+    const room = roomOf(this.#stack.win, true);
     this.#width.value = room.width;
     const maxH = Math.max(0, room.height - 2 * EDGE_PX);
     if (element.dataset.stands === "sheet") {

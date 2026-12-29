@@ -111,7 +111,7 @@ export const Dialog = component({
   const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), heading = createRef<HTMLElement>();
   const answer = createRef<HTMLElement>(), inside = createRef<HTMLElement>(), matters = createRef<HTMLElement>(), foot = createRef<HTMLElement>();
   const key = `place:${place}`, found = host.keep.read(key), kept = isKept(found) ? found : null;
-  const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => layer.hands.value.form === "phone");
+  const room = state(roomOf(win.peek(), true)), letter = state(16), page = computed(() => layer.hands.value.form === "phone");
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` is how high the window was when another matter came over its first one: while they change it gets no lower, and higher for one that needs more. */
@@ -161,7 +161,7 @@ export const Dialog = component({
     }
     rise();
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
-    if (ownHeight.value > box.peek().height + 24) look();
+    if (ownHeight.value > box.peek().height + 24 && !writes()) look();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
   let short = false, carried: number | null = null, reason = 0, about = "";
@@ -196,9 +196,10 @@ export const Dialog = component({
 
   let begun = false, stood = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
   const topFor = (own: number) => { const { top, height: high } = room.peek(); return top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)); };
-  /** What fills only after it has opened gets its room above; nothing goes down while somebody reads. */
+  const writes = () => { const at = frame.current!.ownerDocument.activeElement; return Boolean(at?.matches(FIELD) && frame.current!.contains(at) && ((at as HTMLInputElement).value ?? at.textContent)); };
+  /** What fills only after it has opened gets its room above; nothing goes down while somebody reads, and nothing moves while he writes. */
   const rise = () => {
-    if (!begun || moved || page.peek() || lent.peek() || layer.paired) return;
+    if (!begun || moved || page.peek() || lent.peek() || layer.paired || writes()) return;
     const top = topFor(ownHeight.peek()), at = box.peek();
     if (top < at.top) box.value = { ...at, top };
   };
@@ -208,14 +209,14 @@ export const Dialog = component({
     box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: topFor(own), width: box.peek().width, height: own };
   };
   const look = () => {
-    const { width: across } = room.peek(), next = roomOf(win.peek());
+    const { width: across } = room.peek(), next = roomOf(win.peek(), true);
     if (next.left !== room.peek().left || next.top !== room.peek().top || next.width !== across || next.height !== room.peek().height) room.value = next;
     if (room.peek().width !== across) grown.value = 0;
     letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
   };
   life.effect(() => {
-    const stop = watchRoom(win.value, life, look);
+    const stop = watchRoom(win.value, life, look, true);
     untracked(look);
     return stop;
   });
