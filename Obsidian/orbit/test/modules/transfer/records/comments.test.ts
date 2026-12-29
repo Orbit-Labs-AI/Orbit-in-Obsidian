@@ -387,6 +387,8 @@ test("blocker 2: unmatched pages wait named without words and broken private rec
   assert.equal(cCount.unread, 0);
   assert.ok(report.remarks.some(r => r.is === "waiting" && r.path === "Docs/NotSyncedYet.md" && !r.words));
   assert.equal(report.remarks.some(r => r.path?.includes("DamagedPrivate") || r.path?.includes("MovedPrivate")), false);
+  assert.equal(report.private?.counts.find(c => c.kind === comments.id)?.waiting, 3);
+  assert.equal(report.private?.counts.find(c => c.kind === passages.id)?.waiting, 1);
   host.file = (path, at) => path === "Docs/NotSyncedYet.md" ? "file:Docs/NotSyncedYet.md" : baseFile(path, at);
   await run();
   assert.equal(me.get(comments, key(unRoot))?.said.text, "UNMATCHED_SECRET_ROOT");
@@ -395,7 +397,8 @@ test("blocker 2: unmatched pages wait named without words and broken private rec
 });
 
 test("blocker 3: settled conflict survives reactions, multi-step fork stays, delete beats concurrent edit, post-delete restore surfaces words", { tags: ["comment.legacy-records"] }, async () => {
-  const { run, files, world, device, reports, orbit: { me } } = await setup("team-dev23");
+  const { run, files, world, device, reports, orbit } = await setup("team-dev23");
+  const { me } = orbit;
   const conflictId = u(401), forkId = u(402), delEditId = u(403), restoreId = u(404);
   const docAnchor = (id: string) => ({ kind: "document", path: "Docs/公开手册.md" });
   addJson(files, `Collaboration/log/events/2026-09/${u(410)}.json`, {
@@ -440,13 +443,13 @@ test("blocker 3: settled conflict survives reactions, multi-step fork stays, del
   });
   await run();
   assert.equal(me.fate(comments, key(delEditId)), "deleted");
-  assert.equal(me.deleted(comments, key(delEditId))?.said.text, "Concurrent edit after delete time");
+  assert.equal(device.orbit.store.lookUp.deleted(comments, key(delEditId))?.said.text, "Concurrent edit after delete time");
   assert.equal(me.fate(comments, key(restoreId)), "deleted");
   const conflicted = me.get(comments, key(conflictId))!;
   assert.equal(conflicted.said.text, "Version A");
   const rivalB = conflicted.$.open.find(o => o.is === "other-value" && o.field === "said")!;
   assert.ok(rivalB);
-  await world.finish(me.call(resolveConflict, { of: comments.id, key: key(conflictId), field: "said", take: rivalB.wrote.act }, { expect: conflicted.$.revision }));
+  await world.finish(me.call(resolveConflict, { of: comments.id, key: key(conflictId), field: "said", take: rivalB.wrote.act }, { expect: conflicted.$.revision, press: orbit.press() }));
   assert.equal(me.get(comments, key(conflictId))?.said.text, "Version B");
   assert.equal(me.get(comments, key(conflictId))?.$.open.length, 0);
   addJson(files, `Collaboration/log/events/2026-09/${u(413)}.json`, {
@@ -476,6 +479,15 @@ test("blocker 3: settled conflict survives reactions, multi-step fork stays, del
   assert.equal(me.fate(comments, key(restoreId)), "deleted");
   assert.ok(second.warnings.includes("deleted-here"));
   assert.ok(reports.at(-1)!.remarks.some(r => r.is === "deleted-here" && r.id === key(restoreId) && r.words?.includes("Soft deleted then restored")));
+  addJson(files, `Collaboration/log/events/2026-09/${u(414)}.json`, {
+    schema: 1, id: u(414), entity: "comment", entityId: conflictId, actor: "linwei", at: "2026-09-10T10:03:00.000Z", parents: [u(410)],
+    patch: { text: "Version C from offline colleague", authors: ["linwei"] },
+  });
+  await run();
+  const afterUnseen = me.get(comments, key(conflictId))!;
+  assert.equal(afterUnseen.said.text, "Version B");
+  assert.deepEqual(afterUnseen.$.open, []);
+  assert.ok(reports.at(-1)!.remarks.some(r => r.is === "earlier" && r.id === key(conflictId) && r.words?.includes("Version C from offline colleague")));
   await device.close();
 });
 
@@ -531,6 +543,8 @@ test("blocker 3 (two devices): colleague switching later brings offline fork wit
   const rowStale = a.orbit.me.get(comments, key(staleId))!;
   assert.equal(rowStale.said.text, "Stale final");
   assert.deepEqual(rowStale.$.open, []);
+  assert.deepEqual((await a.run()).added, []);
+  assert.deepEqual((await b.run()).added, []);
   await a.device.close();
   await b.device.close();
 });
@@ -550,9 +564,15 @@ test("blocker 4: oldThreads leaves task/decision claims unclaimed, orders resolv
     schema: 1, id: u(513), entity: "comment", entityId: replyLate, actor: "chenmo", at: "2026-09-10T10:10:00.000Z", parents: [],
     patch: { owner: "chenmo", taskId: "", decisionId: "", documentId: rootLate, parentId: rootLate, text: "Reply after resolution", authors: ["chenmo"] },
   });
+  const journalTaskId = u(540);
+  addJson(files, `Collaboration/log/events/2026-09/${u(541)}.json`, {
+    schema: 1, id: u(541), entity: "task", entityId: journalTaskId, actor: "linwei", at: "2026-09-10T09:00:00.000Z", parents: [],
+    patch: { owner: "linwei", assignees: ["mayabrooks"], title: "Synthetic journal task" },
+  });
   const mdTaskId = "30000000-0000-4000-8000-000000000007";
   const pageTaskId = "30000000-0000-4000-8000-000000000005";
-  const taskRoot1 = u(521), taskClose1 = u(522), taskRoot2 = u(523), taskClose2 = u(524);
+  const multiAssigneeTaskId = "30000000-0000-4000-8000-000000000002";
+  const taskRoot1 = u(521), taskClose1 = u(522), taskRoot2 = u(523), taskClose2 = u(524), taskRoot3 = u(525), taskClose3 = u(526);
   addJson(files, `Collaboration/log/events/2026-09/${u(531)}.json`, {
     schema: 1, id: u(531), entity: "comment", entityId: taskRoot1, actor: "chenmo", at: "2026-09-10T11:00:00.000Z", parents: [],
     patch: { owner: "chenmo", taskId: mdTaskId, decisionId: "", documentId: "", parentId: "", text: "Question on single-file MD task", authors: ["chenmo"] },
@@ -569,6 +589,14 @@ test("blocker 4: oldThreads leaves task/decision claims unclaimed, orders resolv
     schema: 1, id: u(534), entity: "comment", entityId: taskClose2, actor: "linwei", at: "2026-09-10T12:05:00.000Z", parents: [],
     patch: { owner: "linwei", taskId: pageTaskId, decisionId: "", documentId: "", parentId: "", text: "Admin closing post", resolved: true, authors: ["linwei"] },
   });
+  addJson(files, `Collaboration/log/events/2026-09/${u(535)}.json`, {
+    schema: 1, id: u(535), entity: "comment", entityId: taskRoot3, actor: "mayabrooks", at: "2026-09-10T13:00:00.000Z", parents: [],
+    patch: { owner: "mayabrooks", taskId: multiAssigneeTaskId, decisionId: "", documentId: "", parentId: "", text: "Question on multi-assignee task", authors: ["mayabrooks"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(536)}.json`, {
+    schema: 1, id: u(536), entity: "comment", entityId: taskClose3, actor: "chenmo", at: "2026-09-10T13:05:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: multiAssigneeTaskId, decisionId: "", documentId: "", parentId: "", text: "Second assignee closing post", resolved: true, authors: ["chenmo"] },
+  });
   await run();
   const report = reports[0]!;
   assert.ok(report.remarks.some(r => r.is === "unknown" && r.field === "decision"));
@@ -578,6 +606,7 @@ test("blocker 4: oldThreads leaves task/decision claims unclaimed, orders resolv
   assert.ok(lateThread.$.open.some(o => o.is === "in-question" && o.field === "resolved" && o.since.includes("last")));
   assert.equal(me.get(threads, threadOf(key(taskRoot1)))?.resolved, true);
   assert.equal(me.get(threads, threadOf(key(taskRoot2)))?.resolved, true);
+  assert.equal(me.get(threads, threadOf(key(taskRoot3)))?.resolved, true);
   await device.close();
 });
 

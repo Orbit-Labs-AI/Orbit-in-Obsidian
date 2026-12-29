@@ -135,7 +135,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
         const deletedAt = purgeAt ?? removed.get(post.id) ?? (post.state.values.deleted ? post.events.findLast(e => e.patch.deleted === true)?.at : undefined);
         removed.delete(post.id);
         const writers = textWritersOf(post);
-        const baseRev = post.events.length + (reactInfo?.count ?? 0);
+        const baseRev = 2 * (post.events.length + (reactInfo?.count ?? 0));
         const deletedRev = deletedAt !== undefined ? baseRev + 1 : undefined;
         const destKey = oldCommentsWriter.destination(look, key, from, hidden);
         const fate = look.fate(comments, destKey);
@@ -179,8 +179,10 @@ export function oldComments(look: Look): OldKind<typeof comments> {
           return;
         }
         if (fate === "deleted") {
+          const deletedRow = look.deleted(comments, destKey);
+          const restored = deletedAt === undefined && !!deletedRow?.$.last.old;
           const rec = buildRec(win, win.patch.text as string, {
-            bound: fullBound, mark: saidMark, ...(deletedAt === undefined && { previous: "" }),
+            bound: fullBound, mark: saidMark, ...(restored && { previous: "" }),
           });
           yield { key, record: rec, private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }) };
           return;
@@ -223,10 +225,10 @@ export function oldComments(look: Look): OldKind<typeof comments> {
         const orbitMark = digest(canonical([...orbitParsed.headIds].sort()));
         if (allNewKnown) {
           const sameReact = same(mergedReactions, existing.reactions);
-          if (sameReact && deletedAt === undefined && orbitParsed.headIds.size > 1) {
+          if (sameReact && deletedAt === undefined && orbitParsed.headIds.size > 1 && writers.length === orbitParsed.headIds.size) {
             const ordered = writers.slice().reverse();
             const recs = ordered.map((ev, idx) => buildRec(ev, ev.patch.text as string, {
-              bound: idx === ordered.length - 1 ? fullBound : encodeBound([ev.id], post.events),
+              bound: idx === ordered.length - 1 ? (existing.$.made.old?.bound ?? fullBound) : encodeBound([ev.id], post.events),
               mark: orbitMark, previous: "",
             }));
             yield { key, record: recs[0]!, ...(recs.length > 1 && { also: recs.slice(1) }), private: hidden, later: extraLater };
@@ -456,9 +458,10 @@ export function oldThreads(look: Look): OldKind<typeof threads> {
         const closing = closed.get(root.target);
         const rootResEvents = root.events.filter(e => "resolved" in e.patch && (e !== root.first || e.patch.resolved));
         const rootResLast = rootResEvents.at(-1);
-        const closingApplies = closing && closing !== root && (!rootResLast || earlier(closing.first, rootResLast) >= 0);
+        const closingResolve = closing?.events.findLast(e => e.patch.resolved === true) ?? closing?.first;
+        const closingApplies = closing && closing !== root && closingResolve && (!rootResLast || earlier(closingResolve, rootResLast) >= 0);
         const resolved = closingApplies ? true : Boolean(root.state.values.resolved);
-        const resolveEvent = closingApplies ? closing.first : rootResLast;
+        const resolveEvent = closingApplies ? closingResolve : rootResLast;
         const rev = root.events.length + posts.length + (closing && closing !== root ? 1 : 0);
         const destKey = oldThreadsWriter.destination(look, key, from, hidden);
         const existing = look.get(threads, destKey);

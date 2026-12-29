@@ -1,6 +1,6 @@
 import { oldAnchor } from "../../contracts/comment.ts";
 import { oldPassage, oldPassagesWriter, type passages, type OldPassage } from "../../contracts/anchor.ts";
-import type { OldFile, OldKind } from "../../contracts/old-records.ts";
+import type { OldFile, OldKind, Reading } from "../../contracts/old-records.ts";
 import { digest, same, type Key, type Look } from "../../kernel/index.ts";
 import {
   acceptsAdmin, acceptsPost, discussions, hints, isPrivatePath, login, signed, unread, validId, waitingRemark,
@@ -34,18 +34,25 @@ export function oldPassages(_look: Look): OldKind<typeof passages> {
     writer: oldPassagesWriter,
     accepts: (path, event) => acceptsPost(path, event) || acceptsAdmin(path, event) || hints.test(path),
     async *read(source) {
-      const selected = new Map<string, Hint[]>();
-      const { discussions: roots, remarks } = await discussions(source, (file, value) => {
+      const selected = new Map<string, Hint[]>(), hintRemarks: Reading<typeof passages>[] = [];
+      const { discussions: roots, remarks } = await discussions(source, (file, value, privatePathOf) => {
         if (!hints.test(file.path)) return true;
         if (value.source === "mapped" || value.source === "confirmed") return true;
         if (value.source !== "selected" || !validId(value.topicId) || !login(value.writer)
-          || typeof value.at !== "string" || !Number.isFinite(timeOf(value.at))) return false;
+          || typeof value.at !== "string" || !Number.isFinite(timeOf(value.at))) {
+          const hintPath = typeof value.path === "string" ? value.path : undefined;
+          const refId = typeof value.topicId === "string" ? value.topicId : undefined;
+          const priv = (hintPath && isPrivatePath(source, hintPath) ? hintPath : undefined) ?? (refId ? privatePathOf(refId) : undefined);
+          hintRemarks.push(priv ? waitingRemark(priv, true) : { remark: unread(file), unread: true });
+          return true;
+        }
         let list = selected.get(value.topicId);
         if (!list) selected.set(value.topicId, list = []);
         list.push({ file, value });
         return true;
       });
-      for (const item of remarks) if ("remark" in item && item.remark.path && (hints.test(item.remark.path) || item.private)) yield item;
+      for (const item of remarks) if ("remark" in item && item.remark.path && hints.test(item.remark.path)) yield item;
+      for (const item of hintRemarks) yield item;
       let work = 0;
       for (const { root, place, on, hidden } of roots) {
         if (++work % 64 === 0) await source.pause();
