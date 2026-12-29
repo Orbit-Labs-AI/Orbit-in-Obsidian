@@ -67,6 +67,16 @@ Agents create without a repeat and ask before setting or ending one. Call `task.
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
 
+## Note properties
+
+Use **Tidy the properties of this note** to put the current note in order. For example, Orbit renames `created` to `added` and keeps the date. If a property occurs twice, Orbit leaves the note unchanged and offers to open the offending line.
+
+For a folder or the vault, open **Settings → Maintenance → Tidy the properties of notes…**. The preview shows what will change. **Advanced** limits the preview to a folder and lists earlier runs. Only tags already described elsewhere and unused in note text, queries or Bases start selected. Custom properties stay unless you select them. In a team only a maintainer can tidy a batch. Orbit skips excluded folders, the archive and templates.
+
+**Stop** pauses a run. Choose **Go on** or **Undo** when you reopen the window. If the app quits unexpectedly, Orbit tries once to finish the run on restart. **Undo property tidying…** opens the history on this device. Orbit keeps up to 50 runs, including those taken over from Personal. It leaves a note alone if it has since changed or been tidied again.
+
+In **Files**, choose the properties Orbit maintains. A solo workspace has dates, agents and types, without people fields. In a team, choose authors and reviewers in the note. Transferring ownership changes who can hand the note on, so Orbit asks before you give it to someone else.
+
 ## Getting around
 
 One line above each page of Orbit names the places one can go to; the present one is bold. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the line and the commands lead to the same places. What has no room goes into “More”, which also holds “Settings of Orbit”. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.
