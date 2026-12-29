@@ -48,7 +48,8 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
   const path = state(input?.path ?? ""), revision = state(0), send = sends(stay, screen.pressed);
   const refresh = () => { revision.value = revision.peek() + 1; };
   const title = solo ? { zh: "编辑权限", en: "Editing permissions" } : accessWindow.name;
-  stay.on(filesChanged, refresh);
+  let titleOf: { path: string; name: Words } | undefined;
+  stay.on(filesChanged, () => { titleOf = undefined; refresh(); });
   mount(screen, stay, ({ ground, life }) => {
     life.own(here.reads.watch(refresh));
     life.effect(() => { screen.title(title[ui.host.language.value]); });
@@ -116,7 +117,15 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
       const update = (data: Omit<Of<typeof updateRule.input>, "path">, event?: Event) => commit(updateRule, { path: at, ...data }, event, expect);
       const protect = (data: Omit<Of<typeof protectPlace.input>, "path">, event: Event) => commit(protectPlace, { path: at, ...data }, event, expect);
       const current = (from: string | null) => from !== null && folderKey(from) === folderKey(at);
-      const name = asWritten(at);
+      if (titleOf?.path !== at) {
+        const leaf = at.slice(at.lastIndexOf("/") + 1), suffix = "/" + folderKey(leaf);
+        let duplicate = false;
+        if (!file.folder) for (const one of vault?.all() ?? []) {
+          if (one.path !== at && !one.folder && ("/" + folderKey(one.path)).endsWith(suffix)) { duplicate = true; break; }
+        }
+        titleOf = { path: at, name: asWritten(file.folder ? at : (duplicate ? at : leaf).replace(/\.md$/i, "")) };
+      }
+      const name = titleOf.name;
       const locked = !!about.locked;
       const protection = () => sentence(
         locked ? ["“{where}”{lock}。解锁后，我的 Agent {agents}。", "“{where}” is {lock}. Once unlocked, my agents {agents}."]
@@ -133,6 +142,7 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
       const verdict = here.reads.may({ does: "edit", path: at }, stay.by);
       const why = verdict.yes ? verdict.reminds : verdict;
       const ask = why && requestAction(ui, context, at, why);
+      const noOwner = !verdict.yes && why?.code === "nobody" && !canSet;
       const access = word(canSet, edit, pair(editorsOf(about, here)),
         [...Object.entries(edits).map(([key, words]) => option(key, pair(words))), option("above", above)],
         [row?.edits ?? "above"], (id, event) => update({ edits: id as Edits | "above" }, event));
@@ -164,9 +174,10 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
         ];
       };
       return [
-        sentence(["在“{where}”里，{edit}可以修改。", "{edit} can edit “{where}”."], { where: name, edit: access }),
+        noOwner ? sentence(["“{where}”目前没有负责人，只有维护者可以修改。", "Nobody is in charge of “{where}”, so only maintainers can edit it."], { where: name })
+          : sentence(["在“{where}”里，{edit}可以修改。", "{edit} can edit “{where}”."], { where: name, edit: access }),
         row?.edits === "chosen" && canSet && sentence(["选定的编辑者：{who}。", "Selected editors: {who}."], { who: peopleWord("editors", selected) }),
-        why && h(AlertBar, { text: pair(why.says), tone: verdict.yes ? "ink" : "warn", exits: ask ? [ask] : [] }),
+        noOwner ? (ask ? h(Button, ask) : null) : why && h(AlertBar, { text: pair(why.says), tone: verdict.yes ? "ink" : "warn", exits: ask ? [ask] : [] }),
         about.unconfirmed && stay.role() === "maintainer" && h(Button, { label: ["核对旧规则中的人", "Review inherited names"], onPress: () => ui.open(accessWindow, { review: true }) }),
         h(Disclosure, { label: more, place: "access.more", folds: [{ id: "more", says: more, draw: detail }] }),
       ];

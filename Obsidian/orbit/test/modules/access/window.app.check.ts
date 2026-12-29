@@ -40,7 +40,8 @@ await walk(session, hand, "access-window", ready, [
   ["a person alone sees just the lock and agents and can change a word from the keyboard", async () => {
     await open("Finance/Budget.md");
     const initial = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
-    assert.doesNotMatch(initial, /colleague|ask to edit|owner|team|member|maintainer/i);
+    assert.match(initial, /“Budget”/);
+    assert.doesNotMatch(initial, /Finance\/|\.md|colleague|ask to edit|owner|team|member|maintainer/i);
     await turn("Lock");
     await hand.until("the note is locked", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("is locked"));
     await picture("solo", 1100, "en");
@@ -80,6 +81,9 @@ await walk(session, hand, "access-window", ready, [
     await hand.run(() => { (window as any).app.plugins.plugins.orbit.running.orbit.setRole(null); });
     await hand.until("read-only reason", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("maintainer"));
     await picture("member", 390, "zh");
+    const member = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
+    assert.match(member, /“Finance”目前没有负责人，只有维护者可以修改。/);
+    assert.equal(member.split("维护者").length, 2);
     await close();
   }],
 ]);
