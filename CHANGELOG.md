@@ -20,6 +20,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Completing settings and history pages for Git sync and real-time Git backup, team collaboration features, Markdown export, link cards, note history, and the split-pane file explorer.
 - Testing AlphainO against real provider APIs, improving billing and key error messages, and fixing a high-severity privacy defect before any new preview package ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
+- Each member can select separate Pi subscription profiles on a computer. Pi keeps the login outside the vault. Orbit also separates API accounts and local model servers by member and device.
 
 ## [0.1.0-dev.24] — in preparation
 
@@ -59,7 +60,7 @@ Confirmed removals by owner decision on 2026-12-29 and items already retired bef
 ### Known limitations
 
 - Preview builds are for a new, empty test vault only. Do not install them into a vault containing important notes.
-- AlphainO has not yet been tested against real Anthropic, OpenAI, or Google APIs, and subscription logins (such as Claude or ChatGPT memberships) are not supported yet.
+- AlphainO has not yet been tested against real Anthropic, OpenAI, or Google APIs, and does not import subscription credentials. To use a supported subscription, ask Pi on a computer. This route has only been tested with stand-ins.
 - Team collaboration (members, notifications, GitHub integration, Git sync and live backup), note history, link cards, the split-pane file explorer, Markdown export, and editing posted comments are not yet available in the preview package.
 - Avoid bulk note-reorganization actions until multi-file crash-safety fixes land.
 - Verified on macOS with Obsidian `1.16.2` (Chinese and English, light and dark). Real-device checks on iPhone and iPad have not run yet; Windows installation and recovery were tried; Android is deferred.

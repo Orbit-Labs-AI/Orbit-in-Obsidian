@@ -34,6 +34,24 @@ test("a program that installs itself in its own folder is found although Obsidia
   assert.deepEqual(await inspect(at), { at, args: ["x"] });
 });
 
+test("the Pi process boundary refuses token export even for an otherwise valid profile", { skip, tags: ["agent.programs"] }, async t => {
+  const { put, service, signal } = dock(t), program = put(".local/bin/pi", programFile);
+  for (const action of [["check", "--credentials"], ["print-api-key"], ["print-bearer-token"]]) {
+    const args = ["--agent-dir", "~/.orbit-pi-12345678901234567890", "auth", ...action, "--provider", "openai-codex"];
+    await assert.rejects(service.run({ program, args }, signal), refusedAs("forbidden"));
+  }
+});
+
+test("a Pi profile or credential path pointing into the vault never starts the program", { skip, tags: ["agent.programs"] }, async t => {
+  const { home, put, service, signal } = dock(t), program = put(".local/bin/pi", programFile);
+  const folder = ".orbit-pi-12345678901234567890", args = ["--agent-dir", "~/" + folder, "auth", "check", "--provider", "openai-codex", "--json", "--no-refresh"];
+  const link = put(folder, join(home, "Vault"));
+  await assert.rejects(service.run({ program, args }, signal), refusedAs("forbidden"));
+  unlinkSync(link);
+  put(folder + "/auth.json", join(home, "Vault", "login.json"));
+  await assert.rejects(service.run({ program, args }, signal), refusedAs("forbidden"));
+});
+
 test("Pi is found where its own installer puts it, behind the script that starts the current release", { skip, tags: ["agent.programs"] }, async t => {
   const { home, put, inspect } = dock(t), root = join(home, ".pi/agent");
   put(".pi/agent/install/releases/1.12.0/node_modules/.bin/pi", programFile);

@@ -47,6 +47,27 @@ export const probes = {
   models: ["--no-extensions", "--no-mcp", "--offline", "--list-models"],
 } as const;
 
+export const piPlans = {
+  "openai-codex": "ChatGPT (Codex)",
+  "github-copilot": "GitHub Copilot",
+  "google-ai-ultra": "Google AI Ultra",
+} as const;
+export type PiPlan = keyof typeof piPlans;
+export const maxPiProfiles = 100;
+const piSlot = whole(0, maxPiProfiles), piPlan = one(...Object.keys(piPlans) as PiPlan[]);
+const piSelection = shape({ slot: piSlot, add: maybe(piPlan) });
+export type PiSelection = Of<typeof piSelection>;
+const piProfile = shape({ slot: piSlot, plans: list(piPlan, maxPiProfiles), ready: flag() });
+export type PiProfile = Of<typeof piProfile>;
+export const piFolder = (name: string) => /^~\/\.orbit-pi-[a-z0-9]{20}$/.test(name);
+export const piCheck = (provider: PiPlan) => ["auth", "check", "--provider", provider, "--json", "--no-refresh"] as const;
+export const isPiCheck = (args: readonly string[]) => {
+  const provider = args[5];
+  if (args[0] !== "--agent-dir" || !piFolder(args[1] ?? "") || !provider || !Object.hasOwn(piPlans, provider)) return false;
+  const expected = piCheck(provider as PiPlan);
+  return args.length === expected.length + 2 && expected.every((word, index) => args[index + 2] === word);
+};
+
 export const programStatuses = {
   unchecked: { zh: "还没有检查", en: "Not checked yet" },
   ready: { zh: "已安装", en: "Installed" },
@@ -165,6 +186,7 @@ export const programs = collection({
     place: maybe(text(400)),
     checkedAt: text(40),
     agreed: maybe(text(80)),
+    pi: maybe(piProfile),
   },
 });
 export type ProgramRow = Rec<typeof programs>;
@@ -344,12 +366,12 @@ export const scanPrograms = operation({
   uses: [processes],
   name: { zh: "检查本机 Agent 程序", en: "Check external agent programs" },
   what: {
-    zh: "本人点按后，在这台电脑上找到这些 Agent 程序，并只问它们的版本和模型列表，不产生费用。",
-    en: "On the person’s press, finds these agent programs on this computer and asks them only for their version and list of models, which costs nothing.",
+    zh: "本人点按后，在这台电脑上检查程序版本、模型列表和所选 Pi 账号的本地登录状态，不刷新凭据，不提问。",
+    en: "Checks versions, model lists and the selected Pi profile’s local sign-in status on a person’s press, without refreshing credentials or asking a question.",
   },
-  input: shape({ kinds: maybe(list(one(programKinds), 4)) }),
+  input: shape({ kinds: maybe(list(one(programKinds), 4)), pi: maybe(piSelection) }),
   output: shape({ programs: list(programView, 20) }),
-  writes: [writes(programs, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt", "agreed"] })],
+  writes: [writes(programs, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt", "agreed", "pi"] })],
   example: { input: {} },
 });
 

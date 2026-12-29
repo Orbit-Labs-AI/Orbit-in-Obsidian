@@ -2384,7 +2384,7 @@
             "auth.key-check",
             "model.own-server"
           ],
-          "says": "What a subscription and what a key can do; where the key lies; how one knows that it works."
+          "says": "Choose an API account or local server for this member and device. A Pi subscription uses a separate local sign-in."
         },
         {
           "id": "choose",
@@ -2525,6 +2525,7 @@
             "agent.programs",
             "tool.programs"
           ],
+          "says": "Select a Pi subscription, sign in with Pi and check the chosen profile before connecting.",
           "platforms": "Only on a computer. A phone can ask a computer of yours and shows how far it is."
         },
         {

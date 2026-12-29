@@ -7,6 +7,7 @@ import { processes } from "../../contracts/services.ts";
 import { digest, Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
 import { isConfirmed, questionFor, Readings, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
 import { Line, TooMuch, type Harness, type Launch, type Question, type Said } from "./harness.ts";
+import { piAccount } from "./pi-profile.ts";
 import type { Programs } from "./programs.ts";
 
 const MOST_READ = 60_000;
@@ -56,7 +57,7 @@ export class ProgramDriver implements Driver {
     const model = wish.model ?? OWN_MODEL, chosen = program.models.find(one => one.model === model), { thinking } = wish;
     if (!chosen || chosen.blocked || (thinking !== null && !chosen.levels.includes(thinking))) throw cannot("unavailable", chosen?.blocked ?? undefined);
     return {
-      model, thinking, account: `program:${this.#kind}`, destination: program.provider ?? wish.model?.split("/")[0] ?? program.name,
+      model, thinking, account: this.#kind === "pi" ? piAccount(program.notice.id) : `program:${this.#kind}`, destination: program.provider ?? wish.model?.split("/")[0] ?? program.name,
       seal: digest(JSON.stringify([program.executable, program.version, program.notice.id, model, thinking])),
     };
   }
@@ -66,6 +67,7 @@ export class ProgramDriver implements Driver {
     if (!known.canRunHere) throw cannot("no-home");
     const program = known.about(this.#kind), may = as.may(askProgram);
     if (!program.connected) throw cannot("unavailable", program.says);
+    if (this.#kind === "pi" && (ask.asker !== this.#context.me || ask.to.person !== this.#context.me)) throw cannot("not-trusted");
     if (program.bounds === "unbounded-own" && ask.asker !== ask.to.person) throw cannot("not-trusted");
     if (!may.yes) throw cannot("rule", may.says);
     const terms = this.#terms(request, program);
@@ -83,6 +85,9 @@ export class ProgramDriver implements Driver {
     const { ask, as, request, run, terms, signal } = handoff, { work } = this.#context, { answers, starts, harness, programs: known } = this.#parts;
     const program = known.about(this.#kind);
     if (!program.connected || !program.executable || this.#terms(handoff, program).seal !== terms.seal) return "changed";
+    if (this.#kind === "pi" && (ask.asker !== this.#context.me || ask.to.person !== this.#context.me)) return "rule";
+    const folder = this.#kind === "pi" ? await known.preparePi(program.executable, signal) : undefined;
+    if (folder === null) return "signed-out";
     const { newer, read } = this.#readings.during(as, ask), isBounded = program.bounds !== "unbounded-own";
     const may = (me: Speaker): boolean => this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(askProgram, { request, run }).yes);
     const compose = async (me: Speaker) => {
@@ -106,7 +111,7 @@ export class ProgramDriver implements Driver {
     };
     const first = await ready();
     if ("why" in first) return first.why;
-    const heard = await this.#ask(handoff, { kind: this.#kind, executable: program.executable, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking }, may, question, text => draft?.say(text));
+    const heard = await this.#ask(handoff, { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking }, may, question, text => draft?.say(text));
     if (heard.kind === "failed") return heard.why;
     if (!draft) return "no-answer";
     draft.say(heard.text);
@@ -120,10 +125,16 @@ export class ProgramDriver implements Driver {
     const { request, run, signal } = handoff, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController(), over = new AbortController();
     const later = (then: () => void): void => { if (open.aborted) then(); else work.after(LEAVES, `leaves:${run}`, then); };
     let line: Line | undefined;
-    const unwatch = this.#context.live(programs, {}, () => { if (!known.about(this.#kind).connected) cut.abort(); });
+    const current = () => {
+      const program = known.about(this.#kind);
+      return program.connected && program.executable === launch.executable
+        && (this.#kind !== "pi" || piAccount(program.notice.id) === handoff.terms.account && known.piDetails()?.folder === launch.folder && program.models.some(model => model.model === handoff.terms.model));
+    };
+    const unwatch = this.#context.live(programs, {}, () => { if (!current()) cut.abort(); });
     const life = AbortSignal.any([signal, cut.signal, over.signal]);
     starts.set(run, async () => {
       const door = await known.door(this.#kind, handoff.as, life);
+      if (!current()) { cut.abort(); return; }
       line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command({ ...launch, door }) }, stop), AbortSignal.any([signal, cut.signal]), later);
       await line.started();
     });

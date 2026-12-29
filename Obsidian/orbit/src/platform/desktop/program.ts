@@ -1,6 +1,7 @@
-import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isPiCheck, piFolder } from "../../contracts/crew.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { Refusal } from "../../kernel/index.ts";
 
@@ -95,8 +96,31 @@ async function verifyNative(path: string) {
   } finally { await file.close(); }
 }
 
+async function checkPiFolder(name: string, vault?: string) {
+  if (!piFolder(name)) refused();
+  const base = await realpath(homedir()), folder = join(base, name.slice(2));
+  if (vault) {
+    const rel = relative(await realpath(vault), folder);
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) refused();
+  }
+  for (const path of [folder, join(folder, "auth.json")]) {
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") refused();
+      return undefined;
+    });
+    if (!info) break;
+    if (path === folder ? !info.isDirectory() : !info.isFile() || info.nlink !== 1) refused();
+  }
+}
+
 export async function entry(command: ProcessOpenCommand, vault?: string) {
   const { program, args } = command;
+  if (args.includes("auth") && !isPiCheck(args)) refused();
+  if (args.some(word => /^(?:--credentials|--api-key|print-bearer-token|print-api-key)(?:=|$)/.test(word))) refused();
+  if (args.includes("--agent-dir")) {
+    if (args.lastIndexOf("--agent-dir") !== 0) refused();
+    await checkPiFolder(args[1] ?? "", vault);
+  }
   if (!agents.test(basename(program)) && !script.test(program)) refused();
   const { at, file } = await locate(program, vault);
   if (script.test(file)) {

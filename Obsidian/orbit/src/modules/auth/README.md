@@ -19,7 +19,7 @@ Keeps the model accounts of this device. The [contract](../../contracts/auth.ts)
 
 ## Using a program’s own sign-in
 
-`auth.list-ways` shows API keys, your own servers, installed programs and blocked sign-ins separately. Only the [agent module](../agent/README.md) reports program status. Listing starts nothing. The installation check looks for the program on this computer, not whether you are signed in. Choosing a program shows where your question will go and whose account pays. After you agree, name the program when asking. A phone or tablet does not run it.
+`auth.list-ways` shows API keys, your own servers, installed programs and blocked sign-ins separately. Only the [agent module](../agent/README.md) reports program status. Listing starts nothing. For a selected Pi subscription the desktop check asks Pi for its local sign-in status without reading a credential. For other programs it checks installation only. Choosing a program shows where your question will go and whose account pays. After you agree, name the program when asking. A phone or tablet does not run it.
 
 Orbit never imports the program’s sign-in or switches to a paid API key if the program fails. If the program reports that you are signed out, sign in there before asking again. A program without a supported way to answer has no action.
 

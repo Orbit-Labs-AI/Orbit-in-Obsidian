@@ -37,7 +37,7 @@ test("changing members on a shared device hides the previous member's server and
   ok(!(await it.press(listWays, {})).out.ways.some(way => way.provider === server));
   await rejects(it.press(checkServer, { server }), code("gone"));
   await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
-  await rejects(it.press(deleteServer, { server }), code("gone"));
+  await rejects(it.remove(server), code("gone"));
   ok(!(await it.press(listModels, {})).out.models.some(model => model.provider === server));
 });
 
