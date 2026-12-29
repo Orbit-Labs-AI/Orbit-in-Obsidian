@@ -48,7 +48,7 @@ export class Screen implements Stage {
       icon: "copy", label: words.copy,
       onPress: async ({ at }: From) => {
         try {
-          await at.ownerDocument.defaultView?.navigator.clipboard.writeText(text);
+          await at.ownerDocument.defaultView!.navigator.clipboard.writeText(text);
           toast(this.ui.here, { key: "detail:copy", text: words.copied });
         } catch {
           toast(this.ui.here, { key: "detail:copy", text: words.copyFailed, tone: "warn" });
