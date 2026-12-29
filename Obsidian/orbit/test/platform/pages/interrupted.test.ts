@@ -3,6 +3,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { EditorView } from "@codemirror/view";
 import type { App } from "obsidian";
 import { local } from "../../../src/platform/host/local.ts";
+import type { Protection } from "../../../src/platform/host/protection.ts";
 import { createObsidianPages, deviceClashes, deviceJournal, type Origin } from "../../../src/platform/pages/index.ts";
 import { OriginTracker } from "../../../src/platform/services/index.ts";
 import { Time } from "../../kernel/store/disk.ts";
@@ -85,6 +86,7 @@ type Hooks = {
   missing?: boolean;
   before?: () => void;
   write?: (raw: string) => void;
+  keep?: Protection["keep"];
 };
 function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
   const { storage, verified } = profile(image.rows, hooks.fault);
@@ -134,7 +136,7 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
   } as unknown as App;
   const options = {
     app, mobile: false, clock, journal: deviceJournal(storage), signal: lifetime.signal, origins: new OriginTracker(clock),
-    clashes: deviceClashes(storage), protection: { excluded: () => false, check() {}, async keep() {} },
+    clashes: deviceClashes(storage), protection: { excluded: () => false, check() {}, keep: hooks.keep ?? (async () => {}) },
     emit() {}, keptAside() {}, outlived() {},
   };
   const controller = createObsidianPages(options);
@@ -142,7 +144,7 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
   const append = (suffix = added, signal = lifetime.signal) => controller.service.turn(path, origin,
     now => ({ write: now.raw + suffix, then: saved => saved }), signal);
   const restart = () => controller.recover();
-  return { append, restart, controller, image, file, listeners, leaves, cuts, verifiedAtWrite };
+  return { append, restart, controller, journal: options.journal, image, file, listeners, leaves, cuts, verifiedAtWrite };
 }
 
 async function interrupted(t: TestContext) {
@@ -212,6 +214,26 @@ test("power loss can flush the truncation but lose buffered file data even after
   const cold = boot(t, structuredClone({ ...run.image, raw: "" }));
   await cold.restart();
   assert.ok([old, next].includes(cold.image.raw), "disk is empty after journal cleanup");
+});
+
+test("core-109: a later timestamp on a partial append keeps the exact original until recovery is offered", async t => {
+  const cut = await interrupted(t);
+  const prefix = old + "e\u0301";
+  const copies: Uint8Array[] = [];
+  const run = boot(t, { ...cut, raw: prefix, mtime: at + 40 }, {
+    async keep(name, original, reason) {
+      assert.deepEqual([name, reason], [path, "restore"]);
+      copies.push(original);
+      return "original";
+    },
+  });
+  const { kept } = await run.restart();
+  assert.equal(run.image.raw, prefix);
+  assert.deepEqual(copies, [bytes(old)]);
+  assert.deepEqual(kept.map(copy => copy.id), ["original"]);
+  assert.equal((await run.journal.all()).length, 1);
+  await kept[0]!.told();
+  assert.equal((await run.journal.all()).length, 0);
 });
 
 test("a later sync edit survives stale recovery, including a deliberate shortening to the same heading", async t => {
