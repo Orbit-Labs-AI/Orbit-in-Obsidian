@@ -2,10 +2,10 @@ import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { act, openItem } from "../../contracts/detail.ts";
 import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
-import { limits as inboxLimits, readMarkState, type Found, type Markable, type MarkTarget, type WaitingSource } from "../../contracts/inbox.ts";
-import { coSenderConfirmOf, coSenderConfirms, coSenderKey, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, type MessageKey, type Mine } from "../../contracts/message.ts";
+import { limits as inboxLimits, readMarkState, type Found, type Markable, type MarkState, type MarkTarget, type WaitingSource } from "../../contracts/inbox.ts";
+import { coSenderConfirmOf, coSenderConfirms, coSenderKey, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, type Concern, type Message, type MessageKey, type Mine } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import type { Context, Eye, Key } from "../../kernel/index.ts";
+import type { By, Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
 import { bodyStart, clip, messageConcern, mineOf, noteTitle } from "./words.ts";
@@ -46,32 +46,44 @@ function whereOf(keys: readonly Key[], look: Eye, context: Context, reg: FileReg
 
 const isMessageKey = (value: string): value is MessageKey => value.startsWith("message:");
 
+export function waitsInInbox(
+  row: Message,
+  by: By,
+  mine: Mine,
+  look: Pick<Eye, "get">,
+  alone: boolean,
+  concern: Concern | null,
+  state: Pick<MarkState, "read" | "away">,
+): boolean {
+  if (concern !== "to-me") return false;
+  if (row.$.made.old && !row.asWritten?.late) return false;
+  if (row.asWritten && !row.asWritten.sure) return false;
+  if (state.away) return false;
+  if (!state.read) return true;
+  if (alone) return false;
+  if (!by.agent && look.get(replyWaits, waitOf(row.message, by.person))?.status === "waiting") return true;
+  return (row.coSenders ?? []).some(one => {
+    const matches = by.agent
+      ? one.to === "agent" && mine(one.person, row.$.made) && one.agent === by.agent.id
+      : one.to === "person" && mine(one.person, row.$.made);
+    if (!matches) return false;
+    return look.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)))?.confirmed !== true;
+  });
+}
+
 export function waitingMessages({ context, register, identity }: WaitingDeps): WaitingSource {
   return {
     read(look: Eye) {
       const alone = context.workspace.kind === "solo";
       const mine = mineOf(context.workspace.kind, look.by.person, identity());
       const reg = register();
-      const now = context.now();
       const entries: Found[] = [];
 
       for (const row of look.all(messages)) {
-        if (messageConcern(row, look.by, mine, look, alone) !== "to-me") continue;
-        if (row.$.made.old && !row.asWritten?.late) continue;
-        if (row.asWritten && !row.asWritten.sure) continue;
-        if (standsUntil(row) <= now) continue;
+        const concern = messageConcern(row, look.by, mine, look, alone);
         const { entry, round } = markedAs(row.message);
         const state = readMarkState(look, entry, round, look.by, alone, Boolean(row.$.private));
-        const waitingReply = !alone && !look.by.agent && look.get(replyWaits, waitOf(row.message, look.by.person))?.status === "waiting";
-        const pendingCoSender = !alone && (row.coSenders ?? []).some(one => {
-          const matches = look.by.agent
-            ? one.to === "agent" && mine(one.person, row.$.made) && one.agent === look.by.agent.id
-            : one.to === "person" && mine(one.person, row.$.made);
-          if (!matches) return false;
-          return look.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)))?.confirmed !== true;
-        });
-        if (state.away) continue;
-        if (state.read && !waitingReply && !pendingCoSender) continue;
+        if (!waitsInInbox(row, look.by, mine, look, alone, concern, state)) continue;
         const author = authorOf(row.$.made);
         const snippet = bodyStart(row);
         entries.push({

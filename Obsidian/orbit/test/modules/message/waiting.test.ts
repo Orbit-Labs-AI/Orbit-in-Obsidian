@@ -275,19 +275,41 @@ test("message.archive: board put-away, bulk put-away, put-back, mark-unread, fro
   await assert.rejects(() => me(updateEntries, { entries: [markedAs(fromMe)], set: { away: false } }), only("changed"));
   await assert.rejects(() => me(updateEntries, { entries: [markedAs(fromMe)], set: { read: false } }), only("changed"));
 
-  const { out: { message: shortToMe } } = await pi(createMessage, { title: "One-day notice", text: "Expires soon.", days: 1 });
+  const { out: { message: shortUnread } } = await pi(createMessage, { title: "One-day unread notice", text: "Expires soon.", days: 1 });
+  const { out: { message: shortUnreadAway } } = await pi(createMessage, { title: "One-day unread to put away", text: "Also unread.", days: 1 });
+  const { out: { message: shortRead } } = await pi(createMessage, { title: "One-day already read", text: "Read before expiry.", days: 1 });
   const { out: { message: shortFromMe } } = await me(createMessage, {
     to: [{ to: "agent", person: "ada", agent: "pi" }],
     title: "One-day sent",
     text: "Also expires soon.",
     days: 1,
   });
-  await checkInbox([shortToMe], 1);
+  const { out: { message: shortToMyAgents } } = await codex(createMessage, {
+    to: [{ to: "agent", person: "ada", agent: "pi" }],
+    title: "One-day agent handoff",
+    text: "Agent notice expiring soon.",
+    days: 1,
+  });
+  await me(updateEntries, { entries: [markedAs(shortRead)], set: { read: true } });
+  await checkInbox([shortUnread, shortUnreadAway], 2);
+
   world.now += 2 * 86_400_000;
+  await checkInbox([shortUnread, shortUnreadAway], 2);
+
+  await me(updateEntries, { entries: [markedAs(shortUnread)], set: { read: true } });
+  assert.equal(stateOf(shortUnread).read, true);
+  await checkInbox([shortUnreadAway], 1);
+  await me(updateEntries, { entries: [markedAs(shortUnreadAway)], set: { away: true } });
+  assert.equal(stateOf(shortUnreadAway).away, true);
   await checkInbox([], 0);
-  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortToMe)], set: { away: true } }), only("changed"));
-  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortToMe)], set: { read: true } }), only("changed"));
+
+  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortUnread)], set: { away: true } }), only("changed"));
+  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortUnread)], set: { read: false } }), only("changed"));
+  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortUnreadAway)], set: { away: false } }), only("changed"));
+  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortRead)], set: { away: true } }), only("changed"));
+  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortRead)], set: { read: false } }), only("changed"));
   await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortFromMe)], set: { away: true } }), only("changed"));
+  await assert.rejects(() => me(updateEntries, { entries: [markedAs(shortToMyAgents)], set: { away: true } }), only("changed"));
 });
 
 test("message.archive: team visibility and privacy fail closed — private marks never touch shared logs, mixing refuses private, and unauthorized callers fail with changed", { tags: ["message.archive", "inbox.account-marks"] }, async t => {
@@ -378,6 +400,34 @@ test("message.archive: team visibility and privacy fail closed — private marks
   await assert.rejects(() => alice(updateEntries, { entries: [markedAs(toBob), markedAs(privateKey)], set: { away: true } }), only("private"));
   await assert.rejects(() => alice(updateEntries, { entries: [markedAs(privateKey), markedAs(toBob)], set: { read: true } }), only("private"));
   await assert.rejects(() => alice(updateEntries, { entries: [markedAs(toBob)], set: { away: true }, private: true }), only("private"));
+
+  const { out: { message: shortReplyWait } } = await alice(createMessage, {
+    to: [{ to: "person", person: "gh-bob" }],
+    title: "Reply needed before weekend",
+    text: "Confirm schedule.",
+    askReply: ["gh-bob"],
+    days: 1,
+  });
+  const { out: { message: shortCoSender } } = await alice(createMessage, {
+    to: [{ to: "person", person: "gh-bob" }],
+    title: "Co-sender invite",
+    text: "Joint announcement.",
+    with: [{ to: "person", person: "gh-bob" }],
+    days: 1,
+  });
+  await bob(updateEntries, { entries: [markedAs(shortReplyWait), markedAs(shortCoSender)], set: { read: true } });
+
+  world.now += 2 * 86_400_000;
+  const bobExpiredWaiting = (await bob(listWaiting, {})).out;
+  assert.equal(bobExpiredWaiting.entries.some(e => e.item === shortReplyWait), true, "expired pending reply request stays in Inbox");
+  assert.equal(bobExpiredWaiting.entries.some(e => e.item === shortCoSender), true, "expired pending co-sender confirmation stays in Inbox");
+  await bob(updateEntries, { entries: [markedAs(shortReplyWait)], set: { read: false } });
+  await bob(updateEntries, { entries: [markedAs(shortReplyWait)], set: { away: true } });
+  await bob(updateEntries, { entries: [markedAs(shortCoSender)], set: { away: true } });
+  const bobAfterHandling = (await bob(listWaiting, {})).out;
+  assert.equal(bobAfterHandling.entries.some(e => e.item === shortReplyWait || e.item === shortCoSender), false);
+  await assert.rejects(() => bob(updateEntries, { entries: [markedAs(shortReplyWait)], set: { away: false } }), only("changed"));
+  await assert.rejects(() => bob(updateEntries, { entries: [markedAs(shortCoSender)], set: { away: false } }), only("changed"));
 
   const solo = new InboxDevice(world, "ada", "solo");
   await solo.open();

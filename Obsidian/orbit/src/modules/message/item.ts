@@ -12,6 +12,7 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { h, ItemLink, mount, screens, sentence, state, StateMark } from "../../ui/index.ts";
+import { waitsInInbox } from "./waiting.ts";
 import {
   formatMoment, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
@@ -189,7 +190,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const target = { entries: [markedAs(key)], ...(row.$.private && { private: true }) };
         const untilMs = standsUntil(row);
-        const expired = typeof context.now === "function" && untilMs <= context.now();
+        const markable = !(untilMs <= context.now()) || waitsInInbox(row, meBy, mine, stay, alone, concern, mark);
         const untilDay = Number.isFinite(untilMs) ? localDay(new Date(untilMs).toISOString()) : null;
         const rawText = row.said.text.trim();
         const bodyText = rawText === row.title.trim() ? "" : row.said.text;
@@ -260,7 +261,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           lines.push({ words: nameOfWords([words.gotItBy[0].replace("{who}", names.join("、")), words.gotItBy[1].replace("{who}", names.join(", "))]) });
         }
         const steps: Step[] = [];
-        if (!expired) {
+        if (markable) {
           if (mark.away) {
             steps.push({
               id: "put-back",
