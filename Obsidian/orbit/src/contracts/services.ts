@@ -23,6 +23,7 @@ export const deviceAccess = {
   card: { web: "card.fetch-online" },
   cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
   export: { net: "never" },
+  system: { net: "system.check-build" },
   agent: { processes: "agent.programs" },
 } as const;
 
