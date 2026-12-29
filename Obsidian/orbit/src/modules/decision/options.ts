@@ -1,9 +1,9 @@
 import {
-  conclude, decisionFields, decisionLimits, decisionRefusals, decisions, sides, standing, turned, updateDecision, vote, wordingOf, type Decision, type DecisionKey, type Point,
+  conclude, decisionFields, decisionLimits, decisionRefusals, decisions, proposals, sides, standing, turned, updateDecision, vote, wordingOf, type Decision, type DecisionKey, type Point,
 } from "../../contracts/decision.ts";
 import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { digest, undo, type ActId, type Context, type Day, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
   keepWords, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
@@ -13,6 +13,7 @@ import { effects } from "./effects.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
 import { poll, showPoll } from "./poll.ts";
+import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
   other: ["写下别的答案", "Something else"], edit: ["编辑选项和优缺点", "Edit options and points"], ready: ["编辑完了", "Done editing"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
@@ -24,7 +25,7 @@ const words = {
 const OTHER = "other", OWN = "own:";
 type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
 
-export const options = (context: Context, people: People): Draw => (screen, stay) => {
+export const options = (context: Context, people: People, receipts: ProposalReads): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface, team = stay.workspace.kind === "team";
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
@@ -51,8 +52,33 @@ export const options = (context: Context, people: People): Draw => (screen, stay
         if (value) value.value = one.words; else entries.set(one.id, state(one.words));
       }
     });
+    const key = proposalKey(item, stay.me), available = surface.live<Rec<typeof proposals>>(proposals, { where: (draft: Rec<typeof proposals>) => draft.key === key });
+    const prepared = state<Rec<typeof proposals> | undefined>(undefined);
+    let offered: string | undefined;
+    const clear = () => {
+      if (ownWords.peek() === prepared.peek()?.answer.words) ownWords.value = "";
+      choice.value = [];
+      prepared.value = undefined;
+      follows.clear();
+    };
+    life.effect(() => {
+      void tick.value;
+      const row = current(), incoming = available.value[0], last = prepared.peek();
+      const now = row && team ? poll(row, stay, context.now()) : null;
+      const mayUse = row && !nearby.value.some(one => one.key !== item) && turn(row, now, stay.me);
+      if (last && (!incoming || !mayUse || !receipts.suggestion(row, now, stay, last))) clear();
+      if (!mayUse || !incoming || incoming.$.revision === offered) return;
+      const answer = receipts.suggestion(row, now, stay, incoming);
+      if (!answer) return;
+      offered = incoming.$.revision;
+      if (choice.peek().length || editing.peek()) return;
+      prepared.value = incoming;
+      if (answer.words) ownWords.value = answer.words;
+      choice.value = answer.words ? [now?.state === "tie" ? OWN + answer.words : OTHER] : answer.outcome!;
+      follows.fill(answer.apply, incoming.answer.checks);
+    });
     life.on(screen.el, "keydown", event => {
-      if (event.key === "Escape" && (choice.peek().length || writing.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); choice.value = []; writing.value = false; }
+      if (event.key === "Escape" && (choice.peek().length || writing.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); clear(); writing.value = false; }
     });
 
     const done = (act: ActId, text: Words) => toast(ground, { key: `${item}:done`, text, action: { label: words.undo, onPress: async ({ event }) => {
@@ -80,7 +106,8 @@ export const options = (context: Context, people: People): Draw => (screen, stay
       const frozen = row.archived || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value"), wording = wordingOf(row);
       const now = team ? poll(row, stay, context.now()) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
       const owner = !info || info.owner === stay.me, draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
-      const voting = info?.canVote === true, deciding = !frozen && (now ? now.state === "tie" ? info!.tieBreaker === stay.me : now.state === "unanswered" && owner : !outcome);
+      const voting = info?.canVote === true, deciding = !frozen && turn(row, now, stay.me);
+      const source = deciding && prepared.value, preparedBy = source ? { agent: source.answer.by.agent } : undefined;
       const carries = owner && !frozen && now?.state === "decided" && now.count.decidedBy === "votes";
       const name = (id: string): Words => pair(people.listed(id, stay));
 
@@ -109,7 +136,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
           : text ? { ...from, words: had ? "" : text } : { ...from, options: inOrder(had ? from.options.filter(one => one !== id) : [...from.options, id]) };
         cast(row, next, mine, event).catch(() => {});
       };
-      const several = row.several && (voting || now?.state === "unanswered");
+      const several = row.several && (voting || deciding && !tied) || deciding && (choice.value.length > 1);
       const choose = (id: string) => {
         changed.value = editing.value = false;
         const had = choice.peek(), free = (one: string) => one === OTHER || one.startsWith(OWN);
@@ -127,23 +154,26 @@ export const options = (context: Context, people: People): Draw => (screen, stay
         const begin = (base?: { text: string; revision: string }) => {
           if (active.ended) return;
           context.use(fields)(active).composer(element, {
-            label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: () => { choice.value = []; follows.clear(); },
+            label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: clear,
             send: async reason => {
               const event = pressed(), answer = latest.given(), { row } = latest, apply = follows.input();
               if (!answer) return refused(words.own);
               try {
-                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...!row.again && again.peek() && { again: again.peek() as Day }, ...apply && { apply } }, expect: [row.$.revision] }, event);
+                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...source && { preparedBy: { agent: source.answer.by.agent }, preparedVersion: digest(source.$.revision) }, ...!row.again && again.peek() && { again: again.peek() as Day }, ...apply && { apply } }, expect: [row.$.revision] }, event);
                 if (act) done(act, latest.carries ? words.carried : apply ? words.done : words.decided);
-                choice.value = [];
+                clear();
                 ownWords.value = again.value = "";
-                follows.clear();
                 return { done: true };
-              } catch (failure) { return failed(failure); }
+              } catch (failure) {
+                if (failure instanceof Refusal && failure.code === "task-changed") follows.refresh();
+                return failed(failure);
+              }
             },
           });
           active.frame(() => element.scrollIntoView({ block: "nearest" }));
         };
-        if (!row.reason.length) begin();
+        if (source) begin({ text: source.answer.reason, revision: source.$.revision });
+        else if (!row.reason.length) begin();
         else void stay.text(decisions, item, "reason").then(begin, failure => { if (!active.ended) error.value = why(failure); });
       } });
       latest = { row, given, carries };
@@ -191,7 +221,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
           }).field.focus();
         } }),
         settling && chosen[0] === OTHER && h(PlainField, { key: "words", kind: "words", value: ownWords, label: words.other, keep: keep("own") }),
-        (settling || carries) && follows.draw(row, settling && !row.again ? again : null),
+        (settling || carries) && follows.draw(row, settling && !row.again ? again : null, preparedBy && pair(people.name(stay.me, stay, preparedBy.agent))),
         (settling || carries && follows.changes) && settle(),
         writes && !settling && [
           editing.value && row.options.map(one => [change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against")]),
