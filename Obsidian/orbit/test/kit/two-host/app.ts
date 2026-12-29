@@ -880,7 +880,6 @@ export class OrbitAdapter implements PeerAdapter {
   private host: Host | null = null;
   private savedSshCommand: string | null = null;
   private savedHomeGitconfig: string | null = null;
-  private lastThreadId = "";
   private lastNote = "";
 
   constructor(ctx: AdapterContext) {
@@ -1175,18 +1174,18 @@ export class OrbitAdapter implements PeerAdapter {
       this.recordGap({ capability: "comments", step: "comment", reason: created.ok ? "comment.create returned no thread" : `comment.create refused: ${created.error}` });
       return;
     }
-    this.lastThreadId = created.value.thread;
     await this.orbitRequest("comment.open", { thread: created.value.thread, ...(created.value.comment ? { comment: created.value.comment } : {}) });
   }
 
   async replyComment(text: string): Promise<void> {
     const read = await this.readOrbitComments(this.lastNote);
-    const thread = read.available && read.threadIds.length ? read.threadIds[0]! : this.lastThreadId;
-    if (!thread) {
-      this.recordGap({ capability: "comments", step: "reply", reason: read.available ? "no thread available for comment.reply" : read.error });
+    const thread = read.available && read.threadIds.length === 1 ? read.threadIds[0] : undefined;
+    const question = read.available && read.comments.length === 1 ? read.comments[0] : undefined;
+    if (!thread || !question || question.parent !== null) {
+      this.recordGap({ capability: "comments", step: "reply", reason: read.available ? "no unique question available for comment.reply" : read.error });
       return;
     }
-    const replied = await this.orbitRequest<{ comment?: string }>("comment.reply", { thread, text });
+    const replied = await this.orbitRequest<{ comment?: string }>("comment.reply", { thread, after: question.id, text });
     if (!replied.ok) {
       this.recordGap({ capability: "comments", step: "reply", reason: `comment.reply refused: ${replied.error}` });
       return;
@@ -1363,13 +1362,6 @@ export class OrbitAdapter implements PeerAdapter {
         reason: `incoming note changes wait for carrier-notes-2 (held why=later: ${noteHeld.says?.en ?? ""})`,
       });
     }
-    if (noteHeld && noteHeld.why === "clash") {
-      this.recordGap({
-        capability: "conflict-ui",
-        step: "look",
-        reason: "orbit sync page holds clash with send/take choices but does not display the remote wording text yet",
-      });
-    }
 
     const status = res.ok ? res.value : {};
     const phase = typeof status.phase === "string" ? status.phase : "unknown";
@@ -1523,6 +1515,22 @@ export class OrbitAdapter implements PeerAdapter {
     };
   }
 
+  private async readHeldNote(note: string): Promise<string | null> {
+    const opened = await this.orbitRequest("sync.open");
+    if (!opened.ok) {
+      this.recordGap({ capability: "conflict-ui", step: "look", reason: opened.error });
+      return null;
+    }
+    const visible = await pollUntil(() => this.activeHost().eval((path: string) => {
+      for (const page of document.querySelectorAll<HTMLElement>(".orbit-page")) {
+        if (page.getClientRects().length && page.innerText.includes(path)) return page.innerText;
+      }
+      return null;
+    }, note), { tries: 20, waitMs: 120 });
+    if (!visible) this.recordGap({ capability: "conflict-ui", step: "look", reason: `sync page did not show ${note}` });
+    return visible;
+  }
+
   async look(note: string): Promise<Look> {
     this.lastNote = note;
     const sync = await this.syncSnapshot(note);
@@ -1545,6 +1553,8 @@ export class OrbitAdapter implements PeerAdapter {
     const places: WordingPlace[] = noteShown
       ? [{ place: `note:${note}`, words: noteShown, author: "", uiShown: true }]
       : [];
+    const clash = sync.state.includes("held:clash") ? await this.readHeldNote(note) : null;
+    if (clash) places.push({ place: `conflict:${note} (Sync page)`, words: clash, author: "", uiShown: true, press: "sync.open" });
     const comments = read.available ? read.comments : [];
     const shownComments = read.available ? read.shownComments : [];
     return {
@@ -1556,7 +1566,7 @@ export class OrbitAdapter implements PeerAdapter {
       noteShown,
       blame: [],
       places,
-      conflictCards: [],
+      conflictCards: clash ? [clash] : [],
       sync,
     };
   }

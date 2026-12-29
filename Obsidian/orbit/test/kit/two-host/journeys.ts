@@ -604,6 +604,15 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         checks.push(isoDiff ? fail("isolation", isoDiff) : pass("isolation", "both paused editors kept only their own local-only wording"));
       }
 
+      const held = sides.find(side => reports[side].looks.after!.sync.state.includes("held:clash"));
+      const other = held === "here" ? "mini" : "here";
+      const separate = held && sides.every(side => {
+        const after = reports[side].looks.after!, own = plan.words[side].note!;
+        return after.note.includes(own) && after.noteShown?.includes(own);
+      });
+      const heldReason = held && separate
+        ? `${plan.people[held]}'s wording on ${held} is held in a clash; ${plan.people[other]}'s wording remains on ${other}. Both are saved and visible in their own editors`
+        : null;
       const foundPlaces: Record<Side, Record<Side, string[]>> = {
         here: { here: [], mini: [] },
         mini: { here: [], mini: [] },
@@ -624,6 +633,10 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           const author = plan.people[authorSide];
           const matches = findWordingPlaces(after, words);
           if (!matches.length) {
+            if (heldReason && authorSide !== side) {
+              keptUnproven ||= heldReason + "; the two alternatives were not shown together on both Macs";
+              continue;
+            }
             if (after.note.includes(otherWords) && (conflictGap || (authorSide !== side && incomingGap))) {
               keptUnproven ||= (conflictGap ?? incomingGap)!.reason;
               continue;
@@ -650,7 +663,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
 
       const conv = checkNoteConvergence(reports, "at the end");
       checks.push(
-        conv.word === "failed" ? fail("convergence", conv.reason)
+        conv.word === "failed" ? fail("convergence", heldReason ?? conv.reason)
           : conv.word === "unproven" ? unproven("convergence", conv.reason)
           : pass("convergence", "both Macs showed identical final note text matching each open editor")
       );

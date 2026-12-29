@@ -777,8 +777,8 @@ test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labe
   assert.equal(parseCommentAuthorLabel("", "maint"), "");
 });
 
-test("orbit adapter records unproven gaps for open Git carrier capabilities (quality-30)", async () => {
-  const adapter = createAdapter("orbit", {
+function orbitAdapter() {
+  return createAdapter("orbit", {
     login: "maint",
     home: "/nonexistent/home",
     vault: "/nonexistent/vault",
@@ -786,6 +786,25 @@ test("orbit adapter records unproven gaps for open Git carrier capabilities (qua
     logFile: "/nonexistent/log",
     log: () => {},
   });
+}
+
+test("orbit answers the question by id rather than posting a sibling in the thread", async () => {
+  const sent: unknown[] = [];
+  const adapter = Object.assign(orbitAdapter(), {
+    readOrbitComments: async () => ({
+      available: true, threadIds: ["thread:one"], comments: [{ id: "comment:question", parent: null }],
+    }),
+    orbitRequest: async (operation: string, input: unknown) => {
+      if (operation === "comment.reply") sent.push(input);
+      return { ok: true, value: {} };
+    },
+  });
+  await adapter.replyComment("Thursday");
+  assert.deepEqual(sent, [{ thread: "thread:one", after: "comment:question", text: "Thursday" }]);
+});
+
+test("orbit adapter records unproven gaps for open Git carrier capabilities (quality-30)", async () => {
+  const adapter = orbitAdapter();
   assert.equal(adapter.name, "orbit");
   await adapter.pauseSync();
   await adapter.resumeSync();
@@ -860,6 +879,25 @@ test("orbit: unreadable thread records do not prove that visible comments were l
   const verdict = judge(run.plan, [run.here, run.mini], run.pair);
   assert.equal(verdict.word, "unproven", verdict.reason);
   assert.match(verdict.reason, /comment/i);
+});
+
+test("same-sentence: a clash reports whose wording is held on which Mac without claiming convergence or hiding loss", () => {
+  const run = goodSameSentenceRun();
+  run.here.adapter = run.mini.adapter = "orbit";
+  run.mini.unproven = [{ capability: "conflict-ui", step: "look", reason: "no conflict reader" }];
+  const local = run.here.looks.edited!;
+  run.here.looks.after = makeLook({ note: local.note, noteShown: local.note, sync: synced() });
+  const held = run.mini.looks.after!;
+  held.sync = unsent({ state: "settled(held:clash)", conflicts: 1, dirty: true, ahead: 0 });
+  held.places = [];
+  held.conflictCards = [];
+  const check = () => judge(run.plan, [run.here, run.mini], run.pair);
+  const result = check();
+  assert.equal(result.word, "failed");
+  assert.match(result.reason, /bob.*mini.*held.*maint.*here/);
+  assert.equal(result.checks!.find(c => c.name === "words-kept")!.word, "unproven");
+  held.note = held.noteShown = BASE_NOTE;
+  assert.match(check().reason, /lost bob's wording/);
 });
 
 test("orbit: a missing conflict reader cannot prove loss of the alternative wording", () => {
