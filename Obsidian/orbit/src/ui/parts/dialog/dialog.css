@@ -17,7 +17,6 @@
   }
 
   .orbit-dialog {
-    --orbit-dialog-aside: 0px;
     position: absolute;
     pointer-events: auto;
     display: flex;
@@ -98,6 +97,10 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-dialog-title > :focus:not(.orbit-text) {
+    outline: none;
+  }
+
   .orbit-dialog-words {
     cursor: text;
     user-select: text;
@@ -143,6 +146,7 @@
   .orbit-dialog-title .orbit-field {
     border-color: transparent !important;
     background: none !important;
+    box-shadow: none !important;
   }
 
   .orbit-dialog-title .orbit-field:not(.orbit-text *) {
@@ -154,43 +158,6 @@
     display: grid;
     align-content: start;
     gap: 10px;
-  }
-
-  .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-thread, > .orbit-dialog-text > .orbit-root > .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .orbit-dialog-text:has(> .orbit-thread, > .orbit-root > .orbit-thread),
-  .orbit-dialog-aside:has(> .orbit-thread, > .orbit-root > .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    block-size: 100%;
-    min-block-size: 0;
-  }
-
-  .orbit-dialog-text:has(> .orbit-thread) > :not(.orbit-thread),
-  .orbit-dialog-text:has(> .orbit-root > .orbit-thread) > :not(.orbit-root),
-  .orbit-dialog-aside:has(> .orbit-thread) > :not(.orbit-thread),
-  .orbit-dialog-aside:has(> .orbit-root > .orbit-thread) > :not(.orbit-root) {
-    flex: none;
-  }
-
-  .orbit-dialog-text:has(> .orbit-root > .orbit-thread) > .orbit-root,
-  .orbit-dialog-aside:has(> .orbit-root > .orbit-thread) > .orbit-root {
-    flex: 1 1 auto;
-    min-block-size: 0;
-  }
-
-  .orbit-dialog-text:has(> .orbit-thread, > .orbit-root > .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action),
-  .orbit-dialog-aside:has(> .orbit-thread, > .orbit-root > .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
-    align-self: flex-start;
-  }
-
-  .orbit-dialog .orbit-disclosure-body .orbit-thread {
-    max-block-size: 60dvh;
   }
 
   .orbit-dialog-body[inert] {
@@ -225,29 +192,50 @@
     }
   }
 
-  .orbit-dialog[data-short] .orbit-dialog-inside {
-    overflow: auto;
-    scroll-padding-block: calc(var(--orbit-target) + 16px) 8px;
+  .orbit-dialog[data-short] {
+    padding-block-start: calc(var(--orbit-target) + 8px);
   }
 
-  .orbit-dialog[data-short] .orbit-dialog-head::after {
-    content: "";
-    grid-area: controls;
-    inline-size: var(--orbit-dialog-aside);
-    block-size: var(--orbit-target);
+  .orbit-dialog[data-short] .orbit-dialog-inside {
+    overflow: auto;
+    scroll-padding-block: 8px;
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-head {
+    grid-template: "title tools" auto / minmax(0, 1fr) auto;
+    padding-block-start: 4px;
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-head[data-leads] {
+    grid-template-areas: "path tools" "title title";
+  }
+
+  .orbit-dialog[data-short][data-page] .orbit-dialog-head {
+    grid-template: "title" auto "tools" auto / minmax(0, 1fr);
+    column-gap: 0;
+  }
+
+  .orbit-dialog[data-short][data-page] .orbit-dialog-head[data-leads] {
+    grid-template: "path" auto "title" auto "tools" auto / minmax(0, 1fr);
   }
 
   .orbit-dialog[data-short] .orbit-dialog-controls {
     position: absolute;
-    inset-block-start: 12px;
-    inset-inline-end: 12px;
+    inset: 0 0 auto 0;
     z-index: 1;
-    border-radius: var(--orbit-round);
+    align-items: center;
+    block-size: calc(var(--orbit-target) + 8px);
+    padding: 4px 12px;
+    border-radius: var(--orbit-round) var(--orbit-round) 0 0;
     background: var(--orbit-ground);
   }
 
-  .orbit-dialog[data-short] .orbit-dialog-pages:not(:has(> .orbit-dialog-body:not([inert]) > .orbit-dialog-text > .orbit-thread, > .orbit-dialog-body:not([inert]) > .orbit-dialog-text > .orbit-root > .orbit-thread)),
-  .orbit-dialog[data-short] .orbit-dialog-body:not([inert]):not(:has(> .orbit-dialog-text > .orbit-thread, > .orbit-dialog-text > .orbit-root > .orbit-thread)) {
+  .orbit-dialog[data-short][data-page] .orbit-dialog-controls {
+    border-radius: 0;
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-pages,
+  .orbit-dialog[data-short] .orbit-dialog-body:not([inert]) {
     flex-shrink: 0;
     overflow: visible;
   }

@@ -110,43 +110,14 @@ test("tally chip counts agree with boardRows across open, done limits, search, a
   assert.deepEqual(tally(tasks, source, { done: 1 }, { chips: { book: { project: ["book"] }, away: { archived: [true] } } }).chips, { book: 3, away: 1 })
 })
 
-test("tally field values report open and overdue in field order, deduplicating multi-values and ignoring only own field filter", () => {
-  const result = tally(tasks, source, {}, { fields: ["project", "assignees", "status", "missing"] })
-  assert.deepEqual(result.values.project, [
-    { value: "book", label: "Book", open: 2, overdue: 1 },
-    { value: "map", label: "Map", open: 1, overdue: 1 },
-    { value: "extra", label: "extra", open: 1, overdue: 1 },
-    { value: null, label: "No project", open: 1, overdue: 0 },
-  ])
-  assert.deepEqual(result.values.assignees, [
-    { value: "alice", label: "Alice", open: 1, overdue: 1 },
-    { value: "bob", label: "Bob", open: 2, overdue: 2 },
-    { value: "bot-1", label: "Bot 1", open: 1, overdue: 0 },
-    { value: "carol", label: "carol", open: 1, overdue: 1 },
-    { value: null, label: "Nobody", open: 1, overdue: 0 },
-  ])
-  assert.deepEqual(result.values.status, [
-    { value: "todo", label: "Todo", open: 3, overdue: 2 },
-    { value: "in-progress", label: "In progress", open: 1, overdue: 0 },
-    { value: "in-review", label: "In review", open: 1, overdue: 1 },
-    { value: "done", label: "Done", open: 0, overdue: 0 },
-    { value: "canceled", label: "Canceled", open: 0, overdue: 0 },
-  ])
-  assert.deepEqual(result.values.missing, [])
-
-  const filteredByProject = tally(tasks, source, { filters: { project: ["book"] } }, { fields: ["project", "assignees"] })
-  assert.deepEqual(filteredByProject.values.project, result.values.project)
-  assert.deepEqual(filteredByProject.values.assignees, [
-    { value: "alice", label: "Alice", open: 1, overdue: 1 },
-    { value: "bob", label: "Bob", open: 1, overdue: 1 },
-    { value: "bot-1", label: "Bot 1", open: 1, overdue: 0 },
-    { value: null, label: "Nobody", open: 0, overdue: 0 },
-  ])
-
-  const reversed = tally(tasks.slice().reverse(), source, {}, { fields: ["project", "assignees", "status"] })
-  assert.deepEqual(reversed.values, {
-    project: result.values.project,
-    assignees: result.values.assignees,
-    status: result.values.status,
-  })
+test("the number at a value of a field is what a press on it shows, whatever the view shows of closed ones, in the order of the field", () => {
+  const values = (view: BoardView, items = tasks) => tally(items, source, view, { fields: ["project", "assignees", "status", "missing"] }).values
+  assert.deepEqual(values({}).project, [{ value: "book", label: "Book", count: 2 }, { value: "map", label: "Map", count: 1 }, { value: "extra", label: "extra", count: 1 }, { value: null, label: "No project", count: 1 }])
+  assert.deepEqual(values({}).missing, [])
+  assert.deepEqual(values({}, tasks.slice().reverse()), values({}))
+  for (const view of [{}, { done: "all" }, { done: 1 }, { showCanceled: true }, { done: "all", showCanceled: true, showArchived: true }, { filters: { project: ["book"] } }, { filters: { status: ["done"] } }, { filters: { overdue: [true] }, done: "all" }] as BoardView[]) {
+    for (const [field, found] of Object.entries(values(view))) for (const { value, count } of found) {
+      assert.equal(count, boardRows(tasks, source, { ...view, filters: { ...view.filters, [field]: [value] } }).count, `${field} ${String(value)} in ${JSON.stringify(view)}`)
+    }
+  }
 })

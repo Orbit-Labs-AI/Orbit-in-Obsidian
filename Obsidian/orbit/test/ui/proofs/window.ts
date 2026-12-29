@@ -474,4 +474,46 @@ export const windows: readonly Proof[] = [
     assert.deepEqual(await look(), { beside: false, own: false, whole: true });
     await screen.key("Escape");
   } },
+  { name: "in a short dialog Close stands on its own top line and never covers a scrolled action below it", async run({ screen }) {
+    await screen.size(360, 420, true);
+    await screen.run(() => {
+      const { createElement: e, Button, ActionRow, sentence } = orbit;
+      orbit.speak("en");
+      orbit.stand("view", (ground, life) => e(Button, { label: ["打开", "Open"], onPress: () => {
+        orbit.openDialog(ground, life, {
+          key: "short:close-line", title: ["很长的短弹窗标题用于测试滚动", "A short dialog with actions that scroll up"], start: {},
+          path: () => orbit.sentence(["任务 / 评论", "Task / Comments"], {}),
+          draw: () => [
+            ...Array.from({ length: 4 }, (_, i) => e("div", { key: `top-${i}` }, sentence(["顶部说明文字。", "Introductory note line."], {}))),
+            e(ActionRow, { key: "act", label: ["操作", "Actions"], end: e(Button, { label: ["解决", "Resolve"], onPress: () => {} }) },
+              e(Button, { label: ["开始", "Start"], tone: "main", onPress: () => {} })),
+            ...Array.from({ length: 16 }, (_, i) => e("div", { key: `bot-${i}` }, sentence(["下方长内容。", "Scrolled content line below."], {}))),
+          ],
+        });
+      } }), "padding:20px");
+    });
+    await screen.click(await screen.at("#view button"));
+    await screen.rest(80);
+    const check = await screen.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+      const controls = dialog.querySelector<HTMLElement>(".orbit-dialog-controls")!;
+      const closeBtn = controls.querySelector<HTMLElement>(".orbit-unfolding-action")!;
+      const resolveBtn = [...dialog.querySelectorAll<HTMLElement>("button")].find(b => b.textContent === "Resolve")!;
+      const cr = controls.getBoundingClientRect(), ir = inside.getBoundingClientRect();
+      inside.scrollTop += resolveBtn.getBoundingClientRect().top - ir.top;
+      const rr = resolveBtn.getBoundingClientRect(), xr = closeBtn.getBoundingClientRect();
+      const hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);
+      const overlap = Math.min(rr.right, xr.right) - Math.max(rr.left, xr.left) > 0 && Math.min(rr.bottom, xr.bottom) - Math.max(rr.top, xr.top) > 0;
+      return {
+        isShort: "short" in dialog.dataset,
+        controlsAboveInside: cr.bottom <= ir.top + 1,
+        overlap,
+        resolveHit: Boolean(hit && resolveBtn.contains(hit)),
+      };
+    });
+    assert.deepEqual(check, { isShort: true, controlsAboveInside: true, overlap: false, resolveHit: true });
+    await screen.key("Escape");
+    await screen.size(1100, 800, false);
+  } },
 ];
