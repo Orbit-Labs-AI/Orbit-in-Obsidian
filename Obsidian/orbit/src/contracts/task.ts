@@ -180,11 +180,30 @@ const written = shape({ stillRelated: maybe(list(task, limits.atOnce, { zh: "这
 export type Written = Of<typeof written>;
 
 type Said = { readonly tasks: readonly string[]; readonly reason?: string | undefined };
-const words = (value: unknown, language: Language, nameOf: (key: string) => string): string =>
-  value === null ? "–" : typeof value === "string" ? ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value) : Array.isArray(value) ? value.map(one => words(one, language, nameOf)).join(", ")
-  : typeof value === "object" ? Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf)}`).join("; ") : String(value);
+const personText = (id: string, language: Language, nameOf: (key: string) => string): string => {
+  const who = nameOf(id);
+  return who !== id ? who : (language === "zh" ? "一位成员" : "a person");
+};
+const words = (value: unknown, language: Language, nameOf: (key: string) => string, field?: string): string => {
+  if (value === null) return "–";
+  if (typeof value === "string") {
+    if (field === "acceptor" || field === "editors" || field === "person") return personText(value, language, nameOf);
+    return ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value);
+  }
+  if (Array.isArray(value)) return value.map(one => words(one, language, nameOf, field)).join(", ");
+  if (typeof value === "object") {
+    if ("to" in value && (value as { to?: unknown }).to === "agent" && "agent" in value && typeof (value as { agent?: unknown }).agent === "string") {
+      return (value as { agent: string }).agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent";
+    }
+    if ("to" in value && (value as { to?: unknown }).to === "person" && "person" in value && typeof (value as { person?: unknown }).person === "string") {
+      return personText((value as { person: string }).person, language, nameOf);
+    }
+    return Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf, name === "add" || name === "remove" ? field : name)}`).join("; ");
+  }
+  return String(value);
+};
 const says = (verb: Name) => <I extends Said>({ tasks: which, ...more }: I, language: Language, nameOf: (key: string) => string): string => {
-  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf)}`);
+  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf, name)}`);
   return [`${verb[language]}${language === "zh" ? "：" : ": "}${which.map(nameOf).join(language === "zh" ? "、" : ", ")}`, ...rest].join(language === "zh" ? "；" : "; ");
 };
 const other: Record<string, Name> = {
