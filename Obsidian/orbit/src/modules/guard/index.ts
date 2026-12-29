@@ -254,15 +254,15 @@ export default implement(guardModule, (context, caller) => {
   const check = (direction: Direction): Guard["going"] => async (files, signal, logs, scope) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
-    const before = generation, last = lists.get(direction), old = reviews.get(direction);
+    const active = current(), before = generation, last = lists.get(direction), old = reviews.get(direction);
     const since = new Date(context.now()).toISOString();
     const held = new Map<string, GuardReason>(), counts = new Map<GuardReason, number>();
     const index = new Map<string, HeldFile>(), rows: HeldFile[] = [], added: HeldFile[] = [];
     const hold = (path: string, why: GuardReason, device: string | null = null) => {
-      const prior = last?.index.get(path), setup = why === "unknown" && rules.team && rules.folder === null;
+      const prior = last?.index.get(path), setup = why === "unknown" && active.team && active.folder === null;
       const item: HeldFile = {
         path, direction, why, device, since: prior?.why === why ? prior.since : since,
-        role: setup || rules.team && why === "shared-before" ? "maintainer" : "person",
+        role: setup || active.team && why === "shared-before" ? "maintainer" : "person",
         says: setup ? setupFolder.says : guardReasons[why],
       };
       index.set(path, item);
@@ -274,7 +274,7 @@ export default implement(guardModule, (context, caller) => {
     const covered = logs && await preserved(context, logs, signal);
     const reverse = direction === "coming" ? reviews.get("going") : undefined;
     const moves = new Moves(), pending: Moving[] = [];
-    const batch = rules.team ? team.batch(direction === "coming", signal) : null;
+    const batch = active.team ? team.batch(direction === "coming", signal) : null;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
         await context.work.breathe();
@@ -312,7 +312,7 @@ export default implement(guardModule, (context, caller) => {
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已修改，请重新检查。" });
 
     if (scope === "history") return held;
-    const losses = moves.matchMoves(covered, reverse, rules.limit, hold);
+    const losses = moves.matchMoves(covered, reverse, active.limit, hold);
     reviewLosses(direction, since, losses, hold);
     lists.set(direction, { index, rows, counts });
     if (added.length) context.emit(filesHeld, added);
@@ -379,9 +379,10 @@ export default implement(guardModule, (context, caller) => {
         for (const list of lists.values()) for (const [why, count] of list.counts) {
           if (count) counts.set(why, (counts.get(why) ?? 0) + count);
         }
+        const active = current();
         return {
           counts: [...counts].map(([why, count]) => ({ why, count })),
-          limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
+          limit: active.limit, setup: active.team && active.folder === null ? setupFolder : null,
           held: eye.by.agent ? [] : [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
           git: { zh: "Git 同步和备份收发前都会检查私密文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },

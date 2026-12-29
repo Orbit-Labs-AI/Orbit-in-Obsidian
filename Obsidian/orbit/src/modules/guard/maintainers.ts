@@ -4,6 +4,7 @@ import {
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { gitCarries } from "../../contracts/sync.ts";
 import {
   TEAM_ROSTER_KEY, applyHandover, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
@@ -234,6 +235,7 @@ export function createMaintainersPart(
       recompute();
     }));
     if (context.has(guardGit)) void refreshGit();
+    context.defer(context.settings([gitCarries], () => { if (context.setting(gitCarries)) void refreshGit(); }));
   }
 
   const resolveCanonical = (person: string): string => {
