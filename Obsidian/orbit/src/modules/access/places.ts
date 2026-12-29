@@ -4,10 +4,10 @@ import {
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
-import type { Asked, By, Context, Item, May, Point, Stamp } from "../../kernel/index.ts";
+import type { Asked, By, Context, Files, Item, May, Point, Stamp } from "../../kernel/index.ts";
 import { authorOf, nameAuthor } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
-import { folderKey } from "../../shared/home.ts";
+import { cleaned, folderKey } from "../../shared/home.ts";
 import { Judge, type Facts, type Word, type Writer } from "./judge.ts";
 
 export interface Located { readonly row: Place; readonly path: string }
@@ -33,7 +33,12 @@ const yes: PlaceMay = { yes: true };
 const no = (code: "not-ready" | "outside"): PlaceMay & Why => ({ yes: false, code, says: refusals[code], ask: [], from: null });
 export const isSet = (row: Place) => row.locked || !!(row.agents || row.edits || row.priority || row.duty || row.owners.length || row.editors.length);
 
-export function placesOf(context: Context): Places {
+export function placesOf(context: Context, vault: Files | undefined): Places {
+  const folderOf = (path: string) => {
+    const at = cleaned(path);
+    const file = at && vault?.get(at);
+    return file && !file.folder ? file.path.slice(0, Math.max(0, file.path.lastIndexOf("/"))) : at;
+  };
   const isTeam = context.workspace.kind === "team", who = identities(context.workspace.kind, context.me, context.device);
   const watching = new Set<() => void>();
   let isStale = true, newest: Stamp | undefined, located: readonly Located[] | null = null, judge: Judge | null = null;
@@ -161,7 +166,7 @@ export function placesOf(context: Context): Places {
     asked({ operation, input, by }) {
       now();
       const one = input === undefined ? undefined : said.get(operation.id);
-      for (const touch of one?.places(input) ?? []) {
+      for (const touch of one?.places(input, folderOf) ?? []) {
         const answer = may(touch, by);
         if (!answer.yes) return answer;
       }
