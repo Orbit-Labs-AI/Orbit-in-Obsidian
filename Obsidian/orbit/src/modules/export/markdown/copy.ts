@@ -143,7 +143,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
     return makeBundle((await access(host.stay)).source, tools)(...args);
   };
 
-  async function one(input: Of<typeof getMarkdown.input>, turn: Speaker, picked?: Picked | null) {
+  async function one(input: Of<typeof getMarkdown.input>, turn: Speaker, destination: "read" | "clipboard", picked?: Picked | null) {
     const { source, resolve } = await access(turn);
     const path = resolve(input.file);
     if (!/\.md$/i.test(path) || !source.shared(path)) noNote();
@@ -162,6 +162,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
     const prepare = makeBundle({ ...source, ...select && { select } }, tools);
     return prepare([{ path, basename, kind: "note", extension: "md" }], basename, {
       reader: input.reader ?? "github", properties: input.properties ?? [], as: "folder", several: "separate",
+      includeEmbeds: destination === "read",
     }, { signal: turn.signal, onProgress() {} });
   }
 
@@ -169,7 +170,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
     getMarkdown(input: Of<typeof getMarkdown.input>, eye: Eye): Promise<Of<typeof getMarkdown.output>> {
       return context.work.run({ signal: eye.signal, lane: "now" }, async turn => {
         if (eye.by.person !== turn.by.person || eye.by.agent?.id !== turn.by.agent?.id) noNote();
-        const out = await one(input, turn);
+        const out = await one(input, turn, "read");
         out.check?.();
         return {
           text: out.texts[0]!.text, notes: out.notes, addresses: out.addresses,
@@ -180,7 +181,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
     },
     copyMarkdown: { async run({ path }: Of<typeof copyMarkdown.input>, turn: Speaker): Promise<Of<typeof copyMarkdown.output>> {
       const selection = host.picked(), picked = selection?.path === path ? selection : null;
-      const out = await one({ file: path, reader: "plain" }, turn, picked);
+      const out = await one({ file: path, reader: "plain" }, turn, "clipboard", picked);
       const text = out.texts[0]!.text;
       out.check?.();
       await context.use(clipboard, turn).write({ text, html: html(text) });
