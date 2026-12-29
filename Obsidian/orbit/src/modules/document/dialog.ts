@@ -1,7 +1,8 @@
-import { checkName, createNote, nameProblems } from "../../contracts/document.ts";
+import { checkName, createNote, localNotes, nameProblems } from "../../contracts/document.ts";
 import { listDevices } from "../../contracts/identity.ts";
+import { auto, propertyModule, teamScheme } from "../../contracts/property.ts";
 import { files, Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, fill, h, mount, pair, Picker, screens, state, TextField, toast, type PickerOption, type Words } from "../../ui/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, Checkbox, fill, h, mount, pair, Picker, screens, state, TextField, toast, type PickerOption, type Words } from "../../ui/index.ts";
 import { parentOf } from "../../shared/paths.ts";
 
 const root: PickerOption = { id: "", label: ["仓库根目录", "Vault root"] };
@@ -15,12 +16,15 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
   const key = "document.new/" + stay.me + "/" + (from ?? "");
   const team = stay.workspace.kind === "team";
 
-  mount(screen, stay, ({ ground, life, answer, heading }) => {
+  mount(screen, stay, ({ ground, life, answer, heading, setting }) => {
     const { keep } = ground.host;
     const restored = createNote.input.check(keep.read(key));
     const previous = restored.ok ? restored.value : undefined;
     const title = state(previous?.title ?? ""), path = state(previous?.path ?? folder);
     const authors = state<string[]>(team ? [...previous?.authors ?? []] : []);
+    const manual = team && stay.isOn(propertyModule) && context.has(localNotes)
+      ? { auto: setting(auto), scheme: setting(teamScheme), checked: state(false) } : null;
+    const choice = () => manual && !manual.auto.value && manual.scheme.value === "seven" ? manual.checked : null;
     const folders = state<PickerOption[]>([root]), busy = state(false), kept = state(true);
     const trouble = state<Words | null>(null);
     const checked = answer<Of<typeof checkName.output>>(checkName, () => ({ title: title.value, path: path.value }));
@@ -53,7 +57,7 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
     const submit = async (event: Event) => {
       if (busy.peek()) return;
       busy.value = true;
-      const input = typed();
+      const input = { ...typed(), ...choice()?.peek() && { creditMe: true } };
       try {
         const { out } = await stay.call(createNote, input, { press: screen.pressed(event) });
         if (input.title === title.peek() && input.path === path.peek() && (!team || input.authors === authors.peek())) {
@@ -83,11 +87,13 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
     const named = heading(naming);
 
     return () => {
-      const now = checkedNow(), problem = now?.problem, saved: Words = now?.path ? fill(["保存为“{path}”。", "Saved as “{path}”."], { path: now.path }) : ["笔记保存在这个文件夹中。", "The note is saved in this folder."];
+      const now = checkedNow(), problem = now?.problem, credit = choice(), saved: Words = now?.path ? fill(["保存为“{path}”。", "Saved as “{path}”."], { path: now.path }) : ["笔记保存在这个文件夹中。", "The note is saved in this folder."];
       return [
         !named && naming(),
         h(Picker, { label: ["文件夹", "Folder"], note: saved, place: "settings", options: folders.value, value: path, searchable: true, placeholder: root.label }),
-        team && h(Picker, { label: ["合著者", "Co-authors"], note: ["与你一起列为这篇笔记的作者。", "Listed with you as authors of this note."], place: "settings", options: people, kind: "people", multiple: true, selected: authors, searchable: true }),
+        credit && h(Checkbox, { label: ["仅为这篇笔记署名", "Credit me on this note only"], checked: credit,
+          note: ["在共享笔记中，你也会被列为所有者和审阅人。", "On a shared note, you’ll also be the owner and reviewer."] }),
+        team && h(Picker, { label: ["合著者", "Co-authors"], note: ["将所选成员列为这篇笔记的合著者。", "List the selected members as co-authors of this note."], place: "settings", options: people, kind: "people", multiple: true, selected: authors, searchable: true }),
         !kept.value && h(AlertBar, { tone: "warn", text: ["这台设备无法保留草稿。", "This device could not keep the draft."] }),
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
         h(ActionRow, { label: create, end: h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) }) }),
