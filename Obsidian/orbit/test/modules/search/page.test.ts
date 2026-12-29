@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
 import { start, hasTerms } from "../../../src/modules/search/page/field.ts";
 import { findRows, openAt } from "../../../src/modules/search/page/finds.ts";
-import { coverage, nothing } from "../../../src/modules/search/page/foot.ts";
+import { coverage, foot, nothing } from "../../../src/modules/search/page/foot.ts";
+import type { Words } from "../../../src/ui/index.ts";
 import { chips } from "../../../src/modules/search/page/chips.ts";
 
 const first: Place = { at: "/one", under: ["Quay"], in: "text", excerpt: "At the harbour", marks: [{ from: 7, to: 14 }] };
@@ -47,6 +48,51 @@ test("a find keeps its identity when results move and a second passage opens at 
   assert.deepEqual(openAt(before[0]!, false), { file: "Port.md", at: "/one", version: "seen", mark: "harbour", beside: "here" });
   const byName = findRows([{ ...note, places: [], version: null }])[0]!;
   assert.deepEqual(openAt(byName, false), { file: "Port.md", beside: "here" });
+});
+
+const footLabel = (answer: Answer): Words => {
+  const tree = foot(answer, () => {}, () => {});
+  const children = tree.props.children as readonly { props: { label: Words } }[];
+  return children[0]!.props.label;
+};
+
+test("a complete search with only the private item-scope notice does not claim things were left out", { tags: ["search.left-out"] }, () => {
+  const scopeOnly: Answer = { ...empty, complete: true, left: [{ count: null, what: null, why: "private" }] };
+  assert.deepEqual(footLabel(scopeOnly), ["已查找 38/200 篇", "38/200 notes"]);
+  assert.deepEqual(footLabel({ ...scopeOnly, left: [] }), ["已查找 38/200 篇", "38/200 notes"]);
+  for (const words of coverage(scopeOnly)) {
+    assert.doesNotMatch(words, /有遗漏|Left out/);
+  }
+});
+
+test("the popover names private items rather than private notes", { tags: ["search.left-out"] }, () => {
+  const scopeOnly: Answer = { ...empty, complete: true, left: [{ count: null, what: null, why: "private" }] };
+  const [zh, en] = coverage(scopeOnly);
+  assert.ok(zh.includes("没有查找私密条目（任务、评论、项目和决策）"), zh);
+  assert.ok(!zh.includes("没有查找私密内容"), zh);
+  assert.ok(en.includes("Private items (tasks, comments, projects and decisions) were not searched"), en);
+  assert.ok(!en.includes("Private things were not looked through"), en);
+});
+
+test("counts without a what name their noun in both languages, and real omissions still say Left out", { tags: ["search.left-out"] }, () => {
+  const cases = [
+    { why: "names-only", zhNoun: "个附件", enOne: "attachment", enMany: "attachments" },
+    { why: "unread", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
+    { why: "meaning-partly", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
+  ] as const;
+  for (const { why, zhNoun, enOne, enMany } of cases) {
+    const two = coverage({ ...empty, complete: true, left: [{ count: 2, what: null, why }] });
+    assert.ok(two[0].includes(`2 ${zhNoun}：`), two[0]);
+    assert.ok(two[1].includes(`2 ${enMany}: `), two[1]);
+    const one = coverage({ ...empty, complete: true, left: [{ count: 1, what: null, why }] });
+    assert.ok(one[0].includes(`1 ${zhNoun}：`), one[0]);
+    assert.ok(one[1].includes(`1 ${enOne}: `), one[1]);
+    assert.ok(!one[1].includes(`1 ${enMany}:`), one[1]);
+  }
+
+  const withPrivate = (left: Answer["left"]): Answer => ({ ...empty, complete: true, left: [{ count: null, what: null, why: "private" }, ...left] });
+  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
+  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
 });
 
 test("no empty verdict while looking, and no hidden count is guessed in either language", { tags: ["search.left-out"] }, () => {

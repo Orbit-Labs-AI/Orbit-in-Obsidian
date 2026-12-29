@@ -1,35 +1,14 @@
 @layer orbit.parts {
   .orbit-filter-chip {
-    display: inline-flex;
-    align-items: center;
     gap: 6px;
     min-inline-size: 24px;
-    min-block-size: var(--orbit-target);
     padding-inline: 8px;
-    border-radius: var(--orbit-round);
     font-size: var(--orbit-text);
     text-align: start;
-    cursor: pointer;
   }
 
   .orbit-filter-chip:first-child {
     margin-inline-start: -8px;
-  }
-
-  .orbit-filter-chip:is([data-on], [data-removable]) {
-    background: var(--orbit-chosen);
-    color: var(--orbit-ink);
-  }
-
-  .orbit-filter-chip-count {
-    font-variant-numeric: tabular-nums;
-    font-weight: 600;
-  }
-
-  .orbit-filter-chip > .orbit-icon {
-    inline-size: 1em;
-    block-size: 1em;
-    color: var(--orbit-soft);
   }
 
   @media (hover: none) {

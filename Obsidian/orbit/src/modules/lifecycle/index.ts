@@ -1,4 +1,6 @@
 import { digest, files, filesChanged, implement, Refusal, type Eye, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
+import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
@@ -72,8 +74,19 @@ export default implement(lifecycleModule, async context => {
   const backDeps: BackDeps = { ...planDeps, results, returnOrigins };
   context.defer(watchOwnWays(context));
 
+  const boundary = watchPoint(context, syncBoundary);
+  const reservations = new Map<string, () => void>();
+  context.defer(() => { for (const release of reservations.values()) release(); });
   const confirm = (action: Away) => ({
-    look: (input: Confirmation, eye: Eye) => planAction(planDeps, { ...input, action }, eye),
+    async look(input: Confirmation, eye: Eye) {
+      if (context.isOn(syncModule)) {
+        await boundary.ready;
+        if (!boundary.now) throw new Refusal("off", syncBoundary.name!);
+        const result = await boundary.now.settle(eye.signal);
+        if (!result.settled) throw new Refusal("busy", result.says ?? syncBoundary.name!);
+      }
+      return planAction(planDeps, { ...input, action }, eye);
+    },
     do(tx: Tx, input: Confirmation, plan: Awaited<ReturnType<typeof planAction>>) {
       const { stamp } = input;
       const keep = input.keep ?? [];
@@ -119,6 +132,10 @@ export default implement(lifecycleModule, async context => {
           along,
           taken: i === 0 ? takenIds : [],
         }, plan.private ? { private: true } : undefined);
+        tx.onSaved(() => {
+          const release = boundary.now?.pending(ticket);
+          if (release) reservations.set(ticket, release);
+        });
         tickets.push(ticket);
       }
       return { tickets: tickets as (typeof moves.key.ticket extends import("../../kernel/index.ts").Type<infer K> ? K : never)[] };
@@ -227,10 +244,16 @@ export default implement(lifecycleModule, async context => {
     follows: {
       async move(event, caller) {
         if (event.by.person !== context.me || (event.operation !== archiveNote.id && event.operation !== deleteNote.id)) return;
-        const row = event.now();
-        if (!row || row.$.made.act !== event.act.act) return;
-        if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
-        await performMove({ context, register, proof, results }, row, caller);
+        try {
+          const row = event.now();
+          if (!row || row.$.made.act !== event.act.act) return;
+          if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
+          await withSyncHold(context, caller, row.ticket, row.action === "delete" ? deleteNote.name : archiveNote.name,
+            () => performMove({ context, register, proof, results }, row, caller));
+        } finally {
+          reservations.get(event.record)?.();
+          reservations.delete(event.record);
+        }
       },
       async again(event, caller) {
         if (event.now()?.state !== "retrying") return;
@@ -238,7 +261,8 @@ export default implement(lifecycleModule, async context => {
         if (event.operation !== retryMove.id) return;
         const row = context.get(moves, event.record);
         if (row?.$.made.device === context.device && row.$.made.by?.person === event.by.person) {
-          await performMove({ context, register, proof, results }, row, caller);
+          await withSyncHold(context, caller, row.ticket, row.action === "delete" ? deleteNote.name : archiveNote.name,
+          () => performMove({ context, register, proof, results }, row, caller));
         }
       },
       async bringBack(event, caller) {

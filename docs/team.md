@@ -54,6 +54,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
 | [Arrange the board](guide/board.md) | How do I get the view that I need, and keep it? |
 | [See what holds up what](guide/plan.md) | What has to happen first, and when can all of it be finished? |
+| [See your days](guide/calendar.md) | What falls on which day, and how do I move it? |
 | [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
 | [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
@@ -72,6 +73,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 
 | Page | Question |
 | --- | --- |
+| [Find something again](guide/find.md) | Where did I write that? |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
 
