@@ -22,10 +22,10 @@ const call = (id: string, input: object): Promise<any> => hand.run(async (id, in
   return JSON.parse(JSON.stringify((await orbit.me.call(orbit.named(id), input)).out ?? null));
 }, id, input);
 const bar = () => hand.run(() => {
-  const el = document.querySelector<HTMLElement>(".orbit-status-item");
+  const el = document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]');
   return el && el.style.display !== "none" ? { words: el.innerText, tone: el.dataset["tone"] } : null;
 });
-const barSays = (words: string) => hand.until("the status bar says " + words, words => document.querySelector<HTMLElement>(".orbit-status-item")?.innerText.includes(words), words);
+const barSays = (words: string) => hand.until("the status bar says " + words, words => document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')?.innerText.includes(words), words);
 const pageSays = (words: string) => hand.until("the page says " + words, words => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes(words), words);
 const size = (width: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 780 : 860, deviceScaleFactor: 1, mobile: false });
 async function alone() {
@@ -72,9 +72,10 @@ async function shared() {
   await barSays(say("1 项等你决定", "1 for you to decide"));
   assert.equal((await bar())!.tone, "attention");
   await pageSays("Private/Diary.md");
+  await barSays(say("个文件未同步", "files held back"));
   await pictures("held");
   await hand.press("take the other one", say("采用另一个版本", "Use the other version"));
-  await hand.until("nothing waits for a person", words => !document.querySelector<HTMLElement>(".orbit-status-item")!.innerText.includes(words), say("等你决定", "to decide"));
+  await hand.until("nothing waits for a person", words => !document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')!.innerText.includes(words), say("等你决定", "to decide"));
   assert.equal(await run("cat", [join(session.vault, "table.csv")]).then(({ stdout }) => stdout), "a,b\n1,4\n");
 
   await rm(server, { recursive: true });
