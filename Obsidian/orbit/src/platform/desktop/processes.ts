@@ -19,7 +19,7 @@ function signalGroup(pid: number, sig: NodeJS.Signals | 0): boolean {
   }
 }
 
-function stopPid(pid: number, force: boolean): void {
+export function stopPid(pid: number, force: boolean): void {
   if (process.platform === "win32") {
     spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 });
     return;
@@ -27,7 +27,7 @@ function stopPid(pid: number, force: boolean): void {
   signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
 }
 
-async function finishGroup(pid: number, interrupted: boolean): Promise<boolean> {
+export async function finishGroup(pid: number, interrupted: boolean): Promise<boolean> {
   if (process.platform === "win32") return true;
   if (!signalGroup(pid, "SIGKILL") && !interrupted) return true;
   for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
@@ -42,12 +42,12 @@ function endAllGroups(): void {
   for (const pid of groups) stopPid(pid, true);
 }
 
-function trackGroup(pid: number): void {
+export function trackGroup(pid: number): void {
   if (!groups.size) process.once("exit", endAllGroups);
   groups.add(pid);
 }
 
-function untrackGroup(pid: number): void {
+export function untrackGroup(pid: number): void {
   groups.delete(pid);
   if (!groups.size) process.off("exit", endAllGroups);
 }
