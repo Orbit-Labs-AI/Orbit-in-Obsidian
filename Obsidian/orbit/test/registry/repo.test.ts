@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -58,6 +58,32 @@ test("repository check:registry passes cleanly and leaves every feature unproven
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
   assert.match(releaseRes.errors.join("\n"), /released and gone/);
   assert.equal(res.summary.platformsMissing, 0);
+});
+
+test("registry declares only real module folders and binds store.erase-shared to its shared erase operation", async () => {
+  const res = await loadRepoRegistry(repoRoot);
+  assert.deepEqual(res.errors, []);
+  assert.equal(res.summary.modulesLoaded, res.summary.modulesTotal);
+  const modules = readFileSync(join(realRegistryDir, "modules.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { id: string; needs?: string[]; parts?: string[] });
+  const moduleDir = join(repoRoot, "Obsidian", "orbit", "src", "modules");
+  const folders = readdirSync(moduleDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(moduleDir, entry.name, "features.ts")))
+    .map(entry => entry.name)
+    .sort();
+  assert.deepEqual(modules.map(m => m.id).sort(), folders);
+  assert.ok(!modules.some(m => m.id === "index" || m.id === "semantic"));
+  assert.deepEqual(modules.find(m => m.id === "search")?.parts, ["index", "semantic"]);
+  for (const m of modules) for (const need of m.needs ?? []) assert.ok(modules.some(x => x.id === need), `${m.id} needs missing module ${need}`);
+
+  const shared = res.result.rows.find(r => r.id === "store.erase-shared");
+  assert.ok(shared, "store.erase-shared row exists");
+  assert.equal(shared.state, "tested");
+  assert.ok(shared.items.some(item => item.kind === "operation" && item.id === "store.erase"), "store.erase is bound to store.erase-shared");
+
+  const words = readFileSync(join(realRegistryDir, "words.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { id: string; module: string });
+  for (const id of ["index", "semantic-search", "excerpt"]) {
+    assert.equal(words.find(w => w.id === id)?.module, "search", `${id} belongs to search`);
+  }
 });
 
 test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
