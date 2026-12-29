@@ -22,7 +22,7 @@ import type {
   Verdict,
   Wrote,
 } from "../../contracts/identity.ts";
-import { isOpaqueId } from "../../shared/author.ts";
+import { isOpaqueId, validAgentText } from "../../shared/author.ts";
 
 export interface Me {
   readonly key: KeyText;
@@ -356,6 +356,16 @@ const oldAgentDisplayName = (id: AgentId): string => {
   return "";
 };
 
+const agentCredit = (
+  name: string,
+  agent: NonNullable<NonNullable<Wrote["by"]>["agent"]>,
+  mine: boolean,
+): NonNullable<Byline["agent"]> => {
+  const program = validAgentText(agent.program);
+  const model = validAgentText(agent.model);
+  return { name, ...(program ? { program } : {}), model, mine };
+};
+
 const knownPersonRow = (list: List, person: PersonId): Row | undefined => {
   let fallback: Row | undefined;
   for (const row of list.values()) {
@@ -400,37 +410,23 @@ export function byline(
     const row = list.get(oldName(from, by.person));
     const person = row?.whose ?? null;
     const mine = person === me.person;
-    const named = by.agent
-      ? { name: oldAgentDisplayName(by.agent.id), model: by.agent.model ?? null, mine }
-      : null;
+    const named = by.agent ? agentCredit(oldAgentDisplayName(by.agent.id), by.agent, mine) : null;
     const name = mine ? selfCard.called : oldDisplayName(from, by.person, language);
     return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
   }
   if (device === me.device) {
     if (by.person !== me.person && by.person !== ME) {
-      const named = by.agent ? { name: agentDisplayName(by.agent.id), model: by.agent.model ?? null, mine: false } : null;
+      const named = by.agent ? agentCredit(agentDisplayName(by.agent.id), by.agent, false) : null;
       return { you: false, name: "", person: null, agent: named, sure: "open" };
     }
-    const named = by.agent
-      ? {
-          name: agentDisplayName(by.agent.id, selfCard.agents),
-          model: by.agent.model ?? null,
-          mine: true,
-        }
-      : null;
+    const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, selfCard.agents), by.agent, true) : null;
     return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "known" };
   }
   const row = device !== null ? writerOf(list, device) : knownPersonRow(list, by.person);
   if (row && (device === null || row.card?.person === by.person || by.person === ME)) {
     const person = row.whose;
     const mine = person === me.person;
-    const named = by.agent
-      ? {
-          name: agentDisplayName(by.agent.id, row.card?.agents ?? []),
-          model: by.agent.model ?? null,
-          mine,
-        }
-      : null;
+    const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, row.card?.agents ?? []), by.agent, mine) : null;
     const name = mine ? selfCard.called : row.card?.called || row.card?.name || "";
     return {
       you: mine && !named,
@@ -441,13 +437,7 @@ export function byline(
     };
   }
   const claimed = device === null ? undefined : claimOf(device, by.person);
-  const named = by.agent
-    ? {
-        name: agentDisplayName(by.agent.id, claimed?.agents ?? []),
-        model: by.agent.model ?? null,
-        mine: false,
-      }
-    : null;
+  const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, claimed?.agents ?? []), by.agent, false) : null;
   return { you: false, name: claimed?.name ?? "", person: null, agent: named, sure: "open" };
 }
 

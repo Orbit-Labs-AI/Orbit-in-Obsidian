@@ -297,3 +297,36 @@ test("pre-team solo me records map consistently to the joined team person across
   assert.equal(rules.author(annList, annMe, { ...soloStamp, old: { from: "personal/decisions" } }), null);
   assert.equal(rules.author(annList, annMe, { by: { person: "gh-stranger" }, device: annDev.id }), null);
 });
+
+test("byline validates and exposes agent program and model in solo and team without accepting control chars or @", { tags: ["identity.writer"] }, async () => {
+  const self = await host();
+  const me: Me = { key: self.key!, device: self.id, person: "me" };
+  const first = { name: "Mac", form: "computer" as const, called: "Ada" };
+  const list = rules.begin(me, first);
+  const clean = rules.byline(
+    list,
+    me,
+    first,
+    { by: { person: "me", agent: { id: "alphaino", program: "  Claude  Code  ", model: " Opus 4.6 " } }, device: self.id },
+    () => undefined,
+  );
+  assert.deepEqual(clean.agent, { name: "AlphainO", program: "Claude Code", model: "Opus 4.6", mine: true });
+
+  const invalid = rules.byline(
+    list,
+    me,
+    first,
+    { by: { person: "me", agent: { id: "alphaino", program: "bad@prog", model: "line1\nline2" } }, device: self.id },
+    () => undefined,
+  );
+  assert.deepEqual(invalid.agent, { name: "AlphainO", model: null, mine: true });
+
+  const tooLong = rules.byline(
+    list,
+    me,
+    first,
+    { by: { person: "me", agent: { id: "alphaino", program: "a".repeat(41), model: "b".repeat(41) } }, device: self.id },
+    () => undefined,
+  );
+  assert.deepEqual(tooLong.agent, { name: "AlphainO", model: null, mine: true });
+});

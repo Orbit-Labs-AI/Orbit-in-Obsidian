@@ -384,11 +384,16 @@ export interface Byline {
   readonly you: boolean;
   readonly name: string;
   readonly person: PersonId | null;
-  readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null;
+  readonly agent: { readonly name: string; readonly program?: string; readonly model: string | null; readonly mine: boolean } | null;
   readonly sure: "known" | "named" | "as-written" | "open";
 }
 
-export type Wrote = { readonly by?: By | undefined; readonly device: DeviceId | null; readonly old?: unknown };
+export type WroteBy = {
+  readonly person: PersonId;
+  readonly agent?: { readonly id: AgentId; readonly program?: string; readonly model?: string; readonly session?: string };
+};
+
+export type Wrote = { readonly by?: WroteBy | undefined; readonly device: DeviceId | null; readonly old?: unknown };
 
 export interface IdentityReads {
   here(): Here;
