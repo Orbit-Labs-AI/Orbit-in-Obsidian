@@ -72,6 +72,14 @@ export function migration(context: Context) {
     }));
   }
 
+  const gitSyncSays = {
+    zh: "接管后请在设置的“同步”页为本台电脑打开“Git 同步”；旧版的开关没有带过来。",
+    en: "Turn on Git sync (sync.git) for this computer in Orbit Settings → Sync after the takeover; the old Git sync switch was not carried over.",
+  };
+  function gitSyncReportNote(): OldRemark {
+    return { is: "note", field: "git-sync", says: gitSyncSays, words: gitSyncSays.en };
+  }
+
   async function begin({ trial = false }: Of<typeof start.input>, turn: Turn) {
     if (active) throw refused("running");
     const stop = active = new AbortController(), signal = AbortSignal.any([stop.signal, turn.signal]);
@@ -132,7 +140,7 @@ export function migration(context: Context) {
           whole = !signal.aborted && result.status !== "skipped" && (trial ? clean : completed);
         } finally {
           if (run && !turn.signal.aborted) {
-            const extra = await attachmentListRemarks();
+            const extra = context.workspace.kind === "team" ? [...await attachmentListRemarks(), gitSyncReportNote()] : await attachmentListRemarks();
             if (extra.length) reports.push({ counts: [], remarks: extra, later: new Map<string, unknown>() });
             await keep(store, run, reports);
             await context.own.call(saveRun, { store, run, counts: reports.flatMap(one => one.counts), complete: completed });
