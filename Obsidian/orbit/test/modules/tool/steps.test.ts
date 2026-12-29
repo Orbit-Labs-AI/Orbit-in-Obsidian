@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src/contracts/docmodel.ts";
-import { approvals, chooseSteps, createApproval, declineSteps, deleteApproval, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
+import { accesses, approvals, chooseSteps, createApproval, declineSteps, deleteApproval, forgetPlan, getSteps, keepPlan, limits, markAccess, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { accept, add, count, drive, fetchTitle, hang, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
 import { DELTA, deskWithRuns, TEXT } from "../docmodel/desk.ts";
-import { inputsFor } from "../../../src/modules/tool/plans.ts";
+import { inputsFor, Plans, type Saved } from "../../../src/modules/tool/plans.ts";
 
 const step = (input: Json): Change => ({ operation: "task.create", input });
 const ref = (n: number, get = "task") => ({ $step: n, get });
@@ -88,6 +88,43 @@ async function desk(team = false) {
 
 const create = (title: string) => ({ operation: add.id, input: { title } });
 const dependent = (n: number, title: string) => ({ operation: rename.id, input: { id: ref(n, "id"), title } });
+
+test("only the host can record and prune plans; the program timestamp gate also rejects an agent and an unpressed window", { tags: ["tool.changes", "tool.programs"] }, async () => {
+  const host = contract({ id: "tool", name: words("tools"), uses: [agentEntry], collections: [plans, accesses], operations: { keepPlan, forgetPlan, markAccess } });
+  let context!: Context, book!: Plans, marks = 0;
+  const { world, orbit, me } = await start([drive(host, ctx => {
+    context = ctx;
+    book = new Plans(ctx);
+    const { keepPlan, forgetPlan } = book.operations;
+    return { operations: { keepPlan, forgetPlan, markAccess: () => { marks++; } } };
+  })]);
+  await world.finish(orbit.part("tool").start());
+  const run = context.use(agentEntry).open({ from: me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }) });
+  const plan = "plan:old", at = new Date(world.now).toISOString();
+  const as: Saved = {
+    state: "done", agent: { id: "alphaino", session: null, model: null }, session: book.session,
+    steps: [], until: at, on: null, chosen: [], asked: [], question: null,
+  };
+  const first = await world.finish(book.save(plan, as));
+  const stamp = { access: "access:local", at } as const;
+  await world.finish(context.own.call(markAccess, stamp));
+  for (const caller of [me, run]) {
+    const options = caller === me ? {} : { press: orbit.press() };
+    await assert.rejects(world.finish(caller.call(markAccess, stamp, options)), { code: "person-only" });
+    await assert.rejects(world.finish(caller.call(keepPlan, { plan, as }, options)), { code: "person-only" });
+    await assert.rejects(world.finish(caller.call(forgetPlan, { plan }, options)), { code: "person-only" });
+  }
+  const expect = first.$.revision;
+  await assert.rejects(world.finish(me.call(keepPlan, { plan, as }, { expect, press: orbit.press() })), { code: "not-allowed" });
+  await assert.rejects(world.finish(me.call(forgetPlan, { plan }, { expect, press: orbit.press() })), { code: "not-allowed" });
+  assert.equal(marks, 1);
+  assert.equal(book.get(plan)?.$.revision, expect);
+  assert.equal([...me.all(questions)].length, 0);
+  for (let i = 0; i < limits.kept; i++) await world.finish(book.save(`plan:next${i}`, as));
+  await world.finish(book.trim());
+  assert.equal(book.get(plan), undefined);
+  assert.equal(book.all().length, limits.kept);
+});
 
 test("the installed contribution makes reversible changes once, in order and under its agent, without a press", { tags: ["tool.changes", "agent.approval"] }, async () => {
   const at = await desk(), changes = [create("First"), dependent(1, "Next")];
