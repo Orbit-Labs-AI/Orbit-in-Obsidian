@@ -8,8 +8,8 @@ export function guideHandlers(context: Context, _caller: Speaker): Implementatio
   let walk: Walk | null = null;
   const seen = (): ReadonlySet<string> => new Set(context.own.get(guideProgress, "here")?.seen);
   const begin = () => {
+    if (walk) { walk.again(); return; }
     const ui = context.use(screens), stay = ui.stay(context.signal);
-    walk?.stop();
     const next = walk = new Walk({
       ui, host: context.use(guideHost), stay, seen,
       note: ({ id }) => { stay.call(noteSeen, { seen: id }).then(undefined, (error: unknown) => { ui.host.report(error); }); },

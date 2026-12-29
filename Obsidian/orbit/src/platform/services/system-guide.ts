@@ -1,4 +1,4 @@
-import type { App } from "obsidian";
+import { TFile, type App } from "obsidian";
 import type { GuideHost } from "../../contracts/system-guide.ts";
 
 const PHONE_MENU = ".mobile-navbar-action.mod-ribbon";
@@ -13,6 +13,7 @@ export function createGuideHost({ workspace, vault }: App, page: Document): Guid
       const view = workspace.getMostRecentLeaf()?.view.containerEl;
       return shown(view?.querySelector<HTMLElement>(".view-header")) ?? shown(view);
     },
-    lastNote: () => workspace.getLastOpenFiles().find(path => path.endsWith(".md") && vault.getFileByPath(path)) ?? null,
+    lastNote: () => workspace.getLastOpenFiles().find(path => path.endsWith(".md") && vault.getFileByPath(path))
+      ?? vault.getRoot().children.find(one => one instanceof TFile && one.extension === "md")?.path ?? null,
   };
 }

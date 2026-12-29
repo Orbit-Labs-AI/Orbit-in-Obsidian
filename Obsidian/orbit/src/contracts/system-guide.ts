@@ -8,7 +8,7 @@ export interface GuideHost {
   sign(name: string): HTMLElement | null;
   /** The head of the tab in front in the first window. */
   front(): HTMLElement | null;
-  /** The note that was open last and is still there. */
+  /** The note that was open last and is still there, else the first one at the top of the vault. */
   lastNote(): string | null;
 }
 export const guideHost = service<GuideHost>("system.guide-host", {

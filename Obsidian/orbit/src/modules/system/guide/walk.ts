@@ -52,6 +52,8 @@ export class Walk implements Stage {
     return true;
   }
 
+  /** Brings the card forward for whoever starts the tour while it is under way. */
+  again() { if (this.#tour.stop) this.#open(this.#tour.stop); }
   stop() { this.#tour.leave("stopped"); }
 
   can({ by }: Stop) { return this.#stay.may(by).yes; }
