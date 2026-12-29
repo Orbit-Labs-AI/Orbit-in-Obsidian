@@ -1,6 +1,6 @@
 import { isDay, weekday } from "../day.ts";
 import type { Day, Weekday } from "../day.ts";
-import { dayAt, dayToIndex, daysInMonth, formatDayParts, indexToDay, isTimeZone, parseDayParts, parseMoment, weekdayFromIndex } from "./time.ts";
+import { dayToIndex, daysInMonth, formatDayParts, indexToDay, parseDayParts, weekdayFromIndex } from "./time.ts";
 import { CN_WORK_CALENDAR, nextWorkingDay, previousWorkingDay } from "./workdays.ts";
 import type { WorkCalendar } from "./workdays.ts";
 
@@ -74,14 +74,6 @@ export interface NextOccurrenceResult {
   readonly reason?: AdvanceStopReason;
 }
 
-export interface ToRRuleOptions {
-  readonly start?: Day;
-}
-
-export interface ParseRRuleOptions {
-  readonly timeZone?: string;
-}
-
 export interface DescribeOptions {
   readonly start?: Day;
 }
@@ -103,15 +95,10 @@ interface NormalizedRule {
 
 const MAX_DAY_INDEX = 2_932_896;
 const VALID_ORDINALS = new Set([-5, -4, -3, -2, -1, 1, 2, 3, 4, 5]);
-const ICAL_WEEKDAYS: readonly string[] = ["", "MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-const ICAL_WEEKDAY_MAP: Readonly<Record<string, Weekday>> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 };
 const ZH_WEEKDAYS: readonly string[] = ["", "一", "二", "三", "四", "五", "六", "日"];
 const EN_WEEKDAYS_SHORT: readonly string[] = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const EN_WEEKDAYS_FULL: readonly string[] = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const EN_MONTHS: readonly string[] = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const ALLOWED_RRULE_KEYS = new Set(["FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "COUNT", "UNTIL", "WKST"]);
-const SHORT_MONTHS = new Set([4, 6, 9, 11]);
-
 function assertWeekday(wd: number): Weekday {
   if (!Number.isSafeInteger(wd) || wd < 1 || wd > 7) throw new RangeError("Invalid weekday: " + String(wd));
   return wd as Weekday;
@@ -395,11 +382,9 @@ function nextAfterCompletion(anchor: Day, norm: NormalizedRule): Day | null {
   return null;
 }
 
-function skipSearchStopYear(anchorDay: Day, asOf: Day, norm: NormalizedRule, calendar: WorkCalendar): number {
-  const maxPublished = calendar.publishedYears.length > 0 ? calendar.publishedYears[calendar.publishedYears.length - 1]! : 0;
-  const baseYear = Math.max(parseDayParts(anchorDay).year, parseDayParts(asOf).year, maxPublished);
-  return Math.min(9999, baseYear + (norm.frequency === "yearly" ? 8 : 4));
-}
+const candidatesPerGregorianCycle: Record<Frequency, number> = {
+  daily: 7, weekly: 7, monthly: 400 * 12, yearly: 400,
+};
 
 export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions): AdvanceResult {
   if (!isDay(options.start)) throw new RangeError("Invalid start day: " + String(options.start));
@@ -411,6 +396,9 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
   const norm = normalizeRule(rule);
   const calendar = options.calendar ?? CN_WORK_CALENDAR;
   const missingSet = new Set<number>();
+  let rejected = 0;
+  const exhausted = (day: Day) => parseDayParts(day).year > calendar.lastExceptionYear
+    && ++rejected >= candidatesPerGregorianCycle[norm.frequency];
 
   if (norm.from === "completion") {
     const completedCount = options.completedCount ?? 1;
@@ -418,24 +406,23 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
       return { next: null, missed: [], skippedCount: 0, ended: true, reason: "ended", missingYears: [] };
     }
     let anchor = options.completedOn ?? options.asOf;
-    const stopYear = skipSearchStopYear(anchor, options.asOf, norm, calendar);
     let occ: Occurrence | null = null;
     let endedByUntil = false;
 
-    for (let guard = 0; guard < 10_000; guard++) {
+    for (;;) {
       const scheduled = nextAfterCompletion(anchor, norm);
       if (scheduled === null) break;
       if (norm.until !== undefined && scheduled > norm.until && norm.onNonWorking !== "previous-working-day") {
         endedByUntil = true;
         break;
       }
-      if (norm.onNonWorking === "skip" && parseDayParts(scheduled).year > stopYear) break;
       const adjusted = applyHolidayAdjust(scheduled, norm.onNonWorking, calendar);
       addMissing(missingSet, adjusted.missing);
       if (adjusted.occ !== null) {
         occ = adjusted.occ;
         break;
       }
+      if (exhausted(scheduled)) break;
       anchor = scheduled;
     }
 
@@ -451,7 +438,6 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
     return { next: occ, missed: [], skippedCount: 0, ended: false, missingYears };
   }
 
-  const stopYear = skipSearchStopYear(options.scheduled, options.asOf, norm, calendar);
   const missed: Occurrence[] = [];
   let firstFuture: Occurrence | null = null;
   let seriesCount = 0;
@@ -464,16 +450,19 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
       break;
     }
     const pastCurrent = scheduled > options.scheduled;
-    if (pastCurrent && norm.onNonWorking === "skip" && parseDayParts(scheduled).year > stopYear) break;
     const { occ, missing } = applyHolidayAdjust(scheduled, norm.onNonWorking, calendar);
     if (occ === null) {
       if (norm.until !== undefined && scheduled > norm.until) {
         endedByRule = true;
         break;
       }
-      if (pastCurrent) addMissing(missingSet, missing);
+      if (pastCurrent) {
+        addMissing(missingSet, missing);
+        if (exhausted(scheduled)) break;
+      }
       continue;
     }
+    rejected = 0;
     if (norm.onNonWorking !== "none" && lastEffective !== null && occ.effective === lastEffective) continue;
     if (norm.until !== undefined && occ.effective > norm.until) {
       endedByRule = true;
@@ -523,248 +512,6 @@ export function nextOccurrence(
     missingYears: res.missingYears,
     ...(res.reason !== undefined ? { reason: res.reason } : {}),
   };
-}
-
-function appendClampedMonthDay(parts: string[], day: number): void {
-  if (day === 29) parts.push("BYMONTHDAY=28,29", "BYSETPOS=-1");
-  else if (day === 30) parts.push("BYMONTHDAY=28,29,30", "BYSETPOS=-1");
-  else if (day === 31) parts.push("BYMONTHDAY=28,29,30,31", "BYSETPOS=-1");
-  else parts.push("BYMONTHDAY=" + day);
-}
-
-export function toRRule(rule: RecurrenceRule, options?: ToRRuleOptions): string {
-  if (options?.start !== undefined && !isDay(options.start)) {
-    throw new RangeError("Invalid start day: " + String(options.start));
-  }
-  const norm = normalizeRule(rule);
-  if (norm.from !== "calendar") {
-    throw new RangeError("Completion-based recurrence cannot be represented as an RRULE");
-  }
-  if (norm.onNonWorking !== "none") {
-    throw new RangeError("Recurrence with working-day or holiday adjustment cannot be represented as an RRULE");
-  }
-  if (norm.onMissed !== "skip-to-next") {
-    throw new RangeError("Recurrence with catch-up missed policy cannot be represented faithfully as an RRULE");
-  }
-  if (norm.monthDay !== undefined && norm.monthDay < -28) {
-    throw new RangeError("Negative monthDay below -28 is read differently by RFC 5545 calendars");
-  }
-
-  const startParts = options?.start ? parseDayParts(options.start) : undefined;
-  const parts: string[] = ["FREQ=" + norm.frequency.toUpperCase()];
-  if (norm.interval !== 1) parts.push("INTERVAL=" + norm.interval);
-
-  if (norm.frequency === "weekly" && norm.weekdays !== undefined) {
-    parts.push("BYDAY=" + norm.weekdays.map((w) => ICAL_WEEKDAYS[w]!).join(","));
-  } else if (norm.frequency === "monthly") {
-    if (norm.monthWeekday !== undefined) {
-      parts.push("BYDAY=" + norm.monthWeekday.nth + ICAL_WEEKDAYS[norm.monthWeekday.weekday]!);
-    } else {
-      const day = norm.monthDay ?? startParts?.day;
-      if (day === undefined) {
-        throw new RangeError("Monthly RRULE without monthDay or monthWeekday requires start day to preserve short-month clamping");
-      }
-      appendClampedMonthDay(parts, day);
-    }
-  } else if (norm.frequency === "yearly") {
-    const month = norm.month ?? startParts?.month;
-    if (month === undefined) {
-      throw new RangeError("Yearly RRULE requires an explicit month or start day");
-    }
-    parts.push("BYMONTH=" + month);
-    if (norm.monthWeekday !== undefined) {
-      parts.push("BYDAY=" + norm.monthWeekday.nth + ICAL_WEEKDAYS[norm.monthWeekday.weekday]!);
-    } else {
-      const day = norm.monthDay ?? startParts?.day;
-      if (day === undefined) {
-        throw new RangeError("Yearly RRULE without monthDay or monthWeekday requires start day");
-      }
-      if (month === 2 && day >= 29) parts.push("BYMONTHDAY=28,29", "BYSETPOS=-1");
-      else if (SHORT_MONTHS.has(month) && day === 31) parts.push("BYMONTHDAY=30");
-      else parts.push("BYMONTHDAY=" + day);
-    }
-  }
-
-  if (norm.count !== undefined) parts.push("COUNT=" + norm.count);
-  if (norm.until !== undefined) parts.push("UNTIL=" + norm.until.replace(/-/g, ""));
-  if (norm.weekStart !== 1) parts.push("WKST=" + ICAL_WEEKDAYS[norm.weekStart]!);
-  return parts.join(";");
-}
-
-function parseUntilToken(value: string, timeZone?: string): Day {
-  const dateOnly = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
-  if (dateOnly) {
-    const day = dateOnly[1]! + "-" + dateOnly[2]! + "-" + dateOnly[3]!;
-    if (!isDay(day)) throw new RangeError("Invalid RRULE UNTIL calendar day: " + value);
-    return day;
-  }
-  const timed = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/.exec(value);
-  if (!timed) throw new RangeError("Invalid RRULE UNTIL value: " + value);
-  const iso = timed[1]! + "-" + timed[2]! + "-" + timed[3]! + "T" + timed[4]! + ":" + timed[5]! + ":" + timed[6]! + "Z";
-  const utc = parseMoment(iso);
-  if (timed[7] === "Z") {
-    if (timeZone === undefined) {
-      throw new RangeError("RRULE UNTIL with a UTC time requires timeZone to convert to a local day");
-    }
-    if (!isTimeZone(timeZone)) throw new RangeError("Invalid timeZone for RRULE UNTIL: " + String(timeZone));
-    return dayAt(utc, timeZone);
-  }
-  return timed[1]! + "-" + timed[2]! + "-" + timed[3]!;
-}
-
-function parseClampedMonthDayList(raw: string, frequency: Frequency, month: number | undefined): number | null {
-  const nums = raw.split(",").map((s) => (/^-?\d+$/.test(s) ? Number(s) : NaN));
-  if (nums.some((n) => !Number.isSafeInteger(n))) return null;
-  const sorted = [...new Set(nums)].sort((a, b) => a - b).join(",");
-  if (frequency === "monthly") {
-    if (sorted === "28,29") return 29;
-    if (sorted === "28,29,30") return 30;
-    if (sorted === "28,29,30,31") return 31;
-  } else if (frequency === "yearly" && month === 2 && sorted === "28,29") {
-    return 29;
-  }
-  return null;
-}
-
-export function parseRRule(input: string, options?: ParseRRuleOptions): RecurrenceRule {
-  if (typeof input !== "string") throw new RangeError("RRULE must be a string");
-  const trimmed = input.trim().replace(/^RRULE:/i, "");
-  if (trimmed.length === 0) throw new RangeError("Empty RRULE");
-
-  const tokens = new Map<string, string>();
-  for (const rawSeg of trimmed.split(";")) {
-    const seg = rawSeg.trim();
-    if (seg.length === 0) continue;
-    const eq = seg.indexOf("=");
-    if (eq <= 0 || eq === seg.length - 1) throw new RangeError("Malformed RRULE token: " + seg);
-    const key = seg.slice(0, eq).trim().toUpperCase();
-    const val = seg.slice(eq + 1).trim().toUpperCase();
-    if (!ALLOWED_RRULE_KEYS.has(key)) throw new RangeError("Unsupported RRULE parameter: " + key);
-    if (tokens.has(key)) throw new RangeError("Duplicate RRULE parameter: " + key);
-    tokens.set(key, val);
-  }
-
-  const freqMap: Readonly<Record<string, Frequency>> = { DAILY: "daily", WEEKLY: "weekly", MONTHLY: "monthly", YEARLY: "yearly" };
-  const frequency = freqMap[tokens.get("FREQ") ?? ""];
-  if (!frequency) throw new RangeError("Unsupported or missing RRULE FREQ: " + String(tokens.get("FREQ")));
-
-  let interval: number | undefined;
-  const intRaw = tokens.get("INTERVAL");
-  if (intRaw !== undefined) {
-    if (!/^\d+$/.test(intRaw)) throw new RangeError("Invalid RRULE INTERVAL: " + intRaw);
-    interval = Number(intRaw);
-  }
-
-  let weekStart: Weekday | undefined;
-  const wkstRaw = tokens.get("WKST");
-  if (wkstRaw !== undefined) {
-    const mapped = ICAL_WEEKDAY_MAP[wkstRaw];
-    if (!mapped) throw new RangeError("Invalid RRULE WKST: " + wkstRaw);
-    weekStart = mapped;
-  }
-
-  let month: number | undefined;
-  const monthRaw = tokens.get("BYMONTH");
-  if (monthRaw !== undefined) {
-    if (!/^\d+$/.test(monthRaw)) throw new RangeError("Invalid RRULE BYMONTH: " + monthRaw);
-    month = Number(monthRaw);
-  }
-
-  let setPos: Ordinal | undefined;
-  const posRaw = tokens.get("BYSETPOS");
-  if (posRaw !== undefined) {
-    if (!/^-?\d+$/.test(posRaw) || !VALID_ORDINALS.has(Number(posRaw))) {
-      throw new RangeError("Unsupported RRULE BYSETPOS: " + posRaw);
-    }
-    setPos = Number(posRaw) as Ordinal;
-  }
-
-  let monthDay: number | undefined;
-  let consumedSetPos = false;
-  const mdRaw = tokens.get("BYMONTHDAY");
-  if (mdRaw !== undefined) {
-    if (/^-?\d+$/.test(mdRaw)) {
-      const n = Number(mdRaw);
-      if (n < -28) throw new RangeError("RFC 5545 BYMONTHDAY below -28 skips short months and differs from clamping: " + mdRaw);
-      if (frequency === "monthly" && n >= 29) {
-        throw new RangeError("RFC 5545 monthly BYMONTHDAY=" + n + " skips short months and differs from clamping");
-      }
-      if (frequency === "yearly" && month === 2 && n >= 29) {
-        throw new RangeError("RFC 5545 yearly Feb BYMONTHDAY=" + n + " skips non-leap years and differs from clamping");
-      }
-      if (frequency === "yearly" && month !== undefined && SHORT_MONTHS.has(month) && n === 31) {
-        throw new RangeError("RFC 5545 BYMONTHDAY=31 in a 30-day month never matches");
-      }
-      monthDay = n;
-    } else if (setPos === -1 && !tokens.has("BYDAY")) {
-      const clamped = parseClampedMonthDayList(mdRaw, frequency, month);
-      if (clamped === null) throw new RangeError("Unsupported RRULE BYMONTHDAY list: " + mdRaw);
-      monthDay = clamped;
-      consumedSetPos = true;
-    } else {
-      throw new RangeError("Invalid or unsupported RRULE BYMONTHDAY: " + mdRaw);
-    }
-  }
-
-  let weekdays: Weekday[] | undefined;
-  let monthWeekday: MonthWeekday | undefined;
-  const byDayRaw = tokens.get("BYDAY");
-  if (byDayRaw !== undefined) {
-    const items = byDayRaw.split(",");
-    if (frequency === "weekly") {
-      if (setPos !== undefined) throw new RangeError("BYSETPOS is not supported with weekly BYDAY");
-      const wdSet = new Set<Weekday>();
-      for (const item of items) {
-        const mapped = ICAL_WEEKDAY_MAP[item];
-        if (!mapped) throw new RangeError("Invalid weekly BYDAY value: " + item);
-        wdSet.add(mapped);
-      }
-      weekdays = [...wdSet].sort((a, b) => a - b);
-    } else if (frequency === "monthly" || frequency === "yearly") {
-      if (items.length !== 1) throw new RangeError("Multiple BYDAY entries on monthly/yearly rule are not supported");
-      const m = /^([+-]?\d+)?(MO|TU|WE|TH|FR|SA|SU)$/.exec(items[0]!);
-      if (!m) throw new RangeError("Invalid BYDAY value: " + items[0]!);
-      if (m[1] !== undefined && setPos !== undefined) throw new RangeError("RRULE cannot combine an ordinal BYDAY with BYSETPOS");
-      const ordNum = m[1] !== undefined ? Number(m[1]) : setPos;
-      if (ordNum === undefined || !VALID_ORDINALS.has(ordNum)) {
-        throw new RangeError("Monthly/yearly BYDAY requires an ordinal or BYSETPOS");
-      }
-      monthWeekday = { nth: ordNum as Ordinal, weekday: ICAL_WEEKDAY_MAP[m[2]!]! };
-      consumedSetPos = setPos !== undefined;
-    } else {
-      throw new RangeError("BYDAY is not supported for daily recurrence");
-    }
-  } else if (setPos !== undefined && !consumedSetPos) {
-    throw new RangeError("BYSETPOS requires BYDAY or a clamped BYMONTHDAY set");
-  }
-
-  if (frequency === "yearly" && month === undefined && (monthDay !== undefined || monthWeekday !== undefined)) {
-    throw new RangeError("Yearly RRULE with BYDAY or BYMONTHDAY requires BYMONTH");
-  }
-
-  const countRaw = tokens.get("COUNT");
-  const untilRaw = tokens.get("UNTIL");
-  if (countRaw !== undefined && untilRaw !== undefined) throw new RangeError("RRULE cannot specify both COUNT and UNTIL");
-  let end: RecurrenceEnd | undefined;
-  if (countRaw !== undefined) {
-    if (!/^\d+$/.test(countRaw)) throw new RangeError("Invalid RRULE COUNT: " + countRaw);
-    end = { count: Number(countRaw) };
-  } else if (untilRaw !== undefined) {
-    end = { until: parseUntilToken(untilRaw, options?.timeZone) };
-  }
-
-  const rule: RecurrenceRule = {
-    frequency,
-    ...(interval !== undefined ? { interval } : {}),
-    ...(weekdays !== undefined ? { weekdays } : {}),
-    ...(monthDay !== undefined ? { monthDay } : {}),
-    ...(monthWeekday !== undefined ? { monthWeekday } : {}),
-    ...(month !== undefined ? { month } : {}),
-    ...(weekStart !== undefined ? { weekStart } : {}),
-    ...(end !== undefined ? { end } : {}),
-  };
-  normalizeRule(rule);
-  return rule;
 }
 
 function enOrdinal(n: number): string {

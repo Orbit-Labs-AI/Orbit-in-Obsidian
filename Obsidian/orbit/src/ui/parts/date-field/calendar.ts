@@ -1,8 +1,8 @@
 import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day } from "../../../shared/day.ts";
-import { CN_HOLIDAY_TABLES, describeRecurrence, formatDayParts, isLeapYear, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
+import { CN_HOLIDAY_TABLES, CN_WORK_CALENDAR, daysInMonth, describeRecurrence, formatDayParts, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
 import type { Language, Words } from "../../words.ts";
 
-export { addDays, addMonths, daysBetween, isDay, type Day };
+export { addDays, addMonths, CN_WORK_CALENDAR, daysBetween, daysInMonth, isDay, type Day };
 export type DayMarkKind = "holiday" | "workday";
 export type DayMark = { readonly kind: DayMarkKind; readonly name?: Words | undefined };
 export type DateCue = { readonly day: Day; readonly label: Words; readonly kind?: "prerequisite" | "parent" | undefined };
@@ -32,11 +32,6 @@ export function inRange(day: Day): boolean {
 
 export function todayDay(nowMs: number = Date.now()): Day {
   return localDay(nowMs);
-}
-
-export function daysInMonth(year: number, month: number): number {
-  if (month === 2) return isLeapYear(year) ? 29 : 28;
-  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 
 export function monthStart(day: Day, offsetMonths = 0): Day {

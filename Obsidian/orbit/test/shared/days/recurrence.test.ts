@@ -10,9 +10,7 @@ import {
   expandRecurrence,
   nextOccurrence,
   nextWorkingDay,
-  parseRRule,
   previousWorkingDay,
-  toRRule,
   workDayStatus,
   type RecurrenceRule,
   type WorkCalendar,
@@ -105,113 +103,6 @@ function slowDayByDayOracle(
     emitted++;
     out.push(eff);
     if (count !== undefined && emitted >= count) break;
-  }
-  return out;
-}
-
-function strictRfc5545Expand(dtstart: Day, rrule: string, limit: number): Day[] {
-  const map = new Map<string, string>();
-  for (const seg of rrule.split(";")) {
-    const [k, v] = seg.split("=");
-    map.set(k!, v!);
-  }
-  const freq = map.get("FREQ")!;
-  const interval = Number(map.get("INTERVAL") ?? "1");
-  const count = map.has("COUNT") ? Number(map.get("COUNT")) : Infinity;
-  const untilRaw = map.get("UNTIL");
-  const until = untilRaw ? untilRaw.slice(0, 4) + "-" + untilRaw.slice(4, 6) + "-" + untilRaw.slice(6, 8) : undefined;
-  const wdMap: Record<string, Weekday> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 };
-  const wkst = wdMap[map.get("WKST") ?? "MO"]!;
-  const byMonth = map.has("BYMONTH") ? map.get("BYMONTH")!.split(",").map(Number) : undefined;
-  const byMonthDay = map.has("BYMONTHDAY") ? map.get("BYMONTHDAY")!.split(",").map(Number) : undefined;
-  const bySetPos = map.has("BYSETPOS") ? map.get("BYSETPOS")!.split(",").map(Number) : undefined;
-  const byDay = map.has("BYDAY") ? map.get("BYDAY")!.split(",") : undefined;
-  const [sy, sm, sd] = dtstart.split("-").map(Number) as [number, number, number];
-  const fmt = (y: number, m: number, d: number): Day =>
-    String(y).padStart(4, "0") + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
-  const dimOf = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
-
-  const applyPos = (items: Day[]): Day[] => {
-    if (!bySetPos) return items;
-    const sorted = [...new Set(items)].sort();
-    const picked: Day[] = [];
-    for (const pos of bySetPos) {
-      const idx = pos > 0 ? pos - 1 : sorted.length + pos;
-      if (idx >= 0 && idx < sorted.length) picked.push(sorted[idx]!);
-    }
-    return picked.sort();
-  };
-
-  const resolveInMonth = (y: number, m: number): Day[] => {
-    const dim = dimOf(y, m);
-    if (byDay) {
-      const hits: Day[] = [];
-      for (const spec of byDay) {
-        const match = /^([+-]?\d+)?(MO|TU|WE|TH|FR|SA|SU)$/.exec(spec)!;
-        const targetWd = wdMap[match[2]!]!;
-        const matching: Day[] = [];
-        for (let d = 1; d <= dim; d++) {
-          const day = fmt(y, m, d);
-          if (weekday(day) === targetWd) matching.push(day);
-        }
-        if (match[1]) {
-          const ord = Number(match[1]);
-          const idx = ord > 0 ? ord - 1 : matching.length + ord;
-          if (idx >= 0 && idx < matching.length) hits.push(matching[idx]!);
-        } else {
-          hits.push(...matching);
-        }
-      }
-      return applyPos(hits);
-    }
-    const wanted = byMonthDay ?? [sd];
-    const hits: Day[] = [];
-    for (const raw of wanted) {
-      const d = raw > 0 ? raw : dim + 1 + raw;
-      if (d >= 1 && d <= dim) hits.push(fmt(y, m, d));
-    }
-    return applyPos(hits);
-  };
-
-  const out: Day[] = [];
-  const push = (days: Day[]): boolean => {
-    for (const day of days) {
-      if (day < dtstart) continue;
-      if (until && day > until) return true;
-      out.push(day);
-      if (out.length >= limit || out.length >= count) return true;
-    }
-    return false;
-  };
-
-  if (freq === "DAILY") {
-    for (let step = 0; ; step++) {
-      if (push([addDays(dtstart, step * interval)])) return out;
-    }
-  }
-  if (freq === "WEEKLY") {
-    const wds = (byDay ? byDay.map((w) => wdMap[w]!) : [weekday(dtstart)]).map((w) => (w - wkst + 7) % 7).sort((a, b) => a - b);
-    const baseStart = addDays(dtstart, -((weekday(dtstart) - wkst + 7) % 7));
-    for (let step = 0; ; step++) {
-      const ws = addDays(baseStart, step * interval * 7);
-      if (push(wds.map((off) => addDays(ws, off)))) return out;
-    }
-  }
-  if (freq === "MONTHLY") {
-    const startTotal = (sy - 1) * 12 + (sm - 1);
-    for (let step = 0; ; step++) {
-      const total = startTotal + step * interval;
-      const y = Math.floor(total / 12) + 1;
-      const m = (total % 12) + 1;
-      if (y > 2100) return out;
-      if (push(resolveInMonth(y, m))) return out;
-    }
-  }
-  for (let y = sy; y <= 2100; y += interval) {
-    const months = byMonth ?? [sm];
-    const yearHits: Day[] = [];
-    for (const m of months) yearHits.push(...resolveInMonth(y, m));
-    if (push(yearHits.sort())) return out;
   }
   return out;
 }
@@ -408,6 +299,26 @@ test("An occurrence due on asOf itself is never treated as missed, and advancing
   assert.deepEqual(shifted.next, { scheduled: "2027-06-01", effective: "2027-06-01", shifted: false });
 });
 
+test("Both anchors check sparse dates, even after several rejected anniversaries", () => {
+  const calendar = createWorkCalendar({ region: "US" });
+  for (const from of ["calendar", "completion"] as const) {
+    for (const [frequency, interval, start, expected] of [
+      ["monthly", 60, "2027-03-03", "2032-03-03"],
+      ["yearly", 10, "2027-03-03", "2037-03-03"],
+      ["yearly", 5, "2027-01-04", "2047-01-04"],
+    ] as const) {
+      const rule = { frequency, interval, from, onNonWorking: "skip" } as const;
+      const result = advanceRecurrence(rule, { start, scheduled: start, asOf: start, calendar });
+      assert.equal(result.next?.effective, expected, JSON.stringify(rule));
+    }
+    const start = "2028-01-02";
+    const next = advanceRecurrence({ frequency: "weekly", weekdays: [7], from, onNonWorking: "skip" }, {
+      start, scheduled: start, asOf: start, calendar: createWorkCalendar({ overrides: { work: ["2033-01-02"] } }),
+    });
+    assert.equal(next.next?.effective, "2033-01-02");
+  }
+});
+
 test("Unreachable rules and huge intervals stop cleanly with no-day-found instead of walking to year 9999 or throwing", () => {
   const sundaysSkip = advanceRecurrence(
     { frequency: "weekly", weekdays: [7], onNonWorking: "skip" },
@@ -416,7 +327,7 @@ test("Unreachable rules and huge intervals stop cleanly with no-day-found instea
   assert.equal(sundaysSkip.next, null);
   assert.equal(sundaysSkip.ended, false);
   assert.equal(sundaysSkip.reason, "no-day-found");
-  assert.deepEqual(sundaysSkip.missingYears, [2028, 2029, 2030, 2031]);
+  assert.deepEqual(sundaysSkip.missingYears, [2028]);
 
   const completionSkip = advanceRecurrence(
     { frequency: "weekly", weekdays: [7], onNonWorking: "skip", from: "completion" },
@@ -425,6 +336,7 @@ test("Unreachable rules and huge intervals stop cleanly with no-day-found instea
   assert.equal(completionSkip.next, null);
   assert.equal(completionSkip.ended, false);
   assert.equal(completionSkip.reason, "no-day-found");
+  assert.deepEqual(completionSkip.missingYears, [2028]);
 
   for (const rule of [
     { frequency: "yearly", interval: 9000, from: "completion" } as RecurrenceRule,
@@ -441,146 +353,48 @@ test("Unreachable rules and huge intervals stop cleanly with no-day-found instea
   assert.equal(fifthFebFri.occurrence?.effective, "2036-02-29");
 });
 
-test("Recurrence rules format naturally in Chinese and English and round-trip faithfully with RFC 5545 RRULE", () => {
-  const cases: Array<{ rule: RecurrenceRule; start?: Day; rrule: string; zh: string; en: string }> = [
+test("Recurrence rules format naturally in Chinese and English", () => {
+  const cases: Array<{ rule: RecurrenceRule; zh: string; en: string }> = [
     {
       rule: { frequency: "daily", interval: 3 },
-      start: "2027-01-01",
-      rrule: "FREQ=DAILY;INTERVAL=3",
       zh: "每 3 天",
       en: "Every 3 days",
     },
     {
       rule: { frequency: "weekly", weekdays: [1, 3, 5] },
-      start: "2027-01-01",
-      rrule: "FREQ=WEEKLY;BYDAY=MO,WE,FR",
       zh: "每周一、三、五",
       en: "Every week on Mon, Wed, Fri",
     },
     {
       rule: { frequency: "monthly", monthWeekday: { nth: -1, weekday: 5 }, end: { until: "2027-12-31" } },
-      start: "2027-01-29",
-      rrule: "FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20271231",
       zh: "每月最后一个周五，截至 2027-12-31",
       en: "Every month on the last Friday, until 2027-12-31",
     },
     {
       rule: { frequency: "yearly", month: 11, monthWeekday: { nth: 4, weekday: 4 }, end: { count: 5 } },
-      start: "2027-11-25",
-      rrule: "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH;COUNT=5",
       zh: "每年 11 月第 4 个周四，共 5 次",
       en: "Every year on the 4th Thursday of Nov, 5 times",
     },
     {
       rule: { frequency: "monthly", monthDay: 31 },
-      start: "2027-01-31",
-      rrule: "FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
       zh: "每月 31 日",
       en: "Every month on day 31",
     },
     {
       rule: { frequency: "monthly", monthDay: 30 },
-      start: "2027-01-30",
-      rrule: "FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1",
       zh: "每月 30 日",
       en: "Every month on day 30",
     },
     {
       rule: { frequency: "yearly", month: 2, monthDay: 29 },
-      start: "2028-02-29",
-      rrule: "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1",
       zh: "每年 2 月 29 日",
       en: "Every year on Feb 29",
     },
   ];
 
   for (const c of cases) {
-    const serialized = toRRule(c.rule, c.start ? { start: c.start } : undefined);
-    assert.equal(serialized, c.rrule);
-    assert.deepEqual(parseRRule(serialized), c.rule);
     assert.equal(describeRecurrence(c.rule, "zh"), c.zh);
     assert.equal(describeRecurrence(c.rule, "en"), c.en);
-    if (c.start) {
-      const ours = expandRecurrence(c.start, c.rule, { to: "2034-12-31" }).occurrences.slice(0, 12).map((o) => o.effective);
-      const rfc = strictRfc5545Expand(c.start, serialized, ours.length);
-      assert.deepEqual(rfc, ours, c.rrule);
-    }
-  }
-
-  assert.equal(toRRule({ frequency: "monthly" }, { start: "2027-01-31" }), "FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1");
-  assert.equal(toRRule({ frequency: "yearly" }, { start: "2028-02-29" }), "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1");
-  assert.equal(toRRule({ frequency: "yearly", monthWeekday: { nth: -1, weekday: 5 } }, { start: "2027-03-26" }), "FREQ=YEARLY;BYMONTH=3;BYDAY=-1FR");
-  assert.equal(toRRule({ frequency: "yearly", monthDay: 9 }, { start: "2027-03-09" }), "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=9");
-
-  for (const unexportable of [
-    { frequency: "daily", onNonWorking: "skip" } as RecurrenceRule,
-    { frequency: "monthly", monthDay: 1, onNonWorking: "next-working-day" } as RecurrenceRule,
-    { frequency: "daily", from: "completion" } as RecurrenceRule,
-    { frequency: "weekly", weekdays: [1], onMissed: "catch-up" } as RecurrenceRule,
-    { frequency: "monthly" } as RecurrenceRule,
-    { frequency: "yearly", monthWeekday: { nth: -1, weekday: 5 } } as RecurrenceRule,
-    { frequency: "yearly", monthDay: 9 } as RecurrenceRule,
-    { frequency: "monthly", monthDay: -31 } as RecurrenceRule,
-  ]) {
-    assert.throws(() => toRRule(unexportable), RangeError, JSON.stringify(unexportable));
-  }
-
-  assert.deepEqual(parseRRule("FREQ=WEEKLY;BYDAY=FR,MO"), { frequency: "weekly", weekdays: [1, 5] });
-  assert.deepEqual(parseRRule("FREQ=MONTHLY;BYDAY=+2MO"), { frequency: "monthly", monthWeekday: { nth: 2, weekday: 1 } });
-  assert.deepEqual(
-    parseRRule("RRULE:FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1;UNTIL=20271231T235959Z", { timeZone: "UTC" }),
-    { frequency: "monthly", monthWeekday: { nth: -1, weekday: 5 }, end: { until: "2027-12-31" } },
-  );
-  assert.deepEqual(
-    parseRRule("FREQ=WEEKLY;WKST=SU;UNTIL=20270110T045959Z;BYDAY=TU,TH", { timeZone: "America/New_York" }),
-    { frequency: "weekly", weekStart: 7, weekdays: [2, 4], end: { until: "2027-01-09" } },
-  );
-  assert.deepEqual(
-    parseRRule("FREQ=WEEKLY;UNTIL=20270108T160000Z;BYDAY=FR", { timeZone: "Asia/Shanghai" }),
-    { frequency: "weekly", weekdays: [5], end: { until: "2027-01-09" } },
-  );
-
-  assert.equal(describeRecurrence({ frequency: "daily", onNonWorking: "skip" }, "zh"), "每个工作日");
-  assert.equal(describeRecurrence({ frequency: "daily", onNonWorking: "skip" }, "en"), "Every working day");
-  assert.equal(describeRecurrence({ frequency: "monthly" }, "zh", { start: "2027-03-15" }), "每月 15 日");
-  assert.equal(describeRecurrence({ frequency: "monthly" }, "en", { start: "2027-03-15" }), "Every month on day 15");
-  assert.equal(describeRecurrence({ frequency: "weekly" }, "zh", { start: "2027-03-15" }), "每周一");
-  assert.equal(describeRecurrence({ frequency: "weekly" }, "en", { start: "2027-03-15" }), "Every week on Mon");
-  assert.equal(describeRecurrence({ frequency: "yearly" }, "zh", { start: "2027-03-15" }), "每年 3 月 15 日");
-  assert.equal(describeRecurrence({ frequency: "yearly" }, "en", { start: "2027-03-15" }), "Every year on Mar 15");
-  assert.equal(
-    describeRecurrence({ frequency: "monthly", monthDay: -1, from: "completion", onNonWorking: "next-working-day" }, "zh"),
-    "每月最后一天，完成后计算（非工作日顺延）",
-  );
-  assert.equal(
-    describeRecurrence({ frequency: "monthly", monthDay: -1, from: "completion", onNonWorking: "next-working-day" }, "en"),
-    "Every month on the last day, after completion (next working day)",
-  );
-
-  for (const bad of [
-    "",
-    "FREQ=HOURLY",
-    "FREQ=DAILY;INTERVAL=0",
-    "FREQ=DAILY;COUNT=5;UNTIL=20271231",
-    "FREQ=WEEKLY;BYDAY=XX",
-    "FREQ=MONTHLY;BYMONTHDAY=0",
-    "FREQ=MONTHLY;BYMONTHDAY=31",
-    "FREQ=MONTHLY;BYMONTHDAY=30",
-    "FREQ=MONTHLY;BYMONTHDAY=29",
-    "FREQ=MONTHLY;BYMONTHDAY=-29",
-    "FREQ=MONTHLY;BYMONTHDAY=1,15",
-    "FREQ=YEARLY;BYDAY=-1FR",
-    "FREQ=YEARLY;BYMONTHDAY=9",
-    "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29",
-    "FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=31",
-    "FREQ=WEEKLY;UNTIL=20270110T045959Z;BYDAY=TU",
-    "FREQ=DAILY;BYHOUR=9",
-    "FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR",
-    "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
-    "FREQ=MONTHLY;BYDAY=2MO;BYSETPOS=-1",
-    "FREQ=MONTHLY;BYMONTH=1;BYMONTHDAY=1",
-  ]) {
-    assert.throws(() => parseRRule(bad), RangeError, bad);
   }
 });
 

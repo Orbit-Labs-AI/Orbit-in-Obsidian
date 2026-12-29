@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
+import { DateSlip, type DateSlipSpec } from "../../src/ui/parts/date-field/date-field.ts";
 import { createMatchIndex } from "../../src/shared/match/index.ts";
 import { filterWorkspaceOptions, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
 
@@ -24,6 +25,36 @@ test("natural-language dates parse Chinese and English phrases, roll forward cle
   assert.deepEqual(parseNaturalDate("2026-02-29", base), { error: "unrecognized" });
   assert.deepEqual(parseNaturalDate("不是日期", base), { error: "unrecognized" });
   assert.equal(parseNaturalDate("   ", base), null);
+});
+
+test("Only unpublished months with Chinese holidays enabled warn by the month title", () => {
+  for (const [language, notice] of [["en", "Holiday dates unavailable"], ["zh", "暂无节假日安排"]] as const) {
+    for (const [savedDate, chineseHolidays, warns] of [
+      ["2027-12-01", true, false], ["2028-02-01", false, false], ["2028-02-01", true, true],
+    ] as const) {
+      const spec: DateSlipSpec = {
+        savedDate, chineseHolidays, today: savedDate, label: ["日期", "Date"], savedTime: "", savedRepeat: "weekdays",
+        withTime: false, withRepeat: true, clearable: false, cues: [], onClear() {}, onCommit() {}, onClose() {},
+      };
+      const win = Object.assign(new EventTarget(), { document: new EventTarget(), matchMedia: () => ({ matches: false }) });
+      const slip = new DateSlip({ spec }, {
+        win: { value: win, peek: () => win }, host: { language: { value: language }, keys: () => () => {} },
+        report(error: unknown) { throw error; },
+      });
+      const words: string[] = [];
+      function visit(node: unknown): void {
+        if (Array.isArray(node)) node.forEach(visit);
+        else if (typeof node === "string") words.push(node);
+        else if (node && typeof node === "object" && "props" in node) visit((node.props as { children: unknown }).children);
+      }
+      visit(slip.render({ spec }, slip.state, slip.context));
+      slip.componentWillUnmount?.();
+      const title = language === "zh" ? "2028年2月" : "February 2028";
+      assert.equal(words.includes(notice), warns);
+      if (warns) assert.equal(words[words.indexOf(title) + 1], notice);
+      if (language === "en") assert.ok(words.includes("Working days"));
+    }
+  }
 });
 
 test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat rules format in both languages", () => {

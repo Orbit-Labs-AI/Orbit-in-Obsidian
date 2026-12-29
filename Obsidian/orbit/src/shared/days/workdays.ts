@@ -53,6 +53,7 @@ export interface WorkCalendar {
   readonly region: string;
   readonly weekend: readonly Weekday[];
   readonly publishedYears: readonly number[];
+  readonly lastExceptionYear: number;
   readonly expectsHolidayTable: boolean;
   readonly hasHolidayTable: (year: number) => boolean;
   readonly tableForYear: (year: number) => HolidayYearTable | undefined;
@@ -126,21 +127,24 @@ export function createWorkCalendar(options: WorkCalendarOptions = {}): WorkCalen
     for (const [key, tbl] of Object.entries(options.tables)) if (tbl) loadTable(Number(key), tbl);
   }
 
+  const publishedYears = [...tables.keys()].sort((a, b) => a - b);
+  let lastExceptionYear = publishedYears.at(-1) ?? 0;
   const overrideOff = new Set<number>();
   const overrideWork = new Set<number>();
   for (const d of options.overrides?.off ?? []) {
     if (!isDay(d)) throw new RangeError("Invalid override off day: " + String(d));
+    lastExceptionYear = Math.max(lastExceptionYear, parseDayParts(d).year);
     overrideOff.add(dayToIndex(d));
   }
   for (const d of options.overrides?.work ?? []) {
     if (!isDay(d)) throw new RangeError("Invalid override work day: " + String(d));
     const idx = dayToIndex(d);
     if (overrideOff.has(idx)) throw new RangeError("Workspace override conflict on day: " + d);
+    lastExceptionYear = Math.max(lastExceptionYear, parseDayParts(d).year);
     overrideWork.add(idx);
   }
 
   const expectsHolidayTable = options.expectsHolidayTable ?? region === "CN";
-  const publishedYears = [...tables.keys()].sort((a, b) => a - b);
 
   const isWorkingIndex = (index: number): boolean => {
     if (overrideWork.has(index)) return true;
@@ -193,6 +197,7 @@ export function createWorkCalendar(options: WorkCalendarOptions = {}): WorkCalen
     region,
     weekend,
     publishedYears,
+    lastExceptionYear,
     expectsHolidayTable,
     hasHolidayTable: (year: number) => tables.has(year),
     tableForYear: (year: number) => tables.get(year),

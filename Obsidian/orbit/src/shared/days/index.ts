@@ -1,5 +1,6 @@
 export {
   dayAt,
+  daysInMonth,
   formatDayParts,
   formatMoment,
   isDayOverdue,
@@ -48,8 +49,6 @@ export {
   describeRecurrence,
   expandRecurrence,
   nextOccurrence,
-  parseRRule,
-  toRRule,
 } from "./recurrence.ts";
 export type {
   AdvanceOptions,
@@ -66,10 +65,8 @@ export type {
   NextOccurrenceResult,
   Occurrence,
   Ordinal,
-  ParseRRuleOptions,
   RecurrenceEnd,
   RecurrenceRule,
-  ToRRuleOptions,
 } from "./recurrence.ts";
 
 export { evaluateDeadlines } from "./deadlines.ts";
