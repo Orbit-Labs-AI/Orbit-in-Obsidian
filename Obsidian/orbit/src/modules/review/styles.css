@@ -25,4 +25,8 @@
     border-block-end: 1px solid var(--orbit-line);
     background: transparent;
   }
+
+  .orbit-dialog .orbit-diff {
+    margin-block: 10px 12px;
+  }
 }

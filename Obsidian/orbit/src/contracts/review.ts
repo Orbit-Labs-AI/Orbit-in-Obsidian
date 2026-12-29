@@ -1,5 +1,6 @@
 import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
+import { waiting as waitingPoint } from "./inbox.ts";
 import {
   collection, command, contract, digest, each, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
@@ -49,8 +50,8 @@ export const reviews = collection({
   fields: {
     file: maybe(fileKey),
     requests: each(reviewRequest, limits.entries, one => one.id, { zh: "发起、修改与重新打开记录", en: "Submit, revision and reopen steps" }),
-    decisions: each(reviewDecision, limits.entries, one => one.id, { zh: "本人的确认通过与退回结论", en: "Personal sign-off and send-back decisions" }),
-    snapshot: long(limits.snapshot, { zh: "确认通过时的整篇笔记原文", en: "Whole note text as it stood when signed off" }),
+    decisions: each(reviewDecision, limits.entries, one => one.id, { zh: "本人的通过与退回结论", en: "Personal approval and send-back decisions" }),
+    snapshot: long(limits.snapshot, { zh: "通过时的整篇笔记原文", en: "Whole note text as it stood when approved" }),
     snapshotVersion: versionDigest,
   },
 });
@@ -117,9 +118,9 @@ export const reviewRefusals = {
   "no-review": { zh: "这篇笔记还没有审阅记录。", en: "This note has no review yet." },
   "no-reason": { zh: "退回修改时请写明理由。", en: "Write a reason when sending a note back." },
   changed: { zh: "你查看之后这篇笔记又改过了，请先看修改内容再决定。", en: "This note changed since you looked at it. Check what changed before deciding." },
-  "already-approved": { zh: "当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。", en: "This version is already signed off. Only a person can reopen an unchanged note." },
+  "already-approved": { zh: "当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。", en: "This version is already approved. Only a person can reopen an unchanged note." },
   "not-sent-back": { zh: "只有已退回的笔记才能标为已修改。", en: "Only a sent-back note can be marked as revised." },
-  "not-approved": { zh: "只有已通过的笔记才能重新打开。", en: "Only a signed-off note can be reopened." },
+  "not-approved": { zh: "只有已通过的笔记才能重新打开。", en: "Only an approved note can be reopened." },
   deleted: { zh: "这篇笔记已删除，无法继续审阅。", en: "This note has been deleted." },
   "on-its-way": { zh: "这篇笔记还在同步中，请稍后再试。", en: "This note is still syncing. Try again in a moment." },
   folder: { zh: "只能审阅笔记文件，不能审阅文件夹。", en: "Only notes can be reviewed, not folders." },
@@ -158,12 +159,12 @@ export type ReviewCheckOutput = Of<typeof reviewCheckOutput>;
 
 export const approveReview = operation({
   id: "review.approve", feature: "review.approve", does: "write", agent: "never", uses: [files],
-  name: { zh: "确认通过", en: "Sign off" },
-  what: { zh: "由本人确认当前版本的笔记通过审阅，并记录该版本快照；之后正文若有修改会自动标出。只能由人操作。", en: "Signs off on the current version of a note and keeps its snapshot so later edits show up automatically. Only a person can do this." },
+  name: { zh: "通过", en: "Approve" },
+  what: { zh: "由本人通过当前版本的笔记，并记录该版本快照；之后正文若有修改会自动标出。只能由人操作。", en: "Approves the current version of a note and keeps its snapshot so later edits show up automatically. Only a person can do this." },
   input: shape({ ...targetFields, version: maybe(versionDigest), reason: maybe(text(limits.reason, { zh: "附注理由（可选）", en: "Optional note" })) }),
   output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions", "snapshot", "snapshotVersion"] })], with: [ensureFile],
   refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder"),
-  says: saysNote({ zh: "确认通过", en: "Sign off" }), replaces: ["personal/orbit-personal/operation/review.approve"],
+  says: saysNote({ zh: "通过", en: "Approve" }), replaces: ["personal/orbit-personal/operation/review.approve"],
   example: { input: { path: "Notes/Plan.md" } },
 });
 
@@ -171,7 +172,7 @@ export const checkReview = operation({
   id: "review.check", feature: "review.check", does: "read", agent: "may", uses: [files],
   name: { zh: "核验审阅状态", en: "Check review status" },
   what: { zh: "返回一篇笔记当前的审阅状态、轮次、理由、并发结论与版本核验结果，不依赖 Git。", en: "Returns the current review state, round, reason, any competing decision and version verification for a note, without Git." },
-  input: shape({ ...targetFields, withText: maybe(flag({ zh: "同时返回通过时的快照与当前全文用于对比", en: "Include the signed-off snapshot and current text for comparison" })) }),
+  input: shape({ ...targetFields, withText: maybe(flag({ zh: "同时返回通过时的快照与当前全文用于对比", en: "Include the approved snapshot and current text for comparison" })) }),
   output: reviewCheckOutput, refuses: refuses("no-target"), example: { input: { path: "Notes/Plan.md" } },
 });
 
@@ -192,7 +193,7 @@ export const listReviews = operation({
 export const reopenReview = operation({
   id: "review.reopen", feature: "review.reopen", does: "write", agent: "never", uses: [files],
   name: { zh: "重新打开审阅", en: "Reopen review" },
-  what: { zh: "由本人将已通过的笔记重新放回待审阅，开启新一轮。", en: "Places a signed-off note back into review for a new round. Only a person can do this." },
+  what: { zh: "由本人将已通过的笔记重新放回待审阅，开启新一轮。", en: "Places an approved note back into review for a new round. Only a person can do this." },
   input: shape({ ...targetFields }), output: writtenReview, writes: [writes(reviews, { fields: ["requests"] })],
   refuses: refuses("no-target", "no-note", "no-review", "not-approved", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "重新打开审阅", en: "Reopen review" }), example: { input: { path: "Notes/Plan.md" } },
@@ -252,13 +253,13 @@ export const reviewItem = on.item({
   sentences: [{ words: { zh: "{state}。", en: "{state}." } }],
   parts: {
     actions: on.part({ name: { zh: "处理与对比", en: "Actions and changes" }, place: "main", order: 100, as: "own" }),
-    history: on.part({ name: { zh: "轮次记录", en: "Rounds" }, place: "main", order: 200, as: "rows", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "main", order: 200, as: "rows", empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
-  what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本确认通过、退回修改并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, signs off on one version snapshot, sends back with a reason, and flags later edits without Git." },
+  what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、退回修改并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version snapshot, sends back with a reason, and flags later edits without Git." },
   when: { workspace: "solo" }, needs: [detailModule, documentModule], uses: [files], collections: [reviews], reads: [registeredFiles],
   operations: { approveReview, checkReview, listReviews, reopenReview, reviseReview, sendBackReview, submitReview },
   events: [reviewChanged, reviewCreated],
@@ -268,6 +269,7 @@ export const reviewModule = contract({
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
     way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),
+    give(waitingPoint, { id: "review.waiting", feature: "inbox.review-actions", data: {} }),
   ],
   labels: { ...reviewFields, ...reviewStates },
   skill: {

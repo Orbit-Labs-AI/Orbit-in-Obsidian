@@ -24,6 +24,6 @@ export function standing(known: Known, module: string, when?: When, unknown?: (i
  */
 export function belongs(kind: Watch["workspace"]["kind"] | undefined, known: Known, module: string, when?: When): boolean | undefined {
   let open = false;
-  const kinds = [when, ...standing(known, module, when, () => { open = true; }).map(of => of.when)].flatMap(one => one?.workspace ?? []);
-  return kind ? kinds.every(one => one === kind) : kinds.length || open ? undefined : true;
+  const all = [when, ...standing(known, module, when, () => { open = true; }).map(of => of.when)], kinds = all.flatMap(one => one?.workspace ?? []);
+  return kind ? kinds.every(one => one === kind) : kinds.length || open || all.some(one => one?.alone) ? undefined : true;
 }

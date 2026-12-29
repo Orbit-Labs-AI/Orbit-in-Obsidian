@@ -74,10 +74,11 @@ export class Tx {
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }
   nameOf(key: string): string { this.#check(); return this.visible.nameOf(key); }
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
-  expect(revision: Revision): void {
+  expect(revision: Revision): readonly [string, string] {
     this.#check();
     const parts = viewed(revision);
     this.#expect.set(parts[0] + "/" + parts[1], parts);
+    return [parts[0], parts[1]];
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;

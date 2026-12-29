@@ -14,15 +14,15 @@ export const why = (error: unknown): Words =>
   error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
 
 export const stateMarkOf = (s: keyof typeof reviewStates): Mark =>
-  s === "approved" ? "done" : s === "changed" ? "overdue" : s === "sent-back" ? "waiting" : "in-review";
+  s === "approved" ? "done" : s === "sent-back" ? "waiting" : "in-review";
 
 function otherLine(one: Pick<ReviewDecision, "kind" | "reason">): Line {
   if (one.kind === "approve") {
     return {
       tone: "warn",
       words: one.reason
-        ? { zh: "另一台设备同时确认通过了另一版（{reason}），当前以较新版本为准。", en: "Another device also signed off concurrently ({reason}); the newer version holds." }
-        : { zh: "另一台设备同时确认通过了另一版，当前以较新版本为准。", en: "Another device also signed off concurrently; the newer version holds." },
+        ? { zh: "另一台设备同时通过了另一版（{reason}），当前以较新版本为准。", en: "Another device also approved concurrently ({reason}); the newer version holds." }
+        : { zh: "另一台设备同时通过了另一版，当前以较新版本为准。", en: "Another device also approved concurrently; the newer version holds." },
       ...(one.reason ? { with: { reason: one.reason } } : {}),
     };
   }
@@ -94,12 +94,12 @@ function actionsDraw(_context: Context): Draw {
         const version = info.currentVersion ? { version: info.currentVersion } : {};
         return [
           error.value && h(AlertBar, { key: "err", tone: "crit", text: error.value, onDismiss: () => { error.value = null; } }),
-          info.state === "changed" && info.approvedText != null && info.currentText != null && reviewDiff({ before: info.approvedText, after: info.currentText }),
           info.note && sentence(["说明：{note}", "Note: {note}"], { note: [info.note, info.note] }, "side"),
+          info.state === "changed" && info.approvedText != null && info.currentText != null && reviewDiff({ before: info.approvedText, after: info.currentText }),
           h(ActionRow, { key: "acts", label: ["审阅操作", "Review actions"] },
             here && info.state !== "approved" && h(Button, {
-              tone: "main", icon: "check", label: info.state === "changed" ? ["再次确认通过", "Sign off again"] : ["确认通过", "Sign off"],
-              onPress: ({ event }: From) => run(approveReview, { review: key, ...version }, ["已确认通过当前版本", "Signed off on this version"], event),
+              tone: "main", icon: "check", label: info.state === "changed" ? ["再次通过", "Approve again"] : ["通过", "Approve"],
+              onPress: ({ event }: From) => run(approveReview, { review: key, ...version }, ["已通过当前版本", "Approved this version"], event),
             }),
             here && h(Button, { icon: "undo-2", label: ["退回修改", "Send back"], onPress: () => { sendingBack.value = !sendingBack.peek(); error.value = null; } }),
             here && info.state === "sent-back" && h(Button, {
@@ -135,7 +135,7 @@ export function page(context: Context, getRegister: () => Promise<FileRegister |
           return;
         }
         const title = noteTitle(out.path, out.review ?? key), seen: Seen = { key, title, revision: out.revision }, lines: Line[] = [];
-        if (out.fileState === "deleted") lines.push({ tone: "warn", words: { zh: "这篇笔记已删除，原审阅结论不再有效。", en: "This note was deleted; its earlier sign-off no longer applies." } });
+        if (out.fileState === "deleted") lines.push({ tone: "warn", words: { zh: "这篇笔记已删除，原审阅结论不再有效。", en: "This note was deleted; its earlier approval no longer applies." } });
         else if (out.fileState === "on-its-way") lines.push({ tone: "warn", words: { zh: "这篇笔记正在同步中。", en: "This note is still syncing." } });
         for (const other of out.others) lines.push(otherLine(other));
         show({
@@ -163,7 +163,7 @@ export function page(context: Context, getRegister: () => Promise<FileRegister |
                 return { at: req.at, row: { key: `req:${req.id}`, title: req.note ? `${label} — ${req.note}` : label, mark: "in-review" as const } };
               }),
               ...merged.decisions.map(dec => {
-                const label = dec.kind === "approve" ? stay.say({ zh: `第 ${dec.round} 轮 · 确认通过`, en: `Round ${dec.round} · Signed off` })
+                const label = dec.kind === "approve" ? stay.say({ zh: `第 ${dec.round} 轮 · 通过`, en: `Round ${dec.round} · Approved` })
                   : stay.say({ zh: `第 ${dec.round} 轮 · 退回修改`, en: `Round ${dec.round} · Sent back` });
                 return { at: dec.at, row: { key: `dec:${dec.id}`, title: dec.reason ? `${label} — ${dec.reason}` : label, mark: dec.kind === "approve" ? "done" as const : "waiting" as const } };
               }),
