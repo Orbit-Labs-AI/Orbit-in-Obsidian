@@ -656,6 +656,37 @@ test("moving the same file keeps the waiting name, and reusing its old path does
   pane.destroy();
 });
 
+for (const when of ["before restore", "after restore", "changed question"] as const) {
+  test(`a pick missing on reopen cannot authorize a paste: ${when}`, { tags: ["editor.live-field", "editor.submit-keys"] }, async () => {
+    const host = createNoteHost();
+    let asked = 0;
+    host.activate({
+      triggers: () => [{ ...mention, act() { asked++; } }],
+      noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false,
+    });
+    const pane = new NotePaneHarness("@Ada old", host.extension);
+    const file = pane.state.field(editorInfoField as unknown as StateField<{ file: { path: string } }>).file;
+    pane.dispatch({ effects: addPicks.of([ada]) });
+    pane.switchNote("Other.md", "plain");
+    await flushMicrotasks();
+    pane.switchNote(file, when === "changed question" ? "@Ada new" : "");
+    if (when === "after restore") await flushMicrotasks();
+    if (when !== "changed question") {
+      pane.dispatch({ changes: { from: 0, insert: "@Ada old" }, userEvent: "input.paste" });
+    }
+    await flushMicrotasks();
+    assert.equal(picksOf(pane.state).length, 0);
+    const key = new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS });
+    assert.equal(pane.fireDom("keydown", key), false);
+    assert.equal(asked, 0);
+    pane.switchNote("Other.md", "plain");
+    pane.switchNote(file, "@Ada old");
+    await flushMicrotasks();
+    assert.equal(picksOf(pane.state).length, 0, "a later reopen cannot retry a discarded pick");
+    pane.destroy();
+  });
+}
+
 test("onPicks can set a panel during an update and a failed watcher leaves no panel", { tags: ["editor.live-field"] }, async () => {
   const faults: string[] = [];
   const host = createNoteHost(new EditorCalls(where => faults.push(where)));
