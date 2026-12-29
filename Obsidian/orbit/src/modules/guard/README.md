@@ -11,7 +11,7 @@ Git sync and backup check files in both directions. Folders named `private` (any
 
 In **Sync and backup**, a maintainer can choose **No additional private folders** or enter one name in **Additional private folder**. Matching folders stay private at every depth. **Use default** returns to **not decided** and pauses uploads. A new member can receive changes while waiting. Git automatically checks again when the team’s choice arrives.
 
-To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to add a folder or `null` to reset. A trailing slash from dev.23 is accepted. Leave an unreadable import unset. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
+To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to add a folder or `null` to reset. A trailing slash from the previous Team edition is accepted. Leave an unreadable import unset. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
 
 Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
 
