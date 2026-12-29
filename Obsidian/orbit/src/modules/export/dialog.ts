@@ -1,9 +1,8 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
-import { asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, type Child, type Fold, type Life, type Words } from "../../ui/index.ts";
-import { drawMarkdownLook, markdownAlerts, markdownBar, markdownFacts, markdownFolds } from "./markdown/look.ts";
+import { ActionRow, AlertBar, asWritten, Button, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, popover, Segmented, sentence, SettingIntro, type Child, type Fold, type Life, type Option, type Words } from "../../ui/index.ts";
+import { drawMarkdownLook, markdownAlerts, markdownTools } from "./markdown/look.ts";
 import type { ExportModule } from "./module.ts";
-import { listed, MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES, previewItem, saving, several, sizeOf, word } from "./options.ts";
-import { MAX_PAGE_MM } from "./pdf/settings.ts";
+import { control, MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES, previewItem, saving, select, SHEET, sizeOf, through } from "./options.ts";
 import { ExportSession, type Format } from "./session.ts";
 import { drawSheet } from "./sheet.ts";
 
@@ -11,13 +10,16 @@ const words = {
   title: ["导出“{title}”", "Export {title}"],
   save: ["导出", "Export"],
   format: ["格式", "Format"],
+  view: ["视图", "View"],
+  preview: ["预览", "Preview"],
+  tools: ["导出选项", "Export options"],
+  several: ["多篇笔记", "Several notes"],
+  merge: ["合并为一个文件", "One file"],
+  separate: ["每篇笔记一个文件", "One file for each note"],
   paper: ["纸张", "Paper"],
-  size: ["纸张大小", "Paper size"],
   width: ["宽度", "Width"],
   height: ["高度", "Height"],
   mm: ["毫米", "mm"],
-  dims: ["{width} × {height} 毫米", "{width} × {height} mm"],
-  wide: ["宽 {width} 毫米", "{width} mm wide"],
   orientation: ["方向", "Orientation"],
   portrait: ["纵向", "Portrait"],
   landscape: ["横向", "Landscape"],
@@ -25,30 +27,25 @@ const words = {
   all: ["全部页面", "All pages"],
   allOf: ["全部 {pages}", "All {pages}"],
   some: ["部分页面", "Some pages"],
-  someOf: ["第 {range} 页", "Pages {range}"],
   range: ["哪些页面", "Which pages"],
-  how: ["例如 2-5, 8。也可以在预览中按一页下面的页码，去掉或加回这一页。", "Such as 2-5, 8. Or press the number below a page of the preview to leave it out or take it back."],
   sheets: ["写入文件的页面，按回车放大", "Pages that go into the file; Enter shows one larger"],
-  changed: ["改过 {count} 项，可以{reset}。", "{count} of these have been changed; {reset}."],
-  reset: ["恢复默认", "Reset them"],
-  resets: ["改过的选项", "Changed choices"],
-  links: ["链接会带上仓库名称和笔记路径，可以改为{plain}、{path}或{embed}。", "Links carry the name of the vault and the paths of notes; you can keep the {plain}, {path} or {embed}."],
-  linksPreview: ["链接会带上仓库名称和笔记路径，可{preview}，或改为{plain}、{path}、{embed}。", "Links carry the name of the vault and the paths of notes; {preview}, or use {plain}, {path} or {embed}."],
-  linksEmbedded: ["已将链接笔记的预览嵌入 PDF，可改为{plain}或{path}。", "Linked note previews are embedded in the PDF; switch to {plain} or {path}."],
-  linksName: ["指向其他笔记的链接", "Links to other notes"],
-  plain: ["仅保留文字", "text only"],
-  pathText: ["路径文字", "path text"],
-  embedPreview: ["嵌入预览", "embedded preview"],
-  previewLinks: ["预览链接内容", "preview linked notes"],
-  linkUnreadable: ["无法读取这篇笔记。", "Could not read this note."],
-  moreLinks: ["另外还有 {count} 篇链接笔记。", "{count} more linked notes."],
-  rare: ["不常用的选择", "Choices that are rarely needed"],
+  options: ["选项", "Options"],
+  rare: ["更多选择", "Further choices"],
+  reset: ["全部恢复默认", "Restore all defaults"],
+  links: ["这份 PDF 中的链接包含仓库名称和笔记路径。", "The links in this PDF contain the name of the vault and the paths of notes."],
+  plain: ["仅保留文字", "Keep the text only"],
   changes: ["Word 中有 {count} 处不同", "{things} in Word"],
-  goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
+  goesOn: ["预览到此为止，导出的文件包含全部内容。", "The preview ends here; the file holds all of the content."],
   vault: ["Word 文件会保存在这个仓库里。移动端 PDF 导出需要 Obsidian 1.16 及以上版本。", "The Word file will be saved in this vault. PDF export on mobile requires Obsidian 1.16 or newer."],
   vaultCanPdf: ["Word 文件会保存在这个仓库里。", "The Word file will be saved in this vault."],
   pdfMobileLimit: ["移动端通过 Obsidian 原生 PDF 导出，暂不支持书签、页码范围、页眉页脚、自定义纸张或多篇批量导出。", "Mobile uses Obsidian's native PDF export, which does not support bookmarks, page ranges, headers and footers, custom paper sizes, or batch export."],
-  pdfMobileSingle: ["移动端原生 PDF 每次仅支持导出单篇笔记；如需合并多篇笔记，请改选 Word 文档。", "Mobile native PDF exports one note at a time; switch to Word to export several notes together."],
+  mdVault: ["Markdown 压缩包会保存在这个仓库里。", "The Markdown archive will be saved in this vault."],
+  useWord: ["改用 Word", "Switch to Word"],
+  linksEmbedded: ["已将 {count} 篇链接笔记的内容嵌入 PDF。", "The PDF includes content from {notes}."],
+  pathText: ["改为路径文字", "Use path text"],
+  previewLinks: ["预览链接内容", "Preview linked notes"],
+  linkUnreadable: ["无法读取这篇笔记。", "Could not read this note."],
+  moreLinks: ["另外还有 {count} 篇链接笔记。", "{count} more linked notes."],
   drawing: ["正在排版…", "Laying out the pages…"],
   reading: ["正在读取笔记…", "Reading the notes…"],
   noLook: ["无法生成预览：{why}", "Could not generate preview: {why}"],
@@ -57,55 +54,54 @@ const words = {
 
 const LOOK = "orbit-export-look";
 const PATIENT_MS = 400;
+const NARROW_BELOW_PX = 860;
 const PAPERS = Object.entries(PAPER_CHOICES).map(([id, label]) => ({ id, label }));
 const MOBILE_PAPERS = Object.entries(MOBILE_PAPER_CHOICES).map(([id, label]) => ({ id, label }));
+const FORMATS: readonly Option[] = [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }, { id: "md", label: asWritten("Markdown") }];
+const TABS: readonly Option[] = [{ id: "preview", label: words.preview }, { id: "options", label: words.options }];
+const SEVERAL: readonly Option[] = [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }];
+const SIDES: readonly Option[] = [{ id: "portrait", label: words.portrait }, { id: "landscape", label: words.landscape }];
 const pagesOf = (count: number) => counted(count, "页", "page", "pages");
 const place = (key: string, fill: (element: HTMLElement, life: Life) => void) => h(Native, { key, mount: (element, life) => { element.classList.add(LOOK); fill(element, life); } });
-function pagesWord(session: ExportSession): Child {
-  const { pages, range, chosen: { value: { ok, text } } } = session, printed = session.printed.value;
-  const value = pages.value === "some" && ok && text ? fill(words.someOf, { range: text }) : pages.value === "some" && !printed ? words.some : printed ? fill(words.allOf, { pages: pagesOf(printed.info.pages) }) : words.all;
-  return word("pages", words.pages, { slip: close => [
-    h(Segmented, { key: "mode", label: words.pages, along: "column", value: pages, options: [{ id: "all", label: words.all }, { id: "some", label: words.some }], onPick: id => { if (id === "all") close(); } }),
-    pages.value === "some" && h(PlainField, { key: "range", label: words.range, value: range, note: words.how, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined, first: true, onCommit: close }),
-  ] }, value, session.refuse());
+
+function pageOptions(session: ExportSession): readonly Option[] {
+  const printed = session.printed.value;
+  return [{ id: "all", label: printed ? fill(words.allOf, { pages: pagesOf(printed.info.pages) }) : words.all }, { id: "some", label: words.some }];
 }
 
-function sizeWord({ options }: ExportSession): Child {
-  const { customWidth, customHeight, pageSize } = options.now.value, long = pageSize === "Single", width = Math.round(customWidth), height = Math.round(customHeight);
-  return word("size", words.size, { slip: close => [
-    h(PlainField, { key: "width", label: words.width, value: options.text("customWidth"), kind: "number", min: 30, max: 3000, unit: words.mm, first: true, onCommit: close }),
-    !long && h(PlainField, { key: "height", label: words.height, value: options.text("customHeight"), kind: "number", min: 30, max: MAX_PAGE_MM, unit: words.mm, onCommit: close }),
-  ] }, long ? fill(words.wide, { width }) : fill(words.dims, { width, height }));
-}
-
-function facts(session: ExportSession, module: ExportModule): Child {
-  const { options, isWord, isMarkdown, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
-  if (isMarkdown) return markdownFacts(session, module);
-  const batch = session.files.length > 1 ? [several(options)] : [];
-  if (isWord) {
-    const mobileNote = module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
-    return batch.length ? (mobileNote ? [listed(batch), mobileNote] : listed(batch)) : mobileNote;
-  }
-  const mobile = session.isMobilePdf;
-  if (mobile && batch.length) return null;
-  const paper = word("paper", words.paper, { options: mobile ? MOBILE_PAPERS : PAPERS, value: options.text("pageSize") });
-  const orientation = !mobile && (pageSize === "Custom" || pageSize === "Single") ? sizeWord(session)
-    : word("orientation", words.orientation, { turn: () => { flag.value = !flag.peek(); } }, landscape ? words.landscape : words.portrait);
-  if (mobile) return listed([paper, orientation,
-    ...printed ? [fill(words.dims, { width: Math.round(printed.info.widthMm), height: Math.round(printed.info.heightMm) })] : [],
-  ]);
-  return listed([...batch, paper, orientation,
-    ...separate ? [] : [pagesWord(session), ...printed && !session.chosen.value.text ? [asWritten(sizeOf(printed.bytes.length))] : []],
-  ]);
+function tools(session: ExportSession, module: ExportModule): Child {
+  const { options, isWord, isMarkdown, isMobilePdf, separate, pages, range } = session, narrow = session.narrow.value;
+  if (session.mobileBatchBlocked) return null;
+  const several = session.files.length > 1 && control(narrow, "several", words.several, select("several", words.several, options.text("multiMode"), SEVERAL));
+  if (isMarkdown) return markdownTools(session, module, several);
+  if (isWord) return several;
+  const { pageSize } = options.now.value, printed = session.printed.value;
+  const wide = options.flag("landscape"), side = through(() => wide.value ? "landscape" : "portrait", id => { wide.value = id === "landscape"; });
+  const measure = (key: keyof typeof SHEET, label: Words) => control(narrow, key, label, h(PlainField, {
+    key, label, place: "cell", value: options.text(key), kind: "number", min: SHEET[key][0], max: SHEET[key][1], unit: words.mm, steps: narrow,
+  }));
+  return [
+    several,
+    control(narrow, "paper", words.paper, select("paper", words.paper, options.text("pageSize"), isMobilePdf ? MOBILE_PAPERS : PAPERS)),
+    pageSize === "Custom" || pageSize === "Single" ? measure("customWidth", words.width)
+      : control(narrow, "orientation", words.orientation, h(Segmented, { key: "orientation", label: words.orientation, along: "well", value: side, options: SIDES })),
+    pageSize === "Custom" && measure("customHeight", words.height),
+    !isMobilePdf && !separate && control(narrow, "pages", words.pages, select("pages", words.pages, pages, pageOptions(session), id => {
+      session.asksRange = id === "some";
+      if (session.asksRange) session.focus(narrow ? ".orbit-setting-row input[data-first]" : ".orbit-action-row input[data-first]");
+    })),
+    !isMobilePdf && !separate && pages.value === "some" && control(narrow, "range", words.range, h(PlainField, {
+      key: "range", label: words.range, place: "cell", value: range, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined, first: session.asksRange,
+    })),
+    !narrow && !isMobilePdf && !separate && printed && !session.chosen.value.text && sentence(asWritten("{size}"), { size: asWritten(sizeOf(printed.bytes.length)) }, "side"),
+  ];
 }
 
 function preview(session: ExportSession, module: ExportModule): Child {
   const { isWord, isMarkdown } = session, why = session.failed.value, look = session.look.value, md = session.mdBundle.value, doing = session.doing.value;
-  if (session.mobileBatchBlocked) return null;
+  if (session.mobileBatchBlocked) return place("blocked", element => { element.dataset.blocked = ""; });
   const stands = isMarkdown ? md : isWord ? look : session.printed.value;
   return [
-    isMarkdown && markdownAlerts(session),
-    isMarkdown && markdownBar(session),
     isMarkdown ? place("md", (element, life) => { element.dataset.markdown = ""; drawMarkdownLook(element, life, session, module); })
       : !isWord ? place("pdf", (element, life) => { element.dataset.sheets = ""; session.show(element, life); })
       : look ? place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula, look.found.later); })
@@ -116,16 +112,21 @@ function preview(session: ExportSession, module: ExportModule): Child {
   ];
 }
 
-function folds(session: ExportSession, module: ExportModule): readonly Fold[] {
-  const { options, isWord, isMarkdown } = session, omissions = session.look.value?.found.omissions ?? [], { length: count } = omissions;
-  if (isMarkdown) return markdownFolds(session, module);
-  if (!isWord) {
-    if (session.mobileBatchBlocked) return [];
-    return moreFor(session.isMobilePdf).map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) }));
-  }
+function optionsFor(session: ExportSession, module: ExportModule): Child {
+  const { options, isWord, isMarkdown } = session;
+  const mobile = module.wordAdapter.isMobile;
+  const note = isMarkdown ? mobile && words.mdVault : isWord ? mobile && (module.canPrint ? words.vaultCanPdf : words.vault) : session.isMobilePdf && words.pdfMobileLimit;
+  const groups = isWord || isMarkdown ? mobile ? [] : [saving] : moreFor(session.isMobilePdf);
+  const omissions = session.look.value?.found.omissions ?? [], count = omissions.length;
   return [
-    ...count ? [{ id: "changes", says: fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") }), draw: () => omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")) }] : [],
-    ...module.wordAdapter.isMobile ? [] : [{ id: saving.id, says: saving.title, draw: () => options.draw(saving) }],
+    note && h(SettingIntro, { key: "where", text: note }),
+    session.narrow.value && tools(session, module),
+    isWord && count > 0 && [
+      h(SettingIntro, { key: "changes", lead: true, text: fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") }) }),
+      ...omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")),
+    ],
+    ...groups.map(group => options.draw(group)),
+    !isWord && !isMarkdown && options.changed.value > 0 && h(Button, { key: "reset", icon: "undo-2", label: words.reset, onPress: () => { options.reset(); } }),
   ];
 }
 
@@ -160,50 +161,63 @@ function previewLinkedNotes(paths: readonly string[], module: ExportModule, zh: 
   });
 }
 
-/** What a person should know before the file leaves, each with the word that changes it. */
 function told(session: ExportSession, module: ExportModule): Child {
-  const { options, isWord, isMarkdown, vaultLinks, vaultLinkPaths } = session;
-  const count = options.changed.value, mode = options.text("internalLinks");
-  if (isWord || isMarkdown) return null;
-  const plainWord = word("plain", words.linksName, { turn: () => { mode.value = "plain"; } }, words.plain);
-  const pathWord = word("path", words.linksName, { turn: () => { mode.value = "path"; } }, words.pathText);
-  const embedWord = word("embed", words.linksName, { turn: () => { mode.value = "embed"; } }, words.embedPreview);
-  const paths = vaultLinkPaths.value;
-  const zh = module.ui.host.language.value === "zh";
-  return [
-    count > 0 && sentence(words.changed, { count: asWritten(String(count)), reset: word("reset", words.resets, { turn: () => { options.reset(); } }, words.reset) }, "side"),
-    mode.value === "obsidian" && vaultLinks.value > 0 && (paths.length > 0
-      ? sentence(words.linksPreview, {
-          preview: word("preview-links", words.linksName, { slip: () => previewLinkedNotes(paths, module, zh) }, words.previewLinks),
-          plain: plainWord,
-          path: pathWord,
-          embed: embedWord,
-        }, "side")
-      : sentence(words.links, { plain: plainWord, path: pathWord, embed: embedWord }, "side")),
-    mode.value === "embed" && vaultLinks.value > 0 && sentence(words.linksEmbedded, { plain: plainWord, path: pathWord }, "side"),
-    session.isMobilePdf && sentence(session.mobileBatchBlocked ? words.pdfMobileSingle : words.pdfMobileLimit, {}, "side"),
-  ];
+  if (session.isMarkdown) return markdownAlerts(session);
+  if (session.isWord) return null;
+  if (session.mobileBatchBlocked) return h(AlertBar, { key: "single", tone: "warn", text: session.refuse()!,
+    exits: [{ label: words.useWord, onPress: () => { session.format.value = "docx"; } }] });
+  if (!session.vaultLinks.value) return null;
+  const mode = session.options.text("internalLinks"), paths = session.vaultLinkPaths.value, count = paths.length;
+  if (mode.value === "embed") return h(AlertBar, { key: "embedded", tone: "ink",
+    text: fill(words.linksEmbedded, { count, notes: counted(count, "篇笔记", "linked note", "linked notes") }),
+    exits: [{ label: words.pathText, onPress: () => { mode.value = "path"; } }] });
+  if (mode.value !== "obsidian") return null;
+  const preview = { label: words.previewLinks, onPress: popover({ title: words.previewLinks, draw: () => previewLinkedNotes(paths, module, module.ui.host.language.value === "zh") }) };
+  const plain = { label: words.plain, onPress: () => { mode.value = "plain"; } };
+  return h(AlertBar, { key: "links", tone: "warn", text: words.links, exits: paths.length ? [preview, plain] : [plain] });
 }
 
 export function openSession(module: ExportModule, files: readonly ExportNoteRef[], title: string, format: Format): void {
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
-  const formatOptions = module.canPrint
-    ? [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }, { id: "md", label: asWritten("Markdown") }]
-    : [{ id: "docx", label: asWritten("Word") }, { id: "md", label: asWritten("Markdown") }];
+  const formats = module.canPrint ? FORMATS : FORMATS.slice(1);
   const layer = openDialog(here, host.life, {
-    key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "large",
+    key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "wide",
     draw: () => {
-      const rare = folds(session, module);
+      const narrow = session.narrow.value, blocked = session.mobileBatchBlocked;
+      if (narrow) return [
+        h(ActionRow, { key: "narrow-bar", label: words.view, end: select("format", words.format, session.format, formats) },
+          h(Segmented, { key: "tab", label: words.view, along: "row", value: session.tab, options: TABS })),
+        session.tab.value === "options" && !blocked ? optionsFor(session, module) : preview(session, module),
+        told(session, module),
+      ];
+      const folds: readonly Fold[] = [{ id: "options", says: words.options, draw: () => optionsFor(session, module) }];
       return [
-        h(Segmented, { key: "format", label: words.format, value: session.format, options: formatOptions }),
-        facts(session, module),
+        h(Segmented, { key: "format", label: words.format, value: session.format, options: formats }),
+        !blocked && (!session.isWord || files.length > 1) && h(ActionRow, { key: "tools", label: words.tools }, tools(session, module)),
         preview(session, module),
-        rare.length > 0 && h(Disclosure, { key: "rare", label: words.rare, place: session.isMarkdown ? "export.markdown" : session.isWord ? "export.word" : "export.pdf", folds: rare }),
+        !blocked && h(Disclosure, { key: "rare", label: words.rare, place: "export." + session.format.value, folds }),
         told(session, module),
       ];
     },
     save: { label: words.save, run: () => session.save(), refuse: () => session.refuse(), stops: true },
     onClose: () => { life.end(); if (layer) module.dialogs.delete(layer); },
   });
-  if (layer) module.dialogs.add(layer); else life.end();
+  if (layer) {
+    layer.element.classList.add("orbit-export-window");
+    const frame = layer.element.querySelector<HTMLElement>(".orbit-dialog") ?? layer.element;
+    const syncWidth = () => {
+      const width = frame.clientWidth;
+      if (width > 0) session.narrow.value = width < NARROW_BELOW_PX;
+    };
+    syncWidth();
+    layer.life.sizes(syncWidth).add(frame);
+    session.bindFocus(selector => {
+      layer.life.frame(() => {
+        layer.element.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      });
+    });
+    module.dialogs.add(layer);
+  } else {
+    life.end();
+  }
 }
