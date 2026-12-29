@@ -274,6 +274,7 @@ export interface FileInfo {
 }
 
 export interface Files {
+  readonly notes?: number;
   all(): Iterable<FileInfo>;
   get(path: string): FileInfo | undefined;
   read(path: string): Promise<string>;

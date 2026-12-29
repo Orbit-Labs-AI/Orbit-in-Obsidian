@@ -6,7 +6,7 @@ import type { BorrowedReport } from "../borrowed.ts";
 import { surroundingsChanged, type Surroundings } from "../../contracts/services.ts";
 
 export function sameSurroundings(a: Surroundings, b: Surroundings): boolean {
-  return a.form === b.form && a.platform === b.platform && a.system === b.system && a.macKeys === b.macKeys
+  return a.app === b.app && a.form === b.form && a.platform === b.platform && a.system === b.system && a.macKeys === b.macKeys
     && a.language === b.language
     && a.dark === b.dark
     && a.fontSize === b.fontSize
@@ -47,6 +47,7 @@ export function createSurroundingsController(options: {
   };
 
   const service: Surroundings = {
+    get app() { return current.app; },
     get form() { return current.form; },
     get platform() { return current.platform; },
     get system() { return current.system; },
@@ -101,6 +102,7 @@ function readFontSize(borrowed: BorrowedReport, doc: Document | undefined): numb
 export function createObsidianSurroundings(options: {
   readonly app: App;
   readonly device: HostDevice;
+  readonly apiVersion?: string;
   readonly clock: Clock;
   readonly borrowed: BorrowedReport;
   readonly emit: (signal: typeof surroundingsChanged, snapshot: Surroundings) => void;
@@ -108,7 +110,7 @@ export function createObsidianSurroundings(options: {
   readonly getLanguage?: () => string;
   readonly detectGit?: () => boolean;
 }): SurroundingsController {
-  const { app, clock, borrowed, emit, signal, getLanguage, detectGit } = options;
+  const { app, apiVersion = "1.16", clock, borrowed, emit, signal, getLanguage, detectGit } = options;
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
   let git = false;
@@ -127,6 +129,7 @@ export function createObsidianSurroundings(options: {
     const online = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
     return {
       ...options.device,
+      app: apiVersion.split(".", 2).join("."),
       language: readLanguage(getLanguage),
       dark,
       fontSize: readFontSize(borrowed, doc),

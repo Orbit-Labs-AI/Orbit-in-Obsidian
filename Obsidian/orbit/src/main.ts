@@ -22,6 +22,7 @@ import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 import type { ObsidianDiagramRuntime } from "./platform/diagram-adapter.ts";
 
+declare const ORBIT_USAGE: false | { readonly version: string; readonly to: string };
 class Registrations extends Plugin {}
 
 export default class OrbitPlugin extends Plugin {
@@ -196,7 +197,11 @@ export default class OrbitPlugin extends Plugin {
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
-      import("./modules/index.ts"),
+      typeof ORBIT_USAGE !== "undefined" && ORBIT_USAGE
+        ? Promise.all([import("./modules/index.ts"), import("./modules/usage.ts")]).then(([registry, { withUsage }]) => ({
+          ...registry, modules: withUsage(registry.modules, ORBIT_USAGE),
+        }))
+        : import("./modules/index.ts"),
       import("./platform/services/obsidian.ts"),
       import("./platform/pages/obsidian.ts"),
       import("./ui/shell/shell.ts"),

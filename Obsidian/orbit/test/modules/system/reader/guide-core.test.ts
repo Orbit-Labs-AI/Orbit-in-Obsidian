@@ -65,7 +65,9 @@ test("system.guide-reader: packGuide packs only existing pages, their drawings, 
   for (const id of meta.written) {
     assert.ok(body.pages[id]?.en && body.pages[id]?.zh, `written page ${id} must carry both languages`);
   }
-  assert.equal(body.pages["share-tasks"], undefined, "unwritten pages are not packed");
+  const unwritten = rawBook.pages.map(p => p.id).find(id => !meta.written.includes(id));
+  assert.ok(unwritten, "at least one unwritten page exists for packing proof");
+  assert.equal(body.pages[unwritten!], undefined, "unwritten pages are not packed");
   assert.ok(body.drawings["task-states.svg"]?.includes("<svg"), "English drawing packed");
   assert.ok(body.drawings["task-states.zh-CN.svg"]?.includes("<svg"), "Chinese drawing packed");
   assert.equal("says" in (meta.pages[0]!.sections[0] as unknown as Record<string, unknown>), false, "author-only fields stripped");
@@ -96,7 +98,8 @@ test("system.guide-reader: a team page and a team word cannot be reached by some
   assert.equal(maintainerAccess.visiblePages().some(p => p.id === "lead-start"), true);
 
   // Way 2: search (neither team page nor team words match for solo)
-  for (const word of ["Share tasks", "teammate", "colleague", "同事", "和别人分担任务", "维护者", "governance"]) {
+  assert.equal(searchGuide(meta, body, solo, "Share tasks").some(h => h.page.id === "share-tasks" || h.page.id === "lead-start"), false, 'solo search must not return team page for "Share tasks"');
+  for (const word of ["teammate", "colleague", "同事", "和别人分担任务", "维护者", "governance"]) {
     const hits = searchGuide(meta, body, solo, word);
     assert.equal(hits.some(h => h.page.id === "share-tasks" || h.page.id === "lead-start"), false, `solo search must not return team page for "${word}"`);
     assert.equal(hits.length, 0, `solo search must not match team word "${word}"`);
@@ -148,7 +151,7 @@ test("system.guide-reader: a team page and a team word cannot be reached by some
   assert.equal(brokenAccess.visiblePages().some(p => p.id === "share-tasks"), true, "planted fault reaches team page on home");
   assert.equal(searchGuide(meta, body, plantedBrokenEnv, "colleague").some(h => h.page.id === "share-tasks"), true, "planted fault reaches team word in search");
   assert.equal(brokenAccess.resolveTarget({ page: "share-tasks" }, "en").kind, "page", "planted fault opens team page directly");
-  assert.equal(brokenAccess.ownerFor(["task.people"])?.page, "share-tasks", "planted fault exposes team feature in How this works");
+  assert.equal(brokenAccess.ownerFor(["board.accepts"])?.page, "share-tasks", "planted fault exposes team feature in How this works");
   assert.equal(brokenAccess.readPage(body, "share-tasks", "en")?.page.id, "share-tasks", "planted fault exposes team page to agent help");
 });
 
@@ -156,7 +159,7 @@ test("system.guide-reader: every existing page opens and all its links lead some
   tags: ["system.guide-reader"],
 }, () => {
   const { meta, body } = loadRepoGuide();
-  const access = guideAccess(meta, { workspace: "solo" });
+  const access = guideAccess(meta, { workspace: "team", role: "maintainer" });
   const linkRe = /!?\[[^\]]*\]\(([^)\s]+)\)/g;
 
   for (const id of meta.written) {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, implement, signal, switchModule, type Context, type Module, type Speaker } from "../../src/kernel/index.ts";
+import { collection, contract, implement, operation, operationEnded, Refusal, shape, signal, switchModule, text, thrown, writes, type Context, type Module, type Speaker } from "../../src/kernel/index.ts";
 import { createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { modules } from "../kit/world/modules/index.ts";
@@ -104,4 +104,106 @@ test("opening and disabling a view ten times leaves no watches or scheduled work
   const after = orbit.count();
   for (const key of ["jobs", "timers", "frames", "lives", "hears", "watching"]) assert.equal(after[key], before[key], key);
   await mac.close();
+});
+
+const sample = operation({ name: "probe.sample", does: "read", words, input: shape({ value: text(100) }) });
+
+const local = collection({ id: "probe.local", feature: "ops.dispatch", place: "device", key: { id: text(30) }, fields: { value: text(30) } });
+const failingSave = operation({ id: "probe.save", name: words, what: words, feature: "ops.dispatch", does: "write", silent: true, agent: "may",
+  input: shape({}), writes: [writes(local, { create: true, fields: ["value"] })] });
+
+async function listening() {
+  const world = new World(), of = contract({ id: "probe", words, collections: [local], operations: { sample, failingSave } });
+  let context!: Context;
+  const error = new TypeError("marked words");
+  const part: Module = { of, load: async () => ({ default: implement(of, here => {
+    context = here;
+    return { operations: { failingSave: () => { throw error; }, sample: { do: (_, input) => {
+      world.now += 7;
+      if (input.value === "fail") throw error;
+      if (input.value === "refuse") throw new Refusal("marked path", "marked message");
+    } } } };
+  }) }) };
+  const device = new Device(world, [part]), orbit = await device.open();
+  await world.finish(orbit.part(of.id).start());
+  return { orbit, world, device, context, error };
+}
+
+test("operationEnded gives the caller kind, duration and declared codes, never a caller, key, input or arbitrary string", { tags: ["ops.dispatch"] }, async () => {
+  const { orbit, world, device, context } = await listening();
+  const seen: unknown[] = [];
+  context.hear(operationEnded, value => { seen.push(value); });
+  const agent = orbit.as({ person: "marked", agent: { id: "marked" } }, "agent");
+  const automatic = orbit.as({ person: "marked" }, "automatic");
+  for (const who of [orbit.me, agent, automatic]) await world.finish(who.call(sample, { value: "marked" }));
+  await assert.rejects(world.finish(context.own.call(sample, { value: "marked" })), { code: "not-allowed" });
+  await assert.rejects(world.finish(orbit.me.call(sample, { value: "refuse" })), /marked message/);
+  await assert.rejects(world.finish(orbit.me.call(sample, { value: "marked".repeat(20) }, { key: "marked" })));
+  await assert.rejects(world.finish(orbit.me.call({ ...sample, id: "marked" }, { value: "marked" })));
+  assert.deepEqual(seen, [
+    ...["person", "agent", "automatic"].map(who => ({ op: sample.id, who, ms: 7, result: "done" })),
+    { op: sample.id, who: "module", ms: 0, result: "refused", code: "not-allowed" },
+    { op: sample.id, who: "person", ms: 7, result: "refused", code: "unknown" },
+    { op: sample.id, who: "person", ms: 0, result: "refused", code: "invalid" },
+  ]);
+  await device.close();
+});
+
+test("a failure reaches its caller before either observer; a broken observer cannot report itself", { tags: ["jobs.contain-failures"] }, async () => {
+  const { orbit, world, device, context, error } = await listening();
+  const seen: unknown[] = [], faults: unknown[] = [];
+  context.hear(operationEnded, value => { seen.push(value); throw new Error("observer"); });
+  context.hear(thrown, async value => { faults.push(value); throw new Error("observer"); });
+  await world.finish(orbit.me.call(sample, { value: "fail" }).then(
+    () => assert.fail("unexpected success"),
+    reason => { assert.ok(reason instanceof Refusal); assert.equal(reason.code, "failed"); assert.equal(seen.length + faults.length, 0); },
+  ));
+  assert.deepEqual(seen, [{ op: sample.id, who: "person", ms: 7, result: "failed" }]);
+  assert.deepEqual(faults, [{ where: sample.id, error }]);
+  assert.equal(orbit.problems.filter(p => (p.error as Error).message === "observer").length, 2);
+  await device.close();
+});
+
+test("an operation begun by an observer does not start another frame of observations", { tags: ["ops.dispatch"] }, async () => {
+  const { orbit, world, device, context } = await listening();
+  let count = 0;
+  context.hear(operationEnded, async (_, caller) => {
+    if (++count > 1) return;
+    await caller.call(sample, { value: "observe" });
+  });
+  await world.finish(orbit.me.call(sample, { value: "first" }));
+  assert.equal(count, 1);
+  await device.close();
+});
+
+test("an observer's own failing device write cannot cause a second error signal", { tags: ["jobs.contain-failures"] }, async () => {
+  const { orbit, world, device, context } = await listening();
+  let count = 0;
+  context.hear(thrown, async () => {
+    if (++count > 1) return;
+    await assert.rejects(Promise.resolve(context.own.call(failingSave, {})), { code: "failed" });
+  });
+  orbit.report("probe", new Error("first"));
+  await world.run();
+  assert.equal(count, 1);
+  assert.ok(orbit.problems.some(({ where }) => where === failingSave.id));
+  await device.close();
+});
+
+test("an unobserved answer schedules nothing, and leaving detaches both observers", { tags: ["ops.dispatch"] }, async () => {
+  const { orbit, world, device } = await listening();
+  const stop = new AbortController(), stay = orbit.stay(orbit.me, stop.signal);
+  const seen: unknown[] = [];
+  for (const watched of [false, true, false]) {
+    if (watched) {
+      stay.on(operationEnded, value => { seen.push(value); });
+      stay.on(thrown, value => { seen.push(value); });
+    }
+    const before = world.steps, prior = seen.length;
+    await world.finish(orbit.me.call(sample, { value: "marked" }).then(() => { assert.equal(seen.length, prior); }));
+    if (!watched) assert.equal(world.steps, before);
+    if (watched) stop.abort();
+  }
+  assert.equal(seen.length, 1);
+  await device.close();
 });

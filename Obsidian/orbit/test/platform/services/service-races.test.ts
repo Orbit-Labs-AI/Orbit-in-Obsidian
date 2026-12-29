@@ -159,11 +159,13 @@ test("when the borrowed font preference stops working the rest of the host still
   try {
     const borrowed = probeBorrowed(app, { desktop: false });
     const controller = createObsidianSurroundings({
-      app, borrowed, device: { form: "phone", platform: "phone", system: "android", macKeys: false }, signal: lifetime.signal,
+      app, borrowed, device: { form: "phone", platform: "phone", system: "android", macKeys: false }, apiVersion: "1.18.1", signal: lifetime.signal,
       clock: new Device(new World(24), []).clock, emit: () => {}, getLanguage: () => "en",
     });
     assert.equal(controller.service.form, "phone");
     assert.equal(controller.service.language, "en");
+    assert.equal(controller.service.system, "android");
+    assert.equal(controller.service.app, "1.18");
     assert.ok(controller.service.fontSize > 0);
     controller.refresh();
     assert.equal(reads, 1);

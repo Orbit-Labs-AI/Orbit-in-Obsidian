@@ -3,10 +3,16 @@ import { posix } from "node:path";
 import { test } from "node:test";
 import { API } from "typescript/sync";
 import { join } from "node:path";
-import { boundaryErrors } from "../../scripts/boundaries.ts";
+import { boundaryErrors, networkErrors } from "../../scripts/boundaries.ts";
 import { imports } from "../../scripts/imports.ts";
 import { layer, violation } from "../../scripts/policy.ts";
 import { fixture } from "./fixture.ts";
+
+test("only the usage data contract can use the network outside an operation", () => {
+  const uses = [{ id: "net" }];
+  assert.deepEqual(networkErrors([{ id: "telemetry", uses }, { id: "other", uses }, { id: "local", uses: [{ id: "surroundings" }] }]),
+    ["other: only telemetry may declare net outside an operation"]);
+});
 
 test("each forbidden edge names the importer, import and broken rule, including type-only and dynamic edges", t => {
   const violations: [string, string, string, string][] = [

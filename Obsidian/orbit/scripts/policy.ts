@@ -65,7 +65,7 @@ const allowed: Record<string, readonly string[]> = {
 
 export function layer(file: string) {
   if (file === "src/main.ts") return "main";
-  if (file === "src/modules/index.ts") return "registry";
+  if (file === "src/modules/index.ts" || file === "src/modules/usage.ts") return "registry";
   if (file.startsWith("src/platform/desktop/")) return "desktop";
   const [src, folder, name, child] = file.split("/");
   if (src !== "src" || !folder || !name || folder === "modules" && !child) return;

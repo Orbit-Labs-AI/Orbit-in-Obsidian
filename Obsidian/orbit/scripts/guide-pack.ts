@@ -26,7 +26,8 @@ export function emptyPackedGuide(): PackedGuide {
   return { v: 1, owners: {}, meta: compressJson(meta), body: compressJson(body) };
 }
 
-export function packGuide(repoRoot: string): PackedGuide {
+export function packGuide(repoRoot: string, options: { readonly usage?: boolean } = {}): PackedGuide {
+  const includeUsage = options.usage ?? true;
   const guideDir = join(repoRoot, "docs", "guide");
   const pagesPath = join(guideDir, "pages.json");
   if (!existsSync(pagesPath)) return emptyPackedGuide();
@@ -69,14 +70,16 @@ export function packGuide(repoRoot: string): PackedGuide {
     zh: page.zh,
     question: { en: page.question.en, zh: page.question.zh },
     ...(page.adds?.length ? { adds: [...page.adds] } : {}),
-    sections: page.sections.map(section => ({
-      id: section.id,
-      en: section.en,
-      zh: section.zh,
-      for: section.for,
-      from: [...section.from],
-      owns: [...section.owns],
-    })),
+    sections: page.sections
+      .filter(section => includeUsage || (!section.from.includes("telemetry") && !section.owns.some(id => id.startsWith("telemetry."))))
+      .map(section => ({
+        id: section.id,
+        en: section.en,
+        zh: section.zh,
+        for: section.for,
+        from: [...section.from],
+        owns: [...section.owns],
+      })),
   }));
 
   const meta: GuideMeta = {

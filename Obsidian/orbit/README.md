@@ -187,6 +187,11 @@ Maintenance shows the version running on this device. Orbit checks the installed
 Only your press can start a restart. Orbit names the work it is waiting for, lets you cancel and pauses after a minute. Modules use `context.work.hold(reason)` for work outside an operation or scheduled job and call the returned function when it ends. Before a restart, Orbit saves open notes and the tab layout, flushes pending work and checks the installed files again.
 
 After 30 seconds of successful operation, Orbit keeps the files it read at startup on this device, without going online. After two failed starts, you can restore that build in one press. Each replacement is written beside the original and renamed into place, with `main.js` last. An interrupted restore never blocks startup. If the plugin cannot execute at all, use the official installer.
+## Usage data
+
+The default build has no sender, setting or receiver address. For a local integration test, run `npm run build -- --usage --out <folder>/orbit` from the repository root. Only this build includes [the sender](src/modules/telemetry/index.ts). It sends only to `127.0.0.1:8411` and never follows redirects. The [server](#the-server-for-usage-data) needs the matching `<folder>/usage/<version>.json` and `<folder>/usage/<version>.map`, not the plugin folder.
+
+The first page explains the switch, which starts on. Nothing leaves the device until that page has shown the switch and closed. Orbit sends a daily summary of usage and errors, never note contents, names, titles or paths. In “Settings → Orbit in Obsidian → Maintenance”, turn sending off to stop an active request and clear pending counts. “See what was sent” shows each message for 30 days. Open a day to see the names of the operations and modules. Expand “Exact message” to copy the original bytes. Orbit retries for up to 14 days. If a request was interrupted and could have reached the server, switching off or reaching that limit leaves a “May have arrived” receipt instead of sending it again.
 
 ## The server for usage data
 

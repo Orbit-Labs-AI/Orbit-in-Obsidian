@@ -16,6 +16,8 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
     "Obsidian/orbit/manifest.json": JSON.stringify({ name: "x".repeat(6000) }),
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
+    "Obsidian/orbit/src/modules/index.ts": "export declare const modules: readonly unknown[];",
+    "Obsidian/orbit/src/modules/usage.ts": "export declare function usageBuild(parts: readonly unknown[], version: string): { version: string };",
     "Obsidian/orbit/src/ui/styles.css": ".orbit {color: red}",
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
     "Obsidian/orbit/src/ui/builtin.ts": '(globalThis as any).process.getBuiltinModule("fs")',
