@@ -153,6 +153,7 @@ function guideSites(file, lines, plugins) {
 function surfaceSites(actual) {
   const sites = [], guides = new Map();
   for (const file of documents) {
+    if (file.startsWith("docs/guide/") || file.startsWith("docs/reference/")) continue;
     const lines = markdown(read(file)), language = languageOf(file);
     sites.push(...labelSites(file, lines, actual[language].labels));
     if (file.startsWith("docs/human/")) guides.set(file, lines);
