@@ -78,7 +78,7 @@ export class FileText {
   }
 
   /** The file with these changes of the text (sorted, apart from each other); every other byte stays. */
-  with(changes: readonly Change[]): string {
+  with(changes: readonly Change[], ends: "local" | "original" = "local"): string {
     let out = "", done = 0
     /** A lone CR that comes to stand before a LF would become one line end with it. */
     const add = (piece: string) => { out = (out.endsWith("\r") && piece.startsWith("\n") ? out.slice(0, -1) + "\n" : out) + piece }
@@ -87,7 +87,7 @@ export class FileText {
       this.#check(to)
       if (to < from) throw new RangeError(`Offset ${to} precedes ${from}.`)
       if (!isWellFormed(insert)) throw new RangeError("Inserted text contains a lone surrogate.")
-      const end = insert.includes("\n") ? this.#lineEndAt(from) : "\n"
+      const end = ends === "local" && insert.includes("\n") ? this.#lineEndAt(from) : "\n"
       add(this.raw.slice(done, this.#raw(from)))
       add(end === "\n" ? insert : insert.replaceAll("\n", end))
       done = this.#raw(to)
@@ -95,6 +95,30 @@ export class FileText {
     add(this.raw.slice(done))
     return out
   }
+
+  inverse(changes: readonly Change[]): Change[] {
+    let shift = 0
+    return changes.map(({ from, to, insert }) => {
+      const start = from + shift, end = start + insert.replaceAll("\r\n", "\n").length
+      shift = end - to
+      return { from: start, to: end, insert: this.raw.slice(this.#raw(from), this.#raw(to)) }
+    })
+  }
+}
+
+const undone = new WeakMap<object, readonly Change[]>()
+
+export function rememberUndo(doc: object, back: readonly Change[]) {
+  undone.set(doc, back)
+}
+
+export function originalBytes(doc: object, raw: string, wanted: string): string | null {
+  const back = undone.get(doc)
+  if (!back) return null
+  const file = new FileText(raw)
+  if (!areSafeChanges(file.text, back)) return null
+  const restored = file.with(back, "original")
+  return new FileText(restored).text === wanted ? restored : null
 }
 
 export function apply(text: string, changes: readonly Change[]): string {

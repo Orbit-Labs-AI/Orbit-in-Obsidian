@@ -1,10 +1,9 @@
-import { clock, countForBoard, inboxModule, inboxView, kinds, limits, markOf, marks, SNAPSHOT_VERSION, snapshotOf, snapshots, theClock, updateEntries } from "../../contracts/inbox.ts";
-import { implement, Refusal } from "../../kernel/index.ts";
+import { clock, countForBoard, inboxModule, inboxView, kinds, limits, SNAPSHOT_VERSION, snapshotOf, snapshots } from "../../contracts/inbox.ts";
+import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
-import { Entries, inOrder, searched } from "./entries.ts";
+import { Entries, inOrder, searched, theClock } from "./entries.ts";
+import { applyMarkUpdates } from "./marks.ts";
 import { page } from "./page.ts";
-
-const DAY = 86_400_000;
 
 export default implement(inboxModule, context => {
   const entries = new Entries(context);
@@ -26,21 +25,12 @@ export default implement(inboxModule, context => {
         return countForBoard(here);
       },
       updateEntries(tx, { entries: which, set, private: personal }) {
-        if ("until" in set) {
-          const ahead = Date.parse(set.until) - context.now();
-          if (ahead <= 0 || ahead > limits.laterDays * DAY) throw new Refusal("wrong-time", updateEntries.refuses["wrong-time"]);
-        }
-        const { person, agent } = tx.by, alone = context.workspace.kind === "solo", isPrivate = Boolean(personal);
-        for (const { entry, round } of which) {
-          const mark = markOf(person, "read" in set ? agent?.id ?? null : null, entry, alone, isPrivate), kept = tx.get(marks, mark);
-          const patch = "read" in set
-            ? { readMark: { round, on: set.read } }
-            : "away" in set
-              ? { awayMark: { round, away: set.away, until: null } }
-              : { awayMark: { round, away: false, until: set.until }, readMark: { round, on: false } };
-          if (!kept) tx.create(marks, { person: alone ? "" : person, ...patch }, { key: mark, ...(isPrivate && { private: true }) });
-          else tx.change(marks, mark, patch);
-        }
+        applyMarkUpdates(tx, which, set, {
+          alone: context.workspace.kind === "solo",
+          personal: Boolean(personal),
+          now: context.now(),
+          maxLaterDays: limits.laterDays,
+        });
       },
       saveSnapshot(tx, { of, entries: rows, all, counts }) {
         const workspace = context.workspace.kind, person = workspace === "solo" ? "" : tx.by.person;
