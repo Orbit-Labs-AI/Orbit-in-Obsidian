@@ -1,4 +1,5 @@
 import { buildDayOfWorkSteps, DAY_OPEN_NOTE, DAY_OPEN_QUOTE, evaluateDayOfWork } from "./day-of-work.ts";
+import { buildMovesLaterSteps, evaluateMovesLater, MOVES_TARGET_NOTE } from "./moves-later.ts";
 import { describeAuthor, peerOf, peersOf, samePeerAuthor, type PeerIdentity } from "./identity.ts";
 import type {
   AdapterName, BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
@@ -1621,5 +1622,35 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       return null;
     },
     check: evaluateDayOfWork,
+  },
+
+  "moves-later": {
+    id: "moves-later",
+    title: "Two Macs move from dev.23 to Orbit, one Mac a little later than the other",
+    note: MOVES_TARGET_NOTE,
+    openQuote: ANCHOR_P1,
+    moments: {
+      here: ["before", "bothDev23", "upgraded", "afterMini", "after"],
+      mini: ["before", "bothDev23", "afterMini", "after"],
+    },
+    requiredWords: {
+      here: ["note", "comment", "task", "decision"],
+      mini: ["note", "comment"],
+    },
+    makeWords: token => ({
+      here: {
+        note: `甲组迁移前补充：${token()}。`,
+        comment: `甲组迁移前批注：${token()}。`,
+        task: `迁移前任务 ${token()}`,
+        decision: `迁移前投票 ${token()}？`,
+      },
+      mini: {
+        note: `乙组迁移前补充：${token()}。`,
+        comment: `乙组迁移后批注：${token()}。`,
+      },
+    }),
+    steps: { here: [], mini: [] },
+    buildSteps: buildMovesLaterSteps,
+    check: evaluateMovesLater,
   },
 };

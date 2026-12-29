@@ -1,6 +1,6 @@
 import { journeys } from "./journeys.ts";
 import type {
-  AdapterName, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
+  AdapterName, BallotSummary, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, ReviewSummary, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
 } from "./types.ts";
 
 export type { AdapterName, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace };
@@ -8,7 +8,7 @@ export const sides = ["here", "mini"] as const;
 
 type Fields = Record<string, unknown>;
 
-const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments", "incoming-notes", "tasks", "decisions"]);
+const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments", "incoming-notes", "tasks", "decisions", "reviews"]);
 const ADAPTERS = new Set<string>(["dev23", "orbit"]);
 
 const fields = (value: unknown): Fields => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : {});
@@ -75,9 +75,32 @@ function isVaultFileEntry(value: unknown): value is VaultFileEntry {
   return isText(path) && isText(sha256) && isInt(size);
 }
 
+function isBallotSummary(value: unknown): value is BallotSummary {
+  const { voter, labels } = fields(value);
+  return isText(voter) && isTexts(labels);
+}
+
 function isRecordSummary(value: unknown): value is RecordSummary {
-  const { id, text, author } = fields(value);
-  return [id, text, author].every(isText);
+  const { id, text, author, state, finishedBy, ballots } = fields(value);
+  return (
+    [id, text, author].every(isText) &&
+    (state === undefined || isText(state)) &&
+    (finishedBy === undefined || isText(finishedBy)) &&
+    (ballots === undefined || (Array.isArray(ballots) && ballots.every(isBallotSummary)))
+  );
+}
+
+function isReviewSummary(value: unknown): value is ReviewSummary {
+  const { path, state, round, answers } = fields(value);
+  return (
+    isText(path) && isText(state) &&
+    (round === undefined || isInt(round)) &&
+    Array.isArray(answers) &&
+    answers.every(answer => {
+      const { person, state: answerState } = fields(answer);
+      return isText(person) && isText(answerState);
+    })
+  );
 }
 
 function isNotesMap(value: unknown): value is Record<string, string> {
@@ -107,7 +130,7 @@ function isConflictLook(value: unknown): boolean {
 }
 
 function isLook(value: unknown): value is Look {
-  const { threads, comments, shown, shownComments, commentThreads, note, noteSha256, noteBytes, noteShown, blame, places, conflictCards, conflict, sync, vaultFiles, notes, tasks, decisions } = fields(value);
+  const { threads, comments, shown, shownComments, commentThreads, note, noteSha256, noteBytes, noteShown, blame, places, conflictCards, conflict, sync, vaultFiles, notes, tasks, decisions, reviews } = fields(value);
   return (
     isInt(threads) &&
     Array.isArray(comments) && comments.every(isComment) &&
@@ -126,7 +149,8 @@ function isLook(value: unknown): value is Look {
     (vaultFiles === undefined || (Array.isArray(vaultFiles) && vaultFiles.every(isVaultFileEntry))) &&
     (notes === undefined || isNotesMap(notes)) &&
     (tasks === undefined || (Array.isArray(tasks) && tasks.every(isRecordSummary))) &&
-    (decisions === undefined || (Array.isArray(decisions) && decisions.every(isRecordSummary)))
+    (decisions === undefined || (Array.isArray(decisions) && decisions.every(isRecordSummary))) &&
+    (reviews === undefined || (Array.isArray(reviews) && reviews.every(isReviewSummary)))
   );
 }
 
@@ -143,7 +167,7 @@ function isChecks(value: unknown): value is ReportChecks {
 }
 
 function isReport(value: unknown): value is Report {
-  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, looks, checks, unproven, shots } = fields(value);
+  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, adapters, looks, checks, unproven, shots } = fields(value);
   if (
     ![run, pair, seed, person, machine].every(isText) ||
     (personId !== undefined && !isNonEmpty(personId)) ||
@@ -151,6 +175,7 @@ function isReport(value: unknown): value is Report {
     !sides.some(name => name === side) ||
     !isBool(ownApp) ||
     (adapter !== undefined && (!isText(adapter) || !ADAPTERS.has(adapter))) ||
+    (adapters !== undefined && (!Array.isArray(adapters) || !adapters.every(entry => isText(entry) && ADAPTERS.has(entry)))) ||
     !isChecks(checks) ||
     (unproven !== undefined && (!Array.isArray(unproven) || !unproven.every(isUnprovenGap))) ||
     (shots !== undefined && !isTexts(shots))
