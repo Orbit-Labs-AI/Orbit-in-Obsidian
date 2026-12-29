@@ -118,7 +118,8 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   const isResolved = ({ row }: { readonly row: Thread }) => standingOf(row).is === "resolved";
   const list = (id: string, label: Words, rows: readonly Talk[]) => talks({ id, label, rows, onOpen: ({ thread }) => onOpenThread(thread) });
 
-  let at: Key | undefined, first = "", choice = state(first);
+  const choice = state("");
+  let pickedOn: Key | undefined;
   const kinds = (key: Key, all: ReturnType<typeof found>, open: Group, resolved: Group, close?: () => void) => {
     const groups = [
       ...kind("open", words.unresolved, open.count, open.draw),
@@ -126,10 +127,9 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
       ...kind("resolved", words.resolved, resolved.count, resolved.draw),
       ...deleted(all),
     ];
-    const initial = groups[0]?.id ?? "";
-    if (key !== at || !groups.some(one => one.id === choice.peek()) || choice.peek() === first && first !== initial) {
-      at = key;
-      choice = state(first = initial);
+    if (pickedOn !== key || !groups.some(one => one.id === choice.peek())) {
+      pickedOn = undefined;
+      choice.value = groups[0]?.id ?? "";
     }
     const active = groups.find(one => one.id === choice.value);
     if (!active) return null;
@@ -137,7 +137,7 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
     const end = active.id === "open" && close && h(UnfoldingAction, { icon: "check-check", words: "shown", label: words.resolveAll, onPress: close });
     return [
       (several || end) && h(ActionRow, { key: "kinds", label: words.kinds, end },
-        several && h(Segmented, { label: words.kinds, options: groups, value: choice })),
+        several && h(Segmented, { label: words.kinds, options: groups, value: choice, onPick: () => { pickedOn = key; } })),
       active.draw(),
     ];
   };

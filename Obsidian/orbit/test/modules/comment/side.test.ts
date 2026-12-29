@@ -2,7 +2,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deleteThread, draftOf, openList, openNew, openThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { setDraft } from "../../../src/contracts/editor.ts";
+import { asking, type Asker, type AskingBox } from "../../../src/contracts/mention.ts";
+import { contract, give, implement } from "../../../src/kernel/index.ts";
+import { mount } from "../../../src/ui/index.ts";
 import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
+
+test("Escape releases a mounted reply contribution and the next thread gets a working composer", { tags: ["comment.side-view"] }, async t => {
+  const mention = contract({ id: "mention", points: [asking], gives: [give(asking, { id: "mention.asker", feature: "mention.ask", data: {} })] });
+  const cleared: string[] = [];
+  const box: Pick<AskingBox, "send" | "under"> = {
+    send: () => async () => { throw new Error("unexpected send"); },
+    under(source, place) {
+      const panel = mount(h.dom.host, place, () => "Under " + source);
+      panel.life.own(() => { cleared.push(source); });
+      return panel.end;
+    },
+  };
+  const h = await side(t, { extra: [{ of: mention, load: async () => ({ default: implement(mention, () => ({ gives: { "mention.asker": { box } as Asker } })) }) }] });
+  const a = await h.keyOf(A), first = await h.say(a, "Who checks the cargo?"), second = await h.say(a, "Is 40 right?", "Yes");
+  await h.go(A);
+  const view = await h.open();
+  view.row(first).click();
+  await h.settle();
+  assert.match(view.text(), /Under comment:/);
+  const mounted = view.entries();
+  await view.key(view.all("[data-entry]")[0]!, "Escape");
+  assert.deepEqual(cleared, mounted);
+  view.row(second).click();
+  await h.settle();
+  assert.deepEqual(h.dom.errors.map(String), []);
+  assert.equal(h.write.here.length, 1);
+  assert.match(view.text(), /Is 40 right\?/);
+});
 
 test("the list follows the note from one to the next, and a note without comments says what to do", { tags: ["comment.side-view"] }, async t => {
   const h = await side(t), a = await h.keyOf(A), b = await h.keyOf(B);
