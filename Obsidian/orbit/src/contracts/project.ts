@@ -270,8 +270,8 @@ export const projectModule = contract({
   operations: { archiveProject, createProject, deleteProject, getProject, listProjects, restoreProject, setPeople, updateProject },
   events: [created, deleted, restored, updated],
   gives: [
-    give(itemSources, { id: "project.found", feature: "search.items", data: { kind: "project", name: projectItem.name, icon: projectItem.icon } }),
     command(createProject, { icon: "folder-plus" }),
+    give(itemSources, { id: "project.found", feature: "search.items", data: { kind: "project", name: projectItem.name, icon: projectItem.icon } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

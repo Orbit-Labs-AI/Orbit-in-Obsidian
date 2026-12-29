@@ -865,8 +865,8 @@ export const commentModule = contract({
   points: [commentPassages],
   events: [created, deleted, reopened, resolved, restored, updated],
   gives: [
-    give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
