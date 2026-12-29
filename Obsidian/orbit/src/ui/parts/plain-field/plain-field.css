@@ -70,12 +70,18 @@
 
   .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
     flex: 0 1 auto;
-    inline-size: auto;
+    inline-size: 5ch;
     min-inline-size: 2ch;
     max-inline-size: 9ch;
-    field-sizing: content;
     border-block-end: 1px solid transparent;
     text-align: end;
+  }
+
+  @supports (field-sizing: content) {
+    .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
+      inline-size: auto;
+      field-sizing: content;
+    }
   }
 
   .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type]:focus-visible {
@@ -169,7 +175,7 @@
   }
 
   .orbit-plain-field-code-wrap:focus-within {
-    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 2px no-repeat, var(--orbit-near);
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat, var(--orbit-near);
   }
 
   .orbit-plain-field-code-bar {
