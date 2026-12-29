@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { componentModule, kinds } from "../../../src/contracts/component.ts";
-import { decisionBlockKind } from "../../../src/contracts/decision.ts";
+import { copyDecision, decisionBlockKind, decisionItem, placeDecision } from "../../../src/contracts/decision.ts";
 import { taskBlockKind } from "../../../src/contracts/task.ts";
 import { decisionKindCode } from "../../../src/modules/decision/blocks.ts";
 import { taskKindCode } from "../../../src/modules/task/blocks.ts";
@@ -20,7 +20,7 @@ import { contract, dialogs, files, give, implement, offer, pages, Refusal, type 
 import { createInserter } from "../../../src/modules/embed/insert.ts";
 import type { KnownItems } from "../../../src/modules/embed/known.ts";
 import { apply } from "../../../src/shared/markdown/text.ts";
-import type { Context, Eye, FileInfo, Files, Key, Module, Setup } from "../../../src/kernel/index.ts";
+import type { Context, Eye, FileInfo, Files, Key, Module, Setup, Stay } from "../../../src/kernel/index.ts";
 import { findItemLinks, paperItemText, parseItemAddress, writeItemAddress, writeItemMarkdown } from "../../../src/shared/item-link.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -922,11 +922,15 @@ test("embed.open-picker and embed.picker reject mismatched paths or missing care
 
 test("embed.update-titles and embed.stale-title never write or suggest private item titles in shared notes", { tags: ["embed.titles"] }, async t => {
   const world = new World();
+  const snapshots: Stay[] = [];
+  const events: string[] = [];
   const fakePriv = contract({
     id: "fakeprivtitle",
     name: { zh: "测试私密标题", en: "Fake private titles" },
     what: { zh: "测试", en: "Test" },
     gives: [
+      give(kinds, { id: "fakeprivtitle.decision-block", feature: "embed.block", data: decisionBlockKind.data }),
+      give(detailItems, { id: "fakeprivtitle.decision", feature: "detail.item", data: decisionItem }),
       give(linkedKinds, { id: "fakeprivtitle.task" as const, feature: "embed.link", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: (item: Key) => act(openHere, { path: item }, []) } }),
       give(detailItems, {
         id: "fakeprivtitle.review",
@@ -947,6 +951,20 @@ test("embed.update-titles and embed.stale-title never write or suggest private i
     load: async () => ({
       default: implement(fakePriv, () => ({
         gives: {
+          "fakeprivtitle.decision-block": decisionKindCode,
+          "fakeprivtitle.decision": {
+            watch: (_item: Key, stay: Stay) => {
+              snapshots.push(stay);
+              let active = true;
+              void Promise.all([Promise.resolve()]).then(() => {
+                if (active) events.push("late refresh");
+              });
+              return () => { active = false; events.push("stopped"); };
+            },
+            parts: {},
+            choices: () => [],
+            nameOf: () => "",
+          },
           "fakeprivtitle.task": {
             watch: (item: Key, stay: { readPrivate(): boolean }, show: (now: LinkedNow) => void) => {
               if (item === "task:t1") show({ is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] });
@@ -1027,6 +1045,22 @@ test("embed.update-titles and embed.stale-title never write or suggest private i
   stopRules();
   assert.ok(rule);
 
+  const paper = { path: "Paper.md", text: "```orbit\ndecision: Paper stock\nid: decision:d1\n```" };
+  const ownEye: Eye = Object.create(dev.orbit.me, { may: { value: undefined }, call: { value: undefined } });
+  await rule.check(paper, ownEye);
+  assert.equal(snapshots[0]!.readPrivate(), false);
+  assert.equal(snapshots[0]!.may(placeDecision).yes, false);
+  assert.equal(snapshots[0]!.may(copyDecision).yes, false);
+  assert.throws(() => snapshots[0]!.call(copyDecision, { decision: "decision:d1" }), { code: "read-only" });
+  const authorized: Eye = Object.create(dev.orbit.me, {
+    may: { value: function (this: Eye, operation: typeof copyDecision) {
+      return { yes: this === authorized && operation === copyDecision };
+    } },
+  });
+  await rule.check(paper, authorized);
+  assert.equal(snapshots[1]!.may(placeDecision).yes, false);
+  assert.equal(snapshots[1]!.may(copyDecision).yes, true);
+  assert.deepEqual(events, ["stopped", "stopped"]);
   const sharedFindings = await rule!.check({ path: "Plan.md", text: sharedBefore }, dev.orbit.me);
   assert.equal(sharedFindings.length, 1);
   assert.ok(!JSON.stringify(sharedFindings).includes("Private Canary Task"));
