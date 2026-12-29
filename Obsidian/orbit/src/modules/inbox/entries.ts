@@ -157,10 +157,10 @@ export class Entries {
     this.#progressSources = watch(progress, "inbox.progress-sources");
   }
 
-  #wake(next: number) {
-    if (next === Infinity) { this.#context.work.forget("next"); return; }
+  #wake(key: string, next: number) {
+    if (next === Infinity) { this.#context.work.forget(key); return; }
     const at = new Date(next).toISOString();
-    this.#context.work.at(at, "next", async caller => { await caller.call(ring, { at }); });
+    this.#context.work.at(at, key, async caller => { await caller.call(ring, { at }); });
   }
 
   async #collect(look: Eye, includeProgress: boolean) {
@@ -208,18 +208,21 @@ export class Entries {
     const { found, missing } = await this.#collect(look, includeProgress);
     const here: Listed[] = [], away: Listed[] = [], progress: Listed[] = [], alone = this.#context.workspace.kind === "solo";
     const now = this.#context.now(), ahead = (at: string | null | undefined) => { const time = at ? Date.parse(at) : now; return time > now ? time : Infinity; };
-    let next = Infinity;
+    let next = Infinity, nextProgress = Infinity;
     for (const [source, isProgress, { entries, next: change }] of found) {
-      next = Math.min(next, ahead(change));
+      if (isProgress) nextProgress = Math.min(nextProgress, ahead(change));
+      else next = Math.min(next, ahead(change));
       for (const one of entries) {
         const isPrivate = privateEntry(one);
         const state = readMarkState(look, one.entry, one.round, look.by, alone, isPrivate);
-        const until = !isProgress && state.until && ahead(state.until) < Infinity ? state.until : null;
-        next = Math.min(next, ahead(until));
+        const until = state.until && ahead(state.until) < Infinity ? state.until : null;
+        if (isProgress) nextProgress = Math.min(nextProgress, ahead(until));
+        else next = Math.min(next, ahead(until));
         (state.away || until ? away : isProgress ? progress : here).push({ ...one, private: isPrivate, source, read: state.read, until });
       }
     }
-    this.#wake(next);
+    this.#wake("next", next);
+    if (includeProgress) this.#wake("next-progress", nextProgress);
     return { here, away, progress, missing };
   }
 }
