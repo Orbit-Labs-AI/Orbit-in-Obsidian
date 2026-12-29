@@ -43,7 +43,7 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
     if (change.is === "create") return yes;
     const row = change.before;
     const kind: DiscussionChange = change.is === "change" && (change.field === "covered" || change.field === "last") ? "visibility" : "content";
-    if (by.restores) {
+    if (by.restores || isItem(row.on) && change.is === "change" && change.field === "covered") {
       const may = permission(row, change.visible, kind);
       if (!may.yes) return may;
     }

@@ -1,4 +1,18 @@
+import { signal } from "@preact/signals";
 import type { Clock, Keep } from "../../src/ui/draft.ts";
+import type { Hands } from "../../src/ui/frame.ts";
+import type { Win } from "../../src/ui/life.ts";
+
+export function fakeFrame() {
+  const hands = signal<Hands>({ form: "computer", keyboard: "keys" });
+  return {
+    hands,
+    back(win: Win, step: () => void) {
+      win.addEventListener("orbit-test-back", step);
+      return () => win.removeEventListener("orbit-test-back", step);
+    },
+  };
+}
 
 /** A clock that only moves when a test says so. */
 export function fakeClock(): Clock & { pass(ms: number): void; waiting(): number } {

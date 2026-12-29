@@ -1,3 +1,4 @@
+import { normalizeVaultPath as normalizePath, noteTitle as noteNameOf } from "../../../shared/path.ts";
 import type { ItemRule } from "../../../contracts/comment-items.ts";
 import type { Comment, CommentRead } from "../../../contracts/comment.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
@@ -99,14 +100,7 @@ export function sliceSafe(text: string, max: number): string {
   return text.slice(0, end);
 }
 
-export function noteNameOf(path: string): string {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
-}
-
-export function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\/+/, "");
-}
+export { noteNameOf, normalizePath };
 
 export function samePath(a: string, b: string): boolean {
   const left = normalizePath(a), right = normalizePath(b);

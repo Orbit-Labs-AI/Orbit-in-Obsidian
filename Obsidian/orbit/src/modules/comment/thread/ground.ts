@@ -9,6 +9,7 @@ import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { listModels, modelModule } from "../../../contracts/model.ts";
 import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { watchPoint } from "../../../shared/points.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import {
   AlertBar, derived, fill, h, state,
@@ -133,12 +134,7 @@ export function createCommentEnv(
 
   const identityNow = state<IdentityReads | undefined>(undefined);
   const identityTick = state(0);
-  life.own(stay.items(identityReads, items => {
-    const item = items[0];
-    if (!item) { identityNow.value = undefined; return; }
-    if (item.code) { identityNow.value = item.code; return; }
-    void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
-  }));
+  life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
   stay.on(identityChanged, () => { identityTick.value += 1; });
 
   const credit = derived(() => {
