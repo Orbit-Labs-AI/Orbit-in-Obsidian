@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { drawCell, entryProps, isNothing, type Cell, type Entries, type Group, type Row, type Verdict } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { foldingAt } from "../../folds.ts";
 import { isCut } from "../../hint.ts";
@@ -9,6 +9,7 @@ import { Icon } from "../../icon.ts";
 import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
 import { long, type Long } from "../../long.ts";
+import type { CheckedFacts } from "../../needs.ts";
 import { byKeys, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
@@ -646,4 +647,4 @@ export type ColumnsProps<T> = Entries<T> & {
   readonly widths?: State<Widths> | undefined; readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string, event: Event) => unknown) | undefined;
 };
 /** The columns with the type of their rows. */
-export const columns = <T>(props: ColumnsProps<T>): Child => createElement(Columns, props as unknown as ColumnsProps<Row>);
+export const columns = <T, const F extends Fact<T> = Fact<T>>(props: ColumnsProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(Columns, props as unknown as ColumnsProps<Row>);
