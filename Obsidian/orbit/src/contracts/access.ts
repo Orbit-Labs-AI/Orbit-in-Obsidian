@@ -348,7 +348,7 @@ export const confirmPeople = operation({
   says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
 });
 export const askToEdit = operation({
-  id: "access.ask", feature: "access.ask", does: "write", agent: "asks", when: { workspace: "team" }, with: [createTask, ensureFile],
+  id: "access.ask", feature: "access.ask", does: "write", agent: "may", when: { workspace: "team" }, with: [createTask, ensureFile],
   name: { zh: "申请修改", en: "Ask to edit" },
   what: { zh: "为负责人新建一个任务，说明谁想修改哪些笔记。这不会授予权限；同一申请未处理时不会重复新建。", en: "Makes a task for whoever is in charge that says who would like to edit which notes. It gives no right, and the same request isn't made twice while it is open." },
   input: shape({ paths: list(place, 50), why: maybe(text(500, { zh: "想修改什么", en: "What he would like to change" })) }),
