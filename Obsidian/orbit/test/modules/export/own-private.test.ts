@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,11 +16,13 @@ import type { MarkdownChoices } from "../../../src/modules/export/markdown/parts
 import { makeBundle } from "../../../src/modules/export/markdown/bundle.ts";
 import { markdownFor } from "../../../src/modules/export/markdown/copy.ts";
 import { archive } from "../../../src/modules/export/markdown/archive.ts";
+import { desktopExportFiles } from "../../../src/platform/desktop/export-files.ts";
 import { saveVaultExport } from "../../../src/platform/export-files.ts";
 import { createMarkdownPlace } from "../../../src/platform/markdown-place.ts";
+import { ExportSession } from "../../../src/modules/export/session.ts";
 import { outgo } from "../../../src/shared/outgoing.ts";
 import { join as joinText, slugs, travel } from "../../../src/shared/travel.ts";
-import { screens, type Screens } from "../../../src/ui/index.ts";
+import { Life, screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { createMockPdfWorld, type MockPdfWorld } from "./helpers/pdf-host.ts";
@@ -147,6 +149,9 @@ async function openHarness(opts: {
   files: Record<string, string>;
   assets?: Record<string, Uint8Array>;
   mobile?: boolean;
+  vaultRoot?: string;
+  saveDialog?: () => Promise<string | null>;
+  folderDialog?: () => Promise<string | null>;
   workspaceRef?: { kind: "solo" | "team"; name: string };
   onRender?: (sourcePath: string) => void;
 }): Promise<Harness> {
@@ -159,14 +164,38 @@ async function openHarness(opts: {
     useRealEngine: true,
     word: { assets, isMobile: Boolean(opts.mobile) },
     ...(opts.mobile ? { available: { available: false, reason: { zh: "手机", en: "phone" } } } : {}),
+    ...(opts.saveDialog ? { saveDialog: opts.saveDialog } : {}),
+    ...(opts.folderDialog ? { folderDialog: opts.folderDialog } : {}),
     renderMarkdown: async (md, container, sourcePath) => {
       await renderMarkdown(md, container, sourcePath);
       opts.onRender?.(sourcePath);
     },
   });
   const baseDesktop = await pdf.adapter.desktop();
+  const realFiles = opts.vaultRoot
+    ? desktopExportFiles(
+      async () => ({
+        shell: { openPath() {} },
+        remote: {
+          getCurrentWindow: () => ({}),
+          dialog: {
+            showSaveDialog: async () => {
+              const filePath = await opts.saveDialog?.();
+              return filePath ? { canceled: false, filePath } : { canceled: true };
+            },
+            showOpenDialog: async () => {
+              const dir = await opts.folderDialog?.();
+              return dir ? { canceled: false, filePaths: [dir] } : { canceled: true, filePaths: [] };
+            },
+          },
+        },
+      }) as unknown as typeof import("electron"),
+      opts.vaultRoot,
+    )
+    : null;
   const desktop = {
     ...baseDesktop!,
+    ...(realFiles ?? {}),
     openPrintWindow: async (options: { width: number; height: number }) => {
       const handle = await baseDesktop!.openPrintWindow(options);
       return {
@@ -269,7 +298,7 @@ async function openHarness(opts: {
       offer(filesService, { for: () => vault }),
       offer(noteLinks, links),
       offer(pages, memPages),
-      offer(screens, { for: () => ({ host, here: { win: signal(pdf.dom.window) }, note: signal(null), stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
+      offer(screens, { for: () => ({ host, here: pdf.exports.ui.here, note: signal(null), stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
       offer(exportHost, { for: () => ({ open: async () => ({ adapter: pdf.adapter, word: wordHost.adapter }), runs: found => { module = found as ExportModule | undefined; } }) }),
     ],
   }));
@@ -277,6 +306,7 @@ async function openHarness(opts: {
   for (const id of ["guard", "document", "docmodel", "export"]) await world.finish(orbit.part(id as never).start());
   await world.finish(orbit.still());
   assert.ok(module, "export module started");
+  module.say = said => { pdf.messages.push(module!.inLanguage(said)); };
   return {
     pdf, world, orbit, module, guardPrivate,
     context: () => ctx!,
@@ -734,4 +764,186 @@ test("markdownFor computes source and target privacy from the caller turn look r
   const afterPerson = reads;
   await assert.rejects(agent.bundle(notesList, "Note", choices, { signal, onProgress() {} }), { code: "no-note" });
   assert.equal(reads, afterPerson, "agent turn never reads private note through host.shared");
+});
+
+test("desktop private export refuses shared vault folders and symlinks into them across Word, Markdown and PDF while allowing Private, outside, neighbour folders and ordinary notes", async t => {
+  const outer = await mkdtemp(join(tmpdir(), "orbit-export-place-"));
+  t.after(() => rm(outer, { recursive: true, force: true }));
+  const vaultRoot = join(outer, "Vault");
+  const sharedDir = join(vaultRoot, "Shared");
+  const privateDir = join(vaultRoot, "Private");
+  const outsideDir = join(outer, "Outside");
+  const neighbourDir = join(outer, "Vault-copy");
+  const linkToShared = join(outsideDir, "into-shared");
+  const linkToVault = join(outsideDir, "into-vault");
+  await Promise.all([
+    mkdir(sharedDir, { recursive: true }),
+    mkdir(privateDir, { recursive: true }),
+    mkdir(outsideDir, { recursive: true }),
+    mkdir(neighbourDir, { recursive: true }),
+  ]);
+  await symlink(sharedDir, linkToShared);
+  await symlink(vaultRoot, linkToVault);
+
+  let nextSave: string | null = null;
+  let nextFolder: string | null = null;
+  const h = await openHarness({
+    kind: "solo",
+    vaultRoot,
+    saveDialog: async () => nextSave,
+    folderDialog: async () => nextFolder,
+    files: {
+      "Private/Secret.md": "# Secret\n\nPRIVATE_DESKTOP_BODY_11\n",
+      "Notes/Public.md": "# Public\n\nORDINARY_DESKTOP_BODY_22\n",
+    },
+  });
+  t.after(() => h.close());
+
+  const isSharedRefusal = (error: unknown) => {
+    assert.ok(error instanceof Refusal, "expected Refusal, got: " + String(error));
+    assert.equal(error.code, "shared-destination");
+    assert.match(error.says.en, /shared or backed up/i);
+    assert.match(error.says.zh, /共享的或会被备份/);
+    return true;
+  };
+
+  for (const [label, dir] of [["Shared/", sharedDir], ["symlink to Shared/", linkToShared], ["symlink to vault/Shared", join(linkToVault, "Shared")]] as const) {
+    await assert.rejects(
+      pdfRun(h, { files: ["Private/Secret.md"], format: "docx", destination: join(dir, "w.docx") }),
+      isSharedRefusal,
+      "Word refused for " + label,
+    );
+    await assert.rejects(
+      pdfRun(h, { files: ["Private/Secret.md"], format: "markdown", destination: dir, markdown: { as: "folder" } }),
+      isSharedRefusal,
+      "Markdown folder refused for " + label,
+    );
+    nextSave = join(dir, "m.zip");
+    await assert.rejects(
+      pdfRun(h, { files: ["Private/Secret.md"], format: "markdown", markdown: { as: "archive" } }),
+      isSharedRefusal,
+      "Markdown archive refused for " + label,
+    );
+    await assert.rejects(
+      pdfRun(h, { files: ["Private/Secret.md"], format: "pdf", destination: join(dir, "p.pdf") }),
+      isSharedRefusal,
+      "PDF refused for " + label,
+    );
+    await assert.rejects(
+      pdfRun(h, { files: ["Private/Secret.md", "Notes/Public.md"], format: "docx", multiMode: "separate", destination: dir }),
+      isSharedRefusal,
+      "Separate Word refused for " + label,
+    );
+    await assert.rejects(
+      pdfRun(h, { files: ["Private/Secret.md", "Notes/Public.md"], format: "pdf", multiMode: "separate", destination: dir }),
+      isSharedRefusal,
+      "Separate PDF refused for " + label,
+    );
+    assert.deepEqual(await readdir(sharedDir), [], "nothing written or left behind in Shared/ after " + label);
+  }
+
+  for (const [label, dir] of [["Private/", privateDir], ["outside vault", outsideDir], ["neighbour folder", neighbourDir]] as const) {
+    const wordTarget = join(dir, "ok.docx");
+    const wordOut = await pdfRun(h, { files: ["Private/Secret.md"], format: "docx", destination: wordTarget });
+    assert.deepEqual(wordOut.written, [wordTarget], "Word succeeds in " + label);
+    assert.ok(docxParts(await readFile(wordTarget)).text.includes("PRIVATE_DESKTOP_BODY_11"));
+
+    const mdFolderOut = await pdfRun(h, { files: ["Private/Secret.md"], format: "markdown", destination: dir, markdown: { as: "folder" } });
+    const mdFile = mdFolderOut.written.find(p => p.endsWith(".md"));
+    assert.ok(mdFile && (await readFile(mdFile, "utf8")).includes("PRIVATE_DESKTOP_BODY_11"), "Markdown folder succeeds in " + label);
+
+    const zipTarget = join(dir, "ok.zip");
+    nextSave = zipTarget;
+    const mdZipOut = await pdfRun(h, { files: ["Private/Secret.md"], format: "markdown", markdown: { as: "archive" } });
+    assert.deepEqual(mdZipOut.written, [zipTarget], "Markdown archive succeeds in " + label);
+    assert.equal((await readFile(zipTarget)).readUInt32LE(), 0x04034b50);
+
+    const pdfTarget = join(dir, "ok.pdf");
+    const pdfOut = await pdfRun(h, { files: ["Private/Secret.md"], format: "pdf", destination: pdfTarget });
+    assert.deepEqual(pdfOut.written, [pdfTarget], "PDF succeeds in " + label);
+    assert.ok((await readFile(pdfTarget, "utf8")).includes("PRIVATE_DESKTOP_BODY_11"));
+  }
+
+  // ExportSession: refuses Shared/ with the existing sentence so the dialog stays open, then succeeds when another place is picked
+  const runSession = async (fn: () => Promise<boolean>) => {
+    const work = fn();
+    let done = false;
+    work.then(() => { done = true; }, () => { done = true; });
+    const deadline = Date.now() + 15_000;
+    while (!done && Date.now() < deadline) {
+      await h.world.run(h.world.now + 50);
+      await h.pdf.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (!done) throw new Error("session save did not settle");
+    return work;
+  };
+  const life = new Life({
+    win: h.pdf.exports.ui.here.win,
+    report: () => {},
+    clock: { now: () => h.pdf.clock.now(), after: (ms, fn) => { const id = h.pdf.clock.setTimeout(fn, ms); return () => { h.pdf.clock.clearTimeout(id); }; } },
+  });
+  t.after(() => life.end());
+  const session = new ExportSession(h.module, life, [h.module.notesIn(["Private/Secret.md"])[0]!], "Secret", "pdf");
+  const settleSession = async () => {
+    for (let i = 0; i < 60 && !session.printed.peek(); i++) {
+      await h.world.run(h.world.now + 50);
+      await h.pdf.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.ok(session.printed.peek(), "PDF session preview ready");
+  };
+  await settleSession();
+  h.module.pdf.settings.lastDir = outsideDir;
+  nextSave = join(sharedDir, "dialog.pdf");
+  await assert.rejects(runSession(() => session.save()), /shared or backed up/i);
+  assert.deepEqual(await readdir(sharedDir), [], "PDF dialog refusal writes nothing");
+  assert.equal(h.module.pdf.settings.lastDir, outsideDir, "refused folder is not remembered as lastDir");
+  nextSave = join(privateDir, "dialog.pdf");
+  assert.equal(await runSession(() => session.save()), true);
+  assert.ok((await readFile(join(privateDir, "dialog.pdf"), "utf8")).includes("PRIVATE_DESKTOP_BODY_11"));
+
+  const wordSession = new ExportSession(h.module, life, [h.module.notesIn(["Private/Secret.md"])[0]!], "Secret", "docx");
+  nextSave = join(sharedDir, "dialog.docx");
+  await assert.rejects(runSession(() => wordSession.save()), /shared or backed up/i);
+  assert.deepEqual(await readdir(sharedDir), [], "Word dialog refusal writes nothing");
+
+  const mdSession = new ExportSession(h.module, life, [h.module.notesIn(["Private/Secret.md"])[0]!], "Secret", "md");
+  for (let i = 0; i < 60 && !mdSession.mdBundle.peek(); i++) {
+    await h.world.run(h.world.now + 50);
+    await h.pdf.clock.advance(50);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(mdSession.mdBundle.peek(), "Markdown session bundle ready");
+  nextFolder = sharedDir;
+  await assert.rejects(runSession(() => mdSession.save()), /shared or backed up/i);
+  assert.deepEqual(await readdir(sharedDir), [], "Markdown folder dialog refusal leaves no empty folder");
+  mdSession.mdAs.value = "archive";
+  for (let i = 0; i < 60 && !mdSession.mdBundle.peek(); i++) {
+    await h.world.run(h.world.now + 50);
+    await h.pdf.clock.advance(50);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  nextSave = join(sharedDir, "dialog.zip");
+  await assert.rejects(runSession(() => mdSession.save()), /shared or backed up/i);
+  assert.deepEqual(await readdir(sharedDir), [], "Markdown archive dialog refusal writes nothing");
+
+  nextSave = join(sharedDir, "quick.pdf");
+  const msgsBefore = h.pdf.messages.length;
+  await runSession(async () => { await h.module.quick(h.module.notesIn(["Private/Secret.md"])[0]!); return true; });
+  assert.deepEqual(await readdir(sharedDir), [], "Quick PDF refusal writes nothing");
+  assert.ok(h.pdf.messages.slice(msgsBefore).some(m => /shared or backed up/i.test(m)), "Quick PDF reports refusal message");
+
+  // Ordinary note into Shared/ works as before across all four export kinds
+  const pubWord = join(sharedDir, "pub.docx");
+  await pdfRun(h, { files: ["Notes/Public.md"], format: "docx", destination: pubWord });
+  assert.ok(docxParts(await readFile(pubWord)).text.includes("ORDINARY_DESKTOP_BODY_22"));
+  const pubMdFolder = await pdfRun(h, { files: ["Notes/Public.md"], format: "markdown", destination: sharedDir, markdown: { as: "folder" } });
+  assert.ok(pubMdFolder.written.some(p => p.endsWith(".md")));
+  nextSave = join(sharedDir, "pub.zip");
+  await pdfRun(h, { files: ["Notes/Public.md"], format: "markdown", markdown: { as: "archive" } });
+  assert.equal((await readFile(join(sharedDir, "pub.zip"))).readUInt32LE(), 0x04034b50);
+  const pubPdf = join(sharedDir, "pub.pdf");
+  await pdfRun(h, { files: ["Notes/Public.md"], format: "pdf", destination: pubPdf });
+  assert.ok((await readFile(pubPdf, "utf8")).includes("ORDINARY_DESKTOP_BODY_22"));
 });

@@ -37,7 +37,7 @@ export interface MarkdownPlace {
 export type PackMarkdown = (bundle: MarkdownBundle, watch: BundleWatch) => Promise<Uint8Array>;
 
 export function createMarkdownPlace(
-  desktop: () => Promise<Pick<DesktopExportFiles, "pickFolder" | "pickSavePath"> | null>,
+  desktop: () => Promise<Pick<DesktopExportFiles, "pickFolder" | "pickSavePath" | "checkPrivatePlace"> | null>,
   vault: VaultTarget,
   pack: PackMarkdown,
 ): MarkdownPlace {
@@ -47,9 +47,15 @@ export function createMarkdownPlace(
       picked = undefined;
       const disk = await desktop();
       if (!disk) return bundle.private ? "Private" : "/";
-      if (as === "folder") return disk.pickFolder(last || undefined);
+      if (as === "folder") {
+        const to = await disk.pickFolder(last || undefined);
+        if (!to) return null;
+        if (bundle.private) await disk.checkPrivatePlace?.(to, "folder");
+        return to;
+      }
       const to = await disk.pickSavePath(bundle.name, last || undefined, "zip");
       if (!to) return null;
+      if (bundle.private) await disk.checkPrivatePlace?.(to, "file");
       picked = await (await import("./desktop/markdown-desktop.ts")).archiveDestination(to);
       return to;
     },
@@ -58,6 +64,7 @@ export function createMarkdownPlace(
       bundle.check?.();
       const disk = await desktop();
       if (!disk) return [await saveVaultExport(vault, bundle.name, "zip", await pack(bundle, watch), bundle.private ? to : "/", watch.signal, bundle.check, bundle.private)];
+      if (bundle.private) await disk.checkPrivatePlace?.(to, as === "folder" ? "folder" : "file");
       if (as === "folder") return (await import("./desktop/markdown-desktop.ts")).writeMarkdownFolder(bundle, to, watch);
       const target = picked;
       picked = undefined;
