@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { announce, dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
-import type { Act } from "../../../src/contracts/detail.ts";
+import { sends } from "../../../src/contracts/detail.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
-import { contract, give, implement, statusItems, switchModule, updateSettings, ways, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
-import { calendarModule } from "../../../src/contracts/calendar.ts";
+import { contract, give, implement, statusItems, switchModule, undo, updateSettings, ways, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { calendarModule, openCalendar } from "../../../src/contracts/calendar.ts";
+import { calendarLook, holidayGuide, moveOf } from "../../../src/modules/calendar/page.ts";
+import { createWorkCalendar } from "../../../src/shared/days/index.ts";
 import { datedTasks } from "../../../src/modules/task/dated.ts";
 import { Work } from "../../../src/modules/task/work.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
@@ -71,16 +73,23 @@ test("a source that can't be read is named, and the others stay", { tags: ["cale
 });
 
 test("the owner of a task moves it, its start only goes along where it would stand behind the new day, and nothing moves that changed meanwhile", { tags: ["calendar.move"] }, async () => {
-  const { orbit, call, task, week, on } = await desk(new Device(new World(7), [...taskModules, calendar]));
+  const { world, orbit, call, task, week, on } = await desk(new Device(new World(7), [...taskModules, calendar]));
   const key = await task("Read the proofs", { due: on(5), start: on(2) }), source = datedTasks(new Work(orbit.me as never));
-  const [before] = (await week()).entries, move = (to: Day) => source.move!(before!, to, orbit.me as never) as Act;
-  const { by, input, expect } = move(on(1));
-  await call(by, input, { expect });
+  const [before] = (await week()).entries, send = sends(orbit.me, () => orbit.press());
+  const change = (one: Listed, to: Day) => {
+    const move = moveOf(source, one, to, orbit.me);
+    assert.ok("by" in move);
+    return move;
+  };
+  const { act } = await world.finish(send(change(before!, on(1)), {}));
   assert.deepEqual([orbit.me.get(tasks, key)!.due, orbit.me.get(tasks, key)!.start], [on(1), on(1)]);
-  const [after] = (await week()).entries, again = source.move!(after!, on(3), orbit.me as never) as Act;
-  await call(updateTask, { tasks: [key], set: { due: on(5) } });
+  assert.ok(act);
+  await call(undo, { act });
+  assert.deepEqual([orbit.me.get(tasks, key)!.due, orbit.me.get(tasks, key)!.start], [on(5), on(2)]);
+  const [after] = (await week()).entries, again = change(after!, on(3));
+  await call(updateTask, { tasks: [key], set: { due: on(4) } });
   await assert.rejects(call(again.by, again.input, { expect: again.expect }), only("changed"));
-  assert.equal(orbit.me.get(tasks, key)!.due, on(5));
+  assert.equal(orbit.me.get(tasks, key)!.due, on(4));
 });
 
 test("whoever may not see a project or a parent learns neither its name nor its key", { tags: ["calendar.agent-list"] }, async () => {
@@ -188,6 +197,41 @@ class Computer extends Device {
   override setup() { return { ...super.setup(), environment: { device: "computer" as const } }; }
 }
 
+class Desktop extends Computer {
+  readonly opened: unknown[] = [];
+  override setup() {
+    const setup = super.setup();
+    return { ...setup, services: [...setup.services!, [screens, {
+      open: async (view: { id: string }, input: unknown) => { this.opened.push([view.id, input]); },
+    }] as const] };
+  }
+}
+
+test("opening the calendar supplies a day, mode and filters for one visit without replacing the tab's own choices", { tags: ["calendar.page"] }, async () => {
+  const device = new Desktop(new World(81), [...taskModules, calendar]);
+  const { call, on } = await desk(device);
+  const { project } = await call(createProject, { name: "Tides" });
+  const saved = { day: on(0), mode: "month", mine: true }, visit = { day: on(9), mode: "week" as const, mine: false, project };
+  assert.equal((await call(openCalendar, visit)).shown, "here");
+  assert.deepEqual(device.opened, [["calendar.main", visit]]);
+  assert.deepEqual(calendarLook(saved, visit, true, on(1)), visit);
+  assert.deepEqual(calendarLook(saved, {}, true, on(1)), saved);
+  assert.equal(calendarLook(saved, { mine: true }, false, on(1)).mine, false);
+});
+
+test("statutory holidays and adjusted weekends follow the switch and vault exceptions, and a missing table is not a working-day promise", { tags: ["calendar.holidays"] }, () => {
+  const guide = holidayGuide(true)!;
+  assert.deepEqual(guide.mark("2026-02-16"), { kind: "holiday", name: ["春节", "Spring Festival"] });
+  assert.equal(guide.mark("2026-02-14")?.kind, "workday");
+  assert.equal(guide.mark("2026-02-08"), undefined);
+  assert.equal(guide.unpublished("2026-12-28", "2027-01-03"), undefined);
+  assert.match(guide.unpublished("2027-12-27", "2028-01-02")![1], /2028/);
+  const vault = holidayGuide(true, createWorkCalendar({ overrides: { work: ["2026-02-16"], off: ["2026-02-14"] } }))!;
+  assert.equal(vault.mark("2026-02-16")?.kind, "workday");
+  assert.equal(vault.mark("2026-02-14")?.kind, "holiday");
+  assert.equal(holidayGuide(false), undefined);
+});
+
 function watchCount({ orbit }: Device) {
   let words: string | undefined;
   orbit.me.items(statusItems, items => {
@@ -226,15 +270,6 @@ test("two offline readers merge different marks, update both desktop counts and 
 });
 
 test("My reminders leads to dates first in the Inbox, or to today when the Inbox is off; its count stays independent of the message", { tags: ["calendar.dialog", "calendar.open"] }, async () => {
-  const opened: unknown[] = [];
-  class Desktop extends Computer {
-    override setup() {
-      const setup = super.setup();
-      return { ...setup, services: [...setup.services!, [screens, {
-        open: async (view: { id: string }, input: unknown) => { opened.push([view.id, input]); },
-      }] as const] };
-    }
-  }
   const inbox = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
   const device = new Desktop(new World(17), [...taskModules, calendar, inbox]);
   const { call, task, on, world } = await desk(device);
@@ -246,7 +281,7 @@ test("My reminders leads to dates first in the Inbox, or to today when the Inbox
   await task("Earlier", { due: on(-1) });
   assert.equal(count(), "2");
   await call(openReminders, {});
-  assert.deepEqual(opened, [["inbox.main", undefined]]);
+  assert.deepEqual(device.opened, [["inbox.main", undefined]]);
   assert.equal((await call(listWaiting, { limit: 1 })).entries[0]?.title, "Earlier");
   const { reminders } = await call(listReminders, {});
   await call(markRead, { reminders: [reminders[0]!.reminder] });
@@ -255,7 +290,7 @@ test("My reminders leads to dates first in the Inbox, or to today when the Inbox
   assert.equal(count(), "");
   await call(switchModule, { module: "inbox", on: false, for: "device" });
   await call(openReminders, {});
-  assert.deepEqual(opened[1], ["calendar.main", { day: on(0) }]);
+  assert.deepEqual(device.opened[1], ["calendar.main", { day: on(0) }]);
 });
 
 test("on a phone the two legacy commands lead to My reminders without a desktop status item", { tags: ["calendar.dialog"] }, async () => {

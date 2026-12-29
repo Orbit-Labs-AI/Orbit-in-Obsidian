@@ -180,14 +180,8 @@ export const holidays = setting({
   words: [{ zh: "节假日 放假 调休 补班 休 班", en: "public holidays days off adjusted workdays China" }],
 });
 
-// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into calendarModule; the last one removes this.
-
-export const toBuild = {
-  page: {
-    operations: { openCalendar }, settings: [holidays],
-    gives: [calendarMain, command(openCalendar, { icon: "calendar-days" }), way("link", openCalendar, { id: "calendar.link" })],
-  },
-} as const;
+const calendarCommand = command(openCalendar, { icon: "calendar-days" });
+const calendarLink = way("link", openCalendar, { id: "calendar.link" });
 
 export const exportScopes = {
   all: { zh: "全部日程", en: "All dates" },
@@ -246,8 +240,9 @@ const exportCommand = command(exportCalendar, { icon: "download" });
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
   uses: [files, saveAs, surroundings],
-  operations: { announce, exportCalendar, listDated, listReminders, markRead, openReminders }, collections: [announced, readReminders], points: [dated],
-  alarms: true, signals: [reminded], settings: [reminderCount, remind], gives: [exportCommand, exportDialog, myReminders, reminderStatus],
+  operations: { announce, exportCalendar, listDated, listReminders, markRead, openCalendar, openReminders }, collections: [announced, readReminders], points: [dated],
+  alarms: true, signals: [reminded], settings: [holidays, reminderCount, remind],
+  gives: [calendarMain, calendarCommand, calendarLink, exportCommand, exportDialog, myReminders, reminderStatus],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",
