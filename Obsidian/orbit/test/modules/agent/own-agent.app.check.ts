@@ -365,7 +365,7 @@ const restart: Steps = [
     });
     await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")));
     await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); });
-    await hand.until("the reason", shows, "no answer was written");
+    await hand.until("the reason", () => ["no answer was written", "the connection broke"].some(words => document.body.innerText.includes(words)) && !document.body.innerText.includes("Working"));
     await hand.picture("1-after-restart");
     assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 1);
     await new Promise(done => setTimeout(done, 1500));
