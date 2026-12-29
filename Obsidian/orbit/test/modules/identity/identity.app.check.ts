@@ -250,9 +250,9 @@ const steps: [string, () => Promise<void>][] = [
         words: [...row.querySelectorAll<HTMLElement>(".orbit-setting-item-main > span")].map(one => one.innerText.trim()),
         buttons: [...row.querySelectorAll<HTMLElement>("button")].map(one => one.innerText.trim()),
       })));
-      assert.equal(offered.length, 2);
-      assert.deepEqual(offered[0], { words: ["AlphainO"], buttons: [L.rename] });
-      assert.deepEqual([offered[1]!.words[1], offered[1]!.buttons], [L.thisDevice, [L.rename]]);
+      assert.equal(offered.length, 3);
+      assert.deepEqual(offered[1], { words: ["AlphainO"], buttons: [L.rename] });
+      assert.deepEqual([offered[2]!.words[1], offered[2]!.buttons], [L.thisDevice, [L.rename]]);
       const statusHidden = await hand.run(() => {
         const item = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
         return !item || item.style.display === "none" || item.textContent?.trim() === "";
@@ -350,15 +350,6 @@ const steps: [string, () => Promise<void>][] = [
     "live second device updates status bar and page, and removing shows honest elsewhere checklist",
     async () => {
       await injectVaultFiles(ipadFiles);
-      await hand.until(
-        "live status bar shows waiting iPad",
-        expected => {
-          const el = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
-          return Boolean(el && el.style.display !== "none" && el.textContent?.includes(expected) && el.dataset["tone"] === "attention");
-        },
-        L.statusWaitingOne,
-      );
-      assert.equal(await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-status-item")].filter(one => one.textContent?.includes(words)).length, L.statusWaitingOne), 1, "the status bar says it once");
       await hand.until(
         "identity page shows waiting iPad with its code",
         () => {

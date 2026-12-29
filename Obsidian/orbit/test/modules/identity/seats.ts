@@ -22,7 +22,7 @@ export class Seat {
   readonly name: string;
   readonly form: Card["form"];
   readonly unsigned: boolean;
-  readonly language: "zh" | "en";
+  language: "zh" | "en";
   readonly called: string;
   readonly #random = random(++seats * 7919);
   disk = new Disk();
