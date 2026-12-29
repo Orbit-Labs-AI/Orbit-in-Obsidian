@@ -33,11 +33,12 @@ function toStamp(stay: ExplainStay, wrote?: KernelStamp | null, identity?: Ident
   };
 }
 
-export function explained<T>(stay: ExplainStay, of: Setting<T>, identity?: IdentityReads): SettingExplain<T> {
+export function explained<T>(stay: ExplainStay, of: Setting<T>, teamOrIdentity?: boolean | IdentityReads, identity?: IdentityReads): SettingExplain<T> {
+  const resolvedIdentity = typeof teamOrIdentity === "boolean" ? identity : teamOrIdentity ?? identity;
   const resolved = stay.explain(of as never);
-  const stamp = toStamp(stay, resolved.wrote ?? undefined, identity);
+  const stamp = toStamp(stay, resolved.wrote ?? undefined, resolvedIdentity);
   const conflicts = resolved.conflicts?.flatMap(item => {
-    const wrote = toStamp(stay, item.wrote, identity);
+    const wrote = toStamp(stay, item.wrote, resolvedIdentity);
     return wrote ? [{ value: item.value as T, locked: item.locked, wrote }] : [];
   });
   return {
