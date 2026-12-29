@@ -139,6 +139,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
   ["once the answer stands in the thread, what grew is gone, and one press on Undo takes the answer back", async () => {
     await standIn("finish");
     await hand.until("the answer", (surface: string) => (document.querySelector(surface)?.querySelectorAll("[data-entry]").length ?? 0) === 2, SURFACE);
+    await hand.until("what grew is gone", (surface: string) => (document.querySelector<HTMLElement>(surface)!.innerText.split("the pilot").length - 1) === 1, SURFACE);
     await gone("AlphainO · Working");
     assert.equal(await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)!.innerText.split("the pilot").length - 1, SURFACE), 1);
     assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
@@ -185,6 +186,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
   ["Undo stands beside the partial reply at once, and takes it back from the keyboard", async () => {
     await hand.until("Undo beside the answer", (surface: string) => !!document.querySelector(surface + " [data-entry] .orbit-thread-entry-actions button .orbit-unfolding-action-words") && [...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.textContent!.trim() === "Undo the answer"), SURFACE);
     await looks("6-partial-placed");
+    await hand.until("Undo beside the answer", (surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.textContent!.trim() === "Undo the answer"), SURFACE);
     await hand.run((surface: string) => { [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.textContent!.trim() === "Undo the answer")!.focus(); }, SURFACE);
     await hand.key("Enter", "Enter", 13);
     await said("The answer was taken back");
