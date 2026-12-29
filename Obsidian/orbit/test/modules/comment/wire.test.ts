@@ -57,6 +57,7 @@ import {
   type Setup,
 } from "../../../src/kernel/index.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { createTask, deleteTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
@@ -779,6 +780,8 @@ test("a team can start a discussion only after the register classifies the path 
   await h.open();
   t.after(() => h.dispose());
   const { me } = h.device.orbit, register = await h.getRegister();
+  h.device.orbit.setRole("maintainer");
+  await unconfirmedList(h.world, h.device.orbit);
   const choose = (folder: string | null) => h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
   await assert.rejects(h.world.finish(me.call(openNew, {})), { reason: "private" });
   assert.equal(register.keyOf(NOTE_A, me), undefined);

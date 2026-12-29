@@ -30,6 +30,12 @@ export interface Change {
   readonly old?: Origin;
 }
 
+export function written(act: Act | undefined, of: string, id: string, field: string): unknown {
+  const change = act?.do.find(c => c.in === of && c.id === id);
+  if (change && Object.hasOwn(change.set, field)) return change.set[field];
+  return change?.made && act?.req ? null : undefined;
+}
+
 export interface Act {
   readonly erase?: readonly Pick<Change, "in" | "id">[];
   readonly redacted?: { readonly by: readonly ActId[]; readonly sum: string; readonly job?: string };

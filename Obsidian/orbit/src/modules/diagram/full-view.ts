@@ -239,7 +239,7 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
               const svc = deps.saveAs?.();
               const gesture = deps.ui.pressed(from.event);
               if (svc && gesture) {
-                const saved = await svc.save(fileName, png, gesture);
+                const saved = await svc.save(fileName, png);
                 if (saved === null) return;
                 toast(deps.ui.here, { key: "diagram:save", text: fill(DIAGRAM_WORDS.saved, { name: saved }) });
                 return;
