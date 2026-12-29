@@ -41,7 +41,8 @@
   .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
     visibility: hidden;
   }
-}
 
-/* The place that was just looked for. The page itself is not touched. A highlight doesn't see the variables that Obsidian sets on the body, so this is the value of --text-highlight-bg. */
-::highlight(orbit-place) { background-color: rgb(255 208 0 / 40%); }
+  ::highlight(orbit-place) {
+    background-color: color-mix(in srgb, var(--orbit-warn) 35%, transparent);
+  }
+}

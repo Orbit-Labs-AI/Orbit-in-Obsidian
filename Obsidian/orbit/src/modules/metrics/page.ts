@@ -3,7 +3,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { ActionRow, toast, AlertBar, Button, ChartGrid, copyChartRows, menu, uncopiedRows, UnfoldingAction, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type State, type Words } from "../../ui/index.ts";
+import { AlertBar, Button, ChartGrid, copyChartRows, uncopiedRows, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { byMemberAllowed } from "./population.ts";
 import { team } from "./team.ts";
@@ -135,18 +135,18 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       };
     };
 
-    const more = menu(() => {
+    const more = (): readonly Line[] => {
       const daily = standing.peek().find(one => one.id === "daily");
       const rows = daily && tileOf(daily).rows;
       return [
         { id: "metrics.grid", label: words.grid, onPress: () => { grid.value = true; } },
         ...rows ? [{ id: "metrics.copy", label: words.copy, icon: "copy", onPress: async () => { uncopied.value = await copyChartRows(ground, place.peek(), rows()); } }] : [],
       ];
-    });
-    const tools = () => grid.value ? h(ActionRow, { label: words.grid },
-      !arranging.value && h(UnfoldingAction, { label: words.return, icon: "arrow-left", words: "icon", onPress: () => { grid.value = false; } }),
-      h(Button, { label: arranging.value ? words.done : words.arrange, icon: arranging.value ? "check" : "settings-2", onPress: () => { arranging.value = !arranging.peek(); } }))
-      : h(UnfoldingAction, { label: words.more, icon: "ellipsis", words: "icon", onPress: more });
+    };
+    const tools = (): readonly Tool[] => grid.value ? [
+      ...(!arranging.value ? [{ id: "metrics.return", label: words.return, icon: "arrow-left", onPress: () => { grid.value = false; } }] : []),
+      { id: "metrics.arrange", label: arranging.value ? words.done : words.arrange, icon: arranging.value ? "check" : "settings-2", onPress: () => { arranging.value = !arranging.peek(); } },
+    ] : [];
     const say = () => {
       const { day } = focus.value, span = Number(days.value), answer = current(period.value.value);
       const people = allowed.value ? roster.value.value?.people ?? [] : [];
@@ -167,8 +167,9 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
       const retry = () => { again.value += 1; };
       return h(Page, {
-        title: words.title, tools: tools(),
-        says: [say(), !!coverage?.says.length && sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side"), coverage?.history === "failed" && h(Button, { label: words.again, icon: "refresh-cw", onPress: retry })],
+        title: words.title,
+        ...(grid.value ? { tools: tools() } : { more }),
+        news: [say(), !!coverage?.says.length && sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side"), coverage?.history === "failed" && h(Button, { label: words.again, icon: "refresh-cw", onPress: retry })],
       },
         !!error && h(AlertBar, { tone: "crit", text: error instanceof Refusal ? [error.says.zh, error.says.en] : words.failed, exits: [{ label: words.again, onPress: retry }] }),
         uncopied.value && uncopiedRows(uncopied.value),

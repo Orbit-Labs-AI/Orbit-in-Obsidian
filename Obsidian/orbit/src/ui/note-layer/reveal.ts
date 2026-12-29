@@ -9,7 +9,6 @@ const GLOWS_MS = 1_600, GLOW = "orbit-place", FOLDS = 12;
 
 const literal = (word: string) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
-/** Where the place stands in this text, which has LF ends. The words count for more than the line: they may have moved. Null: it is gone. */
 export function locate(text: string, { span, line, block, words }: NotePlace): Span | null {
   if (span) return 0 <= span.from && span.from <= span.to && span.to <= text.length ? span : null;
   const starts = [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)], start = line === undefined ? undefined : starts[line];
@@ -24,14 +23,23 @@ export function locate(text: string, { span, line, block, words }: NotePlace): S
   return start === undefined ? null : { from: start, to: (starts[line! + 1] ?? text.length + 1) - 1 };
 }
 
-/** Opens the headings and lists of an editor that hide this place. A collapsed callout opens by itself where the cursor stands in it. */
-export function unfoldSource({ state, dispatch }: EditorView, { from, to }: Span): void {
+export function unfoldSource(view: unknown, { from, to }: Span): void {
+  const { state, dispatch } = view as EditorView;
   const effects: ReturnType<typeof unfoldEffect.of>[] = [];
   foldedRanges(state).between(from, to, (start, end) => { effects.push(unfoldEffect.of({ from: start, to: end })); });
   if (effects.length) dispatch({ effects });
 }
 
-/** Opens the callouts and lists of a drawn section that hide this node. */
+export function glowSource(view: unknown, span: Span, after: (ms: number, run: () => void) => End): void {
+  const cm = view as EditorView | undefined;
+  if (!cm?.dom.isConnected) return;
+  const range = cm.dom.ownerDocument.createRange(), { from: top, to: end } = cm.viewport;
+  const first = cm.domAtPos(Math.max(top, Math.min(span.from, end))), last = cm.domAtPos(Math.max(top, Math.min(span.to, end)));
+  range.setStart(first.node, first.offset);
+  range.setEnd(last.node, last.offset);
+  glow(range, after);
+}
+
 export function unfoldDrawn(node: Node, within: Element): void {
   for (let one = node.parentElement; one && within.contains(one); one = one.parentElement) if (one.classList.contains("is-collapsed")) {
     [...one.querySelectorAll<HTMLElement>(".callout-title, .collapse-indicator")].find(fold => fold.closest(".is-collapsed") === one && !fold.contains(node))?.click();
@@ -39,7 +47,6 @@ export function unfoldDrawn(node: Node, within: Element): void {
 }
 
 const collapsed = (element: Element) => element.matches(".is-collapsed") ? element : element.querySelector(":scope > .is-collapsed:not(.callout)");
-/** Opens the collapsed headings above this place until it is drawn. `drawn` gives the section that shows it; `above` the sections drawn before it, nearest first. */
 export async function unfoldHeadings(drawn: () => HTMLElement | null, above: () => readonly HTMLElement[], frame: () => Promise<void>): Promise<HTMLElement | null> {
   for (let left = FOLDS; left; left--) {
     const found = drawn();
@@ -51,7 +58,6 @@ export async function unfoldHeadings(drawn: () => HTMLElement | null, above: () 
   return drawn();
 }
 
-/** Marks these words for a moment without touching the page. */
 export function glow(range: Range, after: (ms: number, run: () => void) => End): void {
   const win = range.startContainer.ownerDocument!.defaultView, marks = win?.CSS.highlights;
   if (!win || !marks) return;

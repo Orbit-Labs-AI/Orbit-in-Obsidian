@@ -433,7 +433,7 @@ test("waiting reviews appear in inbox.waiting, clear on send-back or approval, a
   await world.run();
   await world.run(world.now + 5 * 60_000 + 20);
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0, "put away stays away while ten edits do not make a new round");
-  const reread = await world.finish(source.read(stay));
+  const reread = await world.finish(Promise.resolve(source.read(stay)));
   assert.equal(reread.entries.length, 1);
   assert.equal(reread.entries[0]!.round, changed.entries[0]!.round, "the round of a lapsed approval is the approval's ID, not the version");
 

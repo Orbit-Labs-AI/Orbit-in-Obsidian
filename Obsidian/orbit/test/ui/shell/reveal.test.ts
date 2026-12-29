@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { codeFolding, foldedRanges, foldEffect } from "@codemirror/language";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { locate, unfoldSource } from "../../../src/ui/shell/reveal.ts";
+import { locate, unfoldSource } from "../../../src/ui/note-layer/reveal.ts";
 
 const note = "# Fees\n\nTwelve boats lie here.\n\nNine of them pay. ^rate\n\n## Night\n\nTwelve boats\nlie here.\n";
 const at = (place: Parameters<typeof locate>[1], text = note) => { const span = locate(text, place); return span && text.slice(span.from, span.to); };

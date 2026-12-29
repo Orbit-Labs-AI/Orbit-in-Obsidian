@@ -681,7 +681,7 @@ const metrics: readonly Metric[] = [
 
 const path = text(1_100, { zh: "笔记在库中的路径", en: "Path of the note in the vault" });
 const since = text(40, { zh: "读取笔记时的版本", en: "Note version that was read" });
-const at = whole(0, 100_000_000, { zh: "正文的位置，按 LF 换行计数", en: "Offset in the note with LF line endings" });
+const at = whole(0, 100_000_000, { zh: "正文的位置，按换行符计数", en: "Offset in the note with LF line endings" });
 const location = { path: maybe(path), since: maybe(since), at: maybe(at) };
 const receipt = text(200, { zh: "这次插入的撤销凭据", en: "Receipt for undoing this insertion" });
 const placedNote = { decision, block: text(8_192), path: orNull(path), version: orNull(since), receipt: orNull(receipt) };

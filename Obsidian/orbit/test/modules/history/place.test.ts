@@ -17,8 +17,9 @@ test("highlights a historical change at its shifted position in the current note
   const shown: { path: string; span: { from: number; to: number } | undefined; verified: boolean }[] = [];
   const res = await highlightChange(
     {
-      async show(path, span, current) {
-        shown.push({ path, span, verified: current ? current(now) : false });
+      async show(path, place, how) {
+        shown.push({ path, span: place?.span, verified: how?.current ? how.current(now) : false });
+        return "shown";
       },
     },
     "Projects/Plan.md",
@@ -46,7 +47,7 @@ test("explains why a removed or replaced passage cannot be highlighted and offer
   assert.equal(now.slice(located.restore.now.from, located.restore.now.to), "Completely rewritten\n");
 
   let called = false;
-  const res = await highlightChange({ async show() { called = true; } }, "Note.md", now, located);
+  const res = await highlightChange({ async show() { called = true; return "shown"; } }, "Note.md", now, located);
   assert.equal(res.highlighted, false);
   assert.equal(called, false);
 });

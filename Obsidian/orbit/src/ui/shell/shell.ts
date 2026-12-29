@@ -89,7 +89,6 @@ export class Shell extends Component {
       },
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.host.life, clock: this.host.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections));
-    this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
@@ -173,7 +172,7 @@ export class Shell extends Component {
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
       text, action, lasting: !!action,
-      note: { title: path, onOpen: () => this.#notes.show(path) },
+      note: { title: path, onOpen: () => { void this.#notes.show(path); } },
     });
     if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
     return message.open;

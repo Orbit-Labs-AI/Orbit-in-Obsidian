@@ -44,11 +44,11 @@ const words = {
   noProject: ["请先选择一个项目", "Choose a project first"],
   unavailable: ["这台设备无法保存日程文件。", "This device cannot save a calendar file."],
   summary: [
-    "将保存最近 30 天起共 {n} 条日程，适用于 Apple 日历、Google 日历和 Outlook。之后的变化不会自动同步。",
+    "将保存最近 30 天起共 {n} 条日程，适用于常见日历应用。之后的变化不会自动同步。",
     "Saves {n} dated items from 30 days ago on, for Apple Calendar, Google Calendar and Outlook. Later changes do not follow automatically.",
   ],
   summaryOne: [
-    "将保存最近 30 天起共 1 条日程，适用于 Apple 日历、Google 日历和 Outlook。之后的变化不会自动同步。",
+    "将保存最近 30 天起共 1 条日程，适用于常见日历应用。之后的变化不会自动同步。",
     "Saves 1 dated item from 30 days ago on, for Apple Calendar, Google Calendar and Outlook. Later changes do not follow automatically.",
   ],
   privateNoteOne: ["有 1 项私密内容不会写入文件。", "1 private item will stay out of the file."],

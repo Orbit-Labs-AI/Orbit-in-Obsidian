@@ -338,7 +338,7 @@ test("Inbox routes review, revise and settle on two devices, each entry comes, g
   assert.equal(bFirst[0]!.item, rkey);
   assert.equal((await h.inboxRows(a)).length, 0);
 
-  const beforeDay = await world.finish(sourceB.read(b.stay));
+  const beforeDay = await world.finish(Promise.resolve(sourceB.read(b.stay)));
   assert.ok(beforeDay.next, "Waiting.next lets the Inbox clock read again when the day begins");
   assert.equal(Date.parse(beforeDay.next!), Date.parse(beginningOf(addDays(localDay(world.now), 1))));
   const rangBefore = b.stay.get(clock, "clock:inbox" as Key<"clock">)?.rang ?? null;
@@ -401,7 +401,7 @@ test("Inbox routes review, revise and settle on two devices, each entry comes, g
   a.vault.edit(path, v2Text + "\nchange 0", { is: "typed" }, at); b.vault.edit(path, v2Text + "\nchange 0", { is: "carrier" }, at);
   await world.run(); await h.meet();
   assert.equal((await h.inboxRows(b)).length, 0, "lapsed approval does not call before five minutes");
-  const pending = await world.finish(sourceB.read(b.stay));
+  const pending = await world.finish(Promise.resolve(sourceB.read(b.stay)));
   assert.ok(pending.next && Date.parse(pending.next) <= at + 5 * 60_000 + 1_000);
 
   let lapsedRound = "";

@@ -1,5 +1,4 @@
 import { FileView, MarkdownView, TFile, type App, type WorkspaceLeaf } from "obsidian";
-import type { EditorView } from "@codemirror/view";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import { state, type Child, type Ground, type Live, type State } from "../component.ts";
@@ -8,7 +7,7 @@ import type { End, Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
 import { caretOf, nextCaretStamp } from "../note-layer/caret.ts";
 import type { Sections } from "./reading.ts";
-import { glow, locate, unfoldDrawn, unfoldHeadings, unfoldSource } from "./reveal.ts";
+import { glow, glowSource, locate, unfoldDrawn, unfoldHeadings, unfoldSource } from "../note-layer/reveal.ts";
 
 const inSource = (view: FileView | null | undefined): boolean => view instanceof MarkdownView && view.getMode() === "source";
 
@@ -79,16 +78,12 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
   };
   const frame = () => new Promise<void>(done => { clock.after(16, done); });
   const showSource = async (view: MarkdownView, span: Span) => {
-    const { editor } = view, { cm } = editor as unknown as { readonly cm?: EditorView }, from = editor.offsetToPos(span.from), to = editor.offsetToPos(span.to);
+    const { editor } = view, { cm } = editor as unknown as { readonly cm?: unknown }, from = editor.offsetToPos(span.from), to = editor.offsetToPos(span.to);
     if (cm) unfoldSource(cm, span);
     editor.setSelection(from, to);
     editor.scrollIntoView({ from, to }, true);
     await frame();
-    if (!cm?.dom.isConnected) return;
-    const range = cm.dom.ownerDocument.createRange(), { from: top, to: end } = cm.viewport, first = cm.domAtPos(Math.max(top, Math.min(span.from, end))), last = cm.domAtPos(Math.max(top, Math.min(span.to, end)));
-    range.setStart(first.node, first.offset);
-    range.setEnd(last.node, last.offset);
-    glow(range, clock.after);
+    glowSource(cm, span, clock.after);
   };
   const showDrawn = async (view: MarkdownView, text: string, span: Span) => {
     const line = text.slice(0, span.from).split("\n").length - 1, { contentEl } = view;
