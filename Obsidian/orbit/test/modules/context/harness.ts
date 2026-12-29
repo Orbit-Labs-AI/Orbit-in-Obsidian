@@ -1,6 +1,6 @@
 import { commentModule } from "../../../src/contracts/comment.ts";
 import {
-  contextModule, packer, privacy, type Packer,
+  contextModule, contextPacket, packer, privacy, type Packer,
   type Ask, type PrivacyClassifier, type Visibility,
 } from "../../../src/contracts/context.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
@@ -14,8 +14,6 @@ import {
   type Guard, type Key, type Module, type Operation, type Options, type Setup,
 } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
-
-
 import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
@@ -103,7 +101,11 @@ export async function openHarness(options: {
       if (entry) entry.load().then(resolve, reject);
     });
   }));
-  const pack = (ask: Ask, limit = 8_000, speaker = bot) => world.finish(code.pack(speaker, ask, limit));
+  const pack = async (ask: Ask, limit = 8_000, speaker = bot) => {
+    const result = await world.finish(code.pack(speaker, ask, limit));
+    contextPacket.check(result, "packet");
+    return result;
+  };
   return { world, device, orbit, vault, call, pack, bot, addNote, close: () => device.close() };
 }
 
