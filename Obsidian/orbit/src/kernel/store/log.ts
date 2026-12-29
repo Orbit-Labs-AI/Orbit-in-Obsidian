@@ -91,7 +91,6 @@ export class Log {
   readonly unread = new Map<string, string>();
   get reported() { return [...this.unread].filter(([, reason]) => !reason.startsWith(HIDDEN)); }
   readonly #joined = new Set<string>();
-  readonly #rewritten = new Set<string>();
   readonly pendingRemovals = new Set<string>();
   readonly changed = new Set<string>();
   copied = false;
@@ -546,7 +545,6 @@ export class Log {
         }
         if (isLocal) this.#local.add(newName);
         this.#keep(newName, verified);
-        this.#rewritten.add(newName);
         for (const sum of writtenMarkers) this.captured.add(sum);
         rewrittenFiles++;
         replacement = newName;
@@ -555,11 +553,7 @@ export class Log {
       const carrier = this.#host.carrier;
       const carried = !isLocal && this.#carried(this.personal) && !!carrier && carrier.kind !== "none";
       const replacementFile = this.files.get(replacement);
-      const canRemove = !!replacementFile && (
-        carried
-          ? this.#arrived(replacement, replacementFile)
-          : targetDisk.keeps !== "app" || !this.#rewritten.has(replacement)
-      );
+      const canRemove = !!replacementFile && (!carried || this.#arrived(replacement, replacementFile));
       if (canRemove) {
         await targetDisk.remove(oldName);
         this.files.delete(oldName);
