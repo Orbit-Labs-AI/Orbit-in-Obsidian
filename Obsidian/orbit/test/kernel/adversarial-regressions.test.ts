@@ -354,7 +354,7 @@ test("a module locking kernel work keys cannot starve store loading for another 
   await world.finish(orbit.close());
 });
 
-test("yielding soon and idle jobs in one module cannot starve another module's followers or image saves", async () => {
+test("yielding soon and idle jobs in one module cannot starve another module's followers or image saves", { tags: ["jobs.frame-batch"] }, async () => {
   const world = new World();
   const badC = contract({ id: "hog", name: label, what: label });
   const gCol = collection({ id: "g.rows", feature: "g.x", key: { id: key("g") }, fields: { v: text(50) } });
@@ -387,7 +387,7 @@ test("yielding soon and idle jobs in one module cannot starve another module's f
   assert.ok(localAfter > localBefore);
 });
 
-test("two concurrent yielding jobs calling breathe without arguments stay alive past sixty seconds", async () => {
+test("two concurrent yielding jobs calling breathe without arguments stay alive past sixty seconds", { tags: ["jobs.frame-batch"] }, async () => {
   const world = new World();
   const of = contract({ id: "br", name: label, what: label });
   let ctx!: Context;
