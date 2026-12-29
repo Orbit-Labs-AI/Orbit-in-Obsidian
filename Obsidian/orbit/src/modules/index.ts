@@ -25,6 +25,7 @@ import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { mentionModule } from "../contracts/mention.ts";
+import { messageModule } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
@@ -73,6 +74,7 @@ export const modules: readonly Module[] = [
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: messageModule, load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },

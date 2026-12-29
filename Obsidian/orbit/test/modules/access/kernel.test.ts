@@ -254,7 +254,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
-    "mention.links", "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "mention.links", "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges", "model.payers",
     "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
 });

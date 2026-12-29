@@ -1,7 +1,7 @@
 import {
   collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
+import type { By, Eye, Key, Name, Of, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
 
@@ -117,6 +117,38 @@ export const marks = collection({
   quiet: ["person", "round", "read", "away", "until", "readMark", "awayMark"],
   replaces: ["team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json", "personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json"],
 });
+export type MarkRecord = Rec<typeof marks>;
+export type MarkState = { readonly read: boolean; readonly away: boolean; readonly until: string | null };
+
+const readValue = (record: MarkRecord | undefined, round: string): boolean | undefined =>
+  record?.readMark ? (record.readMark.round === round ? record.readMark.on : undefined)
+    : record && record.round === round && record.read !== null ? record.read : undefined;
+
+const awayValue = (record: MarkRecord | undefined, round: string): { readonly away: boolean; readonly until: string | null } | undefined =>
+  record?.awayMark ? (record.awayMark.round === round ? { away: record.awayMark.away, until: record.awayMark.until } : undefined)
+    : record && record.round === round && (record.away !== null || record.until !== null) ? { away: Boolean(record.away), until: record.until ?? null } : undefined;
+
+export function readMarkState(
+  look: Pick<Eye, "get">,
+  entry: string,
+  round: string,
+  by: By,
+  alone: boolean,
+  personal = false,
+): MarkState {
+  const get = (agent: string | null, asAlone: boolean) => {
+    const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
+    return found && (!personal || found.$.private) ? found : undefined;
+  };
+  const personNow = get(null, alone);
+  const personOld = alone && !personal && by.person ? get(null, false) : undefined;
+  const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
+  const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
+  const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
+  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
+  return { read, away: state.away, until: state.until };
+}
+
 export const clock = collection({
   id: "inbox.clock", feature: "inbox.snooze", name: { zh: "收件箱的时钟", en: "Clock of the inbox" }, place: "device",
   key: { clock: key("clock") }, fields: { rang: maybe(moment()) },
