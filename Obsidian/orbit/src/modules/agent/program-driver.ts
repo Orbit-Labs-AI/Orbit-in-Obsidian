@@ -1,8 +1,9 @@
 import { cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
 import type { Answering, Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
-import { askProgram, noteModels, OWN_MODEL, programs, type ProgramKind, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
-import type { NewRequest } from "../../contracts/mention.ts";
+import { without } from "../../contracts/agent-state.ts";
+import { askProgram, crewCannot, crewLimits, noteModels, OWN_MODEL, programs, type Assignment, type CostRecord, type PartPlace, type PartWorker, type PartWork, type ProgramKind, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
+import type { Ask, NewRequest, RequestKey } from "../../contracts/mention.ts";
 import { processes } from "../../contracts/services.ts";
 import { digest, Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
 import { isConfirmed, questionFor, Readings, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
@@ -11,6 +12,7 @@ import { piAccount } from "./pi-profile.ts";
 import type { Programs } from "./programs.ts";
 
 const MOST_READ = 60_000;
+const ownModel = (program: ProgramSummary): string | undefined => program.models.find(one => one.model === OWN_MODEL)?.model ?? program.models[0]?.model;
 /** The moment in which a program that is stopped can cancel what it has under way with its provider. */
 const LEAVES = 500;
 
@@ -32,6 +34,7 @@ export class Starts {
 
 export interface Parts { readonly programs: Programs; readonly answers: Pick<Answering, "begin">; readonly starts: Starts; readonly harness: Harness }
 type Heard = Extract<Said, { readonly kind: "answered" | "failed" }>;
+interface Asked { readonly request: RequestKey; readonly run: RunKey; readonly signal: AbortSignal; readonly terms: Terms; readonly as?: Reader }
 
 /** Asks a program that is installed on this computer, once for each run, and writes its answer as that of the agent with its name. */
 export class ProgramDriver implements Driver {
@@ -41,10 +44,13 @@ export class ProgramDriver implements Driver {
   readonly #readings: Readings;
   #packers: readonly Item<Record<never, never>, Packer>[] = [];
 
+  readonly #worker: PartWorker;
+
   constructor(context: Context, kind: ProgramKind, parts: Parts) {
     this.#context = context;
     this.#kind = kind;
     this.#parts = parts;
+    this.#worker = { owner: context.me, permits: (input, at) => this.#permits(input, at), work: part => this.#part(part) };
     context.items(packer, all => { this.#packers = all; });
     this.#readings = new Readings(async () => {
       const [one, more] = this.#packers;
@@ -53,12 +59,12 @@ export class ProgramDriver implements Driver {
     }, MOST_READ);
   }
 
-  #terms({ ask: { wish } }: Pick<NewRequest, "ask">, program: ProgramSummary): Terms {
-    const model = wish.model ?? OWN_MODEL, chosen = program.models.find(one => one.model === model), { thinking } = wish;
-    if (!chosen || chosen.blocked || (thinking !== null && !chosen.levels.includes(thinking))) throw cannot("unavailable", chosen?.blocked ?? undefined);
+  #terms({ model, thinking }: { readonly model?: string | null; readonly thinking?: string | null }, program: ProgramSummary): Terms {
+    const chosen = program.models.find(one => one.model === (model ?? OWN_MODEL)), level = thinking ?? null;
+    if (!chosen || chosen.blocked || (level !== null && !chosen.levels.includes(level))) throw cannot("unavailable", chosen?.blocked ?? undefined);
     return {
-      model, thinking, account: this.#kind === "pi" ? piAccount(program.notice.id) : `program:${this.#kind}`, destination: program.provider ?? wish.model?.split("/")[0] ?? program.name,
-      seal: digest(JSON.stringify([program.executable, program.version, program.notice.id, model, thinking])),
+      model: model ?? OWN_MODEL, thinking: level, account: this.#kind === "pi" ? piAccount(program.notice.id) : `program:${this.#kind}`, destination: program.provider ?? model?.split("/")[0] ?? program.name,
+      seal: digest(JSON.stringify([program.executable, program.version, program.notice.id, model ?? OWN_MODEL, level])),
     };
   }
 
@@ -70,7 +76,7 @@ export class ProgramDriver implements Driver {
     if (this.#kind === "pi" && (ask.asker !== this.#context.me || ask.to.person !== this.#context.me)) throw cannot("not-trusted");
     if (program.bounds === "unbounded-own" && ask.asker !== ask.to.person) throw cannot("not-trusted");
     if (!may.yes) throw cannot("rule", may.says);
-    const terms = this.#terms(request, program);
+    const terms = this.#terms(ask.wish, program);
     try {
       const changed = await this.#readings.before(as, ask);
       if (changed) throw cannot("unavailable", changed);
@@ -84,7 +90,7 @@ export class ProgramDriver implements Driver {
   async run(handoff: Handoff): Promise<Why | null> {
     const { ask, as, request, run, terms, signal } = handoff, { work } = this.#context, { answers, starts, harness, programs: known } = this.#parts;
     const program = known.about(this.#kind);
-    if (!program.connected || !program.executable || this.#terms(handoff, program).seal !== terms.seal) return "changed";
+    if (!program.connected || !program.executable || this.#terms(handoff.ask.wish, program).seal !== terms.seal) return "changed";
     if (this.#kind === "pi" && (ask.asker !== this.#context.me || ask.to.person !== this.#context.me)) return "rule";
     const folder = this.#kind === "pi" ? await known.preparePi(program.executable, signal) : undefined;
     if (folder === null) return "signed-out";
@@ -111,7 +117,7 @@ export class ProgramDriver implements Driver {
     };
     const first = await ready();
     if ("why" in first) return first.why;
-    const heard = await this.#ask(handoff, { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking }, may, question, text => draft?.say(text));
+    const heard = await this.#ask(handoff, { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking }, may, question, text => draft?.say(text), cost => handoff.used(cost));
     if (heard.kind === "failed") return heard.why;
     if (!draft) return "no-answer";
     draft.say(heard.text);
@@ -120,20 +126,56 @@ export class ProgramDriver implements Driver {
     return draft.finish(shared && sharedAtPublication(ask, shared, latest));
   }
 
+  participants(ask: Ask): ReadonlyMap<string, PartWorker> {
+    return ask.asker === this.#context.me && ask.to.person === this.#context.me ? this.workers() : new Map();
+  }
+  workers(): ReadonlyMap<string, PartWorker> { return this.#parts.programs.canRunHere ? new Map([[this.#kind, this.#worker]]) : new Map(); }
+
+  #permits(input: Assignment, at: PartPlace): boolean {
+    const { programs: known } = this.#parts;
+    if (input.agent !== this.#kind) return false;
+    if (!known.canRunHere) throw crewCannot("desktop-only");
+    const program = known.about(this.#kind);
+    if (!program.connected || !program.executable) throw crewCannot("not-connected");
+    if (program.bounds === "unbounded-own" && at.shared) throw crewCannot("unbounded");
+    try { this.#terms({ model: input.model ?? ownModel(program), thinking: input.thinking }, program); } catch { throw crewCannot("model"); }
+    return true;
+  }
+
+  async #part(part: PartWork): Promise<{ readonly text: string }> {
+    const { programs: known } = this.#parts, program = known.about(this.#kind);
+    if (!program.connected || !program.executable) throw without("changed");
+    const folder = this.#kind === "pi" ? await known.preparePi(program.executable, part.signal) : undefined;
+    if (folder === null) throw without("signed-out");
+    const terms = this.#terms({ model: part.model ?? ownModel(program), thinking: part.thinking }, program);
+    const activity = `Answering with ${program.models.find(one => one.model === terms.model)?.name ?? terms.model}`.slice(0, crewLimits.maxActivity);
+    await part.progress(activity);
+    const heard = await this.#ask(
+      { request: part.request, run: part.run, signal: part.signal, terms },
+      { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking },
+      me => me.may(askProgram, { request: part.request, run: part.run }).yes,
+      async () => ({ text: part.prompt }),
+      () => undefined,
+      cost => { void part.progress(activity, cost); },
+    );
+    if (heard.kind === "failed") throw without(heard.why);
+    return { text: heard.text };
+  }
+
   /** Starts the program, hears it to its last word and ends it, also when he disconnects it meanwhile. */
-  async #ask(handoff: Handoff, launch: Launch, may: (me: Speaker) => boolean, question: Question, say: (text: string) => void): Promise<Heard> {
-    const { request, run, signal } = handoff, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController(), over = new AbortController();
+  async #ask(asked: Asked, launch: Launch, may: (me: Speaker) => boolean, question: Question, say: (text: string) => void, used: (cost: CostRecord) => void): Promise<Heard> {
+    const { request, run, signal, terms } = asked, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController(), over = new AbortController();
     const later = (then: () => void): void => { if (open.aborted) then(); else work.after(LEAVES, `leaves:${run}`, then); };
     let line: Line | undefined;
     const current = () => {
       const program = known.about(this.#kind);
       return program.connected && program.executable === launch.executable
-        && (this.#kind !== "pi" || piAccount(program.notice.id) === handoff.terms.account && known.piDetails()?.folder === launch.folder && program.models.some(model => model.model === handoff.terms.model));
+        && (this.#kind !== "pi" || piAccount(program.notice.id) === terms.account && known.piDetails()?.folder === launch.folder && program.models.some(model => model.model === terms.model));
     };
     const unwatch = this.#context.live(programs, {}, () => { if (!current()) cut.abort(); });
     const life = AbortSignal.any([signal, cut.signal, over.signal]);
     starts.set(run, async () => {
-      const door = await known.door(this.#kind, handoff.as, life);
+      const door = asked.as && await known.door(this.#kind, asked.as, life);
       if (!current()) { cut.abort(); return; }
       line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command({ ...launch, door }) }, stop), AbortSignal.any([signal, cut.signal]), later);
       await line.started();
@@ -143,7 +185,7 @@ export class ProgramDriver implements Driver {
       if (!begins || !line) return { kind: "failed", why: "rule" };
       for await (const said of harness.talk(line, launch, question)) {
         if (said.kind === "text") say(said.text);
-        else if (said.kind === "usage") handoff.used(said.cost);
+        else if (said.kind === "usage") used(said.cost);
         else if (said.kind === "offers") await this.#note(run, said.models);
         else return said;
       }

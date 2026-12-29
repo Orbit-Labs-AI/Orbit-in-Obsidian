@@ -961,14 +961,15 @@ async function loadAllData(root: string): Promise<LoadedData> {
     commandsByModule.get(cmd.module)!.push(cmd);
   }
 
+  const isReleasedOldKey = (key: string) => /^(?:team|personal|orbit)\/[^/]+\/[^/]+\/.+$/.test(key);
   const oldFeatureMappings: Old[] = [];
   const legacyOldPath = join(registryDir, "old.jsonl");
-  if (existsSync(legacyOldPath)) oldFeatureMappings.push(...readJsonLines<Old>(legacyOldPath));
+  if (existsSync(legacyOldPath)) oldFeatureMappings.push(...readJsonLines<Old>(legacyOldPath).filter(row => !isReleasedOldKey(row.old)));
   const oldDir = join(registryDir, "old");
   if (existsSync(oldDir)) {
     for (const entry of readdirSync(oldDir, { withFileTypes: true }).sort((a, b) => cmp(a.name, b.name))) {
       if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        oldFeatureMappings.push(...readJsonLines<Old>(join(oldDir, entry.name)));
+        oldFeatureMappings.push(...readJsonLines<Old>(join(oldDir, entry.name)).filter(row => !isReleasedOldKey(row.old)));
       }
     }
   }
