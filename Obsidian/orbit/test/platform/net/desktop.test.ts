@@ -133,6 +133,37 @@ test("a truncated body that fails before the first read rejects only its request
   assert.deepEqual(errors, []);
 });
 
+test("late decompression errors after input ends or mid-stream socket close never escape the request", { tags: ["host.safe-fetch"] }, async t => {
+  const errors: Error[] = [];
+  const escaped = (error: Error) => { errors.push(error); };
+  process.on("uncaughtExceptionMonitor", escaped);
+  t.after(() => { process.off("uncaughtExceptionMonitor", escaped); });
+
+  const sourceText = Buffer.from("truncated-payload-".repeat(20000));
+  for (const [encoding, bytes] of [["gzip", gzipSync(sourceText)], ["deflate", deflateSync(sourceText)], ["br", brotliCompressSync(sourceText)]] as const) {
+    const response = new http.IncomingMessage(new net.Socket());
+    response.headers["content-encoding"] = encoding;
+    const stream = decodeBody(response);
+    const rejected = assert.rejects(buffer(stream), { code: "Z_BUF_ERROR" });
+    response.push(bytes.subarray(0, bytes.length - 8));
+    response.complete = true;
+    response.push(null);
+    await rejected;
+  }
+
+  const full = gzipSync(sourceText);
+  const port = await listen(t, http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Encoding": "gzip", "Content-Length": full.length });
+    res.write(full.subarray(0, Math.floor(full.length / 2)), () => res.socket?.destroy());
+  }));
+  const send = socketTransport({
+    dial: () => net.connect(port, "127.0.0.1"),
+    secure: socket => socket,
+  });
+  await assert.rejects(web(send).fetch(request, life.signal), { code: "failed" });
+  assert.deepEqual(errors, []);
+});
+
 test("pinned DNS-over-HTTPS checks both address families and rejects incomplete answers", { tags: ["host.safe-fetch"] }, async () => {
   const families: number[] = [];
   const resolver = async (hop: Hop) => {
