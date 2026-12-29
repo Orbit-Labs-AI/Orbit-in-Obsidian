@@ -62,16 +62,56 @@ function place(root: string) {
   return { folder: root, files: computer(root) };
 }
 
-test("a computer that cannot flush a folder, such as Windows, still saves", async t => {
-  const root = await folder(t), open = fs.open;
+function failSync(t: TestContext, failure: (directory: boolean) => string | undefined) {
+  const open = fs.open;
   fs.open = async (path, flags, mode) => {
-    const handle = await open(path, flags, mode);
-    if ((await handle.stat()).isDirectory()) handle.sync = async () => { throw Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM" }); };
+    const handle = await open(path, flags, mode), sync = handle.sync.bind(handle);
+    handle.sync = async () => {
+      const code = failure((await handle.stat()).isDirectory());
+      if (code) throw Object.assign(new Error("sync failed"), { code });
+      await sync();
+    };
     return handle;
   };
   syncBuiltinESMExports();
   t.after(() => { fs.open = open; syncBuiltinESMExports(); });
-  await computer(root).write("log/me/one.jsonl", "act");
+}
+
+test("desktop whole writes retry real directory errors once and report a persistent failure", { skip: process.platform === "win32", tags: ["host.atomic-write"] }, async t => {
+  const root = await folder(t), told: Name[] = [];
+  await mkdir(join(root, "Orbit"));
+  let code = "EIO", attempts = 0;
+  failSync(t, directory => directory && ++attempts !== 2 ? code : undefined);
+  const checked = guarded(computer(root), () => true, message => told.push(message));
+  await checked.write("first", "one");
+  assert.deepEqual([attempts, told.length], [2, 0]);
+  for (code of ["EIO", "ENOSPC", "UNKNOWN"]) await assert.rejects(checked.write(code, "two"));
+  assert.deepEqual([attempts, told.length, checked.keeps], [8, 3, "power"]);
+});
+
+test("unsupported directory sync downgrades only that disk and enables local log recovery", { tags: ["host.atomic-write"] }, async t => {
+  let code = "";
+  failSync(t, directory => directory ? code : undefined);
+  for (code of ["EPERM", "EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EISDIR", "EACCES"]) {
+    const root = await folder(t), local = projection(), raw = computer(root), path = "log/me/one.jsonl";
+    const fail = () => assert.fail("an unsupported directory sync is not a failed write");
+    const files = await recover(guarded(raw, () => true, fail), local, fail);
+    const host = kernel({ random, hash, local, ...offline(Object.assign(files, { watch() {} })), device: await device(local), clock: new Time(), lacks: null, form: "computer" });
+    await host.disk.writeWhole!(path, code);
+    assert.equal(await raw.read(path), code);
+    assert.equal(host.disk.keeps, "app", code);
+    assert.equal(computer(root).keeps, process.platform === "win32" ? "app" : "power");
+    await raw.remove(path);
+    await recover(computer(root), local, fail);
+    assert.equal(await raw.read(path), code);
+  }
+});
+
+test("a file sync refusal is never mistaken for unsupported directory sync", { tags: ["host.atomic-write"] }, async t => {
+  const root = await folder(t), disk = computer(root);
+  failSync(t, directory => directory ? undefined : "EINVAL");
+  await assert.rejects(disk.write("first", "one"), { code: "EINVAL" });
+  assert.equal(await disk.read("first"), undefined);
 });
 
 test("a vault renamed only in upper and lower case keeps its device", async t => {
@@ -173,7 +213,7 @@ function obsidian() {
   };
 }
 
-test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", async () => {
+test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian();
   const open = () => location.workspace(vault, ".obsidian", "My notes");
   assert.deepEqual(await open(), { kind: "solo", name: "My notes" });
@@ -185,7 +225,7 @@ test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", 
   assert.equal((await open()).kind, "solo");
 });
 
-test("team records or team-only settings count even when only a directory entry arrived", async () => {
+test("team records or team-only settings count even when only a directory entry arrived", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   for (const path of ["Collaboration/store.json", "collaboration/team/team.json", "Collaboration/log/events",
     "Tools/obsidian/access.json", "tools/obsidian/sync.json", "COLLABORATION/store.json", "Agent/collaboration/tasks", ".mobile/plugins/orbit-identity/data.json"]) {
     const vault = obsidian();
@@ -221,7 +261,7 @@ test("only grouped store paths distinguish a team from an empty or personal Coll
   assert.equal(restarts, 1);
 });
 
-test("an empty store folder stays solo while an unreadable location is treated as team", async () => {
+test("an empty store folder stays solo while an unreadable location is treated as team", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Work");
   await vault.mkdir("Tools/obsidian");
   assert.equal((await open()).kind, "solo");
@@ -265,7 +305,7 @@ test("a sign arriving during the initial scan changes the answer before recovery
   assert.equal(arrived, true);
 });
 
-test("a team sign and a Sync update while open stop writes without waiting for a second event", async () => {
+test("a team sign and a Sync update while open stop writes without waiting for a second event", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   for (const path of ["Collaboration/store.json", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
     const vault = obsidian(), joined = Promise.withResolvers<void>();
     const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
@@ -312,7 +352,7 @@ test("a desktop write staged before the first sign cannot publish after it", asy
   assert.deepEqual(await readdir(join(root, "Orbit/log/me")), []);
 });
 
-test("a team sign immediately blocks both logs and a staged comment, never device drafts", async () => {
+test("a team sign immediately blocks both logs and a staged comment, never device drafts", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian(), local = projection(), restarted = Promise.withResolvers<void>();
   let starts = 0;
   const state = location.monitor(vault, ".obsidian", "Work", () => { starts++; restarted.resolve(); });
@@ -461,7 +501,7 @@ const within = (ms: number, work: Promise<unknown>) => {
   return promise;
 };
 
-test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", async t => {
+test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {
   profile(t);
   const adapter = obsidian(), { orbit, quit } = await plugin(t, adapter);
   await orbit.onload();

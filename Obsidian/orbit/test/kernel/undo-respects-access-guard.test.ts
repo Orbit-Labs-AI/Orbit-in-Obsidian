@@ -1,7 +1,104 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { contract, undo, type Asked } from "../../src/kernel/index.ts";
-import { accept, add, drive, erase, notes, rename, split, start, words } from "./review/desk.ts";
+import { collection, contract, text, undo, type Asked, type Collection } from "../../src/kernel/index.ts";
+import { accept, add, drive, erase, notes, rename, split, start, trash, words } from "./review/desk.ts";
+
+test("before judging a change the guard can read a collection whose module has never run", { tags: ["ops.check-access"] }, async () => {
+  const links = collection({ id: "links.records", feature: "links.link", key: { id: text(100) }, fields: { note: text(100) } });
+  const source = contract({ id: "links", name: words("links"), collections: [links] });
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let checked = false, started = false;
+  const { world, device, orbit } = await start([drive(source, () => { started = true; return {}; }), drive(access, context => ({
+    guard: {
+      reads: (of: Collection<any>) => of === notes ? [links] : [],
+      sees: (_: unknown, of: Collection<any>, id: string) => of !== notes || !context.get(links, id),
+      may: ({ changes, past }: Asked) => {
+        if (past && changes?.length) context.get(notes, changes[0]!.id);
+        if (changes?.length) checked = !context.get(links, changes[0]!.id);
+        return { yes: true };
+      },
+    },
+  }))]);
+  assert.equal(orbit.store.has(links), false);
+  const call = () => world.finish(device.orbit.me.call(add, { title: "one" }, { key: "saved" }));
+  const { act, out: { id } } = await call();
+  assert.equal(checked, true);
+  await device.close();
+  const cold = await device.open();
+  assert.equal(cold.store.has(notes), false);
+  assert.equal((await world.finish(cold.me.became(add, "saved"))).is, "done");
+  assert.equal((await call()).act, act);
+  await world.finish(cold.me.call(erase, { id }, { expect: cold.me.get(notes, id)!.$.revision }));
+  await device.close();
+  const next = await device.open();
+  assert.deepEqual((await world.finish(next.me.call(trash, {}))).out, ["one"]);
+  assert.equal(started, false);
+});
+
+test("a broken reads declaration refuses writes and saved answers without exposing the error", { tags: ["ops.check-access"] }, async () => {
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let reads: () => unknown = () => [];
+  const { world, me, orbit } = await start([drive(access, () => ({
+    guard: { reads: () => reads(), sees: () => true, may: () => ({ yes: true }) },
+  }))]);
+  const write = (key: string) => world.finish(me.call(add, { title: "one" }, { key }));
+  await write("saved");
+  const broken = new Error("private rule failure");
+  for (reads of [() => { throw broken; }, () => [null], () => new Promise(() => {}), () => Promise.reject(broken)]) {
+    for (const call of [() => write("new"), () => write("saved"), () => world.finish(me.became(add, "saved"))]) {
+      await assert.rejects(call(), { code: "forbidden", message: "rights cannot be checked" });
+    }
+  }
+  assert.ok(orbit.problems.some(p => p.where === access.id && p.error === broken));
+  assert.equal([...me.all(notes)].length, 1);
+});
+
+test("a sight rule reading the same live and deleted record stops before the branches multiply", { tags: ["ops.check-access"] }, async () => {
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let calls = 0, recurse = false;
+  const { me, make } = await start([drive(access, context => ({
+    guard: {
+      may: () => ({ yes: true }),
+      sees: (_: unknown, of: Collection<any>, id: string) => {
+        if (of !== notes || !recurse) return true;
+        if (++calls > 32) return false;
+        return !!context.get(notes, id) || !!context.deleted(notes, id);
+      },
+    },
+  }))]);
+  const id = await make();
+  recurse = true;
+  assert.equal(me.get(notes, id), undefined);
+  assert.ok(calls < 32);
+  recurse = false;
+  assert.equal(me.get(notes, id)?.title, "first");
+});
+
+test("a saved answer is checked for visibility, not for permission to make the same change again", { tags: ["ops.check-access"] }, async () => {
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let changed = false, visible = true, past = 0;
+  const { world, me } = await start([drive(access, () => ({
+    guard: {
+      sees: () => visible,
+      may: (asked: Asked) => {
+        if (asked.changes?.length) {
+          if (asked.past) past++;
+          else if (changed) return { yes: false, code: "not-allowed", says: words("already changed") };
+        }
+        return { yes: true };
+      },
+    },
+  }))]);
+  const call = () => world.finish(me.call(add, { title: "one" }, { key: "once" }));
+  const first = await call();
+  changed = true;
+  assert.equal((await call()).act, first.act);
+  assert.deepEqual(await world.finish(me.became(add, "once")), { is: "done", act: first.act, out: first.out });
+  assert.equal(past, 2);
+  visible = false;
+  await assert.rejects(call(), { code: "not-allowed" });
+  await assert.rejects(world.finish(me.became(add, "once")), { code: "not-allowed" });
+});
 
 function maintainerOnlyGuard() {
   const access = contract({ id: "access", name: words("access"), guards: true });

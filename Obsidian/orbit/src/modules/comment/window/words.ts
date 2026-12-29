@@ -31,6 +31,7 @@ export const words = {
   picture: ["图片", "Picture"],
   formula: ["公式", "Formula"],
   me: ["我", "Me"],
+  somebody: ["作者未知", "Author unknown"],
 } satisfies Record<string, Words>;
 
 export function reasonOf(error: unknown): Name {
