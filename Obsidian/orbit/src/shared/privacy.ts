@@ -1,4 +1,5 @@
 import type { FileKey, FileRegister } from "../contracts/document.ts";
+import type { About } from "../kernel/index.ts";
 
 export type TargetPrivacy = ReturnType<FileRegister["privacy"]>;
 
@@ -10,7 +11,7 @@ export function classifyTarget(
   workspace: TargetWorkspace | undefined,
   register: Pick<FileRegister, "about" | "privacy"> | undefined,
   target: string,
-  hasSharedRecord?: (target: string) => boolean,
+  record?: (target: string) => { readonly $: Pick<About, "private"> } | undefined,
 ): TargetPrivacy {
   if (!workspace) return "unknown";
   if (target.startsWith("file:")) {
@@ -20,5 +21,7 @@ export function classifyTarget(
   }
   const colon = target.indexOf(":");
   if (colon <= 0 || colon === target.length - 1) return "unknown";
-  return hasSharedRecord?.(target) ? "shared" : "unknown";
+  const row = record?.(target);
+  if (!row) return "unknown";
+  return row.$.private ? "private" : "shared";
 }

@@ -20,7 +20,8 @@ test("only the register can classify a present page, even when a team has change
   const decisionKey = "decision:dec000001";
   const messageKey = "message:msg000001";
   const existing = new Set<string>([taskKey, decisionKey, messageKey]);
-  const hasRecord = (target: string) => existing.has(target);
+  const record = (target: string) => existing.has(target) ? { $: { private: false } } : undefined;
+  const mine = () => ({ $: { private: true } });
 
   let verdict: ReturnType<FileRegister["privacy"]> = "shared";
   const reg = fakeRegister({
@@ -67,13 +68,14 @@ test("only the register can classify a present page, even when a team has change
   assert.equal(classifyTarget(solo, reg, deletedKey), "unknown");
   assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
 
-  assert.equal(classifyTarget(solo, reg, taskKey, hasRecord), "shared");
-  assert.equal(classifyTarget(solo, undefined, taskKey, hasRecord), "shared");
-  assert.equal(classifyTarget(solo, reg, decisionKey, hasRecord), "shared");
-  assert.equal(classifyTarget(solo, reg, messageKey, hasRecord), "shared");
-  assert.equal(classifyTarget(solo, reg, missingTaskKey, hasRecord), "unknown");
-  assert.equal(classifyTarget(team, reg, taskKey, hasRecord), "shared");
-  assert.equal(classifyTarget(undefined, reg, taskKey, hasRecord), "unknown");
-  assert.equal(classifyTarget(solo, reg, deletedKey, () => true), "unknown");
-  assert.equal(classifyTarget(solo, reg, "not-a-key", () => true), "unknown");
+  for (const workspace of [solo, team]) {
+    assert.equal(classifyTarget(workspace, undefined, taskKey, record), "shared");
+    assert.equal(classifyTarget(workspace, reg, taskKey, mine), "private");
+    assert.equal(classifyTarget(workspace, reg, decisionKey, record), "shared");
+    assert.equal(classifyTarget(workspace, reg, messageKey, record), "shared");
+    assert.equal(classifyTarget(workspace, reg, missingTaskKey, record), "unknown");
+    assert.equal(classifyTarget(workspace, reg, deletedKey, mine), "unknown");
+    assert.equal(classifyTarget(workspace, reg, "not-a-key", mine), "unknown");
+  }
+  assert.equal(classifyTarget(undefined, reg, taskKey, record), "unknown");
 });
