@@ -13,6 +13,7 @@
 
   .orbit-search .orbit-page-top .orbit-page-actions:has(> .orbit-page-find)::before,
   .orbit-search .orbit-page-top .orbit-page-find[data-stays] > .orbit-unfolding-action,
+  .orbit-search .orbit-page-top .orbit-page-actions > .orbit-page-seek,
   .orbit-search .orbit-page-top .orbit-page-searched,
   .orbit-search .orbit-page-top .orbit-page-second[data-bare] {
     display: none;
