@@ -143,10 +143,12 @@ test("a named solo owner keeps personal protection on joining a team, not a stal
   strictEqual(guard.privacy("old.md", false), "unknown");
   device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" } });
   const orbit = await device.open();
-  let joined: Guard | undefined;
+  let joined: Guard | undefined, changes = 0;
+  orbit.me.on(policyChanged, () => { changes++; });
   orbit.me.items(transferGuard, items => { joined = items[0]?.code; });
   await world.finish(orbit.still());
   ok(joined);
+  strictEqual(changes, 1);
   strictEqual(explained(orbit.me, privateFolder, true).value, null);
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Secret" } }));
   strictEqual(explained(orbit.me, privateFolder, true).value, "Secret");

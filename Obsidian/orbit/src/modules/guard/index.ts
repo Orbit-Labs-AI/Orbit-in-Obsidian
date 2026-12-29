@@ -55,6 +55,7 @@ export default implement(guardModule, context => {
     changed();
   };
   for (const table of [settings, deviceSettings]) context.live(table, { where: row => row.id.split("@")[0] === "guard" }, refresh);
+  changed();
   const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...rules, ignored });
 
   const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal, logs) => {
