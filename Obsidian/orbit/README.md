@@ -35,7 +35,9 @@ What you type into a comment, a reply, a title or a description goes to this dev
 
 If the device cannot keep the words, the field says so. Orbit tries again with your next key, when you leave the field and when the app goes into the background. If two changes follow each other within a few milliseconds and the app ends in that moment, the second can be lost.
 
-A draft stays until you send it or throw it away. Once its field is closed it goes after 90 days on which you used Orbit and did not change it. A wrong clock does not shorten that.
+Comments and quotes use the same Markdown parser as notes. Literal markup stays readable in code, and unrecognized image syntax cannot load a remote image.
+
+A draft stays until you send it or throw it away. If the device cannot clear a sent draft, reopening the field retries the deletion. Once its field is closed it goes after 90 days on which you used Orbit and did not change it. A wrong clock does not shorten that.
 
 ## Decisions in a solo workspace
 
