@@ -399,7 +399,7 @@ export class OrbitText extends Writer implements Text {
     if (field && field.locked !== away) field.locked = away;
     const lang = this.language;
     if (field && writing.restored && !writing.theirs) {
-      const when = new Date(writing.restored).toLocaleString();
+      const when = new Date(writing.restored).toLocaleString(lang === "zh" ? "zh-CN" : "en-US");
       const suffix = lang === "zh" ? "。" : ".";
       this.#show({
         tone: "info",

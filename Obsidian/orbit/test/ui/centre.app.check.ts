@@ -358,6 +358,21 @@ try {
       () => hand.until("comment entries shown", () => document.querySelectorAll(".orbit-dialog [data-entry]").length >= 1),
     );
 
+    if (await hasCommand("orbit:editor.open-drafts")) {
+      await recordDialog(
+        "dialog/drafts",
+        "content",
+        () => execCommand("orbit:editor.open-drafts"),
+        ".orbit-dialog",
+        [".orbit-dialog"],
+        () => hand.until("drafts dialog settled", () => Boolean(
+          document.querySelector(".orbit-dialog .orbit-empty-state, .orbit-dialog .orbit-list"),
+        )),
+      );
+    } else {
+      skipped.push({ page: "dialog/drafts", size: sz.name, reason: "command orbit:editor.open-drafts unavailable" });
+    }
+
     if (await hasCommand("orbit:export.run-pdf")) {
       await recordDialog(
         "dialog/export-pdf",
