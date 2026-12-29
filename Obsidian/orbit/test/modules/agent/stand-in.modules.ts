@@ -1,0 +1,64 @@
+import { agentModule, BUILT_IN, drivers, type Handoff, type Why } from "../../../src/contracts/agent.ts";
+import { answering, type Answering, type Draft } from "../../../src/contracts/answer.ts";
+import { authModule } from "../../../src/contracts/auth.ts";
+import { boardModule } from "../../../src/contracts/board.ts";
+import { commentModule } from "../../../src/contracts/comment.ts";
+import { config } from "../../../src/contracts/config.ts";
+import { contextModule } from "../../../src/contracts/context.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { docmodelModule } from "../../../src/contracts/docmodel.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
+import { exportModule } from "../../../src/contracts/export.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
+import { mentionModule } from "../../../src/contracts/mention.ts";
+import { modelModule } from "../../../src/contracts/model.ts";
+import { projectModule } from "../../../src/contracts/project.ts";
+import { taskModule } from "../../../src/contracts/task.ts";
+import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
+
+export interface StandIn {
+  readonly asked: { readonly request: string; readonly ask: Handoff["ask"] }[];
+  say(whole: string): void;
+  finish(): void;
+}
+const standIn = contract({ id: "standin", gives: [give(drivers, { id: "standin.driver", feature: "agent.request", data: { agent: BUILT_IN } })] });
+
+/** The program that would answer: the words come from the walk, by `window.standIn`, and the real answer writer puts them in their place. */
+const driver = implement(standIn, context => {
+  let writer: Promise<Answering> | undefined, now: { draft: Draft; end(why: Promise<Why | null>): void } | undefined;
+  context.items(answering, ([item]) => { writer = item?.load(); });
+  const page: StandIn = { asked: [], say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
+  Object.assign(globalThis, { standIn: page });
+  return { gives: { "standin.driver": {
+    terms: async () => ({ model: "stand-in", thinking: null, account: "nobody", destination: "nowhere.example", seal: "s", source: "1" }),
+    async run(handoff: Handoff) {
+      const draft = (await writer!).begin(handoff);
+      page.asked.push({ request: handoff.request, ask: handoff.ask });
+      const { promise, resolve } = Promise.withResolvers<Why | null>();
+      now = { draft, end: resolve };
+      handoff.signal.addEventListener("abort", () => resolve(null), { once: true });
+      return promise;
+    },
+  } } };
+});
+
+export const modules: readonly Module[] = [
+  { of: agentModule, load: () => import("../../../src/modules/agent/index.ts") },
+  { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
+  { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
+  { of: commentModule, load: () => import("../../../src/modules/comment/wire.ts") },
+  { of: config, load: () => import("../../../src/modules/config/main.ts") },
+  { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
+  { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+  { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+  { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: exportModule, load: () => import("../../../src/modules/export/settings.ts") },
+  { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+  { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
+  { of: modelModule, load: () => import("../../../src/modules/model/index.ts") },
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
+  { of: standIn, load: async () => ({ default: driver }) },
+  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+];

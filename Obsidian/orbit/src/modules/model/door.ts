@@ -1,0 +1,228 @@
+import { checkAccount, type Keys } from "../../contracts/auth.ts";
+import type { HostRefusalReason, ModelAnswer, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
+import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type Terms } from "../../contracts/model.ts";
+import { net } from "../../contracts/services.ts";
+import { digest, Refusal, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
+import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason, SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
+import type { Plan, Wanted } from "./selection.ts";
+import { Flow, formats, outgoing } from "./transport.ts";
+
+const MOST_ANSWER_BYTES = 64_000_000;
+const utf8 = new TextEncoder();
+const wholeCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+export interface Standing { readonly terms: Terms | null; readonly plan: Plan | null; readonly blocked: Blocked | null }
+export interface Rules<Known> {
+  known(): Promise<Known>;
+  stands(look: Look, known: Known, wanted: Wanted & { readonly seal?: string | undefined }): Standing;
+}
+type Count = Of<typeof settleRequest.input>["used"];
+
+const reasons: Readonly<Record<string, HostRefusalReason>> = {
+  "accounts-off": "no-account", "accounts-unreadable": "no-account", "account-gone": "no-account",
+  "account-missing": "no-key", "account-unchecked": "not-checked", "account-refused": "key-refused",
+  "model-gone": "gone", "no-level": "level", "unsupported-thinking-level": "level",
+  "image-attachment-unsupported": "pictures", "too-many-images-per-message": "pictures", "too-many-images-per-request": "pictures",
+  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest", "output-token-limit-exceeded": "longest",
+  "usage-off": "month-limit", "no-address": "not-registered", off: "net-off",
+};
+const reasonOf = (code: string): HostRefusalReason => isHostRefusalReason(code) ? code : reasons[code] ?? "broken";
+const keyReasons: Readonly<Record<string, HostRefusalReason>> = {
+  gone: "no-account", leaving: "no-account", changed: "changed", elsewhere: "changed", "no-keychain": "no-keychain",
+  refused: "key-refused", "turned-away": "key-refused", missing: "no-key", keychain: "no-key", "not-kept": "no-key",
+};
+
+const refusedWith: Readonly<Record<number, HostRefusalReason>> = {
+  400: "refused", 401: "key-refused", 402: "used-up", 403: "refused", 404: "gone", 413: "too-large", 422: "refused", 429: "used-up",
+};
+const doubtsKey = new Set([400, 401, 403]);
+
+const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模型的请求已经结束。", en: "The request to the model has ended." });
+const unsupported = (provider: string) => new Refusal("unsupported-provider", {
+  zh: `AlphainO 还不能用 ${provider} 的模型回答，所以不会发送。请换一家的模型。`,
+  en: `AlphainO can't answer with models of ${provider} yet, so nothing is sent. Choose a model of another provider.`,
+});
+const notFor = ({ by }: Look, refuses: typeof reserveRequest.refuses | typeof settleRequest.refuses): void => {
+  if (by.agent) throw new Refusal("not-allowed", refuses["not-allowed"]);
+};
+const keyOf = (request: string, exchange: string) => `exchange:${digest(JSON.stringify([request, exchange]))}` as const;
+
+export function usedIn(look: Look, now: number): number {
+  const month = localDay(now).slice(0, 7);
+  let used = 0;
+  for (const { day, cost } of look.all(exchanges)) if (day.startsWith(month)) used += cost;
+  return used;
+}
+function leftOf(look: Look, request: string, { answer }: Terms): number {
+  if (answer === null) return Infinity;
+  let left = answer;
+  for (const row of look.all(exchanges)) if (row.request === request) left -= row.written;
+  return left;
+}
+
+export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>) {
+  let keys: Keys | undefined;
+
+  const allowed = ({ terms, plan, blocked }: Standing): { readonly terms: Terms; readonly plan: Plan } => {
+    if (blocked) throw new Refusal(reasonOf(blocked.why), blocked.says);
+    const { providerId: provider, api, maxTokens } = plan!.handle;
+    if (!maxTokens || !formats[api as keyof typeof formats] || !SUPPORTED_WORKER_ROUTES.some(one => one.provider === provider && one.api === api && one.methods.includes("api-key"))) {
+      throw unsupported(plan!.providerName);
+    }
+    return { terms: terms!, plan: plan! };
+  };
+  const find = async (wanted: Wanted & { readonly seal?: string }, signal: AbortSignal) => {
+    const all = await known();
+    if (signal.aborted) throw ended("stopped");
+    return allowed(stands(context, all, wanted));
+  };
+
+  const door: ModelDoor = {
+    async terms({ model, level }: ModelWanted, signal) {
+      return (await find({ model, level }, signal)).terms;
+    },
+
+    async open({ request, seal, model, level, signal, reply }): Promise<ModelAnswer> {
+      const until = AbortSignal.any([signal, context.signal]);
+      const { terms, plan } = await find({ model, level, seal }, until), { handle, payer } = plan;
+      if (leftOf(context, request, terms) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
+      const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[handle.api as keyof typeof formats]!;
+      const longest = Math.min(terms.answer ?? Infinity, handle.maxTokens!);
+      const route = { handle: `handle:${digest(JSON.stringify([request, seal]))}`, model: terms.model, level: terms.level, longest, method: payer.method };
+      const flows = new Map<string, Flow>(), open = new Set<Promise<void>>(), counts: Promise<void>[] = [];
+      let closed = false;
+
+      const count = (exchange: string, used: Count) => {
+        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used }); }).catch(() => undefined);
+        counts.push(done);
+        return done;
+      };
+
+      const send = async ({ exchangeId, ...event }: WorkerModelSend, flow: Flow) => {
+        const scope = AbortSignal.any([until, flow.stop.signal]);
+        const say = (message: WorkerStreamReply) => { if (!flow.silent) reply(message); };
+        let asksKey = false, reserved = false, left = false, cut = () => {};
+        try {
+          const body = event.handle === route.handle && event.model === route.model && event.api === handle.api ? outgoing(format, event.body) : null;
+          if (!body) throw ended("not-allowed");
+          const bytes = utf8.encode(event.body).byteLength;
+          if (bytes > (handle.inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
+          if (!keys) throw ended("no-keychain");
+          asksKey = true;
+          await keys.use({ account: payer.account, revision: payer.revision, address: terms.destination }, async (signIn, live) => {
+            asksKey = false;
+            try {
+              const web = context.use(net);
+              live.throwIfAborted();
+              const { longest } = await context.work.run({ keys: ["reserve"], lane: "now" }, async caller => {
+                live.throwIfAborted();
+                return (await caller.call(reserveRequest, { ...wanted, request, exchange: exchangeId, bytes, asked: body.asked })).out;
+              });
+              reserved = true;
+              cut = context.live(consents, { where: one => one.account === terms.account && one.model === terms.model }, rows => {
+                if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
+              });
+              if (![...context.all(consents)].some(one => one.account === terms.account && one.model === terms.model && one.notice === terms.notice)) {
+                throw ended("consent");
+              }
+              live.throwIfAborted();
+              const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
+              left = true;
+              const answer = await web.open({
+                url: terms.destination + format.query, method: "POST", body: body.within(longest), most: MOST_ANSWER_BYTES, why: reserveRequest.id,
+                headers: { "content-type": "application/json", accept: "text/event-stream", ...headers, ...signIn },
+              }, live).catch((error: unknown) => {
+                left = (error as { readonly sent?: unknown }).sent !== false;
+                throw ended(left ? "broken" : error instanceof Refusal && error.code === "off" ? "net-off" : web.online ? "unreachable" : "offline");
+              });
+              const type = answer.headers["content-type"] ?? "", refused = refusedWith[answer.status];
+              if (refused) {
+                left = false;
+                if (doubtsKey.has(answer.status)) context.work.once(`check:${payer.account}`, "now", async caller => { await caller.call(checkAccount, { account: payer.account }); });
+                throw ended(refused);
+              }
+              if (answer.status !== 200 || !type.startsWith("text/event-stream")) throw ended("broken");
+              say({ kind: "status", exchangeId, status: 200, contentType: type });
+              await flow.carry(exchangeId, answer.out, say, live).catch(() => { throw ended("broken"); });
+            } catch (error) {
+              throw live.aborted && live.reason instanceof Refusal ? live.reason : error;
+            }
+          }, scope);
+        } catch (error) {
+          if (reserved && !left) await count(exchangeId, null);
+          const said = error instanceof Refusal ? error.code : "broken";
+          const reason = until.aborted ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
+          say({ kind: "no", exchangeId, reason });
+        } finally {
+          cut();
+          flow.stop.abort();
+        }
+      };
+
+      return {
+        route,
+        take(event) {
+          const flow = flows.get(event.exchangeId);
+          switch (event.kind) {
+            case "send": {
+              if (closed || flow) return;
+              const next = new Flow(), done = send(event, next);
+              flows.set(event.exchangeId, next);
+              open.add(done);
+              done.then(() => open.delete(done), () => undefined);
+              return;
+            }
+            case "read": return flow?.read(event.bytes);
+            case "abort":
+              if (flow) flow.silent = true;
+              return flow?.stop.abort();
+            case "used": {
+              const { usage, evidence } = event;
+              if (!flow?.whole || usage.status !== "known" || !evidence.streamComplete) return;
+              const { read, reread, cacheWrite, written, thinking, costMicrodollars: cost } = usage;
+              if (![read, reread, cacheWrite, written, thinking].every(wholeCount) || read + reread + cacheWrite < 1 || written < 1 || thinking > written || (cost !== null && !wholeCount(cost))) return;
+              count(event.exchangeId, { read, reread, cacheWrite, written, cost });
+            }
+          }
+        },
+        async close() {
+          closed = true;
+          for (const flow of flows.values()) flow.stop.abort();
+          await Promise.allSettled(open);
+          await Promise.allSettled(counts);
+          await Promise.all([...open, ...counts]);
+        },
+      };
+    },
+  };
+
+  return {
+    door,
+    keyed: (given: Keys) => { keys = given; },
+    reserve: {
+      look: known,
+      do(tx: Tx, { request, exchange, bytes, asked, ...wanted }: Of<typeof reserveRequest.input>, all: Known) {
+        const { refuses } = reserveRequest;
+        notFor(tx, refuses);
+        const { terms, plan: { handle } } = allowed(stands(tx, all, wanted)), { account, model, dearest, month } = terms;
+        const key = keyOf(request, exchange);
+        if (tx.get(exchanges, key)) throw new Refusal("stopped", refuses.stopped);
+        const longest = Math.min(asked, leftOf(tx, request, terms), handle.maxTokens!);
+        if (longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
+        const read = Math.min(bytes, handle.contextWindow ?? Infinity), cost = Math.ceil(read * dearest.read + longest * dearest.written);
+        if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
+        tx.create(exchanges, { request, account, day: localDay(context.now()), model, read, reread: 0, cacheWrite: 0, written: longest, cost, counted: false }, { key });
+        return { longest };
+      },
+    },
+    settle(tx: Tx, { request, exchange, used }: Of<typeof settleRequest.input>): void {
+      notFor(tx, settleRequest.refuses);
+      const key = keyOf(request, exchange), row = tx.get(exchanges, key);
+      if (!row || row.counted) return;
+      if (used && (used.written < 1 || used.read + used.reread + used.cacheWrite < 1 || (row.cost > 0 && used.cost === null))) return;
+      const { cost, ...tokens } = used ?? { read: 0, reread: 0, cacheWrite: 0, written: 0, cost: 0 };
+      tx.change(exchanges, key, { ...tokens, cost: cost ?? row.cost, counted: true });
+    },
+  };
+}

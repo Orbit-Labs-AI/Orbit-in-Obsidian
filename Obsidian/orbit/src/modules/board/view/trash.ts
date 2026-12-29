@@ -6,7 +6,7 @@ import { dayWords } from "./rows.ts"
 
 export const words = {
   title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"], state: ["状态", "Status"], who: ["谁删除的", "Deleted by"], day: ["删除的日期", "Deleted on"],
-  deleted: ["{n} 项已删除", "{n} deleted"], older: ["显示更早删除的", "Show older ones"], empty: ["回收站是空的", "The trash is empty"],
+  deleted: ["{n} 项已删除", "{n} deleted"], older: ["显示更早删除的", "Show older ones"], empty: ["回收站是空的", "The trash is empty"], unknown: ["未知", "Unknown"],
 } as const satisfies Record<string, Words>
 
 export const TRASH_STEP = 200
@@ -20,12 +20,12 @@ export const Trash = component({
   const { board } = ui.props.peek()
   const facts: readonly Fact<InTrash>[] = [
     { id: "state", name: words.state, width: 120, draw: row => pair(statuses[row.status]) },
-    { id: "who", name: words.who, width: 140, draw: ({ by }) => by && asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent } : { to: "person", person: by.person })) },
-    { id: "day", name: words.day, width: 124, end: true, draw: row => dayWords(localDay(row.at), board.today.value) },
+    { id: "who", name: words.who, width: 140, draw: ({ by }) => by ? asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent } : { to: "person", person: by.person })) : board.alone ? null : words.unknown },
+    { id: "day", name: words.day, width: 124, end: true, draw: row => row.at ? dayWords(localDay(row.at), board.today.value) : words.unknown },
   ]
   const own = {
     label: words.title, place: "board/trash", facts, empty: words.empty, id: (row: InTrash) => row.key, name: (row: InTrash) => row.title, parent: (row: InTrash) => row.parent, sign: (row: InTrash) => h(StateMark, { state: row.status, words: "none" }), onOpen: (row: InTrash) => board.open(row),
-    actions: (row: InTrash) => row.may ? [{ id: "restore", icon: "archive-restore", label: words.restore, onPress: ({ event }: From) => board.restore(row, event) }] : [],
+    actions: (row: InTrash) => board.mayRestore(row) ? [{ id: "restore", icon: "archive-restore", label: words.restore, onPress: ({ event }: From) => board.restore(row, event) }] : [],
   }
   return () => {
     const found = board.inTrash.value

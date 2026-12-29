@@ -11,6 +11,7 @@ import { Page, type Rival } from "../../../src/modules/detail/page.ts";
 import { controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -500,7 +501,7 @@ test("what two devices wrote without knowing of each other stands there in both 
   deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
   const { title, description } = seen as Record<string, Rival>;
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
-  deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
+  deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
   for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
@@ -779,4 +780,17 @@ test("the word for the state offers only states; Delete stands in All actions al
   const one = await alone(), [key] = await one.make({ title: "One" }) as [TaskKey], page = await one.open(key), view = viewOf(one, page), of = (lines: readonly { readonly id: string; readonly section?: string }[]) => lines.filter(line => line.id === "detail.delete").map(line => line.section);
   deepStrictEqual([of(view.states() as never), of(view.rare() as never)], [[], ["danger"]]);
   ok(view.states().length > 2);
+});
+
+test("unknown writers and times say unknown in a team and never mention others alone", async () => {
+  const solo = await alone(), [sKey] = await solo.make({ title: "Solo" }) as [TaskKey], sView = viewOf(solo, await solo.open(sKey));
+  const unknownStamp = { act: "a.1", n: 1, device: null, old: { from: "dev23", place: "old.md", broughtBy: { person: "gh-bob" } } };
+  const datedUnknown = { ...unknownStamp, at: "2027-01-05T09:30:00Z" };
+  deepStrictEqual(sView.wrote(unknownStamp), ["未知", "unknown"]);
+  ok(!sView.wrote(datedUnknown)[1]!.includes("unknown"));
+  ok(!sView.wrote(datedUnknown)[1]!.includes("gh-bob"));
+  const { a } = await pair(), [tKey] = await a.make({ title: "Team" }) as [TaskKey], tView = viewOf(a, await a.open(tKey));
+  deepStrictEqual(tView.wrote(unknownStamp), ["未知", "unknown"]);
+  ok(tView.wrote(datedUnknown)[1]!.startsWith("unknown, "));
+  ok(!tView.wrote(datedUnknown)[1]!.includes("gh-bob"));
 });

@@ -31,7 +31,7 @@ test("blocksSuggestFile suppresses stand-in file on slash commands and footnotes
   assert.equal(blocksSuggestFile("plain words"), false);
 });
 
-test("sanitizeEditorMenu allowlists only built-in Obsidian text/link items and strips third-party, file, Bases and create items", () => {
+test("sanitizeEditorMenu allowlists only built-in Obsidian text/link items and strips third-party, file, Bases and create items", { tags: ["editor.live-field"] }, () => {
   const withWarning = {
     section: "clipboard",
     icon: "lucide-copy",

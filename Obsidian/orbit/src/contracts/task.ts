@@ -405,7 +405,7 @@ export const getTask = operation({
 
     fields: orNull(shape({
       title, description: shape({ text: text(limits.firstWords), more: flag({ zh: "还有，用 task.get-description", en: "There is more: task.get-description" }) }), status: one(statuses), priority,
-      start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000)), archived: flag(), created: moment(), private: flag(),
+      start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000)), archived: flag(), created: orNull(moment()), private: flag(),
     })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
@@ -467,7 +467,7 @@ export const listTasks = operation({
 
 const deletedBy = shape({ person, agent: orNull(agent) });
 const inTrash = shape({
-  key: task, title: text(limits.title), status: one(statuses), revision: text<Revision>(1_600, { zh: "恢复时作为 expect 交回", en: "Give it back as expect when you restore it" }), at: moment({ zh: "删除的时间", en: "When it was deleted" }),
+  key: task, title: text(limits.title), status: one(statuses), revision: text<Revision>(1_600, { zh: "恢复时作为 expect 交回", en: "Give it back as expect when you restore it" }), at: orNull(moment({ zh: "删除的时间", en: "When it was deleted" })),
   by: orNull(deletedBy, { zh: "谁删除的；个人空间里由本人删除的不写", en: "Who deleted it; null in a personal workspace unless it was an agent" }),
   parent: orNull(task, { zh: "同一次删除的父任务", en: "Its parent, if that was deleted in the same step" }),
   along: list(shape({ key: task, revision: text<Revision>(1_600) }), limits.atOnce, { zh: "同一次删除的子任务，可以一起恢复", en: "Subtasks deleted in the same step, which can come back with it" }),

@@ -1,6 +1,8 @@
 import {
   collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
+  type Gesture,
 } from "../kernel/index.ts";
+import { triggers } from "./editor.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
 
@@ -151,7 +153,9 @@ export function asks({ key, asker, words, names, to, about, answer }: Instructio
 
 export const TRIGGER = "mention.at";
 export interface Picked extends Span { readonly trigger: string; readonly value: string; readonly text: string }
-export interface Choice { readonly target: Target; readonly wish: Wish; readonly ask: boolean }
+export type Taken = Target | { readonly to: "file"; readonly path: string };
+export interface Choice { readonly target: Taken; readonly wish: Wish; readonly ask: boolean }
+export const noWish: Wish = { model: null, thinking: null };
 
 export interface Part extends Span { readonly kind: string; readonly embed?: boolean; readonly address?: string }
 export interface Syntax<Block extends { readonly kind: string }> {
@@ -171,7 +175,7 @@ const GOES_ON = new RegExp(String.raw`^(?!${CJK})(?:${MORE_OF_NAME}|\p{M})`, "u"
 const overlap = (a: Span, b: Span): boolean => a.from < b.to && b.from < a.to;
 const within = (inner: Span, outer: Span): boolean => outer.from <= inner.from && inner.to <= outer.to;
 
-function choiceOf(value: string): Choice | null {
+export function choiceOf(value: string): Choice | null {
   try {
     const { target, wish, ask } = JSON.parse(value) as Partial<Choice>;
     if (!target || typeof target.to !== "string") return null;
@@ -233,6 +237,7 @@ export interface Send extends Instruction {
   readonly source: Key | null;
   readonly at: string;
   readonly signal?: AbortSignal;
+  readonly press?: Gesture | undefined;
   leave(): Promise<unknown>;
 }
 
@@ -247,7 +252,7 @@ export interface Unfinished { readonly sending: Sending; readonly open: readonly
 
 export interface Asker {
   send(from: Send): Promise<Outcome | Stopped>;
-  again(key: string, signal?: AbortSignal): Promise<Outcome | Stopped>;
+  again(key: string, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
   unfinished(): Promise<readonly Unfinished[]>;
 }
@@ -348,5 +353,8 @@ export const mentionModule = contract({
   collections: [sendings],
   operations: { settleSending, storeSending },
   points: [asking],
-  gives: [give(asking, { id: "mention.asker", feature: "mention.ask", data: {} })],
+  gives: [
+    give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
+    give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
+  ],
 });

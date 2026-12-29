@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Handoff, Why } from "../../../src/contracts/agent.ts";
+import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
+import { commentOf, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import type { Key } from "../../../src/kernel/index.ts";
+import { TASK } from "./bench.ts";
+import { Desk, no, refused, TEXT } from "./desk.ts";
+
+test("the answer to a question in a comment stands once in its thread, under the name of the agent and this run", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), sent = await desk.ask(question);
+  const [answer, more] = desk.by(TEXT), [handoff] = desk.program.runs;
+  assert.ok(answer && !more);
+  assert.equal(answer.comment, commentOf(`${sent.ask.request}/reply`));
+  assert.equal(answer.after, question);
+  assert.equal(answer.thread, desk.orbit.me.get(comments, question)?.thread);
+  assert.deepEqual(answer.$.made.by, { person: "ada", agent: { id: "alphaino", model: "small-1", session: handoff!.run } });
+  assert.deepEqual([desk.state(sent), desk.row(sent.ask.request)?.answer, desk.ends], [["answered", null], answer.comment, [null]]);
+  assert.equal(desk.kept(sent), undefined);
+});
+
+test("a question on a task gets its answer in the comments of the task, and one in a resolved thread opens it again", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open();
+  await desk.ask(TASK);
+  const [answer] = desk.by(TEXT);
+  assert.equal(desk.orbit.me.get(threads, answer!.thread!)?.on, TASK);
+  const other = await new Desk().open(), question = await other.question(), thread = other.orbit.me.get(comments, question)!.thread!;
+  await other.soon(other.orbit.me.call(resolveThread, { thread }, { expect: other.orbit.me.get(threads, thread)!.$.revision }));
+  await other.ask(thread);
+  assert.deepEqual([other.by(TEXT).length, other.orbit.me.get(threads, thread)?.resolved ?? null], [1, null]);
+});
+
+test("a crash at any write leaves one answer or a kept one, never two, and nothing is written by opening again", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const outcomes = new Set<string>();
+  for (let left = 0; left < 40; left++) {
+    const desk = await new Desk().open(), question = await desk.question();
+    const gate = Promise.withResolvers<void>();
+    desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(TEXT); await gate.promise; return desk.end(draft); };
+    const sent = await desk.ask(question);
+    desk.device.fuse.left = left;
+    gate.resolve();
+    await desk.pass();
+    if (!desk.device.fuse.dead) { outcomes.add("done"); break; }
+    desk.device.cut("power");
+    await desk.open();
+    const there = desk.by(TEXT).length, kept = desk.kept(sent);
+    assert.ok(there <= 1);
+    if (there) {
+      assert.equal(kept, undefined, `after ${left}`);
+    } else if (kept) {
+      assert.deepEqual([kept.state, kept.text], ["kept", TEXT]);
+      const { seen } = await desk.look(sent);
+      assert.equal(await desk.place(sent, seen!), desk.by(TEXT)[0]!.comment);
+      assert.equal(desk.by(TEXT).length, 1);
+    }
+    outcomes.add(there ? "written" : kept ? "kept" : "nothing");
+  }
+  assert.deepEqual([...outcomes].sort(), ["done", "kept", "nothing", "written"]);
+});
+
+test("without the right to write, the answer is kept with the reason, and one click writes it once the right is back", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.gate.may = no;
+  const sent = await desk.ask(question);
+  assert.deepEqual([desk.by(TEXT).length, desk.state(sent), desk.ends], [0, ["failed", "not-placed"], ["not-placed"]]);
+  const view = await desk.look(sent);
+  assert.deepEqual([view.text, view.why, view.says?.en, view.whole], [TEXT, "refused", "No right", true]);
+  await assert.rejects(desk.place(sent, view.seen!), refused("unplaced"));
+  assert.equal(desk.kept(sent)?.says?.en, "No right");
+  desk.gate.may = () => ({ yes: true });
+  await desk.place(sent, view.seen!);
+  assert.deepEqual([desk.by(TEXT).length, desk.by(TEXT)[0]!.$.made.by?.agent?.id, desk.kept(sent)], [1, "alphaino", undefined]);
+  await assert.rejects(desk.place(sent, view.seen!), refused("no-answer"));
+});
+
+test("a place that refuses keeps the answer: a private target, a thread that is gone, somebody else's words under the key", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
+  const hidden = await new Desk().open(), question = await hidden.question();
+  hidden.gate.privacy = "private";
+  const sent = await hidden.ask(question);
+  assert.deepEqual([hidden.by(TEXT).length, hidden.state(sent)[1], hidden.kept(sent)?.why], [0, "not-placed", "refused"]);
+  const gone = await new Desk().open(), lost = await gone.ask("comment:nowhere" as Key);
+  assert.deepEqual([gone.by(TEXT).length, gone.kept(lost)?.text], [0, TEXT]);
+  const taken = await new Desk().open(), asked = await taken.question(), request = taken.request({ about: [{ on: { to: "item", item: asked }, seen: null, words: null, why: "here" }] });
+  await taken.soon(taken.orbit.me.call(createComment, { on: { item: TASK }, text: TEXT, comment: commentOf(`${request.ask.request}/reply`) }));
+  await taken.send(request);
+  await taken.pass();
+  assert.deepEqual([taken.by(TEXT).length, taken.by(TEXT)[0]!.$.made.by?.agent, taken.state(request), taken.kept(request)?.text], [1, undefined, ["failed", "not-placed"], TEXT]);
+});
+
+test("Stop keeps what had been said and writes nothing, also when the program goes on", { tags: ["agent.answer-in-note", "agent.stop"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), gate = Promise.withResolvers<void>();
+  desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say("Twelve la"); await gate.promise; draft.say(TEXT); return desk.end(draft); };
+  const sent = await desk.ask(question);
+  await desk.soon(desk.port().stop(sent.ask.request));
+  gate.resolve();
+  await desk.pass();
+  assert.deepEqual([desk.by(TEXT).length, desk.by("Twelve la").length, desk.state(sent)[0]], [0, 0, "stopped"]);
+  const view = await desk.look(sent);
+  assert.deepEqual([view.text, view.whole], ["Twelve la", false]);
+  await desk.place(sent, view.seen!);
+  assert.deepEqual([desk.by("Twelve la").length, desk.state(sent)[0]], [1, "stopped"]);
+});
+
+test("only the live run of a request may answer: not a second draft, a past run or a made-up one", { tags: ["agent.once"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  let second: unknown, late: Promise<Why | null> | undefined;
+  desk.program.work = async handoff => {
+    const draft = desk.begin(handoff);
+    try { desk.begin(handoff); } catch (error) { second = error; }
+    draft.say(TEXT);
+    await desk.end(draft);
+    late = draft.finish();
+    return null;
+  };
+  await desk.ask(question);
+  assert.ok(refused("over")(second));
+  assert.equal(await late, null);
+  const [past] = desk.program.runs, signal = new AbortController().signal;
+  for (const handoff of [past!, { ...past!, signal }, { ...past!, signal, run: "run:other" as Handoff["run"] }]) assert.throws(() => desk.answering.begin(handoff), refused("over"));
+  assert.equal(desk.by(TEXT).length, 1);
+});
+
+test("a kept answer moves only by a click on what was seen; nobody else can record or place one", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.gate.may = no;
+  const sent = await desk.ask(question), { request } = sent.ask, { seen } = await desk.look(sent);
+  desk.gate.may = () => ({ yes: true });
+  await assert.rejects(desk.soon(desk.orbit.me.call(placeAnswer, { request, seen: seen! })), refused("person-only"));
+  await assert.rejects(desk.place(sent, "other"), refused("moved"));
+  await assert.rejects(desk.soon(desk.orbit.me.call(keepAnswer, { request, as: { text: "Other words", whole: true, state: "kept", agent: { id: "alphaino", model: null, session: null }, session: "", to: null, why: null, says: null } })), refused("not-allowed"));
+  const twice = await Promise.allSettled([desk.place(sent, seen!), desk.place(sent, seen!)]);
+  assert.deepEqual(twice.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(desk.by(TEXT).length, 1);
+});
+
+test("what a person throws away is gone from this device", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.gate.may = no;
+  const sent = await desk.ask(question);
+  await desk.soon(desk.orbit.me.call(dropAnswer, { request: sent.ask.request }, { expect: desk.kept(sent)!.$.revision }));
+  assert.equal(desk.kept(sent), undefined);
+  await assert.rejects(desk.look(sent), refused("no-answer"));
+});
+
+test("views follow the growing words, and one that fails disturbs neither the run nor the others", { tags: ["agent.progress"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), shown: (string | null)[] = [];
+  desk.program.work = async handoff => {
+    const draft = desk.begin(handoff);
+    desk.answering.follow(handoff.request, () => { throw new Error("a broken view"); });
+    const stop = desk.answering.follow(handoff.request, whole => shown.push(whole));
+    draft.say("Twelve");
+    draft.say(TEXT);
+    const end = await desk.end(draft);
+    draft.say("too late");
+    queueMicrotask(stop);
+    return end;
+  };
+  await desk.ask(question);
+  assert.deepEqual(shown.slice(0, 3), ["", "Twelve", TEXT]);
+  assert.ok(!shown.includes("too late"));
+  assert.equal(desk.by(TEXT).length, 1);
+  assert.ok(desk.orbit.problems.some(({ error }) => error instanceof Error && error.message === "a broken view"));
+});
+
+test("an empty answer is no answer", { tags: ["agent.progress"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(" \n"); return desk.end(draft); };
+  const sent = await desk.ask(question);
+  assert.deepEqual([desk.state(sent), desk.all().length, desk.kept(sent)], [["failed", "no-answer"], 1, undefined]);
+});
+
+test("closing Orbit in the middle keeps what had been said, and nothing is written at the next start", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), never = Promise.withResolvers<Why | null>();
+  desk.program.work = handoff => { desk.begin(handoff).say("Twelve la"); return never.promise; };
+  const sent = await desk.ask(question);
+  await desk.soon(desk.orbit.leaving());
+  await desk.again();
+  assert.deepEqual([desk.by("Twelve la").length, desk.kept(sent)?.text, desk.kept(sent)?.why, desk.kept(sent)?.whole], [0, "Twelve la", "broken", false]);
+});
+
+test("a first start that fails neither hangs nor answers for the next request", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), work = desk.program.work;
+  desk.program.work = async handoff => { desk.begin(handoff).say("Twelve la"); throw new Error("the store can't be opened"); };
+  const first = await desk.ask(question);
+  assert.deepEqual([desk.state(first), desk.kept(first)?.why], [["failed", "unavailable"], "broken"]);
+  desk.program.work = work;
+  const second = await desk.question("And now? @AlphainO", "again"), request = desk.request({ key: "again", about: [{ on: { to: "item", item: second }, seen: null, words: null, why: "here" }] });
+  await desk.send(request);
+  await desk.pass();
+  assert.deepEqual([desk.state(request), desk.by(TEXT).map(({ after }) => after), desk.kept(first)?.text], [["answered", null], [second], "Twelve la"]);
+});
+
+test("one press takes the answer back out of the thread, and a reply that was written since stays", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), sent = await desk.ask(question);
+  const [answer] = desk.by(TEXT), thread = answer!.thread!;
+  await desk.soon(desk.orbit.me.call(replyTo, { thread, text: "Thank you" }));
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  assert.equal(desk.by(TEXT).length, 1);
+  await desk.soon(undo!(desk.orbit.press()));
+  assert.deepEqual([desk.by(TEXT).length, desk.by("Thank you").length], [0, 1]);
+  assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});

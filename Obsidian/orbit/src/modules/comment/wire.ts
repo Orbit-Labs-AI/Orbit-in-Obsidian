@@ -1,10 +1,14 @@
 import { commentRefusals, commentWindowDialog } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { fields } from "../../contracts/editor.ts";
+import { asking, type Asker } from "../../contracts/mention.ts";
+import { tasks } from "../../contracts/task.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
+import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import { state } from "../../ui/index.ts";
-import { createCommentModule, type TargetPrivacy } from "./index.ts";
+import { taskBarrier } from "./rules.ts";
+import { createCommentModule } from "./index.ts";
 import { commentWindow, drawWindow, type WindowInput } from "./window/index.ts";
 
 const noteNameOf = (path: string): string => {
@@ -21,18 +25,7 @@ const dialogInput = (input: WindowInput): Record<string, Json> => {
   return payload;
 };
 
-export function classifyTarget(
-  workspace: Context["workspace"] | undefined,
-  register: FileRegister | undefined,
-  target: Key | null,
-): TargetPrivacy {
-  if (workspace?.kind !== "solo" || !register) return "unknown";
-  if (target === null) return "shared";
-  if (!target.startsWith("file:")) return "unknown";
-  const info = register.about(target as FileKey);
-  if (info.is !== "here" || !info.path) return "unknown";
-  return "shared";
-}
+export { classifyTarget };
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
   let register: FileRegister | undefined;
@@ -41,7 +34,13 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   let generation = 0;
   let readySettled = false;
   let resolveReady: (() => void) | undefined;
-  const registerTick = state(0);
+  const registerTick = state(0), asker = state<Asker | null>(null);
+  let asked = 0;
+  context.items(asking, ([one]) => {
+    const turn = ++asked;
+    if (!one || one.code) { asker.value = one?.code ?? null; return; }
+    void one.load().then(code => { if (turn === asked && !context.signal.aborted) asker.value = code; });
+  });
 
   const markReady = () => {
     if (readySettled) return;
@@ -151,12 +150,20 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return drawWindow({
       host: screen.host ?? ui.host,
       fields: boundFields,
+      asker,
+      fileOf: path => keyFor(path, ui),
       about,
       same,
     })(screen, stay);
   };
 
-  return createCommentModule({ window: pane, draw, privacy, same })(context, caller);
+  return createCommentModule({
+    window: pane, draw, privacy, same,
+    checkTask(key, look) {
+      const reason = taskBarrier(context.workspace, key, look.get(tasks, key));
+      if (reason) throw new Refusal("private", reason);
+    },
+  })(context, caller);
 };
 
 export default wireCommentModule;

@@ -1,9 +1,20 @@
 import { commentOf, draftOf, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import type { Task, TaskKey } from "../../contracts/task.ts";
+import { classifyTarget, type TargetWorkspace } from "../../shared/privacy.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 
 export { commentOf, draftOf, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
+
+export function taskBarrier(workspace: TargetWorkspace, key: TaskKey, row: Task | undefined) {
+  if (classifyTarget(workspace, undefined, key, () => !!row && !row.$.private) !== "shared") {
+    return workspace.kind === "team"
+      ? { zh: "团队工作区暂时不能在任务中发表评论", en: "Task comments aren’t available in team workspaces yet" }
+      : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the discussion." };
+  }
+  return row?.$.made.old ? { zh: "旧版任务只能查看已有讨论", en: "Discussions on tasks from earlier versions are read-only" } : null;
+}
 
 export function isDurableKey(value: string): value is Key {
   if (!DURABLE_KEY.test(value) || value.length > 400) return false;
@@ -35,7 +46,7 @@ const sameComment = (
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -46,8 +57,8 @@ const sameComment = (
 ): boolean =>
   !isOld(comment.$.made)
   && (!comment.$.open || !unsettled({ $: { open: comment.$.open } }, ["thread", "after", "said"]))
-  && comment.$.made.by.person === now.by.person
-  && comment.$.made.by.agent?.id === now.by.agent?.id
+  && comment.$.made.by?.person === now.by.person
+  && comment.$.made.by?.agent?.id === now.by.agent?.id
   && comment.thread === now.thread
   && comment.after === now.after
   && canonical(comment.said) === canonical(now.said);
@@ -57,7 +68,7 @@ export function sameAgain(
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -118,13 +129,62 @@ export function namesFit({ text, names }: Said): boolean {
   );
 }
 
+export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
+
+export const isKnownPerson = (person: string | undefined): person is string =>
+  Boolean(person && person.trim() && person !== "unknown");
+
+export function myIdsFor(by: By, extra?: Iterable<string>): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (isKnownPerson(by.person)) ids.add(by.person);
+  if (extra) for (const id of extra) if (isKnownPerson(id)) ids.add(id);
+  return ids;
+}
+
+export function isMine(person: string | undefined, myIds: ReadonlySet<string>): boolean {
+  return isKnownPerson(person) && myIds.has(person);
+}
+
+export function checkDeleteRight(
+  record: { readonly $: { readonly made: MadeStamp } },
+  by: By,
+  myIds: ReadonlySet<string>,
+): DeleteRefusal | null {
+  const { made } = record.$;
+  if (isOld(made)) return "old-record";
+  if (!made.by || !isKnownPerson(made.by.person) || made.device === null) return "unknown-author";
+  if (!isMine(made.by.person, myIds)) return "not-yours";
+  if (by.agent && made.by.agent?.id !== by.agent.id) return "not-yours";
+  return null;
+}
+
+export function checkDeleteThreadRight(
+  thread: { readonly $: { readonly made: MadeStamp } },
+  threadComments: Iterable<{ readonly $: { readonly made: MadeStamp } }>,
+  by: By,
+  myIds: ReadonlySet<string>,
+): DeleteRefusal | null {
+  const head = checkDeleteRight(thread, by, myIds);
+  if (head) return head;
+  for (const row of threadComments) {
+    const problem = checkDeleteRight(row, by, myIds);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+export function hasDeletedUnseen(record: { readonly $: { readonly open: readonly Open[] } }): boolean {
+  return record.$.open.some(one => one.is === "deleted-unseen");
+}
+
 export function mayChange(
   comment: { readonly $: { readonly made: MadeStamp } },
   by: By,
   known: (old: By, device: string) => boolean = () => false,
   device?: string,
 ): boolean {
-  const made = comment.$.made;
+  const { made } = comment.$;
+  if (!made.by || made.device === null) return false;
   if ("old" in made && made.old) return !by.agent && known(made.by, made.device);
   if (made.by.person === "me" && (device === undefined || made.device !== device)) {
     return !by.agent && known(made.by, made.device);
@@ -135,13 +195,13 @@ export function mayChange(
 export type Standing =
   | { readonly is: "open" }
   | { readonly is: "resolved" }
-  | { readonly is: "resolved-unseen"; readonly by: By; readonly at: string };
+  | { readonly is: "resolved-unseen"; readonly by?: By; readonly at?: string };
 
 export function standingOf(thread: { readonly resolved: Thread["resolved"]; readonly $: { readonly open: readonly Open[] } }): Standing {
   if (thread.resolved) return { is: "resolved" };
   const asked = thread.$.open.find(one => one.is === "in-question" && one.field === "resolved" && one.value === true);
   return asked && "wrote" in asked
-    ? { is: "resolved-unseen", by: asked.wrote.by, at: asked.wrote.at }
+    ? { is: "resolved-unseen", ...asked.wrote.by && { by: asked.wrote.by }, ...asked.wrote.at !== undefined && { at: asked.wrote.at } }
     : { is: "open" };
 }
 

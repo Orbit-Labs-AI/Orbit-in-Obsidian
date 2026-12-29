@@ -42,7 +42,7 @@ export function withheld(terms: Terms, consents: readonly Consent[], seal?: stri
     `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
   const { limit, used } = terms.month;
   if (limit === 0) return null;
-  if (used === null) return blockedBy("usage-off",
+  if (used === null || !Number.isFinite(used) || used < 0) return blockedBy("usage-off",
     "Orbit 现在算不出本月用了多少，守不住每月费用上限，所以不会发送。", "Orbit can't tell now what this month has used and couldn't keep to its limit, so nothing is sent.");
   return used >= limit * 1_000_000 ? blockedBy("month-limit", `这台设备已经达到每月 ${limit} 美元的上限。`, `This device has reached its limit of $${limit} for the month.`) : null;
 }

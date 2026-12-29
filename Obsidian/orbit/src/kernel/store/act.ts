@@ -57,7 +57,8 @@ const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
 const valid = (id: unknown): id is string => typeof id === "string" && ID.test(id);
 const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(valid);
 const sum = (x: unknown): boolean => typeof x === "string" && /^[0-9a-f]{20}$/.test(x);
-const by = (x: unknown): boolean => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
+const by = (x: unknown): x is By => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
+export const namedAuthor = (x: unknown): x is By => by(x) && !!x.person.trim() && (!x.agent || !!x.agent.id.trim());
 const dated = (x: unknown): boolean => plain(x) && by(x.by) && typeof x.at === "string";
 const oldAuthor = (x: unknown): boolean => plain(x) && (x.by === undefined || by(x.by)) && (x.at === undefined || typeof x.at === "string");
 const isChange = (x: unknown): x is Change =>
