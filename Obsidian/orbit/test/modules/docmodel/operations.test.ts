@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getBlocks, getOutline, growingAnswers, intents, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
+import { dropIntent, getBlocks, getOutline, growingAnswers, intents, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { contract, give, implement, Refusal } from "../../../src/kernel/index.ts"
@@ -156,11 +156,11 @@ for (const how of ["killed", "power"] as readonly Cut[]) for (const moment of ["
 })
 
 test("what became of a write is told while another one is at work", { tags: ["docmodel.patch"] }, async () => {
-  const { one, run } = await deskWithRuns(), allows = [getBlocks, keepIntent, patchNote], ao = run("ao", allows), input = { file: DELTA, edits: [{ do: "insert" as const, text: "The answer." }], key: "k" }
+  const { one, run } = await deskWithRuns(), ao = run("ao"), input = { file: DELTA, edits: [{ do: "insert" as const, text: "The answer." }], key: "k" }
   one.pages.meanwhile = moment => { if (moment === "replaced") throw new Crash() }
   await assert.rejects(one.world.finish(ao.speaker.call(patchNote, input)))
   one.pages.meanwhile = () => {}
-  const [other, told] = await one.world.finish(Promise.all([run("bo", allows).speaker.call(patchNote, { file: DELTA, edits: [{ do: "insert", text: "Another one." }] }), ao.speaker.call(patchNote, { ...input, dryRun: true })]))
+  const [other, told] = await one.world.finish(Promise.all([run("bo").speaker.call(patchNote, { file: DELTA, edits: [{ do: "insert", text: "Another one." }] }), ao.speaker.call(patchNote, { ...input, dryRun: true })]))
   assert.ok(other.out.saved)
   assert.deepEqual([told.out.kept, told.out.already, told.out.saved], ["meant", true, true])
   await one.close()
@@ -345,3 +345,11 @@ test("conflict means that nobody can tell: Orbit ended while it wrote, and the n
   }
 })
 
+test("what docmodel notes for itself is no tool: no agent sees it or may call it, and a run needs no right to it", { tags: ["docmodel.patch"] }, async () => {
+  const { one, run } = await deskWithRuns(), ao = run("ao", [getBlocks, patchNote, keepIntent, dropIntent]).speaker
+  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "ao" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("docmodel.")).sort(), ["docmodel.get", "docmodel.get-outline", "docmodel.patch"])
+  assert.deepEqual([ao.may(keepIntent).yes, ao.may(dropIntent).yes], [false, false])
+  assert.ok((await one.world.finish(run("bo").speaker.call(patchNote, PUT))).out.saved)
+  assert.deepEqual([...one.orbit.me.all(intents)].map(({ state }) => state), ["saved"])
+  await one.close()
+})

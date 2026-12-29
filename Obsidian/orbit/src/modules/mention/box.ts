@@ -1,0 +1,195 @@
+import { whyNot } from "../../contracts/agent.ts";
+import { chats, turns, type TurnKey } from "../../contracts/alphaino.ts";
+import { comments, threads } from "../../contracts/comment.ts";
+import type { ComposerOptions } from "../../contracts/editor.ts";
+import {
+  aboutOf, canonical, namesOf, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
+  type Handle, type Known, type Recipient, type TermsShown, type Unfinished,
+} from "../../contracts/mention.ts";
+import { Refusal, type Gesture, type Key, type Look, type Name, type Stay } from "../../kernel/index.ts";
+import { parse } from "../../shared/markdown/parser.ts";
+import { sourceOf } from "./sendings.ts";
+import { ActionRow, Button, Native, asWritten, h, mount, sentence, state, type Host, type Life } from "../../ui/index.ts";
+
+const words = {
+  request: ["给 Agent 的请求", "Request to an agent"],
+  checking: ["正在确认 Agent 有没有收到请求。", "Checking whether the agent has the request."],
+  unasked: ["评论已发表，还没有请求 {agents}。", "Your comment is posted. {agents}: not asked yet."],
+  unaskedWhy: ["评论已发表，还没有请求 {agents}：{reason}。", "Your comment is posted. {agents}: not asked yet. {reason}."],
+  saved: ["问题已保存，还没有请求 {agents}。", "Your question is saved. {agents}: not asked yet."],
+  savedWhy: ["问题已保存，还没有请求 {agents}：{reason}。", "Your question is saved. {agents}: not asked yet. {reason}."],
+  askNow: ["现在请求", "Ask now"],
+  discard: ["放弃", "Discard"],
+} as const;
+
+const reason = (error: unknown): Name => error instanceof Refusal ? error.says : whyNot("unavailable");
+const original = (item: Key): Handle => ({ on: { to: "item", item }, seen: null, words: null, why: "here" });
+const local = (to: Recipient, me: string): boolean => !to.wish?.at && to.agent.person === me;
+
+export function turnStanding(look: Look, source: TurnKey): Known | "hidden" {
+  const row = look.get(turns, source);
+  if (!row) {
+    const fate = look.fate(turns, source);
+    return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
+  }
+  if (!row.$.private || row.after || !row.chat) return "hidden";
+  if (look.get(chats, row.chat)?.$.private) return "here";
+  return look.fate(chats, row.chat) === "on-its-way" ? "unsure" : "hidden";
+}
+
+interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown; readonly choice?: string }
+interface Field {
+  readonly asker: Pick<Asker, "send">;
+  fileOf(path: string): Promise<Key<"file">>;
+  press(): Pressed;
+  now(): number;
+  readonly signal: AbortSignal;
+}
+
+export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOptions["send"] => async (text, { key, picks, lapsed }) => {
+  const { press, terms, choice } = via.press(), { asker, signal } = via;
+  try {
+    const at = new Date(via.now()).toISOString(), source = field.source(key);
+    const otherwise = field.otherwise();
+    if (choice !== undefined && choice !== canonical(otherwise)) return { failed: stay.say(whyNot("terms")) };
+    const { to, dropped } = recipients(picks, parse(text), otherwise, lapsed);
+    if (source.startsWith("turn:")) {
+      if (!press) return { failed: stay.say(whyNot("ask-first")) };
+      if (!to.every(who => local(who, stay.me))) return { failed: stay.say(whyNot("not-shared")) };
+    }
+    const names = await namesOf(picks, via.fileOf);
+    const about = aboutOf([original(source), ...field.about()], names);
+    let written: Promise<unknown> | undefined;
+    const leave = () => written ??= field.write({ words: text, names, source, about: about.slice(1) }, key);
+    const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
+    if ("stopped" in out && out.stopped !== "sent") return { failed: stay.say(whyNot(out.stopped, out)) };
+    await leave();
+    return { done: true, made: source };
+  } catch (error) { return { failed: stay.say(reason(error)) }; }
+};
+
+interface Around {
+  readonly host: Host;
+  readonly line: AskingBox["line"];
+  fileOf(path: string): Promise<Key<"file">>;
+  pressed(event: Event): Gesture | undefined;
+  now(): number;
+}
+
+export interface FieldBox extends AskingBox { look(): void }
+
+const nameIn = ({ words: text, names, to }: Ask): string => {
+  const at = names.find(({ target }) => target.to === "agent" && target.person === to.person && target.agent === to.agent);
+  return at ? text.slice(at.from, at.to).replace(/^\[?@\{?|\}$|\]\(.*$/g, "") : to.agent;
+};
+
+export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, pressed, now }: Around): FieldBox {
+  const left = state<readonly Unfinished[]>([]), trouble = state<{ readonly key: string; readonly why: Name } | null>(null);
+  let turn = 0, watching = 0;
+  const look = (): void => {
+    if (!watching || stay.signal.aborted) return;
+    const next = ++turn;
+    void asker.unfinished().then(found => {
+      if (turn === next && !stay.signal.aborted) left.value = found;
+    }, error => { if (turn === next) trouble.value = { key: "", why: reason(error) }; });
+  };
+  let end: (() => void) | undefined;
+  function watch(): () => void {
+    let stopComments: (() => void) | undefined, stopThreads: (() => void) | undefined;
+    let stopTurns: (() => void) | undefined, stopChats: (() => void) | undefined;
+    const clear = () => { stopComments?.(); stopThreads?.(); stopTurns?.(); stopChats?.(); };
+    const stop = stay.live(sendings, {}, rows => {
+      clear();
+      const sources = new Set(rows.map(sourceOf));
+      if ([...sources].some(key => key?.startsWith("comment:"))) {
+        stopComments = stay.live(comments, { where: row => sources.has(row.comment) }, rows => {
+          stopThreads?.();
+          const ids = new Set(rows.map(row => row.thread));
+          stopThreads = ids.size ? stay.live(threads, { where: row => ids.has(row.thread) }, look) : undefined;
+          look();
+        });
+      }
+      if ([...sources].some(key => key?.startsWith("turn:"))) {
+        stopTurns = stay.live(turns, { where: row => sources.has(row.turn) }, rows => {
+          stopChats?.();
+          const ids = new Set(rows.map(row => row.chat));
+          stopChats = ids.size ? stay.live(chats, { where: row => ids.has(row.chat) }, look) : undefined;
+          look();
+        });
+      }
+      look();
+    });
+    return () => { stop(); clear(); turn++; left.value = []; };
+  }
+
+  const act = async (key: string, work: () => Promise<unknown>): Promise<void> => {
+    trouble.value = null;
+    try { await work(); }
+    catch (error) { trouble.value = { key, why: reason(error) }; }
+  };
+  return {
+    look, line,
+    send(element, life, field) {
+      const close = new AbortController(), signal = AbortSignal.any([stay.signal, close.signal]);
+      let last: Pressed | undefined;
+      const keep = (event: Event) => {
+        if (field.busy?.()) return;
+        if (event.type === "click" || (event as KeyboardEvent).key === "Enter") last = { press: pressed(event), terms: asker.terms(), choice: canonical(field.otherwise()) };
+      };
+      element.addEventListener("click", keep, true);
+      element.addEventListener("keydown", keep, true);
+      life.own(() => {
+        close.abort();
+        element.removeEventListener("click", keep, true);
+        element.removeEventListener("keydown", keep, true);
+      });
+      return sendFrom(stay, field, { asker, fileOf, now, signal, press() {
+        const captured = last;
+        last = undefined;
+        return captured ?? { press: undefined, terms: new Map() };
+      } });
+    },
+    async again(source, to, event, along = []) {
+      const press = pressed(event), terms = asker.terms();
+      if (!press) return whyNot("ask-first");
+      if (!local(to, stay.me)) return whyNot("not-shared");
+      if (!source.startsWith("turn:")) return whyNot("changed");
+      const turn = source as TurnKey;
+      try {
+        const question = stay.get(turns, turn);
+        if (!question || turnStanding(stay, turn) !== "here") return whyNot("changed");
+        const { text, revision } = await stay.text(turns, turn, "words");
+        if (question.$.revision !== revision || turnStanding(stay, turn) !== "here") return whyNot("changed");
+        const out = await asker.send({
+          key: `again:${crypto.randomUUID()}`, asker: stay.me, words: text, names: question.names, to: [to], dropped: [],
+          about: aboutOf([original(turn), ...question.about, ...along], question.names), answer: "reply", source: null,
+          at: new Date(now()).toISOString(), signal: stay.signal, press, terms, leave: async () => undefined,
+        });
+        if ("stopped" in out) return whyNot(out.stopped, out);
+        if (out.asked.length) return null;
+        const why = out.open[0];
+        return whyNot(why?.why ?? "unavailable", why);
+      } catch (error) { return reason(error); }
+    },
+    under(source, place) {
+      if (!watching++) end = watch();
+      const box = mount(host, place, () => {
+        const one = left.value.find(({ sending }) => sourceOf(sending) === source);
+        if (!one) return null;
+        const { sending: { key }, open, why } = one;
+        const said = trouble.value?.key === key ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);
+        if (!open.length) return h(ActionRow, { key, label: words.request }, sentence(words.checking, {}, "side"));
+        const agents = asWritten(open.map(nameIn).join(", ")), comment = source.startsWith("comment:");
+        return [h(ActionRow, { key, label: words.request },
+          said ? sentence(comment ? words.unaskedWhy : words.savedWhy, { agents, reason: [said.zh.replace(/。$/, ""), said.en.replace(/\.$/, "")] }, "side")
+            : sentence(comment ? words.unasked : words.saved, { agents }, "side"),
+          h(Button, { label: words.askNow, onPress: ({ event }) => act(key, () => asker.again(key, asker.terms(), stay.signal, pressed(event))) }),
+          h(Button, { label: words.discard, onPress: () => act(key, () => asker.discard(key)) })),
+        h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => {
+          own.own(asker.line(open, place));
+        } })];
+      });
+      return () => { box.end(); if (!--watching) end?.(); };
+    },
+  };
+}

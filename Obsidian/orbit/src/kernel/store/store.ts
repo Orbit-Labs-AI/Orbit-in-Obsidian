@@ -30,6 +30,11 @@ export async function memory(host: Host): Promise<Head | undefined> {
   if (head?.v === 1 && typeof head.device === "string" && Array.isArray(head.files) && Array.isArray(head.images)) return head;
 }
 
+export function pendingReceipt(previous?: Act, next?: Act): Act | undefined {
+  if (previous?.via !== "module") return next?.via === "module" ? next : undefined;
+  return next?.via === "module" && (next.hops ?? 0) > (previous.hops ?? 0) ? next : previous;
+}
+
 class Live {
   readonly #query: Query<any>;
   readonly #show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void;
@@ -42,7 +47,12 @@ class Live {
   #reset = false;
   constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
+  attach(table: Table | undefined, act?: Act): void {
+    this.#table = table;
+    if (table) this.#key = row => table.key(row);
+    if (act) this.#cause = pendingReceipt(this.#cause, act) ?? act;
+    this.#reset = true;
+  }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
   #key = (row: Rec<any>): string => row.id as string;
   #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || Number(a.$.private) - Number(b.$.private) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
@@ -82,6 +92,14 @@ class Live {
       if (came.length + went.length + changed.length <= 200) change = { came, went, changed };
     }
     return this.#show(this.#page = Object.freeze(page), cause, change);
+  }
+}
+
+export class Unopened extends Refusal {
+  readonly collection: string;
+  constructor(collection: string) {
+    super("failed", `the records "${collection}" are not open here; name them in "reads"`);
+    this.collection = collection;
   }
 }
 
@@ -356,7 +374,8 @@ export class Store {
   async #draft(act: Act, name: string, signal?: AbortSignal): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
-      for (const change of act.do) next.fold(stampOf(act), change);
+      const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
+      for (const change of act.do) next.fold(stamp, change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
       if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
       if (act.req) next.answers.set(act.req, { op: act.op, sum: act.sum!, out: act.out, targets: act.do.map(({ in: of, id }) => ({ in: of, id })) });
@@ -380,7 +399,11 @@ export class Store {
 
   table(of: AnyCollection): Table {
     const table = this.#tables.get(of.id);
-    if (!table) throw new Refusal("failed", `the records "${of.id}" are not open here; name them in "reads"`);
+    if (!table) {
+      const error = new Unopened(of.id);
+      this.#work.report(of.id, error);
+      throw error;
+    }
     return table;
   }
 
@@ -502,10 +525,11 @@ export class Store {
     });
   }
 
-  unload(of: AnyCollection): Promise<void> {
+  /** `isHeld` is asked when the turn comes: whoever holds the records again by then found them open and won't load them. */
+  unload(of: AnyCollection, isHeld = () => false): Promise<void> {
     return this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(of.id), prior = this.#images.get(of.id);
-      if (!table) return;
+      if (!table || isHeld()) return;
       if (of.place !== "device" && !this.#retry.has(of.id) && (!prior || table.dirty.size || prior.since.length)) {
         const file = this.#imageName(of.id);
         this.#images.set(of.id, { print: table.print, file, since: [] });

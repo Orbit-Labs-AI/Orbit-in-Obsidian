@@ -1,7 +1,7 @@
 import { whyNot } from "../../contracts/agent.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { NotePaneId, NotePanelHost, NotePanelSpec, NotePanelsCode, NotePickQuery, NotePickRun, PickedItem, PicksUpdate, TriggerCode } from "../../contracts/editor.ts";
-import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type RequestKey, type TermsShown } from "../../contracts/mention.ts";
+import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type RequestKey, type Stopped, type TermsShown } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
@@ -34,7 +34,7 @@ export interface Ground {
   look(going: readonly Going[]): void;
 }
 /** `tree` is the note as it was last looked at, `at` the place in it where a question went that is still open, and `lined` the names in its boxes, each with the choice that stands there. */
-interface Pane { lined: ReadonlySet<string>; note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null; tree: MarkdownTree | null; at: number; left: AllLeft }
+interface Pane { pane: NotePaneId; lined: ReadonlySet<string>; note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null; tree: MarkdownTree | null; at: number; left: AllLeft }
 const CLOSED = { picks: [], text: null, refresh: (): void => undefined, tree: null, at: 0, lined: new Set<string>() } as const satisfies Partial<Pane>;
 const NONE: AllLeft = new Map();
 const lineOf = (id: string, { wish }: Choice): string => `${id} ${canonical(wish)}`;
@@ -78,7 +78,7 @@ export class Waiting {
   readonly #stands = new Map<string, boolean>();
   readonly #taken = new Set<string>();
   readonly #values = new Map<string, string>();
-  readonly #said = new Map<string, Name>();
+  readonly #said = new Map<string, { readonly says: Name; readonly retry?: boolean }>();
   readonly #asked = new Map<string, RequestKey>();
   readonly #leaving = new Set<RequestKey>();
   /** What the person put away, and whether it was still at work then: an answer that finds no place shows up again. */
@@ -110,7 +110,7 @@ export class Waiting {
   #safely<T>(work: () => T): T | undefined { try { return work(); } catch (error) { this.#ground.report(error); return undefined; } }
   #paneOf({ pane, note }: { readonly pane: NotePaneId; readonly note: string }): Pane {
     let one = this.#panes.get(pane);
-    if (!one) this.#panes.set(pane, one = { ...CLOSED, note, panels: null, left: NONE });
+    if (!one) this.#panes.set(pane, one = { ...CLOSED, pane, note, panels: null, left: NONE });
     one.note = note;
     return one;
   }
@@ -234,10 +234,23 @@ export class Waiting {
     });
   }
   #lines(one: Pane, picks: readonly PickedItem[]): Child {
-    const said = picks.map(({ id }) => this.#said.get(id)).find(Boolean), asked = new Set(picks.flatMap(pick => this.#requestOf(one, pick) ?? []));
+    const saidPick = picks.find(({ id }) => this.#said.has(id)), said = saidPick ? this.#said.get(saidPick.id) : undefined, asked = new Set(picks.flatMap(pick => this.#requestOf(one, pick) ?? []));
+    const retry = said?.retry && saidPick && this.#waits(saidPick) && one.text
+      ? [{
+          label: words.tryAgain,
+          onPress: ({ event }: { readonly event: Event }) => {
+            if (!one.text) return;
+            const at = one.picks.find(({ id }) => id === saidPick.id)?.from ?? saidPick.from;
+            return this.#act({
+              pane: one.pane, note: one.note, at, text: one.text, event,
+              paragraph: { from: 0, to: 0, text: "" }, picks: one.picks, how: "button", refresh: one.refresh,
+            });
+          },
+        }] as const
+      : [] as const;
     return [
       ...[...asked].map(request => this.#request(one, request)),
-      said && h(AlertBar, { key: "said", tone: "warn", text: [said.zh, said.en] }),
+      said && h(AlertBar, { key: "said", tone: "warn", text: [said.says.zh, said.says.en], exits: retry }),
       one.tree && this.#ground.lines(this.#going(picks, one.tree), (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, words.asked),
     ];
   }
@@ -251,7 +264,7 @@ export class Waiting {
     const inside = one.picks.filter(pick => tree.blockAt(pick.from) === block), picks = inside.filter(pick => !this.#taken.has(pick.id) && this.#asks(pick, tree));
     if (!picks.length) return this.#look(one);
     if (!press) {
-      for (const { id } of picks) this.#said.set(id, whyNot("unavailable"));
+      for (const { id } of picks) this.#said.set(id, { says: whyNot("unavailable") });
       return this.#look(one);
     }
     const terms: TermsShown = one.panels && this.#going(picks, tree).every(({ choice, picks }) => picks.every(({ id }) => one.lined.has(lineOf(id, choice)))) && this.#asker?.terms() || new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(this.#going(picks, tree).map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
@@ -264,7 +277,7 @@ export class Waiting {
       const no = open.get(agentKey(pick)) ?? open.get("");
       if (!no) continue;
       this.#asked.delete(pick.id);
-      this.#said.set(pick.id, no.says);
+      this.#said.set(pick.id, { says: no.says, ...(no.retry ? { retry: true } : {}) });
       if (no.isSure) this.#taken.delete(pick.id);
     }
     for (const request of requests.values()) this.#leaving.delete(request);
@@ -273,28 +286,42 @@ export class Waiting {
   }
 
   /** Who was not asked and why, by address; "" stands for everybody. `isSure`: he certainly wasn't, so the name may wait again. */
-  async #ask({ key, note, tree, block, inside, picks, press, terms }: { readonly key: string; readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly inside: readonly PickedItem[]; readonly picks: readonly PickedItem[]; readonly press: Gesture; readonly terms: TermsShown }): Promise<ReadonlyMap<string, { readonly says: Name; readonly isSure: boolean }>> {
+  async #ask({ key, note, tree, block, inside, picks, press, terms }: { readonly key: string; readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly inside: readonly PickedItem[]; readonly picks: readonly PickedItem[]; readonly press: Gesture; readonly terms: TermsShown }): Promise<ReadonlyMap<string, { readonly says: Name; readonly isSure: boolean; readonly retry?: boolean }>> {
     const { me, signal, fileOf } = this.#ground, asker = this.#asker, at = new Date(this.#ground.now()).toISOString();
-    const all = (says: Name, isSure = true) => new Map([["", { says, isSure }]]);
+    const all = (says: Name, isSure = true, retry = false) => new Map([["", { says, isSure, retry }]]);
     if (!asker) return all(whyNot("unavailable"));
+    let sent = false, leftStore = false;
     try {
       const seat = seatOf(tree, block), passage = tree.source(seat), said = tree.source(block), place = placeOf(tree, HERE, spotOf([seat]));
       const now = await this.#ground.read(note, place);
       if (now.text.trim() !== passage.trim()) return all(whyNot("changed"));
       const file = await fileOf(note), here: Handle = { on: { to: "place", place: file + place }, seen: now.version, words: passage, why: "here" };
       const names = await namesOf(inside.map(pick => inWords(tree, block, said, pick)), fileOf);
+      sent = true;
       const out = await asker.send({
         key, asker: me, words: said, names, to: recipients(picks, tree, null, []).to, dropped: [], about: aboutOf([here], names), answer: "below", source: null, at, signal, press, terms,
-        leave: async () => undefined,
+        leave: async () => { leftStore = true; },
       });
       if ("stopped" in out) return all(whyNot(out.stopped, out));
       if (!out.open.length) return new Map();
       const left = await asker.discard(key);
       return new Map(out.open.map(({ ask, why, says }) => [addressKey(ask.to), { says: left ? whyNot("unsure") : whyNot(why === "unsure" ? "unavailable" : why, { says }), isSure: !left }]));
     } catch (error) {
-      if (!(error instanceof Refusal)) this.#ground.report(error);
-      const left = await asker.discard(key).catch(() => ({ stopped: "unsure" as const }));
-      return all(left ? whyNot("unsure") : error instanceof Refusal ? error.says : whyNot("unavailable"), !left);
+      const isFailure = !(error instanceof Refusal) || error.code === "failed";
+      if (isFailure) this.#ground.report(error);
+      const readFailed: Name = { zh: words.readFailed[0], en: words.readFailed[1] };
+      const checkFailed: Name = { zh: words.checkFailed[0], en: words.checkFailed[1] };
+      const says: Name = isFailure ? (sent || (error instanceof Refusal && error.code === "failed") ? readFailed : whyNot("unavailable")) : error.says;
+      if (!sent) return all(says, true, isFailure);
+      let left: Stopped | null;
+      try {
+        left = await asker.discard(key);
+      } catch (discardError) {
+        if (!(discardError instanceof Refusal) || discardError.code === "failed") this.#ground.report(discardError);
+        return leftStore ? all(checkFailed, false) : all(says, true, isFailure);
+      }
+      if (left) return all(whyNot("unsure"), false);
+      return all(says, true, isFailure);
     }
   }
 }
