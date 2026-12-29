@@ -36,7 +36,7 @@ test("a verified author loses authority on handover even when the later commit h
     { id: handover, email: ada, at: new Date(4000).toISOString(), parents: [before] },
     { id: after, email: ada, at: new Date(1000).toISOString(), parents: [handover] },
   ]);
-  const next = await inspectTeam(ledger, { ...device, maintainers: ["ben"], genesis: before });
+  const next = await inspectTeam(ledger, { ...device, maintainers: ["ben"], genesis: before, legacy: true });
   assert.equal(next.allows(after), false);
   assert.deepEqual(next.roster.maintainers, ["ben"]);
 });

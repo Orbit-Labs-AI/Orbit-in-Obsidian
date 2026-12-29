@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { logFolder, mentionsPrivateFolder, privateFolders, readmePath, taskPage } from "../../../src/shared/orbit-root.ts";
 import { teamGuardStatus } from "../../../src/contracts/guard-team.ts";
 import { unconfirmedList } from "./unconfirmed.ts";
 import { keptVersions, listKept, portable, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
@@ -38,6 +39,19 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
     world.finish(orbit.me.call(decideDeletions, { batch, action }, { press: orbit.press() }));
   return { guard, device, orbit, set, world, status, decide };
 }
+
+test("shared Orbit logs, instructions and tasks are not mistaken for private records in either root", { tags: ["guard.private-folder"] }, async t => {
+  const { guard } = await open(t, "team");
+  for (const path of [logFolder + "device/entries.jsonl", readmePath, taskPage]) {
+    strictEqual(guard.privacy(path, false), "shared");
+    strictEqual(mentionsPrivateFolder("See " + path), false);
+  }
+  for (const folder of privateFolders) {
+    const path = (folder + "notes/秘密.md").toUpperCase().replaceAll("/", "\\");
+    strictEqual(guard.privacy(path, false), "private");
+    strictEqual(mentionsPrivateFolder("See " + path), true);
+  }
+});
 
 test("a new team device holds protected edits and new top levels while ordinary notes still travel", { tags: ["guard.protected-paths", "guard.top-level-folders", "guard.unverified-device", "guard.git-attributes"] }, async t => {
   const { guard } = await open(t, "team");
