@@ -510,6 +510,24 @@ describe("reference generator and stale/name checks", () => {
         'import { later } from "../contracts/later.ts";\n' + readFileSync(index, "utf8").replace("{ of: demo }", "{ of: demo }, { of: later }"),
       );
       assert.ok((await checkDeclaredNames(dir)).some(f => f.message.includes("later.list")));
+
+      writeFileSync(
+        join(dir, "Obsidian/orbit/src/contracts/later.ts"),
+        'const listLater = { id: "later.list", feature: "later.list", does: "read", agent: "may", name: { en: "List", zh: "列出" }, what: { en: "Lists.", zh: "列出。" } };\n'
+        + 'export const later = { id: "later", name: { en: "Later", zh: "以后" }, what: { en: "Comes later.", zh: "以后再来。" }, operations: {}, skill: { en: "Use later.list.", zh: "使用 later.list。" } };\n'
+        + 'export const toBuild = { next: { operations: { listLater } } };\n',
+      );
+      assert.deepEqual(await checkDeclaredNames(dir), []);
+
+      writeFileSync(
+        join(dir, "Obsidian/orbit/src/contracts/later.ts"),
+        'const listLater = { id: "later.list", feature: "later.list", does: "read", agent: "may", name: { en: "List", zh: "列出" }, what: { en: "Lists.", zh: "列出。" } };\n'
+        + 'export const later = { id: "later", name: { en: "Later", zh: "以后" }, what: { en: "Comes later.", zh: "以后再来。" }, operations: {}, skill: { en: "Use later.list and later.ghost.", zh: "使用 later.list 和 later.ghost。" } };\n'
+        + 'export const toBuild = { next: { operations: { listLater } } };\n',
+      );
+      const partialFaults = await checkDeclaredNames(dir);
+      assert.ok(partialFaults.some(f => f.message.includes("later.ghost")), JSON.stringify(partialFaults));
+      assert.ok(!partialFaults.some(f => f.message.includes("later.list")), JSON.stringify(partialFaults));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

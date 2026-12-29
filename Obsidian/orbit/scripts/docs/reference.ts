@@ -122,6 +122,7 @@ type LoadedContract = {
   readonly file: string;
   readonly contract: RuntimeContract;
   readonly retired: readonly { readonly key: string; readonly why: string }[];
+  readonly plannedIds: readonly string[];
 };
 
 type CommandRegisterRow = {
@@ -363,6 +364,33 @@ function extractRetired(exported: Record<string, unknown>): { key: string; why: 
     }
   }
   return out;
+}
+
+/** Operations, settings and commands declared in a contract's `toBuild` pieces while the module lands step by step. */
+function extractPlannedIds(exported: Record<string, unknown>, ownerId: string): string[] {
+  const raw = exported["toBuild"];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const ids = new Set<string>();
+  for (const piece of Object.values(raw as Record<string, unknown>)) {
+    if (!piece || typeof piece !== "object") continue;
+    const p = piece as Partial<RuntimeContract>;
+    for (const op of Object.values(p.operations ?? {})) {
+      if (op?.id) ids.add(op.id);
+    }
+    const sets: SettingLike[] = Array.isArray(p.settings)
+      ? [...p.settings]
+      : Object.entries(p.settings ?? {}).map(([k, v]) => ({ ...v, id: v.id ?? `${ownerId}.${k}` }));
+    for (const s of sets) {
+      if (s?.id) ids.add(s.id);
+    }
+    for (const g of p.gives ?? []) {
+      const kind = g.kind ?? g.data?.kind;
+      if ((kind === "command" || g.data?.kind === "command") && g.id) {
+        ids.add(g.id);
+      }
+    }
+  }
+  return [...ids].sort(cmp);
 }
 
 function inferSettingType(
@@ -718,7 +746,7 @@ async function loadAllData(root: string): Promise<LoadedData> {
     const retired = extractRetired(mod);
     const found = findExportedContracts(mod) as unknown as RuntimeContract[];
     for (const c of found) {
-      const loaded: LoadedContract = { file: rel, contract: c, retired };
+      const loaded: LoadedContract = { file: rel, contract: c, retired, plannedIds: extractPlannedIds(mod, c.id) };
       allLoadedContracts.push(loaded);
       if (c.id !== "orbit" && !contracts.has(c.id)) {
         contracts.set(c.id, loaded);
@@ -1825,7 +1853,7 @@ async function packagedModules(root: string): Promise<ReadonlySet<string>> {
   return new Set(index.modules.map(m => m.of.id));
 }
 
-/** A contract may land before its module, so its skill is held to what is declared only once the package has the module. */
+/** A contract may land before its module or piece by piece via `toBuild`, so its skill is checked once packaged against both live declarations and its remaining `toBuild` pieces. */
 export async function checkDeclaredNames(root: string = rootDir): Promise<readonly DocFault[]> {
   const [data, packaged] = await Promise.all([loadAllData(root), packagedModules(root)]);
   const faults: DocFault[] = [];
@@ -1841,6 +1869,7 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
     ...data.allCommands.keys(),
     ...data.allSettings.keys(),
   ]);
+  const planned = new Set<string>(data.allLoadedContracts.flatMap(loaded => loaded.plannedIds));
 
   for (const loaded of data.allLoadedContracts) {
     const skill = loaded.contract.skill;
@@ -1854,7 +1883,7 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
     const reported = new Set<string>();
     for (const [lang, body] of texts) {
       for (const id of extractModuleDottedIds(body, knownModules)) {
-        if (declared.has(id)) continue;
+        if (declared.has(id) || planned.has(id)) continue;
         const key = `${lang}:${id}`;
         if (reported.has(key)) continue;
         reported.add(key);
