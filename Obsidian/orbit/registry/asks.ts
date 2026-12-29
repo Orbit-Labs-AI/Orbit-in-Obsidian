@@ -258,6 +258,8 @@ export const stays = [
   { kind: "confirm", id: "src/modules/guard/team-ui.ts#signers.action", zone: "core", rule: "rights", why: "Changes which maintainer signatures this device trusts by accepting a commit, pinning a key or clearing the pin." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
+  { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.forget", zone: "agent", rule: "irreversible", why: "The person reviews which memories, dependent summaries and hidden details will be removed before confirming." },
+  { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.move", zone: "agent", rule: "private-to-shared", why: "The author reviews the text and sources the team will see before sharing, or confirms taking the shared entry back." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
 ] as const satisfies readonly StaysAsk[];
