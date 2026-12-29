@@ -145,7 +145,9 @@ jobs:
 
   app_rest:
     needs: [budget]
-    if: ${{ !cancelled() && needs.budget.outputs.rest_jobs != '[]' && needs.budget.outputs.rest_jobs != '' }}
+    if: >-
+      ${{ !cancelled() && needs.budget.result == 'success'
+      && needs.budget.outputs.rest_jobs != '[]' && needs.budget.outputs.rest_jobs != '' }}
     name: Obsidian on ${{ matrix.os }} (shard ${{ matrix.index }}/${{ matrix.of }})
     strategy:
       fail-fast: false

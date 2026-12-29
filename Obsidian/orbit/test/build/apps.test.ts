@@ -235,16 +235,16 @@ test("workflow settings choose shares and limits for try, package and package-al
     { os: "windows-latest", index: 8, of: 8 },
   ]);
   assert.deepEqual(trying.rest_jobs, [
-    { os: "windows-latest", index: 1, of: 8, reserve: 16 },
-    { os: "windows-latest", index: 3, of: 8, reserve: 12 },
-    { os: "windows-latest", index: 6, of: 8, reserve: 12 },
+    { os: "windows-latest", index: 1, of: 8, reserve: 10 },
+    { os: "windows-latest", index: 3, of: 8, reserve: 10 },
+    { os: "windows-latest", index: 6, of: 8, reserve: 10 },
   ]);
   assert.deepEqual(trying.installer_os, ["windows-latest"]);
   assert.equal(trying.installer_job_timeout, 4);
   assert.equal(trying.installer_step_timeout, 3);
   assert.equal(trying.app_job_timeout, 15);
   assert.equal(trying.app_step_timeout, 13);
-  assert.equal(trying.budget_minutes, 88);
+  assert.equal(trying.budget_minutes, 73);
   const pkg = workflowSettings("ci/package");
   assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 0);
   assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, shareCounts.windows);
@@ -275,10 +275,10 @@ test("a dry run prints all three package plans with billed minutes", () => {
   assert.match(result.stdout, /wave 1 windows-latest 5\/8: 7 cases, 88\.4 s, step 4\.24 min, job 5\.24 min, billed 12/);
   assert.match(result.stdout, /wave 1 windows-latest 8\/8: 9 cases, 91\.3 s, step 4\.38 min, job 5\.38 min, billed 12/);
   assert.match(result.stdout, /total expected billed: 41 \(build 1 \+ shares 36 \+ installer 4\)/);
-  assert.match(result.stdout, /budget cap 88 billed min; wave 2 runs in order while spent \+ reserve fits:/);
-  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 16 billed min/);
-  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 12 billed min/);
-  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 12 billed min/);
+  assert.match(result.stdout, /budget cap 73 billed min; wave 2 runs in order while spent \+ reserve fits:/);
+  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 10 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 10 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 10 billed min/);
   assert.match(result.stdout, /=== ci\/package ===/);
   assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
   assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);

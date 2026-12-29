@@ -284,12 +284,12 @@ export function workflowSettings(ref: string): WorkflowSettings {
   const linux = "ubuntu-latest", windows = "windows-latest";
   if (mode === "package-try") {
     const wave1 = [4, 5, 8] as const;
-    const wave2 = [[1, 16], [3, 12], [6, 12]] as const;
+    const wave2 = [[1, 10], [3, 10], [6, 10]] as const;
     return {
       app_jobs: wave1.map(index => ({ os: windows, index, of: shareCounts.windows })),
       rest_jobs: wave2.map(([index, reserve]) => ({ os: windows, index, of: shareCounts.windows, reserve })),
       installer_os: [windows], installer_job_timeout: 4, installer_step_timeout: 3,
-      app_job_timeout: 15, app_step_timeout: 13, budget_minutes: 88,
+      app_job_timeout: 15, app_step_timeout: 13, budget_minutes: 73,
     };
   }
   const everything = mode === "package-all";

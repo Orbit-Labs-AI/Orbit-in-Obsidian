@@ -1611,7 +1611,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(budget, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
   const appRest = packaged.jobBlocks.app_rest;
   assert.match(appRest, /needs: \[budget\]/);
-  assert.match(appRest, /if: \$\{\{ !cancelled\(\) && needs\.budget\.outputs\.rest_jobs != '\[\]' && needs\.budget\.outputs\.rest_jobs != '' \}\}/);
+  assert.match(appRest, /if: >-\n\s+\$\{\{ !cancelled\(\) && needs\.budget\.result == 'success'\n\s+&& needs\.budget\.outputs\.rest_jobs != '\[\]' && needs\.budget\.outputs\.rest_jobs != '' \}\}/);
   assert.match(appRest, /name: Obsidian on \$\{\{ matrix\.os \}\} \(shard \$\{\{ matrix\.index \}\}\/\$\{\{ matrix\.of \}\}\)/);
   assert.match(appRest, /fail-fast: false/);
   assert.match(appRest, /include: \$\{\{ fromJSON\(needs\.budget\.outputs\.rest_jobs\) \}\}/);
