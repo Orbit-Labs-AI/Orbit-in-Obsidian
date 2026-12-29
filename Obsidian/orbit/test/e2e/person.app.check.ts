@@ -23,7 +23,10 @@ const call = (name: string, input: unknown): Promise<any> => hand.run(async (nam
 const command = (id: string) => hand.run(id => { if (!(window as any).app.commands.executeCommandById(id)) throw new Error("no command " + id); }, id);
 const until = async <T>(label: string, test: () => Promise<T | false | null | undefined | "">): Promise<T> => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) { const found = await test(); if (found) return found; } throw new Error("never came: " + label); };
 
-const OPEN = ".orbit-dialog, .modal-container .modal, [role=grid]";
+const OPEN = ".orbit-dialog, .modal-container .modal, [role=grid], .orbit-margin-card[data-open]:not([data-card='new'])";
+const COMMENT_BOX = ".orbit-dialog, .orbit-margin-card[data-open]";
+const COMMENT_ROW = ".orbit-dialog .orbit-list-line[data-kind='row'], .orbit-dialog .orbit-item-link, .orbit-margin .orbit-margin-brief, .orbit-margin .orbit-margin-mark";
+const COMMENT_COMPOSER = ".orbit-dialog .orbit-composer .cm-content, .orbit-margin-card[data-open] .orbit-composer .cm-content";
 const shows = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within)].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 /** The innermost thing in view with these words. */
 const words = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within + " *")].filter(one => one.getClientRects().length && one.innerText?.includes(words)).at(-1);
@@ -34,7 +37,16 @@ const into = async (label: string, selector: string, at = 0) => {
   await hand.until(label + " can be written in", (selector: string, at: number) => document.querySelectorAll(selector)[at]?.contains(document.activeElement), selector, at);
 };
 const leave = async () => {
-  for (let turn = 0; turn < 5 && await hand.run(open => !!document.querySelector(open), OPEN); turn += 1) { await hand.key(...ESCAPE); await new Promise(done => setTimeout(done, 200)); }
+  for (let turn = 0; turn < 8 && await hand.run(open => !!document.querySelector(open), OPEN); turn += 1) {
+    await hand.run(() => {
+      if (!document.querySelector(".orbit-dialog, .modal-container .modal, [role=grid]")) {
+        const card = document.querySelector<HTMLElement>(".orbit-margin-card[data-open]:not([data-card='new'])");
+        if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
+      }
+    });
+    await hand.key(...ESCAPE);
+    await new Promise(done => setTimeout(done, 200));
+  }
   await hand.until("Escape closes every dialog", open => !document.querySelector(open), OPEN);
 };
 /** A picture, and what holds for everything a person who works alone sees. */
@@ -137,7 +149,7 @@ const stop = async (kill: boolean) => {
   wrong.push(...missing.map(one => `${JSON.stringify(one)} was written but is not in Orbit-Ob/log`));
 };
 const thread = (bodies: readonly string[], draft: string | null = null) => hand.until(`${bodies.length} entries${draft === null ? "" : ` and the draft “${draft}”`}`, (bodies: readonly string[], draft: string | null) => {
-  const box = document.querySelector(".orbit-dialog");
+  const box = document.querySelector(".orbit-dialog") ?? document.querySelector(".orbit-margin-card[data-open]");
   if (!box) return false;
   const entries = [...box.querySelectorAll<HTMLElement>("[data-entry]")];
   if (entries.length !== bodies.length || !bodies.every((want, i) => {
@@ -152,11 +164,14 @@ const thread = (bodies: readonly string[], draft: string | null = null) => hand.
 const comments = async (path: string) => {
   await openNote(path);
   await command("orbit:comment.open-new");
-  await hand.until("the comments of the note", () => document.querySelector(".orbit-dialog .orbit-composer")?.contains(document.activeElement));
+  await hand.until("the comments of the note", () => document.querySelector(".orbit-dialog .orbit-composer, .orbit-margin-card[data-open] .orbit-composer")?.contains(document.activeElement));
 };
 const openThread = async () => {
-  await comments(path);
-  await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']"));
+  await openNote(path);
+  await command("orbit:comment.open-new");
+  await hand.until("the comments of the note", (sel: string) => document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]") || document.querySelector(sel), COMMENT_ROW);
+  if (!await hand.run(() => !!document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]")))
+    await hand.reach("the thread in the list", (sel: string) => document.querySelector(sel), COMMENT_ROW);
 };
 const unsent = (words: string) => until("the unsent reply is kept", async () => (await call("editor.list-drafts", { module: "comment" })).drafts.some((one: { preview: string }) => one.preview.includes(words)));
 const setting = async () => {
@@ -173,7 +188,13 @@ const again = async (what: string, press: () => Promise<unknown>, came: () => un
   }
   throw new Error(what + " does not come");
 };
-const css = () => again("the field of my setting", () => hand.reach("the word of my setting", words, ".setting-item", "CSS"), () => document.querySelector(".orbit-layer textarea"));
+const css = async () => {
+  if (!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".setting-item .orbit-editable-word")].some(one => one.getClientRects().length && one.innerText.includes("CSS")))) {
+    await hand.reach("advanced writing settings", words, ".setting-item", "Advanced");
+    await hand.until("the CSS setting", () => [...document.querySelectorAll<HTMLElement>(".setting-item .orbit-editable-word")].some(one => one.getClientRects().length && one.innerText.includes("CSS")));
+  }
+  await again("the field of my setting", () => hand.reach("the word of my setting", words, ".setting-item .orbit-editable-word", "CSS"), () => document.querySelector(".orbit-layer textarea"));
+};
 /** Presses Export and waits for the whole file: the dialog closes when it is written. */
 const exported = async (file: string, notice?: string) => {
   await hand.run(file => {
@@ -255,22 +276,35 @@ try {
     await comments(path);
     await hand.type(COMMENT);
     for (const _ of [1, 2]) await hand.key(...ENTER, MOD);
-    await hand.until("the comment", () => document.querySelector(".orbit-dialog [data-entry]"));
+    await hand.until("the comment", () => document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]"));
     await holds();
     await thread([COMMENT_SHOWN], "");
-    await into("the reply", ".orbit-dialog .orbit-composer .cm-content");
+    await into("the reply", COMMENT_COMPOSER);
     await hand.type(REPLY);
     await hand.key(...ENTER, MOD);
     await thread([COMMENT_SHOWN, REPLY_SHOWN], "");
-    await look("5-thread", ".orbit-dialog");
-    await press("Resolve");
-    await hand.reach("the button “Reopen”", button, ".orbit-dialog", "Reopen");
-    await hand.until("the thread is open again", button, ".orbit-dialog", "Resolve");
+    await look("5-thread", COMMENT_BOX);
+    await press("Resolve", COMMENT_BOX);
+    await hand.until("the thread is resolved", (box: string) => !document.querySelector(box) || [...document.querySelectorAll<HTMLElement>(box)].some(one => [...one.querySelectorAll<HTMLElement>("button, [role=button]")].some(b => b.getClientRects().length && b.innerText.trim() === "Reopen")), COMMENT_BOX);
+    if (!await hand.run((box: string) => !!document.querySelector(box), COMMENT_BOX)) {
+      if (!await hand.run(() => !!document.querySelector(".orbit-margin-head"))) {
+        await command("orbit:comment.open-new");
+        await hand.until("the margin header", () => document.querySelector(".orbit-margin-head"));
+      }
+      await press("More", ".orbit-margin-head");
+      await hand.reach("Show resolved threads too", button, "body", "Show resolved threads too");
+      await hand.reach("the resolved thread", (sel: string) => document.querySelector(sel), COMMENT_ROW);
+      await hand.until("the resolved thread opens", () => document.querySelector(".orbit-margin-card[data-open] [data-entry]"));
+    }
+    await hand.reach("the button “Reopen”", button, COMMENT_BOX, "Reopen");
+    await hand.until("the thread is open again", button, COMMENT_BOX, "Resolve");
+    if (await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-margin-head button")].some(b => /With resolved|含已解决/.test(b.closest("[class*=chip]")?.textContent ?? "") || /Remove|移除/.test(b.getAttribute("aria-label") ?? ""))))
+      await hand.reach("hide resolved threads again", () => [...document.querySelectorAll<HTMLElement>(".orbit-margin-head button")].find(b => /With resolved|含已解决/.test(b.closest("[class*=chip]")?.textContent ?? "") || /Remove|移除/.test(b.getAttribute("aria-label") ?? "")));
   });
   await step("an unsent reply", { needs: ["comments"] }, async () => {
     await openThread();
     await thread([COMMENT_SHOWN, REPLY_SHOWN], "");
-    await into("the reply", ".orbit-dialog .orbit-composer .cm-content");
+    await into("the reply", COMMENT_COMPOSER);
     await hand.type(UNSENT);
     await unsent(UNSENT);
     await leave();
@@ -285,6 +319,7 @@ try {
     await css();
     await again("the field can be written in", () => hand.reach("the field", () => document.querySelector(".orbit-layer textarea")), () => document.activeElement?.matches(".orbit-layer textarea"));
     await hand.type(CSS);
+    await hand.until("the CSS is typed", (want: string) => document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea")?.value === want, CSS);
     await hand.key(...ENTER, MOD);
     await hand.until("the second sentence follows", shows, ".setting-item", "add the CSS you wrote");
     await look("6-settings", ".modal");
@@ -355,7 +390,7 @@ try {
   await step("the comments after the restart", { needs: ["comments", "close and open again"] }, async () => {
     await openThread();
     await thread([COMMENT_SHOWN, REPLY_SHOWN]);
-    await look("10-thread-again", ".orbit-dialog");
+    await look("10-thread-again", COMMENT_BOX);
   });
   await step("the unsent reply after the restart", { needs: ["an unsent reply", "close and open again"] }, async () => {
     await openThread();
@@ -369,7 +404,7 @@ try {
   });
   await step("a crash in the middle of a reply", { needs: ["the unsent reply after the restart"] }, async () => {
     await openThread();
-    await into("the reply", ".orbit-dialog .orbit-composer .cm-content");
+    await into("the reply", COMMENT_COMPOSER);
     await hand.key("End", "End", 35);
     await hand.type(MORE);
     await unsent(UNSENT + MORE);

@@ -40,7 +40,7 @@ export interface WalkWindow {
       setConfig(name: string, value: unknown): void;
       create(path: string, contents: string): Promise<unknown>;
     };
-    plugins: { plugins: { orbit: { running: {
+    plugins: { disablePlugin(id: string): Promise<void>; plugins: { orbit: { running: {
       host: { space?: { kind?: string }; person?: { id: string } };
       orbit: OrbitUnderTest;
     } } } };
