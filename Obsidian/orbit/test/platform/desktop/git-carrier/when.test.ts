@@ -148,7 +148,7 @@ test("a sync request before the device choice cannot start Git; switching drains
     async passed(step) { if (step === "built") { built.resolve(); await release.promise; } },
   });
   await carrier.configure(null);
-  const ended = carrier.start({ brought() {}, clashed() {}, proven() {} }, life.signal);
+  const ended = carrier.start({ brought() {}, proven() {} }, life.signal);
   t.after(async () => { release.resolve(); life.abort(); await ended; });
   carrier.use(true, simpleGuard);
   for (const denied of [null, { ...choice, backup: true }, { ...choice, runner: "obsidian-git" as const }, { ...choice, interval: 0 }]) {

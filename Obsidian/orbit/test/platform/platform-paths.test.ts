@@ -17,6 +17,7 @@ import {
   portablePath,
   shortNameTwin,
 } from "../../src/platform/host/names.ts";
+import { protection } from "../../src/platform/host/protection.ts";
 import { normalizeVaultPath } from "../../src/shared/path.ts";
 import { joinDiskPath, nativeDiskPath, requirePlainFile, verifyPhysicalPath } from "../../src/platform/desktop/paths.ts";
 import { createObsidianFiles, sanitizeSaveName } from "../../src/platform/services/index.ts";
@@ -435,6 +436,22 @@ test("on mobile without getBasePath normal vault paths work while traversal and 
   await assert.rejects(ctrl.service.read(".obsidian/app.json"), { code: "forbidden" });
   await assert.rejects(ctrl.service.read(".git/config"), { code: "forbidden" });
   await assert.rejects(ctrl.service.read("Orbit-Ob/log/1.jsonl"), { code: "forbidden" });
+});
+
+test("an emulated phone uses the vault adapter even when the desktop host exposes a base path", { tags: ["host.safe-path"] }, async t => {
+  const host = fakeApp("");
+  host.seed("Notes/hello.txt", "on the phone");
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const guard = protection(host.app, () => undefined, () => 0, () => false, false);
+  const ctrl = createObsidianFiles({
+    app: host.app, desktop: false, protection: guard,
+    clock: new Device(new World(32), []).clock, emit: () => {}, signal: stop.signal,
+  });
+  host.ready();
+  await guard.verify!("Notes/hello.txt");
+  assert.equal(await ctrl.service.read("Notes/hello.txt"), "on the phone");
+  await assert.rejects(ctrl.service.read(".git/config"), { code: "forbidden" });
 });
 
 test("a desktop files controller whose adapter cannot establish a base path fails closed", { tags: ["host.safe-path"] }, async t => {

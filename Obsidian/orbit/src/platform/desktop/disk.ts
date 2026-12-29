@@ -1,7 +1,9 @@
-import { link, lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { link, lstat, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
 import { rootMigration, sameBytes } from "../host/migrate-root.ts";
 import { listing, partial, parts, type Storage } from "../host/disk.ts";
+import type { Retry } from "./busy.ts";
+import { removeFile, replaceFile } from "./replace-file.ts";
 
 function absent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -26,7 +28,7 @@ async function syncFolder(dir: string) {
   finally { await handle.close(); }
 }
 
-export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } & ReturnType<typeof rootMigration> {
+export function computer(root: string, skipped?: (path: string) => void, retry: Retry = {}): Storage & { number(): Promise<string>; devices(): Promise<string[]> } & ReturnType<typeof rootMigration> {
   let keeps: Storage["keeps"] = process.platform === "win32" ? "app" : "power";
   async function flush(dir: string) {
     if (keeps === "app") return;
@@ -58,27 +60,29 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
     catch (error) { if (absent(error)) return []; throw error; }
   }
 
-  async function writeStaged(path: string, data: string | Uint8Array, confirm?: () => void, exclusive = false) {
+  async function create(path: string, data: Uint8Array, confirm: () => void) {
     const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
     const handle = await open(tmp, "wx");
     try {
       try {
-        confirm?.();
+        confirm();
         await handle.writeFile(data);
         await handle.sync();
       } finally { await handle.close(); }
-      if (exclusive) {
-        if (typeof data === "string" || !sameBytes(await readFile(tmp), data)) throw new Error("Orbit could not verify the staged file");
-        confirm?.();
-        try { await link(tmp, file); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
-      } else {
-        confirm?.();
-        await rename(tmp, file);
-      }
+      if (!sameBytes(await readFile(tmp), data)) throw new Error("Orbit could not verify the staged file");
+      confirm();
+      try { await link(tmp, file); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
     } finally { await rm(tmp, { force: true }); }
     await flush(dir);
     return true;
+  }
+
+  function checks(confirm?: () => void) {
+    return {
+      ...retry, ...(confirm && { confirm }), flush,
+      async check(name: string, create = false) { await physical(relative(root, name).split(sep), create); },
+    };
   }
 
   return {
@@ -97,7 +101,7 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
         } catch (error) { if (absent(error)) return undefined; throw error; }
       },
       read: async path => readFile(await physical(path.split("/"))),
-      create: (path, data, confirm) => writeStaged(path, data, confirm, true),
+      create,
     }),
     async devices() {
       try { return (await readdir(await physical(parts("log")), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }
@@ -106,10 +110,10 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
     list: listing({
       names,
       async stat(path) {
-        const stat = await inspect(join(root, path));
+        const stat = await inspect(await physical(path.split("/")));
         if (stat) return { type: stat.isDirectory() ? "folder" : stat.isFile() ? "file" : "other", size: stat.size, mtime: stat.mtimeMs };
       },
-      remove: path => unlink(join(root, path)),
+      remove: path => removeFile(join(root, path), checks()),
     }, skipped),
     async read(path) {
       try { return await readFile(await physical(parts(path)), "utf8"); }
@@ -125,12 +129,14 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       const info = await inspect(await physical(parts(path)));
       return info?.isFile() ? { bytes: info.size, changed: info.mtimeMs } : undefined;
     },
-    async write(path, text, confirm) { await writeStaged(path, text, confirm); },
-    async writeBytes(path, bytes, confirm) { await writeStaged(path, bytes, confirm); },
-    async remove(path) {
-      const file = await physical(parts(path));
-      await unlink(file);
-      await flush(dirname(file));
+    async write(path, text, confirm) {
+      await replaceFile(join(root, ...parts(path)), new TextEncoder().encode(text), undefined, checks(confirm));
+    },
+    async writeBytes(path, bytes, confirm) {
+      await replaceFile(join(root, ...parts(path)), bytes, undefined, checks(confirm));
+    },
+    async remove(path, confirm) {
+      await removeFile(join(root, ...parts(path)), checks(confirm));
     },
   };
 }

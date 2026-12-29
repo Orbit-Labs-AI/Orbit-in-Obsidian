@@ -76,7 +76,7 @@ function attachModule(capture: (svc: PrivateFiles) => void): Module {
   };
 }
 
-test("computer() stores real Orbit-Ob/private/files/<hash>.bin files and real Git team vaults leave zero trace in Git", async t => {
+test("computer() stores real Orbit-Ob/private/files/<hash>.bin files and real Git team vaults leave zero trace in Git", { tags: ["store.atomic-staging"] }, async t => {
   const root = await mkdtemp(join(tmpdir(), "orbit-pf-git-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = {
@@ -141,7 +141,7 @@ test("computer() stores real Orbit-Ob/private/files/<hash>.bin files and real Gi
   await orbit.close();
 });
 
-test("phone() reads and writes binary private files atomically over Obsidian DataAdapter and maps ENOSPC through guarded()", async t => {
+test("phone() reads and writes binary private files atomically over Obsidian DataAdapter and maps ENOSPC through guarded()", { tags: ["store.atomic-staging"] }, async t => {
   const dirs = new Set<string>();
   const textFiles = new Map<string, string>();
   const binFiles = new Map<string, { data: ArrayBuffer; mtime: number }>();

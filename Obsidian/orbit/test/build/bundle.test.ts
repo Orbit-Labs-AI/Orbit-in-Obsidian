@@ -6,9 +6,42 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
-import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
+import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
+import { partCaps } from "../../scripts/bundle-caps.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
+
+test("the shipped text table preserves bilingual data, object identity, escapes and tagged literals without evaluating code", { tags: ["runtime.staged-startup"] }, async t => {
+  const words = { zh: "离线编辑后，先核对团队维护者。🌎", en: "Verify team maintainers after offline changes.\nUse \"Review\"." };
+  const tag = "a long tagged template with \\n and escaped words";
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": `export function read() { return ${JSON.stringify(words)}; }
+      export const keyed = {"a long property name": "not a directive"};
+      export function mixed() { return { flag: true, items: [null, 12, false, "Another long string passed through the dictionary"] }; }
+      export const tagged = String.raw\`${tag}\`;
+      export const other = ${JSON.stringify(Array.from({ length: 350 }, (_, i) => "Review changes on the local device before sync: " + i))};`,
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+  });
+  linkDependencies(root);
+  const { files, metafiles } = await compileBundle(root);
+  const main = files.get("main.js")!;
+  assert.equal(metafiles[0]!.outputs["dist/main.js"]!.bytes, main.length);
+  const exports = {} as { read(): typeof words; mixed(): { flag: boolean; items: unknown[] }; keyed: Record<string, string>; tagged: string; other: string[] };
+  const module = { exports };
+  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  assert.equal(JSON.stringify(module.exports.read()), JSON.stringify(words));
+  assert.notEqual(module.exports.read(), module.exports.read());
+  const mixed = module.exports.mixed();
+  assert.equal(mixed.flag, true);
+  assert.deepEqual([...mixed.items], [null, 12, false, "Another long string passed through the dictionary"]);
+  assert.notEqual(mixed.items, module.exports.mixed().items);
+  assert.equal(module.exports.keyed["a long property name"], "not a directive");
+  assert.equal(module.exports.tagged, tag);
+  assert.equal(module.exports.other[349], "Review changes on the local device before sync: 349");
+  assert.ok(main.length < 12_000, "repeated static text should be packed once");
+});
 
 test("a script runs as the entry point even on Node without import.meta.main", () => {
   const filename = import.meta.filename;
@@ -186,6 +219,44 @@ test("the reviewed byte budget cannot remove the per-file sync limit", () => {
   assert.doesNotThrow(() => checkSize("main.js", 100, 100));
   assert.throws(() => checkSize("main.js", 101, 100), /main.js.*101.*100/);
   assert.throws(() => checkSize("main.js", 5_000_001, 6_000_000), /5000000/);
+});
+
+test("per-part bundle caps refuse only a changed part above its cap with its three largest files while another part passes", async t => {
+  const keys = Object.keys(partCaps);
+  assert.deepEqual(keys, [...keys].sort(), "scripts/bundle-caps.ts must stay sorted so zones do not collide");
+
+  const dir = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": 'export * from "./modules/alpha/index.ts"; export * from "./modules/beta/index.ts";',
+    "src/modules/alpha/index.ts": 'export { a1 } from "./one.ts"; export { a2 } from "./two.ts"; export { a3 } from "./three.ts"; export { a4 } from "./four.ts";',
+    "src/modules/alpha/one.ts": `export const a1 = "${"a".repeat(500)}";`,
+    "src/modules/alpha/two.ts": `export const a2 = "${"b".repeat(350)}";`,
+    "src/modules/alpha/three.ts": `export const a3 = "${"c".repeat(200)}";`,
+    "src/modules/alpha/four.ts": 'export const a4 = "d";',
+    "src/modules/beta/index.ts": 'export const beta = "small";',
+  });
+  const { metafiles } = await compileBundle(dir);
+  const metafile = metafiles[0]!;
+  const measured = measureParts(metafile);
+  const mainInputs = Object.values(metafile.outputs).find(output => output.entryPoint === "src/main.ts")!.inputs;
+  const totalInputBytes = Object.values(mainInputs).reduce((sum, info) => sum + info.bytesInOutput, 0);
+  const totalPartBytes = [...measured.values()].reduce((sum, bucket) => sum + bucket.bytes, 0);
+  assert.equal(totalPartBytes, totalInputBytes, "every input must be charged exactly once");
+
+  const caps = { glue: 10_000, "module:alpha": 400, "module:beta": 10_000 };
+  assert.doesNotThrow(() => checkPartCaps(metafile, caps, ["src/modules/beta/index.ts"]));
+  assert.throws(
+    () => checkPartCaps(metafile, caps, ["src/modules/alpha/one.ts"]),
+    error => {
+      const text = String(error);
+      return text.includes("module:alpha")
+        && text.includes("src/modules/alpha/one.ts")
+        && text.includes("src/modules/alpha/two.ts")
+        && text.includes("src/modules/alpha/three.ts")
+        && !text.includes("src/modules/alpha/four.ts");
+    },
+  );
+  assert.throws(() => checkPartCaps(metafile, caps, null), /module:alpha/);
 });
 
 test("worker shims verify pinned package versions and fail closed on missing files, changed exports, unexpected importers or Node builtins", async t => {

@@ -3,8 +3,14 @@ import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
+import { protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
+import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
+import { createMaintainersPart } from "./maintainers.ts";
+import { createSignerPart } from "./signers.ts";
+import { privateSorting } from "./private-sort.ts";
+import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
 
 type Direction = "going" | "coming";
 type Decision = Of<typeof decideDeletions.input>["action"];
@@ -48,10 +54,11 @@ async function preserved(context: Context, { removed, kept }: LogPieces, signal:
 function policy(context: Context) {
   const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
   const base = context.get(settings, "guard");
+  const prot = team ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
   if (context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
-  let known = !team || base?.values[privateFolder.id] != null, limit: number = deletionLimit.normal;
+  let known = true, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
@@ -62,6 +69,13 @@ function policy(context: Context) {
       if (name === undefined) known = false;
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
+  }
+  if (prot && base?.values[privateFolder.id] == null) {
+    if (prot.unproven) known = false;
+    add(privateFolder.id, prot.privateFolder);
+    for (const rival of prot.$.open) {
+      if (rival.is === "other-value" && rival.field === "privateFolder") add(privateFolder.id, rival.value);
+    }
   }
   for (const module of ["guard", "document", "lifecycle"]) {
     const me = personSettings(module, !team, context.me);
@@ -146,17 +160,20 @@ function sameBatch(old: Review, files: ReadonlyMap<string, Loss>): boolean {
   });
 }
 
-export default implement(guardModule, context => {
+export default implement(guardModule, (context, caller) => {
+  const signing = createSignerPart(context, () => maintainersPart.maintainers);
+  const maintainersPart = createMaintainersPart(context, caller);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
-  let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), rules = policy(context);
+  let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context);
   let announced = rules, next = 0, generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
   const current = () => {
-    const team = context.newest(settings), local = context.newest(deviceSettings);
-    if (team !== teamStamp || local !== localStamp) {
+    const team = context.newest(settings), local = context.newest(deviceSettings), prot = context.newest(protectedRules);
+    if (team !== teamStamp || local !== localStamp || prot !== protStamp) {
       rules = policy(context);
       teamStamp = team;
       localStamp = local;
+      protStamp = prot;
     }
     return rules;
   };
@@ -172,6 +189,7 @@ export default implement(guardModule, context => {
     changed();
   };
   for (const table of [settings, deviceSettings]) context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh);
+  context.live(protectedRules, { where: row => row.rule === GUARD_PROTECTED_KEY }, refresh);
   changed();
   const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored });
 
@@ -261,7 +279,14 @@ export default implement(guardModule, context => {
   };
 
   return {
-    gives: { "guard.check": {
+    gives: {
+      "guard.roster": maintainersPart.maintainers,
+      "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.maintainers.administrator()),
+      "guard.protected": checkTeamRule,
+      "guard.signers": checkTeamRule,
+      "guard.approved-builds": checkTeamRule,
+      ...guardOldKindGifts,
+      "guard.check": {
       get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
@@ -288,6 +313,10 @@ export default implement(guardModule, context => {
       going: check("going"), coming: check("coming"),
     } },
     operations: {
+      handOverMaintainers: (tx, input) => maintainersPart.handOver(tx, input),
+      ...signing.operations,
+      sortPrivateNow: privateSorting(context, maintainersPart.maintainers, signing.remember),
+      ...guardOldTakeHandlers,
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
       showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),
       restoreKept: { run: ({ id }, turn) => context.use(keptVersions, turn).restore(id, turn.signal) },
