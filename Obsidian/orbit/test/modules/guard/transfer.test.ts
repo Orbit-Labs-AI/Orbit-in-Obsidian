@@ -37,6 +37,19 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
   return { guard, device, orbit, set, world, status, decide };
 }
 
+test("agents see counts by reason, not held paths or the files awaiting a decision", { tags: ["guard.private-folder"] }, async t => {
+  const { orbit, world, guard, status } = await open(t);
+  await world.finish(guard.going([file("Private/A.md"), file("Private/B.md")], signal));
+  const owner = await status();
+  strictEqual(owner.held.length, 2);
+  const agent = orbit.as({ person: orbit.me.me, agent: { id: "helper" } }, "agent");
+  const summary = (await world.finish(agent.call(guardStatus, {}))).out;
+  deepStrictEqual(summary.held, []);
+  deepStrictEqual(summary.waiting, []);
+  deepStrictEqual(summary.counts, [{ why: "private", count: 2 }]);
+  strictEqual(JSON.stringify(summary).includes("Private/"), false);
+});
+
 test("hidden, private, archived and chosen paths are read-only for Orbit, not excluded from receipt", { tags: ["guard.excluded-folders"] }, async t => {
   const world = new World(), device = new Device(world, modules.filter(m => ["guard", "document"].includes(m.of.id)));
   const orbit = await device.open();
