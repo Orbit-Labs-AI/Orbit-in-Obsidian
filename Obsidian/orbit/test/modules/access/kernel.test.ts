@@ -282,7 +282,7 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
+    "agent.answers", "agent.parts", "agent.programs", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
     "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",
     "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
@@ -291,9 +291,11 @@ test("only access guards, and each shared collection is accounted for by its own
     "guard.signer-pin", "history.looks", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
     "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes",
-    "lint.aside", "logs.incidents", "logs.runs", "mention.links", "mention.put-away", "mention.sendings",
-    "model.choices", "model.consents", "model.exchanges", "model.payers", "notify.here", "notify.told",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "store.pending-erases", "sync.conflict-receipts", "template.runs",
+    "lint.aside", "logs.incidents", "logs.runs", "memory.forgotten", "memory.looks",
+    "mention.links", "mention.put-away", "mention.sendings",
+    "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here", "notify.told",
+    "ops.questions", "project.projects", "review.reviews", "review.texts", "search.recent", "search.saved",
+    "store.pending-erases", "sync.conflict-receipts", "template.runs", "tool.approvals", "tool.plans",
     "transfer.devices", "transfer.personal-devices", "ui.looks",
   ]);
 });
