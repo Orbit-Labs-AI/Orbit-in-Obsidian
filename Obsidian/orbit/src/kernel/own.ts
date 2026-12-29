@@ -4,7 +4,7 @@ import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
 import { checked, either, flag, json, key as recordKey, list, maybe, named, one, orNull, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { GONE, same as equal, type Head } from "./store/table.ts";
+import { GONE, same as equal } from "./store/table.ts";
 import type { Work } from "./work.ts";
 
 const fields = { values: named(json(2_000_000), 10_000) }, sharedFields = { ...fields, locks: named(json(2_000_000), 10_000) }, key = { id: text(300) };
@@ -63,25 +63,6 @@ export const own = contract({
   id: "orbit", fixed: true, name: { en: "Orbit", zh: "Orbit" },
   collections: [settings, deviceSettings, questions], operations: { undo, resolveConflict, updateSettings, switchModule, agree, stopWaiting },
 });
-
-async function prior(store: Store, change: Change, path: string): Promise<Head[] | undefined> {
-  const heads: Head[] = [];
-  for (const id of Object.hasOwn(change.over ?? {}, path) ? change.over![path]! : []) {
-    const act = await store.log.find(id);
-    const before = act?.do.find(c => c.in === change.in && c.id === change.id && Object.hasOwn(c.set, path));
-    if (!act || !before) return;
-    const fields = before.for?.[path];
-    const about = fields && Object.fromEntries(Object.entries(fields).map(([name, ids]) => [name, ids.map(a => a === "this" ? act.act : a)]));
-    heads.push({ stamp: act, value: before.set[path], ...(about && { about }) });
-  }
-  return heads;
-}
-
-export async function previous(store: Store, change: Change, path: string): Promise<unknown> {
-  const heads = await prior(store, change, path);
-  if (!heads) throw new Refusal("on-its-way", "the original is not here");
-  return heads[0]?.value ?? null;
-}
 
 export function personSettings(module: string, solo: boolean, person: string, hidden = false): string | undefined {
   return !solo && person === "me" ? undefined : `${module}@${solo ? "me" : person}${hidden ? "/private" : ""}`;
