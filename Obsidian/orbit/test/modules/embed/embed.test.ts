@@ -288,6 +288,14 @@ test("inserting an item respects block IDs and refuses code or a note changed du
   assert.equal(findItemLinks(parse(afterBang))[0]?.item, "task:t1");
   assert.equal(await insert("First\\¦\nNext"), "First" + link + "\\\nNext");
   assert.equal(await insert("First\\\\\\¦\nNext"), "First\\\\" + link + "\\\nNext");
+  assert.equal(await insert("Work: ¦"), "Work: " + link);
+  assert.equal(await insert("Work: ¦ ^abc"), "Work: " + link + " ^abc");
+  assert.equal(await insert("Work:¦ ^abc"), "Work:" + link + " ^abc");
+  assert.equal(await insert("Work: ¦^abc"), "Work:" + link + " ^abc");
+  assert.equal(await insert("one  ¦\ntwo"), "one" + link + "  \ntwo");
+  assert.equal(await insert("one ¦\ntwo"), "one " + link + "\ntwo");
+  assert.equal(await insert("one  ¦\n\ntwo"), "one  " + link + "\n\ntwo");
+  assert.equal(await insert("# Work: ¦"), "# Work: " + link);
   assert.equal(await insert("High water ^bank¦\n"), "High water" + link + " ^bank\n");
   assert.equal(await insert("¦# Harbour"), "# Harbour" + link);
   assert.equal(await insert("See [Tide](htt¦ps://sea.test) now"), "See [Tide](https://sea.test)" + link + " now");
@@ -699,7 +707,7 @@ test("embed.open-picker opens the item picker dialog, respects scope, inserts ch
   await world.run();
   assert.deepEqual(dom.errors.map(String), []);
   assert.equal(closed, true);
-  assert.equal(memPages.files.get("Plan.md"), "Work:[Ship release](obsidian://orbit?task=t1) \n");
+  assert.equal(memPages.files.get("Plan.md"), "Work: [Ship release](obsidian://orbit?task=t1)\n");
 
   currentNote = "Private/Diary.md";
   const privEl = dom.win.document.createElement("div");
@@ -909,7 +917,7 @@ test("embed.open-picker and embed.picker reject mismatched paths or missing care
   await world.finish(dev.orbit.still());
   await world.run();
   assert.equal(closed3, true);
-  assert.equal(memPages.files.get("A.md"), "Alpha:[Ship release](obsidian://orbit?task=t1) \n");
+  assert.equal(memPages.files.get("A.md"), "Alpha: [Ship release](obsidian://orbit?task=t1)\n");
 });
 
 test("embed.update-titles and embed.stale-title never write or suggest private item titles in shared notes", { tags: ["embed.titles"] }, async t => {

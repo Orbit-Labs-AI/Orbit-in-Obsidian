@@ -1,61 +1,21 @@
 import type { Page, PageId } from "../../contracts/config.ts";
+import { collaborationPages } from "./collaboration-pages.ts";
+import { advanced, archiveList, comments, diagrams, topic, words } from "./page-topics.ts";
 
 declare const ORBIT_USAGE: unknown;
-
-const archiveList: NonNullable<Page["advanced"]>[number] = {
-  "of": [
-    "lifecycle.archive-folder",
-    "lifecycle.archive-days",
-    "lifecycle.attachment-lists"
-  ],
-  "zh": "归档和附件清单",
-  "en": "archives and attachment lists"
-};
 
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
     "icon": "sliders-horizontal",
-    "name": {
-      "zh": "通用",
-      "en": "General"
-    },
+    "name": { zh: "通用", en: "General" },
     "what": [
-      {
-        "of": [
-          "ui.language"
-        ],
-        "zh": "界面语言",
-        "en": "Orbit's language"
-      },
-      {
-        "of": [
-          "ui.look"
-        ],
-        "zh": "窗口的外观",
-        "en": "the look of the window"
-      },
-      {
-        "of": [
-          "identity.workspace"
-        ],
-        "zh": "这个仓库给谁用",
-        "en": "whom this vault is for"
-      },
-      {
-        "of": [
-          "layout.text-width-default"
-        ],
-        "zh": "笔记正文的宽度",
-        "en": "how wide note text is"
-      },
-      {
-        "of": [
-          "system.guide"
-        ],
-        "zh": "指南",
-        "en": "the guide"
-      }
+      topic(["ui.language"], "界面语言", "Orbit's language"),
+      topic(["ui.look"], "窗口的外观", "the look of the window"),
+      topic(["identity.workspace"], "这个仓库给谁用", "whom this vault is for"),
+      topic(["layout.text-width-default"], "笔记正文的宽度", "how wide note text is"),
+      topic(["task.default-due"], "新任务的默认截止日期", "when new tasks are due"),
+      topic(["system.guide"], "指南", "the guide")
     ],
     "tells": "identity.workspace",
     "groups": [
@@ -80,101 +40,47 @@ export const PAGES: readonly Page[] = [
       {
         "id": "window",
         "level": "advanced",
-        "name": {
-          "zh": "窗口",
-          "en": "Window"
-        }
+        "name": { zh: "窗口", en: "Window" },
+        "parts": [{ "part": "layout.window", "after": "layout.status-bar-entries" }]
       },
       {
         "id": "work",
         "level": "advanced",
-        "name": {
-          "zh": "任务和决策",
-          "en": "Tasks and decisions"
-        }
+        "name": { zh: "任务和决策", en: "Tasks and decisions" }
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "layout.status-bar-entries"
-        ],
-        "zh": "状态栏里不显示什么",
-        "en": "what the status bar leaves out"
-      },
-      {
-        "of": [
-          "config.keep-own-appearance"
-        ],
-        "zh": "外观由谁决定",
-        "en": "who decides the look"
-      },
-      {
-        "of": [
-          "calendar.holidays"
-        ],
-        "zh": "日历标不标节假日",
-        "en": "whether the calendar marks holidays"
-      },
-      {
-        "of": [
-          "compose.leave"
-        ],
-        "zh": "移走内容后原处留下什么",
-        "en": "what stays after moving text"
-      },
-      {
-        "of": [
-          "detail.open-notes"
-        ],
-        "zh": "从条目打开的笔记用哪个标签页",
-        "en": "which tab a note opens in"
-      }
-    ]
+      topic(["layout.window"], "窗口布局和标签页", "window layout and tabs"),
+      topic(["layout.status-bar-entries"], "状态栏条目", "status bar items"),
+      topic(["config.keep-own-appearance"], "这台设备的外观", "this device's own appearance"),
+      topic(["calendar.holidays"], "法定节假日标记", "public holiday markers"),
+      topic(["compose.leave"], "移走内容后原处留下什么", "what stays after moving text"),
+      topic(["metrics.share-writing"], "写作字数是否计入团队统计", "whether writing counts towards team statistics"),
+      topic(["detail.open-notes"], "从条目打开的笔记用哪个标签页", "which tab a note opens in")
+    ],
+    "lead": words("设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。", "Set the interface language, window appearance, default due date of new tasks, and note text width. They affect display and defaults only and never change your notes.")
   },
   {
     "id": "features",
     "icon": "blocks",
-    "name": {
-      "zh": "功能",
-      "en": "Features"
-    },
+    "name": { zh: "功能", en: "Features" },
     "what": [
-      {
-        "zh": "停用功能不会删除笔记和记录",
-        "en": "Switch off what you don't use; notes and records stay"
-      }
+      words("停用功能不会删除笔记和记录", "Switch off what you don't use; notes and records stay")
     ],
     "parts": [
       "config.modules"
     ],
     "groups": [],
-    "tells": "config.modules"
+    "tells": "config.modules",
+    "lead": words("按需启用或停用 Orbit 的各个功能模块。停用功能只会隐藏对应的界面和命令，不会删除已有的笔记和记录。", "Enable or disable individual Orbit modules as needed. Disabling a module hides its views and commands without deleting existing notes or records.")
   },
   {
     "id": "sync",
     "icon": "refresh-cw",
-    "name": {
-      "zh": "同步与备份",
-      "en": "Sync and backup"
-    },
+    "name": { zh: "同步与备份", en: "Sync and backup" },
     "what": [
-      {
-        "of": [
-          "sync.",
-          "obsidian-sync."
-        ],
-        "zh": "这台设备怎样与其他设备保持一致",
-        "en": "how this device stays in step with your others"
-      },
-      {
-        "of": [
-          "guard.",
-          "sync.state"
-        ],
-        "zh": "哪些文件保持私有、何时确认删除",
-        "en": "which files stay private and when to confirm deletions"
-      }
+      topic(["sync.", "obsidian-sync.", "git.backup"], "这台设备怎样与其他设备保持一致", "how this device stays in step with your others"),
+      topic(["guard.", "sync.state"], "哪些文件保持私有、何时确认删除", "which files stay private and when to confirm deletions")
     ],
     "tells": "sync.method",
     "module": "sync",
@@ -189,98 +95,56 @@ export const PAGES: readonly Page[] = [
           }
         ]
       },
-      {
-        "id": "git",
-        "level": "advanced",
-        "as": "lines",
-        "name": {
-          "zh": "这台设备上的 Git",
-          "en": "Git on this device"
-        }
-      }
+      advanced("protection", { zh: "保护规则", en: "Protection" },
+        words("设置批量删除确认限额及需要保持私有的文件夹规则。", "Set the mass-deletion confirmation limit and rules for folders that stay private."), {
+          "scope": "team"
+        }),
+      advanced("git", { zh: "这台设备上的 Git", en: "Git on this device" },
+        words("配置这台设备的 Git 远程检查间隔、同步分支、程序路径与执行方式。", "Configure this device's Git remote check interval, synced branch, executable path, and runner."), {
+          "as": "lines",
+          "scope": "device"
+        })
     ],
     "advanced": [
-      {
-        "of": [
-          "guard.private-sort"
-        ],
-        "zh": "是否在这台设备上整理 Git 忽略文件",
-        "en": "whether to sort Git-ignored files on this device"
-      },
-      {
-        "of": [
-          "git."
-        ],
-        "zh": "这台设备上 Git 的检查间隔、分支和程序",
-        "en": "how often Git looks on this device, its branch and program"
-      }
-    ]
+      topic(["guard.private-sort"], "是否在这台设备上整理 Git 忽略文件", "whether to sort Git-ignored files on this device"),
+      topic(["guard."], "批量删除限额", "the mass-deletion limit"),
+      topic(["git."], "Git 的检查间隔、分支和程序", "how often Git looks, its branch and program")
+    ],
+    "lead": words("配置这台设备与其他设备保持同步的方式，以及批量删除时的保护规则。修改这些设置不会影响已保存的笔记。", "Configure how this device stays in sync with your other devices, and the protection rules for mass deletions. Changing these settings does not alter saved notes.")
   },
   {
     "id": "files",
     "icon": "folder-tree",
-    "name": {
-      "zh": "文件",
-      "en": "Files"
-    },
+    "name": { zh: "文件", en: "Files" },
     "what": [
-      {
-        "of": [
-          "split."
-        ],
-        "zh": "文件怎样列出",
-        "en": "how files are listed"
-      },
-      {
-        "of": [
-          "search."
-        ],
-        "zh": "怎样搜索",
-        "en": "how to search"
-      },
+      topic(["split."], "文件怎样列出", "how files are listed"),
+      topic(["search."], "怎样搜索", "how to search"),
       archiveList,
-      {
-        "of": [
-          "document.",
-          "property."
-        ],
-        "zh": "Orbit 读取和写入什么",
-        "en": "what Orbit reads and writes"
-      }
+      topic(["document.", "property."], "Orbit 读取和写入什么", "what Orbit reads and writes")
     ],
     "tells": "split.layout",
     "groups": [
       {
         "id": "file-list",
         "level": "main",
-        "module": "split"
-      },
-      {
-        "id": "file-list-more",
-        "level": "advanced",
         "module": "split",
-        "name": {
-          "zh": "文件列表",
-          "en": "File list"
-        }
+        "scope": "device"
       },
+      advanced("file-list-more", { zh: "文件列表与分区", en: "File list and sections" },
+        words("控制隐藏文件后缀、点开头隐藏项与分区规则，仅影响文件在列表中的显示方式。", "Control hidden extensions, dot-prefixed items, and section rules; affects how files are listed only."), {
+          "module": "split"
+        }),
       {
         "id": "search",
         "module": "search",
         "level": "main",
-        "name": {
-          "zh": "搜索",
-          "en": "Search"
-        }
+        "name": { zh: "搜索", en: "Search" }
       },
       {
         "id": "search-more",
         "level": "advanced",
         "module": "search",
-        "name": {
-          "zh": "搜索记录和索引",
-          "en": "Search history and index"
-        },
+        "name": { zh: "搜索记录和索引", en: "Search history and index" },
         "parts": [
           {
             "part": "search.index",
@@ -288,126 +152,49 @@ export const PAGES: readonly Page[] = [
           }
         ]
       },
-      {
-        "id": "folders",
-        "level": "advanced",
-        "name": {
-          "zh": "文件夹",
-          "en": "Folders"
-        }
-      },
-      {
-        "id": "into-notes",
-        "level": "advanced",
-        "name": {
-          "zh": "写进笔记的信息",
-          "en": "What Orbit writes into notes"
-        }
-      }
+      advanced("folders", { zh: "文件夹", en: "Folders" },
+        words("指定 Orbit 扫描任务和提及的目录范围，以及归档笔记的存放位置和保留期限。", "Choose which folders Orbit scans for tasks and mentions, and where archived notes are stored and retained."), {
+          "scope": "team"
+        }),
+      advanced("into-notes", { zh: "写入笔记的属性", en: "Note properties" },
+        words("控制 Orbit 自动写入笔记属性的信息；停用后不影响其他功能。", "Control which properties Orbit writes into notes; disabling them leaves all other features working."), {
+          "scope": "team"
+        })
     ],
     "advanced": [
-      {
-        "of": [
-          "split.hidden-",
-          "split.show-hidden"
-        ],
-        "zh": "不显示哪些文件",
-        "en": "which files stay hidden"
-      },
-      {
-        "of": [
-          "split.section-property",
-          "split.default-move-scope",
-          "split.device-rules",
-          "split.keep-history"
-        ],
-        "zh": "分区规则",
-        "en": "section rules"
-      },
-      {
-        "of": [
-          "document.watched-folders",
-          "document.excluded-folders"
-        ],
-        "zh": "读取哪些文件夹",
-        "en": "which folders are read"
-      },
+      topic(["split.hidden-", "split.show-hidden"], "不显示哪些文件", "which files stay hidden"),
+      topic(["split.section-property", "split.default-move-scope", "split.device-rules", "split.keep-history"], "分区规则", "section rules"),
+      topic(["split.member-folders"], "成员文件夹", "member folders"),
+      topic(["document.watched-folders", "document.excluded-folders"], "读取哪些文件夹", "which folders are read"),
       archiveList,
-      {
-        "of": [
-          "property.",
-          "document.write-page-id"
-        ],
-        "zh": "写进笔记的内容",
-        "en": "what is written into notes"
-      },
-      {
-        "of": [
-          "search."
-        ],
-        "zh": "最近的搜索和索引",
-        "en": "recent searches and the index"
-      }
-    ]
+      topic(["property.", "document.write-page-id"], "写进笔记的内容", "what is written into notes"),
+      topic(["search."], "最近的搜索和索引", "recent searches and the index")
+    ],
+    "lead": words("配置文件列表的分栏与隐藏规则、扫描与归档文件夹，以及写入笔记的属性。更改列表或显示规则不会移动或删除实际文件。", "Configure file list panes and visibility rules, scanned and archive folders, and properties written into notes. Changing list or visibility rules never moves or deletes files.")
   },
   {
     "id": "writing",
     "icon": "pen-line",
-    "name": {
-      "zh": "写作与导出",
-      "en": "Writing and export"
-    },
+    "name": { zh: "写作与导出", en: "Writing and export" },
     "what": [
-      {
-        "of": [
-          "comment."
-        ],
-        "zh": "评论",
-        "en": "comments"
-      },
-      {
-        "of": [
-          "card."
-        ],
-        "zh": "链接卡片",
-        "en": "link cards"
-      },
-      {
-        "of": [
-          "cite."
-        ],
-        "zh": "文献引用",
-        "en": "citations"
-      },
-      {
-        "of": [
-          "diagram."
-        ],
-        "zh": "示意图",
-        "en": "diagrams"
-      },
-      {
-        "of": [
-          "export."
-        ],
-        "zh": "导出",
-        "en": "export"
-      }
+      comments,
+      topic(["card."], "链接卡片", "link cards"),
+      topic(["cite."], "文献引用", "citations"),
+      diagrams,
+      topic(["export."], "导出", "export"),
+      topic(["lint."], "笔记检查", "note checks"),
+      topic(["template."], "模板", "templates")
     ],
     "groups": [
       {
         "id": "everyday",
         "level": "main"
       },
-      {
-        "id": "comments",
-        "level": "advanced",
-        "module": "comment",
-        "name": {
-          "zh": "评论",
-          "en": "Comments"
-        }
-      },
+      advanced("comments", { zh: "评论", en: "Comments" },
+        words("调整页边评论的自动收起方式、宽度及已解决讨论的显示。", "Adjust how margin comments collapse, how wide the margin is, and whether resolved threads appear."), {
+          "module": "comment",
+          "scope": "device"
+        }),
       {
         "id": "reviews",
         "level": "advanced",
@@ -421,498 +208,88 @@ export const PAGES: readonly Page[] = [
         "id": "citations",
         "level": "advanced",
         "module": "cite",
-        "name": {
-          "zh": "文献引用",
-          "en": "Citations"
-        }
+        "name": { zh: "文献引用", en: "Citations" }
       },
-      {
-        "id": "card-look",
-        "level": "advanced",
-        "as": "lines",
-        "module": "card",
-        "name": {
-          "zh": "链接卡片的样子",
-          "en": "How link cards look"
-        }
-      },
-      {
-        "id": "card-x",
-        "level": "advanced",
-        "as": "checks",
-        "module": "card",
-        "name": {
-          "zh": "X 帖子卡片显示的内容",
-          "en": "What cards of X posts show"
-        }
-      },
-      {
-        "id": "card-load",
-        "level": "advanced",
-        "module": "card",
-        "name": {
-          "zh": "哪些链接变成卡片，何时更新",
-          "en": "Which links become cards, and when they are renewed"
-        }
-      },
-      {
-        "id": "diagrams",
-        "level": "advanced",
-        "module": "diagram",
-        "name": {
-          "zh": "示意图",
-          "en": "Diagrams"
-        }
-      },
-      {
-        "id": "export",
-        "level": "advanced",
-        "module": "export",
-        "name": {
-          "zh": "导出",
-          "en": "Export"
-        }
-      }
+      advanced("card-look", { zh: "链接卡片外观", en: "Link card appearance" },
+        words("设置链接卡片的显示视图、尺寸与配色。", "Set where link cards appear, their size and color scheme."), {
+          "as": "lines",
+          "module": "card"
+        }),
+      advanced("card-x", { zh: "X 帖子卡片显示的内容", en: "What cards of X posts show" },
+        words("选择是否显示视频、引用和互动数据。", "Choose whether to show videos, quotes and engagement counts."), {
+          "as": "checks",
+          "module": "card"
+        }),
+      advanced("card-load", { zh: "链接卡片加载与缓存", en: "Link card loading and cache" },
+        words("控制哪些链接转为卡片，以及这台设备的缓存刷新间隔和离线保存上限。", "Choose which links become cards, and set this device's refresh interval and offline cache limit."), {
+          "module": "card"
+        }),
+      advanced("diagrams", { zh: "示意图", en: "Diagrams" },
+        words("设置笔记中 Mermaid 与 Orbit 示意图的配色、宽度缩放和全尺寸按钮。", "Configure the color theme, width scaling, and full-size button for Mermaid and Orbit diagrams."), {
+          "module": "diagram",
+          "scope": "person"
+        }),
+      advanced("export", { zh: "导出", en: "Export" },
+        words("为导出为 PDF 添加自定义 CSS，不影响编辑器内的显示。", "Add custom CSS applied only when exporting to PDF, leaving the editor unchanged."), {
+          "module": "export",
+          "scope": "person"
+        })
     ],
     "advanced": [
-      {
-        "of": [
-          "comment."
-        ],
-        "zh": "评论",
-        "en": "comments"
-      },
-      {
-        "of": [
-          "review.free-properties"
-        ],
-        "zh": "哪些属性不影响审阅",
-        "en": "properties that can change after approval"
-      },
-      {
-        "of": [
-          "card."
-        ],
-        "zh": "链接卡片的样子",
-        "en": "how link cards look"
-      },
-      {
-        "of": [
-          "cite."
-        ],
-        "zh": "文献引用",
-        "en": "citations"
-      },
-      {
-        "of": [
-          "diagram."
-        ],
-        "zh": "示意图",
-        "en": "diagrams"
-      },
-      {
-        "of": [
-          "export."
-        ],
-        "zh": "PDF 的 CSS",
-        "en": "CSS for PDFs"
-      }
-    ]
+      comments,
+      topic(["review.free-properties"], "哪些属性不影响审阅", "properties that can change after approval"),
+      topic(["card."], "链接卡片外观", "link card appearance"),
+      topic(["cite."], "文献引用", "citations"),
+      diagrams,
+      topic(["export."], "PDF 的 CSS", "CSS for PDFs")
+    ],
+    "lead": words("配置笔记页边评论、链接卡片的样式与缓存策略、示意图主题与缩放，以及 PDF 导出选项。显示与排版设置不会修改笔记正文。", "Configure margin comments, link card appearance and caching, diagram styling and scaling, and PDF export options. Display settings never alter note content.")
   },
   {
     "id": "notify",
     "icon": "bell",
-    "name": {
-      "zh": "通知",
-      "en": "Notifications"
-    },
+    "name": { zh: "通知", en: "Notifications" },
     "what": [
-      {
-        "of": [
-          "notify.",
-          "calendar."
-        ],
-        "zh": "什么事情通知你，在这台设备上怎样通知",
-        "en": "what you are told about, and how on this device"
-      }
+      topic(["notify.", "calendar.", "forge.pull-news"], "什么事情通知你，在这台设备上怎样通知", "what you are told about, and how on this device")
     ],
     "tells": "notify.system-banners",
     "module": "notify",
     "groups": [
       {
         "id": "banners",
-        "level": "main"
+        "level": "main",
+        "scope": "device"
       },
       {
         "id": "kinds",
         "level": "main",
         "as": "checks",
-        "name": {
-          "zh": "有这些事时通知我",
-          "en": "Tell me when"
-        }
+        "name": { zh: "通知事件", en: "Notification events" },
+        "says": words("选择需要发送通知的事件类型；启用后会在收件箱和系统横幅中提醒。", "Choose which events trigger notifications in your Inbox and system banners."),
+        "scope": "person"
       },
-      {
-        "id": "tuning",
-        "level": "advanced",
-        "name": {
-          "zh": "合并",
-          "en": "Grouping"
-        }
-      }
+      advanced("tuning", { zh: "合并与提醒", en: "Grouping and reminders" },
+        words("调整同类通知的合并时间窗口、免打扰时段以及状态栏的到期提醒数量。", "Configure how repeated notifications are grouped, quiet hours, and the due reminder count in the status bar."), {
+          "scope": "person"
+        })
     ],
     "advanced": [
-      {
-        "of": [
-          "notify.group-minutes"
-        ],
-        "zh": "多次修改怎样合成一条通知",
-        "en": "how several edits become one notification"
-      },
-      {
-        "of": [
-          "calendar.reminder-count"
-        ],
-        "zh": "状态栏里的提醒数量",
-        "en": "the reminder count in the status bar"
-      }
-    ]
+      topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours"),
+      topic(["activity.open-on-start"], "启动时是否显示动态", "whether activity opens on startup"),
+      topic(["calendar.reminder-count"], "状态栏里的提醒数量", "the reminder count in the status bar")
+    ],
+    "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与状态栏提醒数量。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, grouping intervals, and whether to show the reminder count. Changing these settings never deletes Inbox items.")
   },
-  {
-    "id": "agents",
-    "icon": "sparkles",
-    "name": {
-      "zh": "Agent",
-      "en": "Agents"
-    },
-    "what": [
-      {
-        "of": [
-          "model.accounts"
-        ],
-        "zh": "用哪个模型",
-        "en": "which model answers"
-      },
-      {
-        "of": [
-          "alphaino."
-        ],
-        "zh": "AlphainO 怎样回答",
-        "en": "how AlphainO answers"
-      },
-      {
-        "of": [
-          "model.month-limit"
-        ],
-        "zh": "每月最多花多少",
-        "en": "what a month may cost"
-      },
-      {
-        "of": [
-          "agent.",
-          "tool.approvals"
-        ],
-        "zh": "Agent 什么时候可以自己动手",
-        "en": "what agents may do alone"
-      }
-    ],
-    "parts": [
-      "model.accounts"
-    ],
-    "groups": [
-      {
-        "id": "answers",
-        "level": "main",
-        "module": "alphaino",
-        "name": {
-          "zh": "回答",
-          "en": "Answers"
-        }
-      },
-      {
-        "id": "starting",
-        "level": "main",
-        "module": "agent",
-        "name": {
-          "zh": "开始和修改",
-          "en": "Starting and changing"
-        },
-        "parts": [
-          {
-            "part": "tool.approvals",
-            "after": "agent.full-access"
-          },
-          {
-            "part": "agent.rules",
-            "after": "agent.full-access"
-          }
-        ]
-      },
-      {
-        "id": "runs",
-        "level": "advanced",
-        "as": "lines",
-        "module": "agent",
-        "name": {
-          "zh": "运行",
-          "en": "Runs"
-        },
-        "parts": [
-          {
-            "part": "tool.programs",
-            "after": "agent.program-paths"
-          },
-          {
-            "part": "agent.programs",
-            "after": "agent.program-paths"
-          }
-        ]
-      }
-    ],
-    "tells": "model.accounts",
-    "advanced": [
-      {
-        "of": [
-          "alphaino.enter-sends"
-        ],
-        "zh": "怎样发送",
-        "en": "how a message is sent"
-      },
-      {
-        "of": [
-          "model.longest-answer"
-        ],
-        "zh": "一次回答多长",
-        "en": "how long an answer may get"
-      },
-      {
-        "of": [
-          "agent.at-once"
-        ],
-        "zh": "同时处理几个请求",
-        "en": "how many requests run at once"
-      },
-      {
-        "of": [
-          "agent.daily-remote"
-        ],
-        "zh": "每天接收多少成员请求",
-        "en": "daily requests from members"
-      },
-      {
-        "of": [
-          "agent.minutes"
-        ],
-        "zh": "最长多久",
-        "en": "how long one may take"
-      },
-      {
-        "of": [
-          "agent.try-again"
-        ],
-        "zh": "中断后怎么办",
-        "en": "what follows a break"
-      },
-      {
-        "of": [
-          "agent.program-paths",
-          "agent.programs"
-        ],
-        "zh": "程序在哪里",
-        "en": "where programs are"
-      },
-      {
-        "of": [
-          "tool.programs"
-        ],
-        "zh": "其他程序",
-        "en": "other programs"
-      }
-    ]
-  },
-  {
-    "id": "github",
-    "icon": "github",
-    "name": {
-      "zh": "GitHub",
-      "en": "GitHub"
-    },
-    "what": [
-      {
-        "of": [
-          "forge."
-        ],
-        "zh": "Orbit 怎样连接 GitHub",
-        "en": "how Orbit connects to GitHub"
-      }
-    ],
-    "parts": [
-      "forge.account"
-    ],
-    "module": "forge",
-    "groups": [
-      {
-        "id": "connection",
-        "level": "advanced",
-        "as": "lines",
-        "name": {
-          "zh": "连接",
-          "en": "Connection"
-        }
-      }
-    ],
-    "tells": "forge.account",
-    "advanced": [
-      {
-        "of": [
-          "forge."
-        ],
-        "zh": "怎样连接，连到哪个地址",
-        "en": "how to connect, and to which address"
-      }
-    ]
-  },
-  {
-    "id": "identity",
-    "icon": "user-round",
-    "name": {
-      "zh": "身份与设备",
-      "en": "Identity and devices"
-    },
-    "what": [
-      {
-        "of": [
-          "identity."
-        ],
-        "zh": "我是谁，哪些设备和 Agent 是我的",
-        "en": "who I am, my devices and my agents"
-      }
-    ],
-    "parts": [
-      "identity.overview"
-    ],
-    "groups": [],
-    "tells": "identity.overview"
-  },
-  {
-    "id": "team",
-    "icon": "users-round",
-    "when": {
-      "workspace": "team"
-    },
-    "name": {
-      "zh": "团队",
-      "en": "Team"
-    },
-    "what": [
-      {
-        "zh": "对所有成员都有效的规则和约定，由维护者修改",
-        "en": "rules and arrangements for all members, changed by maintainers"
-      }
-    ],
-    "parts": [
-      "config.shared"
-    ],
-    "groups": [
-      {
-        "id": "rules",
-        "level": "main",
-        "module": "access",
-        "parts": [
-          {
-            "part": "access.folders",
-            "after": "access.enforce-rules"
-          }
-        ]
-      },
-      {
-        "id": "team-ways",
-        "level": "advanced",
-        "as": "lines",
-        "name": {
-          "zh": "团队的约定",
-          "en": "Arrangements of the team"
-        },
-        "parts": [
-          {
-            "part": "guard.trust",
-            "after": "system.guide-note"
-          }
-        ]
-      }
-    ],
-    "advanced": [
-      {
-        "of": [
-          "decision.tie-breaker"
-        ],
-        "zh": "平票",
-        "en": "ties"
-      },
-      {
-        "of": [
-          "identity.member-folder",
-          "identity.weekly-folder"
-        ],
-        "zh": "文件夹",
-        "en": "folders"
-      },
-      {
-        "of": [
-          "identity.roster-note"
-        ],
-        "zh": "名单",
-        "en": "the list of members"
-      },
-      {
-        "of": [
-          "system.guide-note"
-        ],
-        "zh": "指南",
-        "en": "the guide"
-      },
-      {
-        "of": [
-          "guard."
-        ],
-        "zh": "密钥",
-        "en": "the key"
-      }
-    ]
-  },
+  ...collaborationPages,
   {
     "id": "maintenance",
     "icon": "wrench",
-    "name": {
-      "zh": "维护",
-      "en": "Maintenance"
-    },
+    "name": { zh: "维护", en: "Maintenance" },
     "what": [
-      {
-        "of": [
-          "property.maintenance"
-        ],
-        "zh": "整理笔记属性",
-        "en": "tidying note properties"
-      },
-      {
-        "of": [
-          "system.",
-          "store."
-        ],
-        "zh": "Orbit 版本、记录、存储与本机诊断",
-        "en": "Orbit's version, records, storage and device diagnostics"
-      },
-      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
-        "of": ["telemetry."],
-        "zh": "是否发送使用数据",
-        "en": "whether usage data is sent"
-      }] : []),
-      {
-        "of": ["forge.maintenance"],
-        "zh": "GitHub 本机副本",
-        "en": "GitHub device copies"
-      }
+      topic(["property.maintenance"], "整理笔记属性", "tidying note properties"),
+      topic(["system.", "store."], "Orbit 版本、记录、存储与本机诊断", "Orbit's version, records, storage and device diagnostics"),
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : []),
+      topic(["forge.maintenance"], "GitHub 本机副本", "GitHub device copies")
     ],
     "parts": [
       "system.state",
@@ -926,6 +303,7 @@ export const PAGES: readonly Page[] = [
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "id": "usage",
         "level": "main",
+        "scope": "person",
         "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
       }] as const : []),
       {
@@ -950,7 +328,8 @@ export const PAGES: readonly Page[] = [
         "zh": "本机日志与缓存重建",
         "en": "the device log and rebuilding caches"
       }
-    ]
+    ],
+    "lead": words("查看 Orbit 的版本状态、存储健康检查与修复工具，并决定是否向开发者发送匿名使用数据。", "Inspect Orbit's version status, storage health checks, and repair tools, and choose whether to send anonymous usage data.")
   }
 ] as const;
 

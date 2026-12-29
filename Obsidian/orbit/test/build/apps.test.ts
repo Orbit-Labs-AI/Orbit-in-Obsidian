@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fixture } from "./fixture.ts";
@@ -239,7 +239,7 @@ const gone = async (pid: number) => {
   throw new TooLate(`process ${pid} did not end within 5 s`);
 };
 
-test("passing checks with Error text or Chinese pass while leftover group and profile children are ended", async t => {
+test("passing checks with Error text or Chinese pass while leftover group, profile and detached plain children are ended", async t => {
   const { root, report, exit, output } = run(t, {
     "test/fine.app.check.ts": `import { spawn } from "node:child_process";
       import { writeFileSync } from "node:fs";
@@ -247,7 +247,9 @@ test("passing checks with Error text or Chinese pass while leftover group and pr
       group.unref();
       const profile = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "--user-data-dir=" + process.env.ORBIT_E2E_TMP + "/userdata"], { detached: true, stdio: "ignore" });
       profile.unref();
-      writeFileSync("pids.json", JSON.stringify([group.pid, profile.pid]));
+      const plain = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+      plain.unref();
+      writeFileSync("pids.json", JSON.stringify([group.pid, profile.pid, plain.pid]));
       console.log("✔ 拒绝无效密钥 Error: refused");
       console.log("FAIL word inside passing summary");`,
   });
@@ -255,6 +257,80 @@ test("passing checks with Error text or Chinese pass while leftover group and pr
   assert.equal(report.state, "passed");
   assert.equal(report.checks[0].why, null);
   for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) await gone(pid);
+});
+
+test("an already-aborted stop signal prevents launch from spawning or opening its log", async t => {
+  const root = fixture(t, { "never.ts": 'import { writeFileSync } from "node:fs"; writeFileSync("spawned", "");' });
+  const { launch } = await import("../../scripts/apps.ts");
+  const controller = new AbortController();
+  const reason = new Error("Stopped by SIGTERM.");
+  controller.abort(reason);
+  await assert.rejects(
+    launch(root, ["never.ts"], process.env, 10_000, controller.signal, join(root, "out.log")),
+    error => error === reason,
+  );
+  assert.equal(existsSync(join(root, "out.log")), false);
+  assert.equal(existsSync(join(root, "spawned")), false);
+});
+
+test("SIGTERM during the build records Stopped by SIGTERM and never runs checks", async t => {
+  const root = fixture(t, {
+    "scripts/build.ts": `import { writeFileSync } from "node:fs";
+      writeFileSync("building", "");
+      process.on("SIGTERM", () => {});
+      setInterval(() => {}, 1000);`,
+    "test/a.app.check.ts": `import { writeFileSync } from "node:fs"; writeFileSync("ran-a", ""); console.log("ok");`,
+  });
+  const command = `import { runApps } from ${JSON.stringify(runner)};
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 1 });`;
+  const proc = spawn(process.execPath, ["--input-type=module", "-e", command], {
+    cwd: root, env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" }, stdio: "ignore",
+  });
+  for (const end = Date.now() + 5000; !existsSync(join(root, "building")); await new Promise(done => setTimeout(done, 30))) {
+    if (Date.now() > end) { proc.kill("SIGKILL"); throw new Error("build did not start"); }
+  }
+  proc.kill("SIGTERM");
+  const exit = await new Promise<number | null>(done => proc.once("exit", done));
+  assert.equal(exit, 2);
+  const report = JSON.parse(readFileSync(join(root, "results/run.json"), "utf8"));
+  assert.equal(report.state, "broken");
+  assert.equal(report.checks[0].state, "missing");
+  assert.equal(report.checks[0].why, "Stopped by SIGTERM.");
+  assert.equal(existsSync(join(root, "ran-a")), false);
+});
+
+test("SIGTERM during retries after a twice-failed check keeps broken state with complete failed attempts", async t => {
+  const root = fixture(t, {
+    "package.json": '{"type":"module"}',
+    "test/a.app.check.ts": 'console.error("FAIL a"); process.exitCode = 1;',
+    "test/b.app.check.ts": `import { existsSync, writeFileSync } from "node:fs";
+      if (!existsSync("b-once")) { writeFileSync("b-once", ""); console.error("FAIL b once"); process.exitCode = 1; }
+      else { writeFileSync("b-retrying", ""); setInterval(() => {}, 1000); }`,
+  });
+  const command = `import { runApps } from ${JSON.stringify(runner)};
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 1, packageDir: "supplied",
+      selection: [{ file: "test/a.app.check.ts", part: null }, { file: "test/b.app.check.ts", part: null }] });`;
+  mkdirSync(join(root, "supplied"));
+  writeFileSync(join(root, "supplied/main.js"), "production");
+  const proc = spawn(process.execPath, ["--input-type=module", "-e", command], {
+    cwd: root, env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" }, stdio: "ignore",
+  });
+  for (const end = Date.now() + 8000; !existsSync(join(root, "b-retrying")); await new Promise(done => setTimeout(done, 30))) {
+    if (Date.now() > end) { proc.kill("SIGKILL"); throw new Error("retry did not start"); }
+  }
+  proc.kill("SIGTERM");
+  const exit = await new Promise<number | null>(done => proc.once("exit", done));
+  assert.equal(exit, 2);
+  const report = JSON.parse(readFileSync(join(root, "results/run.json"), "utf8"));
+  assert.equal(report.state, "broken");
+  assert.deepEqual(report.checks.map((check: { state: string }) => check.state), ["failed", "missing"]);
+  const tries = report.checks[0].tries;
+  assert.equal(tries.length, 2);
+  for (const attempt of tries) {
+    assert.equal(Number.isInteger(attempt.exit) && attempt.exit !== 0, true);
+    assert.equal(attempt.signal, null);
+    assert.equal(attempt.timedOut, false);
+  }
 });
 
 test("real-timer SIGTERM kills checks that ignore SIGTERM or try to exit 0 within ten seconds and ORBIT_COMMIT is required outside Git", async t => {

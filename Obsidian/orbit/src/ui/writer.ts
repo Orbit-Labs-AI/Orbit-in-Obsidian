@@ -7,7 +7,6 @@ const NO_ANSWER_MS = 10_000;
 export type Unsaved = "refused" | "silent" | "overtaken" | "unfit";
 /** What a writer knows of its value only from the field that shows it. */
 export type Way = {
-  /** Stores it, for the press or the letters with which the person asked for that. A promise answers later; if it rejects, nothing was stored. Without it every letter is stored at once, and giving up brings back what stood before. */
   readonly save?: ((value: string, act: Event | undefined) => unknown) | undefined;
   /** Whether this may be stored at all. */
   may(value: string): boolean;
@@ -35,10 +34,12 @@ export class Writer {
   readonly value: Signal<string>;
   readonly words: Field<string>;
   readonly failure: Signal<{ readonly error: unknown } | null>;
-  /** The save on its way has not answered for long. */
+  get unkept() { return this.#draft.unkept; }
   readonly silent = signal(false);
+  readonly restored = signal(false);
   readonly #draft: Draft<{ value: string }>;
   readonly #clock: Clock;
+  readonly #form: boolean;
   #way: Way;
   #shown = 0;
   /** The words are to be stored as soon as nothing is in the way. */
@@ -54,21 +55,24 @@ export class Writer {
   #timer: Asked & { readonly stop: () => void } | null = null;
   #following: (() => void) | null = null;
 
-  private constructor(value: Signal<string>, way: Way, keep: Keep, clock: Clock) {
+  private constructor(value: Signal<string>, way: Way, keep: Keep | undefined, clock: Clock) {
+    this.#form = !way.save && keep !== undefined;
     this.value = value;
     this.#way = way;
     this.#clock = clock;
-    this.#draft = new Draft("plain", { value: value.peek() }, keep, clock);
+    this.#draft = new Draft("plain", { value: value.peek() }, keep ?? inMemory(), clock);
     this.words = this.#draft.fields.value;
+    this.restored.value = this.#draft.restored;
     this.failure = this.#draft.failure;
+    if (this.#form && this.restored.peek() && this.#mayGo()) value.value = this.words.peek();
   }
 
   /** A field shows the value from now on, until it closes. */
   static open(value: Signal<string>, way: Way, keep: Keep | undefined, clock: Clock): Writer {
-    let writer = way.save && writers.get(value);
+    let writer = (way.save || keep) && writers.get(value);
     if (!writer || !writer.#shown && !writer.#draft.busy.peek() && !writer.#draft.kept()) {
-      writer = new Writer(value, way, keep ?? inMemory(), clock);
-      if (way.save) writers.set(value, writer);
+      writer = new Writer(value, way, keep, clock);
+      if (way.save || keep) writers.set(value, writer);
     }
     writer.#way = way;
     writer.#shown += 1;
@@ -76,12 +80,17 @@ export class Writer {
     return writer;
   }
 
-  /** A field goes, and with it what only it has begun: a press, and letters that never became words. Whoever leaves the last one wants the words stored, but those that were refused are not sent again by themselves. */
+  static submit(value: Signal<string>, act: Event) {
+    const writer = writers.get(value);
+    if (writer?.words.edit.peek() && !writer.#draft.busy.peek()) writer.ask(true, act);
+  }
+
   close(by: object, act?: Event) {
     const { words } = this, before = this.#before;
     this.#shown -= 1;
     if (this.#pressed === by) this.#pressed = null;
-    if (before?.by === by) {
+    if (before?.by === by && this.#draft.receipt) this.putAway();
+    else if (before?.by === by) {
       this.#before = null;
       if (before.words === null) words.drop(); else words.value = before.words;
       if (!this.#way.save) this.value.value = words.peek();
@@ -96,6 +105,7 @@ export class Writer {
 
   /** With a time it is stored by itself once nothing more was typed for so long. An input method that still composes says in which field. */
   type(value: string, after = 0, composing?: object, act?: Event) {
+    this.restored.value = false;
     if (composing) this.compose(composing); else this.#before = null;
     this.failure.value = null;
     this.words.value = value;
@@ -106,7 +116,6 @@ export class Writer {
     this.#timer = { act, stop: this.#clock.after(after, () => { this.ask(false, act); }) };
   }
 
-  /** An input method begins to compose, or goes on: nothing is stored until the words are whole again. */
   compose(by: object) {
     this.#wants ??= this.#timer;
     this.#stop();
@@ -120,10 +129,20 @@ export class Writer {
     this.#next();
   }
 
-  /** Stores the words as soon as that is possible. `again`, as Enter does, takes what stands there, and also sends what is stored already. */
-  ask(again = false, act?: Event) {
+  putAway() {
+    if (!this.#draft.receipt) return;
+    this.#draft.flush();
+    if (!this.words.edit.peek()) return;
     this.#stop();
-    if (again) this.#before = null;
+    this.#wants = this.#before = null;
+    this.restored.value = true;
+  }
+
+  ask(again = false, act?: Event) {
+    if (this.#form) return;
+    this.#stop();
+    if (this.restored.peek() && !again) return;
+    if (again) { this.#before = null; this.restored.value = false; }
     if (this.words.edit.peek()) this.#wants ??= { act };
     else if (!again || this.#draft.busy.peek()) return;
     this.#next(again, act);
@@ -134,6 +153,7 @@ export class Writer {
     const { words } = this;
     this.#stop();
     this.#chosen = false;
+    this.restored.value = false;
     this.#wants = this.#pressed = this.#before = null;
     this.failure.value = null;
     words.drop();
@@ -143,6 +163,7 @@ export class Writer {
   /** The person has seen what others wrote and stays with his words. */
   insist(by: object) {
     this.words.insist();
+    this.restored.value = false;
     this.#chosen = this.#draft.busy.peek();
     if (!this.#way.save && this.#mayGo()) this.value.value = this.words.peek();
     this.release(by);
@@ -199,7 +220,11 @@ export class Writer {
     this.#following ??= effect(() => {
       const value = this.value.value;
       this.#chosen = false;
-      untracked(() => { if (this.#way.save || value !== this.words.peek()) this.#draft.follow({ value }); });
+      untracked(() => {
+        if (!this.#way.save && value === this.words.peek()) return;
+        if (this.#form && !value && !this.#before && !this.restored.peek()) this.words.drop();
+        this.#draft.follow({ value });
+      });
     });
   }
 
@@ -211,7 +236,7 @@ export class Writer {
     this.#following?.();
     this.#following = null;
     this.#draft.flush();
-    this.#way.left(!waits ? null : failure.peek() ? "refused" : words.overtaken.peek() ? "overtaken" : "unfit", this);
+    this.#way.left(!waits || this.#form || this.restored.peek() ? null : failure.peek() ? "refused" : words.overtaken.peek() ? "overtaken" : "unfit", this);
     if (!words.edit.peek() && writers.get(value) === this) writers.delete(value);
   }
 }

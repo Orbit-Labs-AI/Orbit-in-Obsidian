@@ -17,6 +17,7 @@ export function start() {
   const keep = { read: host.keep.read, write(key: string, value: unknown) { used.add(key); return host.keep.write(key, value); } };
   Object.assign(window, { hostUntil, orbit: bench({
     host: { ...host, keep }, errors, waiting, speak: next => { language.value = next; },
+    bumpCss() { app.workspace.trigger("css-change"); },
     stage(view) {
       let stage = view.querySelector<HTMLElement>(".orbit-proof-stage");
       if (!stage) {

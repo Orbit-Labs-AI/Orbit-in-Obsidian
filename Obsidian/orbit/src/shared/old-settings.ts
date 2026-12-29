@@ -437,13 +437,6 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
   {
     "edition": "both",
     "plugin": "orbit-split-explorer",
-    "key": "newestFirst",
-    "reason": "remembered-instead",
-    "fate": "Carried over once as the order of the file list; the sort menu of the list changes it."
-  },
-  {
-    "edition": "both",
-    "plugin": "orbit-split-explorer",
     "key": "switcher",
     "reason": "record-not-setting",
     "fate": "Read once by transfer into the panes of split view (split.panes); the menu of a folder pins and unpins it."

@@ -175,6 +175,10 @@ export const MarkdownPreviewRenderer = {
 };
 export function htmlToMarkdown(html) { return String(html); }
 export function setIcon() {}
+const icons = new Map();
+export function addIcon(id, content) { icons.set(id, content); }
+export function removeIcon(id) { icons.delete(id); }
+export function getIconIds() { return [...icons.keys()]; }
 export function getIcon() { return null; }
 export function prepareFuzzySearch(query) {
   const needle = String(query).toLowerCase();

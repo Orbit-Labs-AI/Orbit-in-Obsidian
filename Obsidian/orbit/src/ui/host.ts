@@ -2,7 +2,7 @@ import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
-import type { Frame } from "./frame.ts";
+import type { Frame, Unsent } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { GuideDeviceHotkeys, GuidePlatform } from "../shared/guide/index.ts";
@@ -34,11 +34,13 @@ export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
 
 export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly language: ReadonlySignal<Language>;
+  readonly css?: ReadonlySignal<number>;
   readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  readonly unsent?: Unsent | undefined;
   notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**
@@ -206,6 +208,7 @@ export interface MarginOwner {
 /** What a module gets that opens layers itself, without a view of its own. */
 export interface Screens {
   readonly host: Host;
+  whenAttached?(run: (session: AbortSignal) => void): End;
   /** What the person does in such a layer is his own act, as in a view. It ends with the signal. */
   stay(signal: AbortSignal): Stay;
   /** His click, for an operation that only a person may start. */

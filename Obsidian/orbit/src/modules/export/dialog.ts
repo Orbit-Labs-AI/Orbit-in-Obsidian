@@ -88,7 +88,7 @@ function tools(session: ExportSession, module: ExportModule): Child {
     pageSize === "Custom" && measure("customHeight", words.height),
     !isMobilePdf && !separate && control(narrow, "pages", words.pages, select("pages", words.pages, pages, pageOptions(session), id => {
       session.asksRange = id === "some";
-      if (session.asksRange) session.focus(narrow ? ".orbit-setting-line input[data-first]" : ".orbit-action-row input[data-first]");
+      if (session.asksRange) session.focus(narrow ? ".orbit-setting-row input[data-first]" : ".orbit-action-row input[data-first]");
     })),
     !isMobilePdf && !separate && pages.value === "some" && control(narrow, "range", words.range, h(PlainField, {
       key: "range", label: words.range, place: "cell", value: range, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined, first: session.asksRange,
@@ -181,7 +181,7 @@ export function openSession(module: ExportModule, files: readonly ExportNoteRef[
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
   const formats = module.canPrint ? FORMATS : FORMATS.slice(1);
   const layer = openDialog(here, host.life, {
-    key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "large",
+    key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "wide",
     draw: () => {
       const narrow = session.narrow.value, blocked = session.mobileBatchBlocked;
       if (narrow) return [

@@ -1,5 +1,4 @@
 import type {
-  As,
   Json,
   Line,
   LineWord,
@@ -11,21 +10,31 @@ import type {
   SettingsStay,
 } from "../../contracts/config.ts";
 import { isOpaqueId } from "../../shared/author.ts";
-import { SettingField, unsavedWords } from "./field.ts";
+import { SettingField } from "./field.ts";
 import { picturedIn, PicturedChoice, type Offers } from "./pictures.ts";
 import {
-  Checkbox,
+  Button,
   EditableWord,
   Segmented,
   SettingIntro,
   SettingItemRow,
   SettingListEditor,
+  SettingPart,
+  SettingFold,
+  SettingHead,
   SettingRow,
+  SettingSelect,
+  SettingState,
+  SettingSwitches,
   SettingTodoRow,
+  Switch,
   Toolbar,
   UnfoldingAction,
+  asWritten,
   component,
+  fitBeside,
   h,
+  keepWords,
   menu,
   modOf,
   mount,
@@ -40,36 +49,35 @@ import {
   type Keep,
   type Option,
   type Place,
-  type SlipAction,
   type State,
   type Words,
 } from "../../ui/index.ts";
 import {
+  canLockValue,
   canReset,
   equalValue,
   foreignEditWords,
+  isChanged,
   lockWords,
   optionsOf,
-  pendingShortValueOf,
+  SCOPES,
   settingKind,
   shortValueOf,
-  splitPendingSentence,
-  splitSentence,
   targetScopeOf,
   teamSuggestionWords,
   toWords,
   writeScopeOf,
   type SettingEnv,
 } from "./sentence.ts";
-import { entriesOf, problemOf } from "./value.ts";
+import { entriesOf } from "./value.ts";
 
-const DEFAULT_NOTE: Words = ["默认", "Default"];
 const restartNote = ({ zh, en }: Name): Words => [`${zh}${/\w$/.test(zh) ? " " : ""}重新启动后生效。`, `Counts once ${en} starts again.`];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
-const REMOVE_CHOICE: Words = ["移除我的选择", "Remove my choice"];
 const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
+const LOCK_ACT: Words = ["为团队锁定", "Lock for team"];
+const UNLOCK_ACT: Words = ["解锁", "Unlock"];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
 
@@ -158,16 +166,14 @@ function waitingFor(stay: SettingsStay, id: string): Written {
 export const SettingRowView = component({
   id: "config-setting-row",
   name: ["设置项", "Setting row"],
-  purpose: ["将一条声明的设置绘制为完整句子、键值行或勾选项。", "Renders one declared setting as a whole sentence, key-value line, or check."],
+  purpose: ["按声明画出一项设置：名称、完整说明，和适合它类型的控件。", "Draws one declared setting: its name, the full explanation, and the control that fits its type."],
   props: {
     setting: s.own<Setting>(),
-    as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
     mod: s.optional(s.text()),
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
-    onEditing: s.optional(s.own<(open: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -180,13 +186,14 @@ export const SettingRowView = component({
   const current = state<SettingExplain>(initialExp);
   const { stored, typed, entry } = waitingFor(initialProps.stay, initialProps.setting.id);
   stored.value = String(initialExp.value ?? "");
-  const typing = state(false);
+  const local = keepWords(ui.host, ["config", initialProps.setting.id, initialProps.stay.me]);
+  typed.value = local.read("draft:plain") as Typed | null;
   const keep: Keep = {
+    receipt: local.receipt,
     read: () => typed.peek(),
-    write: (_, held) => {
-      const text = (held as Typed | null)?.values.value;
-      typed.value = text === undefined || !text.trim() && problemOf(ui.props.peek().setting, text) ? null : held as Typed;
-      return true;
+    write(key, held) {
+      typed.value = held as Typed | null;
+      return local.write(key, held);
     },
   };
   const checked = state(Boolean(initialExp.value));
@@ -216,19 +223,27 @@ export const SettingRowView = component({
     else if (!equalValue(latest.value, prev.value)) foreign.value = latest;
   }));
 
+  const there = state<readonly { readonly id: string; readonly name: Name }[]>([]), stopThere = initialProps.stay.among?.(initialProps.setting, all => { there.value = all; });
+  if (stopThere) ui.life.own(stopThere);
+
   /** What was typed is said to be refused by its field, which still has it. */
   const commit = async (next: Json, isReset = false, isTyped = false): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
     const target = targetScopeOf(setting, stay.workspace);
-    if (prev.locked || !target.writable) return false;
+    const isMaintainer = stay.workspace.kind === "team" && stay.workspace.role === "maintainer";
+    const keepLock = prev.locked && isMaintainer && setting.for !== "device";
+    if ((prev.locked && !keepLock) || !target.writable) return false;
     if (!isReset && equalValue(next, prev.value)) return true;
     rememberRunningValue(stay, setting, prev.value);
-    const scope: "team" | "person" | "device" = isReset && prev.reset
-      ? prev.reset.for
-      : isReset && prev.from !== "normal"
-        ? prev.from
-        : target.scope;
+    const nextLock = keepLock ? (!isReset && canLockValue(setting, next)) : undefined;
+    const scope: "team" | "person" | "device" = keepLock
+      ? "team"
+      : isReset && prev.reset
+        ? prev.reset.for
+        : isReset && prev.from !== "normal"
+          ? prev.from
+          : target.scope;
     const kind = settingKind(setting);
     if (kind !== "whole" && kind !== "text") show(isReset
       ? (prev.reset
@@ -236,10 +251,10 @@ export const SettingRowView = component({
           : prev.team !== undefined && setting.for !== "team"
             ? { value: prev.team, from: "team", locked: false, wrote: null }
             : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
-      : { ...prev, value: next, from: scope });
+      : { ...prev, value: next, from: scope, ...(nextLock !== undefined ? { locked: nextLock } : {}) });
     committing = true;
     try {
-      await stay.update(setting.id, isReset ? null : next, scope);
+      await stay.update(setting.id, isReset ? null : next, scope, nextLock);
       show(readExplain(stay, setting));
       foreign.value = null;
       onChanged?.();
@@ -253,6 +268,31 @@ export const SettingRowView = component({
         if (!(error as { readonly says?: Name } | null)?.says) ui.ground.report(error);
         throw error;
       }
+      tellFailure(ui.ground, error, SAVE_FAILED);
+      return false;
+    } finally {
+      committing = false;
+    }
+  };
+
+  const toggleLock = async (nextLock: boolean): Promise<boolean> => {
+    const { stay, setting, onChanged } = ui.props.peek();
+    const prev = current.peek();
+    if (stay.workspace.kind !== "team" || stay.workspace.role !== "maintainer" || setting.for === "device") return false;
+    if (nextLock && !canLockValue(setting, prev.value)) return false;
+    rememberRunningValue(stay, setting, prev.value);
+    committing = true;
+    try {
+      await stay.update(setting.id, prev.value, "team", nextLock);
+      show(readExplain(stay, setting));
+      foreign.value = null;
+      onChanged?.();
+      return true;
+    } catch (error) {
+      const authoritative = readExplain(stay, setting);
+      show(authoritative);
+      foreign.value = !authoritative.locked && !equalValue(authoritative.value, prev.value) ? authoritative : null;
+      onChanged?.();
       tellFailure(ui.ground, error, SAVE_FAILED);
       return false;
     } finally {
@@ -281,130 +321,93 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod: givenMod, feature, onChanged, onEditing }) => {
+  return ({ setting, stay, mod: givenMod, feature, onChanged }) => {
     const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
-    const exp = current.value;
-    const kind = settingKind(setting);
-    const target = targetScopeOf(setting, stay.workspace);
-    const isText = kind === "whole" || kind === "text";
-    const unsaved = isText && typed.value && String(typed.value.values.value ?? "") || undefined;
-    const baseLocked = lockWords(exp) ?? target.readOnlyReason;
+    const exp = current.value, kind = settingKind(setting), target = targetScopeOf(setting, stay.workspace), label = toWords(setting.name);
+    const isMaintainer = stay.workspace.kind === "team" && stay.workspace.role === "maintainer";
+    const canUnlock = isMaintainer && exp.locked && setting.for !== "device";
+    const canLock = isMaintainer && !exp.locked && canLockValue(setting, exp.value);
+    const lockNote: Words | undefined = lockWords(exp, { canUnlock, value: shortValueOf(setting, exp.value, mod) }) ?? target.readOnlyReason;
+    const unsaved = typed.value && String(typed.value.values.value ?? "") || undefined;
+    const baseLocked = canUnlock ? target.readOnlyReason : lockNote;
     const locked: Words | undefined = baseLocked && unsaved
       ? [`${baseLocked[0]}（未保存输入：${unsaved}）`, `${baseLocked[1]} (unsaved draft: ${unsaved})`]
       : baseLocked;
-    const resettable = target.writable && canReset(setting, exp);
-    const running = runningValueOf(stay, setting);
-    const pendingRestart = isRestartPending(stay, setting, exp.value);
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
-    const foreignExplain = locked ? null : foreign.value;
-    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod, stay.me) : undefined;
-
-    if (as === "checks" && kind === "flag") {
-      return h(Checkbox, {
-        label: toWords(setting.name),
-        checked,
-        blocked: locked,
-        onChange: next => { void commit(next); },
-      });
+    const foreignExplain = locked ? null : foreign.value, pendingRestart = isRestartPending(stay, setting, exp.value), moduleId = setting.id.split(".")[0]!;
+    const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
+    const restart = pendingRestart && stay.restart ? { label: RESTART_ACT, icon: "refresh-cw", onPress: async () => {
+      if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return;
+      clearRestartPending(stay, moduleId, setting, current.peek().value);
+      restartTick.value += 1;
+      onChanged?.();
+    } } : undefined;
+    const notes = [
+      ...lockNote ? [{ icon: "lock", text: locked ?? lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: () => toggleLock(false) } } }] : [],
+      ...pendingRestart ? [{ icon: "refresh-cw", text: restartNote(feature), tone: "warn" as const, ...restart && { act: restart } }] : [],
+      ...foreignExplain && !isTyped ? [{ icon: "pencil", text: foreignEditWords(setting, foreignExplain, mod, stay.me) }] : [],
+      ...team ? [{ icon: "users", text: team }] : [],
+    ];
+    const before = exp.team !== undefined && setting.for !== "team" ? exp.team : setting.normal as Json, was = shortValueOf(setting, before, mod);
+    const back = target.writable && canReset(setting, exp) && !equalValue(exp.value, before)
+      ? { label: [`恢复为“${was[0]}”`, `Back to “${was[1]}”`] as Words, onPress: () => commit(setting.normal as Json, true) }
+      : undefined;
+    const lock = canLock ? { label: LOCK_ACT, onPress: () => toggleLock(true) } : undefined;
+    const rowBase = { name: label, what: toWords(setting.what), ...back && { back }, ...lock && { lock }, notes };
+    const options: readonly Option[] = kind === "one" || setting.optionWhat ? optionsOf(setting, env).map(({ id, label }) => ({ id, label, ...setting.optionWhat?.[id] && { note: toWords(setting.optionWhat[id]) } })) : [];
+    const pick = (id: string) => { const next: Json = kind === "flag" ? id === "on" : id; if (!equalValue(next, current.peek().value)) void commit(next); };
+    if (setting.optionWhat) {
+      return h(SettingRow, { ...rowBase, wide: true },
+        h(Segmented, { label, along: "column", value: chosen, options: locked ? options.map(one => one.id === chosen.value ? one : { ...one, blocked: locked }) : options, onPick: pick }));
     }
-
-    const about = toWords(setting.what);
-    const counts = target.words;
-    const teamNote = teamSuggestionWords(setting, exp, mod);
-    const note = pendingRestart ? restartNote(feature) : (isText ? undefined : foreignWords) ?? teamNote;
-    const moduleId = setting.id.split(".")[0]!;
-    const action: SlipAction | undefined = pendingRestart && stay.restart
-      ? {
-          label: RESTART_ACT,
-          icon: "refresh-cw",
-          onPress: async () => {
-            if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return false;
-            clearRestartPending(stay, moduleId, setting, current.peek().value);
-            restartTick.value += 1;
-            onChanged?.();
-            return true;
-          },
-        }
-      : setting.normal === null && kind === "text" && setting.says?.none
-        ? { label: splitSentence(setting, "", mod).word, icon: exp.value === "" ? "check" : "circle", onPress: () => commit("") }
-        : undefined;
-    const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
-    const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
-
-    const slipBody = (close: () => void): Child => {
-      if (kind === "flag" || kind === "one") {
-        const opts: readonly Option[] = optionsOf(setting, env).map(option => ({
-          id: option.id,
-          label: option.label,
-          ...(option.isDefault ? { note: DEFAULT_NOTE } : {}),
-        }));
-        return h(Segmented, {
-          label: toWords(setting.name),
-          along: "column",
-          value: chosen,
-          options: opts,
-          onPick: id => {
-            const next: Json = kind === "flag" ? id === "on" : id;
-            const changedValue = !equalValue(next, current.peek().value);
-            if (changedValue) void commit(next);
-            if (!setting.restarts || !changedValue) close();
-          },
-        });
-      }
-      if (isText) {
-        const wrote = foreignExplain?.wrote;
-        const ownElsewhere = Boolean(stay.me && wrote?.by.id === stay.me);
-        const who = !ownElsewhere && wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
-        const changedBy: Words | undefined = ownElsewhere ? ["你在别处", "You elsewhere"] : who ? [who, who] : undefined;
-        return h(SettingField, {
-          setting,
-          stored,
-          keep,
-          ...(changedBy ? { changedBy } : {}),
-          onSave: next => commit(next, false, true),
-          ...(resettable ? {} : { onDefault: () => {} }),
-          onOpen: open => { typing.value = open; onEditing?.(open); },
-        });
-      }
-      const { max, length } = entriesOf(setting);
-      return h(SettingListEditor, {
-        label: toWords(setting.name),
-        entry,
-        keep,
-        items: Array.isArray(exp.value) ? exp.value as readonly string[] : [],
-        max,
-        length,
-        onAdd: entry => commit([...entries(), entry], false, true),
-        onRemove: removeEntry,
-      });
-    };
-
-    const split = pendingRestart
-      ? splitPendingSentence(setting, exp.value, running, mod)
-      : splitSentence(setting, exp.value, mod);
-    const wordValue = as === "lines"
-      ? (pendingRestart ? pendingShortValueOf(setting, exp.value, mod) : shortValueOf(setting, exp.value, mod))
-      : split.word;
-    const wordNode = h(EditableWord, {
-      name: toWords(setting.name),
-      value: wordValue,
-      about,
-      counts,
-      ...(note ? { note } : {}),
-      ...(action ? { action } : {}),
-      ...(onDefault ? { onDefault } : {}),
-      ...(defaultLabel ? { defaultLabel } : {}),
-      ...(locked ? { locked } : {}),
-      ...(foreignWords ? { changed: foreignWords } : {}),
-      ...(unsaved && !typing.value ? { wrong: unsavedWords(unsaved) } : {}),
-      change: { slip: slipBody },
-    });
-
-    if (as === "lines") {
-      return h(SettingRow, { label: toWords(setting.short ?? setting.name) }, wordNode);
+    if (setting.among && there.value.length) {
+      const off = setting.among.listed === "off", now = entries(), meant = (one: { readonly id: string; readonly name: Name }) => (entry: string) => [one.id, one.name.zh, one.name.en].some(name => name.trim().toLowerCase() === entry.trim().toLowerCase());
+      return h(SettingRow, { ...rowBase, wide: true }, h(SettingSwitches, {
+        items: there.value.map(one => ({ id: one.id, name: toWords(one.name), on: now.some(meant(one)) !== off })), ...locked && { locked },
+        onTurn: (id, on) => { const one = there.peek().find(one => one.id === id)!, rest = entries().filter(entry => !meant(one)(entry)); return commit(on !== off ? [...rest, one.name[ui.host.language.peek()]] : rest); },
+      }));
     }
-    return sentence(split.template, { word: wordNode });
+    const control: Child =
+      kind === "flag" ? h(Switch, { label, on: checked, ...locked && { locked }, onChange: next => { void commit(next); } })
+      : kind === "one" ? fitBeside(options) && !locked
+        ? h(Segmented, { label, along: "well", value: chosen, options, onPick: pick })
+        : h(SettingSelect, { label, value: chosen, options, ...locked && { locked }, onPick: pick })
+      : isTyped ? h(SettingField, { setting, stored, keep, ...locked && { locked }, ...changedBy(foreignExplain, stay), onSave: next => commit(next, false, true) })
+      : h(SettingListEditor, {
+          label, entry, keep, ...entriesOf(setting), items: Array.isArray(exp.value) ? exp.value as readonly string[] : [], ...locked && { locked },
+          onAdd: entry => commit([...entries(), entry], false, true), onRemove: removeEntry,
+        });
+    return h(SettingRow, { ...rowBase, small: kind === "flag", wide: kind === "list" || isTyped && (setting.type as { readonly multiline?: boolean }).multiline === true }, control);
+  };
+});
+
+/** Who has just changed what somebody is typing. */
+function changedBy(foreign: SettingExplain | null, { me }: SettingsStay): { readonly changedBy?: Words } {
+  const by = foreign?.wrote?.by;
+  if (!by) return {};
+  if (me && by.id === me) return { changedBy: ["你在别处", "You elsewhere"] };
+  return by.name && !isOpaqueId(by.name, [by.id, foreign!.wrote!.device]) ? { changedBy: [by.name, by.name] } : {};
+}
+
+/** The control of a row that a module hands over as data. */
+const PartControl = component({
+  id: "config-part-control",
+  name: ["部件行的控件", "Control of a part's row"],
+  purpose: ["模块以数据给出的一行，右边的控件：并排的两三项、下拉选择，或显示当前值、按下后打开的按钮。", "The control of a row that a module hands over as data: two or three side by side, a menu, or a button that shows the value and opens what changes it."],
+  props: { word: s.own<LineWord>(), name: s.words(), stay: s.own<SettingsStay>() },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const first = ui.props.peek().word, now = state("choose" in first ? first.now : "");
+  return ({ word, name, stay }) => {
+    if (!("choose" in word)) return word.act ? h(Button, { label: toWords(word.words), onPress: from => attempt(ui.ground, () => stay.invoke?.(word.act!, from)) }) : sentence(toWords(word.words) as unknown as readonly [`${string}`, `${string}`], {} as never);
+    if (now.peek() !== word.now) now.value = word.now;
+    const options = word.choose.map(({ id, words }) => ({ id, label: toWords(words) }));
+    const pick = (id: string) => { const one = word.choose.find(choice => choice.id === id); if (one && id !== word.now) void attempt(ui.ground, () => stay.invoke?.(one.act)); };
+    return fitBeside(options) ? h(Segmented, { label: name, along: "well", value: now, options, onPick: pick }) : h(SettingSelect, { label: name, value: now, options, onPick: pick });
   };
 });
 
@@ -471,6 +474,7 @@ export const PartRowView = component({
     stay: s.own<SettingsStay>(),
     /** Given on the first page: there a choice stands in pictures, and what is marked beforehand waits here for the button. */
     offers: s.optional(s.own<Offers>()),
+    onEmpty: s.optional(s.own<(empty: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -484,6 +488,10 @@ export const PartRowView = component({
   /** A choice that began in pictures stays so until the page closes, also when the window wears something else. */
   const pictured = new Set<string>();
 
+  ui.life.effect(() => {
+    const empty = !failed.value && (lines.value === null ? !slow.value : lines.value.length === 0);
+    ui.props.peek().onEmpty?.(empty);
+  });
   const waited = ui.life.after(300, () => { slow.value = lines.peek() === null && !failed.peek(); });
   const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
     try {
@@ -521,6 +529,17 @@ export const PartRowView = component({
     const acts = current.filter((line): line is Extract<Line, { kind: "act" }> => line.kind === "act");
     const rest = current.filter(line => line.kind !== "act");
     const nodes: Child[] = rest.map(line => {
+      if (line.kind === "state") {
+        const acts = [...line.act ? [line.act] : [], ...line.or ?? []].filter(act => act.name);
+        return h(SettingState, { key: line.id, tone: line.tone, name: toWords(line.name), ...line.says && { says: toWords(line.says) } },
+          ...acts.map((act, at) => h(Button, { key: act.name!.en, label: toWords(act.name!), ...at === 0 && line.tone === "warn" && { tone: "main" as const }, onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)) })));
+      }
+      if (line.kind === "section") {
+        const scope = line.scope && (line.scope !== "team" || currentStay.workspace.kind === "team") ? toWords(SCOPES[line.scope]) : undefined;
+        return h(SettingPart, { key: line.id, title: toWords(line.name), ...line.says && { says: toWords(line.says) }, ...scope && { scope } });
+      }
+      if (line.kind === "row" && offers && "choose" in line.control) return h(PicturedChoice, { key: line.id, id: line.id, word: line.control, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
+      if (line.kind === "row") return h(SettingRow, { key: line.id, name: toWords(line.name), what: toWords(line.what), ...line.note && { notes: [{ icon: "info", text: toWords(line.note) }] } }, h(PartControl, { word: line.control, name: toWords(line.name), stay: currentStay }));
       if (line.kind === "todo") {
         return h(SettingTodoRow, {
           key: line.id,
@@ -573,10 +592,80 @@ export const PartRowView = component({
   };
 });
 
-export function drawIntroRow(host: Host, words: Words): (into: unknown) => () => void {
+export function drawHeadRow(host: Host, title: Words, lead: Words): (into: unknown) => () => void {
   return into => {
-    const mounted = mount(host, into as Element, () => h(SettingIntro, { text: words }));
+    const mounted = mount(host, into as Element, () => h(SettingHead, { title, lead }));
     return () => mounted.end();
+  };
+}
+
+/** The heading of one of several parts inside a box. */
+export function drawPartHead(host: Host, title: string, says: string | undefined, scope: string | undefined): (into: unknown) => () => void {
+  return into => {
+    const mounted = mount(host, into as Element, () => h(SettingPart, { title: asWritten(title), ...says && { says: asWritten(says) }, ...scope && { scope: asWritten(scope) } }));
+    return () => mounted.end();
+  };
+}
+
+const ADVANCED: Words = ["高级设置", "Advanced settings"];
+
+const SettingFoldView = component({
+  id: "config-fold-row",
+  name: ["高级设置入口", "Advanced settings fold"],
+  purpose: ["展开本页的高级设置，并在挂载后统计其中已修改的项数。", "Opens the advanced settings of this page and counts changed items only once mounted."],
+  props: {
+    stay: s.own<SettingsStay>(),
+    settings: s.own<readonly Setting[]>(),
+    open: s.own<State<boolean>>(),
+    says: s.words(),
+  },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const { stay, settings } = ui.props.peek();
+  const countOf = () => settings.filter(one => isChanged(one, readExplain(stay, one))).length;
+  const changed = state(countOf());
+  if (settings.length > 0) ui.life.own(stay.settings(settings, () => { changed.value = countOf(); }));
+  return ({ open, says }) => {
+    const n = changed.value;
+    return h(SettingFold, {
+      open,
+      label: ADVANCED,
+      says: [says[0].replace(/。$/, ""), says[1].replace(/\.$/, "")],
+      ...n > 0 && { beside: [`改过 ${n} 项`, `${n} changed`] as Words },
+    });
+  };
+});
+
+/** Obsidian marks a row that it was asked to show. One behind the fold opens it. */
+export function drawFoldRow(host: Host, stay: SettingsStay, settings: readonly Setting[], open: State<boolean>, says: Words): (into: unknown) => () => void {
+  return into => {
+    const place = into as HTMLElement, mounted = mount(host, place, () => h(SettingFoldView, { stay, settings, open, says }));
+    const page = place.closest(".setting-group")?.parentElement;
+    if (page) mounted.life.on(page, "animationstart", event => { if ((event as AnimationEvent).animationName === "orbit-setting-found") open.value = true; });
+    return () => mounted.end();
+  };
+}
+
+/** Delays mounting a row behind a closed fold until the fold opens or Obsidian flashes the row from search. */
+export function drawWhenOpen(open: State<boolean>, draw: (into: unknown) => () => void): (into: unknown) => () => void {
+  return into => {
+    const place = into as HTMLElement;
+    const rowEl = typeof place?.closest === "function" ? place.closest(".orbit-settings-row") : null;
+    let stopInner: (() => void) | undefined;
+    const mountNow = () => {
+      if (stopInner) return;
+      stopInner = draw(place);
+    };
+    if (open.peek() || rowEl?.classList.contains("is-flashing")) mountNow();
+    const stopOpen = open.subscribe(isOpen => { if (isOpen) mountNow(); });
+    return () => {
+      stopOpen();
+      stopInner?.();
+      stopInner = undefined;
+    };
   };
 }
 
@@ -584,7 +673,6 @@ export function drawSettingRow(
   host: Host,
   stay: SettingsStay,
   setting: Setting,
-  as: As,
   feature: Name,
   mod: string = modOf(host),
   onChanged?: () => void,
@@ -592,7 +680,20 @@ export function drawSettingRow(
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
-      h(SettingRowView, { setting, as, stay, mod, feature, onChanged, onEditing }));
+      h(SettingRowView, { setting, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
+    if (onEditing) {
+      let editing = false;
+      const mark = (active: boolean) => {
+        if (editing === active) return;
+        editing = active;
+        onEditing(active);
+      };
+      mounted.life.on(mounted.element, "focusin", event => {
+        if ((event.target as Element).matches("input, textarea")) mark(true);
+      });
+      mounted.life.on(mounted.element, "focusout", () => mark(false));
+      mounted.life.own(() => mark(false));
+    }
     return () => mounted.end();
   };
 }
@@ -603,7 +704,20 @@ export function drawPartRow(
   part: SettingsPartItem,
 ): (into: unknown) => () => void {
   return into => {
-    const mounted = mount(host, into as Element, () => h(PartRowView, { part, stay }));
-    return () => mounted.end();
+    const el = into as HTMLElement;
+    const syncEmpty = (empty: boolean) => {
+      const row = el.closest?.(".setting-item") as HTMLElement | null;
+      if (!row) return;
+      row.toggleAttribute("data-empty", empty);
+      const group = row.closest?.(".setting-group") as HTMLElement | null;
+      if (!group) return;
+      const items = [...group.querySelectorAll(".setting-item")];
+      group.toggleAttribute("data-orbit-empty", items.length > 0 && items.every(item => item.hasAttribute("data-empty")));
+    };
+    const mounted = mount(host, el, () => h(PartRowView, { part, stay, onEmpty: syncEmpty }));
+    return () => {
+      mounted.end();
+      syncEmpty(false);
+    };
   };
 }

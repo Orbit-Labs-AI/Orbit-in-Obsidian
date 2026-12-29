@@ -3,7 +3,7 @@ import { Seen } from "./store/seen.ts";
 import { writeWhole, type Host } from "./store/host.ts";
 import type { Event, Follow } from "./declare.ts";
 import type { Speaker } from "./orbit.ts";
-import { previous } from "./own.ts";
+import { Refusal } from "./store/schema.ts";
 import type { Part } from "./part.ts";
 import { IMAGES, type Store } from "./store/store.ts";
 import type { Work } from "./work.ts";
@@ -132,6 +132,18 @@ export class Follows {
     }
     this.#store.keep();
   }
+}
+
+async function previous(store: Store, change: Act["do"][number], path: string): Promise<unknown> {
+  const ids = Object.hasOwn(change.over ?? {}, path) ? change.over![path]! : [];
+  let value: unknown = null;
+  for (const id of ids) {
+    const act = await store.log.find(id);
+    const before = act?.do.find(c => c.in === change.in && c.id === change.id && Object.hasOwn(c.set, path));
+    if (!before) throw new Refusal("on-its-way", "the original is not here");
+    if (id === ids[0]) value = before.set[path] ?? null;
+  }
+  return value;
 }
 
 export function matches(event: Event<any>, change: Act["do"][number]): boolean {

@@ -5,9 +5,10 @@ import { earlierNames, identityModule, identityReads, type IdentityReads } from 
 import { tasks } from "../../../../src/contracts/task.ts";
 import { taskModules } from "../../task/fixture.ts";
 import { ensureFile, getFile, registeredFiles, type FileRegister } from "../../../../src/contracts/document.ts";
-import { impact, lifecycleModule, moves, outcomes, restoreNote, retryMove } from "../../../../src/contracts/lifecycle.ts";
+import { impact, moves, outcomes, restoreNote, retryMove } from "../../../../src/contracts/lifecycle.ts";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { contract, implement, operation, shape, updateSettings, type Module } from "../../../../src/kernel/index.ts";
+import { modules } from "../../../../src/modules/index.ts";
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
 import { trackMoves } from "../../../../src/modules/transfer/records/moves.ts";
 import { World } from "../../../kit/world/world.ts";
@@ -18,7 +19,7 @@ const name = { zh: "接管旧笔记", en: "Import old notes" };
 const read = operation({ id: "earlier.run", feature: "transfer.import-records", name, what: name, does: "reach", imports: true,
   agent: "never", input: shape({}), says: () => "Import old notes" });
 const of = contract({ id: "earlier", name, operations: { read }, points: [oldKinds] });
-const lifecycle: Module = { of: lifecycleModule, load: () => import("../../../../src/modules/lifecycle/index.ts") };
+const lifecycle = modules.find(m => m.of.id === "lifecycle")!;
 
 async function open(t: TestContext, store: string) {
   const { host, files, expected, reports, reads } = oldStore(store);
@@ -31,7 +32,7 @@ async function open(t: TestContext, store: string) {
   } })) }) };
   const identity: Module = { of: identityModule, load: () => import("../../../../src/modules/identity/index.ts") };
   const guard: Module = { of: guardModule, load: () => import("../../../../src/modules/guard/index.ts") };
-  const device = new VaultDevice(world, [lifecycle, runner, ...host.workspace === "team" ? [guard, identity] : [...taskModules]], "linwei");
+  const device = new VaultDevice(world, [lifecycle, runner, ...host.workspace === "team" ? [guard, identity, ...modules.filter(m => m.of.id === "access")] : [...taskModules]], "linwei");
   for (const [path, bytes] of files) if (/^(Docs|Archive)\/.+\.md$/.test(path)) device.vault.seed(path, bytes.toString());
   const base = device.setup();
   device.setup = () => ({ ...base, workspace: { kind: host.workspace, name: "History" }, environment: { role: "maintainer" } });

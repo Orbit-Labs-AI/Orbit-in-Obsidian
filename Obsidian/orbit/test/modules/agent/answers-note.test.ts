@@ -208,7 +208,7 @@ test("an answer counts as written when the file has it: one that only the open n
 
 test("a file that takes nothing leaves the request unclear and the answer kept, although the open note shows it", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
-  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
+  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ path: _path, raw: pane.text, panes: [pane] }); return then(write === null); };
   await desk.go();
   await desk.pass(40_000);
   assert.deepEqual([pane.text, desk.notes.files.get(NOTE), desk.state(sent)], [DONE, NOW, ["failed", "unclear"]]);

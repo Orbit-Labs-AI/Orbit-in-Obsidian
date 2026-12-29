@@ -386,13 +386,13 @@ export const recounted = signal<{ readonly from: Day | null }>({ id: "metrics.re
 
 export const byMember = setting({
   id: "metrics.by-member", feature: "metrics.ranking", type: flag(), normal: false, for: "team", level: "advanced", agent: "asks", at: "team/team-ways", order: 40, when: { workspace: "team", role: "maintainer" },
-  name: { zh: "按成员统计", en: "Statistics by member" }, what: { zh: "允许在统计里查看和对比单个成员。关闭时只显示团队合计，每个人仍能看到自己的。", en: "Lets everybody see and compare single members. Without it the statistics show the team as a whole, and each person his own." },
+  name: { zh: "按成员统计", en: "Statistics by member" }, what: { zh: "允许在团队统计中查看和对比单个成员的数据。停用时仅显示团队合计，每位成员仍可查看自己的统计数据。", en: "Allows viewing and comparing individual member statistics across the team. When disabled, statistics show the team total while each member can still see their own." },
   says: { on: { zh: "统计里{可以按成员查看和对比}。", en: "The statistics {show and compare single members}." }, off: { zh: "统计里{只显示团队合计}。", en: "The statistics {show only the team as a whole}." } },
   words: [{ zh: "排名 成员对比 活跃度 按人统计", en: "ranking leaderboard compare members per person activity" }],
 });
 export const shareWriting = setting({
   id: "metrics.share-writing", feature: "metrics.member-scope", type: flag(), normal: true, for: "person", level: "advanced", agent: "asks", at: "general/work", order: 50, when: { workspace: "team" },
-  name: { zh: "写作计入团队统计", en: "My writing counts for the team" }, what: { zh: "把每天的写作字数计入团队合计，不含路径、标题、文字和时段。关闭只影响之后的日子。", en: "Adds the words of each day to the sums of the team, without paths, titles, text or hours. Switching it off counts from then on." },
+  name: { zh: "写作计入团队统计", en: "Include my writing in team stats" }, what: { zh: "将每天的写作字数计入团队合计，不包含笔记路径、标题、正文内容或具体时段。停用后仅影响之后的日期，历史合计保持不变。", en: "Adds your daily word counts to the team total without sharing note paths, titles, text, or active hours. Disabling applies from that point onward." },
   says: { on: { zh: "我的写作字数{计入团队合计}。", en: "My words {count for the team}." }, off: { zh: "我的写作字数{只有自己能看到}。", en: "My words {are seen by nobody else}." } },
   words: [{ zh: "隐私 字数 写作统计 不公开", en: "privacy word count hide my writing" }],
 });

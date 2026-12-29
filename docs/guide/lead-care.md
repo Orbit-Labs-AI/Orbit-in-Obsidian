@@ -25,7 +25,7 @@ For items without a note, stopped moves and expired archived files, Orbit puts o
 
 ## Bring back what was deleted
 
-Over Git, Orbit holds deletions in either direction above **Deletion limit** (at most 100 files in ten minutes; the lowest active limit applies), any shared record that disappears without proof its acts survive compaction, and bulk returns to earlier versions (counted separately against the same limit). Moving a file one-to-one to another permitted shared path does not count as a deletion; moving a shared file into a private or Git-ignored folder removes the shared copy while keeping the local source.
+Over Git, Orbit holds deletions in either direction above **Mass-deletion limit** (at most 100 files in ten minutes; the lowest active limit applies), any shared record that disappears without proof its acts survive compaction, and bulk returns to earlier versions (counted separately against the same limit). Moving a file one-to-one to another permitted shared path does not count as a deletion; moving a shared file into a private or Git-ignored folder removes the shared copy while keeping the local source.
 
 Open the sync page, expand the file list (the source device appears when known), and choose **Restore the files** or **Confirm the deletion**, or **Use the server's version** and **Send these changes** when earlier versions are included (see [When many files are gone, or a note is empty](two-versions.md#when-many-files-are-gone-or-a-note-is-empty)). Only a person in the window can confirm, and the choice covers only the exact reviewed versions; if anything changes or the session ends, review again.
 

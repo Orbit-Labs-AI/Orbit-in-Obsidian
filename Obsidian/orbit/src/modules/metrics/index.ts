@@ -1,7 +1,7 @@
 import { oldCounts } from "./old.ts";
-import { metricsModule, oldCountWriter, shareWriting, statisticsMain } from "../../contracts/metrics.ts";
+import { metricsModule, oldCountWriter, statisticsMain } from "../../contracts/metrics.ts";
 import { release, workers } from "../../contracts/services.ts";
-import { files, implement, type Json } from "../../kernel/index.ts";
+import { files, implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { answer } from "./answer.ts";
 import { Counting } from "./counting.ts";
@@ -9,20 +9,22 @@ import type { Here } from "./here.ts";
 import { page } from "./page.ts";
 import { countHistory } from "./past.ts";
 import { writeDays } from "./update.ts";
+import { writingPolicy } from "./scope.ts";
 import { Sources } from "./sources.ts";
 
 export const createMetricsModule = (here?: Here) => implement(metricsModule, context => {
-  const local = !here && context.has(workers) && context.has(files) ? new Counting(context) : undefined;
+  const policy = writingPolicy(context);
+  const local = !here && context.has(workers) && context.has(files) ? new Counting(context, policy) : undefined;
   const sources = new Sources(context), version = context.has(release) ? context.use(release).version : null;
   return {
     operations: {
       importTeam: oldCountWriter.take, importSolo: oldCountWriter.take,
-      updateDays: (tx, input) => writeDays(tx, context.workspace.kind === "team" && !context.setting(shareWriting) ? { ...input, private: true } : input, context.device),
+      updateDays: (tx, input) => writeDays(tx, policy.sharing ? input : { ...input, private: true }, context.device),
       runCount: { run: (input, turn) => countHistory(context, local, input, turn) },
       listMetrics: (input, look) => answer(context, sources, input, look, here ?? local),
       listDefinitions: async () => ({ metrics: await sources.definitions() }),
       async openStatistics(input, { by }) {
-        const ui = context.use(screens), open = () => ui.open(statisticsMain, input as unknown as Json);
+        const ui = context.use(screens), open = () => ui.open(statisticsMain, { ...input });
         if (!by.agent) { await open(); return { shown: "here" }; }
         toast(ui.here, { key: "metrics.open", text: ["Agent 想给你看看统计", "Your agent wants to show you the statistics"], action: { label: ["打开统计", "Open statistics"], onPress: open }, lasting: true });
         return { shown: "offered" };

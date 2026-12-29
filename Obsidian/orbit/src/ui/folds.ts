@@ -8,7 +8,10 @@ const MOST = 1000;
 const isChoices = (value: unknown): value is readonly (readonly [string, boolean])[] => Array.isArray(value) && value.every(one => Array.isArray(one) && typeof one[0] === "string" && typeof one[1] === "boolean");
 
 export type Folding = { readonly folds: Live<Folds>; set(ids: string | readonly string[], open: boolean): void };
-const everywhere = new WeakMap<Host, Map<string, Folding>>();
+const EVERYWHERE = Symbol("orbit.everywhere");
+declare module "./host.ts" {
+  interface Host { [EVERYWHERE]?: Map<string, Folding> }
+}
 
 function begin(host: Host, key: string | null): Folding {
   const found = key && host.keep.read(key), folds = signal<Folds>(new Map(isChoices(found) ? found : []));
@@ -25,8 +28,8 @@ function begin(host: Host, key: string | null): Folding {
 /** What a person has opened and collapsed in this place; List, Table and Columns of the same place share it. */
 export function folding(host: Host, place: string): Folding {
   if (place === "" || place.startsWith("visit:")) return begin(host, null);
-  const places = everywhere.get(host) ?? new Map<string, Folding>(), found = places.get(place) ?? begin(host, `rows:${place}`);
-  everywhere.set(host, places.set(place, found));
+  const places = host[EVERYWHERE] ?? new Map<string, Folding>(), found = places.get(place) ?? begin(host, `rows:${place}`);
+  host[EVERYWHERE] = places.set(place, found);
   return found;
 }
 /** The same for a part whose place may change while it stands, such as a list that is grouped anew: it takes up what was collapsed there. */

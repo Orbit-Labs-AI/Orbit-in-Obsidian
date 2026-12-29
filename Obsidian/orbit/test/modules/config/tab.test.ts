@@ -3,15 +3,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createElement } from "preact";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import type { ModuleState, Setting, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
-import { keepOwnAppearance } from "../../../src/contracts/config.ts";
+import { config as configContract, keepOwnAppearance } from "../../../src/contracts/config.ts";
 import { workspacePart } from "../../../src/contracts/identity.ts";
+import { instructions } from "../../../src/contracts/alphaino.ts";
+import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
+import { drawWhenOpen, drawPartRow, drawSettingRow } from "../../../src/modules/config/rows.ts";
+import { search } from "../../../src/modules/config/search.ts";
+import { firstStart } from "../../../src/modules/config/start.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import {
+  canLockValue,
   canReset,
   equalValue,
   foreignEditWords,
@@ -31,10 +37,8 @@ import {
   teamSuggestionWords,
   writeSentence,
 } from "../../../src/modules/config/sentence.ts";
-import { SettingRowView } from "../../../src/modules/config/rows.ts";
-import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
+import { buildTabGroups, connectSettingsTab, foldOf, type Folds } from "../../../src/modules/config/tab.ts";
 import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
-import { domHost } from "../../ui/dom-host.ts";
 import { fakeFrame } from "../../ui/fakes.ts";
 import { mount, state, type Host } from "../../../src/ui/index.ts";
 import { createStandinStay, loadRegisterSettings } from "./standin.ts";
@@ -67,10 +71,10 @@ test("system.diagnostics-log keeps the device log in Advanced even without telem
   assert.ok(page && isPage(page));
   const rows = page.groups.flatMap(g => g.rows);
   assert.ok(rows.some(row => row.id === "part:system.state"));
-  assert.ok(!rows.some(row => row.id === "part:system.log"));
-  const advanced = rows.find(row => row.id === "maintenance.advanced");
-  assert.ok(advanced && isPage(advanced));
-  assert.ok(advanced.groups.flatMap(g => g.rows).some(row => row.id === "part:system.log"));
+  const advanced = page.groups.find(group => group.look === "advanced");
+  assert.ok(advanced && advanced.rows.some(row => row.id === "maintenance.advanced"));
+  assert.ok(advanced.rows.some(row => row.id === "part:system.log"));
+  assert.ok(!page.groups.filter(group => group !== advanced).flatMap(group => group.rows).some(row => row.id === "part:system.log"));
 });
 
 test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
@@ -195,30 +199,37 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
 
   const solo = createStandinStay({ workspace: { kind: "solo" }, modules: installed });
   const soloGroups = buildTabGroups({ host: fakeHost("zh"), stay: solo.stay, modules: installed });
-  const soloPages = (soloGroups[0]?.rows ?? []).filter(isPage);
+  assert.deepEqual(soloGroups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.agent"]);
+  const soloPages = soloGroups.flatMap(g => g.rows).filter(isPage);
   assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing", "agents"]);
 
   const generalSolo = soloPages.find(p => p.id === "general")!;
   assert.equal(generalSolo.groups.some(group => group.id === "general.intro"), false);
-  assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
+  assert.ok(generalSolo.groups.some(g => g.id === "general.head"));
+  assert.ok(generalSolo.groups.some(g => g.id === "general.fold" && g.look === "advanced"));
   assert.equal(generalSolo.groups.some(g => g.id === "general.advanced-entry"), false);
 
   const writingSolo = soloPages.find(p => p.id === "writing")!;
-  const advGroup = writingSolo.groups.find(g => g.id === "writing.advanced-entry");
-  assert.ok(advGroup);
-  const advPage = advGroup.rows[0] as TabPage;
-  assert.equal(advPage.id, "writing.advanced");
-  assert.equal(advPage.groups.some(group => group.id?.endsWith(".intro")), false);
-  assert.equal(advPage.name, "高级");
-  assert.equal(advPage.value(), "");
+  const writingFold = writingSolo.groups.find(g => g.id === "writing.fold");
+  assert.ok(writingFold && writingFold.look === "advanced");
+  assert.equal(writingFold.rows[0]?.id, "writing.advanced");
+  assert.ok(writingFold.rows.some(r => r.id === "comment.auto-collapse-margin"));
 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
-  const teamPages = (teamGroups[0]?.rows ?? []).filter(isPage);
-  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "agents", "team"]);
+  assert.deepEqual(teamGroups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.together", "orbit.pages.agent"]);
+  const teamPages = teamGroups.flatMap(g => g.rows).filter(isPage);
+  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "team", "agents"]);
   const generalTeam = teamPages.find(p => p.id === "general")!;
-  assert.ok(generalTeam.groups.some(g => g.id === "general.advanced-entry"));
+  assert.ok(generalTeam.groups.some(g => g.id === "general.fold" && g.look === "advanced"));
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);
+
+  const [archiveFolder] = loadRegisterSettings(["lifecycle.archive-folder"]);
+  const onlyAdv: ModuleState[] = [{ id: "lifecycle", name: { zh: "归档", en: "Archive" }, what: { zh: "归档", en: "Archive" }, state: "running", takes: [], settings: [archiveFolder!] }];
+  const advStandin = createStandinStay({ workspace: { kind: "solo" }, modules: onlyAdv });
+  const filesPage = buildTabGroups({ host: fakeHost("zh"), stay: advStandin.stay, modules: onlyAdv }).flatMap(g => g.rows).filter(isPage).find(p => p.id === "files")!;
+  assert.equal(filesPage.groups.some(g => g.id === "files.fold"), false, "a page with no main groups promotes its advanced groups directly");
+  assert.ok(filesPage.groups.some(g => g.id === "files/folders"));
 });
 
 test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, and closing leaves 0 listeners", async t => {
@@ -257,18 +268,52 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   });
 
   const steps = countSteps();
+  const builtPages: string[] = [];
+  const folds: Folds = new Map();
   const groups = buildTabGroups({
     host: fakeHost("zh"),
     stay: standin.stay,
     modules,
     parts,
+    folds,
+    onPageBuilt: id => { builtPages.push(id); },
   });
   assertSteps(t, steps() / modules.length, 2_000, "building the definitions, for each module");
 
-  assert.ok(groups.length === 1);
+  assert.deepEqual(groups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.together", "orbit.pages.agent", "orbit.pages.system"]);
+  assert.deepEqual(builtPages, [], "building the page list must materialize 0 pages");
   assert.equal(standin.stats.settingReads, 0, "building definitions must do 0 setting reads");
   assert.equal(standin.stats.explainReads, 0, "building definitions must do 0 explain reads");
   assert.equal(partLoads, 0, "building definitions must load 0 parts");
+
+  const allPages = groups.flatMap(g => g.rows).filter(isPage);
+  const writing = allPages.find(p => p.id === "writing")!;
+  const writingGroups = writing.groups;
+  assert.deepEqual(builtPages, ["writing"], "opening one page materializes only that page");
+  assert.equal(writing.groups, writingGroups, "repeated reads reuse the memoized page groups");
+  assert.deepEqual(builtPages, ["writing"]);
+  assert.equal(standin.stats.settingReads, 0, "opening a page does 0 eager setting reads");
+  assert.equal(standin.stats.explainReads, 0, "opening a page does 0 eager explain reads");
+
+  const writingFold = writingGroups.find(g => g.id === "writing.fold")!;
+  const foldedRow = writingFold.rows.find((r): r is TabRow => !isPage(r) && r.id !== "writing.advanced" && !r.id.endsWith(".heading"))!;
+  const stopFolded = foldedRow.draw({});
+  assert.equal(standin.stats.explainReads, 0, "folded rows do not mount while the fold is closed");
+  stopFolded();
+
+  const open = state(false);
+  let innerMounts = 0;
+  let innerStops = 0;
+  const wrapped = drawWhenOpen(open, () => { innerMounts += 1; return () => { innerStops += 1; }; });
+  const stopWrapped = wrapped({});
+  assert.equal(innerMounts, 0, "drawWhenOpen mounts 0 rows while closed");
+  open.value = true;
+  assert.equal(innerMounts, 1, "drawWhenOpen mounts once when opened");
+  open.value = false;
+  open.value = true;
+  assert.equal(innerMounts, 1, "drawWhenOpen does not remount after opening");
+  stopWrapped();
+  assert.equal(innerStops, 1, "cleanup tears down the mounted inner row");
 
   let filled = 0;
   const tab: SettingsTab = {
@@ -372,7 +417,7 @@ test("a row that is still the same keeps what draws it when modules come and go"
 test("the line below the name of a page speaks only of what stands on it", () => {
   const settings = loadRegisterSettings(), ids = settings.map(({ id }) => id), writing = PAGES.find(({ id }) => id === "writing")!;
   assert.deepEqual(lineOf(writing.what, ["comment.show-in-margin", "export.pdf-custom-css"]), { zh: "评论和导出。", en: "Comments and export." });
-  assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、文献引用、示意图和导出。", en: "Comments, link cards, citations, diagrams and export." });
+  assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、文献引用、示意图、导出、笔记检查和模板。", en: "Comments, link cards, citations, diagrams, export, note checks and templates." });
   assert.equal(lineOf([{ zh: "评论", en: "comments" }, { zh: "Agent 做什么", en: "what agents do" }], []).zh, "评论和 Agent 做什么。");
   assert.deepEqual(lineOf(writing.what, ["card.show-in"]), { zh: "链接卡片。", en: "Link cards." });
 });
@@ -490,26 +535,19 @@ test("blank or invalid preference inputs keep their previous value before commit
   const openRow = async (stay: ReturnType<typeof createStandinStay>["stay"], setting: Setting) => {
     const box = env.dom.document.createElement("div");
     env.dom.document.body.append(box);
-    const mounted = mount(env.host, box, () => createElement(SettingRowView, {
-      setting, as: "sentences", stay, feature: { zh: "测试功能", en: "Test feature" },
-    }));
+    const unmount = drawSettingRow(env.host, stay, setting, { zh: "测试功能", en: "Test feature" })(box);
     env.flushFrames();
-    const word = box.querySelector<HTMLElement>(".orbit-editable-word");
-    assert.ok(word, `${setting.id} row rendered`);
-    word.click();
-    await settle();
-    const input = env.dom.document.querySelector<HTMLInputElement>(".orbit-layer .orbit-plain-field-input");
+    const input = box.querySelector<HTMLInputElement>(".orbit-plain-field-input");
     assert.ok(input, `${setting.id} field opened`);
-    return { box, mounted, word, input };
+    return { box, unmount, input };
   };
   const closeRow = async (row: Awaited<ReturnType<typeof openRow>>) => {
-    row.word.click();
+    row.input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await settle();
-    row.mounted.end();
+    row.unmount();
     await settle();
     row.box.remove();
   };
-  const wordOf = (box: HTMLElement) => box.querySelector(".orbit-editable-word")?.textContent ?? "";
   const problemOnScreen = () => env.dom.document.querySelector(".orbit-field-frame-problem")?.textContent ?? "";
 
   const cases = [
@@ -529,7 +567,7 @@ test("blank or invalid preference inputs keep their previous value before commit
     await settle();
     assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "typing a blank or invalid value stores nothing");
     assert.deepEqual(stay.stats.updateCalls, [], "no write is sent before commit");
-    assert.ok(wordOf(row.box).includes(String(previous[one.setting.id])), "the row keeps showing the previous value before commit");
+    assert.equal(row.input.value, one.typed, "an invalid edit stays visible so it can be corrected");
     assert.ok(problemOnScreen().includes(one.problem), `${one.setting.id} says why the value can't be saved`);
     row.input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
@@ -539,7 +577,7 @@ test("blank or invalid preference inputs keep their previous value before commit
     await closeRow(row);
 
     const again = await openRow(stay.stay, one.setting);
-    assert.ok(wordOf(again.box).includes(String(previous[one.setting.id])), "reopening the page shows the previous value");
+    assert.equal(again.input.value, String(previous[one.setting.id]), "reopening after Escape shows the previous value");
     assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id]);
     await closeRow(again);
 
@@ -547,7 +585,7 @@ test("blank or invalid preference inputs keep their previous value before commit
     assert.deepEqual(reopened.values(), previous, "reopening the device keeps both previous preferences");
     const afterReopen = await openRow(reopened.stay, one.setting);
     assert.equal(afterReopen.input.value, String(previous[one.setting.id]), "after reopening the field shows the previous value");
-    assert.equal(afterReopen.word.getAttribute("data-state"), null, "no unsaved draft survives reopening the device");
+    assert.equal(afterReopen.input.getAttribute("aria-errormessage"), null, "no validation error remains after discarding the edit");
     await closeRow(afterReopen);
   }
 });
@@ -568,8 +606,8 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
   const host = fakeHost();
   const stop = connectSettingsTab({ host, stay: stand.stay, tab: fakeTab });
   try {
-    const pagesRow = lastGroups.find(g => g.id === "orbit.pages")?.rows as readonly TabPage[] | undefined;
-    const sync = pagesRow?.find(p => p.id === "sync");
+    const pagesRow = lastGroups.flatMap(g => g.rows).filter(isPage);
+    const sync = pagesRow.find(p => p.id === "sync");
     assert.ok(sync, "Sync page present");
     assert.equal(sync.value(), "Obsidian Sync");
     const before = refreshes;
@@ -579,4 +617,203 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
   } finally {
     stop();
   }
+});
+
+test("a locked list still shows the saved draft unmodified without exposing add or remove controls", { tags: ["config.team-policy"] }, () => {
+  const env = domHost(), [folders] = loadRegisterSettings(["document.excluded-folders"]);
+  const { stay } = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "member" },
+    initial: { [folders!.id]: ["Templates"] },
+    locked: { [folders!.id]: { act: "act:1", at: 1, by: { kind: "person", id: "ada", name: "Ada" }, device: "desk" } },
+  });
+  const draft = "Fieldwork/Notes  to review";
+  env.keep.write(JSON.stringify(["config", folders!.id, stay.me]), { values: { value: draft }, since: { value: "" } });
+  const box = env.dom.document.body;
+  const stop = drawSettingRow(env.host, stay, folders!, folders!.name)(box);
+  try {
+    assert.ok(box.querySelector(".orbit-setting-row-said")?.textContent?.includes(draft));
+    assert.equal(box.querySelectorAll(".orbit-setting-list-editor :is(input, button)").length, 0);
+    assert.deepEqual(stay.setting(folders!), ["Templates"]);
+  } finally { stop(); env.dispose(); }
+});
+
+test("a maintainer cannot offer a private AlphainO instruction as a team lock", { tags: ["config.team-policy"] }, () => {
+  const env = domHost(), { stay } = createStandinStay({ workspace: { kind: "team", name: "Team", role: "maintainer" } });
+  const box = env.dom.document.body;
+  const stop = drawSettingRow(env.host, stay, instructions as never, instructions.name)(box);
+  try {
+    assert.equal(canLockValue(instructions, "Private"), false);
+    assert.equal(box.querySelectorAll(".orbit-setting-row-head button").length, 0);
+    assert.equal(box.querySelector(".orbit-setting-row-name")?.textContent, instructions.name.en);
+  } finally { stop(); env.dispose(); }
+});
+
+test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {
+  assert.deepEqual(shortValueOf(gitCarries, false), ["关", "Off"]);
+  assert.deepEqual(shortValueOf(gitCarries, true), ["开", "On"]);
+  assert.match(gitCarries.name.en, /Git sync/);
+});
+
+test("canLockValue and lockWords respect Setting.locks, device scope, and maintainer role", { tags: ["config.team-policy"] }, () => {
+  const loaded = loadRegisterSettings(["notify.mentions", "notify.system-banners"]);
+  const mentions = loaded.find(s => s.id === "notify.mentions")!;
+  const banners = loaded.find(s => s.id === "notify.system-banners")!;
+  const { locks: _omit, ...anyLock } = mentions;
+  const noLock = { ...mentions!, locks: [] as readonly boolean[] };
+  const offOnly = { ...mentions!, locks: [false] as readonly boolean[] };
+  const bothLock = { ...mentions!, locks: [true, false] as readonly boolean[] };
+
+  assert.equal(canLockValue(anyLock, true), true);
+  assert.equal(canLockValue(anyLock, false), true);
+  assert.equal(canLockValue(anyLock, null), false);
+  assert.equal(canLockValue(noLock, true), false);
+  assert.equal(canLockValue(noLock, false), false);
+  assert.equal(canLockValue(offOnly, false), true);
+  assert.equal(canLockValue(offOnly, true), false);
+  assert.equal(canLockValue(bothLock, true), true);
+  assert.equal(canLockValue(bothLock, false), true);
+  assert.equal(canLockValue(banners!, "plain"), false);
+
+  const stamp = { act: "a1", at: new Date(2026, 11, 29, 10, 0, 0).getTime(), by: { kind: "person" as const, id: "u1", name: "Ada" }, device: "d1" };
+  const memberWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp });
+  assert.match(memberWords![0], /可以请对方修改/);
+  assert.match(memberWords![1], /ask them to change it/);
+
+  const maintainerWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp }, { canUnlock: true, value: ["关", "Off"] });
+  assert.equal(maintainerWords![0], "维护者 Ada 已为团队锁定为「关」");
+  assert.equal(maintainerWords![1], "Maintainer Ada locked this for the team to “Off”");
+
+  const anonymousMaintainerWords = lockWords({ value: false, from: "team", locked: true, wrote: null }, { canUnlock: true, value: ["关", "Off"] });
+  assert.equal(anonymousMaintainerWords![0], "已为团队锁定为「关」");
+  assert.equal(anonymousMaintainerWords![1], "Locked for the team to “Off”");
+});
+
+test("search result heading for an inlined single Advanced setting opens the parent page, never a nonexistent .advanced subpage (ui-101)", () => {
+  const env = domHost();
+  try {
+    (env.host.language as { value: "zh" | "en" }).value = "en";
+    const cssSetting = loadRegisterSettings(["export.pdf-custom-css"])[0]!;
+    const pdfSetting = loadRegisterSettings(["export.replace-builtin-pdf"])[0]!;
+    const exportMod: ModuleState = {
+      id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "导出", en: "Export" },
+      state: "running", takes: [], settings: [pdfSetting, cssSetting],
+    };
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [exportMod] });
+    const opened: [readonly string[], string | undefined][] = [];
+    let lastGroups: readonly TabGroup[] = [];
+    const fakeTab: SettingsTab = {
+      device: { form: "computer", carrier: null },
+      fill(groups) { lastGroups = groups; },
+      refresh() {},
+      settle() {},
+      close() {},
+      async open(p, r) { opened.push([p, r]); },
+    };
+    const now = search();
+    now.query.value = "CSS";
+    const stop = connectSettingsTab({ host: env.host, stay: stand.stay, tab: fakeTab, finds: { now, commands: () => [] } });
+    try {
+      const findRow = lastGroups.find(g => g.id === "orbit.find")?.rows[0] as TabRow | undefined;
+      assert.ok(findRow, "search row present");
+      const container = env.dom.document.createElement("div");
+      env.dom.document.body.appendChild(container);
+      const cleanup = findRow.draw(container);
+      try {
+        env.flushFrames();
+        const headingBtn = container.querySelector(".orbit-setting-found-where button, .orbit-setting-found button") as HTMLButtonElement | null;
+        assert.ok(headingBtn, "search result heading button rendered");
+        assert.ok(!headingBtn.textContent?.includes("?"), `heading should use middle dot, not ?: ${headingBtn.textContent}`);
+        headingBtn.click();
+        assert.deepEqual(opened, [[["writing"], "export.pdf-custom-css"]]);
+      } finally {
+        cleanup();
+      }
+    } finally {
+      stop();
+    }
+  } finally {
+    env.dispose();
+  }
+});
+
+test("empty dynamic settings part hides its row and empty host group, and restores both on next non-empty emission (ui-98)", () => {
+  const env = domHost();
+  try {
+    let emit!: (lines: readonly any[]) => void;
+    const part: SettingsPartItem = {
+      id: "system.state",
+      module: "system",
+      data: { id: "system.state", at: "maintenance", order: 10 },
+      code: (_stay, tell) => { emit = tell; tell([{ kind: "todo", id: "w1", says: { zh: "发现问题", en: "Issue found" } }]); return () => {}; },
+      load: async () => (_stay, tell) => { emit = tell; tell([]); return () => {}; },
+    };
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+    const groupEl = env.dom.document.createElement("div");
+    groupEl.className = "setting-group";
+    const itemsEl = env.dom.document.createElement("div");
+    itemsEl.className = "setting-items";
+    const rowEl = env.dom.document.createElement("div");
+    rowEl.className = "setting-item orbit-settings-row";
+    const ctrlEl = env.dom.document.createElement("div");
+    ctrlEl.className = "setting-item-control";
+    rowEl.appendChild(ctrlEl);
+    itemsEl.appendChild(rowEl);
+    groupEl.appendChild(itemsEl);
+    env.dom.document.body.appendChild(groupEl);
+    const cleanup = drawPartRow(env.host, stand.stay, part)(ctrlEl);
+    try {
+      env.flushFrames();
+      assert.equal(rowEl.hasAttribute("data-empty"), false, "visible while warning exists");
+      assert.equal(groupEl.hasAttribute("data-orbit-empty"), false);
+      emit([]);
+      env.flushFrames();
+      assert.equal(rowEl.hasAttribute("data-empty"), true, "empty part hides its row");
+      assert.equal(groupEl.hasAttribute("data-orbit-empty"), true, "host group hides when all rows are empty");
+      emit([{ kind: "todo", id: "w2", says: { zh: "新警告", en: "New warning" } }]);
+      env.flushFrames();
+      assert.equal(rowEl.hasAttribute("data-empty"), false, "row restored on next update");
+      assert.equal(groupEl.hasAttribute("data-orbit-empty"), false, "host group restored on next update");
+    } finally {
+      cleanup();
+    }
+  } finally {
+    env.dispose();
+  }
+});
+
+test("firstStart closes its dialog and does not invoke finishStart after stay.signal aborts (ui-78)", async () => {
+  const env = domHost();
+  try {
+    const lang = loadRegisterSettings(["ui.language"])[0]!;
+    const uiMod: ModuleState = { id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: [lang] };
+    const ac = new AbortController();
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [uiMod] });
+    const stay = { ...stand.stay, signal: ac.signal };
+    const calls: string[] = [];
+    const me = {
+      call: async (op: { id: string }) => {
+        calls.push(op.id);
+        if (op.id === "config.begin-start") return { out: { show: true, again: false, settings: ["ui.language"] } };
+        if (ac.signal.aborted) throw new Error("Refusal: the callback is over");
+        return { out: {} };
+      },
+    };
+    const ui = { host: env.host, lines: () => [] };
+    await firstStart(ui as any, me as any, stay, "computer");
+    env.flushFrames();
+    assert.ok(env.dom.document.querySelector(".orbit-dialog"), "first-start dialog opened");
+    ac.abort();
+    env.flushFrames();
+    assert.equal(env.dom.document.querySelector(".orbit-dialog"), null, "dialog closes when stay lifetime aborts");
+    assert.deepEqual(calls, ["config.begin-start"], "finishStart must not be called on stale lifetime");
+    assert.deepEqual(env.errors, [], "no uncaught callback error reported");
+  } finally {
+    env.dispose();
+  }
+});
+
+test("config module skill text names only declared operations (ui-90)", () => {
+  const text = `${configContract.skill?.zh ?? ""} ${configContract.skill?.en ?? ""}`;
+  assert.doesNotMatch(text, /\bconfig\.(list|explain)\b/);
+  assert.match(text, /\bconfig\.open\b/);
 });

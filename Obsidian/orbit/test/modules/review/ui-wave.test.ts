@@ -99,11 +99,11 @@ test("review.ask parses Reviewer frontmatter, sorts suggestions first, locks ans
 
   const opts = buildReviewerOptions(
     [
-      { key: "u:dave", name: "Dave" },
-      { key: "u:bob", name: "Bob" },
-      { key: "u:carol", name: "Carol" },
-      { key: "u:eve", name: "Eve", left: true },
-      { key: "u:frank", name: "Frank", left: true },
+      { key: "u:dave", name: "Dave", ids: [], also: [], left: false },
+      { key: "u:bob", name: "Bob", ids: [], also: [], left: false },
+      { key: "u:carol", name: "Carol", ids: [], also: [], left: false },
+      { key: "u:eve", name: "Eve", ids: [], also: [], left: true },
+      { key: "u:frank", name: "Frank", ids: [], also: [], left: true },
     ],
     ["Carol", "Bob"],
     new Set(["u:frank"]),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +16,29 @@ const packageRoot = resolve(import.meta.dirname, "../..");
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const leaseFilename = ".orbit-app-lease.json";
 const defaultDeadlineMs = 120_000;
+/** Obsidian's iOS emulation reads the workspace root in the frame after a resize, and the root is empty until the layout is set; frames asked for meanwhile wait for it. */
+const framesWaitForRoot = `(() => {
+  if (window.__orbitFramesWait) return;
+  window.__orbitFramesWait = true;
+  const asked = window.requestAnimationFrame.bind(window), cancelled = window.cancelAnimationFrame.bind(window);
+  const opened = () => { const { app } = window; return !app?.isMobile || !app.workspace || !!app.workspace.rootSplit; };
+  const waiting = new Map();
+  let timer = 0, next = 0;
+  const flush = () => {
+    if (!opened()) return;
+    clearInterval(timer);
+    timer = 0;
+    const now = performance.now();
+    for (const [id, work] of [...waiting]) { waiting.delete(id); work(now); }
+  };
+  window.requestAnimationFrame = work => {
+    if (opened()) return asked(work);
+    waiting.set(--next, work);
+    timer ||= setInterval(flush, 4);
+    return next;
+  };
+  window.cancelAnimationFrame = id => { if (waiting.delete(id)) return; cancelled(id); };
+})();`;
 const defaultPollMs = 150;
 const storageWaitMs = 15_000;
 
@@ -56,21 +79,11 @@ export interface ProfileLease {
   acquiredAt: string;
 }
 
-export interface GuardLaunchInput<T> {
+export interface GuardLaunchOptions {
   userdata: string;
   port: number;
-  runId: string;
-  leaseFile?: string;
   checkProcesses?: (userdata: string) => Promise<ProcessRow[]>;
   checkPort?: (port: number) => Promise<boolean>;
-  launch: () => Promise<T>;
-  quit: () => Promise<void>;
-}
-
-export interface GuardLaunchResult<T> {
-  lease: ProfileLease;
-  value: T;
-  release: () => Promise<boolean>;
 }
 
 export interface LaunchProof {
@@ -115,6 +128,7 @@ export interface OrbitInspection {
   orbit: {
     present: boolean;
     loaded: boolean;
+    running: boolean;
     enabled: boolean;
     id: string | null;
     version: string | null;
@@ -147,8 +161,9 @@ interface ObsidianAppShape {
   plugins: {
     isEnabled(): boolean;
     manifests: Record<string, { id?: string; name?: string; version?: string; minAppVersion?: string }>;
-    plugins: Record<string, { _loaded?: boolean } | undefined>;
+    plugins: Record<string, { _loaded?: boolean; running?: unknown; ready?: Promise<unknown> } | undefined>;
     enabledPlugins: Set<string>;
+    loadingPluginId?: string | null;
   };
   commands: {
     listCommands(): { id: string }[];
@@ -174,6 +189,51 @@ interface ObsidianWindowShape {
 
 export function sha256Of(data: Buffer | string): string {
   return createHash("sha256").update(data).digest("hex");
+}
+
+function levelDbVarint(value: number): number[] {
+  const bytes: number[] = [];
+  let rest = value >>> 0;
+  while (rest >= 0x80) {
+    bytes.push((rest & 0x7f) | 0x80);
+    rest >>>= 7;
+  }
+  bytes.push(rest);
+  return bytes;
+}
+
+export function storedRecord(key: string, value: string): Buffer {
+  let latin1 = true;
+  for (let index = 0; index < value.length; index++) {
+    if (value.charCodeAt(index) > 0xff) {
+      latin1 = false;
+      break;
+    }
+  }
+  const payload = Buffer.from(value, latin1 ? "latin1" : "utf16le");
+  return Buffer.concat([
+    Buffer.from(key, "utf8"),
+    Buffer.from(levelDbVarint(payload.length + 1)),
+    Buffer.from([latin1 ? 1 : 0]),
+    payload,
+  ]);
+}
+
+export function verifyCleanQuit(quit: QuitProof): void {
+  assert.equal(quit.how, "app.quit", "Obsidian must exit via app.quit rather than SIGTERM or SIGKILL (how=" + quit.how + ")");
+  assert.equal(quit.gone, true, "Obsidian process must exit cleanly");
+  assert.equal(quit.portClosed, true, "debug port must close cleanly");
+  assert.equal(quit.remainingProfilePids, 0, "no profile processes may remain after quit");
+  assert.equal(quit.ownedPidsGone, true, "all owned PIDs must be gone after quit");
+}
+
+export function removeOnExit(folder: string): () => void {
+  const clean = () => {
+    try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+    catch (error) { console.error("Exit cleanup of " + folder + " failed:", error); }
+  };
+  process.on("exit", clean);
+  return () => { process.removeListener("exit", clean); };
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -268,32 +328,15 @@ export async function releaseProfileLease(lease: ProfileLease): Promise<boolean>
   return true;
 }
 
-export async function guardLaunch<T>(input: GuardLaunchInput<T>): Promise<GuardLaunchResult<T>> {
-  const checkProcesses = input.checkProcesses ?? profileProcesses;
-  const checkPort = input.checkPort ?? isPortOpen;
-  const lease = await acquireProfileLease(input.userdata, input.runId, input.leaseFile);
-  let launched = false;
-  try {
-    const existing = await checkProcesses(input.userdata);
-    if (existing.length > 0) {
-      throw new OwnershipError("Refusing launch: " + String(existing.length) + " pre-existing process(es) already use this profile");
-    }
-    if (await checkPort(input.port)) {
-      throw new OwnershipError("Refusing launch: loopback port " + String(input.port) + " is already open");
-    }
-    launched = true;
-    const value = await input.launch();
-    return {
-      lease,
-      value,
-      release: async () => await releaseProfileLease(lease),
-    };
-  } catch (error) {
-    if (launched) {
-      await input.quit().catch(() => {});
-    }
-    await releaseProfileLease(lease).catch(() => {});
-    throw error;
+export async function guardLaunch(options: GuardLaunchOptions): Promise<void> {
+  const checkProcesses = options.checkProcesses ?? profileProcesses;
+  const checkPort = options.checkPort ?? isPortOpen;
+  const existing = await checkProcesses(options.userdata);
+  if (existing.length > 0) {
+    throw new OwnershipError("Refusing launch: " + String(existing.length) + " pre-existing process(es) use this private profile");
+  }
+  if (await checkPort(options.port)) {
+    throw new OwnershipError("Refusing launch: loopback port " + String(options.port) + " is already open");
   }
 }
 
@@ -492,20 +535,14 @@ export class OrbitAppSession {
     return remaining;
   }
 
-  async launch(options: { enableOrbit?: boolean } = {}): Promise<LaunchProof> {
+  async launch(options: { enableOrbit?: boolean; port?: number } = {}): Promise<LaunchProof> {
     if (this.#closed) throw new Error("Session is already closed");
     if (this.#launched || this.#host) throw new Error("An Obsidian instance is already running in this session");
     this.assertWithinDeadline("launch");
     await verifyProfileLease(this.#lease);
 
-    const existing = await profileProcesses(this.userdata);
-    if (existing.length > 0) {
-      throw new OwnershipError("Refusing launch: " + String(existing.length) + " pre-existing process(es) use this private profile");
-    }
-    const port = await allocateLoopbackPort();
-    if (await isPortOpen(port)) {
-      throw new OwnershipError("Refusing launch: allocated loopback port " + String(port) + " is unexpectedly open");
-    }
+    const port = options.port ?? await allocateLoopbackPort();
+    await guardLaunch({ userdata: this.userdata, port });
 
     const device = {
       name: this.name,
@@ -526,6 +563,7 @@ export class OrbitAppSession {
       for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
       this.assertWithinDeadline("openVault");
       await host.openVault();
+      await host.cdp!.send("Page.addScriptToEvaluateOnNewDocument", { source: framesWaitForRoot });
       for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
 
       const enableOrbit = options.enableOrbit ?? false;
@@ -538,12 +576,13 @@ export class OrbitAppSession {
         const enabled = await host.enablePlugins(["orbit"], { timeout: pluginTimeout });
         assert.deepEqual(enabled.errors, {}, "orbit enable errors: " + JSON.stringify(enabled.errors));
         assert.deepEqual(enabled.enabled, ["orbit"], "orbit must be enabled on first launch");
+        await this.#awaitOrbitReady(pluginTimeout, enabled.settled);
         if (!trust.given) await this.keepStored(trust.key);
       } else {
-        const settled = await host.waitForPluginLoads(["orbit"], pluginTimeout);
         const trusted = await host.eval(() => (globalThis as unknown as ObsidianWindowShape).app.plugins.isEnabled());
         assert.equal(trusted, true, "Obsidian must still trust the vault after restart; it stands in restricted mode");
-        assert.equal(settled, true, "Obsidian plugin loads must settle after restart");
+        const settled = await host.waitForPluginLoads(["orbit"], pluginTimeout);
+        await this.#awaitOrbitReady(Math.max(5_000, this.assertWithinDeadline("orbit ready")), settled);
       }
 
       const userAgent = await host.eval(() => {
@@ -570,6 +609,35 @@ export class OrbitAppSession {
     }
   }
 
+  async #awaitOrbitReady(timeoutMs: number, loadsSettled: boolean): Promise<void> {
+    const budget = Math.max(1_000, Math.min(timeoutMs, this.assertWithinDeadline("orbit ready")));
+    const state = await this.host.eval(async (ms: number) => {
+      const { app } = globalThis as unknown as ObsidianWindowShape;
+      const { plugins } = app;
+      const instance = plugins.plugins["orbit"];
+      if (instance?.ready) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([instance.ready, new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const manifest = plugins.manifests["orbit"];
+      return {
+        id: manifest?.id ?? "orbit",
+        manifestVersion: manifest?.version ?? null,
+        enabled: plugins.enabledPlugins.has("orbit"),
+        loaded: Boolean(instance?._loaded),
+        running: Boolean(instance?.running),
+        loadingPluginId: plugins.loadingPluginId ?? null,
+        commands: app.commands.listCommands().filter(({ id }) => id === "orbit" || id.startsWith("orbit:")).length,
+      };
+    }, budget);
+    assert.equal(state.loaded, true, "orbit plugin must finish loading on startup: " + JSON.stringify({ ...state, loadsSettled }));
+    assert.equal(state.running, true, "OrbitPlugin.ready must settle with plugin.running: " + JSON.stringify({ ...state, loadsSettled }));
+  }
+
   async keepStored(key: string): Promise<void> {
     const value = await this.host.eval(key => {
       const w = globalThis as unknown as ObsidianWindowShape;
@@ -577,7 +645,7 @@ export class OrbitAppSession {
       return w.localStorage.getItem(key);
     }, key);
     assert.ok(value !== null, "Obsidian must hold " + key + " before it can be kept");
-    const record = Buffer.concat([Buffer.from(key), Buffer.from([value.length + 1, 1]), Buffer.from(value, "latin1")]);
+    const record = storedRecord(key, value);
     const folder = join(this.userdata, "Local Storage", "leveldb");
     for (const end = Date.now() + Math.min(storageWaitMs, this.assertWithinDeadline("stored " + key)); Date.now() < end;) {
       try {
@@ -594,7 +662,9 @@ export class OrbitAppSession {
   }
 
   async crash(): Promise<QuitProof> {
-    await stopProcess(this.host.pid, { force: true, tree: true });
+    const pid = this.host.pid;
+    assert.ok(pid > 0, "Refusing to crash an Obsidian session without a positive pid");
+    await stopProcess(pid, { force: true, tree: true });
     return await this.quit();
   }
 
@@ -697,6 +767,7 @@ export class OrbitAppSession {
         orbit: {
           present: Boolean(orbitManifest),
           loaded: Boolean(orbitInstance?._loaded),
+          running: Boolean(orbitInstance?.running),
           enabled: plugins.enabledPlugins.has("orbit"),
           id: typeof orbitManifest?.id === "string" ? orbitManifest.id : null,
           version: typeof orbitManifest?.version === "string" ? orbitManifest.version : null,

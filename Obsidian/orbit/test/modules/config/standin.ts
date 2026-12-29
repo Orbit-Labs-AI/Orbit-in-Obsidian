@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import type {
   Json,
   ModuleState,
@@ -11,7 +12,7 @@ import type {
   Stop,
   Workspace,
 } from "../../../src/contracts/config.ts";
-import { flag, list, one, setting, text, whole } from "../../../src/contracts/config.ts";
+import { buildSettingsFromRows, type RawRegisterRow } from "./harness.ts";
 import { equalValue } from "../../../src/modules/config/sentence.ts";
 
 export interface StandinOptions {
@@ -31,7 +32,7 @@ export interface StandinStats {
   settingReads: number;
   explainReads: number;
   explainById: Map<string, number>;
-  updateCalls: { id: string; value: Json; scope: string }[];
+  updateCalls: { id: string; value: Json; scope: string; lock?: boolean }[];
   restartCalls: string[];
   activeSettingListeners: number;
   activeModuleListeners: number;
@@ -39,40 +40,10 @@ export interface StandinStats {
 }
 
 export function loadRegisterSettings(ids?: readonly string[]): readonly Setting[] {
-  const file = path.resolve(import.meta.dirname, "../../../scripts/settings/register.jsonl");
-  const rows = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
-  const wanted = ids ? new Set(ids) : null;
-  const out: Setting[] = [];
-  for (const row of rows) {
-    if (wanted && !wanted.has(row.id)) continue;
-    const t = row.type;
-    const type = t.kind === "flag" ? flag()
-      : t.kind === "whole" ? whole(t.min, t.max, { ...(t.step ? { step: t.step } : {}), ...(t.unit ? { unit: t.unit } : {}) })
-      : t.kind === "text" ? text(t.max, { ...(t.placeholder ? { placeholder: t.placeholder } : {}), ...(t.multiline ? { multiline: t.multiline } : {}) })
-      : t.kind === "one" ? one(t.options)
-      : list(text(t.of?.max ?? 200), t.max);
-    out.push(setting({
-      id: row.id,
-      feature: row.feature,
-      name: row.name,
-      what: row.what,
-      type: type as any,
-      normal: row.normal,
-      for: row.for,
-      agent: row.agent,
-      level: row.level,
-      at: `${row.page}/${row.group}` as any,
-      order: out.length * 10,
-      says: row.says,
-      ...(row.short ? { short: row.short } : {}),
-      ...(row.first !== undefined ? { first: row.first } : {}),
-      ...(row.words ? { words: row.words } : {}),
-      ...(row.when ? { when: row.when } : {}),
-      ...(row.optionWhen ? { optionWhen: row.optionWhen } : {}),
-      ...(row.restarts ? { restarts: true } : {}),
-    }));
-  }
-  return out;
+  const { settings } = buildSettingsFromRows(allSettings() as readonly RawRegisterRow[], ids);
+  if (!ids) return settings;
+  const byId = new Map(settings.map(row => [row.id, row]));
+  return ids.flatMap(id => byId.get(id) ?? []);
 }
 
 export function createStandinStay(options: StandinOptions = {}): {
@@ -211,12 +182,22 @@ export function createStandinStay(options: StandinOptions = {}): {
         if (partListeners.delete(show)) stats.activePartListeners -= 1;
       };
     },
-    async update(id, value, scope) {
-      stats.updateCalls.push({ id, value, scope });
+    async update(id, value, scope, lock) {
+      stats.updateCalls.push({ id, value, scope, ...(lock !== undefined ? { lock } : {}) });
       const refused = options.refuse?.(id, value);
       if (refused) throw refused;
-      if (value === null) stored.delete(id);
-      else stored.set(id, { value, from: scope, wrote: { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" } });
+      const stamp: Stamp = { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" };
+      if (scope === "team" && lock === true) {
+        locked.set(id, stamp);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (scope === "team" && lock === false) {
+        locked.delete(id);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (value === null) {
+        stored.delete(id);
+      } else {
+        stored.set(id, { value, from: scope, wrote: stamp });
+      }
       persist();
       notifySetting(id);
     },
