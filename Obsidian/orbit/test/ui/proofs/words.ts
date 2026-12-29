@@ -4,7 +4,12 @@ import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
-const shelf = (screen: Screen, part: string, index: number, style = "width:520px;padding:20px") => screen.run((part: string, index: number, style: string) => { orbit.stand("shelf", (ground, life) => orbit.stock.find(one => one.declaration.id === part)!.examples[index]!.draw(ground, life), style); }, part, index, style);
+const shelf = (screen: Screen, part: string, example: number | string, style = "width:520px;padding:20px") => screen.run((part: string, example: number | string, style: string) => {
+  const { examples } = orbit.stock.find(one => one.declaration.id === part)!;
+  const chosen = typeof example === "number" ? examples[example] : examples.find(one => one.shows.includes(example));
+  if (!chosen) throw new Error(`Missing ${part} example: ${example}`);
+  orbit.stand("shelf", (ground, life) => chosen.draw(ground, life), style);
+}, part, example, style);
 type Heard = { role: string; name: string; description: string; expanded?: unknown; disabled?: unknown };
 /** What a screen reader is told about the control that has the focus. */
 async function heard(screen: Screen): Promise<Heard> {
@@ -349,7 +354,7 @@ export const words: readonly Proof[] = [
     assert.deepEqual(measured.filter(one => one.padLeft < 6 || one.padRight < 6 || one.padTop < 4 || one.padBottom < 4), []);
   } },
   { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
-    await shelf(screen, "segmented", 2);
+    await shelf(screen, "segmented", "blocked");
     await screen.key("Tab"); await screen.key("ArrowRight");
     const { role, name, description, disabled } = await heard(screen);
     assert.deepEqual([role, name.replace(/\s+/g, ""), description, disabled], ["radio", "语义", "索引还在建立，大约还要 3 分钟", true]);
