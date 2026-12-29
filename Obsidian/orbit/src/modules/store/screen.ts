@@ -1,0 +1,183 @@
+import {
+  ensureStoreReadme,
+  storeLayout,
+  storeStatus,
+  type StoreLayoutReport,
+  type StoreStatusReport,
+} from "../../contracts/store.ts";
+import type { Name, Screen, Stay } from "../../kernel/index.ts";
+import {
+  Button,
+  Disclosure,
+  h,
+  list,
+  mount,
+  sentence,
+  SettingSheet,
+  state,
+  type Words,
+} from "../../ui/index.ts";
+import { formatBytes } from "./status.ts";
+
+const pair = ({ zh, en }: Name): Words => [zh, en];
+
+interface IssueRow {
+  readonly id: string;
+  readonly name: string;
+  readonly more: string;
+}
+
+function collectIssues(report: StoreStatusReport, stay: Stay): IssueRow[] {
+  const rows: IssueRow[] = [];
+  for (const [i, item] of report.aside.entries()) {
+    rows.push({
+      id: `aside-${i}`,
+      name: stay.say(item.summary),
+      more: stay.say(item.action),
+    });
+  }
+  for (const [i, item] of report.missing.entries()) {
+    rows.push({
+      id: `missing-${i}`,
+      name: stay.say(item.summary),
+      more: stay.say(item.action),
+    });
+  }
+  for (const [i, item] of report.held.entries()) {
+    rows.push({
+      id: `held-${i}`,
+      name: stay.say(item.summary),
+      more: stay.say(item.action),
+    });
+  }
+  if (report.capacity.level !== "ok") {
+    rows.push({
+      id: "capacity",
+      name: stay.say(report.capacity.summary),
+      more: stay.say({
+        zh: "结束决策与解决评论仍可正常操作。",
+        en: "Closing decisions and resolving threads remain available.",
+      }),
+    });
+  }
+  for (const col of report.unopenedCollections) {
+    rows.push({
+      id: `unopened-${col.id}`,
+      name: stay.say({
+        zh: `记录集 ${col.id} 未就绪（${col.ownerState}）`,
+        en: `Collection ${col.id} is not ready (${col.ownerState})`,
+      }),
+      more: col.ownerFailure ?? stay.say({
+        zh: `由模块 ${col.owner} 管理。`,
+        en: `Managed by module ${col.owner}.`,
+      }),
+    });
+  }
+  return rows;
+}
+
+export function showStoreDiagnostics(screen: Screen, stay: Stay) {
+  mount(screen, stay, () => {
+    const status = state<StoreStatusReport | null>(null);
+    const layout = state<StoreLayoutReport | null>(null);
+    const busy = state(false);
+    const readmeNote = state<Words | null>(null);
+
+    const refresh = async () => {
+      busy.value = true;
+      try {
+        const [nextStatus, nextLayout] = await Promise.all([
+          stay.call(storeStatus, {}),
+          stay.call(storeLayout, {}),
+        ]);
+        status.value = nextStatus.out;
+        layout.value = nextLayout.out;
+      } finally {
+        busy.value = false;
+      }
+    };
+
+    void refresh();
+
+    return () => {
+      const current = status.value;
+      const currentLayout = layout.value;
+      if (!current || !currentLayout) {
+        return sentence(["正在检查存储状态…", "Checking store status…"], {});
+      }
+
+      const issues = collectIssues(current, stay);
+      const refreshButton = h(Button, {
+        label: busy.value ? ["正在检查…", "Checking…"] : ["重新检查", "Recheck"],
+        icon: "refresh-cw",
+        tone: "main",
+        blocked: busy.value ? ["正在检查存储状态", "Checking store status"] : undefined,
+        onPress: () => { void refresh(); },
+      });
+
+      const readmeButton = h(Button, {
+        label: ["生成说明笔记", "Create Orbit/README.md"],
+        icon: "file-text",
+        tone: "quiet",
+        onPress: async from => {
+          const result = await stay.call(ensureStoreReadme, {}, { press: screen.pressed(from.event) });
+          readmeNote.value = result.out.created
+            ? ["已创建 Orbit/README.md。", "Created Orbit/README.md."]
+            : ["Orbit/README.md 已存在，未作覆盖。", "Orbit/README.md already exists and was left unchanged."];
+        },
+      });
+
+      const layoutFacts: Words = [
+        `目录：${currentLayout.folder}（${currentLayout.layout}）· ${currentLayout.readiness.ready}/${currentLayout.readiness.total} 个记录集就绪`,
+        `Folder: ${currentLayout.folder} (${currentLayout.layout}) · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} collections ready`,
+      ];
+
+      return [
+        h(SettingSheet, { act: refreshButton },
+          sentence(pair(current.summary), {}),
+          sentence(pair(current.capacity.summary), {}, "side"),
+          readmeNote.value && sentence(readmeNote.value, {}, "side"),
+        ),
+        issues.length > 0 && list({
+          label: ["需要关注的存储项目", "Store items needing attention"],
+          place: "store.issues",
+          rows: issues,
+          id: item => item.id,
+          name: item => item.name,
+          more: item => item.more,
+          facts: [],
+          empty: ["当前没有存储异常。", "No store issues right now."],
+        }),
+        h(Disclosure, {
+          label: ["布局与记录集目录", "Layout and collection catalog"],
+          place: "store.layout",
+          folds: [{
+            id: "layout",
+            says: layoutFacts,
+            draw: () => [
+              currentLayout.legacyFolders.length > 0 && sentence([
+                `检测到旧版目录：${currentLayout.legacyFolders.join("、")}。`,
+                `Detected legacy folders: ${currentLayout.legacyFolders.join(", ")}.`,
+              ], {}, "side"),
+              sentence([
+                `日志占用：${formatBytes(current.capacity.totalBytes)}，最大单文件 ${formatBytes(current.capacity.largestBytes)}（${current.capacity.utilizationPercent}%）。`,
+                `Log usage: ${formatBytes(current.capacity.totalBytes)}, largest file ${formatBytes(current.capacity.largestBytes)} (${current.capacity.utilizationPercent}%).`,
+              ], {}, "side"),
+              list({
+                label: ["记录集目录", "Collection catalog"],
+                place: "store.catalog",
+                rows: currentLayout.catalog,
+                id: item => item.id,
+                name: item => stay.say(item.name),
+                more: item => `${item.id} · ${item.owner} · ${item.place} · ${item.ownerState}`,
+                facts: [],
+                empty: ["尚未声明记录集。", "No collections declared."],
+              }),
+              readmeButton,
+            ],
+          }],
+        }),
+      ];
+    };
+  });
+}
