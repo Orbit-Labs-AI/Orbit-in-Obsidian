@@ -10,12 +10,6 @@
     box-shadow: none;
   }
 
-  .orbit-dialog-cover {
-    position: absolute;
-    inset: 0;
-    background: var(--orbit-cover);
-  }
-
   .orbit-dialog {
     position: absolute;
     pointer-events: auto;
@@ -141,10 +135,6 @@
     min-inline-size: 0;
   }
 
-  .orbit-dialog-head .orbit-dialog-controls > .orbit-unfolding-action:first-child {
-    margin-inline-start: 0;
-  }
-
   .orbit-dialog-move > .orbit-unfolding-action {
     cursor: grab;
   }
@@ -226,11 +216,6 @@
     .orbit-dialog-tools,
     .orbit-dialog-move {
       transition: opacity var(--orbit-quick);
-    }
-
-    .orbit-dialog-head:not(:hover, :focus-within) > .orbit-dialog-tools,
-    .orbit-dialog-head:not(:hover, :focus-within) .orbit-dialog-move {
-      opacity: 0;
     }
   }
 
@@ -334,10 +319,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 8px;
-  }
-
-  .orbit-dialog-news[data-tone="danger"] {
-    color: var(--orbit-crit);
   }
 
   .orbit-dialog-foot {

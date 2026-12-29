@@ -61,17 +61,12 @@
       text-decoration: underline wavy 1.5px Highlight;
     }
 
-    .orbit-button:not([data-blocked]):not([aria-busy]):hover,
-    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"] {
+    .orbit-button:not([data-blocked]):not([aria-busy]):hover {
       outline: 1px solid Highlight;
       outline-offset: -1px;
     }
 
-    .orbit-button[data-tone="main"],
-    .orbit[aria-pressed="true"],
-    .orbit-filter-chip[data-on],
-    .orbit-thread-reaction[data-mine],
-    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"] {
+    .orbit-button[data-tone="main"] {
       forced-color-adjust: none;
       border: 1px solid Highlight;
       background-color: Highlight;
@@ -103,6 +98,22 @@
       background-color: currentColor;
     }
 
+    .orbit[aria-pressed="true"],
+    .orbit-filter-chip[data-on],
+    .orbit-thread-reaction[data-mine] {
+      forced-color-adjust: none;
+      border: 1px solid Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit[aria-pressed="true"] > .orbit-icon,
+    .orbit-filter-chip[data-on] > .orbit-icon,
+    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
+    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
+      color: inherit;
+    }
+
     .orbit-filter-chip[data-removable] {
       border: 1px solid ButtonText;
     }
@@ -122,12 +133,24 @@
       color: GrayText;
     }
 
+    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"] {
+      forced-color-adjust: none;
+      border: 1px solid Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
     .orbit-segmented[data-along="row"] > .orbit-segmented-option[aria-checked="true"]::after,
     .orbit-columns-tab[aria-selected="true"]::after,
     .orbit-metric-part,
     .orbit-loading-state-fill {
       forced-color-adjust: none;
       background-color: Highlight;
+    }
+
+    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
     }
 
     .orbit-switch-track {
@@ -195,13 +218,6 @@
       outline-offset: -2px;
       background-color: Highlight;
       color: HighlightText;
-    }
-
-    .orbit[aria-pressed="true"] > .orbit-icon,
-    .orbit-filter-chip[data-on] > .orbit-icon,
-    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
-    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
-      color: inherit;
     }
 
     .orbit[aria-selected="true"]:not([role="tab"]),

@@ -45,10 +45,6 @@
     font-weight: 600;
   }
 
-  .orbit-unfolding-action[data-tone="danger"]:is([data-words="shown"], :hover, :focus-visible) {
-    color: var(--orbit-crit);
-  }
-
   .orbit-unfolding-action:is([data-blocked], [aria-busy]) {
     cursor: default;
   }

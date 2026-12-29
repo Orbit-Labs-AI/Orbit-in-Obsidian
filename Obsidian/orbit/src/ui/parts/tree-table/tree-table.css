@@ -20,10 +20,6 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-tree-table-body {
-    position: relative;
-  }
-
   .orbit-tree-table-row {
     display: grid;
     grid-template-columns: var(--orbit-columns) minmax(0, 1fr);
@@ -40,15 +36,6 @@
       user-select: none;
       -webkit-touch-callout: none;
     }
-  }
-
-  .orbit-tree-table-row:hover {
-    background: var(--orbit-near);
-  }
-
-  .orbit-tree-table-row[data-away] {
-    position: absolute;
-    inset-inline: 0;
   }
 
   .orbit-tree-table-row[data-moving] {
@@ -90,16 +77,8 @@
     block-size: var(--orbit-target);
   }
 
-  .orbit-tree-table-fold[data-can] {
-    cursor: pointer;
-  }
-
   .orbit-tree-table-fold > .orbit-icon {
     transition: rotate var(--orbit-quick);
-  }
-
-  .orbit-tree-table-row[aria-expanded="true"] .orbit-tree-table-fold > .orbit-icon {
-    rotate: 90deg;
   }
 
   .orbit-tree-table-edge {

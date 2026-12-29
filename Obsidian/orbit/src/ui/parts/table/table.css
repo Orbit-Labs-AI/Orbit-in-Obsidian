@@ -10,11 +10,6 @@
     }
   }
 
-  .orbit-table-guard {
-    position: absolute;
-    outline: none;
-  }
-
   /* The signs to collapse hang in the margin as in a list, inside of what scrolls. */
   .orbit-table-view {
     margin-inline-start: calc(-1 * var(--orbit-gutter));
@@ -74,13 +69,7 @@
     vertical-align: -2px;
   }
 
-  .orbit-table-name:is([aria-sort], :hover) {
-    color: var(--orbit-ink);
-  }
-
-  .orbit-table-name[aria-sort],
-  .orbit-table-line[data-unread] .orbit-table-words,
-  .orbit-table-heading {
+  .orbit-table-name[aria-sort] {
     font-weight: 600;
   }
 
@@ -124,16 +113,6 @@
     background: var(--orbit-here);
   }
 
-  .orbit-table-body {
-    position: relative;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-
-  .orbit-table-fill {
-    display: block;
-  }
-
   .orbit-table-line {
     --orbit-bed: var(--orbit-ground);
     --orbit-stem: calc((var(--orbit-row) - var(--orbit-lead)) / 2);
@@ -164,10 +143,6 @@
   .orbit-table[data-opens] .orbit-table-line,
   .orbit-table-line:is([data-kind="group"], [data-kind="rest"]) {
     cursor: pointer;
-  }
-
-  .orbit-table-line:focus-visible {
-    outline-offset: -2px;
   }
 
   .orbit-table-line[data-away] {
@@ -204,13 +179,6 @@
     margin-block: -2px;
   }
 
-  .orbit-table-words,
-  .orbit-table-cell {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .orbit-table-cell {
     padding-inline: 8px;
     padding-block: 5px;
@@ -227,13 +195,7 @@
     box-shadow: -4px 0 var(--orbit-touched), 4px 0 var(--orbit-touched);
   }
 
-  .orbit-table-cell[data-end] {
-    text-align: end;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .orbit-table-line:is([data-done], [data-kind="rest"]),
-  .orbit-table-cell .orbit-state-mark[data-state="waiting"] {
+  .orbit-table-line:is([data-done], [data-kind="rest"]) {
     color: var(--orbit-soft);
   }
 
@@ -252,6 +214,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .orbit-table-cell .orbit-state-mark[data-state="waiting"] {
+    color: var(--orbit-soft);
   }
 
   /* A table shows its values. What is empty and what one can do show themselves in the line one points at. */
@@ -288,10 +254,6 @@
     opacity: 0;
     transition: opacity var(--orbit-quick);
     pointer-events: none;
-  }
-
-  .orbit-table:is([data-edges="end"], [data-edges="both"]) > .orbit-table-more {
-    opacity: 1;
   }
 
   .orbit-table:is([data-edges="start"], [data-edges="both"]) :is(.orbit-table-title, .orbit-table-name[data-first]) {

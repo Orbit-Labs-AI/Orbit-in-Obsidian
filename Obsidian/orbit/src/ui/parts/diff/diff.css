@@ -44,8 +44,6 @@
   .orbit-diff-row[data-changed] .orbit-diff-no,
   .orbit-diff-mark { color: var(--orbit-diff-ink); font-weight: 600; }
   .orbit-diff-mark { background: var(--orbit-ground); text-decoration: underline; }
-  .orbit-diff-line[data-side="before"] .orbit-diff-mark { text-decoration: line-through; }
-
   .orbit-diff-hunk {
     grid-column: 1 / -1;
     display: flex;
@@ -55,9 +53,6 @@
     padding: 0.4em 1em;
     background: var(--orbit-ground);
   }
-
-  .orbit-diff-refused, .orbit-diff-reopened { color: var(--orbit-crit); }
-  .orbit-diff-chosen { color: var(--orbit-soft); font-size: var(--orbit-side); }
 
   .orbit-diff-fold {
     display: list-item;

@@ -20,23 +20,8 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-field-frame-reset {
-    display: inline-flex;
-    align-items: center;
-  }
-
   .orbit-field-frame-note,
-  .orbit-field-frame-locked,
-  .orbit-field-frame-problem,
-  .orbit-field-frame-changed-said {
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-field-frame-note,
-  .orbit-field-frame-locked,
-  .orbit-field-frame-changed-quote {
+  .orbit-field-frame-locked {
     color: var(--orbit-soft);
   }
 
@@ -69,12 +54,6 @@
     background: none;
   }
 
-  .orbit-field-frame-locked {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-  }
-
   .orbit-field-frame-locked > .orbit-icon {
     align-self: center;
     font-size: 0.9em;
@@ -87,19 +66,10 @@
     padding-block-start: 4px;
   }
 
-  .orbit-field-frame-changed-said {
-    color: var(--orbit-ink);
-  }
-
   .orbit-field-frame-changed-acts {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
-  }
-
-  .orbit-field-frame-problem {
-    min-block-size: 1.5em;
-    color: var(--orbit-crit);
   }
 
   .orbit-field-frame[data-place="settings"] {
@@ -125,10 +95,6 @@
 
   .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-below, .orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-trouble) {
     grid-column: 2;
-  }
-
-  .orbit-field-frame[data-place="cell"] {
-    gap: 0;
   }
 
   .orbit-field-frame[data-place="slip"] {

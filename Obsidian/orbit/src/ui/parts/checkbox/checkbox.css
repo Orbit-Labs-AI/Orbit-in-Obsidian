@@ -1,26 +1,9 @@
 @layer orbit.parts {
-  .orbit-checkbox {
-    display: grid;
-    gap: 2px;
-  }
-
-  .orbit-checkbox[data-compact] {
-    display: inline-grid;
-  }
-
   .orbit-checkbox-row {
     display: inline-flex;
     align-items: flex-start;
     gap: 10px;
     cursor: pointer;
-  }
-
-  .orbit-checkbox[data-compact] > .orbit-checkbox-row {
-    gap: 0;
-  }
-
-  .orbit-checkbox[data-blocked] > .orbit-checkbox-row {
-    cursor: default;
   }
 
   .orbit-checkbox-hit {
@@ -94,9 +77,7 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-checkbox[data-blocked] .orbit-checkbox-label,
-  .orbit-checkbox-note,
-  .orbit-checkbox-blocked {
+  .orbit-checkbox[data-blocked] .orbit-checkbox-label {
     color: var(--orbit-soft);
   }
 
@@ -106,28 +87,9 @@
     padding-inline-start: 26px;
   }
 
-  .orbit-checkbox-note,
-  .orbit-checkbox-blocked,
-  .orbit-checkbox-problem {
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-checkbox-blocked {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-  }
-
   .orbit-checkbox-blocked > .orbit-icon {
     align-self: center;
     font-size: 0.9em;
     color: var(--orbit-warn);
-  }
-
-  .orbit-checkbox-problem {
-    min-block-size: 1.5em;
-    color: var(--orbit-crit);
   }
 }

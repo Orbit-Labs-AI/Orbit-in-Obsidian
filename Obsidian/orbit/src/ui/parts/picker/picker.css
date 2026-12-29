@@ -1,53 +1,40 @@
 @layer orbit.parts {
-  .orbit-picker {
-    min-inline-size: 0;
-  }
-
-  .orbit-picker-single-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-block-size: var(--orbit-target);
-  }
-
   .orbit-picker-trigger {
-    flex: 0 1 auto;
+    flex: 1 1 0;
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    gap: 6px;
+    justify-content: space-between;
+    gap: 8px;
     min-inline-size: 0;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -10px;
-    padding: 4px 10px;
-    border-radius: var(--orbit-round);
+    padding-block: 4px;
     color: var(--orbit-ink);
     cursor: pointer;
   }
 
   /* The word with its arrow beside it, and the ground a little wider than both. */
-  .orbit-picker-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]),
-  .orbit-picker-add:hover:not([aria-disabled="true"]) {
+  .orbit-picker-trigger {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    gap: 6px;
+    margin-inline-start: -10px;
+    padding-inline: 10px;
+    border-radius: var(--orbit-round);
+  }
+
+  .orbit-picker-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
     background: var(--orbit-touched);
   }
 
-  .orbit-picker[data-wrong] .orbit-picker-val {
-    text-decoration: underline wavy 1.5px var(--orbit-crit);
-    text-decoration-skip-ink: none;
-    text-underline-offset: 0.3em;
-  }
-
-  .orbit-picker-trigger[data-empty],
-  .orbit-picker-list-note,
-  .orbit-picker-list-more,
-  .orbit-picker-list-empty {
+  .orbit-picker-trigger[data-empty] {
     color: var(--orbit-soft);
   }
 
-  .orbit-picker-val {
-    flex: 1 1 0;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
+  .orbit-picker-trigger[aria-disabled="true"],
+  .orbit-picker-add[aria-disabled="true"],
+  .orbit-picker-list-option[data-refused] {
+    color: var(--orbit-soft);
+    cursor: default;
   }
 
   .orbit-picker-value-wrap {
@@ -60,12 +47,6 @@
   .orbit-picker-away-inline {
     color: var(--orbit-warn);
     font-size: var(--orbit-side);
-  }
-
-  .orbit-picker-caret {
-    flex: none;
-    display: inline-flex;
-    color: var(--orbit-soft);
   }
 
   .orbit.orbit-picker-tokens {
@@ -146,14 +127,8 @@
     font-size: var(--orbit-text);
   }
 
-  .orbit-picker-list-search:focus-visible,
-  .orbit-picker-list-listbox:focus {
+  .orbit-picker-list-search:focus-visible {
     outline: none;
-  }
-
-  .orbit-picker-list-search::placeholder {
-    color: var(--orbit-soft);
-    opacity: 1;
   }
 
   .orbit-picker-list-listbox {
@@ -179,21 +154,6 @@
     padding: 6px 8px;
     border-radius: var(--radius-s);
     cursor: pointer;
-  }
-
-  .orbit-picker-list-option[data-on] {
-    background: var(--orbit-near);
-  }
-
-  .orbit-picker-trigger[aria-disabled="true"],
-  .orbit-picker-add[aria-disabled="true"],
-  .orbit-picker-list-option[data-refused] {
-    color: var(--orbit-soft);
-    cursor: default;
-  }
-
-  .orbit-picker-list-option[data-create] {
-    color: var(--orbit-here);
   }
 
   .orbit-picker-list-tick {
@@ -225,10 +185,6 @@
     font-size: var(--orbit-small);
   }
 
-  .orbit-picker-list-status[data-status="ready"] {
-    color: var(--orbit-ai);
-  }
-
   .orbit-picker-list-away {
     color: var(--orbit-warn);
     font-size: var(--orbit-small);
@@ -241,10 +197,6 @@
     font-size: var(--orbit-side);
     line-height: 1.45;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-picker-list-refused {
-    color: var(--orbit-crit);
   }
 
   .orbit-picker-list-empty,

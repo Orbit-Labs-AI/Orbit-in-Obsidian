@@ -27,20 +27,6 @@
     color: var(--orbit-crit);
   }
 
-  .orbit-failed-state[data-tone="warn"] .orbit-failed-state-mark {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-failed-state-cause {
-    color: var(--orbit-ink);
-    font-size: var(--orbit-text);
-    line-height: 1.6;
-  }
-
-  .orbit-failed-state[data-density="inline"] .orbit-failed-state-cause {
-    font-size: var(--orbit-side);
-  }
-
   .orbit-failed-state-actions {
     display: flex;
     flex-wrap: wrap;
@@ -63,19 +49,6 @@
     border-radius: var(--orbit-round);
     color: var(--orbit-here);
     cursor: pointer;
-  }
-
-  .orbit-failed-state-toggle:hover {
-    background: var(--orbit-touched);
-  }
-
-  .orbit-failed-state-chevron {
-    display: inline-flex;
-    transition: transform var(--orbit-quick);
-  }
-
-  .orbit-failed-state-details[data-open] .orbit-failed-state-chevron {
-    transform: rotate(90deg);
   }
 
   .orbit-failed-state-panel {
