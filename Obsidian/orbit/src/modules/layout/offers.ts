@@ -38,7 +38,7 @@ const w = {
   more: ["更多", "More"],
   remove: ["删除这个布局", "Delete this layout"],
   removeAsk: ["不再向团队提供“{name}”？", "Stop offering “{name}” to the team?"],
-  removeSay: ["谁都不会再看到它。已经用上它的人，窗口不变。", "Nobody sees it any more. The windows of those who use it stay as they are."],
+  removeSay: ["谁都不会再看到它。已经用上它的人，窗口不变。", "Nobody will see it anymore. The windows of those who use it stay as they are."],
   removed: ["团队不再有“{name}”这个布局。", "“{name}” is no longer offered to the team."],
   applied: ["窗口换成了“{name}”。", "Your window now has the layout “{name}”."],
   kept: ["你的窗口布局没有变。", "Your window layout stays as it is."],
@@ -46,8 +46,8 @@ const w = {
   opened: ["打开了 {notes}。", "Opened {notes}."],
   openedSome: ["打开了 {notes}，另有 {missing} 篇这台设备上没有。", "Opened {notes}; {missing} more are not on this device."],
   undo: ["撤销", "Undo"],
-  emptySolo: ["你在另一台设备上关掉 Obsidian，或者离开它十分钟后，那里开着的笔记会列在这里；私密文件夹里的除外。", "When you close Obsidian on another device, or leave it for ten minutes, the notes open there are listed here, except those in a private folder."],
-  emptyTeam: ["团队里有人给出窗口布局后，它会出现在这里，用不用由你决定。在团队仓库里，打开的标签页还不会带到你的其他设备。", "When somebody offers your team a window layout, it stands here, and you decide whether to use it. In a team vault, your open tabs aren't carried to your other devices yet."],
+  emptySolo: ["你在另一台设备上关闭 Obsidian，或离开十分钟后，那里开着的笔记会列在这里；私密文件夹中的除外。", "When you close Obsidian on another device, or leave it for ten minutes, the notes open there are listed here, except those in a private folder."],
+  emptyTeam: ["团队中有人分享窗口布局后，它会出现在这里，是否应用由你决定。在团队仓库里，打开的标签页暂不会同步到你的其他设备。", "When someone offers your team a window layout, it appears here, and you decide whether to use it. In a team vault, your open tabs aren't carried to your other devices yet."],
   emptyPhone: ["团队的窗口布局只用在电脑上。在团队仓库里，打开的标签页还不会带到你的其他设备。", "Your team's window layouts are for computers only. In a team vault, your open tabs aren't carried to your other devices yet."],
 } satisfies Record<string, Words>;
 

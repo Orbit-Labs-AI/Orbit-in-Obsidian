@@ -11,7 +11,7 @@ export const features = [
     id: "context.freshness",
     zh: "核对来源版本变化与缺失",
     en: "Detect changed and missing context sources",
-    what: "Checks the version of the live note, including unsaved edits, or the revision of a record or thread, and reports changed, missing and ambiguous passages.",
+    what: "Checks live notes, records and threads for changes, including unsaved edits. File moves, deletions and changed privacy decisions invalidate the packet even while the answer is being written.",
   },
   {
     id: "context.pack",
@@ -23,6 +23,6 @@ export const features = [
     id: "context.privacy",
     zh: "标记私密来源并保护可见范围",
     en: "Mark private sources and enforce visibility",
-    what: "Checks record privacy in the caller’s view and keeps private sources for the owner’s own request, without naming them in shared sources.",
+    what: "Checks access to each record, including each passage, and the sharing scope of its file. Only the owner asking their own agent can include private sources.",
   },
 ] as const satisfies readonly Feature<"context">[];

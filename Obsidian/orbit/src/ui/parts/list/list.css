@@ -1,12 +1,15 @@
 @layer orbit.parts {
+  /* One edge at the left for headings and signs, one at the right for the last fact, and one height for every row. */
   .orbit-list {
+    --orbit-row: calc(var(--orbit-text) * 2.5714);
     position: relative;
     overflow-anchor: none;
   }
 
-  .orbit-list-guard {
-    position: absolute;
-    outline: none;
+  @media (hover: hover) {
+    .orbit-list[data-dense]:not([data-slim]) {
+      --orbit-row: var(--orbit-bar);
+    }
   }
 
   .orbit-list-top {
@@ -19,26 +22,27 @@
   .orbit-list-line {
     display: grid;
     grid-template-columns: var(--orbit-columns);
-    column-gap: 1em;
+    column-gap: 16px;
   }
 
   .orbit-list-heads {
-    padding-block: 6px;
+    align-items: center;
+    min-block-size: var(--orbit-control);
     border-block-end: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
     color: var(--orbit-soft);
   }
 
   .orbit-list-head {
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
   }
 
   .orbit-list-head:first-child {
-    padding-inline-start: calc(var(--orbit-fold) + var(--orbit-pick) + var(--orbit-sign));
+    padding-inline-start: var(--orbit-pick);
   }
 
   .orbit-list-hidden {
-    margin-inline-start: 1.25em;
+    margin-inline-start: 16px;
   }
 
   .orbit-list-path {
@@ -46,35 +50,25 @@
     inset-inline: 0;
   }
 
-  .orbit-list-body {
-    position: relative;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-
-  .orbit-list-fill {
-    display: block;
-  }
-
   .orbit-list-line {
     --orbit-bed: var(--orbit-ground);
-    align-items: last baseline;
-    padding-block: 0.3125em;
+    align-items: center;
+    min-block-size: var(--orbit-row);
+    border-radius: var(--orbit-round);
     background: var(--orbit-bed);
   }
 
-  @media (hover: hover) {
-    .orbit-list[data-dense] .orbit-list-line[data-kind="row"] {
-      padding-block: 0.0625em;
-    }
-  }
-
-  .orbit-list-line:hover {
+  .orbit-list-line:not([data-kind="group"]):hover {
     --orbit-bed: var(--orbit-near);
   }
 
   .orbit-list-line[data-chosen] {
-    --orbit-bed: color-mix(in srgb, var(--orbit-here) 10%, var(--orbit-ground));
+    --orbit-bed: var(--orbit-chosen);
+  }
+
+  /* The ground of a row reaches 8 px past its words at both sides, without moving them or making the list wider. */
+  .orbit-list-line:is(:hover, [data-chosen]):not([data-kind="group"], [data-landing]) {
+    box-shadow: -8px 0 var(--orbit-bed), 8px 0 var(--orbit-bed);
   }
 
   .orbit-list[data-opens] .orbit-list-line,
@@ -82,213 +76,283 @@
     cursor: pointer;
   }
 
-  .orbit-list-line:focus-visible {
-    outline-offset: -2px;
-  }
-
-  .orbit-list-line[data-away] {
-    position: absolute;
-    inset-inline: 0;
-  }
-
   .orbit-list-name {
     position: relative;
-    padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-list[data-slim] .orbit-list-name:is(:last-child, :has(+ .orbit-list-under)) {
-    grid-column: 1 / -1;
-  }
-
-  .orbit-list-cell {
-    font-size: 0.875em;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-cell[data-extra] {
-    visibility: hidden;
-  }
-
-  .orbit-list-line:not(:hover, :focus-within, [data-chosen]) .orbit-list-fact[data-extra] {
-    display: none;
-  }
-
-  @media (hover: hover) {
-    .orbit-list-line:not(:hover, :focus-within, [data-chosen]) .orbit-editable-word {
-      background-image: none;
-    }
-  }
-
-  .orbit-list-line[data-unread] .orbit-list-words {
-    font-weight: 600;
-  }
-
-  .orbit-list-line[data-done],
-  .orbit-list-line[data-kind="rest"] {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-list-line[data-kind="rest"] {
-    font-size: 0.875em;
-  }
-
-  .orbit-list-words [data-together] {
-    white-space: normal;
-  }
-
-  .orbit-list-after .orbit-state-mark[data-state="waiting"] {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-list-after .orbit-state-mark {
-    white-space: normal;
-  }
-
-  .orbit-list-after {
-    margin-inline-start: 0.75em;
-    color: var(--orbit-soft);
-    font-size: 0.875em;
-    font-weight: 400;
-  }
-
-  .orbit-list-cell[data-end] {
-    white-space: nowrap;
-  }
-
-  .orbit-list-cell[data-end],
-  .orbit-list-head[data-end] {
-    text-align: end;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* What one can do with a row comes with the row one points at or is in. A finger points at nothing, so there it stays. */
-  @media (hover: hover) {
-    .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-actions {
-      opacity: 0;
-    }
-  }
-
-  .orbit-list-actions {
-    display: grid;
-    justify-items: end;
-    align-self: start;
-    block-size: 1.6em;
-    align-content: center;
-  }
-
-  .orbit-list:not([data-slim]) .orbit-list-actions {
-    align-self: end;
-  }
-
-  .orbit-list-under > .orbit-list-fact:first-child > .orbit-editable-word {
-    margin-inline-start: 0;
-  }
-
-  .orbit-list-under,
-  .orbit-list-more {
-    grid-column: 1 / -1;
-    padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
-    color: var(--orbit-soft);
-    font-size: 0.875em;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-list-under {
+    grid-area: 1 / 1;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 1.1em;
+    align-items: baseline;
+    min-inline-size: 0;
+    padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
   }
 
-  .orbit-list[data-slim] .orbit-list-under {
+  .orbit-list-words {
+    flex: 0 1 auto;
     min-inline-size: 0;
-    column-gap: 0.8em;
-  }
-
-  .orbit-list-under > .orbit-list-after {
-    flex: 1 1 5em;
-    min-inline-size: 0;
-    margin-inline-start: 0;
-    font-size: inherit;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .orbit-list-under > .orbit-list-after .orbit-state-mark {
+  /* Quiet words give way before the name does: shrink factors only share, and a hundredth of a pixel already cuts a letter off. */
+  .orbit-list-after,
+  .orbit-list-belongs {
+    flex: 0 99999 auto;
+    min-inline-size: 4em;
+    overflow: hidden;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .orbit-list[data-slim] .orbit-list-under > .orbit-list-fact {
-    flex: 0 1 auto;
+  .orbit-list-name > :is(.orbit-list-after, .orbit-list-belongs) {
+    margin-inline-start: 12px;
+  }
+
+  .orbit-list :is(.orbit-list-after, .orbit-list-belongs, .orbit-list-fact) .orbit-state-mark {
+    color: inherit;
+    white-space: nowrap;
+  }
+
+  .orbit-list-cell {
+    grid-row: 1;
     min-inline-size: 0;
+    overflow: clip;
+    overflow-clip-margin: 6px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .orbit-list-fact {
-    max-inline-size: 100%;
+  /* The ground of a word that can be changed hangs over the edge of its column and takes no room there. */
+  .orbit-list :is(.orbit-list-cell, .orbit-list-fact) .orbit-editable-word {
+    --orbit-air: 0px;
   }
 
-  .orbit-list-line[data-kind="group"] {
-    padding-block: 1.375em 0.25em;
+  .orbit-list :is(.orbit-list-cell, .orbit-list-fact) .orbit-editable-word:not([data-state="locked"]):is(:hover, [aria-expanded="true"]) {
+    box-shadow: -4px 0 var(--orbit-touched), 4px 0 var(--orbit-touched);
   }
 
-  .orbit-list-line[data-kind="group"][aria-posinset="1"] {
-    padding-block-start: 0.5em;
+  /* What is empty shows itself in the row one points at. */
+  .orbit-list-line:not(:hover, :focus-within, [data-chosen]) .orbit-editable-word[data-missing] {
+    color: transparent;
   }
 
-  .orbit-list-line[data-kind="group"] > .orbit-list-name {
-    grid-column: 1 / -1;
-    padding-inline-start: var(--orbit-from);
-  }
-
-  .orbit-list-line[data-kind="rest"] > .orbit-list-name {
-    grid-column: 1 / -1;
-  }
-
-  .orbit-list-heading {
-    font-size: 1.1875em;
+  /* Unread hangs as a mark beside the words, so that a list in which everything is new still reads as text. */
+  .orbit-list-line[data-unread] .orbit-list-words {
     font-weight: 600;
-    line-height: 1.4;
   }
 
-  .orbit-list-counts {
-    display: inline-block;
-    max-inline-size: calc(100% - 0.75em);
-    margin-inline-start: 0.75em;
-    color: var(--orbit-soft);
-    font-size: 0.875em;
+  .orbit-list-line[data-unread] > .orbit-list-name::after {
+    content: "";
+    position: absolute;
+    inset-block-start: calc((var(--orbit-lead) - 6px) / 2);
+    inset-inline-start: calc(var(--orbit-from) - 12px);
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 50%;
+    background: var(--orbit-here);
   }
 
-  .orbit-list-empty {
-    padding-block: 1em;
+  .orbit-list-line:is([data-done], [data-kind="rest"]) {
     color: var(--orbit-soft);
+  }
+
+  .orbit-list-line[data-kind="rest"] {
+    font-size: var(--orbit-side);
+  }
+
+  /* What one can do stands at the end of the name, before the facts: no fact moves or is covered when it comes. */
+  .orbit-list-actions {
+    grid-area: 1 / 1;
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    padding-inline-start: 8px;
+    background: var(--orbit-bed);
+  }
+
+  .orbit-list-actions > .orbit-unfolding-action {
+    flex: none;
+  }
+
+  @media (hover: hover) {
+    .orbit-list-actions {
+      --orbit-target: var(--orbit-bar);
+    }
+
+    .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-actions:not([data-asked]) {
+      visibility: hidden;
+    }
+
+    /* A long name gives way to the signs, so that nothing is covered. */
+    .orbit-list-line:is(:has(> .orbit-list-actions[data-asked]), :hover, :focus-within, [data-chosen]) > .orbit-list-name {
+      padding-inline-end: calc(var(--orbit-acts, 0) * var(--orbit-bar) + 8px);
+    }
+  }
+
+  /* In a narrow place a row has two lines at most: the name, and below its first letter two facts. The air between two rows is the same whether they have one line or two. */
+  .orbit-list[data-slim] .orbit-list-line {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-content: center;
+    column-gap: 0;
+  }
+
+  .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
+    padding-block: 8px;
+  }
+
+  .orbit-list-end {
+    grid-area: 1 / 2;
+    padding-inline-start: 12px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .orbit-list-under {
+    grid-area: 2 / 1 / 3 / 3;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-inline-size: 0;
+    margin-block-start: 2px;
+    padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
+    color: var(--orbit-soft);
+  }
+
+  /* The step of a level is counted in letters, so the smaller size belongs to the words and not to the line that goes in. */
+  .orbit-list-under > *,
+  .orbit-list-more > * {
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-list-under > .orbit-list-fact {
+    flex: 0 99999 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-list-under > .orbit-list-fact[data-end] {
+    flex: 0 1 auto;
+    margin-inline-start: auto;
+    padding-inline-start: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-list-under > .orbit-stem-fold {
+    position: static;
+    align-self: center;
+    margin-inline-start: -8px;
+  }
+
+  .orbit-list[data-slim] .orbit-list-actions {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+
+  .orbit-list[data-slim] .orbit-list-line:not(:has(> .orbit-list-under)) > .orbit-list-actions {
+    grid-row-end: 2;
+  }
+
+  @media (hover: hover) {
+    .orbit-list[data-slim] .orbit-list-actions {
+      grid-area: 1 / 1;
+      margin-block: calc((var(--orbit-lead) - var(--orbit-bar)) / 2);
+    }
   }
 
   @media (hover: none) {
-    .orbit-list-line {
-      min-block-size: 44px;
+    .orbit-list {
+      --orbit-row: 44px;
     }
 
-    .orbit-list-line:not([data-kind="group"]) {
-      padding-block: 0.65em;
+    .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
+      padding-block: 10px;
     }
 
-    .orbit-list-line[data-kind="group"] > .orbit-list-name:has(.orbit-stems-tools) {
-      padding-inline-end: var(--orbit-target);
-    }
-
-    .orbit-list-line[data-kind="group"] .orbit-stems-tools {
-      position: absolute;
-      inset-inline-end: 0;
-      inset-block-start: 50%;
-      transform: translateY(-50%);
-      margin-inline-start: 0;
-    }
-
-    .orbit-list-actions {
+    .orbit-list-under > .orbit-stem-fold {
+      inline-size: 44px;
       block-size: 44px;
-      margin-block: calc((1.6em - 44px) / 2);
+      margin-block: calc((var(--orbit-lead) - 44px) / 2);
+      margin-inline: -12px;
     }
+  }
+
+  .orbit-list-more {
+    grid-column: 1 / -1;
+    padding-block-end: 8px;
+    padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
+    color: var(--orbit-soft);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-list-line[data-kind="group"] {
+    min-block-size: 0;
+    padding-block: 24px 4px;
+  }
+
+  .orbit-list-line[data-kind="group"][aria-posinset="1"] {
+    padding-block-start: 4px;
+  }
+
+  .orbit-list-line:is([data-kind="group"], [data-kind="rest"]) > .orbit-list-name {
+    grid-column: 1 / -1;
+  }
+
+  .orbit-list-line[data-kind="group"] > .orbit-list-name {
+    padding-inline-start: var(--orbit-from);
+  }
+
+  .orbit-list-heading {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-list-counts {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    margin-inline-start: 8px;
+    overflow: hidden;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-list-counts:has(> .orbit-button) {
+    overflow: visible;
+  }
+
+  .orbit-list-counts > .orbit-button {
+    min-block-size: 0;
+    padding-block: 0;
+    margin-inline-start: 0;
+  }
+
+  .orbit-list-name > .orbit-stems-tools {
+    --orbit-target: 24px;
+    align-self: center;
+    margin-block: -2px;
+  }
+
+  @media (hover: none) {
+    .orbit-list-name > .orbit-stems-tools {
+      --orbit-target: 44px;
+      margin-block: calc((var(--orbit-lead) - 44px) / 2);
+      margin-inline-start: auto;
+    }
+  }
+
+  .orbit-list-empty {
+    padding-block: 16px;
+    color: var(--orbit-soft);
   }
 }

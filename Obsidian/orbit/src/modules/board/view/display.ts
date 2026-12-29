@@ -1,5 +1,5 @@
 import { checkboxChoices, taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
-import { Advanced, Button, component, derived, fill, h, menu, popover, PropertyList, s, state, Switch, UnfoldingAction, type Line, type Live, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { Advanced, Button, component, derived, fill, h, menu, popover, PropertyList, s, state, Switch, UnfoldingAction, type Line, type Live, type Option, type Property, type Tool, type Words } from "../../../ui/index.ts"
 import { boxesOf } from "../boxes.ts"
 import { canUse, orderBy } from "../looks.ts"
 import { pair, type Board } from "./board.ts"
@@ -7,14 +7,15 @@ import { Toggle } from "./find.ts"
 import { fieldLabel } from "./words.ts"
 
 const words = {
-  display: ["分组和排序", "Group and order"], finished: ["已结束的任务", "Finished tasks"], progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
+  display: ["显示", "Display"], finished: ["已结束的任务", "Finished tasks"], progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
   asc: ["升序，按一下改为降序", "Ascending; press for descending"], desc: ["降序，按一下改为升序", "Descending; press for ascending"],
   levels: ["子任务缩进", "Subtask levels"], done: ["显示已完成的", "Show finished ones"], canceled: ["显示已取消的", "Show canceled ones"], archived: ["显示已归档的", "Show archived ones"],
   fields: ["显示字段", "Fields"], addField: ["添加字段", "Add field"],
   up: ["上移", "Move up"], down: ["下移", "Move down"], hide: ["隐藏", "Hide"], first: ["已在最前", "Already first"], last: ["已在最后", "Already last"],
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
-  advanced: ["高级", "Advanced"], offered: ["对现在显示的任务", "For the tasks that are shown"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
+  advanced: ["高级", "Advanced"], offered: ["对当前显示的任务", "For the currently shown tasks"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
+  swimlane: ["泳道", "Swimlane"], noSwimlane: ["无泳道", "None"],
   compact: ["紧凑行距", "Compact rows"], boxes: ["笔记中的复选框", "Checkboxes in notes"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
@@ -38,9 +39,12 @@ const Display = component({
 }, ui => {
   const { board, fields } = ui.props.peek()
   const group = state<string>(board.asked.peek().group ?? "")
+  const swimlane = state<string>(board.asked.peek().swimlane ?? "")
   const orderField = state<string>(board.asked.peek().order?.[0]?.field ?? "due")
   ui.life.effect(() => { const next = board.asked.value.group ?? ""; if (next !== group.peek()) group.value = next })
   ui.life.effect(() => { const next = group.value, current = board.asked.peek().group ?? ""; if (next !== current) board.set({ group: next === "" ? null : next }) })
+  ui.life.effect(() => { const next = board.asked.value.swimlane ?? ""; if (next !== swimlane.peek()) swimlane.value = next })
+  ui.life.effect(() => { const next = swimlane.value, current = board.asked.peek().swimlane ?? ""; if (next !== current) board.set({ swimlane: next === "" ? null : next }) })
   ui.life.effect(() => { const next = board.asked.value.order?.[0]?.field ?? "due"; if (next !== orderField.peek()) orderField.value = next })
   ui.life.effect(() => {
     const next = orderField.value
@@ -99,12 +103,20 @@ const Display = component({
       })),
       ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(fieldToggle) }] : [],
     ]
-    const customized = view.density !== undefined || view.checkboxes !== undefined || view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
+    const customized = view.density !== undefined || view.checkboxes !== undefined || view.group !== undefined || view.swimlane !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
     const listed = layout === "list" || layout === "table"
     const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
     const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : []
+    const swimlaneOptions: readonly Option[] = layout === "columns"
+      ? [
+          { id: "", label: words.noSwimlane },
+          ...ALL_FIELDS.filter(field => field !== (asked.group ?? "status") && canUse(field, "group", workspace, people)).map(field => ({ id: field, label: fieldLabel(board, field) })),
+        ]
+      : []
+    const swimlaneOn = layout === "columns" && Boolean(asked.swimlane && asked.swimlane !== (asked.group ?? "status"))
     const seldom: readonly Property[] = [
+      ...swimlaneOptions.length > 1 ? [{ id: "swimlane", name: words.swimlane, value: swimlaneOptions.find(one => one.id === swimlane.value)?.label ?? words.noSwimlane, change: { options: swimlaneOptions, value: swimlane } }] : [],
       ...rareFields.length ? [{ id: "fields", name: words.fields, draw: rareFields.map(fieldToggle) }] : [],
       ...others.length ? [{ id: "layouts", name: words.layout, draw: others.map(({ layout, name }) => h(Toggle, { key: layout, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })) }] : [],
     ]
@@ -119,12 +131,14 @@ const Display = component({
       takes("fields") && h(PropertyList, { label: words.fields, properties: shownFields }),
       seldom.length > 0 && h(Advanced, {
         holds: inOneSentence([
+          ...swimlaneOptions.length > 1 ? [words.swimlane] : [],
           ...rareFields.length ? [board.alone ? words.moreSolo : words.moreTeam] : [],
           ...others.length ? [fill(words.layouts, { names: [others.map(one => one.name.zh).join("、"), others.map(one => one.name.en).join(", ")] })] : [],
         ]),
-        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced"), place: "board/display/rare",
+        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced") + Number(swimlaneOn), place: "board/display/rare",
         onReset: () => {
           if (guest?.level === "advanced") board.show("list")
+          if (swimlaneOn) board.set({ swimlane: undefined })
           if (rareOn.length) board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) })
         },
       }, [
@@ -134,12 +148,15 @@ const Display = component({
   }
 })
 
-export function displayLines(board: Board): Line[] {
+/** How the tasks are grouped and ordered and which fields one sees, in one place beside the filter. */
+export function displayTool(board: Board): Tool | undefined {
   const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what)
-  const show = (fields: boolean) => popover({ title: fields ? words.fields : words.display, draw: () => h(Display, { board, fields }) })
-  const lines: Line[] = []
-  if (!guest || takes("order") || takes("group") || takes("levels")) lines.push({ id: "board.arrange", label: words.display, icon: "sliders-horizontal", section: "change", order: 1, onPress: show(false) })
-  if (takes("fields") || board.guests.value?.some(one => one.data.level === "advanced")) lines.push({ id: "board.fields", label: words.fields, icon: "columns-3", section: "change", order: 2, onPress: show(true) })
+  const arranged = takes("order") || takes("group") || takes("levels"), fields = takes("fields") || board.guests.value?.some(one => one.data.level === "advanced")
+  return arranged || fields ? { id: "board.arrange", label: words.display, icon: "sliders-horizontal", onPress: popover({ title: words.display, draw: () => [arranged && h(Display, { key: "arranged", board, fields: false }), fields && h(Display, { key: "fields", board, fields: true })] }) } : undefined
+}
+/** Whether finished, canceled and archived tasks stand here as well. */
+export function closedLines(board: Board): Line[] {
+  const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), lines: Line[] = []
   const shown = board.shown.value
   if (takes("closed")) lines.push({ id: "board.finished", label: words.finished, note: shown ? fill(words.progress, { done: shown.done, all: shown.all }) : undefined, icon: "circle-check", section: "change", order: 3, onPress: menu(() => {
     const { done, showCanceled, showArchived } = board.asked.value

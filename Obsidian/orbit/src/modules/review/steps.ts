@@ -1,11 +1,11 @@
 import { act, type Seen, type Step } from "../../contracts/detail.ts";
 import {
-  approveReview, giveBackReview, reopenReview, reviseReview, sendBackReview, withdrawReview, type ReviewAction, type ReviewCheckOutput, type ReviewKey,
+  approveReview, giveBackReview, openAsk, reopenReview, reviseReview, sendBackReview, withdrawReview, type ReviewAction, type ReviewCheckOutput, type ReviewKey,
 } from "../../contracts/review.ts";
 import type { AnyOperation } from "../../kernel/index.ts";
 import { peopleOf, type Looker } from "./told.ts";
 
-export type Offering = Pick<ReviewCheckOutput, "state" | "can" | "turn" | "enough" | "people"> & { readonly review: ReviewKey; readonly currentVersion: string | null };
+export type Offering = Pick<ReviewCheckOutput, "state" | "can" | "turn" | "enough" | "people"> & { readonly review: ReviewKey; readonly currentVersion: string | null; readonly hasRemarks?: boolean };
 export interface Offered { readonly steps: readonly Step[]; /** The one that everybody waits for, if it is his. */ readonly next: string | undefined }
 
 /** More than this many acts at once and nobody finds the one that matters. */
@@ -25,16 +25,17 @@ export function offeredOf(now: Offering, item: Seen, looker: Looker, may: (by: A
     } },
     "send-back": { by: sendBackReview, step: {
       icon: "pencil-line", name: { zh: "要求修改", en: "Request changes" }, after: { zh: "已要求修改", en: "Changes requested" },
-      words: { name: { zh: "需要改什么？", en: "What should change?" }, needed: true }, act: ({ words }) => act(sendBackReview, { review, reason: words, ...version }, []),
+      words: { name: { zh: "需要改什么？", en: "What should change?" }, ...!now.hasRemarks && { needed: true } }, act: ({ words }) => act(sendBackReview, { review, reason: words, ...version }, []),
     } },
     "give-back": { by: giveBackReview, step: {
-      icon: "undo-2", name: { zh: "交还", en: "Give back" }, after: { zh: "已交还，发起人会收到", en: "Given back; whoever asked hears of it" },
+      icon: "undo-2", name: { zh: "交还", en: "Give back" }, after: { zh: "已交还，发起人会收到通知", en: "Returned; the requester will be notified" },
       words: { name: { zh: "为什么不能审阅，或建议请谁", en: "Why you can’t, or whom to ask instead" } }, act: ({ words }) => act(giveBackReview, { review, ...words.trim() && { note: words.trim() } }, []),
     } },
+    ...(!solo ? { update: { by: openAsk, step: { icon: "user-round-check", name: { zh: "调整审阅", en: "Change reviewers" }, after: { zh: "已打开审阅设置", en: "Opened review settings" }, act: () => act(openAsk, { review }, []) } } } : {}),
     reopen: { by: reopenReview, step: { icon: "rotate-ccw", name: { zh: "重新打开", en: "Reopen" }, after: { zh: "已重新打开审阅", en: "Review reopened" }, act: () => act(reopenReview, { review }, []) } },
     withdraw: { by: withdrawReview, step: {
-      icon: "circle-slash", name: { zh: "撤回审阅", en: "Withdraw the review" }, after: { zh: "已撤回审阅", en: "Review withdrawn" },
-      words: { name: { zh: "为什么不再需要审阅", en: "Why it needs no review any more" } }, act: ({ words }) => act(withdrawReview, { review, ...words.trim() && { note: words.trim() } }, []),
+      icon: "circle-slash", name: { zh: "撤回审阅", en: "Withdraw review" }, after: { zh: "已撤回审阅", en: "Review withdrawn" },
+      words: { name: { zh: "不再需要审阅的原因", en: "Why this no longer needs review" } }, act: ({ words }) => act(withdrawReview, { review, ...words.trim() && { note: words.trim() } }, []),
     } },
   };
   const steps = (Object.entries(all) as [ReviewAction, NonNullable<typeof all[ReviewAction]>][]).filter(([id, { by }]) => can.includes(id) && may(by)).map(([id, { step }], at): Step => ({ id, item, ...step, ...(at >= IN_THE_OPEN || id === "withdraw") && { rare: true } }));

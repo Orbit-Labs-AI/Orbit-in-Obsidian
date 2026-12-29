@@ -1,8 +1,12 @@
 import type { ReviewCheckOutput } from "../../contracts/review.ts";
-import type { Day, Name } from "../../kernel/index.ts";
+import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
+import type { Names } from "./names.ts";
 import { formatDay } from "../../ui/index.ts";
 
 /** Who looks: the same review says something else to whoever asked, to whoever is asked and to everybody else. */
+export const lookerOf = (context: Context, stay: Stay, names: Names): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: person => names.of(person), agentOf: (person, agent) => names.of(person, agent) });
+
 export interface Looker { readonly me: string; readonly solo: boolean; readonly today: Day; nameOf(person: string): Name; agentOf(person: string, agent: string): Name }
 export type Standing = Pick<ReviewCheckOutput, "state" | "people" | "turn" | "askedBy" | "due" | "approvedVersion" | "reason">;
 export interface Told { readonly words: Name; readonly with: Readonly<Record<string, string | Name>> }
@@ -66,4 +70,16 @@ export function toldOf(now: Standing, looker: Looker, { reason: why = true }: { 
   if (!turn.some(one => now.people.some(({ person, is }) => person === one && is !== "left"))) return turn.includes(me) ? { words: says.nobody, with: {} } : { words: says.nobodyElse, with: { who: named(turn) } };
   const done = who("approved");
   return done.length ? wait("partly", { people: named(turn), done: named(done) }) : wait("others", { people: named(turn) });
+}
+
+export function shortToldOf(now: Standing, looker: Looker): Told | null {
+  const { state, turn } = now, { me, solo } = looker, named = (all: readonly string[]) => peopleOf(all, looker);
+  const who = (is: Standing["people"][number]["is"]) => solo ? [me] : now.people.filter(one => one.is === is).map(one => one.person);
+  if (!state || state === "withdrawn") return null;
+  if (state === "sent-back") return { words: { zh: "{who}要求修改", en: "{who} asks for changes" }, with: { who: named(who("sent-back")) } };
+  if (state === "approved") return { words: { zh: "{who}已通过", en: "Approved by {who}" }, with: { who: named(who("approved")) } };
+  if (state === "changed") return { words: { zh: "通过后有修改", en: "Changed since approval" }, with: {} };
+  if (solo || turn.includes(me)) return { words: { zh: "等你审阅", en: "Waiting for you" }, with: {} };
+  if (!turn.length) return { words: { zh: "需另请审阅人", en: "Needs a reviewer" }, with: {} };
+  return { words: { zh: "等{people}审阅", en: "Waiting for {people}" }, with: { people: named(turn) } };
 }

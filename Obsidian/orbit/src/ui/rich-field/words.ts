@@ -107,15 +107,15 @@ export const FIELD_WORDS = {
   waitingForAnswer: ["正在等待确认。", "Waiting for your answer."],
   changedWhileWriting: [
     "写作期间有人修改了这段文字。",
-    "Somebody changed this text while you were writing.",
+    "Someone else changed this text while you were writing.",
   ],
   changingRightNow: [
     "当前有人正在修改这段文字。",
-    "Somebody is changing it at this moment.",
+    "Someone else is editing this text right now.",
   ],
   changedMeanwhile: [
     "写作期间已被他人修改。",
-    "Somebody else changed it meanwhile.",
+    "Someone else changed this text in the meantime.",
   ],
   sentButNobodyAsked: [
     "已发送，但尚未向对方发起询问：",
@@ -126,7 +126,7 @@ export const FIELD_WORDS = {
     "sent, but nobody was asked.",
   ],
   keptOnlyHere: [
-    "草稿无法保存在此设备上，关闭 Obsidian 前请先发送。",
+    "草稿无法保存在这台设备上，关闭 Obsidian 前请先发送。",
     "This draft can\u2019t be kept on this device. Send it before you close Obsidian.",
   ],
   keptAndReturns: [
@@ -134,7 +134,7 @@ export const FIELD_WORDS = {
     "Your words are kept and come back when you open it again.",
   ],
   loadedEarlierDraft: [
-    "已恢复此设备上的较早草稿，请确认后再发送。",
+    "已恢复这台设备上的较早草稿，请确认后再发送。",
     "Loaded an earlier draft from this device. Review it before sending.",
   ],
   interruptedSend: [

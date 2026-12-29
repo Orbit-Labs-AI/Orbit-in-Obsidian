@@ -13,17 +13,17 @@ import type { Back } from "./opened.ts"
 
 const NAME = 100, KEY = "board.view"
 const words = {
-  views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], shared: ["团队共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
+  views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], onlyMeShort: ["仅自己", "Only for me"], shared: ["团队共享", "Shared"], sharedShort: ["已共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
   asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
   keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], copyLink: ["复制链接", "Copy link"], rename: ["重命名…", "Rename…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
-  name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请写名称", "It needs a name"], long: ["最多 {n} 个字", "At most {n} characters"],
+  name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请输入视图名称", "Enter a view name"], long: ["最多 {n} 个字", "At most {n} characters"],
   share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
   saved: ["已保存视图“{name}”", "Saved view “{name}”"], updated: ["已更新视图“{name}”", "Updated view “{name}”"], renamed: ["已重命名为“{name}”", "Renamed to “{name}”"], deleted: ["已删除视图“{name}”", "Deleted view “{name}”"],
   changedMeanwhile: ["“{name}”刚被改过，这次没有动它，请再看一眼", "“{name}” has just been changed, so nothing was done; look at it again"], renamedMeanwhile: ["刚被改名为“{name}”，再按一次就改成你写的", "It has just been renamed to “{name}”; press again to use yours"], changedToo: ["刚在别处改过，名称没有变；再按一次就改名", "It has just been changed elsewhere, but not its name; press again to rename it"],
   gone: ["找不到这个视图。它可能已经删除，或者你看不到它。现在显示全部任务。", "This view can’t be found. It may have been deleted, or you may not be able to see it. All tasks is shown."], draft: ["把我的修改存为新视图…", "Save my changes as a new view…"],
   clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], clashHere: ["别处刚改过：{what}", "Just changed elsewhere: {what}"], theirs: ["用对方的", "Take theirs"], saveds: ["用保存的", "Use the saved one"], mine: ["保留我的", "Keep mine"],
-  unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
+  unsupported: ["当前版本暂不支持：{parts}，已按默认方式显示", "Not supported in this version: {parts}; shown with default settings"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
   inbox: ["收件箱", "Inbox"], oneWaits: ["1 项等你处理", "1 waits for you"], manyWait: ["{n} 项等你处理", "{n} wait for you"],
 } as const satisfies Record<string, Words>
 const CHOICES: Readonly<Record<Exclude<ViewField, "filters">, Words>> = {
@@ -136,24 +136,52 @@ export const viewsLines = (board: Board): Line[] => {
   return [...lines, ...belongsLines(board)]
 }
 
+export const viewBeside = (board: Board): Words | undefined => {
+  const { opened } = board
+  if (opened.today.value || opened.changed.value) return undefined
+  const row = opened.saved.value
+  if (!row) return undefined
+  return board.alone ? words.asSaved : "shared" in row && row.shared ? words.sharedShort : words.onlyMeShort
+}
+
+export const phoneInboxLine = (board: Board): Line | null => {
+  const waiting = board.inboxWaiting.value
+  if (!board.phone.value || waiting <= 0) return null
+  return {
+    id: "board.inbox",
+    icon: "inbox",
+    section: "open",
+    order: 0,
+    label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }),
+    onPress: () => board.openInbox(),
+  }
+}
+
 export const ViewNews = component({
-  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["一行说明已保存的视图：谁能看到它；被自己或别人修改、或者不在了，则说明情况并给出出路。", "One line about a saved view: who sees it, or that it was changed, by oneself or by somebody else, or is gone, with the ways out."],
-  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["谁能看到它", "Who sees it"], changed: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
-}, () => ({ board }) => {
+  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["在已保存视图被自己或别人修改、或者不在了时，给出提示与出路。", "Shows an alert bar with ways out when a saved view is gone, changed, or clashed."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时无提示", "Quiet at rest"], changed: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
+}, ui => ({ board }) => {
   const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (opened.today.value) {
-    const waiting = board.inboxWaiting.value
-    if (waiting <= 0) return null
-    return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
+    if (board.phone.value) return null
+    const waiting = board.inboxWaiting.value, above = ui.ground.places?.value.some(({ count }) => count !== undefined)
+    if (waiting <= 0 || above) return null
+    return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", icon: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
   }
-  if (!row) return null
-  if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))
-  const stamp = clash?.wrote ?? (clash?.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
-  return [
-    clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
-    h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keepShort, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.resetShort, onPress: () => opened.reset() })),
-  ]
+  if (!row || !opened.changed.value) return null
+  if (clash) {
+    const stamp = clash.wrote ?? (clash.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
+    return h(AlertBar, {
+      tone: "warn",
+      text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }),
+      exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }],
+    })
+  }
+  const exits: readonly [Exit, Exit] = opened.mine.value
+    ? [{ label: words.keepShort, onPress: keep(board, row) }, { label: words.resetShort, onPress: () => opened.reset() }]
+    : [{ label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }, { label: words.resetShort, onPress: () => opened.reset() }]
+  return h(AlertBar, { tone: "ink", text: words.changed, exits })
 })
 
 export function unsupportedLine({ view, guests }: Board) {

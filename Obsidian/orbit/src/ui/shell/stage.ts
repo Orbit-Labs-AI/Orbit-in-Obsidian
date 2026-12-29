@@ -1,8 +1,10 @@
 import { computed, untracked } from "@preact/signals";
-import { Refusal, type Given, type Orbit, type Screen, type Stay, type Type } from "../../kernel/index.ts";
+import { createElement } from "preact";
+import { pictureLimits, uiWords, type LastPicture, type LastPictures } from "../../contracts/ui.ts";
+import { Refusal, type Given, type Orbit, type Screen, type Stay, type Type, type ViewData } from "../../kernel/index.ts";
 import { h, state, type Child, type Live } from "../component.ts";
 import type { Host } from "../host.ts";
-import type { Life } from "../life.ts";
+import type { Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
 import { Page } from "../parts/page/page.ts";
 import type { Line } from "../parts/menu/lines.ts";
@@ -11,39 +13,45 @@ import { FailedState } from "../parts/failed-state/failed-state.ts";
 import { LoadingState } from "../parts/loading-state/loading-state.ts";
 import { fill, pair, type Words } from "../words.ts";
 import { absence, explain, retry, type Absence } from "./absence.ts";
+import { captureMarkup, drawPictureMarkup, isAtTop, pictureMatches, watchStay, widthOf } from "./picture.ts";
 import type { Pressed } from "./press.ts";
 import { reasonOf } from "./refusal.ts";
 import type { AnyWay } from "./ways.ts";
 
 export interface Declared { readonly module: string; readonly what: Given & { readonly name: { readonly en: string; readonly zh: string }; readonly icon: string } }
-/** What the shell knows of the kernel: none yet, a running one, or why there is none. */
 export interface Kernel {
   readonly orbit: Live<Orbit | Words | null>;
+  readonly sessionHost?: () => Host;
   /** What the modules that are on give now; null until the kernel has said it once. */
   readonly given: Live<ReadonlySet<string> | null>;
   readonly broken: Live<ReadonlySet<string>>;
-  /** Another value whenever rights or the state of a module may have changed. */
   readonly turn: Live<unknown>;
-  /** Whether this is for the workspace that is open; undefined while that is not known. */
   belongs(declared: Declared): boolean | undefined;
-  /** The sign of this module that opens the place where one chooses, if it is offered now. */
   front(module: string): AnyWay | undefined;
   go(way: AnyWay, event: unknown): Promise<void>;
+  restart?(): void;
+}
+export interface SeatPicture {
+  readonly of: string;
+  readonly under: LastPicture["under"];
+  readonly storage: LastPictures;
+  readonly keepOnEnd?: () => boolean;
+  readonly onLookChange?: (listen: () => void) => () => void;
 }
 export interface Seat {
   readonly places?: Live<readonly Line[]>;
   readonly inView?: boolean;
   readonly signal: AbortSignal;
   readonly input: unknown;
-  /** What was open here can't be found, and the surface cannot draw without it. */
   readonly lost?: boolean;
   readonly density?: "page" | "inline";
+  readonly picture?: SeatPicture;
   title(words: string): void;
+  heading?(draw: (() => unknown) | null): void;
   close(): void;
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
 
-/** What a tab shows of something that is not for this workspace, or of which that is not known yet. */
 export const NEUTRAL = { title: "Orbit", icon: "orbit" } as const;
 
 const words = {
@@ -56,7 +64,6 @@ const words = {
 
 export type Taken = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
 
-/** Input that was given or kept, if the surface still takes it. One that takes everything as optional opens without any. */
 export function taken(type: Type<unknown> | undefined, given: unknown): Taken {
   if (!type) return { ok: true, value: undefined };
   for (const one of given === undefined || given === null ? [undefined, {}] : [given]) {
@@ -68,7 +75,6 @@ export function taken(type: Type<unknown> | undefined, given: unknown): Taken {
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** What a saved layout still gives. What no longer fits stays in the layout; the surface opens without it, or is lost if it cannot. Layouts of dev.23 hold their fields bare, beside others that nobody reads now. */
 export function restored(type: Type<unknown> | undefined, state: unknown): { readonly kept: Readonly<Record<string, unknown>>; readonly input: unknown; readonly lost: boolean; readonly look: string | undefined } {
   const { look: key, ...kept } = isObject(state) ? state : {}, fields = type?.fields, look = typeof key === "string" ? key : undefined;
   const given = "input" in kept ? kept.input : fields ? Object.fromEntries(Object.entries(kept).filter(([name]) => Object.hasOwn(fields, name))) : kept;
@@ -81,58 +87,272 @@ export function restored(type: Type<unknown> | undefined, state: unknown): { rea
 export const giftKey = (what: Pick<Given, "kind" | "id">) => `${what.kind}:${what.id}`;
 const isWords = (value: unknown): value is Words => Array.isArray(value);
 
-/** Draws one declared surface into a place, and what stands there instead while its module loads, is off or has failed. It comes back by itself. */
 export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLElement, { module, what }: Declared, seat: Seat): void {
   const life = host.life.child(), again = state(0), name = pair(what.name), density = seat.density ?? "page";
   const there = computed(() => kernel.given.value?.has(giftKey(what)) ?? null), broken = computed(() => kernel.broken.value.has(module));
   const missing = (orbit: Orbit) => absence(orbit, module, what.when);
-  /** Changes only with the reason itself, so that a button keeps its focus. */
   const why = computed(() => {
     const orbit = kernel.orbit.value, found = (kernel.turn.value, orbit && !isWords(orbit) ? missing(orbit) : undefined);
     return found && (found.is === "off" ? `${found.of.id}:${found.change}` : found.unmet);
   }), front = computed(() => kernel.front(module)), ours = computed(() => kernel.belongs({ module, what }));
+
+  const optedIn = Boolean(seat.picture && (what.data as ViewData | undefined)?.picture === true);
+  const stalled = state(false);
+  let gen = 0;
+  let writing: Promise<void> | null = null;
+  let quietStop: (() => void) | null = null;
+  let stalledStop: (() => void) | null = null;
+  let liveReady = false;
+  let captured = false;
+  let liveHost: HTMLElement | null = null;
   let cover: Mounted | null = null;
-  const clear = () => { cover?.end(); cover = null; place.replaceChildren(); };
+  let pictureCover: { readonly host: HTMLElement; readonly mounted: Mounted } | null = null;
+
+  const stopQuiet = () => { quietStop?.(); quietStop = null; };
+  const stopStalled = () => { stalledStop?.(); stalledStop = null; stalled.value = false; };
+  const dropPictureCover = () => {
+    if (!pictureCover) return;
+    pictureCover.mounted.end();
+    pictureCover.host.remove();
+    pictureCover = null;
+  };
+  const clear = () => {
+    dropPictureCover();
+    cover?.end();
+    cover = null;
+    liveHost = null;
+    liveReady = false;
+    captured = false;
+    place.replaceChildren();
+  };
+  const forgetNow = () => {
+    gen += 1;
+    captured = false;
+    stopQuiet();
+    if (!optedIn) return;
+    void seat.picture!.storage.forget(seat.picture!.of).catch(() => {});
+  };
+  const retryLoad = () => {
+    const now = kernel.orbit.peek();
+    stalled.value = false;
+    if (now && !isWords(now)) retry(now, module);
+    else kernel.restart?.();
+    again.value += 1;
+    if (optedIn && !liveReady) {
+      stopStalled();
+      stalledStop = life.after(pictureLimits.stalledMs, () => {
+        if (!liveReady && !life.ended) stalled.value = true;
+      });
+    }
+  };
+  const captureNow = () => {
+    if (!optedIn || !liveReady || !liveHost || life.ended || seat.signal.aborted) return;
+    if (ours.peek() !== true || there.peek() !== true) return;
+    if (!isAtTop(place, liveHost)) return;
+    const win = place.ownerDocument.defaultView as Win | null;
+    if (!win) return;
+    const width = widthOf(place, win);
+    const markup = captureMarkup(liveHost, pictureLimits.letters);
+    if (!markup) return;
+    const { of, under, storage } = seat.picture!;
+    const myGen = gen;
+    captured = true;
+    const pic: LastPicture = { of, at: host.clock.now(), under, width, markup };
+    const p = Promise.resolve(storage.write(pic))
+      .catch(() => {})
+      .finally(() => {
+        if (writing === p) writing = null;
+        if (gen !== myGen) void storage.forget(of).catch(() => {});
+      });
+    writing = p;
+  };
+  const scheduleCapture = () => {
+    stopQuiet();
+    if (!optedIn || !liveReady || life.ended || seat.signal.aborted) return;
+    quietStop = life.after(pictureLimits.quietMs, () => {
+      quietStop = null;
+      captureNow();
+    });
+  };
+  const showPicture = (markup: string) => {
+    const win = place.ownerDocument.defaultView as Win | null;
+    if (!win || liveReady || life.ended || seat.signal.aborted) return;
+    const copy = place.ownerDocument.createElement("div");
+    copy.className = "orbit orbit-picture-copy";
+    copy.setAttribute("aria-hidden", "true");
+    copy.setAttribute("inert", "");
+    copy.inert = true;
+    if (!drawPictureMarkup(win, markup, copy)) return;
+    cover?.end();
+    cover = null;
+    dropPictureCover();
+    const overlay = place.ownerDocument.createElement("div");
+    overlay.className = "orbit orbit-picture";
+    const barHost = place.ownerDocument.createElement("div");
+    barHost.className = "orbit orbit-picture-bar";
+    overlay.append(barHost, copy);
+    place.replaceChildren(overlay);
+    const mounted = mount(host, barHost, () => {
+      if (stalled.value) {
+        return h(FailedState, {
+          density: "inline",
+          cause: pair(uiWords.stalled),
+          retry: { label: words.again, onPress: retryLoad },
+        });
+      }
+      return [
+        createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, host.language.value === "zh" ? uiWords.pictured.zh : uiWords.pictured.en),
+        h(LoadingState, { kind: "line", delay: 0, deadline: 0, label: pair(uiWords.pictured) }),
+      ];
+    });
+    pictureCover = { host: overlay, mounted };
+  };
+
   const say = (draw: () => Child) => { clear(); cover = mount(host, place, seat.inView ? () => h(Page, { title: ours.value ? name : [NEUTRAL.title, NEUTRAL.title] }, draw()) : draw, seat.places); };
-  const loading = () => say(() => h(LoadingState, { deadline: 0, kind: density === "page" ? "skeleton" : "inline" }));
+  const loading = () => {
+    if (pictureCover) return;
+    say(() => h(LoadingState, {
+      deadline: pictureLimits.stalledMs,
+      kind: density === "page" ? "skeleton" : "inline",
+      onRetry: retryLoad,
+    }));
+  };
   const off = (orbit: Orbit, found: Absence | undefined) => {
     if (!found) return loading();
-    const { text, out } = explain(orbit, found, name, pressed);
-    say(() => h(EmptyState, { kind: "off", density, reason: text, ...out && { primary: out } }));
+    forgetNow();
+    stopStalled();
+    const { kind, text, detail, icon, out } = explain(orbit, found, name, pressed, what.feature);
+    say(() => h(EmptyState, { kind, density, reason: text, ...detail && { detail }, ...icon && { icon }, ...out && { primary: out } }));
   };
-  const lost = (way: AnyWay | undefined) => say(() => h(EmptyState, {
-    density, reason: words.lost, exits: [{ label: words.close, onPress: () => seat.close() }],
-    ...way && { primary: { label: pair(way.data.name ?? way.data.invokes.name), onPress: from => kernel.go(way, from.event) } },
-  }));
+  const lost = (way: AnyWay | undefined) => {
+    forgetNow();
+    stopStalled();
+    say(() => h(EmptyState, {
+      density, reason: words.lost, exits: [{ label: words.close, onPress: () => seat.close() }],
+      ...way && { primary: { label: pair(way.data.name ?? way.data.invokes.name), onPress: from => kernel.go(way, from.event) } },
+    }));
+  };
   const failed = (orbit: Orbit, error: unknown) => {
+    forgetNow();
+    stopStalled();
     say(() => h(FailedState, {
       cause: fill(words.failed, { name }), density, live: "alert", details: { raw: reasonOf(error), module },
       retry: { label: words.again, onPress: () => { retry(orbit, module); again.value += 1; } },
     }));
   };
   const open = async (orbit: Orbit, turn: Life) => {
-    loading();
+    if (!pictureCover) loading();
     const alive = await orbit.part(module).start();
     if (turn.ended) return;
     const code = alive.handlers.gives?.[what.id] ?? alive.handlers.views?.[what.id];
     if (typeof code !== "function") throw new Refusal("failed", `${what.id} is declared, but nothing draws it`);
     const signal = AbortSignal.any([seat.signal, turn.signal, alive.signal]);
-    turn.on(alive.signal as EventTarget, "abort", () => { again.value += 1; });
-    clear();
-    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host, ...seat.places && { places: seat.places }, pressed, title: seat.title, close: seat.close }, orbit.stay(orbit.me, signal));
+    turn.on(alive.signal as EventTarget, "abort", () => { forgetNow(); again.value += 1; });
+    const rawStay = orbit.stay(orbit.me, signal);
+    const onNews = () => {
+      if (turn.ended) return;
+      forgetNow();
+      if (liveReady) scheduleCapture();
+    };
+    const stay = optedIn ? watchStay(rawStay, onNews) : rawStay;
+    const hadPicture = Boolean(pictureCover);
+    let target: HTMLElement;
+    if (hadPicture) {
+      target = place.ownerDocument.createElement("div");
+      target.className = "orbit-picture-live";
+      place.prepend(target);
+      liveHost = target;
+    } else {
+      clear();
+      target = place;
+      liveHost = place;
+    }
+    const finishReveal = () => {
+      if (turn.ended) return;
+      stopStalled();
+      liveReady = true;
+      gen += 1;
+      if (hadPicture) dropPictureCover();
+      scheduleCapture();
+    };
+    const activeHost = kernel.sessionHost ? kernel.sessionHost() : host;
+    await seat.draw(code as (...all: any[]) => unknown, {
+      el: target, signal, input: seat.input, host: activeHost, pressed, title: seat.title, close: seat.close,
+      ...seat.places && { places: seat.places },
+      ...seat.heading && { heading: seat.heading },
+    }, stay);
+    if (turn.ended) return;
+    if (hadPicture) turn.frame(finishReveal);
+    else finishReveal();
   };
-  life.own(clear);
-  life.on(seat.signal as EventTarget, "abort", () => life.end());
-  if (seat.signal.aborted) return life.end();
+
+  life.own(() => {
+    stopQuiet();
+    stopStalled();
+    clear();
+  });
+  life.on(place.ownerDocument as EventTarget, "visibilitychange", () => {
+    if (place.ownerDocument.hidden && optedIn && liveReady && !captured) {
+      stopQuiet();
+      captureNow();
+    }
+  });
+  if (optedIn && seat.picture?.onLookChange) {
+    life.own(seat.picture.onLookChange(() => {
+      forgetNow();
+      if (liveReady) scheduleCapture();
+    }));
+  }
+  life.on(seat.signal as EventTarget, "abort", () => {
+    gen += 1;
+    stopQuiet();
+    stopStalled();
+    if (optedIn && !seat.picture!.keepOnEnd?.()) void seat.picture!.storage.forget(seat.picture!.of).catch(() => {});
+    life.end();
+  });
+  if (seat.signal.aborted) {
+    if (optedIn && !seat.picture!.keepOnEnd?.()) void seat.picture!.storage.forget(seat.picture!.of).catch(() => {});
+    return life.end();
+  }
+
+  if (optedIn) {
+    const readGen = gen;
+    stalledStop = life.after(pictureLimits.stalledMs, () => {
+      if (!liveReady && !life.ended) stalled.value = true;
+    });
+    void Promise.resolve(seat.picture!.storage.read(seat.picture!.of))
+      .then(pic => {
+        if (!pic || life.ended || seat.signal.aborted || liveReady || readGen !== gen) return;
+        if (ours.peek() === false || there.peek() === false || isWords(kernel.orbit.peek())) return;
+        const win = place.ownerDocument.defaultView as Win | null;
+        if (!win) return;
+        if (!pictureMatches(pic, { of: seat.picture!.of, under: seat.picture!.under, width: widthOf(place, win) })) return;
+        showPicture(pic.markup);
+      })
+      .catch(() => {});
+  }
+
+  let seenTurn = false;
+  life.effect(() => {
+    kernel.turn.value;
+    if (!seenTurn) { seenTurn = true; return; }
+    untracked(() => {
+      if (optedIn && liveReady) {
+        forgetNow();
+        scheduleCapture();
+      }
+    });
+  });
+
   life.effect(() => {
     again.value;
     const orbit = kernel.orbit.value, here = there.value, mine = ours.value, turn = life.child(), back = here && seat.lost ? front.value : undefined;
     broken.value;
     if (here === false) why.value;
     untracked(() => {
-      if (isWords(orbit)) say(() => h(FailedState, { cause: orbit, density }));
-      else if (!mine) say(() => h(EmptyState, { density, icon: NEUTRAL.icon, reason: words.nothing }));
-      else if (!orbit || here === null) loading();
+      if (isWords(orbit)) { forgetNow(); stopStalled(); say(() => h(FailedState, { cause: orbit, density })); }
+      else if (mine === false) { forgetNow(); stopStalled(); say(() => h(EmptyState, { density, icon: NEUTRAL.icon, reason: words.nothing })); }
+      else if (!orbit || here === null || mine === undefined) loading();
       else if (!here) off(orbit, missing(orbit));
       else if (seat.lost) lost(back);
       else void open(orbit, turn).catch(error => {

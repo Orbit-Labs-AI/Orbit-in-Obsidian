@@ -104,7 +104,7 @@ export type PassageRow = Rec<typeof passages>;
 export const seen = collection({
   id: "anchor.seen",
   feature: "anchor.restart",
-  name: { zh: "本机找到的位置", en: "Places found on this device" },
+  name: { zh: "这台设备找到的位置", en: "Places found on this device" },
   key: { key: key("anchor") },
   place: "device",
   most: 20_000,
@@ -340,6 +340,24 @@ export const moveAnchor = operation({
   },
 });
 
+export const removeAnchor = operation({
+  id: "anchor.remove",
+  feature: "anchor.find",
+  does: "write",
+  agent: "never",
+  name: { zh: "去掉原文", en: "Drop a passage" },
+  what: {
+    zh: "撤销同一步里新建的原文时由核心调用；原文的记录仍留在日志里。",
+    en: "Called by core when undo takes back a passage created in the same act; the record stays in the log.",
+  },
+  input: shape({ anchor: anchorKey }),
+  output: shape({ anchor: anchorKey }),
+  writes: [writes(passages, { delete: true })],
+  refuses: { ...notSelected, private: privateNote },
+  says: ({ anchor }, language) => language === "zh" ? `去掉原文 ${anchor}` : `Drop passage ${anchor}`,
+  example: { input: { anchor: "anchor:k7m2q9xd4p" } },
+});
+
 const notSeen: Name = { zh: "这台设备没有看到这处修改", en: "This device didn't see that edit" };
 
 const batch = shape({ anchors: list(anchorKey, 20_000) });
@@ -351,8 +369,8 @@ export const setSeen = operation({
   does: "write",
   silent: true,
   agent: "may",
-  name: { zh: "记住本机找到的位置", en: "Remember the places found here" },
-  what: { zh: "由 Orbit 自己调用，只留在本机。", en: "Called by Orbit itself; stays on this device." },
+  name: { zh: "记住这台设备找到的位置", en: "Remember places found on this device" },
+  what: { zh: "由 Orbit 自动调用，只留在这台设备上。", en: "Called automatically by Orbit; stays on this device." },
   input: batch,
   writes: [writes(seen, { create: true, fields: ["step", "checked", "basis", "span", "is", "ended"] })],
   refuses: { "not-seen": notSeen },
@@ -366,7 +384,7 @@ export const setStep = operation({
   agent: "may",
   name: { zh: "共享看到的移动", en: "Share where a passage went" },
   what: {
-    zh: "由 Orbit 自己调用：本机看着文字修改，其他设备无法自行找到时才写。",
+    zh: "由 Orbit 自动调用：仅当这台设备观察到文字修改且其他设备无法自行定位时写入。",
     en: "Called by Orbit itself, only when this device saw the edits and others couldn't find the place by themselves.",
   },
   input: batch,
@@ -450,7 +468,7 @@ export const anchorModule = contract({
   operations: {
     createAnchor, getPassage,
     importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
-    moveAnchor, setSeen, setStep,
+    moveAnchor, removeAnchor, setSeen, setStep,
   },
   events: [moved],
   points: [anchors, versionHistory],

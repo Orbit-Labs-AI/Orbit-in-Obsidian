@@ -3,13 +3,14 @@ import { digest, Refusal, type Eye, type Json, type Of, type Reach, type Speaker
 
 /** What became of one request that changes something. Only `unsure` leaves open whether GitHub did it. */
 export type Reply<T = unknown> =
-  | { readonly is: "done"; readonly data: T }
+  | { readonly is: "done"; readonly data: T; readonly link?: string }
   | { readonly is: "refused"; readonly why: Exclude<ActRefusal, "unsure">; readonly says?: string; readonly until?: number }
   | { readonly is: "unsure" };
 
 /** One account's way to GitHub, which ends with the account. `get` always asks GitHub, never a copy. */
 export interface Line {
   readonly account: Account;
+  readonly base?: string;
   get(path: string, signal: AbortSignal, background?: boolean): Promise<Reply>;
   send(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body: Json, signal: AbortSignal): Promise<Reply>;
   graph(query: string, variables: Json, signal: AbortSignal, background?: boolean): Promise<Reply>;
@@ -75,7 +76,7 @@ export const once = <I extends { readonly account: Account }, O, M extends Json 
         done = again;
       }
     }
-    await settle();
+    try { await settle(); } catch {}
     return done!.done;
   },
 });

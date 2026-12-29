@@ -23,6 +23,8 @@ export type Line = {
   /** One step in, as a note below its project. */
   readonly level?: 1 | undefined;
   readonly current?: boolean | undefined;
+  /** How many wait there. A page shows a place that counts as a tool of its own. */
+  readonly count?: number | undefined;
   /** Why it cannot be used now: it stands below the label. */
   readonly blocked?: Words | undefined;
   /** What it does, or `menu(…)`, which makes it the head of a menu of its own. */

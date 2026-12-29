@@ -11,10 +11,10 @@ const packages: Record<string, string> = {
   "@codemirror/language": "dist/index.js", "@codemirror/streamparser": "dist/index.js",
   "@lezer/common": "dist/index.js", "@lezer/highlight": "dist/index.js", "@marijn/find-cluster-break": "src/index.js",
   crelt: "index.js", "style-mod": "src/style-mod.js", "w3c-keyname": "index.js",
-  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs",
+  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs", yaml: "browser/index.js",
 };
 /** Inside the real program its own module is already there; it is handed on by the window. */
-const given: Record<string, string> = { obsidian: "/test/ui/gallery/obsidian.js", yaml: "/npm/yaml/index.js" };
+const given: Record<string, string> = { obsidian: "/test/ui/gallery/obsidian.js", yaml: "/npm/yaml/browser/index.js" };
 const folderOf = (name: string) => {
   const own = name.startsWith("@") ? name : name.split("/")[0]!;
   let folder = dirname(fileURLToPath(import.meta.resolve(own)));
@@ -24,11 +24,20 @@ const folderOf = (name: string) => {
 
 /** Where a source or a package lies, by the address under which a page asks for it. */
 export function fileOf(name: string): { readonly file: string; readonly type: string } {
-  if (/^\/npm\/yaml\/(?:[\w-][\w.-]*\/)*[\w.-]+\.js$/.test(name)) {
-    return { file: join(folderOf("yaml"), "browser/dist", name.slice("/npm/yaml/".length)), type: "text/javascript" };
+  const own = Object.keys(packages).find(key => name === `/npm/${key}`);
+  if (own) {
+    const file = join(folderOf(own), packages[own]!);
+    return { file, type: types[extname(file)] ?? "text/plain" };
   }
-  const own = Object.keys(packages).find(key => name === `/npm/${key}`), file = own ? join(folderOf(own), packages[own]!) : resolve(orbit, `.${name}`);
-  if (!own && !file.startsWith(orbit)) throw new Error("outside of the package");
+  const sub = Object.keys(packages).find(key => name.startsWith(`/npm/${key}/`));
+  if (sub) {
+    const root = folderOf(sub);
+    const file = resolve(root, name.slice(`/npm/${sub}/`.length));
+    if (!file.startsWith(root)) throw new Error("outside of the package");
+    return { file, type: types[extname(file)] ?? "text/plain" };
+  }
+  const file = resolve(orbit, `.${name}`);
+  if (!file.startsWith(orbit)) throw new Error("outside of the package");
   return { file, type: types[extname(file)] ?? "text/plain" };
 }
 

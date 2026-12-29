@@ -1,5 +1,5 @@
-import type { ActId, By, Origin } from "./act.ts";
-import type { Feature, Stamp } from "../declare.ts";
+import type { Act, ActId, By, Change, Origin } from "./act.ts";
+import type { Event, Feature, Stamp } from "../declare.ts";
 import { list, maybe, named, orNull, shape, type ByPerson, type Each, type Fields, type Json, type ListChange, type Long, type LongText, type Maybe, type Named, type Of, type Type, type Words } from "./schema.ts";
 
 export interface Collection<K extends string = string, N extends string = string, F extends Fields = Fields, P extends "space" | "device" = "space" | "device"> {
@@ -10,7 +10,10 @@ export interface Collection<K extends string = string, N extends string = string
   readonly fields: F;
   readonly key: Readonly<Record<N, Type<K>>>;
   readonly place?: P;
+  readonly personOnly?: P extends "device" ? true : never;
   readonly shownAs?: keyof F;
+  readonly lends?: keyof F & string;
+  readonly fromShared?: { readonly perRun: number; readonly perDay: number };
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
@@ -26,6 +29,11 @@ export function collection<const K extends string, const N extends string, const
 ): Collection<K, N, F, P> {
   if (Object.keys(spec.key).length !== 1 || (spec.most !== undefined && (!Number.isSafeInteger(spec.most) || spec.most < 1))) throw new TypeError("expected one key and a positive draft limit");
   if (Object.keys(spec.fields).some(name => !name || name.startsWith("$") || name.includes("/") || Object.hasOwn(spec.key, name))) throw new TypeError("a field needs a distinct, unreserved name");
+  if (spec.place === "device" && (spec.lends !== undefined || spec.fromShared)) throw new TypeError("only space records can be lent or created privately");
+  if (spec.lends !== undefined && spec.fields[spec.lends]?.json.type !== "boolean") throw new TypeError("lends must name a boolean field");
+  if (spec.fromShared && [spec.fromShared.perRun, spec.fromShared.perDay].some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
+    throw new TypeError("private creations need positive per-run and per-day limits");
+  }
   for (const field of spec.oldStates ?? []) {
     if (!spec.oldRights || Object.hasOwn(spec.oldRights, field) || !Object.hasOwn(spec.countsFor ?? {}, field) || !Object.hasOwn(spec.fields, field)) {
       throw new TypeError("oldStates must be ordinary states, never rights or privileged judgements");
@@ -88,7 +96,29 @@ export interface Look {
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string): Stamp | null;
 }
 export type Difference<K> = { readonly all: true } | { readonly all?: never; readonly came: readonly K[]; readonly went: readonly K[]; readonly changed: readonly K[] };
-export interface Archive {
+export interface PastAsk {
+  readonly before?: string;
+  readonly until?: string;
+  readonly most: number;
+  readonly records?: readonly string[];
+  readonly acts?: readonly ActId[];
+  readonly arrived?: string;
+}
+export interface Past {
+  past(ask: PastAsk): Promise<{
+    readonly acts: readonly {
+      readonly act: Act; readonly fresh: boolean;
+      readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
+    }[];
+    readonly next: string | null;
+    readonly arrived: string;
+    readonly since: string | null;
+  }>;
+}
+export interface Archive extends Past {
+  said<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{
+    readonly act: ActId; readonly did: string; readonly by: By; readonly at: string; readonly device: string; readonly words: string;
+  } | null>;
   asOf<C extends AnyCollection>(of: C, key: KeyOf<C>, act: ActId): Promise<Rec<C> | undefined>;
   travel(act: ActId): Promise<{ readonly is: "only-here" | "on-its-way" | "elsewhere" | "held"; readonly says: Words }>;
   text<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{ readonly text: string; readonly revision: Revision; readonly clashes: readonly { readonly mine: string; readonly theirs: string; readonly wrote: Stamp }[] }>;

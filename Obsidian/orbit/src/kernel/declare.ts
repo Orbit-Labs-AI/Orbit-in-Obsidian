@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
 import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } from "./store/record.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
@@ -57,7 +57,7 @@ interface Base<I, O, P> {
   readonly example?: { readonly input: I; readonly output?: O };
 }
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true; readonly imports?: true }
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: boolean; readonly imports?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
@@ -153,9 +153,16 @@ export function give<Data, Code, K extends string = string, const M extends Meta
 
 declare const personal: unique symbol;
 export interface Gesture { readonly [personal]: true }
+/** One press that a person really made in a note. `by` speaks as a note: it can start nothing without this press, and only what is opened to notes. */
+export interface NotePress { readonly by: Speaker; readonly press: Gesture }
+/** Where a block stands in its note. `path` follows the note when it is moved. `around`: the whole text of the note and the lines of the block, counted from 0; null where the text drawn is no note. `pressed` gives nothing without a person's own event, so a block that is only drawn, scrolled to or updated has no voice. */
+export interface NotePlace { readonly path: string; around(): { readonly text: string; readonly from: number; readonly to: number } | null; archived(): boolean; pressed(event: unknown): NotePress | undefined }
 export interface Screen {
+  readonly stands?: NotePlace;
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
   title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
+  /** A dialog in which a new thing gets its name draws its title itself; null gives the title back. */
+  heading?(draw: (() => unknown) | null): void;
 }
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
@@ -197,6 +204,8 @@ export interface Way {
   readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
+  /** Asked synchronously when a menu opens or a command runs; never cached, and says only whether the line is shown. */
+  readonly fits?: (about: Json | undefined, look: Look) => boolean;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");
@@ -249,8 +258,9 @@ export type Origin =
   | { readonly is: "carrier" }
   | { readonly is: "other" };
 
+export interface PageWork<T> { readonly write: string | null; check?(): void; then(saved: boolean): T }
 export interface Pages {
-  turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
+  turn<T>(path: string, origin: Origin, work: (now: PageNow) => PageWork<T>, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
 export interface NetMove {
@@ -278,13 +288,18 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
-  trash(path: string): Promise<void>;
+  move(from: string, to: string, options?: { readonly links: "stay"; readonly evidence?: string }): Promise<boolean>;
+  trashDestination?(): "vault" | "system" | "gone" | undefined;
+  trash(path: string, review?: {
+    readonly evidence: string;
+    readonly copy: string | null;
+    readonly goes: "vault" | "system" | "gone" | "unknown";
+  }): Promise<void>;
 }
 
 export const files: Service<Files> = service<Files>("files", {
   en: "Vault files are not available on this device.",
-  zh: "当前设备无法访问笔记库文件。",
+  zh: "这台设备无法访问仓库文件。",
 });
 
 export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");
@@ -302,11 +317,12 @@ export type Says<T> =
 export interface Setting<T = any> extends Meta {
   readonly at?: `${string}/${string}`; readonly order?: number; readonly says?: Says<T>; readonly short?: Words; readonly first?: number;
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
+  readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
   readonly agent?: "may" | "asks";
 }
-export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type"> & { type: Type<T>; normal: NoInfer<T> } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
+export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type" | "locks"> & { type: Type<T>; normal: NoInfer<T>; locks?: readonly NoInfer<T>[] } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export function options(of: Contract): [string, Option | Setting][] {
   const values = of.settings ?? {};
   return Array.isArray(values) ? values.map(one => [one.id, one]) : Object.entries(values);

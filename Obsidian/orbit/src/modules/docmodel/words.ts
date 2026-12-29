@@ -1,4 +1,4 @@
-import { absentNote, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
+import { absentNote, idRefusals, inConflict, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
 import { Refusal } from "../../kernel/index.ts"
 import { limitedTo, type Place } from "../../shared/markdown/place.ts"
 import type { Words } from "../../kernel/index.ts"
@@ -16,8 +16,12 @@ const block = ({ now }: NoteRefusal) => now ? quoted(now) : ""
 function reason(one: NoteRefusal, version: string | null): Words {
   const since = 'since "' + version + '"'
   switch (one.why) {
+    case "bad-id": case "duplicate-id": case "no-id-place": return idRefusals[one.why]
     case "cut": return incompleteRead
-    case "changed": return {
+    case "changed": return !one.now ? {
+      en: "the note does not match the original undo. Read it again before restoring it.",
+      zh: "笔记和原来的撤销记录不符，请重新读取后再恢复。",
+    } : {
       en: "the block was changed after you read it. It is now:" + block(one) + "\nDecide again with this text, then call once more with " + since + " and this place.",
       zh: "读取之后这个块已有修改，现在是：" + block(one) + "\n请根据这段文字重新判断，再用 " + since + " 和这个位置调用一次。",
     }
@@ -43,6 +47,7 @@ function reason(one: NoteRefusal, version: string | null): Words {
       zh: "这段文字会破坏笔记：内容为空、代码块、公式或注释没有结束，或重复了笔记中已有的块编号。请补上结束标记，或去掉重复的块编号。",
     }
     case "managed": return { en: "Orbit keeps this part of the note by itself. Use " + one.use + " for it.", zh: "这一部分由 Orbit 自行维护，请改用 " + one.use + "。" }
+    case "in-conflict": return inConflict
     case "conflict": return {
       en: "an earlier attempt with this key was never confirmed to be in the file, and the note reads otherwise now, so nobody can tell what became of it. Read the note; if your text is not there, call again with a new key.",
       zh: "上一次使用这个请求编号写入时没有确认存入文件，而笔记现在又是另一个样子，无法判断当时的结果。请先读取笔记；如果没有你的内容，换一个新的请求编号再调用。",
@@ -56,7 +61,7 @@ function reason(one: NoteRefusal, version: string | null): Words {
     case "no-note": return { en: "there is no such note.", zh: "没有这篇笔记。" }
     case "exists": return { en: "a note with this name is there already. Read it and change it, or take another name.", zh: "已有同名的笔记。请读取后修改，或换一个名称。" }
     case "homeless": return one.candidates?.length ? {
-      en: "the block that the answer belongs to can't be told any more. Blocks that may be it:" + list(one) + "\nPut the answer beside the right one with docmodel.patch and " + since + ".",
+      en: "the block that the answer belongs to can no longer be identified. Blocks that may be it:" + list(one) + "\nPut the answer beside the right one with docmodel.patch and " + since + ".",
       zh: "无法再确定回答所属的块。可能的有：" + list(one) + "\n请修改笔记，按版本 " + since + " 把回答写到正确的块旁边。",
     } : { en: "the block that the answer belongs to is no longer in the note.", zh: "笔记中已没有回答所属的块。" }
     case "closed": return { en: "this answer has already ended.", zh: "这个回答已经结束。" }
@@ -73,8 +78,8 @@ export function refuse(refused: readonly NoteRefusal[], version: string | null, 
 }
 
 type Field = Exclude<keyof NoteEdit, "do">
-const NEEDS: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { replace: ["at", "text"], remove: ["at"], words: ["at", "find", "text"], insert: ["text"], move: ["at", "to"] }
-const MAY: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { replace: [], remove: [], words: [], insert: ["at", "where"], move: ["where"] }
+const NEEDS: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { pin: ["at", "text"], unpin: ["at", "text"], replace: ["at", "text"], remove: ["at"], words: ["at", "find", "text"], insert: ["text"], move: ["at", "to"] }
+const MAY: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { pin: [], unpin: [], replace: [], remove: [], words: [], insert: ["at", "where"], move: ["where"] }
 const FIELDS: readonly Field[] = ["at", "text", "find", "to", "where"]
 
 /** A field too many may mean another edit: "replace" with "find" would throw the rest of the block away. */

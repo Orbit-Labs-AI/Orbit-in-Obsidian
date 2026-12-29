@@ -3,9 +3,9 @@ import { giveWay, type Part } from "../../widths.ts";
 export type Shares = { readonly title: number; readonly facts: readonly number[] };
 
 /** What of a title can still be read, and how much room the facts keep beside it. */
-export const TITLE_LEAST = 16, REST_LEAST = 16;
+export const TITLE_LEAST = 17, REST_LEAST = 17.5;
 /** What a title likes to have at least, and still leaves something of the others in sight. */
-export const goodTitle = (room: number) => Math.min(26, Math.max(TITLE_LEAST, room * 0.45));
+export const goodTitle = (room: number) => Math.min(30, Math.max(TITLE_LEAST, room * 0.45));
 /** Most that the sticky title may take in this room without hiding the facts. */
 export const titleCap = (room: number, sum: number) => room > 0 && sum > 0 ? Math.max(TITLE_LEAST, room - Math.min(sum, REST_LEAST)) : Infinity;
 

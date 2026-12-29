@@ -367,6 +367,7 @@ export const StepRows = component({
           const isExpanded = expanded.value.has(row.step);
           const parallel = row.tasks.length > 1;
           const stepHeadId = ui.id(`step-${row.step}`);
+        const step = say(fill(WORDS.step, { n: row.step }));
           return createElement("li", {
             ...ui.at("step", { side: row.side, parallel, meets: row.meets && parallel }),
             key: row.step,
@@ -374,8 +375,8 @@ export const StepRows = component({
             "aria-labelledby": stepHeadId,
           },
           createElement("div", { ...ui.at("step-head"), id: stepHeadId },
-            createElement("span", ui.at("number"), row.step === 1 ? say(WORDS.now) : String(row.step)),
-            createElement("span", { class: "orbit", "data-unseen": "" }, " ", say(fill(WORDS.step, { n: row.step })), parallel ? ` ${say(WORDS.sameTime)}` : "", " ", say(WORDS[row.side]))),
+            createElement("span", ui.at("number"), row.step === 1 ? say(WORDS.now) : step),
+            createElement("span", { class: "orbit", "data-unseen": "" }, row.step === 1 ? ` ${step}` : "", parallel ? ` ${say(WORDS.sameTime)}` : "", " ", say(WORDS[row.side]))),
           createElement("ul", { ...ui.at("items", { parallel }), "aria-labelledby": stepHeadId },
             visible.map(id => drawItem(id, row, rowIndex))),
           (hiddenCount > 0 || (isExpanded && row.tasks.length > MAX_SIBLINGS)) && createElement("div", ui.at("overflow"),

@@ -1,13 +1,11 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
-import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
+import { Refusal, type ActId, type Key, type Name, type Stay } from "../../kernel/index.ts";
+import { samePerson } from "../../shared/author.ts";
 import { state } from "../../ui/index.ts";
 import { clearItemDrafts, draftActKey, type FieldDrafts } from "./drafts.ts";
-import { reasonOf, type Ports } from "./page.ts";
+import { reasonOf, type Home, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew, takesNull } from "./rules.ts";
 
-const said = {
-  maybe: { zh: "上次按下“新建”后中断了，不能确定是否已经建好。请先在列表里找一找，再决定要不要新建。", en: "It was interrupted after you pressed Create, and may exist already. Look for it in your list before you create it." },
-} satisfies Record<string, Name>;
 type Wait = (ms: number, run: () => void) => () => void;
 
 const hasContent = (values: Values): boolean => Object.values(values).some(value => hasValue(value) || value === false);
@@ -22,12 +20,15 @@ export class Blank {
   readonly stay: Stay;
   readonly values = state<Values>({});
   readonly trouble = state<Name | null>(null);
+  /** The words with which this person creates it all the same, after a refusal that he may overrule. */
+  readonly overrules = state<Name | null>(null);
   readonly busy = state(false);
   readonly #ports: Ports;
   readonly #send: Send;
   readonly #end = new AbortController();
   readonly #takes: ReadonlySet<string>;
   readonly #first: string;
+  readonly #home: Home | undefined;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
   #dirty = false;
@@ -40,7 +41,7 @@ export class Blank {
   fields?: FieldDrafts;
   mayLeave = false;
 
-  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, _wait: Wait, kept = false) {
+  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, _wait: Wait, kept = false, home?: Home) {
     this.#ports = ports;
     this.#send = sends(ports.stay, event => ports.pressed(event));
     this.key = key;
@@ -51,22 +52,47 @@ export class Blank {
     this.#takes = takenByNew(data, this.stay.workspace.kind);
     this.#first = kept ? "" : written(data, values);
     this.#kept = kept;
+    this.#home = home;
   }
 
   get touched(): boolean { const values = this.values.peek(); return !!this.fields?.entries.peek().size || hasContent(values) && written(this.data, values) !== this.#first; }
   get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
+  get privateLocked(): boolean {
+    const parent = this.values.value["parent"];
+    return this.stay.workspace.kind === "team" && typeof parent === "string" && this.code.isPrivate?.(parent as Key, this.stay) === true;
+  }
   may(name: string): boolean { return this.#takes.has(name); }
+
+  #isPrivateKey(value: unknown): boolean {
+    return typeof value === "string" && value.includes(":") && this.code.isPrivate?.(value as Key, this.stay) === true;
+  }
 
   change(name: string, value: unknown): boolean {
     if (this.busy.peek()) return false;
+    if (name === "private" && value === false && this.privateLocked) return false;
     this.#set(name, value);
     return true;
   }
   #set(name: string, value: unknown): void {
     const list = this.data.fields[name]?.type.merges === "each";
-    this.values.value = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
+    const next: Record<string, unknown> = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
+    if (this.stay.workspace.kind === "team" && this.data.creates?.private) {
+      if (name === "parent" && this.#isPrivateKey(value)) next["private"] = true;
+      if (name === "private" && value === false) {
+        for (const [field, current] of Object.entries(next)) {
+          if (field === "private") continue;
+          if (this.#isPrivateKey(current)) delete next[field];
+          else if (Array.isArray(current)) {
+            const kept = current.filter(one => !this.#isPrivateKey(one));
+            if (kept.length !== current.length) next[field] = kept;
+          }
+        }
+      }
+    }
+    this.values.value = next;
     this.trouble.value = null;
+    this.overrules.value = null;
     this.#dirty = true;
     this.#pending += 1;
     this.#pump();
@@ -104,27 +130,30 @@ export class Blank {
     return making.then(failed => failed === null);
   }
 
-  create(event: unknown): Promise<Key | null> {
+  create(event: unknown, anyway = false): Promise<Key | null> {
     if (this.busy.peek()) return Promise.resolve(null);
     const { missing } = this.data.creates!;
     if (this.missing) { this.trouble.value = missing; return Promise.resolve(null); }
     this.busy.value = true;
     this.trouble.value = null;
-    return this.#creating = this.#create(event);
+    this.overrules.value = null;
+    return this.#creating = this.#create(event, anyway);
   }
-  async #create(event: unknown): Promise<Key | null> {
-    const { by, act, made } = this.data.creates!;
+  async #create(event: unknown, all: boolean): Promise<Key | null> {
+    const { by, act, made, anyway } = this.data.creates!;
     try {
       const failed = await this.#making;
       if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
-      const values = given(this.data, this.values.peek());
+      const raw = { ...given(this.data, this.values.peek()), ...all && anyway?.with };
+      const values = this.privateLocked ? { ...raw, private: true } : raw;
       const { out, act: id } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
       this.madeBy = id;
       return (made as (out: unknown) => Key)(out);
     } catch (error) {
       this.trouble.value = reasonOf(error);
+      if (error instanceof Refusal && error.code === anyway?.code) this.overrules.value = anyway.name;
       await this.#keep(false);
       return null;
     } finally { this.busy.value = false; this.#creating = null; }
@@ -132,10 +161,34 @@ export class Blank {
 
   async became(): Promise<Key | null> {
     const { by, made } = this.data.creates!, outcome = await this.#ports.stay.became(by, this.key);
-    if (outcome.is === "uncertain") this.trouble.value = said.maybe;
-    if (outcome.is !== "done") return null;
-    await this.drop();
-    return (made as (out: unknown) => Key)(outcome.out);
+    if (outcome.is === "done") {
+      await this.drop();
+      return (made as (out: unknown) => Key)(outcome.out);
+    }
+    if (outcome.is === "uncertain") {
+      const existing = this.#findExisting();
+      if (existing) {
+        await this.drop();
+        return existing;
+      }
+      await this.#keep(false);
+    }
+    return null;
+  }
+
+  #findExisting(): Key | null {
+    const home = this.#home, titleField = Object.entries(this.data.fields).find(([, field]) => field.in === "title")?.[0], title = this.title.trim();
+    if (!home || !titleField || !title) return null;
+    const blankRow = this.#ports.stay.get(blanks, this.key), since = blankRow?.$.made.at;
+    let best: { readonly key: Key; readonly at: string } | null = null;
+    for (const row of this.#ports.stay.all(home.of)) {
+      if (!samePerson(row.$.made, this.stay.me)) continue;
+      if (since && row.$.made.at && row.$.made.at < since) continue;
+      if (String((row as Readonly<Record<string, unknown>>)[titleField] ?? "").trim() !== title) continue;
+      const at = row.$.made.at ?? "";
+      if (!best || at >= best.at) best = { key: row.key, at };
+    }
+    return best?.key ?? null;
   }
 
   get writing(): boolean { return !this.busy.peek() && (!!this.fields?.writing || this.touched && (this.#pending > 0 || this.#full)); }

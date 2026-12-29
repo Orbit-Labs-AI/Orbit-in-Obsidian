@@ -174,12 +174,34 @@ export const facts = shape({
 });
 export type Facts = Of<typeof facts>;
 
-const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
+export const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
 /** Every answer says where it comes from, how old it is, whether something is missing, and why. */
 const told = { source: one(["live", "copy", "none"]), checked: many, partial: flag(), problem: maybe(problem), until: maybe(many) };
 const mode = maybe(one(["open", "copy", "refresh"]));
 const read = { does: "read", agent: "may", uses: [net, secrets] } as const;
 const state = one(["none", "unknown", "pending", "success", "failure"]);
+export const item = shape({
+  number, kind: one(["issue", "pull"]), state: one(["open", "closed", "merged"]),
+  title: text(1024), author: text(100), updated: text(40), labels: list(text(100), 100),
+  checks: state, body: maybe(text(65536)), facts: maybe(facts),
+});
+export const message = shape({
+  author: text(100), body: text(65536), at: text(40), review: maybe(text(32)), id: maybe(number), edited: maybe(text(40)),
+});
+export const reading = shape({ ...told, items: list(item, 500), conversation: list(message, 200) });
+export const copyLimit = { lists: 16, details: 20, items: 2_000, bytes: 4_000_000 };
+const snapshots = list(shape({ key: text(220), answer: reading }), copyLimit.lists + copyLimit.details);
+export type Snapshots = Of<typeof snapshots>;
+export const active = shape({
+  base: text(200), login, id: number, since: moment(), method: one(["token", "gh", "git"]),
+  source: one(["auto", "token", "gh", "git"]), temporary: flag(),
+});
+export const connection = collection({
+  id: "forge.connection", feature: "forge.account-pinned", name: { zh: "这台设备上的 GitHub 连接", en: "GitHub connection on this device" },
+  place: "device", most: 100, key: { key: key("connection") },
+  fields: { revision: number, copies: maybe(snapshots), host: maybe(text(200)), active: maybe(active),
+    blocked: flag(), old: flag(), cleared: many },
+});
 
 export const file = shape({
   path: text(1_000), before: maybe(text(1_000)), is: one(["added", "changed", "removed", "renamed"]), added: many, removed: many,
@@ -235,21 +257,34 @@ export const pulls = collection({
 /** Named by the gift to `activity.happened`: the news stand in Activity either way, and this says whether a notice tells them. */
 export const tellNews = setting({
   id: "forge.pull-news", agent: "may", feature: "forge.alerts", type: flag(), normal: true, for: "person", level: "main", at: "notify/kinds", order: 60,
-  name: { zh: "GitHub 上的拉取请求有结果", en: "News of my pull requests on GitHub" }, what: { zh: "我的拉取请求已合并、已通过、被要求修改或检查失败。", en: "My pull request was merged or approved, changes were requested, or checks failed." },
+  name: { zh: "拉取请求动态通知", en: "Pull request updates" }, what: { zh: "当你的 GitHub 拉取请求被合并、通过审阅、被要求修改或检查失败时发送通知。", en: "Notifies you when your GitHub pull requests are merged, approved, have changes requested, or fail checks." },
   says: { on: { zh: "我的拉取请求有结果时，{通知我}。", en: "When something happens to my pull requests, {tell me}." }, off: { zh: "我的拉取请求有结果时，{不通知我}。", en: "When something happens to my pull requests, {don’t tell me}." } },
   words: [{ zh: "GitHub 拉取请求 合并 通过 检查失败 通知", en: "github pull request merged approved checks failed notice" }],
 });
 export const checkRequests = operation({
-  id: "forge.check-requests", feature: "forge.alerts", does: "write", silent: true, agent: "may", uses: [net, secrets],
+  id: "forge.check-requests", feature: "forge.alerts", does: "reach", agent: "may", uses: [net, secrets],
   name: { zh: "查看 GitHub 上待处理的事", en: "See what waits on GitHub" },
   what: { zh: "查询哪些拉取请求在请你审阅，以及你自己的拉取请求有什么变化，结果保存在这台设备上。五分钟内再次调用不会重新查询。", en: "Asks which pull requests want your review and what changed on your own, and keeps it on this device. Within five minutes it doesn’t ask again." },
   input: shape({}), output: shape({ asked: flag({ zh: "这次是否询问了 GitHub", en: "Whether GitHub was asked this time" }), problem: maybe(problem) }),
+  says: (_input, language) => language === "zh" ? "查看 GitHub 上待处理的事" : "See what waits on GitHub",
+});
+export const rememberCheck = operation({
+  id: "forge.remember-check", feature: "forge.alerts", does: "write", silent: true, agent: "never",
+  name: { zh: "保存这次查看的结果", en: "Keep the reading of this check" },
+  what: { zh: "把一次 GitHub 查看读到的待审阅列表、自己的拉取请求动态和上次状态替换保存到这台设备。", en: "Replaces the stored review requests, pull request news and last seen states on this device with one reading." },
+  input: shape({
+    connection: number,
+    requests: maybe(list(shape({ repository, number, title: text(1_024), author: login, at: text(40) }), 200)),
+    news: maybe(list(shape({ repository, number, title: text(1_024), kind: one(newsKinds), at: moment() }), 50)),
+    pulls: maybe(list(shape({ repository, number, state: text(10), decision: text(10), checks: text(10), head: sha, looked: moment() }), 500)),
+  }),
+  output: shape({ changed: flag() }),
   writes: [writes(requests, { create: true, delete: true, fields: ["title", "author", "at"] }), writes(news, { create: true, delete: true }), writes(pulls, { create: true, delete: true, fields: ["state", "decision", "checks", "head", "looked"] })],
 });
 export const watchByItself = setting({
   id: "forge.watch-by-itself", agent: "may", feature: "forge.alerts", type: flag(), normal: true, for: "device", level: "advanced",
-  name: { zh: "自动查看 GitHub 上待处理的事", en: "Look for what waits on GitHub" },
-  what: { zh: "使用 Orbit 时最多每五分钟查询一次；关闭后只在打开 GitHub 或收件箱时查询。", en: "While you use Orbit, at most every five minutes. When off, only when you open GitHub or the inbox." },
+  name: { zh: "自动检查 GitHub 待处理项", en: "Check GitHub automatically" },
+  what: { zh: "使用 Orbit 期间，这台设备最多每 5 分钟检查一次 GitHub 上的审阅请求与拉取请求动态。停用后仅在手动打开 GitHub 页面或收件箱时查询。", en: "Checks GitHub on this device at most every 5 minutes while Orbit is open for review requests and pull request updates. When disabled, checks run only when you open GitHub or the Inbox." },
   says: { on: { zh: "使用 Orbit 时，{自动查看} GitHub 上待处理的事。", en: "While I use Orbit, it {looks by itself} for what waits on GitHub." }, off: { zh: "GitHub 上待处理的事，{打开时才查看}。", en: "Orbit looks for what waits on GitHub {only when I open it}." } },
   at: "github/connection", order: 30,
   words: [{ zh: "审阅请求 拉取请求 提醒 后台 流量 轮询", en: "review requests pull request background polling traffic" }],
@@ -268,7 +303,7 @@ export const signInWith = setting({
   type: one({ auto: { zh: "自动识别", en: "Auto-detect" }, token: { zh: "保存的访问令牌", en: "Saved access token" }, gh: { zh: "GitHub 命令行 (gh)", en: "GitHub CLI (gh)" }, git: { zh: "Git 钥匙串", en: "Git keychain" } }),
   normal: "auto", for: "device", level: "advanced", when: { device: "computer" },
   name: { zh: "GitHub 连接方式", en: "GitHub connection source" }, short: { zh: "连接方式", en: "Connects by" },
-  what: { zh: "访问令牌只保存在系统的钥匙串里。", en: "Access tokens stay in the keychain of the system." },
+  what: { zh: "选择这台设备连接 GitHub 时使用的登录来源：自动识别、保存在系统钥匙串中的访问令牌、GitHub 命令行工具（gh）或 Git 钥匙串。仅支持电脑端配置。", en: "Choose how this device signs in to GitHub: automatic detection, a saved access token in the system keychain, the GitHub CLI (gh), or the Git keychain. Available on computers only." },
   words: [{ zh: "GitHub 登录 令牌 token gh 授权 连接失败", en: "github login auth token gh cli credential connection" }, { zh: "连不上 GitHub 看不到议题和拉取请求", en: "cannot connect to github issues not loading" }],
   says: {
     auto: { zh: "这台设备{自动选择}连接 GitHub 的方式。", en: "This device {chooses by itself} how to connect to GitHub." },
@@ -283,8 +318,8 @@ export const signInWith = setting({
 export const hostAddress = setting({
   id: "forge.api-address", agent: "asks", feature: "forge.settings",
   type: { ...text(200), placeholder: { zh: "https://api.github.com", en: "https://api.github.com" } }, normal: "https://api.github.com", for: "device", level: "advanced",
-  name: { zh: "GitHub API 地址", en: "GitHub API address" }, short: { zh: "地址", en: "Address" },
-  what: { zh: "只有自建或企业版 GitHub 才需要改。", en: "Only for GitHub Enterprise or a server of your own." },
+  name: { zh: "GitHub API 地址", en: "GitHub API endpoint" }, short: { zh: "地址", en: "Address" },
+  what: { zh: "设置这台设备连接 GitHub API 的基础地址（默认为 https://api.github.com）。仅在使用自建实例或 GitHub Enterprise 时需要修改。", en: "Base URL for the GitHub API on this device (defaults to https://api.github.com). Change this only when connecting to GitHub Enterprise or a self-hosted instance." },
   words: [{ zh: "企业版 自建 API 地址 服务器 GitHub Enterprise", en: "github enterprise api base url server custom host" }, { zh: "如何连接公司自己的 GitHub", en: "connect to company github enterprise server" }],
   says: { some: { zh: "这台设备连接的 GitHub 在 {<text>}。", en: "On this device, GitHub is reached at {<text>}." } },
   at: "github/connection", order: 20,
@@ -296,5 +331,5 @@ export const clearCopies = operation({
   id: "forge.clear-copies", feature: "forge.clear-cache", does: "write", silent: true, agent: "may",
   name: { zh: "清除这台设备的 GitHub 副本", en: "Clear the GitHub copies of this device" },
   what: { zh: "删除从 GitHub 读到的列表、条目和动态；连接、草稿和未确认的操作保留。", en: "Deletes lists, items and news read from GitHub. The connection, drafts and unsettled acts stay." },
-  input: shape({}), writes: [writes(requests, { delete: true }), writes(news, { delete: true }), writes(pulls, { delete: true })],
+  input: shape({}), writes: [writes(connection, { fields: ["copies", "cleared"] })],
 });

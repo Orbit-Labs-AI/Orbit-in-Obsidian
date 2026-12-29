@@ -12,6 +12,12 @@ const names: Readonly<Record<string, string>> = {
   "Orbit Sync": "The legacy plugin named in the simultaneous-carrier warning",
   "Orbit/README.md": "The exact vault path of the storage guide",
   "Orbit/Tasks.md": "The exact vault path of the readable task page",
+  "owner/name": "The GitHub repository identifier format",
+  "orbit-kept-": "The Git branch prefix for kept local commits",
+  ".exe": "The Windows executable extension",
+  "Node.js": "The JavaScript runtime",
+  ".NET Framework": "The Windows runtime for compiling the job helper",
+  "csc.exe": "The name of the C# compiler on Windows",
   "user.name": "Git's author name setting",
   "user.email": "Git's author email setting",
   "git fetch --unshallow": "The literal Git command that retrieves the remaining history",
@@ -28,10 +34,41 @@ const names: Readonly<Record<string, string>> = {
   Mermaid: "The diagram notation",
   CSV: "Comma-separated data files",
   JSON: "The data exchange format",
+  MCP: "Model Context Protocol",
+  SSH: "The protocol used for Git signing",
+  SHA256: "The prefix of an SSH key fingerprint",
+  ".gitattributes": "Git's file attributes configuration",
+  ".obsidian": "The default Obsidian settings directory",
+  "community-plugins.json": "Obsidian's enabled plugin list",
+  "Orbit/store.json": "The legacy store marker",
+  "Orbit/data/scope.json": "The legacy scan scope",
+  "data.json": "The plugin settings filename",
+  "styles.css": "The plugin stylesheet filename",
+  "manifest.json": "The plugin manifest filename",
+  "orbit-identity": "The Team edition identity plugin ID",
+  "--team-vault": "The installer flag for team vaults",
+  "-TeamVault": "The PowerShell installer flag for team vaults",
   SVG: "The vector image format",
   PNG: "The image format",
   HTML: "The web document format",
   LaTeX: "The mathematical notation",
+  "GB/T": "The prefix of the Chinese national bibliography standard",
+  APA: "The APA citation style",
+  IEEE: "The IEEE citation style",
+  DOI: "Digital object identifier",
+  ISBN: "International standard book number",
+  PubMed: "The bibliographic database",
+  arXiv: "The preprint archive",
+  Zotero: "The reference manager",
+  BibTeX: "The bibliography file format",
+  CSL: "Citation Style Language",
+  Pandoc: "The document converter",
+  Crossref: "The DOI registration agency",
+  DataCite: "The DOI registration agency",
+  "Europe PMC": "The bibliographic database",
+  "Open Library": "The book catalogue",
+  ".bib": "The BibTeX filename extension",
+  ".json": "The JSON filename extension",
   HTTPS: "The encrypted web protocol",
   HTTP: "The web protocol",
   UTC: "The time standard",
@@ -48,6 +85,7 @@ const names: Readonly<Record<string, string>> = {
   Codex: "The coding assistant",
   Pi: "The assistant runtime",
   "Claude Code": "The terminal application",
+  "Assisted-by": "Git's trailer for the agent that helped with a commit",
   "GitHub Enterprise": "GitHub's enterprise product",
   "Git LFS": "Git's large file extension",
   "https://api.github.com": "The address of GitHub's public API",
@@ -61,19 +99,16 @@ const names: Readonly<Record<string, string>> = {
   "AGENTS.md": "The standard instructions file",
   ".md": "The Markdown file extension",
   ".ics": "The calendar file extension",
-  ".exe": "The Windows executable file extension",
-  "csc.exe": "The Windows C# compiler executable",
-  "Node.js": "The JavaScript runtime",
-  ".NET Framework": "The Windows runtime framework",
-  "orbit-kept-": "The Git branch prefix for saved local commits",
   "YYYY-MM-DD": "The required date input format",
-  "owner/name": "The required GitHub repository format",
   "@all": "The literal mention that notifies everyone",
   "reftable": "The name of Git's reference storage format",
   "gh": "The executable for GitHub's command line",
   "Pele": "Obsidian's embedded document renderer",
   "Tasks": "The name of the task plugin",
   "Iconic": "The name of the icon plugin",
+  "Templater": "The name of the template plugin",
+  "{{date}}": "The literal template token for today's date",
+  "{{date+7d}}": "The literal template token for a date offset",
   "sourceOf": "The function that derives a stable key for a comment",
   "ensureFile": "The public operation for assigning a stable note key",
   "Base64": "The data encoding",
@@ -107,13 +142,17 @@ function contractSyntax(word: string, english: string, keys: ReadonlySet<string>
   return new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(english);
 }
 
+/** The source of a block, such as "chart: …" with its lines, is typed as it stands: the words that both languages have in it are its syntax. */
+const blockSource = (text: string) => text.includes("\n") && text.split("\n").every(line => /^[a-z]+: /.test(line));
+
 function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>) {
   for (const side of ["zh", "en"] as const) {
     const text = side === "zh" ? zh : en;
     const prose = keys && side === "zh" ? text.replace(/(?:\/?[A-Za-z][\w.-]*[/:][\w./:-]+|\/[a-z]+\d[\w]*|[a-z]+:…|\/[a-z]+)/g, example => en.includes(example) ? "" : example) : text;
     const copy = prose.replace(/\{([a-z][A-Za-z0-9]*)\}|<(?:n|first|more|text|mod)>/g, (mark, field: string | undefined) =>
       !field || field === "count" || en.includes("{" + field + "|") || zh.includes(mark) && en.includes(mark) ? "" : mark);
-    const unexpected = mixed(copy, side).filter(word => !keys || side === "en" || !contractSyntax(word, en, keys));
+    const shared = side === "zh" && blockSource(zh) && blockSource(en) ? new Set(mixed(en, "zh")) : undefined;
+    const unexpected = mixed(copy, side).filter(word => !shared?.has(word) && (!keys || side === "en" || !contractSyntax(word, en, keys)));
     if (unexpected.length) fail(`${where}.${side}: ${[...new Set(unexpected)].join(", ")} in ${text}`);
   }
 }
@@ -146,6 +185,8 @@ export function checkSourceWords(dir: string): string[] {
           if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name)) keys.add(node.name.text);
           if (ts.isStringLiteralLikeNode(node) && /^[a-z][a-zA-Z0-9-]*$/.test(node.text)) keys.add(node.text);
         }
+        /** A list of words in one language is no pair of texts. */
+        if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && ["zh", "en"].includes(node.name.text) && ts.isArrayLiteralExpression(node.initializer)) return;
         let zh: string | undefined, en: string | undefined;
         if (ts.isObjectLiteralExpression(node)) {
           for (const prop of node.properties) {
@@ -159,7 +200,7 @@ export function checkSourceWords(dir: string): string[] {
           const first = ts.isStringLiteralLikeNode(start) || ts.isTemplateExpression(start) ? literal(start) : undefined;
           if (first && han.test(first)) { zh = first; en = literal(node.elements[1]); }
         }
-        if (zh !== undefined && en !== undefined) {
+        if (zh !== undefined && en !== undefined && !(zh === "zh" && en === "en")) {
           const line = lease.sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
           pairs.push([zh, en, line]);
         }

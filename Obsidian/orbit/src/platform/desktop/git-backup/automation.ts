@@ -23,7 +23,7 @@ export const fingerprint = (...fields: unknown[]) => createHash("sha256").update
 export function changed(): never {
   throw new Refusal("stale", {
     en: "Git settings changed or could not be read. Check them and review again.",
-    zh: "Git 设置已更改或无法读取。请检查后重新核对。",
+    zh: "Git 设置已修改或无法读取，请检查后重新核对。",
   });
 }
 
@@ -74,7 +74,7 @@ export async function file(root: string, path: string) {
         check();
       };
       const bytes = Buffer.from(text);
-      if (before !== null) return replaceFile(target, bytes, undefined, ready);
+      if (before !== null) return replaceFile(target, bytes, undefined, { beforeCommit: ready });
       const part = join(root, ".orbit-" + randomUUID() + ".part");
       try {
         await replaceFile(part, bytes);

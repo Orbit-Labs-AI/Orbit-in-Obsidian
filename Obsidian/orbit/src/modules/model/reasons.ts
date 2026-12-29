@@ -30,12 +30,12 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "This account is currently unavailable.",
   },
   "stale-account-selection": {
-    zh: "该账号状态已变更，请重新确认选择。",
+    zh: "该账号状态已变化，请重新确认选择。",
     en: "This account changed since it was selected. Reconfirm your choice.",
   },
   "provider-not-found": {
     zh: "当前目录中没有这个模型服务商。",
-    en: "This model provider is not present in the current catalogue.",
+    en: "This model provider is not in the current catalog.",
   },
   "provider-unverified": {
     zh: "该模型服务商尚未在 Orbit 中完成验证，暂不可用。",
@@ -50,7 +50,7 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "Permission to use this subscription sign-in in Orbit has not been verified yet.",
   },
   "oauth-client-unregistered": {
-    zh: "Orbit 尚未为该服务商注册并通过审批的登录客户端。",
+    zh: "Orbit 尚未为该服务商注册并获批的登录客户端。",
     en: "Orbit does not yet have a registered and approved sign-in client for this provider.",
   },
   "oauth-node-only-on-phone": {
@@ -62,11 +62,11 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "Amazon Bedrock requires a computer, not a phone or tablet."
   },
   "ambient-unavailable-on-phone": {
-    zh: "使用本机环境中的凭据需要电脑，手机和平板不支持。",
-    en: "Credentials from the local environment require a computer, not a phone or tablet."
+    zh: "使用这台设备环境中的密钥需要电脑，手机和平板不支持。",
+    en: "Keys from this device’s environment require a computer, not a phone or tablet."
   },
   "secret-storage-unavailable": {
-    zh: "当前设备没有可用的密钥存储。",
+    zh: "这台设备没有可用的密钥存储。",
     en: "No secret storage is available on this device.",
   },
   "invalid-secret-ref": {
@@ -83,11 +83,11 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
   },
   "model-not-found": {
     zh: "该模型服务商目录下找不到所选模型。",
-    en: "The selected model was not found in this provider catalogue.",
+    en: "The selected model was not found in this provider catalog.",
   },
   "stale-model-selection": {
     zh: "目录已更新，先前选择的模型已不在可用列表中。",
-    en: "The catalogue changed and the previously selected model is no longer listed.",
+    en: "The catalog changed and the previously selected model is no longer listed.",
   },
   "model-type-mismatch": {
     zh: "该模型类型不支持当前用途。",

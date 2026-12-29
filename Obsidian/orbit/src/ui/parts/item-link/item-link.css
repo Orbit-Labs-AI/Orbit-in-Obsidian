@@ -7,14 +7,11 @@
   }
 
   .orbit-item-link {
-    padding-block: 4px;
+    /* 24 px high at every size of type, so that links in lines below each other don't meet. */
+    padding-block: max(0px, calc((24.5px - 1.2em) / 2));
     color: var(--orbit-link);
     overflow-wrap: anywhere;
     cursor: pointer;
-  }
-
-  .orbit-item-link:is([data-to="task"], [data-to="decision"]) {
-    color: var(--orbit-ink);
   }
 
   .orbit-item-link[data-hang] {
@@ -49,11 +46,6 @@
   .orbit-item-link[data-missing] {
     color: var(--orbit-soft);
     cursor: default;
-  }
-
-  .orbit-item-link[data-missing] .orbit-item-link-title,
-  .orbit-item-link[data-missing]:hover .orbit-item-link-title {
-    text-decoration: line-through 1px;
   }
 
   @media (hover: none) {

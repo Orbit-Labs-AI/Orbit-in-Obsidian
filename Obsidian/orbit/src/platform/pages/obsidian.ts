@@ -5,11 +5,13 @@ import type { Protection } from "../host/protection.ts";
 import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
 import { deviceClashes, pagesModule } from "./clash.ts";
+import { conflictAccess, noteBackups, type ConflictAccess } from "./conflict-files.ts";
 import { pages, type PageChange, type Pages, type pageChanged } from "./contract.ts";
 import { deviceJournal } from "./journal.ts";
 
 export interface PagesRuntime extends ObsidianPagesController {
   readonly entry: readonly [Service, unknown];
+  readonly conflicts: ConflictAccess;
   readonly module: Module;
 }
 
@@ -28,15 +30,15 @@ function tellKept(language: "zh" | "en", path: string, others: readonly string[]
   const other = others.map(text => text.trim()).find(Boolean) ?? "";
   const short = other.length > 200 ? other.slice(0, 200) + "…" : other;
   new Notice(language === "zh"
-    ? `《${note}》中你正在输入的这一段刚在别处改过。你的文字留在笔记里，另一个版本已保存在这台设备上${short ? "：\n" + short : "：那边删除了这一段。"}`
+    ? `《${note}》中你正在输入的这一段刚在别处被修改。你的文字留在笔记里，另一个版本已保存在这台设备上${short ? "：\n" + short : "：那边删除了这一段。"}`
     : `The passage of “${note}” that you are typing in was changed elsewhere. Your text stays; the other version is kept on this device${short ? ":\n" + short : ": the passage was deleted there."}`, 15000);
 }
 
 export function createObsidianPages(options: {
   readonly app: App;
+  readonly language: () => "zh" | "en";
   readonly clock: Clock;
   readonly mobile: boolean;
-  readonly language: () => "zh" | "en";
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly origins: OriginTracker;
   readonly protection: Protection;
@@ -46,9 +48,11 @@ export function createObsidianPages(options: {
   const { storage, ...rest } = options;
   const lifetime = new AbortController();
   const clashes = deviceClashes(storage);
+  const backups = noteBackups(options.protection);
   const journal = deviceJournal(storage);
   const controller = createPagesAdapter({
     ...rest,
+    protection: backups.protection,
     signal: lifetime.signal,
     clashes,
     journal,
@@ -61,6 +65,10 @@ export function createObsidianPages(options: {
     ...controller,
     entry: offer<Pages>(pages, controller.service),
     module: pagesModule(clashes),
+    conflicts: conflictAccess({
+      app: options.app, pages: controller.service, clashes, signal: lifetime.signal, now: options.clock.now,
+      check: options.protection.check, backed: backups.backed,
+    }),
     async close() {
       try { await controller.close(); }
       finally { lifetime.abort(); }

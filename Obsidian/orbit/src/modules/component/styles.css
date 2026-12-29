@@ -1,0 +1,346 @@
+@layer orbit.parts {
+  .orbit-block {
+    --orbit-kb: 0px;
+    container-type: inline-size;
+    margin-block: 0 1.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-block[data-orbit-form],
+  .orbit-block[data-orbit-form] > .orbit-root,
+  .orbit-root[data-orbit-form] {
+    --orbit-text: max(16px, var(--font-text-size));
+    --orbit-target: max(44px, calc(var(--orbit-text) * 2));
+    --input-height: var(--orbit-target);
+  }
+
+  .orbit-block[data-orbit-form] > .orbit-root,
+  .orbit-root[data-orbit-form] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75em;
+    padding-block-end: var(--orbit-kb);
+  }
+
+  .orbit-block-says-slot {
+    flex: 1 1 14rem;
+    min-inline-size: 0;
+  }
+
+  .orbit-block-says {
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    color: var(--orbit-soft);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-action-row[data-orbit-button],
+  .orbit-action-row[data-orbit-form-submit] {
+    align-items: center;
+  }
+
+  .orbit-block[data-orbit-form] > .orbit-root > *,
+  .orbit-root[data-orbit-form] > *,
+  .orbit-block[data-orbit-form] .orbit-plain-field-input,
+  .orbit-root[data-orbit-form] .orbit-plain-field-input,
+  .orbit-block[data-orbit-form] .orbit-block-long-control,
+  .orbit-root[data-orbit-form] .orbit-block-long-control {
+    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
+  }
+
+  .orbit-action-row[data-orbit-form-submit][data-kb-open] {
+    position: sticky;
+    inset-block-end: max(var(--orbit-kb), env(safe-area-inset-bottom, 0px));
+    z-index: 2;
+    padding-block: 6px;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-action-row[data-orbit-off] {
+    align-items: baseline;
+    gap: 4px 10px;
+  }
+
+  .orbit-action-row[data-orbit-off] > .orbit-button[data-tone="quiet"],
+  .orbit-block-line.is-wrong > code {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-block-long {
+    display: grid;
+    gap: 3px;
+    min-inline-size: 0;
+  }
+
+  .orbit-block-long-control {
+    min-block-size: var(--orbit-target);
+    border-block-end: 1px solid var(--orbit-edge);
+    font-size: var(--orbit-text);
+  }
+
+  .orbit-block-long-control:focus-within {
+    border-block-end-color: var(--orbit-here);
+    box-shadow: 0 1px 0 var(--orbit-here);
+  }
+
+  .orbit-block-long-control[data-locked] {
+    border-block-end-style: dashed;
+    border-block-end-color: var(--orbit-line);
+    box-shadow: none;
+  }
+
+  .orbit-block-long-control[data-wrong] {
+    border-block-end-color: var(--orbit-crit);
+  }
+
+  .orbit-block-title {
+    margin-block: 0 0.3em;
+    font-weight: 600;
+    color: var(--orbit-ink);
+  }
+
+  .orbit-block-below {
+    margin-block: 0.4em 0;
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
+  }
+
+  .orbit-block-summary {
+    margin-block: 0 0.5em;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-block-lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: orbit-block-line;
+  }
+
+  .orbit-block-line {
+    position: relative;
+    padding-inline-start: 2.2em;
+    counter-increment: orbit-block-line;
+  }
+
+  .orbit-block-line::before {
+    content: counter(orbit-block-line);
+    position: absolute;
+    inset-inline-start: 0;
+    inline-size: 1.4em;
+    text-align: end;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.85em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-block-line > code {
+    font-family: var(--font-monospace);
+    font-size: var(--orbit-side);
+    line-height: 1.65;
+    color: var(--orbit-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-block-line > code > em {
+    font-style: normal;
+    text-decoration: underline wavy var(--orbit-crit) 1px;
+    text-underline-offset: 0.28em;
+  }
+
+  .orbit-block-why {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25em 0.9em;
+    padding-block: 0.1em 0.5em;
+  }
+
+  .orbit-block-why-text {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-block-fix {
+    min-block-size: 28px;
+    padding: 0.1em 0.65em;
+    border-radius: var(--radius-s);
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-side);
+    cursor: pointer;
+  }
+
+  .orbit-block-fix:hover {
+    background: var(--background-modifier-hover);
+  }
+
+  .orbit-block-skipped {
+    padding-block-start: 0.25em;
+  }
+
+  .orbit-component-context {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-component-fact[data-tone="late"] {
+    color: var(--orbit-crit);
+  }
+
+  .orbit-component-fact[data-tone="blocked"] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-component-tick {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.05em;
+    block-size: 1.05em;
+    border: 1.5px solid var(--orbit-soft);
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--orbit-ground);
+    cursor: pointer;
+    position: relative;
+  }
+
+  .orbit-component-tick::after {
+    content: "";
+    position: absolute;
+    inset: -9px;
+  }
+
+  .orbit-component-tick[data-still],
+  .orbit-component-tick[data-blocked] {
+    cursor: default;
+    opacity: 0.65;
+  }
+
+  .orbit-component-tick[data-done] {
+    background: var(--orbit-here);
+    border-color: var(--orbit-here);
+    color: var(--orbit-ground);
+  }
+
+  .orbit-component-tick > svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .callout[data-callout="multi-column"] {
+    padding: 0 !important;
+    background: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .callout[data-callout="multi-column"] > .callout-title {
+    display: none !important;
+  }
+
+  .callout[data-callout="multi-column"] > .callout-content {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) !important;
+    gap: 1em !important;
+    padding: 0 !important;
+  }
+
+  .callout[data-callout="multi-column"] > .callout-content > * {
+    margin: 0 !important;
+  }
+
+  .orbit-block-vote {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    padding-block: 0.75rem;
+    padding-inline-start: calc(0.875rem + 1px);
+    border-inline-start: 1px solid var(--orbit-line);
+    min-inline-size: 0;
+  }
+
+  .orbit-block-vote[data-state="open"] {
+    border-inline-start-color: var(--orbit-here);
+  }
+
+  .orbit-block-vote[data-state="decided"] {
+    border-inline-start-color: var(--orbit-good, var(--orbit-here));
+  }
+
+  .orbit-block-vote[data-archived-note="true"] {
+    gap: 0.25rem;
+    opacity: 0.8;
+  }
+
+  .orbit-block-vote-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    min-inline-size: 0;
+  }
+
+  .orbit-block-vote-question {
+    margin: 0;
+    font-size: calc(var(--orbit-text) * 1.06);
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--orbit-ink);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-block-vote-state {
+    font-size: var(--orbit-side);
+    line-height: 1.4;
+    color: var(--orbit-soft);
+    white-space: nowrap;
+  }
+
+  .orbit-block-vote-state[data-state="decided"] {
+    color: var(--orbit-here);
+    font-weight: 500;
+  }
+
+  .orbit-block-vote-facts {
+    margin: 0;
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    color: var(--orbit-soft);
+    overflow-wrap: anywhere;
+  }
+
+  @container (max-width: 480px) {
+    .orbit-block-vote {
+      --orbit-target: max(44px, calc(var(--orbit-text) * 2));
+      padding-inline-start: calc(0.75rem + 1px);
+    }
+
+    .orbit-block-vote-state {
+      white-space: normal;
+    }
+  }
+
+  @media (pointer: coarse) {
+    .orbit-block-fix {
+      min-block-size: 44px;
+    }
+
+    .orbit-component-tick::after {
+      inset: -14px;
+    }
+  }
+
+  @media print {
+    .orbit-block {
+      break-inside: avoid;
+    }
+  }
+}

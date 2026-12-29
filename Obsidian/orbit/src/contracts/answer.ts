@@ -27,11 +27,11 @@ export type Placement = Of<typeof placement>;
 export type NotePlacement = Extract<Placement, { how: "below" | "instead" }>;
 
 export const keptWhys = {
-  close: { zh: "末尾已补上结束行。请先核对将写入笔记的文字。", en: "Orbit added the closing line shown below. Review the text before inserting it." },
+  close: { zh: "末尾已补上结束行。请先核对将写入笔记的文字。", en: "Orbit added the closing line shown below. Check the text before inserting it." },
   unsafe: { zh: "无法安全地补全这段文字。请复制回答后手动编辑。", en: "Orbit can’t safely complete this text. Copy the answer and edit it by hand." },
   asks: { zh: "由你决定是否用它替换原文", en: "You decide whether it replaces the passage" },
   changed: { zh: "提问之后这段原文已有修改，回答没有写入", en: "The passage has changed since the question, so the answer was not written" },
-  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is not certain any more which passage the question was about, so the answer was not written" },
+  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is no longer certain which passage the question was about, so the answer was not written" },
   gone: { zh: "找不到提问时的那段原文，回答没有写入", en: "The passage of the question can’t be found, so the answer was not written" },
   private: { zh: "回答用到了私密内容，这里别人可能看到，所以没有自动写入；是否写入由你决定", en: "It draws on something private, and others may be able to read this place, so it was not written by itself; you decide" },
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
@@ -133,7 +133,7 @@ export const confirmAnswer = operation({
   does: "reach",
   agent: "never",
   name: { zh: "确认回答是否在笔记里", en: "Confirm whether the answer is in the note" },
-  what: { zh: "只有本人查看笔记后才能确认写入或撤销的结果。不会改动笔记。", en: "Only the person who checked the note can settle an uncertain write or removal. This does not edit the note." },
+  what: { zh: "只有本人查看笔记后才能确认写入或撤销的结果。不会修改笔记。", en: "Only the person who checked the note can settle an uncertain write or removal. This does not edit the note." },
   input: shape({ request, seen: text(80, { zh: "查看时的回答和笔记版本", en: "The answer and note versions that were checked" }), present: flag({ zh: "回答是否在笔记里", en: "Is the answer in the note?" }) }),
   says: ({ present }, language) => language === "zh" ? present ? "确认回答已在笔记里" : "确认笔记里没有回答" : present ? "Confirm the answer is there" : "Confirm the answer is absent",
   refuses: answerRefusals,
@@ -169,7 +169,7 @@ export interface Draft {
   readonly text: string;
   read(packet: ContextPacket): void;
   say(whole: string): void;
-  finish(): Promise<Why | null>;
+  finish(stillShared?: () => boolean): Promise<Why | null>;
 }
 const temporary = new Set(["busy", "no-note", "off", "not-saved", "not-allowed", "stale", "failed", "cancelled", "being-undone"]);
 export const canRetryUndo = (code: string): boolean => temporary.has(code);

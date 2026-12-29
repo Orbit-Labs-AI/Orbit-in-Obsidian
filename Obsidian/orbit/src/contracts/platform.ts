@@ -1,5 +1,6 @@
-import type { Feature, Json, Name, Options, Service } from "../kernel/index.ts";
+import type { Feature, Name, Service } from "../kernel/index.ts";
 import type * as services from "./services.ts";
+import type { OutsideReply, OutsideRequest } from "./tool.ts";
 
 export type HostPlatform = "mac" | "windows" | "linux" | "tablet" | "phone";
 
@@ -31,7 +32,7 @@ const appSave = {
   kind: "another way",
   says: {
     en: "Orbit keeps a second local copy of new records until the next start because a power cut can undo the last save.",
-    zh: "断电可能使最后一次保存失效，因此 Orbit 会在本机另存一份新记录，等下次启动时核对。",
+    zh: "断电可能使最后一次保存失效，因此 Orbit 会在这台设备上另存一份新记录，等下次启动时核对。",
   },
 } as const;
 
@@ -46,16 +47,17 @@ const desktopCommand = {
 } as const;
 
 export const platformSupport = {
+  privateFiles: { feature: "store.atomic-staging", name: { en: "Private attachments", zh: "私密附件" }, platforms: "all" },
   files: { feature: "host.safe-path", name: { en: "Vault files", zh: "仓库文件" }, platforms: "all" },
+  noteLinks: { feature: "lint.links", name: { en: "Links between notes", zh: "笔记之间的链接" }, platforms: "all" },
   pages: { feature: "docmodel.patch", name: { en: "Edit a note", zh: "编辑笔记" }, platforms: "all" },
   disk: {
     feature: "host.atomic-write", name: { en: "Save records", zh: "保存记录" },
     platforms: { windows: appSave, mobile: appSave },
   },
-  privateFiles: { feature: "guard.private-folder", name: { en: "Private files", zh: "私密文件" }, platforms: "all" },
-  local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "本机草稿" }, platforms: "all" },
-  wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查更改" }, platforms: "all" },
-  surroundings: { feature: "ui.language", name: { en: "Window preferences", zh: "窗口偏好" }, platforms: "all" },
+  local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "这台设备的草稿" }, platforms: "all" },
+  wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查修改" }, platforms: "all" },
+  surroundings: { feature: "ui.language", name: { en: "Window settings", zh: "窗口设置" }, platforms: "all" },
   banners: {
     feature: "notify.system-banners", name: { en: "System notifications", zh: "系统通知" },
     platforms: { mobile: { kind: "another way", says: {
@@ -65,12 +67,12 @@ export const platformSupport = {
   },
   themes: { feature: "ui.look", name: { en: "Obsidian themes", zh: "Obsidian 主题" }, platforms: "all" },
   secrets: { feature: "config.no-secrets", name: { en: "Secure key storage", zh: "安全密钥存储" }, platforms: "all" },
-  workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台任务" }, platforms: "all" },
+  workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台工作" }, platforms: "all" },
   clipboard: {
     feature: "comment.copy", name: { en: "Copy to the clipboard", zh: "复制到剪贴板" },
     platforms: { mobile: { kind: "another way", says: {
       en: "If this device cannot copy the formatting, choose Copy text.",
-      zh: "如果本机无法复制格式，请选择“复制纯文本”。",
+      zh: "如果这台设备无法复制格式，请选择“复制纯文本”。",
     } } },
   },
   saveAs: {
@@ -91,21 +93,21 @@ export const platformSupport = {
     feature: "host.offline-default", name: { en: "Network access", zh: "网络访问" },
     platforms: { mobile: { kind: "another way", says: {
       en: "If this device cannot stream a reply, Orbit shows it when it finishes.",
-      zh: "如果本机不支持流式接收，Orbit 会在回复完整到达后显示。",
+      zh: "如果这台设备不支持流式接收，Orbit 会在回复完整到达后显示。",
     } } },
   },
   web: {
     feature: "host.safe-fetch", name: { en: "Link previews", zh: "链接预览" },
     platforms: { mobile: { kind: "another way", says: {
       en: "Obsidian cannot check every redirect here, so previews load only when you tap.",
-      zh: "本机无法检查每一次跳转，因此只有你点按后才会加载预览。",
+      zh: "这台设备无法检查每一次跳转，因此只有你点按后才会加载预览。",
     } } },
   },
   processes: {
     feature: "agent.programs", name: { en: "External programs", zh: "外部程序" },
     platforms: { mobile: { kind: "another way", says: {
       en: "Use the web agent here, or ask your computer to run an external program.",
-      zh: "在这里使用联网智能体，或请自己的电脑运行外部程序。",
+      zh: "在这里使用联网 Agent，或请自己的电脑运行外部程序。",
     } } },
   },
   vaultHistory: {
@@ -119,11 +121,12 @@ export const platformSupport = {
     feature: "sync.method-choice", name: { en: "Git backup", zh: "Git 备份" },
     platforms: { mobile: { kind: "another way", says: {
       en: "There is no Git backup unless your computer receives this vault through Obsidian Sync or a shared folder.",
-      zh: "如果没有自己的电脑通过 Obsidian 同步或共享文件夹接收这个仓库，就无法用 Git 备份。",
+      zh: "如果没有自己的电脑通过 Obsidian Sync 或共享文件夹接收这个仓库，就无法用 Git 备份。",
     } } },
   },
   cli: { feature: "host.cli-request", name: { en: "Command line", zh: "命令行" }, platforms: desktopCommand },
   unknown: { feature: "host.unknown-outcome", name: { en: "Check a late reply", zh: "核对延迟回复" }, platforms: desktopCommand },
+  release: { feature: "metrics.overview", name: { en: "Orbit version", zh: "Orbit 版本" }, platforms: "all" },
   link: { feature: "host.uri-open", name: { en: "Open an Orbit link", zh: "打开 Orbit 链接" }, platforms: "all" },
 } as const satisfies Record<Capability, Support>;
 
@@ -139,18 +142,39 @@ export const mobileBackupUnknown: Name = {
   zh: "尚未收到这个仓库的 Git 备份回执。",
 };
 
-export type CommandRequest = Pick<Options, "key" | "expect" | "dry"> & {
-  readonly operation: string;
-  readonly input: Json;
-};
+export interface CommandRequest {
+  readonly vault: string;
+  readonly digest: string;
+  readonly deadline: number;
+  readonly request: OutsideRequest;
+}
 
-export type CommandReply =
-  | { readonly ok: true; readonly result: Json }
-  | { readonly ok: false; readonly code: string; readonly error: string };
+export type CommandReply = OutsideReply;
+export type CommandQuery = { readonly request: string } | { readonly became: string };
+
+export function outsideRequest(value: unknown): OutsideRequest | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || Object.keys(value).some(key => !["operation", "input", "key", "expect", "dry"].includes(key))) return null;
+  const { operation, input = {}, key, expect, dry } = value as Partial<OutsideRequest>;
+  if (typeof operation !== "string" || !/^[a-z][a-z0-9.-]{0,199}$/.test(operation)
+    || key !== undefined && (typeof key !== "string" || !key || key.length > 300)
+    || dry !== undefined && typeof dry !== "boolean"
+    || expect !== undefined && (!Array.isArray(expect) || expect.some(item => typeof item !== "string"))) return null;
+  return { operation, input, ...(key !== undefined && { key }), ...(expect !== undefined && { expect }), ...(dry !== undefined && { dry }) };
+}
 
 export const commandLine = {
   id: "orbit:request",
   maxBytes: 1_048_576,
+  waitMs: 120_000,
+  lateMs: 60_000,
+  ready: "orbit:complete",
+  declined: "orbit:rejected",
+  pending: "orbit:pending",
+  disabled: {
+    en: "Orbit tools are off. Enable Tools in this vault before sending a request.",
+    zh: "Orbit 工具已关闭。请在这个仓库中启用工具后再发送请求。",
+  },
   unknown: {
     en: "Orbit has not replied. Check the result in Obsidian before repeating a change.",
     zh: "Orbit 尚未回复。请先在 Obsidian 中核对结果，再决定是否重复操作。",

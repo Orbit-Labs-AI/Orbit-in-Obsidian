@@ -1,6 +1,6 @@
 import { switchModule } from "../../kernel/index.ts";
 import type { Finding, ModuleState, PageId, SettingsStay, SettingsTab } from "../../contracts/config.ts";
-import { asWritten, Button, component, derived, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
+import { asWritten, Button, component, derived, h, insteadOn, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, worksOn, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
 import { featureOf, finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
 import type { Reason, Trouble } from "./finds.ts";
 import { readExplain, SettingRowView } from "./rows.ts";
@@ -11,18 +11,17 @@ const words = {
   hint: ["找一项设置，或说说哪里不对", "Find a setting, or say what is wrong"],
   none: ["没有找到。换个说法，或者说说哪里不对。", "Nothing found. Try other words, or say what is wrong."],
   former: ["以前的设置：{name}", "A former setting: {name}"],
-  computer: ["{name}：只能在电脑上设置", "{name}: only on a computer"],
   feature: ["功能", "Feature"],
   off: ["功能，已停用", "Feature, off"],
   why: ["{name}？找出原因", "{name}? Find the cause"],
   unchecked: ["没有找到原因。", "No cause was found."],
   done: ["改好了。", "Done."],
-  unknown: ["没有找到原因。这些都看过：", "No cause was found. This was looked at:"],
-  mended: ["改好了。如果问题还在，这些也看过：", "Done. If it still happens, this was looked at too:"],
+  unknown: ["没有找到原因，已检查以下项目：", "No cause was found. Checked:"],
+  mended: ["已修复。如果问题仍在，以下项目也已检查：", "Fixed. If the issue persists, these were also checked:"],
   looking: ["正在查找原因…", "Looking for the cause…"],
-  failed: ["没能找完原因。", "The cause could not be looked for."],
-  perhaps: ["也许在找", "Perhaps you look for"],
-  view: ["查看", "Show it"],
+  failed: ["未能完成原因排查。", "Could not finish checking for the cause."],
+  perhaps: ["你可能在找", "You might be looking for"],
+  view: ["查看", "View"],
 } satisfies Record<string, Words>;
 const filled = ([zh, en]: Words, [a, b]: Words): Words => [zh.replace("{name}", a), en.replace("{name}", b)];
 
@@ -60,8 +59,7 @@ const Cause = component({
     else if ("setting" in by) {
       const setting = settings.find(({ id }) => id === by.setting)!;
       if (by.to === null) {
-        const { page, advanced } = levelOf(setting);
-        return tab.open(advanced ? [page.id, `${page.id}.advanced`] : [page.id], setting.id);
+        return tab.open([levelOf(setting).page.id], setting.id);
       }
       const target = targetScopeOf(setting, stay.workspace);
       if (!target.writable || readExplain(stay, setting).locked) return look();
@@ -106,7 +104,7 @@ const Results = component({
     shown = typed;
     ui.life.after(0, () => tab.settle());
   });
-  const go = (page: PageId, advanced = false, row?: string) => () => tab.open(advanced ? [page, `${page}.advanced`] : [page], row);
+  const go = (page: PageId, row?: string) => () => tab.open([page], row);
   const one = (hit: Exclude<Hit, { kind: "complaint" | "setting" }>): Child => {
     switch (hit.kind) {
       case "page": return h(SettingFound, { key: "page:" + hit.of.id, where: toWords(hit.of.name), onOpen: go(hit.of.id), note: asWritten(around.pages().get(hit.of.id) ?? "") });
@@ -124,8 +122,12 @@ const Results = component({
     for (const hit of hits) if (hit.kind === "setting") { const { page, advanced } = levelOf(hit.of), key = `${page.id}${advanced ? ".advanced" : ""}`; groups.set(key, [...groups.get(key) ?? [], hit.of]); }
     return [...groups].map(([key, all]) => {
       const { page, advanced } = levelOf(all[0]!), [zh, en] = toWords(page.name);
-      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, advanced, all[0]!.id) },
-        ...all.map((of): Child => matchesWhen(of.when, around.env()) ? h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) }) : h(SettingItemRow, { key: of.id, name: filled(words.computer, toWords(of.name)) })));
+      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, all[0]!.id) },
+        ...all.map((of): Child => {
+          if (matchesWhen(of.when, around.env())) return h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) });
+          const on = of.when?.device ?? "computer", detail = insteadOn(of.feature, on);
+          return h(SettingItemRow, { key: of.id, icon: on === "computer" ? "monitor" : "smartphone", name: worksOn({ name: toWords(of.name), on }), ...detail && { notes: [detail] } });
+        }));
     });
   };
   const found = (typed: string): Child => {

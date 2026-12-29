@@ -8,10 +8,11 @@ import { archiveTask, cancelTask, createTask, deleteTask, finishTask, tasks, typ
 import { contract, implement, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { changedBetween, patchBetween, rebase, startOf, unsupportedIn, viewOf } from "../../../src/modules/board/views.ts"
+import { phoneInboxLine, viewBeside } from "../../../src/modules/board/view/views.ts"
 import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { data, type Data } from "./world.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -22,7 +23,7 @@ const beside: readonly Module[] = [
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
 
 async function desk(Kind: typeof Alone = Alone, person = "ada") {
-  const world = new World(7), device = new Kind(world, [projectMod, taskMod, ...beside, board], person), orbit = await device.open()
+  const world = new World(7), device = new Kind(world, [projectMod, anchor, taskMod, ...beside, board], person), orbit = await device.open()
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey
   return { world, device, orbit, me: orbit.me, make }
@@ -32,7 +33,7 @@ async function teamPair() {
   const world = new World(11), hub = new Hub(world)
   const pair: { readonly name: string; readonly device: Member; readonly orbit: Orbit }[] = []
   for (const name of ["ada", "bob"]) {
-    const device = new Member(world, [projectMod, taskMod, ...beside, board], name), orbit = await device.open()
+    const device = new Member(world, [projectMod, anchor, taskMod, ...beside, board], name), orbit = await device.open()
     await world.finish(orbit.part("board").start())
     pair.push({ name, device, orbit })
   }
@@ -454,7 +455,7 @@ test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent
 test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", async () => {
   const world = new World(7), hidden = new Set<string>(), title = { en: "Access", zh: "权限" }, of = contract({ id: "access", name: title, what: title, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => !by.agent || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
-  const device = new Member(world, [projectMod, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
+  const device = new Member(world, [projectMod, anchor, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0]!
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Quiet" })), top = await make({ title: "Top", project }), middle = await make({ title: "Middle", parent: top }), leaf = await make({ title: "Leaf", parent: middle })
@@ -537,4 +538,24 @@ test("saved views and board.list stay responsive on 2,000 tasks", async () => {
   const sorted = [...samples].sort((a, b) => a - b)
   const median = sorted[Math.floor(sorted.length / 2)]!
   ok(median < 250, `expected board.list median < 250 ms on 2,000 tasks, got ${median.toFixed(1)} ms`)
+})
+
+test("saved-view visibility moves to Page.beside when unchanged and phone waiting inbox moves to Page.more", { tags: ["board.shared-views"] }, async () => {
+  const from = await desk(Member), { world, me } = from
+  const sharedKey = (await world.finish(me.call(createView, { name: "Sprint", view: { layout: "list" }, shared: true }))).out.view
+  const ownKey = (await world.finish(me.call(createView, { name: "Mine", view: { layout: "list" }, shared: false }))).out.view
+  const { board, close } = await open(from, { start: sharedKey })
+  deepStrictEqual(viewBeside(board), ["已共享", "Shared"])
+  board.set({ layout: "columns" })
+  strictEqual(viewBeside(board), undefined)
+  board.opened.select(ownKey)
+  await world.run()
+  deepStrictEqual(viewBeside(board), ["仅自己", "Only for me"])
+  board.inboxWaiting.value = 3
+  strictEqual(phoneInboxLine(board), null)
+  const phoneBoard = Object.assign(Object.create(Object.getPrototypeOf(board)), board, { phone: { value: true } })
+  const line = phoneInboxLine(phoneBoard)
+  ok(line && line.id === "board.inbox" && line.icon === "inbox")
+  deepStrictEqual(line.label, ["3 项等你处理", "3 wait for you"])
+  close()
 })

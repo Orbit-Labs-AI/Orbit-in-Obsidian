@@ -88,6 +88,17 @@ try {
   assert.equal(account.login, "alice");
   await hand.until("issue titles", () => document.querySelector(".orbit-list-line[data-kind=row]"));
   await capture("list");
+  await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-title button")!.click());
+  await hand.until("the title offers this repository and project", repo =>
+    document.querySelector('[data-line="forge.repository.0"]')?.textContent?.includes(repo) &&
+    document.querySelector('[data-line="forge.project.0"]')?.textContent?.includes("Reading room"), repo);
+  await hand.key("Escape", "Escape", 27);
+  await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-more button")!.click());
+  await hand.until("search, state, repository and account actions", () => ["page.find", "forge.state.merged", "forge.add", "forge.disconnect"].every(id => document.querySelector(`[data-line="${id}"]`)));
+  await hand.run(() => document.querySelector<HTMLElement>('[data-line="forge.state.merged"]')!.click());
+  await hand.until("filtered list", () => document.querySelector(".orbit-page-narrowed") && !document.querySelector(".orbit-menu"));
+  await hand.run(() => document.querySelector<HTMLElement>(".orbit-page-narrowed button")!.click());
+  await hand.until("clearing restores the issues", () => !document.querySelector(".orbit-page-narrowed") && document.querySelector(".orbit-list-line[data-kind=row]"));
   await hand.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus());
   await hand.key("Enter", "Enter", 13);
   await hand.until("conversation", () => document.body.innerText.includes("Could we cover the keyboard shortcut"));
@@ -116,6 +127,21 @@ try {
     const { out } = await orbit.me.call(orbit.named("task.list"), { in: "all" });
     return out.tasks.some((row: any) => row.title === "orbit/tools#1");
   });
+  await hand.key("Escape", "Escape", 27);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 840, deviceScaleFactor: 1, mobile: false });
+  await hand.run(async () => {
+    const { app } = window as any;
+    app.vault.setConfig("settingsPopoutWindow", false);
+    const { orbit } = app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("config.open"), { page: "github" });
+  });
+  await hand.until("GitHub settings show the account without the key", () => {
+    const text = document.body.innerText;
+    return text.includes("@alice") && text.includes("github.com") && text.includes("断开连接") && !text.includes("synthetic-first-entry");
+  });
+  await hand.until("the settings page has finished sliding into view", () =>
+    document.getAnimations().every(animation => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity));
+  await hand.picture("settings");
   assert.ok(fake.requests.every(req => req.user === "alice"));
   assert.equal(session.host.consoleErrors.length, 0);
 } catch (error) {

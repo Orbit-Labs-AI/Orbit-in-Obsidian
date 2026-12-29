@@ -1,5 +1,5 @@
 import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
-import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { implement, personSettings, resolveConflict, settings, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { effects } from "./effects.ts";
 
 const yes: May = { yes: true };
@@ -41,7 +41,20 @@ function guard(context: Context): Guard {
   function check(by: By, changes: readonly Change[], restores: boolean): May {
     const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
     let ask: ReturnType<typeof effects> | undefined;
+    let notice: Words | undefined;
     for (const change of changes) {
+      if (change.in === settings.id && !actor.solo) {
+        const at = change.id.indexOf("@");
+        if (at < 0) {
+          if (!actor.maintains) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
+        } else {
+          const own = personSettings(change.id.slice(0, at), false, actor.person);
+          if (!own || change.id !== own && change.id !== own + "/private") return {
+            yes: false, code: "not-allowed", says: { en: "Only the person concerned can change personal settings.", zh: "只有本人可以修改个人设置。" },
+          };
+        }
+        continue;
+      }
       const entry = rules.get(change.in);
       if (entry === null) return ambiguous;
       if (!entry || entry.rule.of.place === "device") continue;
@@ -50,12 +63,18 @@ function guard(context: Context): Guard {
       ask ??= effects(context, changes, actor);
       const answer = ask(rule, change);
       if (answer instanceof Promise) void answer.catch(report);
-      if (answer?.yes === true) continue;
+      if (answer?.yes === true) {
+        if (answer.notice === undefined) continue;
+        if (typeof answer.notice === "object" && answer.notice !== null && typeof answer.notice.en === "string" && typeof answer.notice.zh === "string") {
+          notice ??= answer.notice;
+          continue;
+        }
+      }
       if (answer?.yes === false && typeof answer.code === "string" && typeof answer.says?.en === "string" && typeof answer.says.zh === "string") return answer;
       report(new Error(`Invalid rule answer for ${change.in}`));
       return waiting;
     }
-    return yes;
+    return notice ? { yes: true, notice } : yes;
   }
 
   let checked: { changes: readonly Change[]; by: By; answer: May } | undefined;

@@ -2,6 +2,16 @@ import type { Page, PageId } from "../../contracts/config.ts";
 
 declare const ORBIT_USAGE: unknown;
 
+const archiveList: NonNullable<Page["advanced"]>[number] = {
+  "of": [
+    "lifecycle.archive-folder",
+    "lifecycle.archive-days",
+    "lifecycle.attachment-lists"
+  ],
+  "zh": "归档和附件清单",
+  "en": "archives and attachment lists"
+};
+
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
@@ -63,6 +73,14 @@ export const PAGES: readonly Page[] = [
           "zh": "窗口",
           "en": "Window"
         }
+      },
+      {
+        "id": "work",
+        "level": "advanced",
+        "name": {
+          "zh": "任务和决策",
+          "en": "Tasks and decisions"
+        }
       }
     ],
     "advanced": [
@@ -86,6 +104,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "日历标不标节假日",
         "en": "whether the calendar marks holidays"
+      },
+      {
+        "of": [
+          "detail.open-notes"
+        ],
+        "zh": "从条目打开的笔记用哪个标签页",
+        "en": "which tab a note opens in"
       }
     ]
   },
@@ -159,6 +184,13 @@ export const PAGES: readonly Page[] = [
     "advanced": [
       {
         "of": [
+          "guard.private-sort"
+        ],
+        "zh": "是否在这台设备上整理 Git 忽略文件",
+        "en": "whether to sort Git-ignored files on this device"
+      },
+      {
+        "of": [
           "git."
         ],
         "zh": "这台设备上 Git 的检查间隔、分支和程序",
@@ -181,13 +213,7 @@ export const PAGES: readonly Page[] = [
         "zh": "文件怎样列出",
         "en": "how files are listed"
       },
-      {
-        "of": [
-          "lifecycle."
-        ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
-      },
+      archiveList,
       {
         "of": [
           "document.",
@@ -257,13 +283,7 @@ export const PAGES: readonly Page[] = [
         "zh": "读取哪些文件夹",
         "en": "which folders are read"
       },
-      {
-        "of": [
-          "lifecycle."
-        ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
-      },
+      archiveList,
       {
         "of": [
           "property.",
@@ -298,6 +318,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
+      },
+      {
+        "of": [
           "diagram."
         ],
         "zh": "示意图",
@@ -323,6 +350,24 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "评论",
           "en": "Comments"
+        }
+      },
+      {
+        "id": "reviews",
+        "level": "advanced",
+        "module": "review",
+        "name": {
+          "zh": "审阅",
+          "en": "Reviews"
+        }
+      },
+      {
+        "id": "citations",
+        "level": "advanced",
+        "module": "cite",
+        "name": {
+          "zh": "文献引用",
+          "en": "Citations"
         }
       },
       {
@@ -373,10 +418,24 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "review.free-properties"
+        ],
+        "zh": "哪些属性不影响审阅",
+        "en": "properties that can change after approval"
+      },
+      {
+        "of": [
           "card."
         ],
         "zh": "链接卡片的样子",
         "en": "how link cards look"
+      },
+      {
+        "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
       },
       {
         "of": [
@@ -446,10 +505,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "calendar.reminders-in"
+          "calendar.reminder-count"
         ],
-        "zh": "我的提醒放在哪里",
-        "en": "where my reminders stand"
+        "zh": "状态栏里的提醒数量",
+        "en": "the reminder count in the status bar"
       }
     ]
   },

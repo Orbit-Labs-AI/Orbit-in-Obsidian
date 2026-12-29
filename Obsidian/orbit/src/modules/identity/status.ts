@@ -20,16 +20,16 @@ export function drawStatus(
   reads: IdentityReads,
   unanswered: Unanswered,
   language: Host["language"] | undefined,
-): (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => void {
+): (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => (() => void) | undefined {
   return (stay, show) => {
     const update = () => {
       const words = pending(reads.here(), unanswered);
       show(words ? { words: stay.say({ zh: words[0], en: words[1] }), tone: "attention" } : { words: "" });
     };
-    if (language) stay.leaving(language.subscribe(update));
-    else update();
+    if (!language) update();
     stay.on(identityChanged, update);
     stay.live(known, {}, update);
     stay.live(devices, {}, update);
+    return language?.subscribe(update);
   };
 }

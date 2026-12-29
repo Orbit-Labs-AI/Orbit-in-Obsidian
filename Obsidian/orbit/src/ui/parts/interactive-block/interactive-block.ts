@@ -50,7 +50,7 @@ const KIND_WORDS: Readonly<Record<BlockKind, Words>> = {
 export const InteractiveBlock = component({
   id: "interactive-block",
   name: ["交互块", "Interactive block"],
-  purpose: ["嵌入笔记或讨论里等待确认或展示变化的结构化区块：上下两条细线、Agent 标记与名称、末尾操作、离线与错态回退、导出冻结快照。", "Inline block for notes and threads with one hairline above and one below, the agent's sign and name, actions at the end, offline and error fallbacks, and frozen export view."],
+  purpose: ["嵌入笔记或讨论里等待确认或展示变化的结构化块：上下两条细线、Agent 标记与名称、末尾操作、离线与错态回退、导出静态快照。", "Inline block for notes and threads with one hairline above and one below, the agent's sign and name, actions at the end, offline and error fallbacks, and static export view."],
   props: {
     kind: s.choice("approval", "decision", "link", "view", "form"),
     title: s.words(),
@@ -71,7 +71,7 @@ export const InteractiveBlock = component({
     children: s.optional(s.slot()),
   },
   words: {
-    waiting: ["等待批准", "Waiting approval"],
+    waiting: ["等待批准", "Waiting for approval"],
     streaming: ["正在生成…", "Streaming…"],
     applied: ["已应用", "Applied"],
     rejected: ["已拒绝", "Rejected"],
@@ -124,7 +124,7 @@ export const InteractiveBlock = component({
 
   const drawStateMark = () => {
     if (blockState === "streaming") return createElement(StateMark, { state: "running", label: stateLabel ?? ["正在生成…", "Streaming…"] });
-    if (blockState === "waiting") return createElement(StateMark, { state: "waiting", label: stateLabel ?? ["等待批准", "Waiting approval"] });
+    if (blockState === "waiting") return createElement(StateMark, { state: "waiting", label: stateLabel ?? ["等待批准", "Waiting for approval"] });
     if (blockState === "applied") return createElement(StateMark, { state: "done", label: stateLabel ?? ["已应用", "Applied"] });
     if (blockState === "rejected") return createElement(StateMark, { state: "canceled", label: stateLabel ?? ["已拒绝", "Rejected"] });
     if (blockState === "offline") return createElement(Chip, { label: stateLabel ?? ["离线副本", "Offline copy"] });

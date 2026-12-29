@@ -1,7 +1,8 @@
 import {
   CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, proposals, standing, updateDecision, wordingOf,
-  type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
+  type Cast, type NoteOperation, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
+import { ensureFile } from "../../contracts/document.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
@@ -11,7 +12,7 @@ import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
-type Writes = Omit<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions" | "openDecisions">;
+type Writes = Omit<Implementation<typeof decisionModule>["operations"], "decisionHistory" | "discardDecisionDraft" | "getDecision" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "listDecisions" | "openDecisions" | "purgeDecisionDraft" | "restoreDecisionDraft" | NoteOperation>;
 const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refusal(code, decisionRefusals[code]); };
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
@@ -43,7 +44,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
   if (!by.solo && !known(by.person)) return denied("unknown-person");
   if (change.is === "create") {
     const { set } = change;
-    if (set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
+    if (by.solo && set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
   } else {
     const row = change.before, field = change.is === "change" ? change.field : "archived";
     const personal = field === "ballots" || field === "objections";
@@ -204,8 +205,8 @@ function checkSteps(tx: Tx, row: Decision, { start = [], cancel = [], assign = [
     if (field) {
       const status = statuses[task.status];
       throw new Refusal("task-changed", {
-        zh: `任务的${field[0]}已变更，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
-        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Review it before deciding.`,
+        zh: `任务的${field[0]}已修改，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
+        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Check it before deciding.`,
       });
     }
     return now;
@@ -282,13 +283,24 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
       if (wordingOf(next) === wording) refuse("reworded");
       return said(decision);
     },
-    createDecision(tx, { question, options, waiting, closes, priority, ...rest }) {
+    createDecision(tx, { question, options, waiting, closes, priority, sourceNote, open, ...rest }) {
+      if (open && !team) refuse("not-voting");
       for (const earlier of rest.replaces ?? []) read(tx, earlier);
+      if (sourceNote) {
+        const { file } = tx.do(ensureFile, { path: sourceNote });
+        rest.related = [...new Set([...rest.related ?? [], file])];
+      }
       const added = alternatives(device, options ? { options: { add: options } } : {});
-      const key = tx.create(decisions, { several: false, own: false, majority: false, ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
+      const key = tx.create(decisions, {
+        several: false, own: false, majority: false, ...rest,
+        question: question.trim(), options: added.options.add, points: added.points.add,
+        archived: false, priority: priority ?? "none", closes: until(closes),
+        ...open && { asked: tx.now },
+      });
       const row = tx.need(decisions, key);
       checkRules(row, team);
       check(row, added);
+      if (open) ready(row, tx.now);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
       return said(key);
     },

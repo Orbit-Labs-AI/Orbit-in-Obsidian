@@ -29,11 +29,6 @@
     cursor: default;
   }
 
-  .orbit-switch-reset {
-    display: inline-flex;
-    align-items: center;
-  }
-
   .orbit-switch-control {
     grid-column: 2;
     grid-row: 1;
@@ -46,43 +41,32 @@
     cursor: pointer;
   }
 
-  .orbit-switch:is([data-locked], [data-busy]) > .orbit-switch-control {
-    cursor: default;
-  }
-
   .orbit-switch-track {
     position: relative;
     display: block;
     inline-size: 38px;
     block-size: 22px;
-    border: 1.5px solid var(--orbit-soft);
     border-radius: 999px;
-    background: var(--orbit-ground);
-    transition: background-color var(--orbit-quick), border-color var(--orbit-quick);
+    background: var(--orbit-pen);
+    transition: background-color var(--orbit-quick);
   }
 
   .orbit-switch[data-on] .orbit-switch-track {
-    border-color: var(--orbit-here);
     background: var(--orbit-here);
-  }
-
-  .orbit-switch[data-locked] .orbit-switch-track {
-    opacity: 0.6;
   }
 
   .orbit-switch-thumb {
     position: absolute;
-    inset-block-start: 2.5px;
-    inset-inline-start: 2.5px;
-    inline-size: 14px;
-    block-size: 14px;
+    inset-block-start: 2px;
+    inset-inline-start: 2px;
+    inline-size: 18px;
+    block-size: 18px;
     border-radius: 50%;
-    background: var(--orbit-soft);
+    background: var(--orbit-ground);
     transition: transform var(--orbit-quick), background-color var(--orbit-quick);
   }
 
   .orbit-switch[data-on] .orbit-switch-thumb {
-    background: var(--orbit-ground);
     transform: translateX(16px);
   }
 
@@ -115,16 +99,6 @@
     font-size: var(--orbit-side);
     line-height: 1.5;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-switch-impact {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-switch-locked {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
   }
 
   .orbit-switch-locked > .orbit-icon {

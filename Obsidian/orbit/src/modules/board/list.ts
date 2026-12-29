@@ -10,18 +10,31 @@ import { placeBeyond } from "./belongs.ts"
 import type { NoteFiles } from "./notes.ts"
 import { boardRows } from "./rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "./tasks.ts"
+import { listKindBoardRows, type KindEntry } from "./kind.ts"
 import { ofTasks, startOf, viewOf, type ViewContext } from "./views.ts"
 
-const itemOf = ({ key, title, status, due, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
-  ({ key, title, status, priority: row.priority, due, project, parent, assignees: who, tags: row.tags, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
+const itemOf = ({ key, title, status, due, finished, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
+  ({ key, title, status, priority: row.priority, due, finished, project, parent, assignees: who, tags: row.tags, files: row.files, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
 
-export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources; readonly places: readonly DeletedPlace[]; readonly notes: NoteFiles; readonly identity?: IdentityReads | undefined }, { of, start, view, limit = boardLimits.page, after }: {
+export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources; readonly places: readonly DeletedPlace[]; readonly notes: NoteFiles; readonly identity?: IdentityReads | undefined; readonly kinds?: ReadonlyMap<string, KindEntry> | undefined }, { of, start, view, limit = boardLimits.page, after }: {
   readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly limit?: number | undefined; readonly after?: string | undefined
 }): BoardAnswer {
+  if (of && of !== "task") {
+    const entry = context.kinds?.get(of)
+    if (!entry) ofTasks(of)
+    return listKindBoardRows(eye, context, entry!, { start, view, limit, after })
+  }
   ofTasks(of)
   const begun = startOf(eye, context, { start, view }), today = localDay(context.now), me = eye.by.person, { workspace, device, say } = context
   if (!begun) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
-  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: new Map(context.places.map(one => [one.key, one])) })
+  const visiblePlaces = new Map(context.places.filter(one => eye.fate(taskRecords, one.key) === "deleted").map(one => [one.key, {
+    ...one,
+    parent: one.parent && eye.fate(taskRecords, one.parent) !== "unknown" ? one.parent : null,
+    project: one.project && eye.fate(projectRecords, one.project) !== "unknown" ? one.project : null,
+    beforeMove: one.beforeMove && eye.fate(projectRecords, one.beforeMove) !== "unknown" ? one.beforeMove : null,
+  }]))
+  const scope = eye.by.person !== context.me ? "shared" : undefined
+  const { items } = new Tasks([...eye.all(taskRecords, scope)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
   const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
   const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => eye.nameOf(key as never) }).name)
   const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({
@@ -33,7 +46,7 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
     },
     personOf: personName,
     notes: context.notes,
-    projects: [...eye.all(projectRecords)],
+    projects: [...eye.all(projectRecords, scope)],
     known,
   }, { me, today, workspace })
   const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view, [], context.notes, placeBeyond(begun.view, begun.saved && viewOf(begun.saved))))

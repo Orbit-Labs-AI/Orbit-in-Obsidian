@@ -182,6 +182,7 @@ export class MarkBadgeWidget extends WidgetType {
       && other.#badge.icon === this.#badge.icon
       && other.#badge.label === this.#badge.label
       && other.#badge.tone === this.#badge.tone
+      && other.#badge.still === this.#badge.still
     );
   }
 
@@ -190,17 +191,19 @@ export class MarkBadgeWidget extends WidgetType {
   }
 
   render(doc: Document): HTMLElement {
-    const button = doc.createElement("button");
-    button.type = "button";
-    button.className = "orbit-note-mark-badge";
+    const { still } = this.#badge, button = doc.createElement(still ? "span" : "button");
+    button.className = "orbit orbit-note-mark-badge";
     button.contentEditable = "false";
-    button.tabIndex = 0;
+    if (!still) {
+      button.setAttribute("type", "button");
+      button.tabIndex = 0;
+    }
     button.setAttribute("data-orbit-mark-owner", this.#ownerId);
     button.setAttribute("data-orbit-mark-id", this.#markId);
     if (this.#badge.tone) button.setAttribute("data-orbit-tone", this.#badge.tone);
     if (this.#badge.icon) {
       const iconHost = doc.createElement("span");
-      iconHost.className = "orbit-note-mark-badge-icon";
+      iconHost.className = "orbit orbit-note-mark-badge-icon";
       setIcon(iconHost, this.#badge.icon);
       button.appendChild(iconHost);
     }

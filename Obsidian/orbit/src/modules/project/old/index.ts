@@ -24,18 +24,18 @@ export interface TakenProjects {
 }
 
 const says = {
-  file: { zh: "旧的项目文件已损坏，无法读取。原文附在这里，文件保持原样。", en: "The old projects file is damaged and can't be read. It stands here word for word, and the file stays as it is." },
-  newer: { zh: "旧的项目文件由更新版本的 Orbit 写入，未读取。原文附在这里。", en: "A newer Orbit wrote the projects file, so it wasn't read. It stands here word for word." },
-  row: { zh: "这个项目无法识别，未导入；其他项目不受影响。原文附在这里。", en: "This project can't be understood, so it wasn't taken over. The others aren't affected. It stands here word for word." },
-  value: { zh: "项目已保留，但这个值无法使用。原值附在这里。", en: "The project is kept, but this value can't be used. It stands here as it was." },
-  shortened: { zh: "项目名称超过 100 字，已截短，完整名称附在这里。", en: "The name of the project was longer than 100 characters, so it was shortened. The whole name stands here." },
-  left: { zh: "这些旧名称无法保留，已略去。原文附在这里。", en: "These former names can't be kept, so they were left out. They stand here." },
+  file: { zh: "旧的项目文件已损坏，无法读取。原文附在这里，文件保持原样。", en: "The old projects file is damaged and can't be read. The original text is included below, and the file remains unchanged." },
+  newer: { zh: "旧的项目文件由更新版本的 Orbit 写入，未读取。原文附在这里。", en: "A newer version of Orbit wrote the projects file, so it was not read. The original text is included below." },
+  row: { zh: "这个项目无法识别，未导入；其他项目不受影响。原文附在这里。", en: "This project could not be recognized and was not imported; other projects are unaffected. The original text is included below." },
+  value: { zh: "项目已保留，但这个值无法使用。原值附在这里。", en: "The project was kept, but this value could not be used. The original value is included below." },
+  shortened: { zh: "项目名称超过 100 字，已截短，完整名称附在这里。", en: "The project name exceeded 100 characters and was shortened. The full name is included below." },
+  left: { zh: "这些旧名称无法保留，已略去。原文附在这里。", en: "These former names could not be kept and were omitted. The original names are included below." },
   key: { zh: "项目的旧编号无法继续使用，已换成新编号。指向旧编号的任务仍归入这个项目。", en: "The old ID of this project can't be used any more, so it has a new one. Tasks that name the old ID still belong to it." },
   id: { zh: "两个项目用了同一个编号。这一个换了新编号，两个都已保留。", en: "Two projects had the same ID. This one has a new ID, and both are kept." },
   which: { zh: "有几个项目使用这个名称或编号。原文已保留，请选择项目。", en: "Several projects use this name or ID. The original words are kept. Choose a project." },
   same: { zh: "这些名称可能指同一个项目，请确认。确认前全部保留。", en: "These names may mean one project. All of them are kept until somebody confirms." },
   folder: { zh: "两个项目用了同一个文件夹。它先归旧版选中的那个，发布前请确认。", en: "Two projects had the same folder. It stays with the one that the old build chose; confirm before anything is published." },
-  later: { zh: "文件夹、Git 仓库、分支和发布位置已保留，等项目有这些字段时再放入。", en: "Folders, repository, branch and publishing folder are kept until projects have these fields." },
+  later: { zh: "已保留 Git 仓库、分支和发布位置，以便稍后设置。", en: "Repository, branch and publishing folder are kept for later setup." },
 } as const;
 
 const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?$/;
@@ -194,7 +194,8 @@ export function *projectSteps(files: readonly OldProjects[], texts: Iterable<str
   for (const { key, old: one, names } of taken) {
     yield;
     const about = { ...(one.place && { path: one.place }), id: one.id }, name = oneLine(one.name);
-    if (one.connection.folders.length || one.connection.repositories.length) remarks.push({ is: "later", says: says.later, words: JSON.stringify(one.connection), ...about });
+    const { repositories, branches, targets } = one.connection;
+    if (repositories.length) remarks.push({ is: "later", says: says.later, words: JSON.stringify({ repositories, branches, targets }), ...about });
     const values: Values<typeof collection> = { name, formerNames: names.filter(other => other !== name), note: null, files: [], lead: null, members: [], archived: false };
     projects.push({ key, later: one.connection, record: { from: one.from, place: one.place, values: fit(collection.fields, values, (field, how, words) => remarks.push({ is: "value", says: says[how], words, field, ...about })) } });
   }

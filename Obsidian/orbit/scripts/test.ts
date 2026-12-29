@@ -1,17 +1,20 @@
 import { isEntryPoint } from "./entry.ts";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import Module, { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
 import { bundleInputs } from "./build.ts";
 import { imports } from "./imports.ts";
 import { discoverTestFiles, namedTests } from "./test-files.ts";
+import { begin, handOut, isGood, joinShares, keep, kept, report, shares, tell, timesOf, type Round } from "./test-round.ts";
+import { runTests, type Verdict } from "./test-run.ts";
 
 export { namedTests };
 
-const globalFiles = new Set(["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts", "scripts/test-files.ts"]);
+const globalFiles = new Set(["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts", "scripts/test-files.ts", "scripts/test-run.ts", "scripts/test-round.ts", "scripts/test-guard.mjs"]);
 
 export type Selection = { tests: string[]; unread: string[] };
 
@@ -162,10 +165,11 @@ export function affectedTests(dir: string, changed: string[]) {
   return selectTests(dir, changed).tests;
 }
 
+const git = (...args: string[]) => execFileSync("git", args, {
+  cwd: resolve(import.meta.dirname, "../../.."), encoding: "utf8", timeout: 30_000, maxBuffer: 16_000_000,
+});
+
 function changes(base: string) {
-  const git = (...args: string[]) => execFileSync("git", args, {
-    cwd: resolve(import.meta.dirname, "../../.."), encoding: "utf8", timeout: 30_000, maxBuffer: 16_000_000,
-  });
   const commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").trim();
   const files = git("diff", "--name-only", "--no-renames", "-z", commit, "--")
     + git("ls-files", "--others", "--exclude-standard", "-z");
@@ -174,9 +178,18 @@ function changes(base: string) {
 
 if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   try {
-    const { values } = parseArgs({ args: process.argv.slice(3), options: { on: { type: "string" }, "at-once": { type: "string", default: "2" }, json: { type: "string" } } });
+    const { values } = parseArgs({
+      args: process.argv.slice(3),
+      options: {
+        on: { type: "string" }, "at-once": { type: "string", default: "2" }, json: { type: "string" },
+        "package-dir": { type: "string" }, shard: { type: "string" },
+      },
+    });
     const { runApps } = await import("./apps.ts");
-    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), { atOnce: Number(values["at-once"]), on: values.on, json: values.json });
+    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), {
+      atOnce: Number(values["at-once"]), on: values.on, json: values.json,
+      packageDir: values["package-dir"], shard: values.shard,
+    });
   } catch (error) {
     console.error(error);
     process.exitCode = 2;
@@ -184,22 +197,54 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
 } else if (isEntryPoint(import.meta)) {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
-    options: { changed: { type: "boolean" }, base: { type: "string" } }, allowPositionals: true,
+    options: {
+      changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
+      times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
+      join: { type: "string", multiple: true },
+    },
+    allowPositionals: true,
   });
   if (values.changed && (!values.base || positionals.length)) throw new Error("Use npm run test:changed -- --base <commit>");
   let files: string[];
   if (values.changed) {
     const selection = selectTests(dir, changes(values.base!));
     files = selection.tests;
-    if (selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
+    if (!values.list && selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
   } else {
     files = namedTests(dir, positionals);
   }
-  if (!files.length) console.log("No Orbit tests affected.");
-  for (let index = 0; index < files.length; index += 64) {
-    const batch = spawnSync(process.execPath, ["--test", "--test-concurrency=2", "--test-timeout=60000", ...files.slice(index, index + 64)],
-      { cwd: dir, stdio: "inherit", timeout: 300_000 });
-    if (batch.error) console.error(batch.error);
-    if (batch.status !== 0) process.exitCode = 1;
+  if (values.list) {
+    for (const file of files) console.log(file);
+    process.exit(0);
   }
+  if (!files.length) {
+    console.log("No Orbit tests affected.");
+    process.exit();
+  }
+  if (values.join) {
+    const round = joinShares(values.join.map(kept), files);
+    if (values.out) keep(round, values.out);
+    console.log(report(round));
+    process.exit(isGood(round) ? 0 : 1);
+  }
+  const [part, of] = values.share.split("/").map(Number) as [number, number];
+  const times = values.times ? timesOf(values.times) : new Map<string, number>();
+  const chosen = shares(files, times, of)[part - 1];
+  if (!chosen) throw new Error("--share takes 1/3, 2/3 or 3/3");
+  const began = Date.now(), judged: Verdict[] = [], stop = new AbortController(), { signal } = stop;
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(name, () => stop.abort(new Error(name)));
+  const told = (verdict: Verdict) => {
+    judged.push(verdict);
+    if (values.lines) tell(verdict);
+    else if (verdict.red) console.log(`✖ ${verdict.file}`);
+  };
+  const atOnce = Number(values["at-once"] ?? Math.max(2, availableParallelism() >> 2)), limit = Number(values.limit) * 1000;
+  if (values.lines) begin();
+  const { jobs, unjudged } = values.on.length
+    ? await handOut(dir, chosen, { on: values.on, times, args: ["--at-once", String(atOnce), "--limit", values.limit], signal, told })
+    : { jobs: [], unjudged: await runTests(dir, chosen, { atOnce, limit, signal, told }) };
+  const round: Round = { at: new Date(began).toISOString(), seconds: Math.round((Date.now() - began) / 1000), jobs, files: judged, unjudged };
+  if (values.out) keep({ commit: git("rev-parse", "HEAD").trim(), clean: !git("status", "--porcelain", "--untracked-files=no"), ...round }, values.out);
+  if (!values.lines) console.log(report(round));
+  process.exitCode = isGood(round) ? 0 : 1;
 }

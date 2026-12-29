@@ -87,7 +87,7 @@ export const TrendChart = component({
     extreme: ["极大值与缺失点", "Very large value and gap"],
     empty: ["没有数据", "No data"],
     loading: ["加载中", "Loading"],
-    frozen: ["静态导出", "Frozen export"],
+    frozen: ["静态导出", "Static export"],
   },
 }, ui => {
   const frame = chartFrame(ui, 520);
@@ -230,7 +230,7 @@ export const TrendChart = component({
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
-      frame.header(title, unit && createElement("p", ui.at("unit"), ui.say(unit)), !frozen && !loading && hasData),
+      frame.header(title, unit && !ui.say(title).trimEnd().endsWith(ui.say(unit)) && createElement("p", ui.at("unit"), ui.say(unit)), !frozen && !loading && hasData),
       loading
         ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
         : !hasData

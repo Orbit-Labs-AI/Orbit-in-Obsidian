@@ -1,5 +1,5 @@
 import { taskKind, type BoardField, type Chip, type Filter } from "../../../contracts/board.ts"
-import { asWritten, component, derived, FilterChip, h, popover, PropertyList, s, state, type Narrowed, type Live, type Opens, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, component, derived, FilterChip, h, popover, PropertyList, s, state, type Child, type Live, type Opens, type Words } from "../../../ui/index.ts"
 import { fieldsOfPlace } from "../belongs.ts"
 import { valueOf } from "../tasks.ts"
 import { pair, type Board } from "./board.ts"
@@ -35,18 +35,32 @@ function conditions(board: Board) {
   ]
 }
 
-export function narrowedOf(board: Board): Narrowed | undefined {
-  const { filters = {}, search } = board.view.value
-  const said = fieldsOfPlace(board.at.value)
-  const active = board.chips().filter(([, chip]) => board.isOn(chip) && !Object.keys(chip.filters).every(field => said.includes(field)))
-  const known = new Set([...said, ...active.flatMap(([, chip]) => Object.keys(chip.filters))])
-  const parts = [
-    ...search ? [asWritten(search)] : [],
-    ...active.map(([, chip]) => pair(chip.name)),
-    ...Object.entries(filters).filter(([field]) => !known.has(field)).map(([field, filter]) => filterWords(board, field, filter)),
-  ]
-  if (!parts.length) return undefined
-  return { text: [parts.map(one => one[0]).join("，"), parts.map(one => one[1]).join(", ")], clear: { label: words.clear, onPress: () => board.clear() } }
+type Counted = { readonly id: string; readonly count: number; readonly on: boolean }
+/** While somebody types in the search, the line stands still: what stood there stays, in its order and with room for its number. Only what is chosen meanwhile joins it, so that no filter works unseen. */
+function standing(board: Board) {
+  let place = "", held: ReadonlyMap<string, number> = new Map()
+  return (now: readonly Counted[]): readonly (readonly [id: string, digits: number])[] => {
+    const at = `${board.opened.start.value}/${board.layout.value}`, still = board.view.value.search && at === place
+    held = new Map([...still ? held : [], ...now.filter(({ id, on }) => !still || on && !held.has(id)).map(({ id, count }) => [id, String(count).length] as const)])
+    place = at
+    return [...held]
+  }
+}
+
+/** What narrows the board, at the right of its views: first what is in effect and has no number there, to be taken back with a press, then the words with their numbers. */
+export function narrowing(board: Board): () => Child {
+  const stand = standing(board)
+  return () => {
+    const { chips: counts } = board.counts.value, all = new Map(board.chips()), { filters = {} } = board.view.value
+    const told = new Set(board.chips().filter(([, chip]) => board.isOn(chip)).flatMap(([, chip]) => Object.keys(chip.filters)))
+    for (const field of fieldsOfPlace(board.at.value)) told.add(field)
+    const effects = Object.entries(filters).filter(([field]) => !told.has(field)).map(([field, filter]) => h(FilterChip, { key: field, label: filterWords(board, field, filter), onRemove: () => board.filter(field, undefined) }))
+    const numbers = stand([...all].map(([id, chip]) => ({ id, count: counts[id] ?? 0, on: board.isOn(chip) })).filter(({ count, on }) => count > 0 || on)).flatMap(([id, digits]) => {
+      const chip = all.get(id)
+      return chip ? [h(Toggle, { key: id, label: pair(chip.name), count: counts[id] ?? 0, digits, tone: chip.tone === "crit" ? "crit" : undefined, on: derived(() => board.isOn(chip)), press: () => board.press(chip) })] : []
+    })
+    return [...effects, ...numbers]
+  }
 }
 
 /** A filter in words, such as "Priority: High"; a value that this device doesn't know is said to be missing, never shown as its ID. */
@@ -66,11 +80,11 @@ export function filterWords(board: Board, field: string, filter: Filter | undefi
 const Filters = component({
   id: "board-filters", name: ["筛选条件", "Conditions"], purpose: ["每个字段的值和数量，按一下筛选。", "The values of each field with their numbers; a press filters."],
   props: { board: s.own<Board>() }, words, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
-}, () => ({ board }) => h(PropertyList, { label: words.filter, properties: [...conditions(board), ...ASKED.filter(field => field !== "assignees" || board.people).map(field => ({
+}, () => ({ board }) => [h(PropertyList, { label: words.filter, properties: [...conditions(board), ...ASKED.filter(field => field !== "assignees" || board.people).map(field => ({
   id: field, name: fieldLabel(board, field),
   draw: (board.counts.value.values[field] ?? []).filter(one => one.count > 0 || board.has(field, one.value as string | null)).map(one => h(Toggle, {
     key: String(one.value), label: asWritten(one.label), count: one.count, on: derived(() => board.has(field, one.value as string | null)), press: () => board.toggle(field, one.value as string | null),
   })),
-}))] }))
+}))] }), (board.view.value.filters || board.view.value.search) && h(Button, { label: words.clear, icon: "x", onPress: () => board.clear() })])
 export const filters = (board: Board): Opens => popover({ title: words.filter, draw: () => h(Filters, { board }) })
 export const wordsOfFilter = words.filter

@@ -1,27 +1,27 @@
 import { copyLink, openItem, sends, type Act, type Seen, type Step } from "../../contracts/detail.ts";
 import { comments, openThread, threads } from "../../contracts/comment.ts";
 import { fields } from "../../contracts/editor.ts";
-import { keepSeen, oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
+import { remember } from "./seen.ts";
+import { oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, asWritten, Button, counted, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
-import { comparedWith } from "./diff.ts";
+import { comparedWith, shownWords } from "./diff.ts";
 import { checked, follow, type News } from "./follow.ts";
 import { lookerOf, stateMarkOf } from "./page.ts";
 import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
-import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { offeredOf } from "./steps.ts";
-import { remarksOn, type Remark } from "./threads.ts";
-import { toldOf } from "./told.ts";
+import type { Remark } from "./threads.ts";
+import { shortToldOf, toldOf } from "./told.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
 const words = {
   label: ["审阅状态", "Review status"], more: ["更多", "More"], undo: ["撤销", "Undo"], details: ["详情", "Details"], changes: ["有什么变化", "What changed"], link: ["复制链接", "Copy link"], linked: ["已复制链接", "Link copied"],
-  kept: ["之后又有改动，所以没有撤销。", "It has been changed since, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
+  kept: ["之后又有修改，所以未撤销。", "It changed after that, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
 } as const satisfies Record<string, Words>;
 /** Below this width the sentence has two lines, and only what is waited for stands beside it. */
 const NARROW_PX = 560;
@@ -40,7 +40,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
   const stop = ui.noteTop((path, ground, life) => drawLine({ path, ground, life }));
 
   function drawLine({ path, ground, life }: { readonly path: Live<string>; readonly ground: Ground; readonly life: Life }): () => Child {
-    const now = checked(stay, life, () => path.peek() ? { path: path.peek() } : null, tell => {
+    const now = checked(reads.versions, stay, life, () => path.peek() ? { path: path.peek() } : null, tell => {
       const quiet = hear(tell), end = life.effect(() => { path.value; tell(null); });
       return () => { quiet(); end(); };
     });
@@ -55,9 +55,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const { act } = await send({ by, input, expect }, event);
       tell("done", pair(after), act ? { action: { label: words.undo, onPress: undoing(act) } } : {});
     };
-    const calls = (by: AnyOperation, input: object, after?: Words) => async ({ event }: From) => {
+    const call = async (by: AnyOperation, input: object, event: Event | null, after?: Words) => {
       try { await send({ by, input }, event); if (after) tell("done", after); } catch (error) { tell("failed", why(error), { tone: "crit" }); }
     };
+    const calls = (by: AnyOperation, input: object, after?: Words) => ({ event }: From) => call(by, input, event, after);
     const inWords = (step: Step): Opens => popover({ title: pair(step.words!.name), draw: close => h(Native, { mount: (element: HTMLElement, own: Life) => {
       const label = stay.say(step.words!.name), press = lastPress(element, own), name = stay.say(step.name);
       const { field } = context.use(fields)(own).composer(element, {
@@ -79,8 +80,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     /** The one thing that everybody waits for from him, else the way into the review where there is room; the rest is behind More. Who has judged this note before looks at what has changed first. */
     const offers = (out: ReviewCheckOutput): { readonly first: Doing | null; readonly main: boolean; readonly rest: readonly Doing[] } => {
       const review = out.review!, item: Seen = { key: review, title: out.title, revision: out.revision! };
-      const { steps, next } = offeredOf({ ...out, review }, item, lookerOf(context, stay, names), by => stay.may(by).yes);
-      const open = remarks.value.filter(one => !one.resolved), compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
+      const hasRemarks = remarks.value.some(one => one.writers.has(stay.me));
+      const { steps, next } = offeredOf({ ...out, review, hasRemarks }, item, lookerOf(context, stay, names), by => stay.may(by).yes);
+      const by = stay.workspace.kind === "solo" ? [stay.me] : out.people.filter(one => one.is === "sent-back").map(one => one.person);
+      const open = out.state === "sent-back" ? remarks.value.filter(one => !one.resolved && by.some(who => one.writers.has(who))) : [], compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
       const said: Doing | null = open[0] ? { id: "comments", icon: "message-square", label: counted(open.length, "段讨论", "thread", "threads"), onPress: calls(openThread, { thread: open[0].thread }) } : null;
       const details: Doing = { id: "details", icon: "panel-top-open", label: words.details, onPress: calls(openItem, { item: review }) };
       const acts = steps.map((step): Doing => ({ id: step.id, icon: step.icon, label: pair(step.name), ...step.says && { note: saidOf(step)! }, onPress: pressOf(step) }));
@@ -92,11 +95,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
 
     life.effect(() => {
       talk.value;
-      const out = now.value, at = out?.state === "sent-back" ? out.file : null, by = stay.workspace.kind === "solo" ? [stay.me] : out?.people.filter(one => one.is === "sent-back").map(one => one.person) ?? [];
+      const out = now.value, visible = seen.value;
       void reads.register().then(register => {
-        if (life.ended || now.peek() !== out) return;
-        const file = at && canonicalFileKey(register, at, stay), began = file && reviewsOf(stay, register, file).flatMap(one => one.requests.filter(({ kind }) => kind !== "give-back").map(step => step.at)).toSorted().at(-1);
-        remarks.value = file ? remarksOn(stay, register, file, began || "").filter(one => !one.agent && by.includes(one.person)) : [];
+        if (life.ended || now.peek() !== out || seen.peek() !== visible) return;
+        remarks.value = visible && out?.file && out.round && (out.state === "sent-back" || out.can.includes("send-back")) ? reads.remarks(stay, register, out.file, out.round) : [];
       });
     });
 
@@ -106,8 +108,8 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       if (life.ended || now.peek() !== out) return;
       const old = text === null ? null : oldLineIn(text);
       top?.toggleAttribute("data-orbit-old-line", old !== null && out?.state !== "withdrawn" && !/^ {0,3}>/.test(text!.slice(old.from).split("\n")[1] ?? ""));
-      if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible" || !stay.may(keepSeen).yes) return;
-      if (versionOf(text) === out.currentVersion) await stay.call(keepSeen, { file: out.file, version: out.currentVersion });
+      if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible") return;
+      if (versionOf(text) === (out.textVersion ?? out.currentVersion)) await remember(context, out.file, out.currentVersion);
     };
     const watch = (element: HTMLElement, own: Life) => {
       const top = element.closest<HTMLElement>(".orbit-note-top"), again = () => { void look(top).catch(error => { ground.host.report(error, ground); }); };
@@ -124,16 +126,21 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const out = now.value;
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
       /* When another note has come into this pane, the line keeps its height until the answer for that one is there, and offers nothing for the one before. */
-      const told = toldOf(out, lookerOf(context, stay, names))!, { first, main } = offers(out), current = out.path === path.value;
+      const looker = lookerOf(context, stay, names), told = (narrow.value ? shortToldOf(out, looker) : toldOf(out, looker))!, { first, main } = offers(out), current = out.path === path.value;
+      /* Where there is no room for all the words, a press on them opens the review, in which they stand in full. */
+      const whole = (text: string): Child => h(ItemLink, { title: text, to: "message", bare: true, onOpen: () => { void call(openItem, { item: out.review! }, null); } });
+      const asks = current && (out.state === "waiting" || out.state === "revised") ? out.note.split("\n").find((line: string) => line.trim())?.trim() : undefined;
       return h(ActionRow, {
         label: words.label,
         end: current && [
           first && h(Button, { key: first.id, ...narrow.value ? { label: short[first.id] ?? first.label } : { label: first.label, icon: first.icon }, tone: main ? "main" : "quiet", onPress: first.onPress }),
-          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, toward: "start", onPress: rest }),
+          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, words: "icon", toward: "start", onPress: rest }),
         ],
       },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
-        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words] => [name, typeof value === "string" ? asWritten(value) : [value.zh.trim(), value.en]]))),
+        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words | Child] => [name, typeof value !== "string" ? [value.zh.trim(), value.en] : name === "reason" ? whole(value) : asWritten(value)]))),
+        shownWords(out, true),
+        asks && sentence(["{asks}", "{asks}"], { asks: whole(asks) }, "side"),
         current && first?.note && sentence(first.note, {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),
         h(Native, { key: "watch", mount: watch }));

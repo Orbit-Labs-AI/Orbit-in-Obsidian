@@ -1,12 +1,15 @@
 import {
-  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, text, writes,
-  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  agentEntry, collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Look, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
+import { happened } from "./activity.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
+import { counted, units, type Metric } from "./metrics.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
+import { eraseCopies } from "./erase.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
@@ -23,7 +26,7 @@ const terms = shape({
 export type Terms = Of<typeof terms>;
 
 export const refusals = {
-  "not-trusted": { zh: "目前只能请求自己的 Agent", en: "Only your own agent can be asked for now" },
+  "not-trusted": { zh: "这台设备没有确认这个请求", en: "This device hasn’t authorized the request" },
   "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
   unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
   limit: { zh: "已有一个请求在处理，或额度已用完", en: "Another request is being worked on, or the limit is reached" },
@@ -105,6 +108,7 @@ export const requests = collection({
     until: text(40),
     terms: maybe(terms),
     session: text(80),
+    from: maybe(shape({ person: text(80), device: text(64), key: text(60), letter: text(80) })),
     run: maybe(key("run")),
     answer: maybe(item),
     unread: maybe(replies),
@@ -128,11 +132,47 @@ export const createRequest = operation({
     pays: text(200),
     stays: one(["device"]),
     starts: one(["at-once"]),
-    change: one({ suggest: { zh: "只回答，不改动其他内容", en: "Only answers; changes nothing else" } }),
+    change: one({ suggest: { zh: "只回答，不修改其他内容", en: "Only answers; changes nothing else" } }),
     ...terms.fields,
   }),
   writes: [writes(requests, { create: true })],
   refuses: refusals,
+});
+
+/** What a person agreed to beforehand, for requests that nobody presses for. */
+export type Agreed = Pick<Terms, "model" | "thinking" | "account" | "destination">;
+/** `of`: the kind of key by which such an agreement is named. The code gives the terms that were agreed to for exactly this request, or refuses. It is asked before the request and again as it is written. */
+export const consents = point<{ readonly of: string }, (consent: Key, request: NewRequest, look: Pick<Look, "get">) => Agreed>({
+  id: "agent.consents", feature: "agent.request", name: { zh: "事先同意的请求", en: "Requests agreed to beforehand" },
+});
+
+export const startRequest = operation({
+  id: "agent.start-request",
+  feature: "agent.request",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "按事先的同意请求 Agent", en: "Ask the agent as agreed beforehand" },
+  what: { zh: "只由 Orbit 自己调用。本人事先同意过的请求，核对内容、模型、账号和去向都与同意时一致后才开始。", en: "Called only by Orbit itself. A request the person agreed to beforehand begins once its words, model, account and destination are proven to be those of the agreement." },
+  input: shape({ consent: item, ask: asked, until: moment({ zh: "最晚开始时间", en: "Nobody begins after this" }) }),
+  writes: [writes(requests, { create: true })],
+  refuses: { ...refusals, "not-agreed": { zh: "本人没有同意过这样的请求", en: "The person hasn’t agreed to this request" }, gone: { zh: "请求所涉及的内容已不在", en: "What the request is about is no longer there" } },
+});
+
+export interface Permit {
+  readonly from: NonNullable<RequestRow["from"]>;
+  readonly signal: AbortSignal;
+  valid(): boolean;
+}
+export const permission = point<Record<never, never>, (input: NewRequest) => Permit | undefined>({
+  id: "agent.permission", feature: "agent.rules", name: { zh: "在这台设备确认的异地请求", en: "Remote requests allowed on this device" },
+});
+
+export const receiveRequest = operation({
+  id: "agent.receive-request", feature: "agent.request", does: "write", silent: true, agent: "may",
+  name: { zh: "接受异地请求", en: "Accept a remote request" },
+  what: { zh: "只接受这台设备已核对并允许的请求。", en: "Accepts only a request verified and allowed on this device." },
+  input: createRequest.input, output: createRequest.output, writes: createRequest.writes, refuses: refusals,
 });
 
 export const stopRequest = operation({
@@ -197,13 +237,18 @@ export const drivers = point<DriverData, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
+export const requestEnded = signal<null>({
+  id: "agent.request-ended", feature: "agent.progress", name: { zh: "请求处理已结束", en: "Request finished" },
+});
+
 export const desk = point<Record<never, never>, { readonly session: string }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
 /** Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. `end`: what the place itself offers in the same line. */
 export interface RequestAct { readonly name: Words; run(event: Event): void; readonly ready?: () => boolean }
-export interface RequestsShown { readonly on: Key; readonly done?: true; readonly end?: { readonly name: Words; run(): void }; readonly again?: RequestAct }
+/** `beside`: only a sign at the end of the question, for what can be taken back; the answer itself says the rest. */
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly beside?: true; readonly end?: { readonly name: Words; run(): void }; readonly again?: RequestAct }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
@@ -214,6 +259,116 @@ export const belowAnswer = point<{ readonly order: number }, { readonly draw: Dr
   id: "agent.below-answer", feature: "agent.progress", name: { zh: "回答下方的内容", en: "What stands below an answer" }, eager: true,
 });
 
+export const agentMetrics: readonly Metric[] = [
+  {
+    id: "agent.assisted-answers",
+    name: { zh: "Agent 完成的回答", en: "Answers by agents" },
+    unit: units.times,
+    how: { zh: "Agent 完成并记录的回答次数，与成员手动写作分开统计，标明代表的人与模型。", en: "Completed answers produced by agents, counted separately from human writing with the person and model credited." },
+    alone: { how: { zh: "你自己的 Agent 或外部程序完成的回答次数，与你自己写的内容分开统计。", en: "Completed answers by your own agents or external programs, counted separately from your own writing." } },
+  },
+  {
+    id: "agent.assisted-requests",
+    name: { zh: "Agent 请求次数", en: "Agent requests" },
+    unit: units.times,
+    how: { zh: "交给 Agent 处理的请求总数。", en: "Total requests handed to an agent." },
+  },
+];
+
+export const creditActivity = operation({
+  id: "agent.credit-activity",
+  feature: "agent.activity-credit",
+  does: "read",
+  agent: "may",
+  name: { zh: "识别 Agent 参与的修改", en: "Identify assisted changes" },
+  what: {
+    zh: "根据请求记录、Assisted-by 标记或 Agent 笔记路径，判断一次修改属于本人、Agent 还是外部程序，并标明代表的人与模型。",
+    en: "Classifies a change as human, agent-assisted or outside Orbit from request records, Assisted-by trailers or agent page paths, naming the person and model.",
+  },
+  input: shape({
+    request: maybe(key("request")),
+    text: maybe(text(20_000)),
+    path: maybe(text(1_000)),
+    person: maybe(text(80)),
+    agent: maybe(text(80)),
+    model: maybe(text(200)),
+    fromOutside: maybe(flag()),
+  }),
+  output: shape({
+    source: one(["own", "agent", "outside"]),
+    assisted: flag(),
+    person: orNull(text(80)),
+    agent: orNull(text(80)),
+    model: orNull(text(200)),
+    reason: one(["request", "trailer", "agent-page", "stamp", "outside", "person"]),
+    says: shape({ zh: text(300), en: text(300) }),
+  }),
+  example: { input: { text: "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4", person: "me" } },
+});
+
+export const purgeAnswers = operation({
+  id: "agent.purge-answers",
+  feature: "agent.answer-in-note",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的保留回答副本", en: "Remove kept answers referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上的对应保留回答。",
+    en: "Removes device-local kept answers referencing permanently erased records.",
+  },
+  input: shape({ answers: list(key("request"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(answers, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
+export const purgeRequests = operation({
+  id: "agent.purge-requests",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的请求副本", en: "Remove device requests referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上的对应请求。",
+    en: "Removes device-local agent requests referencing permanently erased records.",
+  },
+  input: shape({ requests: list(key("request"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(requests, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
+export const describeAttribution = operation({
+  id: "agent.describe-attribution",
+  feature: "agent.notification-attribution",
+  does: "read",
+  agent: "may",
+  name: { zh: "标出更新中的 Agent 作者", en: "Recognize agent work in updates" },
+  what: {
+    zh: "为一条编辑、评论或消息生成包含人、Agent 与模型标记的作者信息；个人空间中不显示他人的名字。",
+    en: "Formats the person, agent and model markers for an edit, comment or message; solo workspaces never show names of others.",
+  },
+  input: shape({
+    person: maybe(text(80)),
+    agent: maybe(text(80)),
+    model: maybe(text(200)),
+    trailer: maybe(text(500)),
+    kind: maybe(one(["edit", "comment", "message"])),
+  }),
+  output: shape({
+    assisted: flag(),
+    person: orNull(text(200)),
+    agent: orNull(text(200)),
+    model: orNull(text(200)),
+    label: shape({ zh: text(300), en: text(300) }),
+    summary: shape({ zh: text(400), en: text(400) }),
+    tags: list(shape({ kind: one(["agent", "model", "person"]), text: text(200) }), 8),
+  }),
+  example: { input: { person: "me", agent: "alphaino", model: "claude-sonnet-4", kind: "comment" } },
+});
+
 export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
@@ -221,13 +376,21 @@ export const agentModule = contract({
   collections: [answers, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
-  points: [answering, belowAnswer, desk, drivers, requestsView],
+  operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, settleRequest, startRequest, stopRequest, viewAnswer },
+  signals: [requestEnded],
+  points: [answering, belowAnswer, consents, desk, drivers, permission, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
+    give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
+    give(eraseCopies, {
+      id: "agent.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [requests.id, answers.id], label: { en: "Agent requests and kept answers", zh: "Agent 请求与保留回答" } },
+    }),
+    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
-    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],

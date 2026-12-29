@@ -6,11 +6,13 @@ import { automation, preferredGit, type RunningGit } from "../git-backup/automat
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
+import { isKeptCopy } from "./aside.ts";
 import { EditWindow, recordDelay, RemoteChecks } from "./timing.ts";
 import { explained, Trouble } from "./trouble.ts";
 
@@ -21,6 +23,8 @@ export interface GitCarrierOptions extends NoteHost {
   readonly configDir: string;
   readonly runningGit?: () => RunningGit | null;
   readonly reloadGit?: () => Promise<void>;
+  readonly openPaths?: () => readonly string[];
+  readonly branch?: string;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -87,6 +91,7 @@ export class GitCarrier implements Carrier, Transport {
   #bell = new AbortController();
   #waiters: (() => void)[] = [];
   #touched = new Set<string>();
+  readonly #moves: { from: string; to: string; folder: boolean }[] = [];
   #failures = 0;
   #busy = 0;
   #holds = 0;
@@ -95,7 +100,10 @@ export class GitCarrier implements Carrier, Transport {
   #backup: BackupLoop | undefined;
   #recording = false;
 
+  readonly team: DesktopGuard;
+
   constructor(options: GitCarrierOptions) {
+    this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo, options.openPaths);
     this.#is = options;
     this.#state = this.#says(new Trouble("off"));
   }
@@ -133,12 +141,14 @@ export class GitCarrier implements Carrier, Transport {
   use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
     this.#requested = on;
     this.#receive = receive;
-    if (this.#guard !== guard && this.#run) {
-      this.#guard?.ignoresChanged();
+    const before = this.#guard;
+    /* Remembered before anybody is told: who hears of it sets the carrier again at once. */
+    this.#guard = guard;
+    if (before !== guard && this.#run) {
+      before?.ignoresChanged();
       if (on) guard?.ignoresChanged(this.#ignored);
       this.#arm(0, { all: true });
     }
-    this.#guard = guard;
     this.#apply();
   }
 
@@ -210,10 +220,22 @@ export class GitCarrier implements Carrier, Transport {
     this.#bell.abort();
   }
 
+  renamed(from: string, to: string, folder = false) {
+    if (this.#run) {
+      if (this.#opened) this.#opened.exchange.renamed(from, to, folder);
+      else this.#moves.push({ from, to, folder });
+    }
+    this.touched(from, { folder, deleted: true });
+    this.touched(to, { folder });
+  }
+
   touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
     if (!this.#run && !this.#backup) return;
     const reason = neverMoves(path);
-    if (reason === "excluded") return;
+    if (reason === "excluded") {
+      if (this.#run && deleted && isKeptCopy(path)) this.#arm(recordDelay, { all: true });
+      return;
+    }
     if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(recordDelay, { all: true });
@@ -294,7 +316,9 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   *held(): Generator<readonly [string, HeldWhy]> {
-    if (this.#run && this.#opened) yield* this.#opened.exchange.held;
+    if (!this.#run || !this.#opened) return;
+    yield* this.#opened.exchange.held;
+    for (const path of this.#opened.exchange.copies) yield [path, "kept-copy"];
   }
 
   #arm(ms: number, { all = false } = {}): void {
@@ -382,6 +406,7 @@ export class GitCarrier implements Carrier, Transport {
         this.#show(this.#says(null));
         return;
       }
+      if (all) await this.team.beforePass(signal);
       const before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       if (signal.aborted) return;
@@ -420,15 +445,16 @@ export class GitCarrier implements Carrier, Transport {
     try {
       release = await ownWorktree(this.#is, repo, signal);
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
-      const settings = await copy.bind(this.#wasOff, signal);
+      const settings = await copy.bind(this.#wasOff, signal, this.#choice?.branch ?? this.#is.branch);
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
+        repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
+      for (const { from, to, folder } of this.#moves.splice(0)) exchange.renamed(from, to, folder);
       this.#touched.clear();
       const checks = new RemoteChecks(clock, settings.remote, this.#choice ?? undefined);
       return { repo, exchange, checks, release };
@@ -467,7 +493,7 @@ export class GitCarrier implements Carrier, Transport {
     if (ownCommits && !ownCommits.kept) {
       const reason = heldReasons[ownCommits.reason];
       return at("settled", {
-        zh: "此分支有无法共享的本地提交。" + reason.zh,
+        zh: "这个分支有无法共享的本地提交。" + reason.zh,
         en: "This branch has commits of its own that can't be shared. " + reason.en,
       });
     }

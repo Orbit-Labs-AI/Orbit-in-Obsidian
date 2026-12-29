@@ -95,6 +95,7 @@ export class BoardCache {
   readonly #watch: Watch
   readonly #stops: Stop[] = []
   readonly #tieListeners = new Set<() => void>()
+  readonly #refreshListeners = new Set<() => void>()
   #attached = false
   #disposed = false
   #tasksRev = 0
@@ -162,6 +163,20 @@ export class BoardCache {
     this.attach()
     this.#tieListeners.add(tell)
     return () => { this.#tieListeners.delete(tell) }
+  }
+
+  onRefresh(tell: () => void): Stop {
+    this.#refreshListeners.add(tell)
+    return () => { this.#refreshListeners.delete(tell) }
+  }
+
+  invalidate(): void {
+    if (this.#disposed) return
+    this.#tasksRev += 1
+    this.#projectsRev += 1
+    this.#tiesRev += 1
+    this.#clearAll()
+    for (const tell of [...this.#refreshListeners]) tell()
   }
 
   bumpRights(): void {
@@ -321,6 +336,7 @@ export class BoardCache {
     for (const stop of this.#stops) stop()
     this.#stops.length = 0
     this.#tieListeners.clear()
+    this.#refreshListeners.clear()
     this.#taskRows = null
     this.#projectRows = null
     this.#clearAll()

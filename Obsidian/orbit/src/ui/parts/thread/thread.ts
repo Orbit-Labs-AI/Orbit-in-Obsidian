@@ -1,5 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child } from "../../component.ts";
+import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing } from "../../layers.ts";
 import type { Life } from "../../life.ts";
@@ -16,6 +17,7 @@ import { menu } from "../menu/menu.ts";
 import { PersonMark } from "../person-mark/person-mark.ts";
 import { StateMark } from "../state-mark/state-mark.ts";
 import { Time } from "../time/time.ts";
+import { Toolbar } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type ThreadAuthor = {
@@ -53,6 +55,7 @@ export type ThreadEntryAction = {
   readonly blocked?: Words | undefined;
   readonly danger?: boolean | undefined;
   readonly section?: Section | undefined;
+  readonly stays?: boolean | undefined;
 };
 
 export type ThreadDraw = (element: HTMLElement, life: Life) => void;
@@ -73,6 +76,7 @@ export type ThreadEntry = {
   /** Unknown for some of what an earlier version wrote. */
   readonly at?: string | undefined;
   readonly body: ThreadBody;
+  readonly fold?: ThreadBody | undefined;
   readonly anchor?: { readonly passage: string; readonly onJump?: (() => unknown) | undefined } | undefined;
   readonly steps?: ThreadSteps | undefined;
   readonly streaming?: boolean | undefined;
@@ -86,6 +90,7 @@ export type ThreadPassage = {
   readonly key: string;
   /** The words as they were read when somebody pointed at them. */
   readonly text: string;
+  readonly full?: string | undefined;
   /** What became of them since; nothing where they stand as they were. */
   readonly says?: Words | undefined;
   /** Nobody can say where it stands now. */
@@ -146,7 +151,7 @@ export const Thread = component({
   words: {
     resolve: ["解决", "Resolve"],
     reopen: ["重新打开", "Reopen"],
-    resolvedLine: ["此讨论已标为已解决。", "This thread is resolved."],
+    resolvedLine: ["这段讨论已标为已解决。", "This thread is resolved."],
     unread: ["以下为未读", "Unread below"],
     lost: ["未找到原文", "Passage not found"],
     choose: ["重新选择原文", "Choose the passage again"],
@@ -159,7 +164,11 @@ export const Thread = component({
     moreActions: ["更多操作", "More actions"],
     entryActions: ["条目操作", "Entry actions"],
     summaryDone: ["已收到完整回答。", "Response complete."],
-    waiting: ["等待批准", "Waiting approval"],
+    waiting: ["等待批准", "Waiting for approval"],
+    showMore: ["展开更多", "Show more"],
+    showLess: ["收起", "Show less"],
+    expandQuote: ["展开原文", "Expand full text"],
+    collapseQuote: ["收起原文", "Collapse quote"],
   },
   role: "feed",
   keys: [
@@ -248,6 +257,8 @@ export const Thread = component({
   let currentAt: string | undefined = ui.props.peek().at;
   const openSteps = state<Readonly<Record<string, boolean>>>(readFolded(currentPlace));
   const openSummaries = state<Readonly<Record<string, boolean>>>({});
+  const openBodies = state<Readonly<Record<string, boolean>>>({});
+  const openPassages = state<Readonly<Record<string, boolean>>>({});
 
   const toggleStep = (id: string) => {
     const next = { ...openSteps.peek(), [id]: !openSteps.peek()[id] };
@@ -302,12 +313,22 @@ export const Thread = component({
     }
   };
 
+  let told = false;
   ui.drawn(() => {
+    if (!told && rootRef.current) {
+      told = true;
+      hint(ui.ground, ui.life, rootRef.current, {
+        at: target => target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
+        text: words => isCut(words) ? words.textContent : null,
+      });
+    }
     const { entries, firstUnread, at, status, place, announce } = ui.props.peek();
     if (place !== currentPlace) {
       currentPlace = place;
       openSteps.value = readFolded(place);
       openSummaries.value = {};
+      openBodies.value = {};
+      openPassages.value = {};
       resolvedOpen.value = false;
       announcement.value = "";
       previous = [];
@@ -384,38 +405,18 @@ export const Thread = component({
   };
 
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
-    if (!actions || actions.length === 0) return null;
-    const first = actions[0]!;
-    const rest = actions.slice(1);
-    const words = ui.ground.win.value.matchMedia("(hover: none)").matches ? "icon" : "unfold";
-    const quietFirst = first.id === "copy";
+    if (!actions?.length) return null;
+    const finger = ui.ground.win.value.matchMedia("(hover: none)").matches;
+    const waiting = actions.filter(({ stays }) => stays), quiet = actions.filter(({ stays }) => !stays);
+    const sign = ({ id, icon, label, blocked, danger, onPress }: ThreadEntryAction) =>
+      createElement(UnfoldingAction, { key: id, icon, label, words: finger ? "icon" : "unfold", toward: "start", blocked, tone: danger ? "danger" : undefined, onPress });
     return createElement("div", ui.at("entry-actions"),
-      createElement("span", ui.at("entry-action", { quiet: quietFirst }),
-        createElement(UnfoldingAction, {
-          key: first.id,
-          icon: first.icon,
-          label: first.label,
-          words,
-          toward: "start",
-          blocked: first.blocked,
-          tone: first.danger ? "danger" : undefined,
-          onPress: first.onPress,
-        })),
-      rest.length > 0 && createElement("span", ui.at("entry-action", { quiet: true }),
-        createElement(UnfoldingAction, {
-          key: "more",
-          icon: "ellipsis",
-          label: ui.words("moreActions"),
-          words,
-          toward: "start",
-          onPress: menu(rest.map(action => ({
-            id: action.id,
-            label: action.label,
-            icon: action.icon,
-            section: action.section ?? (action.danger ? "danger" : "other"),
-            blocked: action.blocked,
-            onPress: action.onPress,
-          })), { label: ui.words("entryActions") }),
+      waiting.map(sign),
+      quiet.length > 0 && createElement("div", ui.at("entry-quiet"), !finger
+        ? createElement(Toolbar, { label: ui.words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
+        : quiet.length === 1 ? sign(quiet[0]!) : createElement(UnfoldingAction, {
+          key: "more", icon: "ellipsis", label: ui.words("moreActions"), words: "icon", toward: "start",
+          onPress: menu(quiet.map(({ id, icon, label, blocked, danger, section, onPress }) => ({ id, icon, label, blocked, section: section ?? (danger ? "danger" : "other"), onPress })), { label: ui.words("entryActions") }),
         })));
   };
 
@@ -482,8 +483,19 @@ export const Thread = component({
           createElement("span", ui.at("step-title"), inLanguage(step.title, lang)),
           step.detail && createElement("span", ui.at("step-detail"), step.detail),
           step.duration && createElement("span", ui.at("step-dur"), step.duration))))),
-    createElement("div", ui.at("entry-body"),
-      createElement(Native, { key: entry.body.key, mount: entry.body.draw })),
+    (() => {
+      const foldable = Boolean(entry.fold);
+      const expanded = Boolean(openBodies.value[entry.id]);
+      const activeBody = foldable && !expanded ? entry.fold! : entry.body;
+      return createElement("div", ui.at("entry-body"),
+        createElement(Native, { key: activeBody.key, mount: activeBody.draw }),
+        foldable && createElement("button", {
+          ...ui.at("fold-btn"),
+          type: "button",
+          "aria-expanded": expanded,
+          onClick: () => { openBodies.value = { ...openBodies.peek(), [entry.id]: !expanded }; },
+        }, ui.say(expanded ? "showLess" : "showMore")));
+    })(),
     !author && drawEntryActions(entry.actions),
     entry.block && createElement("div", ui.at("entry-block"), entry.block),
     entry.reactions && entry.reactions.length > 0 && createElement("div", ui.at("reactions"),
@@ -496,8 +508,11 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
-    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text"), text)];
+  const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
+    const expandable = Boolean(full && full !== text);
+    const expanded = Boolean(openPassages.value[key]);
+    const shown = expandable && expanded ? full! : text;
+    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text", { expanded }), shown)];
     return createElement("li", { ...ui.at("passage", { lost }), key },
       createElement("div", ui.at("passage-line"),
         onJump
@@ -505,9 +520,15 @@ export const Thread = component({
           : createElement("div", ui.at("passage-btn", { still: true }), quote),
         !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
         onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
-      note && createElement("div", ui.at("passage-note"),
-        lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
-        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
+      (note || expandable) && createElement("div", ui.at("passage-note"),
+        expandable && createElement("button", {
+          ...ui.at("fold-btn"),
+          type: "button",
+          "aria-expanded": expanded,
+          onClick: () => { openPassages.value = { ...openPassages.peek(), [key]: !expanded }; },
+        }, ui.say(expanded ? "collapseQuote" : "expandQuote")),
+        note && (lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note))),
+        note && lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));

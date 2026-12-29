@@ -3,7 +3,7 @@ import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, t
 import type { Line, Section } from "../parts/menu/lines.ts";
 import type { Host } from "../host.ts";
 import { inLanguage, pair, type Language, type Words } from "../words.ts";
-import { absence, gone } from "./absence.ts";
+import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
@@ -20,6 +20,7 @@ export type Offers = {
 
 const missing: Words = ["打开它还缺少内容：{what}", "Something is missing to open it: {what}"];
 export const lacking = ({ zh, en }: { readonly zh: string; readonly en: string }) => new Refusal("invalid", { zh: missing[0].replace("{what}", zh), en: missing[1].replace("{what}", en) });
+const unfit = ({ zh, en }: { readonly zh: string; readonly en: string }) => new Refusal("off", { zh: `当前内容不适用“${zh}”。`, en: `“${en}” does not apply here.` });
 
 const SECTIONS: Record<NonNullable<Way["group"]>, Section> = { open: "open", change: "change", copy: "share", danger: "danger" };
 const isObject = (value: unknown): value is Readonly<Record<string, Json>> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -35,11 +36,42 @@ export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, i
   const dialog = dialogs.find(({ what }) => (what.data as DialogData).main === invokes), start = dialog && taken((dialog.what.data as DialogData).input, given);
   return dialog && start?.ok ? () => open(dialog, start.value) : lacking(invokes.name);
 }
+function givenOf({ note }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Json | undefined {
+  return over(input, needs === "note" && note && invokes.input.fields?.path ? over({ path: note }, about) : about);
+}
+function checkFits(offers: Offers, way: AnyWay, about?: Json): Refusal | undefined {
+  const { fits, invokes, name } = way.data;
+  if (!fits) return undefined;
+  const given = givenOf(offers, way, about), look = offers.orbit.me;
+  try {
+    if (isObject(given) && Array.isArray(given.paths) && !("path" in given)) {
+      if (!given.paths.length || !given.paths.every(one => typeof one === "string")) return unfit(name ?? invokes.name);
+      const { paths, ...rest } = given;
+      for (const path of paths) if (!fits({ ...rest, path, paths: [path] }, look)) return unfit(name ?? invokes.name);
+      return undefined;
+    }
+    return fits(given, look) ? undefined : unfit(name ?? invokes.name);
+  } catch (error) {
+    offers.orbit.report(way.id, error);
+    return unfit(name ?? invokes.name);
+  }
+}
 /** The entry itself comes first: one that is withdrawn is refused without a word about it, whatever its operation would say. */
-export const goes = (offers: Offers, way: AnyWay, about?: Json) => absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way, about);
+export function goes(offers: Offers, way: AnyWay, about?: Json): Go | Refusal {
+  const found = absence(offers.orbit, way.module, way.data.when);
+  if (found) return found.is === "elsewhere" && found.unmet === "device"
+    ? deviceRefusal(pair(way.data.name ?? way.data.invokes.name), found.on ?? "computer", way.data.invokes.feature)
+    : gone();
+  const base = ask(offers, way, about);
+  if (base instanceof Refusal) return base;
+  return checkFits(offers, way, about) ?? base;
+}
 const offered = (offers: Offers, way: AnyWay, about?: Json) => !(goes(offers, way, about) instanceof Refusal);
-/** Obsidian keeps a command that only lacks what is open now, so that its hotkey can be set and pressed at any time. */
-const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs && !offers.note
+const commandOffers = (offers: Offers, way: AnyWay) => way.data.fits
+  ? !(absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way) instanceof Refusal)
+  : offered(offers, way);
+/** Obsidian keeps a command that only lacks what is open now or fails fits, so that its hotkey can be set and pressed at any time. */
+const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && ((way.data.needs && !offers.note) || way.data.fits)
   ? !absence(offers.orbit, way.module, way.data.when) && offers.orbit.me.may(way.data.invokes, way.data.input).yes : offered(offers, way);
 
 /** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
@@ -129,7 +161,7 @@ export class Ways {
     this.#plugin.addCommand({
       id: way.id, name: this.#name(way), ...way.data.icon ? { icon: way.data.icon } : {}, ...hotkeys.length ? { hotkeys } : {},
       checkCallback: asks => {
-        if (asks) return this.#is(offered, way);
+        if (asks) return this.#is(commandOffers, way);
         this.#run(way, app.lastEvent);
         return true;
       },

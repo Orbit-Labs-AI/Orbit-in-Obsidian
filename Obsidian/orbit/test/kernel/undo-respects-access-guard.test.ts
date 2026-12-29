@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { collection, contract, resolveConflict, switchModule, text, undo, type Asked, type Collection } from "../../src/kernel/index.ts";
+import { agentEntry, collection, contract, operation, resolveConflict, shape, switchModule, text, undo, type AgentEntry, type Asked, type Collection } from "../../src/kernel/index.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { accept, add, deskModule, drive, erase, notes, rename, split, start, trash, words } from "./review/desk.ts";
 
@@ -90,25 +90,82 @@ test("a broken reads declaration refuses writes and saved answers without exposi
   assert.equal([...me.all(notes)].length, 1);
 });
 
-test("a sight rule reading the same live and deleted record stops before the branches multiply", { tags: ["ops.check-access"] }, async () => {
+test("a guard sees the record it is judging once; the second guard can still refuse it", { tags: ["ops.check-access"] }, async t => {
   const access = contract({ id: "access", name: words("access"), guards: true });
-  let calls = 0, recurse = false;
-  const { me, make } = await start([drive(access, context => ({
-    guard: {
+  const second = contract({ id: "second", name: words("second"), guards: true });
+  let checking = false, firstCalls = 0, secondCalls = 0, permit = true;
+  let outside!: (id: string) => string | undefined;
+  const { me, device, make } = await start([drive(access, context => {
+    outside = id => context.get(notes, id)?.title;
+    return { guard: {
       may: () => ({ yes: true }),
       sees: (_: unknown, of: Collection<any>, id: string) => {
-        if (of !== notes || !recurse) return true;
-        if (++calls > 32) return false;
+        if (of !== notes || !checking) return true;
+        firstCalls++;
         return !!context.get(notes, id) || !!context.deleted(notes, id);
       },
+    } };
+  }), drive(second, context => ({ guard: {
+    may: () => ({ yes: true }),
+    sees: (_: unknown, of: Collection<any>, id: string) => {
+      if (of !== notes || !checking) return true;
+      secondCalls++;
+      return permit && context.get(notes, id)?.title === "first";
     },
-  }))]);
+  } }))]);
+  t.after(() => device.close());
   const id = await make();
-  recurse = true;
-  assert.equal(me.get(notes, id), undefined);
-  assert.ok(calls < 32);
-  recurse = false;
+  checking = true;
   assert.equal(me.get(notes, id)?.title, "first");
+  assert.deepEqual([firstCalls, secondCalls], [1, 1]);
+  permit = false;
+  assert.equal(me.get(notes, id)?.title, undefined);
+  assert.equal(outside(id), undefined);
+});
+
+test("a private sibling used only by a guard neither taints an agent run nor discloses a failing rule", { tags: ["ops.check-access"] }, async t => {
+  const inspect = operation({ id: "access.inspect", feature: "ops.check-access", name: words("inspect"), what: words("inspect"),
+    does: "read", agent: "may", input: shape({ id: text(200) }), output: text(100) });
+  const access = contract({ id: "access", name: words("access"), guards: true, reads: [notes], operations: { inspect } });
+  const agent = contract({ id: "agent", uses: [agentEntry] });
+  const hidden = "desk-hidden", secret = "Hidden signer";
+  let entry!: AgentEntry, checking = false, broken = false;
+  const { orbit, world, me, make, device } = await start([
+    drive(agent, context => { entry = context.use(agentEntry); return {}; }),
+    drive(access, context => ({
+      guard: {
+        may: () => ({ yes: true }),
+        sees(_: unknown, of: Collection<any>, id: string) {
+          if (!checking || of !== notes) return true;
+          if (id === hidden) return false;
+          const sibling = context.get(notes, hidden);
+          if (broken) throw new Error(sibling?.title);
+          return sibling?.title === secret;
+        },
+      },
+      operations: { inspect: ({ id }: { id: string }) => context.get(notes, id)?.title ?? "missing" },
+    })),
+  ]);
+  const signal = new AbortController();
+  t.after(async () => { signal.abort(); await device.close(); });
+  await world.finish(orbit.part("agent").start());
+  const id = await make();
+  await world.finish(orbit.store.commit({ by: me.by, via: "test", op: "desk.add", do: [{
+    in: notes.id, id: hidden, made: true, set: { title: secret, status: "open" }, seen: [],
+  }] }, me.signal, undefined, true));
+  checking = true;
+  for (const own of [true, false]) {
+    broken = false;
+    const run = entry.open({ from: me, agent: { id: "reader" }, signal: signal.signal, bounds: () => ({ yes: true }),
+      ...own && { answer: { at: "own-chat" as const } } });
+    assert.equal((await world.finish(run.call(inspect, { id }))).out, "first");
+    assert.equal(entry.drew(run), false);
+    broken = true;
+    assert.equal((await world.finish(run.call(inspect, { id }))).out, "missing");
+    assert.equal(entry.drew(run), false);
+    assert.equal(me.get(notes, hidden)?.title, undefined);
+    assert.ok(orbit.problems.every(problem => !String(problem.error).includes(secret)));
+  }
 });
 
 test("a saved answer is checked for visibility, not for permission to make the same change again", { tags: ["ops.check-access"] }, async () => {

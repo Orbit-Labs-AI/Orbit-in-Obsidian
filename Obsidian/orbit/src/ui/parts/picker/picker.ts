@@ -119,7 +119,7 @@ type ListProps = {
 export const PickerList = component({
   id: "picker-list",
   name: ["选择列表", "Choice list"],
-  purpose: ["支持中英文、拼音和容错检索的共享选择列表，也用于行内 @ 与 / 补全。", "Shared searchable choice list for Picker and inline @ / / completion."],
+  purpose: ["支持中英文、拼音和容错搜索的共享选择列表，也用于行内 @ 与 / 补全。", "Shared searchable choice list for Picker and inline @ / / completion."],
   props: {
     spec: s.own<ListProps>(),
   },
@@ -130,10 +130,10 @@ export const PickerList = component({
     more: ["显示前 {shown} 项（共 {total} 项），继续输入以缩小范围", "Showing {shown} of {total}; keep typing to narrow"],
     done: ["完成", "Done"],
     cancel: ["取消", "Cancel"],
-    thinking: ["思考深度", "Thinking level"],
+    thinking: ["思考档位", "Thinking level"],
     ready: ["就绪", "ready"],
     off: ["离线", "off"],
-    unresolved: ["尚未配置，不能唤醒", "Not resolved; cannot be woken"],
+    unresolved: ["尚未配置，暂无法请求", "Not configured; cannot be asked"],
   },
   role: "listbox",
   keys: [],
@@ -499,7 +499,7 @@ export const PickerList = component({
 export const Picker = component({
   id: "picker",
   name: ["选择器", "Picker"],
-  purpose: ["支持单选、多选、新建和行内 @ / / 补全的可搜索选择器；团队中显示休假与 Agent 状态，个人空间不出现同事。", "Searchable single- or multi-value selector and inline @ / / completion list; shows away status in teams and omits colleagues when alone."],
+  purpose: ["支持单选、多选、新建和行内 @ / / 补全的可搜索选择器；团队中显示休假与 Agent 状态，个人空间不出现团队成员。", "Searchable single- or multi-value selector and inline @ / / completion list; shows away status in teams and omits team members when alone."],
   props: {
     label: s.words(),
     options: s.own<PickerSource>(),
@@ -738,7 +738,7 @@ export const Picker = component({
     return createElement("div", ui.at(undefined, { multiple, open: open.value }),
       createElement(Field, {
         label, place, note, problem, locked, scope, onReset, changed,
-        framed: !multiple,
+        framed: false,
         invalid: Boolean(problem),
         controlId: ids.control,
         labelId: ids.label,

@@ -65,4 +65,4 @@ node Obsidian/orbit/test/modules/board/links.app.check.ts <folder for pictures>
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
 ```
 
-第二行需要 Chrome，最后四行需要 Obsidian 桌面版。
+页面测试（`page.test.ts`、`begun.page.test.ts` 和 `views.page.test.ts`）需要 Chrome。`*.app.check.ts` 脚本需要 Obsidian 桌面版。

@@ -132,7 +132,7 @@ function parseJsonl<T = any>(filePath: string, fail: (msg: string) => void): { d
   return result;
 }
 
-function parseCsv(text: string): Record<string, string>[] {
+export function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", inQuotes = false;
   for (let i = 0; i < text.length; i++) {

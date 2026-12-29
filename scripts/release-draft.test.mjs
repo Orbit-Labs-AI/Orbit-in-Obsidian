@@ -118,6 +118,9 @@ test("only a manual attested draft may use write permissions; build packages out
   const [build, draft] = text.split("\n  draft:\n");
   assert.match(build, /workflow_dispatch:/);
   assert.doesNotMatch(build, /(?:push|pull_request):|: write/);
+  const checks = build.match(/^ +npm ci [^\n]*\n([^]*?)^ +npm run build --/m)?.[1];
+  assert.match(checks, /^ +npm run check:public$/m);
+  assert.match(checks, /^ +npm run check:notices$/m);
   assert.match(build, /package-release\.mjs --edition orbit --label "\$VERSION" --from "\$BUILD_DIR" --out "\$RELEASE_DIR"/);
   assert.match(build, /RELEASE_DIR="\$RUNNER_TEMP\/orbit-release"/);
   assert.match(build, /node scripts\/release-draft\.mjs files "\$GITHUB_REF_NAME" "\$RELEASE_DIR"/);

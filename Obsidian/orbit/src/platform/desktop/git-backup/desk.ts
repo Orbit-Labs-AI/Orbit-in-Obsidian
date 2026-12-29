@@ -4,6 +4,7 @@ import { heldPage, heldReasons, stopCauses, type HeldWhy } from "../../../contra
 import { Refusal } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { preferredGit } from "./automation.ts";
+import { bindBackupHistory } from "../history/backup.ts";
 import { accepts, type BackupLoop, type GitCarrier, type GitCarrierOptions } from "../git-carrier/index.ts";
 import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { historyBranch } from "./checkpoint.ts";
@@ -25,7 +26,7 @@ function stopped(error: unknown): Pick<Recording, "phase" | "cause" | "says"> {
   const code = error instanceof Trouble || error instanceof GitError ? error.kind : null;
   const cause = stopCauses.find(key => key === code) ?? "unknown";
   const says = cause === "moved" ? {
-    en: "Review this repository, branch and destination before backing up.",
+    en: "Check this repository, branch, and destination before backing up.",
     zh: "备份前，请核对当前仓库、分支和备份位置。",
   } : cause === "second" ? {
     en: "Choose either Git sync or Git backup, not both.",
@@ -42,6 +43,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
   let state = off, receipt: SignedReceipt | null = null;
   let holds = new Map<string, HeldWhy>(), revision = 0;
   const access = setup({ ...options, obsidianSync: host.mixed }, () => choice, () => guard);
+  const detachHistory = bindBackupHistory(options.root, access.approved);
   const browse = catalogue(async signal => {
     const deviceDir = await options.deviceDir();
     const repo = await openGit(options.root, signal, { deviceDir, gitPath: await preferredGit(options, choice?.program) });
@@ -87,8 +89,8 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
           const first = holds.values().next().value;
           const waiting = dirty.size + Number(recorder.more);
           const says = first ? heldReasons[first] : host.mixed() ? {
-            en: "Saved the files on this computer. Other devices may still have changes.",
-            zh: "已保存这台电脑上的文件，其他设备仍可能有改动。",
+            en: "Saved the files on this device. Other devices may still have changes.",
+            zh: "已保存这台设备上的文件，其他设备仍可能有修改。",
           } : null;
           show({ phase: waiting ? "working" : "settled", cause: null, says, waiting });
           if (recorder.more) return 0;
@@ -169,7 +171,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       signal.throwIfAborted();
       const start = cursor ? Number(cursor.split(":")[1]) : 0;
       if (cursor && (cursor !== revision + ":" + start || !Number.isSafeInteger(start) || start < 0 || start >= holds.size)) {
-        throw new Refusal("stale", { en: "The list of files has changed. Open it again.", zh: "文件列表已更改，请重新打开。" });
+        throw new Refusal("stale", { en: "The list of files has changed. Open it again.", zh: "文件列表已修改，请重新打开。" });
       }
       const entries: { path: string; why: HeldWhy }[] = [];
       let index = 0;
@@ -182,6 +184,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       return { entries, next: end < holds.size ? revision + ":" + end : null };
     },
     async close() {
+      detachHistory();
       mode?.abort();
       await ready;
     },

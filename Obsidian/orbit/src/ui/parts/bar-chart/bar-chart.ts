@@ -100,7 +100,7 @@ export const BarChart = component({
     single: ["单项、零值与极大值", "Single, zero, and very large values"],
     empty: ["没有数据", "No data"],
     loading: ["加载中", "Loading"],
-    frozen: ["静态导出", "Frozen export"],
+    frozen: ["静态导出", "Static export"],
   },
 }, ui => {
   const frame = chartFrame(ui, 520);

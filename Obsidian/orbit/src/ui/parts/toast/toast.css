@@ -51,10 +51,6 @@
     color: var(--orbit-crit);
   }
 
-  .orbit-toast-card[data-tone="warn"] > .orbit-icon {
-    color: var(--orbit-warn);
-  }
-
   .orbit-toast-text {
     flex: 1 1 auto;
     padding-block: 4px;
@@ -77,17 +73,11 @@
 
   .orbit-toast-actions > .orbit-button {
     padding-inline: 10px;
-    border: 1px solid var(--orbit-line);
-    background: var(--orbit-near);
     font-weight: 600;
   }
 
   .orbit-toast-actions > .orbit-button[data-tone="quiet"]:first-child {
     margin-inline-start: 0;
-  }
-
-  .orbit-toast-actions > .orbit-button:not([data-blocked]):not([aria-busy]):hover {
-    border-color: var(--orbit-edge);
   }
 
   .orbit-toast[data-place="foot"] {
@@ -109,7 +99,7 @@
 
   @media (hover: none) {
     .orbit-toast[data-place="corner"] {
-      inset-block-end: 72px;
+      inset-block-end: calc(var(--orbit-navbar, 0px) + env(safe-area-inset-bottom, 0px) + 8px);
       inset-inline: 12px;
       inline-size: auto;
     }

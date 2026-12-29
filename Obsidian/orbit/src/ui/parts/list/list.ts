@@ -1,26 +1,28 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drawCell, entryProps, isNothing, type Entries, type Row } from "../../entries.ts";
-import { named } from "../../named.ts";
-import { needing } from "../../needs.ts";
+import { hint, isCut } from "../../hint.ts";
+import { needing, TEXT_PX } from "../../needs.ts";
 import { standing, type Line } from "../../outline.ts";
 import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
-import { stem, stemming, stems } from "../../stem.ts";
+import { foldSign, stem, stemming, stems } from "../../stem.ts";
 import { PATH_PX, whereabouts } from "../../whereabouts.ts";
 import { fill, inLanguage, type Language, type Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 /** Lengths in letters, so that larger type makes fewer columns instead of a shorter name. */
-const LEAST_NAME = 20.6, GAP = 1, SLIM = 34, TEXT_PX = 16;
+const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3;
+/** What gives way in a narrow place shows itself in full to whoever points at it. */
+const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact";
 const WORDS = {
   count: ["{count} 项", "{count}"], counts: ["{count} 项，已完成 {done} 项", "{count}, {done} finished"], rest: ["已完成 {count} 项", "{count} finished"],
   under: ["标题下：{names}", "Below the title: {names}"], title: ["标题", "Title"], unread: ["未读", "Unread"], more: ["更多", "More"],
 } as const satisfies Record<string, Words>;
 
-type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "actions"> & { readonly beside: number; readonly slim: boolean; readonly picks: boolean; };
+type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "actions"> & { readonly beside: number; readonly slim: boolean; readonly picks: boolean; /** Nothing points at a row here, so what one can do stays in sight. */ readonly finger: boolean };
 type Doing = {
   readonly at: Ui<{}, {}>["at"];
   readonly language: Live<Language>;
@@ -35,28 +37,32 @@ type Outside = Inside & { readonly index: number; readonly away: number | null; 
 function Cells({ line, chosen, asked, how, doing }: Inside) {
   const { at } = doing, language = doing.language.value, say = (words: Words) => inLanguage(words, language), { kind, row } = line, unread = row !== null && how.unread?.(row) === true;
   const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), role: "gridcell" }, ...kids as Child[]);
-  const begin = stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign });
+  const { facts, beside, slim, finger } = how, phone = slim && finger, below = facts.length - beside;
+  const begin = stem(line, { fold: phone && kind === "row" ? undefined : doing.fold, picks: how.picks, chosen, sign: how.sign });
   if (kind === "group") return cell("name", begin, createElement("span", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done }))), doing.heading(line));
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
-  const { facts, beside, slim } = how, below = facts.length - beside, drawn = facts.map(fact => fact.draw(row));
-  const after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
-  const act = (words: "unfold" | "shown") => single && createElement(UnfoldingAction, { icon: single.icon, label: single.label, onPress: single.onPress, tone: single.tone, pressed: single.pressed, blocked: single.blocked, words, toward: "start" });
-  const limit = 2 - Number(!isNothing(after)) - Number(!isNothing(belongs));
-  const visible = new Set(drawn.flatMap((one, index) => isNothing(one) ? [] : [index]).reverse().slice(0, limit));
-  const under = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [createElement("span", { ...at("fact", { extra: !visible.has(place) }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, drawn[place]))]);
-  return [
-    createElement("div", { ...at("name"), role: "gridcell" }, begin,
-      createElement("span", at("words"), unread && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named({ name: how.name, title: how.title, after: slim ? undefined : () => after }, row, say, at("after")) as Child[])),
-    facts.slice(below).map((fact, place) => {
-      const value = drawn[below + place];
-      return createElement("div", { ...at("cell", { end: fact.end === true, extra: !visible.has(below + place) }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(value) ? null : drawCell(say, value));
-    }),
-    how.actions && !(slim && actions.length < 2) && createElement("div", { ...at("actions"), role: "gridcell" }, actions.length > 1 ? createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }) : act("unfold")),
-    (slim && !isNothing(after) || !isNothing(belongs) || under.length > 0 || slim && single) && cell("under",
-      slim && !isNothing(after) && createElement("span", at("after"), drawCell(say, after)),
-      !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && act("shown")),
-    !isNothing(more) && cell("more", drawCell(say, more)),
+  const drawn = facts.map(fact => fact.draw(row)), after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
+  const quiet = [["after", after], ["belongs", belongs]].flatMap(([part, words]) => isNothing(words as Child) ? [] : [createElement("span", { ...at(part as string), key: part as string }, drawCell(say, words as Child))]);
+  /** The first acts are signs in one place, the others wait behind one more. A finger can't point at a row, so there it is that one alone. */
+  const direct = actions.length === 1 ? actions : phone ? [] : actions.length > SIGNS + 1 ? actions.slice(0, SIGNS) : actions;
+  const signs = direct.length + Number(actions.length > direct.length);
+  const acts = how.actions && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell", style: { "--orbit-acts": signs } },
+    direct.map(({ id, icon, label, onPress, tone, pressed, blocked }) => createElement(UnfoldingAction, { key: id, icon, label, onPress, tone, pressed, blocked, words: "icon", toward: "start" })),
+    actions.length > direct.length && createElement(UnfoldingAction, { key: "\nmore", icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }));
+  const name = createElement("div", { ...at("name"), role: "gridcell", ...signs > 0 && !phone ? { style: { "--orbit-acts": signs } } : {} }, begin,
+    createElement("span", at("words"), unread && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row)), !slim && quiet);
+  if (!slim) return [
+    name,
+    facts.slice(below).map((fact, place) => createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
+    acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
   ];
+  /** Two at most stand below the name: quiet words at the left and what ends the line, such as a day, at the right. */
+  const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
+  const fact = ({ fact, words }: typeof told[number], last: boolean) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
+  const second = [...quiet, ...first.map(one => fact(one, false)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
+  /** A day alone needs no line of its own: it ends the first one. */
+  const under = second.length && end ? [...second, fact(end, true)] : second;
+  return [name, !second.length && end && cell("end", fact(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
 }
 /** Where a line stands. The focus, the place and news above change only this. */
 function LineView({ index, away, stop, ...inside }: Outside) {
@@ -71,7 +77,7 @@ function LineView({ index, away, stop, ...inside }: Outside) {
 export const List = component({
   id: "list",
   name: ["列表", "List"],
-  purpose: ["一行一条，像目录：名字在前，日期和人对齐在后，放不下的写到名字下面。从不横向滚动，再长也只画看得见的行。", "One line for each item, like a table of contents: the name first, dates and people lined up behind it, and what has no room below the name. It never scrolls sideways and draws only what is seen, however long it is."],
+  purpose: ["一行一条，行高相同：状态、名字，右边是对齐的几列信息；窄处名字下面最多写两项。从不横向滚动，再长也只画看得见的行。", "One line of one height for each item: its sign and its name, and at the right its facts in columns; in a narrow place two of them at most below the name. It never scrolls sideways and draws only what is seen, however long it is."],
   props: {
     ...entryProps,
     /** The names of the columns stand above them. */
@@ -99,18 +105,22 @@ export const List = component({
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const slim = derived(() => room.value < SLIM);
   const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
-  const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 1.875 : 2.25))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} }), { rows, steps } = set;
+  const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} }), { rows, steps } = set;
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
     const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;
-    const least = LEAST_NAME + (actions ? 2 + GAP : 0) + (chosen ? 1.75 : 0);
-    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    const least = LEAST_NAME + (chosen ? 1.75 : 0);
+    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, finger: ground.win.value.matchMedia("(hover: none)").matches, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const doing: Doing = { at: ui.at, language: host.language, fold: set.fold, actions: set.actions, heading: set.heading };
   let begun = false;
   ui.drawn(() => {
     if (!begun && root.current) {
       begun = true;
+      hint(ground, life, root.current, {
+        at: target => target.closest<HTMLElement>(CUT) ?? (target.matches(".orbit-list-line:focus-visible") ? target.querySelector<HTMLElement>(".orbit-list-words") : null),
+        text: part => isCut(part) ? part.textContent!.slice(part.querySelector("[data-unseen]")?.textContent?.length ?? 0).trim() : null,
+      });
       life.size(root.current, ({ width }) => { const size = parseFloat(ground.win.peek().getComputedStyle(root.current!).fontSize); em.value = size; room.value = Math.floor(width / size * 10) / 10; });
     }
     set.settle();
@@ -123,7 +133,7 @@ export const List = component({
     const join = (at: 0 | 1) => hidden.map(fact => fact.name[at]).join(at ? ", " : "、");
     return createElement("div", {
       ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"), ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, slim: slim.value }), ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
-      style: { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`), ...how.value.actions ? ["var(--orbit-target)"] : []].join(" ") },
+      style: { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`)].join(" ") },
       ...set.on,
     },
     createElement("span", { ...ui.at("label"), id: ui.id("label"), hidden: true }, ui.say(label)),

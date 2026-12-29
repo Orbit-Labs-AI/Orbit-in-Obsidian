@@ -7,7 +7,15 @@ const words = {
   move: ["移到…", "Move to…"], parent: ["父任务", "Parent"], place: ["位置", "Place"], agent: ["Agent", "Agent"],
   root: ["移到最上层", "Make top-level task"], before: ["放在“{title}”之前", "Before {title}"], after: ["放在“{title}”之后", "After {title}"],
   last: ["放到“{title}”末尾", "Last in {title}"],
+  swimlane: ["泳道", "Swimlane"],
 } as const satisfies Record<string, Words>
+
+export function moveTargets(board: Board, row: Row, parent: boolean): readonly Row[] {
+  return (board.shown.value?.rows ?? []).filter((one): one is Row =>
+    one.kind === "item" && !one.context && one.id !== row.id && one.item.status !== "archived"
+    && !(parent && !row.item.row.$.private && one.item.row.$.private)
+  )
+}
 
 function choose(board: Board, row: Row, moves: Moves<Row>, parent: boolean): Opens {
   const label = parent ? words.parent : words.place, query = state("")
@@ -22,8 +30,7 @@ function choose(board: Board, row: Row, moves: Moves<Row>, parent: boolean): Ope
         const id = String(head.value ?? "")
         add("end:" + id, fill(words.last, { title: head.label }), { at: "group", id, end: true })
       }
-      for (const one of shown?.rows ?? []) {
-        if (one.kind !== "item" || one.context || one.id === row.id || one.item.status === "archived") continue
+      for (const one of moveTargets(board, row, parent)) {
         if (parent) add(one.key, asWritten(one.item.title), { at: "onto", id: one.key })
         else {
           const { title } = one.item
@@ -46,16 +53,38 @@ function choose(board: Board, row: Row, moves: Moves<Row>, parent: boolean): Ope
   } })
 }
 
+function chooseSwimlane(board: Board, row: Row, moves: Moves<Row>): Opens {
+  const query = state("")
+  return popover({ title: words.swimlane, head: "heard", draw: close => {
+    const heads = board.shown.value?.swimlanes ?? []
+    const groupId = String(row.group ?? "")
+    const options = (): readonly PickerOption[] => heads.map(head => ({
+      id: String(head.value ?? ""),
+      label: asWritten(head.label),
+    }))
+    return h(PickerList, { spec: {
+      label: words.swimlane, options, kind: "generic", workspace: board.alone ? "personal" : "team", wakeableOnly: false,
+      multiple: false, query, showSearch: heads.length > 8, inline: false, selectedIds: () => [String(row.swimlane ?? "")], onClose: close,
+      onSelect: (option, event) => {
+        close()
+        return moves.onMove(row, { at: "cell", id: groupId, band: option.id }, event)
+      },
+    } })
+  } })
+}
+
 export function moveMenu(board: Board, row: Row, moves: Moves<Row>): Opens {
   const { key, item } = row
   return popover({ title: words.move, draw: close => {
     const choice = (id: string, label: Words, icon: string, open: Opens): ToolbarAction => ({
       id, label, icon, onPress: ({ event }: From) => { close(); return open(board.from(key, event)) },
     })
+    const hasSwimlane = board.layout.peek() === "columns" && Boolean(board.asked.peek().swimlane)
     const actions = [
       choice("state", pair(taskFields.status), "circle-dot", steps(board, item)),
       choice("project", pair(taskFields.project), "folder", edit(board, item, "project")),
       ...board.people ? [choice("who", board.alone ? words.agent : pair(taskFields.assignees), "user", edit(board, item, "assignees"))] : [],
+      ...hasSwimlane ? [choice("swimlane", words.swimlane, "rows-3", chooseSwimlane(board, row, moves))] : [],
       choice("parent", words.parent, "chevron-right", choose(board, row, moves, true)),
       choice("place", words.place, "arrow-down", choose(board, row, moves, false)),
     ]

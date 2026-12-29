@@ -1,5 +1,5 @@
 import {
-  archiveDecision, conclude, decisionFields, decisionStates, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, standing, startVote, turned, updateDecision, withdraw, wordingOf,
+  archiveDecision, conclude, copyDecision, placeDecision, decisionFields, decisionStates, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, standing, startVote, turned, updateDecision, withdraw, wordingOf,
   type Decision, type DecisionKey, type Outcome,
 } from "../../contracts/decision.ts";
 import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, type Seen, type Step, type Values } from "../../contracts/detail.ts";
@@ -11,7 +11,9 @@ import { closed } from "../../shared/tasks.ts";
 import { screens } from "../../ui/index.ts";
 import { cast, nothing } from "./ballots.ts";
 import { hourOf } from "./dated.ts";
+import { historyPart } from "./history.ts";
 import { options } from "./options.ts";
+import type { DecisionNotes } from "./places.ts";
 import type { ProposalReads } from "./proposal.ts";
 import { people } from "./people.ts";
 import { ownerOf, poll, showPoll, type Poll } from "./poll.ts";
@@ -30,8 +32,8 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
   const outcome = current ? current.outcome : standing(row), wording = wordingOf(row);
   if (current && !deleted && !row.archived) {
     const { state } = current, info = showPoll(row, current, stay.me, true), mine = info.ballots.find(one => one.voter === stay.me);
-    if (owner && state === "draft" && row.options.length > 1) steps.push({ id: "start", name: startVote.name, after: { zh: "投票开始了", en: "The vote is open" }, item, icon: "vote", act: () => act(startVote, { decision: key, review: revision }, [revision]) });
-    if (owner && state === "open" && current.count.tally.quorumMet && info.ballots.length) steps.push({ id: "end", name: { zh: "结束投票", en: "End the vote" }, after: { zh: "投票已经结束，正在计票", en: "The vote has ended and is being counted" }, item, icon: "flag", act: () => act(conclude, { decision: key, wording, review: revision }, [revision]) });
+    if (owner && state === "draft" && row.options.length > 1) steps.push({ id: "start", name: startVote.name, after: { zh: "投票已开始", en: "The vote is open" }, item, icon: "vote", act: () => act(startVote, { decision: key, review: revision }, [revision]) });
+    if (owner && state === "open" && current.count.tally.quorumMet && info.ballots.length) steps.push({ id: "end", name: { zh: "结束投票", en: "End the vote" }, after: { zh: "投票已结束，正在计票", en: "The vote has ended and is being counted" }, item, icon: "flag", act: () => act(conclude, { decision: key, wording, review: revision }, [revision]) });
     if (mine && info.canVote) steps.push({ id: "withdraw", name: withdraw.name, after: { zh: "已撤回你的选票", en: "Your vote is withdrawn" }, item, icon: "undo-2", act: () => cast(row, nothing), back: () => cast(row, mine) });
     if (outcome) steps.push({ id: "object", name: info.objections.some(one => one.person === stay.me) ? { zh: "修改我的异议", en: "Change my objection" } : objectToDecision.name, after: { zh: "已记下你的异议", en: "Your objection is noted" }, item, icon: "message-square", ...owner && { rare: true }, words: { name: { zh: "异议", en: "Objection" }, needed: true },
       act: ({ words }) => act(objectToDecision, { decision: key, wording, review: revision, words }, [revision]) });
@@ -78,7 +80,7 @@ function follow(stay: Stay, tell: () => void) {
   return () => { for (const end of stop) end(); };
 }
 
-export function page(context: Context, receipts: ProposalReads): ItemCode {
+export function page(context: Context, receipts: ProposalReads, notes: DecisionNotes): ItemCode {
   const team = context.workspace.kind === "team";
   const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
   const watchers = new Map<DecisionKey, Set<() => void>>();
@@ -86,7 +88,7 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
   const who = people(context);
   /** Tells at once, and again when the records, the rights, a name or the hour change what the page says. */
   const told = (key: DecisionKey, stay: Stay, tell: () => void) => {
-    const stop = [follow(stay, tell), who.follow(stay, tell)], all = watchers.get(key) ?? new Set<() => void>();
+    const stop = [follow(stay, tell), who.follow(stay, tell), notes.watch(tell)], all = watchers.get(key) ?? new Set<() => void>();
     watchers.set(key, all);
     all.add(tell);
     return () => { for (const end of stop) end(); all.delete(tell); if (!all.size) watchers.delete(key); };
@@ -104,8 +106,9 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
       let generation = 0;
       const tell = async () => {
         const at = ++generation, fate = stay.fate(decisions, key), gone = fate === "deleted";
-        const row = gone ? context.deleted(decisions, key) : stay.get(decisions, key);
-        if (!row) { show({ fate: fate === "on-its-way" ? fate : "unknown" }); return; }
+        const stored = gone ? context.deleted(decisions, key) : stay.get(decisions, key);
+        if (!stored) { show({ fate: fate === "on-its-way" ? fate : "unknown" }); return; }
+        const row = notes.visible(stored, stay);
         const { question, priority, again, archived, $: { open, revision } } = row;
         const current = pollOf(row, stay), after = links(stay.all(decisions)).get(key) ?? [], state = !after.length && current ? current.state : stateOf(row, !!after.length);
         const outcome = current ? current.outcome : standing(row), over = archived || state === "replaced";
@@ -119,6 +122,18 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
         if (at !== generation || stay.signal.aborted || stay.fate(decisions, key) !== fate) return;
         const base = { item: seen(row), texts: { reason, background }, path: [], values, state: { words, mark } } as const;
         const actions = steps(row, gone, stay, current);
+        if (archived && !stored.archived) actions.length = 0;
+        if (!gone && !archived && !row.$.private && context.has(screens)) {
+          const { note } = context.use(screens);
+          if (note.peek() && stay.may(placeDecision).yes) actions.push({
+            id: "place", icon: "file-plus", rare: true, name: placeDecision.name, item: base.item,
+            after: { zh: "已插入决策", en: "Decision inserted" }, act: () => act(placeDecision, { decision: key }, []),
+          });
+          if (stay.may(copyDecision).yes) actions.push({
+            id: "copy-block", icon: "copy", rare: true, name: copyDecision.name, item: base.item,
+            after: { zh: "已复制决策块", en: "Copied decision block" }, act: () => act(copyDecision, { decision: key }, []),
+          });
+        }
         if (gone) { show({ ...base, fate: "deleted", lines: [], steps: actions }); return; }
         if (open.some(one => one.is === "unreadable" || one.is === "incomplete")) {
           show({ ...base, fate: "damaged", lines: [{ tone: "warn", words: { zh: "内容不完整，暂时不能修改。", en: "This decision is incomplete. Wait for the missing parts before editing." } }] });
@@ -127,11 +142,11 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
         const lines: Line[] = [], said = (answers: readonly string[]) => answers.join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" });
         for (const one of after) lines.push({ words: { zh: "已被“{title}”取代", en: "Replaced by “{title}”" }, with: { title: { item: one.key, title: one.question } } });
         const earlier = current?.state === "open" && current.count.needsRevote.includes(stay.me) && showPoll(row, current, stay.me, true).excluded.find(one => one.voter === stay.me);
-        if (earlier) lines.push({ tone: "warn", words: { zh: "问题在你投票之后变了。你当时选的是“{answer}”，请重新投票。", en: "The question changed after you voted. You had chosen “{answer}”. Please vote again." }, with: { answer: said([...earlier.labels, ...earlier.words ? [earlier.words] : []]) } });
+        if (earlier) lines.push({ tone: "warn", words: { zh: "你投票后问题已修改。你当时选的是“{answer}”，请重新投票。", en: "The question changed after you voted. You had chosen “{answer}”. Please vote again." }, with: { answer: said([...earlier.labels, ...earlier.words ? [earlier.words] : []]) } });
         if (row.outcome && outcome !== row.outcome) lines.push(current && outcome
           ? { tone: "warn", words: { zh: "后来收到的有效选票改变了原来的决定：{words}", en: "A ballot delivered later changed the previous answer: {words}" }, with: { words: said(answer(row, row.outcome)) } }
-          : { words: { zh: "作出决定“{words}”后，问题或选项有了变化。", en: "The question or options have changed since you chose “{words}”." }, with: { words: said(answer(row, row.outcome)) } });
-        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", ...state === "open" ? [] : ["closes"], "reason"] : [];
+          : { words: { zh: "作出决定“{words}”后，问题或选项已修改。", en: "The question or options have changed since you chose “{words}”." }, with: { words: said(answer(row, row.outcome)) } });
+        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", "options", ...state === "open" ? [] : ["closes"], "reason"] : [...outcome || row.reason.length ? [] : ["reason"], ...row.options.length ? [] : ["options"]];
         const next = actions.find(one => one.id === "start")?.id;
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot, ...next && { next } };
         show(now);
@@ -148,12 +163,16 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
       return () => { generation++; stop(); };
     },
     parts: {
+      history: historyPart(context, who),
       options: { draw: options(context, who, receipts) },
       votes: {
         draw: votes(context, who),
         says: (item, stay, show) => told(item as DecisionKey, stay, () => {
           const row = stay.get(decisions, item as DecisionKey), current = row && pollOf(row, stay);
-          show(row && current ? votesSay(row, current, showPoll(row, current, stay.me, true), stay.me, one => who.name(one, stay)) : null);
+          if (!row || !current) { show(null, null); return; }
+          const info = showPoll(row, current, stay.me, true);
+          const count = current.state === "draft" ? (row.voters.length || null) : row.voters.length ? `${info.ballots.length}/${row.voters.length}` : (info.ballots.length || null);
+          show(votesSay(row, current, info, stay.me, one => who.name(one, stay)), count);
         }),
       },
       objections: rows((row, stay) => {
@@ -163,13 +182,18 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
           ...person === stay.me && { remove: { name: { zh: "收回", en: "Take it back" }, act: act(objectToDecision, { decision: row.key, wording: wordingOf(row), review: row.$.revision, words: "" }, [row.$.revision]) } },
         })) : [];
       }),
+      places: rows((row, stay) => notes.places(row.key, stay).map(({ file, path, state }) => ({
+        key: file, title: path ?? stay.nameOf(file),
+        under: { words: state === "deleted" ? { zh: "已删除", en: "Deleted" } : state === "archived" ? { zh: "已归档", en: "Archived" }
+          : state === "pending" ? { zh: "等待同步", en: "Waiting for sync" } : { zh: "所在笔记", en: "Source note" } },
+      }))),
       waiting: rows((row, stay) => waiting(stay, row.key).map(task => ({
         key: task.key, title: task.title, item: seen(task), mark: task.status,
         ...manages(row, stay) && { remove: { name: remove, act: act(updateTask, { tasks: [task.key], set: { prerequisites: { remove: [row.key] } } }, [task.$.revision]) } },
       }))),
-      ...Object.fromEntries((["related", "follows", "replaces"] as const).map(field => [field, rows((row, stay) => row[field].map(key => ({
+      ...Object.fromEntries((["related", "follows", "replaces"] as const).map(field => [field, rows((row, stay) => [...new Set([...row[field], ...field === "related" ? notes.related.from(row.key, stay) : []])].map(key => ({
         key, title: stay.nameOf(key),
-        ...manages(row, stay) && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
+        ...manages(row, stay) && (field !== "related" || row.related.includes(key)) && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
       })))])),
     },
     choices(name, item, stay) {

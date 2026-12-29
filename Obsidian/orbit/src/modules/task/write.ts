@@ -1,15 +1,20 @@
+import { createAnchor, passages as anchorPassages, quoteOf, type AnchorKey, type Evidence, type FileKey, type PersonId } from "../../contracts/anchor.ts";
 import {
-  cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  addTaskPassages, cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, openFromSelection, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Origin, type Passage, type PassageInput, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
+import { ensureFile, fileRegister } from "../../contracts/document.ts";
 import { writeLine } from "../../contracts/task-notes.ts";
+import { Homes } from "../../shared/home.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { noProject, projects } from "../../contracts/project.ts";
-import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Day, type Eye, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
 import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
+import { mentionTaskKey } from "./passages.ts";
 import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
@@ -48,7 +53,7 @@ function checkEdges(index: TaskIndex<Task>, kind: "parent" | "blocks", affected:
 
 export function writes(work: Work): Writes {
   const { context } = work, who = identities(context.workspace.kind, context.me, context.device);
-  const solo = context.workspace.kind === "solo";
+  const solo = context.workspace.kind === "solo", register = watchPoint(context, fileRegister);
 
   function check(tx: Tx, row: Task, action: TaskAction) {
     const { may, refusal } = rights(context, tx, tx.by, row, action === "restore");
@@ -66,9 +71,9 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function visibleIndex(tx: Tx, extra: readonly Task[] = []) {
+  function visibleIndex(tx: Tx, extra: readonly Task[] = [], scope?: "shared") {
     const rows = new Map<TaskKey, Task>();
-    for (const row of tx.visible.all(tasks)) {
+    for (const row of tx.visible.all(tasks, scope)) {
       const current = tx.get(tasks, row.key);
       if (current) rows.set(row.key, current);
     }
@@ -101,17 +106,17 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function holding(tx: Tx, key: TaskKey, set: TaskPatch) {
+  function holding(tx: Tx, row: Task, set: TaskPatch) {
     return (set.related?.remove ?? []).flatMap(other => {
       const end = other.startsWith("task:") ? visible(tx, other as TaskKey) : undefined;
-      return end?.related.includes(key) ? [end] : [];
+      return end && Boolean(end.$.private) === Boolean(row.$.private) && end.related.includes(row.key) ? [end] : [];
     });
   }
 
   function append(tx: Tx, parent: Task | undefined, project?: Task["project"]) {
     let tail: readonly Task[] | undefined;
     return (key: TaskKey) => {
-      tail ??= [...tx.visible.all(tasks)].filter(row => row.key !== key &&
+      tail ??= [...tx.visible.all(tasks, tx.private ? undefined : "shared")].filter(row => row.key !== key &&
         (parent ? row.parent === parent.key : !row.parent && row.project === (project ?? null)));
       tx.change(tasks, key, { rank: rankAfter(tail, key) });
       tail = [need(tx, key)];
@@ -125,24 +130,68 @@ export function writes(work: Work): Writes {
     return days > 0 ? addDays(work.today, days) as Day : null;
   }
 
-  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
+  type ResolvedEntry =
+    | { readonly kind: "existing"; readonly anchor: AnchorKey; readonly words: string }
+    | { readonly kind: "fresh"; readonly file: FileKey; readonly read: Evidence };
+  type PassagePlan = { readonly entries: readonly ResolvedEntry[]; readonly askedBy: PersonId | null };
+
+  async function resolvePassages(given: readonly PassageInput[], isPrivate: boolean, eye: Eye, findAsker: boolean): Promise<PassagePlan> {
+    const needsAnchors = given.some(item => !("anchor" in item));
+    const engine = needsAnchors ? await work.anchors() : undefined;
+    if (needsAnchors && !engine) throw new Refusal("anchors-off", createTask.refuses!["anchors-off"]!);
+    const entries: ResolvedEntry[] = [];
+    for (const item of given) {
+      if ("anchor" in item) {
+        const row = eye.get(anchorPassages, item.anchor);
+        if (!row || (!isPrivate && row.$.private) || (row.file && !work.fileKnown(row.file, eye))) {
+          throw new Refusal("private", createTask.refuses!.private!);
+        }
+        entries.push({ kind: "existing", anchor: item.anchor, words: item.words.slice(0, limits.passage) });
+      } else {
+        const found = await engine!.read(item.at, item.since, item.span);
+        if (!work.fileKnown(found.file, eye)) throw new Refusal("private", createTask.refuses!.private!);
+        entries.push({ kind: "fresh", file: found.file, read: found.read });
+      }
+    }
+    let askedBy: PersonId | null = null;
+    if (findAsker && entries.length) {
+      const first = entries[0]!;
+      const origin: Origin = first.kind === "existing"
+        ? first.anchor
+        : { file: first.file, version: first.read.version, place: first.read.place };
+      const provider = await work.askers();
+      askedBy = provider ? await provider.who(origin, eye) : null;
+    }
+    return { entries, askedBy };
+  }
+
+  function materializePassages(tx: Tx, entries: readonly ResolvedEntry[]): readonly Passage[] {
+    return entries.map(entry => {
+      if (entry.kind === "existing") return { anchor: entry.anchor, words: entry.words };
+      const { anchor } = tx.do(createAnchor, { file: entry.file, read: entry.read });
+      return { anchor, words: quoteOf(entry.read).slice(0, limits.passage) };
+    });
+  }
+
+  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void, attached?: { readonly passages: readonly Passage[]; readonly askedBy: PersonId | null; readonly key?: TaskKey }) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
-    if (personal || parent?.$?.private) refuse("off");
+    const mine = !!personal || !!parent && (parent.$?.private ?? tx.private);
     checkRank(rank || null);
     named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
     if (input.repeat) checkRepeat(input.repeat);
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
     const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
-    const offered = assignees ?? (inherited?.assignees.length === 1 ? inherited.assignees : []);
+    const offered = assignees ?? (!solo ? (inherited?.assignees ?? []) : (inherited?.assignees.length === 1 ? inherited.assignees : []));
     const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
       ...rest, due: defaultDueDay(input, parent), title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
-      rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
+      rank: rank ?? "", archived: false, askedBy: attached ? attached.askedBy : tx.by.person, parent: parent?.key ?? null,
+      ...(attached && { passages: attached.passages }),
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
-    });
+    }, { private: mine, ...(attached?.key && { key: attached.key }) });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
   }
@@ -151,15 +200,16 @@ export function writes(work: Work): Writes {
     const rows = keys.map(key => need(tx, key));
     const running = tx.by.agent ? rows.filter(row => row.status === "in-progress") : [];
     if (!running.length && !rows.some(row => row.parent || row.prerequisites.length)) return;
+    const scope = tx.private ? undefined : "shared";
     for (const { key } of running) tx.change(tasks, key, { status: "todo" });
     if (running.length) {
-      const seen = visibleIndex(tx, keys.map(key => need(tx, key)));
+      const seen = visibleIndex(tx, keys.map(key => need(tx, key)), scope);
       for (const { key } of running) {
         if (seen.waiting(key).length) refuse("waiting");
         tx.change(tasks, key, { status: "in-progress" });
       }
     }
-    const index = work.index(tx);
+    const index = work.index(tx, [], scope);
     checkBranch(index, keys);
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
@@ -192,20 +242,105 @@ export function writes(work: Work): Writes {
   }
 
   return {
-    createTask(tx, { parent, subtasks = [], ...draft }) {
-      if (draft.home?.as === "line" && tx.by.agent) {
-        tx.authorize(getBlocks, { file: draft.home.file });
-        tx.authorize(patchNote);
-      }
-      if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
-        throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
-      }
-      const key = make(tx, draft, parent ? destination(tx, parent) : undefined);
-      const made = need(tx, key);
-      const next = append(tx, made);
-      const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
-      validateCreated(tx, keys);
-      return { tasks: keys, due: made.due };
+    createTask: {
+      async checkUndo(act, eye) {
+        for (const step of act.do) if (step.in === tasks.id && !eye.deleted(tasks, step.id as TaskKey)) need(eye, step.id as TaskKey);
+      },
+      direct: input => !input.passages?.length && input.mention === undefined,
+      async look(input, eye) {
+        if (!input.passages?.length) {
+          if (input.mention !== undefined) throw new Refusal("mention-missing", createTask.refuses!["mention-missing"]!);
+          return null;
+        }
+        if (input.mention !== undefined && !input.passages.some(one => "anchor" in one && one.anchor === input.mention)) {
+          throw new Refusal("mention-missing", createTask.refuses!["mention-missing"]!);
+        }
+        const isPrivate = !!input.private || Boolean(input.parent && eye.get(tasks, input.parent)?.$.private);
+        if (input.mention !== undefined) {
+          const existing = eye.get(tasks, mentionTaskKey(input.mention));
+          if (existing && Boolean(existing.$.private) !== isPrivate) throw new Refusal("private", createTask.refuses!.private!);
+        }
+        return resolvePassages(input.passages, isPrivate, eye, true);
+      },
+      do(tx, { parent, subtasks = [], passages: _given, mention, ...draft }, plan: PassagePlan | null) {
+        if (!plan && (_given?.length || mention !== undefined)) throw new Refusal("failed", "createTask with passages or mention requires look");
+        if (draft.home?.as === "line" && tx.by.agent) {
+          tx.authorize(getBlocks, { file: draft.home.file });
+          tx.authorize(patchNote);
+        }
+        if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
+          throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
+        }
+        const targetParent = parent ? destination(tx, parent) : undefined;
+        const requestedPrivate = Boolean(draft.private || targetParent?.$.private);
+        if (!requestedPrivate && plan) {
+          for (const entry of plan.entries) {
+            if (entry.kind === "existing" && tx.get(anchorPassages, entry.anchor)?.$.private) throw new Refusal("private", createTask.refuses!.private!);
+          }
+        }
+        const file = draft.home?.file ?? draft.files?.[0];
+        if (file && !parent && !draft.project && register.now) {
+          const note = register.now.about(file, tx.visible);
+          if (note.is === "here" && register.now.privacy(note.path, tx.visible) === "shared") {
+            const home = new Homes(tx.visible.all(projects)).of(note.path, register.now.keysOf(file, tx.visible)).home;
+            if (home) draft.project = home;
+          }
+        }
+        if (mention !== undefined) {
+          const derived = mentionTaskKey(mention);
+          const existing = tx.get(tasks, derived);
+          if (existing) {
+            if (!tx.visible.get(tasks, derived)) throw new Refusal("taken", createTask.refuses!.taken!);
+            if (Boolean(existing.$.private) !== requestedPrivate) throw new Refusal("private", createTask.refuses!.private!);
+            check(tx, existing, "update");
+            const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
+            if (resolvedPassages?.length) tx.change(tasks, derived, { passages: { add: resolvedPassages } });
+            return { tasks: [derived], due: existing.due };
+          }
+          if (tx.fate(tasks, derived) !== "unknown") throw new Refusal("taken", createTask.refuses!.taken!);
+          const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
+          const key = make(tx, draft, targetParent, undefined, { passages: resolvedPassages ?? [], askedBy: plan?.askedBy ?? null, key: derived });
+          const made = need(tx, key);
+          const next = append(tx, made);
+          const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
+          validateCreated(tx, keys);
+          return { tasks: keys, due: made.due };
+        }
+        const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
+        const key = make(tx, draft, targetParent, undefined, resolvedPassages ? { passages: resolvedPassages, askedBy: plan?.askedBy ?? null } : undefined);
+        const made = need(tx, key);
+        const next = append(tx, made);
+        const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
+        validateCreated(tx, keys);
+        return { tasks: keys, due: made.due };
+      },
+    },
+    addTaskPassages: {
+      async checkUndo(act, eye) {
+        for (const step of act.do) if (step.in === tasks.id && !eye.deleted(tasks, step.id as TaskKey)) {
+          const row = need(eye, step.id as TaskKey);
+          const { may, refusal } = rights(context, eye, eye.by, row);
+          if (!may("update")) throw refusal("update");
+        }
+      },
+      async look({ task, passages: given }, eye) {
+        if (!given.length) throw new Refusal("invalid", addTaskPassages.refuses!.invalid!);
+        const row = need(eye, task);
+        if (closed(row)) refuse("closed");
+        return resolvePassages(given, row.$.private, eye, false);
+      },
+      do(tx, { task }, plan: PassagePlan) {
+        const row = needVisible(tx, task);
+        if (closed(row)) refuse("closed");
+        check(tx, row, "update");
+        const resolvedPassages = materializePassages(tx, plan.entries);
+        tx.change(tasks, task, { passages: { add: resolvedPassages } });
+        return { task, anchors: resolvedPassages.map(one => one.anchor) };
+      },
+    },
+    openFromSelection(input, eye) {
+      if (!work.hooks.openFromSelection) throw new Refusal("anchors-off", openFromSelection.refuses!["anchors-off"]!);
+      return work.hooks.openFromSelection(input, eye);
     },
     splitTask: {
       async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
@@ -263,15 +398,19 @@ export function writes(work: Work): Writes {
         return { tasks: [task] };
       },
     },
-    updateTask(tx, { tasks: keys, set = {}, descriptionDigest, status, reason }) {
+    updateTask(tx, { tasks: keys, set = {}, attachPaths, descriptionDigest, status, reason }) {
       unique(keys);
       if (set.title !== undefined && !set.title.trim()) refuse("untitled");
       const added = new Map<TaskKey, readonly string[]>();
       const start = new Set<TaskKey>();
+      const ensuredFiles = attachPaths?.length ? [...new Set(attachPaths)].map(path => tx.do(ensureFile, { path }).file) : [];
+      const mergedSet = ensuredFiles.length
+        ? { ...set, files: { ...set.files, add: [...new Set([...(set.files?.add ?? []), ...ensuredFiles])] } }
+        : set;
       for (const key of keys) {
         const row = needVisible(tx, key);
         const transition = status && status !== row.status;
-        if (!transition || Object.keys(set).length) check(tx, row, "update");
+        if (!transition || Object.keys(mergedSet).length) check(tx, row, "update");
         if (set.description !== undefined) {
           const checkRead = checkWholeRead(row.description.length, row.description.digest, limits.firstWords, descriptionDigest);
           if (checkRead !== "ok") throw new Refusal(checkRead, wholeTextRefusal(checkRead, row.description.length, limits.firstWords, getDescription.id, editDescription.id));
@@ -282,19 +421,23 @@ export function writes(work: Work): Writes {
           check(tx, row, action);
           if (tx.by.agent && action === "start") start.add(key);
         }
-        const links = set.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
+        const links = mergedSet.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
         if (links?.length) added.set(key, links);
-        if (set.related?.add?.includes(key)) refuse("circle");
-        named(tx, [...links ?? [], ...set.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
-        changeLine(tx, row, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
-        if (!tx.by.agent) for (const end of holding(tx, key, set)) {
+        if (mergedSet.related?.add?.includes(key)) refuse("circle");
+        named(tx, [...links ?? [], ...mergedSet.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
+        const filesChange = mergedSet.files && ensuredFiles.length && !mergedSet.files.order
+          ? { ...mergedSet.files, order: [...row.files.filter(k => !mergedSet.files!.remove?.includes(k)), ...ensuredFiles.filter(k => !row.files.includes(k))] }
+          : mergedSet.files;
+        changeLine(tx, row, { ...mergedSet, ...(filesChange && { files: filesChange }), ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
+        if (!tx.by.agent) for (const end of holding(tx, row, mergedSet)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
       }
-      const still = new Set(keys.flatMap(key => holding(tx, key, set).map(end => end.key)));
-      if (added.size) checkEdges(work.index(tx), "blocks", added);
+      const scope = tx.private ? undefined : "shared";
+      const still = new Set(keys.flatMap(key => holding(tx, needVisible(tx, key), mergedSet).map(end => end.key)));
+      if (added.size) checkEdges(work.index(tx, [], scope), "blocks", added);
       if (start.size) {
-        const seen = visibleIndex(tx);
+        const seen = visibleIndex(tx, [], scope);
         for (const key of start) {
           if (seen.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
           tx.change(tasks, key, { status: "in-progress" });
@@ -306,13 +449,19 @@ export function writes(work: Work): Writes {
     moveTask(tx, { tasks: keys, parent, project, rank }) {
       unique(keys);
       checkRank(rank);
-      if (parent) destination(tx, parent);
-      const before = parent === undefined ? undefined : visibleIndex(tx);
-      const moved = new Map<TaskKey, readonly string[]>(), ranks = rank === undefined ? [] : ranksFrom(rank, keys.length);
-      for (const [at, key] of keys.entries()) {
-        const row = needVisible(tx, key);
+      const target = parent ? destination(tx, parent) : undefined;
+      const rows = keys.map(key => needVisible(tx, key));
+      if (rows.some(row => Boolean(row.$.private) !== Boolean(rows[0]!.$.private))) throw new Refusal("private", createTask.refuses!.private!);
+      if (target && rows.some(row => row.$.private && !target.$.private)) refuse("hidden");
+      for (const row of rows) {
         check(tx, row, "move");
         if (project !== row.project) named(tx, [], project);
+      }
+      const beforeScope = rows.every(row => !row.$.private) ? "shared" : undefined;
+      const before = parent === undefined ? undefined : visibleIndex(tx, [], beforeScope);
+      const moved = new Map<TaskKey, readonly string[]>(), ranks = rank === undefined ? [] : ranksFrom(rank, keys.length);
+      for (const [at, row] of rows.entries()) {
+        const key = row.key;
         const inheritedProject = before?.project(key) ?? null;
         const old = inheritedProject && tx.visible.get(projects, inheritedProject) ? inheritedProject : null;
         if (parent && parent !== row.parent) moved.set(key, [parent]);
@@ -323,7 +472,7 @@ export function writes(work: Work): Writes {
         });
       }
       if (moved.size) {
-        const index = work.index(tx);
+        const index = work.index(tx, [], tx.private ? undefined : "shared");
         checkBranch(index, [...moved.keys()]);
         checkEdges(index, "parent", moved);
       }
@@ -353,11 +502,13 @@ export function writes(work: Work): Writes {
       async look({ tasks: keys }, eye) {
         unique(keys);
         const repeats = await repeating(eye, keys);
-        const visible = work.index(eye);
+        const scope = keys.every(key => !eye.get(tasks, key)?.$.private) ? "shared" : undefined;
+        const visible = work.index(eye, [], scope);
         return { repeats, visible: new Map(visible.omitted(keys).map(key => [key, visible.rows.get(key)!])) };
       },
       do(tx, { tasks: keys, reason }, { visible, repeats }: { visible: ReadonlyMap<TaskKey, Task>; repeats: Repeating }) {
-        const index = work.index(tx), omitted = index.omitted(keys);
+        const scope = keys.every(key => !visible.get(key)?.$.private && !tx.get(tasks, key)?.$.private) ? "shared" : undefined;
+        const index = work.index(tx, [], scope), omitted = index.omitted(keys);
         if (omitted.length) {
           const known = omitted.every(key => visible.get(key)?.$.revision === index.rows.get(key)!.$.revision);
           const detail = known ? { tasks: omitted.map(key => ({ key, title: visible.get(key)!.title })) } : null;
@@ -425,7 +576,8 @@ export function writes(work: Work): Writes {
     restoreTask(tx, { tasks: keys }) {
       unique(keys);
       const restoring = keys.flatMap(key => tx.visible.deleted(tasks, key) ? (tx.deleted(tasks, key) ?? []) : []);
-      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring) : null;
+      const restoreScope = restoring.every(row => !row.$.private) ? "shared" : undefined;
+      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring, restoreScope) : null;
       for (const key of keys) {
         const row = visible(tx, key) ?? (tx.visible.deleted(tasks, key) ? tx.deleted(tasks, key) : undefined);
         if (!row) throw missing();

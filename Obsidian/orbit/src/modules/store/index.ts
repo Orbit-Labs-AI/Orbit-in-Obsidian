@@ -5,6 +5,7 @@ import {
   type StoreInspection,
 } from "../../contracts/store.ts";
 import { implement, type Line, type Lines } from "../../kernel/index.ts";
+import { createStoreErase } from "./erase/index.ts";
 import { storeState } from "./logs-source.ts";
 import { ensureReadmeFile } from "./readme.ts";
 import {
@@ -55,32 +56,41 @@ function drawStoreState(
 }
 
 export default implement(storeModule, context => {
-  const inspection = context.use(storeInspection);
+  const getInspection = (): StoreInspection => context.use(storeInspection);
   const solo = context.workspace.kind === "solo";
+  const erase = createStoreErase(context);
 
   return {
+    alarms: erase.alarms,
     operations: {
-      catalog: () => buildStoreCatalog(inspection.collections()),
+      catalog: () => buildStoreCatalog(getInspection().collections()),
       ensureReadme: {
         async run() {
-          return ensureReadmeFile(inspection, context.workspace.kind);
+          return ensureReadmeFile(getInspection(), context.workspace.kind);
         },
       },
-      layout: async () => buildStoreLayout(
-        inspection.collections(),
-        await inspection.legacyFolders(),
-        context.workspace.kind,
-      ),
-      status: async () => buildStoreStatus(
-        await inspection.health(),
-        inspection.logStats(),
-        inspection.collections(),
-        solo,
-      ),
+      layout: async () => {
+        const inspection = getInspection();
+        return buildStoreLayout(
+          inspection.collections(),
+          await inspection.legacyFolders(),
+          context.workspace.kind,
+        );
+      },
+      status: async () => {
+        const inspection = getInspection();
+        return buildStoreStatus(
+          await inspection.health(),
+          inspection.logStats(),
+          inspection.collections(),
+          solo,
+        );
+      },
+      ...erase.operations,
     },
     gives: {
-      "store.state": drawStoreState(inspection, solo),
-      "store.state-source": storeState(inspection, solo),
+      "store.state": (stay, show) => context.has(storeInspection) ? drawStoreState(getInspection(), solo)(stay, show) : () => {},
+      "store.state-source": { read: signal => context.has(storeInspection) ? storeState(getInspection(), solo).read(signal) : Promise.resolve([]) },
       "store.diagnostics": async (screen, stay) => {
         (await import("./screen.ts")).showStoreDiagnostics(screen, stay);
       },

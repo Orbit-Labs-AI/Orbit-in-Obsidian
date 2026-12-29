@@ -11,7 +11,7 @@ import { type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { BoardCache } from "../../../src/modules/board/cache.ts"
 import { modules as allModules } from "../../../src/modules/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -21,7 +21,7 @@ const beside: readonly Module[] = [
 ]
 
 async function setup(Kind: typeof Alone = Alone, withDecision = false) {
-  const world = new World(17), list = withDecision ? allModules : [projectMod, taskMod, ...beside, boardMod], device = new Kind(world, list, "ada")
+  const world = new World(17), list = withDecision ? allModules : [projectMod, anchor, taskMod, ...beside, boardMod], device = new Kind(world, list, "ada")
   const orbit: Orbit = await device.open()
   if (withDecision) await world.finish(orbit.part("decision").start())
   await world.finish(orbit.part("board").start())

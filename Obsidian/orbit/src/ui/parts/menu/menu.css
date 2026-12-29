@@ -27,11 +27,6 @@
     border-radius: 0;
   }
 
-  .orbit-menu-search::placeholder {
-    color: var(--orbit-soft);
-    opacity: 1;
-  }
-
   .orbit-menu-section + .orbit-menu-section {
     margin-block-start: 8px;
   }
@@ -57,20 +52,6 @@
   .orbit-menu-line[data-level] {
     padding-inline-start: 32px;
   }
-
-  .orbit-menu-line[data-on] {
-    background: var(--orbit-near);
-  }
-
-  .orbit-menu-line[data-on="keys"] {
-    outline: 2px solid var(--orbit-focus);
-    outline-offset: -2px;
-  }
-
-  .orbit-menu-line[data-danger][data-on]:not([data-blocked]) {
-    color: var(--orbit-crit);
-  }
-
   .orbit-menu-line[data-blocked] {
     color: var(--orbit-soft);
     cursor: default;
@@ -89,10 +70,6 @@
 
   .orbit-menu-line[data-on]:not([data-blocked]) > .orbit-menu-sign {
     color: inherit;
-  }
-
-  .orbit-menu-line > .orbit-key-hint {
-    flex: none;
   }
 
   .orbit-menu-words {

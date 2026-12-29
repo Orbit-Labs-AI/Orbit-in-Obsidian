@@ -90,7 +90,10 @@ export class Tasks {
     return { key, title: row.title, revision: row.$.revision }
   }
 
-  openBelow(key: TaskKey): readonly Seen<TaskKey>[] { return this.index.omitted([key]).map(one => this.seen(one)) }
+  openBelow(key: TaskKey): readonly Seen<TaskKey>[] {
+    const mine = Boolean(this.index.rows.get(key)?.$.private)
+    return this.index.omitted([key]).filter(one => Boolean(this.index.rows.get(one)?.$.private) === mine).map(one => this.seen(one))
+  }
 }
 
 const factsOf = ({ row: _, ...facts }: Item) => JSON.stringify(facts)

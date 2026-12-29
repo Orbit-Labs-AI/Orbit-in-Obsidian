@@ -10,22 +10,22 @@ import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { actionsOf, stateWord, StepSlip } from "../../../src/modules/board/view/change.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
-import { dayWords, dueOf, lineOf } from "../../../src/modules/board/view/words.ts"
+import { dueOf, lineOf } from "../../../src/modules/board/view/words.ts"
 import { Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { addDays, localDay } from "../../../src/shared/day.ts"
-import type { Spot } from "../../../src/ui/index.ts"
+import { dayWords, type Spot } from "../../../src/ui/index.ts"
 import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
 import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module, project } from "../task/fixture.ts"
+import { anchor, Device as Member, module, project } from "../task/fixture.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const beside: readonly Module[] = [{ of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
 
 async function desk(Kind: typeof Alone = Alone) {
-  const world = new World(5), device = new Kind(world, [project, module, ...beside, board], "ada"), orbit: Orbit = await device.open(), { me } = orbit
+  const world = new World(5), device = new Kind(world, [project, anchor, module, ...beside, board], "ada"), orbit: Orbit = await device.open(), { me } = orbit
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0] as TaskKey, row = (key: TaskKey) => me.get(tasks, key)!
   const seen = (today = "2026-12-29") => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: me.workspace.kind, today })
@@ -139,7 +139,7 @@ test("in-place table field writes (project, start, estimate, tags, parent) go th
 async function apart() {
   const world = new World(9), hub = new Hub(world), desks: { readonly device: Member; readonly orbit: Orbit }[] = []
   for (const name of ["ada", "bob"]) {
-    const device = new Member(world, [project, module, ...beside, board], name), orbit = await device.open()
+    const device = new Member(world, [project, anchor, module, ...beside, board], name), orbit = await device.open()
     await world.finish(orbit.part("board").start())
     desks.push({ device, orbit })
   }
@@ -156,7 +156,7 @@ test("a day that two people have set apart from each other is marked on the row,
   await at(bob.orbit, "2027-01-10")
   deepStrictEqual(lines(), [null, null])
   await meet()
-  for (const line of lines()) deepStrictEqual([line?.state, line?.label[1]], ["failed", "Due date: changed differently on two devices; open the task and choose"])
+  for (const line of lines()) deepStrictEqual([line?.state, line?.label[1]], ["failed", "Due date changed differently on two devices; open the task to choose"])
   await at(ada.orbit, "2027-01-08")
   await meet()
   deepStrictEqual(lines(), [null, null])
@@ -237,7 +237,7 @@ test("moveCard refuses a hidden task as missing without leaking archived state a
   const world = new World(7), hidden = new Set<string>()
   const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
-  const device = new Member(world, [project, module, ...beside, board, guard], "ada")
+  const device = new Member(world, [project, anchor, module, ...beside, board, guard], "ada")
   const orbit = await device.open(), bob = orbit.as({ person: "bob" }, "window")
   await world.finish(orbit.part("board").start())
   const secret = (await world.finish(orbit.me.call(createTask, { title: "Secret" }))).out.tasks[0]!
@@ -271,7 +271,7 @@ test("#4379 #4396 #4356: board actions match task steps and fields, offer give-b
     sees: () => true,
     may: ({ operation }) => denyDelete && operation === deleteTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },
   } })) }) }
-  const world = new World(11), device = new Member(world, [project, module, ...beside, board, guard], "ada")
+  const world = new World(11), device = new Member(world, [project, anchor, module, ...beside, board, guard], "ada")
   const orbit = await device.open(), ctrl = new AbortController(), stops: (() => void)[] = []
   try {
     await world.finish(orbit.part("board").start())
@@ -381,7 +381,7 @@ test("a step is about what the menu showed: a task that somebody has renamed sin
 test("what goes along with a step goes at once and is counted in its line; what this person may not read stays, unnamed and uncounted, also when it was hidden only now", async () => {
   const world = new World(7), hidden = new Set<string>(), of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (_by, _of, key) => !hidden.has(key), may: () => ({ yes: true }) } })) }) }
-  const device = new Member(world, [project, module, ...beside, board, guard], "ada"), orbit = await device.open(), hide = (...keys: string[]) => { hidden.clear(); for (const key of keys) hidden.add(key); orbit.rightsChanged() }
+  const device = new Member(world, [project, anchor, module, ...beside, board, guard], "ada"), orbit = await device.open(), hide = (...keys: string[]) => { hidden.clear(); for (const key of keys) hidden.add(key); orbit.rightsChanged() }
   await world.finish(orbit.part("board").start())
   const { board: shown, shelf, close } = boardSurface(orbit), said = () => shelf.notes.peek().at(-1)!.spec.text
   const make = async (title: string, parent?: TaskKey) => (await world.finish(orbit.me.call(createTask, { title, ...parent && { parent } }))).out.tasks[0]!

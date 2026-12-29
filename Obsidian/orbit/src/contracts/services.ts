@@ -1,6 +1,16 @@
 import type { HostDevice } from "./platform.ts";
 import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
+export const deviceAccess = {
+  auth: { net: "key" },
+  model: { net: "key" },
+  forge: { net: "connection", processes: "forge.auth-source" },
+  card: { web: "card.fetch-online" },
+  cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
+  export: { net: "never" },
+  agent: { processes: "agent.programs" },
+} as const;
+
 export interface NetRequest {
   readonly url: string;
   readonly method?: string;
@@ -36,14 +46,11 @@ export interface Net {
 
 export const net: Service<Net> = service<Net>("net", {
   en: "Network access is not available on this device.",
-  zh: "此设备当前无法访问网络。",
+  zh: "这台设备当前无法访问网络。",
 }, "named");
-
-type OperationCheckedPress = Gesture;
 
 export interface WebRequest {
   readonly url: string;
-  readonly press?: OperationCheckedPress | undefined;
   readonly kind: "head" | "page" | "picture";
   readonly most: number;
 }
@@ -63,7 +70,7 @@ export interface Web {
 
 export const web: Service<Web> = service<Web>("web", {
   en: "Public web pages are unavailable on this device.",
-  zh: "此设备无法访问公开网页。",
+  zh: "这台设备无法访问公开网页。",
 }, "named");
 
 export interface Secrets {
@@ -73,7 +80,7 @@ export interface Secrets {
 
 export const secrets: Service<Secrets> = service<Secrets>("secrets", {
   en: "Secure key storage is not available on this device.",
-  zh: "此设备不支持安全密钥存储。",
+  zh: "这台设备不支持安全密钥存储。",
 }, "named");
 
 export interface ProcessCommand {
@@ -106,6 +113,7 @@ export interface ProcessHandle {
 }
 
 export interface Processes {
+  readonly windows?: boolean;
   run(command: ProcessCommand, signal: AbortSignal): Promise<ProcessResult>;
   open(command: ProcessOpenCommand, signal: AbortSignal): ProcessHandle;
 }
@@ -126,7 +134,7 @@ export interface Workers {
 
 export const workers: Service<Workers> = service<Workers>("workers", {
   en: "Background workers are not available on this device.",
-  zh: "此设备不支持后台工作线程。",
+  zh: "这台设备不支持后台工作线程。",
 }, "named", ["start"]);
 
 export interface Surroundings extends HostDevice {
@@ -188,6 +196,12 @@ export interface Leaving {
   readonly until: Moment;
 }
 
+/** Which Orbit runs on this device. */
+export const release: Service<{ readonly version: string }> = service<{ readonly version: string }>("release", {
+  en: "The version of Orbit isn’t known here.",
+  zh: "这里无法得知 Orbit 的版本。",
+});
+
 export interface ClipboardData {
   readonly text: string;
   readonly html?: string;
@@ -200,7 +214,7 @@ export interface Clipboard {
 
 export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
   en: "Clipboard access is not available on this device.",
-  zh: "此设备不支持写入剪贴板。",
+  zh: "这台设备不支持写入剪贴板。",
 }, "named");
 
 export type BannerState = "allowed" | "undecided" | "blocked";
@@ -233,12 +247,12 @@ export const banners: Service<Banners> = service<Banners>("banners", {
 }, ["notify"]);
 
 export interface SaveAs {
-  save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
+  save(name: string, data: Uint8Array): Promise<string | null>;
 }
 
 export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   en: "Saving a file to another folder is not available on this device.",
-  zh: "此设备不支持将文件另存到其他位置。",
+  zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
 export interface Printing {
@@ -250,11 +264,24 @@ export const printing: Service<Printing> = service<Printing>("printing", {
   zh: "仅桌面端支持 PDF 打印。",
 }, "named");
 
+/** Where the links of notes lead, by Obsidian's own rules. */
+export interface NoteLinks {
+  /** `link` as it stands in the note `from`, such as `Harbour#Tides`, `Harbour#^k3f9` or `assets/map.png`. Null: there is no such file. `found` is false if the file is there, and the heading or block isn't. */
+  follow(link: string, from: string): { readonly path: string; readonly found: boolean } | null;
+  /** How Obsidian would write a link to this file in the note `from`, by the person's own choice of short names or paths. */
+  write(path: string, from: string): string;
+}
+
+export const noteLinks: Service<NoteLinks> = service<NoteLinks>("host.links", {
+  en: "Links between notes cannot be followed here.",
+  zh: "当前无法查找笔记之间的链接。",
+});
+
 export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */
   readonly at: number;
-  readonly author: { readonly name: string; readonly email: string };
+  readonly author: { readonly name: string; readonly email: string; readonly local?: boolean; readonly person?: string };
   readonly message: string;
   /** What it changed. Empty for a merge, which only repeats what its parents say. */
   readonly changes: readonly {
@@ -280,7 +307,7 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
-}, "named");
+}, "named", ["commits", "contents"]);
 
 /** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
 export interface PrivateFiles {

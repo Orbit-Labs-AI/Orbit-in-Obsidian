@@ -50,7 +50,7 @@ export function waitingForItems(check: Check): WaitingSource {
         entries: [{
           entry, item: entry, round, private: personal, kind: "settle", since,
           title: context.say({ en: count === 1 ? "1 item needs your decision" : `${count} items need your decision`, zh: `有 ${count} 项需要你决定` }),
-          line: context.say({ en: "Review items without a note, stopped moves and archived files past their time.", zh: "查看失去笔记的条目、中断的移动和超过保留期的归档文件。" }),
+          line: context.say({ en: "Check items without a note, interrupted moves, and archived files past their retention period.", zh: "查看失去笔记的条目、中断的移动和超过保留期的归档文件。" }),
           where: null, due: null, from: null, revision: null,
         }],
         next,

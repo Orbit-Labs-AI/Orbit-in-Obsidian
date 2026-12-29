@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts"
-import { boardLink, boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { boardLink, boardMain, boardModule, kinds, looks, ownViews, refusals, views } from "../../contracts/board.ts"
 import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
@@ -7,8 +7,11 @@ import { files, implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { placed } from "./belongs.ts"
+import { tasksKindCode } from "./blocks.ts"
+import { drawKindBoard, type KindEntry } from "./kind.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
+import { runCreateMemberNote } from "./member-note.ts"
 import { callsOf } from "./moves.ts"
 import { BoardCache } from "./cache.ts"
 import { noteFiles, placeAt } from "./notes.ts"
@@ -23,6 +26,21 @@ export default implement(boardModule, context => {
   context.defer(() => cache.dispose())
   let identityNow: IdentityReads | undefined
   watchPoint(context, identityReads, code => { identityNow = code })
+  let kindsNow = new Map<string, KindEntry>()
+  const stopKinds = context.items(kinds, all => {
+    const next = new Map<string, KindEntry>()
+    for (const item of all) {
+      if (item.code) next.set(item.data.of, { data: item.data, code: item.code })
+      else void item.load().then(code => {
+        const updated = new Map(kindsNow)
+        updated.set(item.data.of, { data: item.data, code })
+        kindsNow = updated
+      }).catch(() => {})
+    }
+    kindsNow = next
+  })
+  context.defer(stopKinds)
+  const knownKinds = () => new Set(kindsNow.keys())
   const info = () => ({ workspace: context.workspace.kind, me: context.me, device: context.device, identity: identityNow, say: (name: { readonly zh: string; readonly en: string }) => context.say(name) })
   /** Where the deleted tasks stood, once: only the module of the tasks reads them. What the caller may not see is left out by `Tasks`. */
   const deleted = async () => {
@@ -33,7 +51,7 @@ export default implement(boardModule, context => {
     operations: {
       copyViewLink: {
         async run(input, turn) {
-          const payload = viewLinkInput(turn, info(), input)
+          const payload = viewLinkInput(turn, info(), input, knownKinds())
           const link = linkAddress(boardLink, payload, context.workspace.name)
           if (!turn.by.agent) {
             await context.use(clipboard).write({ text: link })
@@ -44,7 +62,7 @@ export default implement(boardModule, context => {
         },
       },
       async openBoard({ path, person, ...input }, eye) {
-        ofTasks(input.of)
+        ofTasks(input.of, knownKinds())
         const view = path === undefined ? input.view : placed(input.view ?? {}, placeAt(path, (await ties.ready(), noteFiles(ties.register, eye)), eye, context.has(files) ? context.use(files) : undefined))
         const shown = { ...input, ...view && { view: forWorkspace(view, context.workspace.kind) }, ...person !== undefined && context.workspace.kind === "team" && { person } }
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
@@ -65,7 +83,8 @@ export default implement(boardModule, context => {
       async refreshBoard(_, eye) {
         await context.reread()
         if (!eye.by.agent && context.has(screens)) toast(context.use(screens).here, { key: "board.refresh", text: words.fresh })
-        return { read: "again" }
+        cache.invalidate()
+        return { refreshed: true, at: context.now() }
       },
       updateLook(tx, { start, ...look }) {
         const place = start === undefined ? tx.by.person : `${tx.by.person}/${start}`, patch = look as { opened?: string | null; changed?: Json; base?: Json }
@@ -73,7 +92,7 @@ export default implement(boardModule, context => {
         else tx.create(looks, { opened: null, changed: null, base: null, ...patch }, { key: place })
       },
       createView(tx, input) {
-        return createSavedView(tx, { ...info(), notes: noteFiles(ties.register, tx) }, input)
+        return createSavedView(tx, { ...info(), notes: noteFiles(ties.register, tx) }, input, knownKinds())
       },
       updateView(tx, input) {
         return updateSavedView(tx, { ...info(), notes: noteFiles(ties.register, tx) }, input)
@@ -85,16 +104,24 @@ export default implement(boardModule, context => {
         return deleteSavedView(tx, info(), input, ownViews)
       },
       listViews(input, eye) {
-        ofTasks(input.of)
-        return { views: listViewsOf(eye, info(), info().say) }
+        ofTasks(input.of, knownKinds())
+        const of = input.of ?? "task"
+        return { views: listViewsOf(eye, info(), info().say, of, kindsNow.get(of)?.data) }
       },
       async listBoard(input, eye) {
         const [places] = await Promise.all([deleted(), ties.ready()])
-        return listBoardRows(eye, { ...info(), now: context.now(), ties, places, notes: noteFiles(ties.register, eye) }, input)
+        return listBoardRows(eye, { ...info(), now: context.now(), ties, places, kinds: kindsNow, notes: noteFiles(ties.register, eye) }, input)
+      },
+      createMemberNote: {
+        async run(input, eye) {
+          return runCreateMemberNote(context, input, eye)
+        },
       },
     },
     gives: {
+      "board.tasks-block": tasksKindCode,
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
+      "board.page-of": (of: string) => (screen, stay) => { mount(screen, stay, surface => drawKindBoard(surface, of)) },
     },
   }
 })

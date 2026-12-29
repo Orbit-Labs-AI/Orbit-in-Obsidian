@@ -1,6 +1,6 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { Refusal } from "../../kernel/index.ts";
-import { restoreHotkeys, translateHotkeys } from "./commands.ts";
+import { LEGACY_COMMAND_MAP, translateHotkeys } from "./commands.ts";
 import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
 import { readSources } from "./surface.ts";
 
@@ -11,6 +11,9 @@ export interface Device {
   installed(): string[];
   live(): string[];
   unsupported(): boolean;
+  oldSyncActive?(): boolean;
+  commands?(): readonly string[];
+  prepare?(): Promise<void>;
   busy(): string;
   current(): boolean;
   read(path: string): Promise<string | null>;
@@ -25,7 +28,7 @@ export interface Device {
 
 const git = "obsidian-git";
 const legacy = (id: string) => isLegacyPluginId(id) || id === git;
-const changed = () => new Refusal("changed", { zh: "插件列表已变化，请重新加载 Obsidian。", en: "The plugin list changed. Reload Obsidian." });
+const changed = () => new Refusal("changed", { zh: "插件列表已修改，请重新加载 Obsidian。", en: "The plugin list has changed. Reload Obsidian." });
 function parseList(raw: string | null): string[] {
   const value: unknown = raw && JSON.parse(raw);
   if (!Array.isArray(value) || !value.every(id => typeof id === "string" && id.length)) throw changed();
@@ -44,16 +47,21 @@ export class Switch {
   }
 
   installed() { return this.device.installed().filter(isLegacyPluginId); }
-  owns(id: string) { return isLegacyPluginId(id) || (id === git && this.installed().length > 0); }
-  async sleep() {
+  owns(id: string) { return this.installed().includes(id); }
+  async sleep(awake = false) {
     try {
       const raw = await this.device.read(this.path);
       const ids = raw === null && !this.installed().length ? [] : parseList(raw);
       return [...ids, ...this.device.live()].some(id => this.owns(id));
     } catch (error) {
+      if (awake) return false;
       console.error(error);
       return true;
     }
+  }
+
+  async prepare() {
+    await this.device.prepare?.();
   }
 
   async inspect() {
@@ -65,18 +73,36 @@ export class Switch {
       || await this.device.exists("Orbit/store-v1.json") || await this.device.exists(".orbit-personal-v1");
   }
 
-  check(taking: boolean) {
+  check() {
     const d = this.device, proof = d.support;
     if (!d.current()) throw changed();
     if (!d.desktop) throw new Refusal("desktop", { zh: "请在电脑上切换插件。", en: "Switch plugins on a computer." });
     const busy = d.busy();
     if (busy) throw new Refusal("busy", { zh: busy + " 尚未保存或同步完毕，请稍后重试。", en: busy + " has not finished saving or syncing. Try again shortly." });
-    if (!taking) return;
     if (!proof.carrierReady?.() || !proof.recordsReady?.()) throw new Refusal("preview", {
       zh: "新版同步和旧记录导入尚未全部就绪。旧版将继续运行。", en: "Sync and record import are not both ready. The old plugins will keep running.",
     });
-    if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有更改都同步后再切换。", en: "Wait until all changes have been sent." });
+    if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有修改都同步后再切换。", en: "Wait until all changes have been sent." });
     if (!proof.listIsLocal?.()) throw new Refusal("shared", { zh: "请先停止在设备间同步插件列表。", en: "Stop sharing the active plugin list between devices first." });
+  }
+
+  async verify() {
+    this.check();
+    const turn = await this.device.support.turn?.();
+    if (turn?.is === "after") {
+      const names = turn.maintainers.join(", ");
+      throw new Refusal("turn", {
+        zh: names ? "请先由维护者（" + names + "）完成切换。" : "请先由团队维护者完成切换。",
+        en: names ? "A maintainer (" + names + ") needs to switch first." : "A team maintainer needs to switch first.",
+      });
+    }
+    const unread = await this.device.support.unread?.();
+    if (unread && unread.length > 0) {
+      throw new Refusal("unread", {
+        zh: "当前版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
+        en: "This build cannot read yet: " + unread.map(one => one.en).join(", ") + ".",
+      });
+    }
   }
 
   async shortcuts() {
@@ -90,57 +116,48 @@ export class Switch {
 
   async awake() {
     const d = this.device, ids = this.installed();
-    if (!ids.length) return;
+    if (!ids.length || !d.desktop || !d.current()) return;
     const kept = await d.saved() ?? {};
-    if (kept.sources || !d.desktop || !d.current()) return;
-    const [sources, { raw, map }] = await Promise.all([readSources(d, ids), this.shortcuts()]);
-    const { next, record } = translateHotkeys(map);
-    const added = { ...kept.added, ...record };
+    const known = d.commands?.();
+    const available = known ? new Set(known) : undefined;
+    const readyPending = Boolean(
+      kept.pendingKeys?.length && available && kept.pendingKeys.some(oldId => {
+        const target = LEGACY_COMMAND_MAP.get(oldId)?.newFullId;
+        return target ? available.has(target) : false;
+      }),
+    );
+    if (kept.sources && !readyPending) return;
+    const sources = kept.sources ?? await readSources(d, ids);
+    const { raw, map } = await this.shortcuts();
+    const { next, record, untranslatable } = translateHotkeys(map, available);
+    const pendingKeys = untranslatable.filter(item => item.fate === "unavailable").map(item => item.oldFullId);
     if (!d.current() || await this.sleep()) throw changed();
     if (raw && Object.keys(record).length) {
-      await d.save({ ...kept, added });
       await d.replace(this.hotkeys, raw, JSON.stringify(next, null, 2), () => {
         if (!d.current() || d.live().some(id => this.owns(id))) throw changed();
       });
       await d.refreshKeys();
     }
-    await d.save({ ...kept, added, sources });
+    const saved: Kept = { ...kept, sources };
+    if (pendingKeys.length) saved.pendingKeys = pendingKeys;
+    else delete saved.pendingKeys;
+    await d.save(saved);
   }
 
-  take() { return this.#change(true); }
-  back() { return this.#change(false); }
-
-  async #change(taking: boolean) {
+  async take() {
     if (this.#switching) throw changed();
     this.#switching = true;
     try {
+      await this.prepare();
       const d = this.device;
       const raw = await d.read(this.path);
       const list = parseList(raw);
-      const check = () => this.check(taking);
-      check();
-      let next: string[];
-      if (taking) {
-        if (!list.some(isLegacyPluginId) || !list.includes("orbit") || !this.installed().length) throw changed();
-        if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
-        await this.shortcuts();
-        await d.save({ list: list.filter(id => id !== "orbit") });
-        next = list.filter(id => !legacy(id));
-      } else {
-        if (!list.includes("orbit") || list.some(isLegacyPluginId)) throw changed();
-        const kept = await d.saved();
-        const restored = kept?.list ?? d.installed().filter(legacy);
-        if (!restored.some(isLegacyPluginId)) throw changed();
-        const others = list.filter(id => id !== "orbit" && !legacy(id));
-        next = [...new Set(kept?.list ? [...restored.filter(id => legacy(id) || others.includes(id)), ...others] : [...others, ...restored])];
-        if (kept?.added && Object.keys(kept.added).length) {
-          const { raw: before, map } = await this.shortcuts();
-          const { next: after } = restoreHotkeys(map, kept.added);
-          if (before && Object.keys(after).length < Object.keys(map).length) {
-            await d.replace(this.hotkeys, before, JSON.stringify(after, null, 2), check);
-          }
-        }
-      }
+      const check = () => this.check();
+      await this.verify();
+      if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
+      if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
+      await this.shortcuts();
+      const next = list.filter(id => !legacy(id));
       await d.replace(this.path, raw!, JSON.stringify(next, null, 2), check);
       d.reload();
     } catch (error) {

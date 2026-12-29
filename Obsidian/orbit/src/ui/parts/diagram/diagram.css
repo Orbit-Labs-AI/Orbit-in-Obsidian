@@ -1,27 +1,6 @@
 @layer orbit.parts {
-  .orbit-diagram {
-    display: block;
-    inline-size: 100%;
-  }
-
-  .orbit-diagram-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 4px 8px;
-    margin-block-end: 6px;
-  }
-
   .orbit-diagram-titles {
     flex: 1 1 240px;
-  }
-
-  .orbit-diagram-title {
-    font-size: var(--orbit-text);
-    font-weight: 600;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
   }
 
   .orbit-diagram-tools {
@@ -33,18 +12,10 @@
     min-inline-size: 0;
   }
 
-  .orbit-diagram-tools[data-single] {
-    flex: none;
-  }
-
   .orbit-diagram-bar {
     display: flex;
     inline-size: 100%;
     min-inline-size: 0;
-  }
-
-  .orbit-diagram-cue {
-    display: none;
   }
 
   @media (hover: hover) {
@@ -68,10 +39,6 @@
 
     .orbit-diagram:is(:hover, :focus-within) .orbit-diagram-bar {
       opacity: 1;
-    }
-
-    .orbit-diagram:is(:hover, :focus-within) .orbit-diagram-cue {
-      opacity: 0;
     }
   }
 
@@ -145,12 +112,6 @@
     justify-content: space-between;
     gap: 8px;
     margin-block-end: 8px;
-  }
-
-  .orbit-diagram-full-zoom-label {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-diagram-full-stage {

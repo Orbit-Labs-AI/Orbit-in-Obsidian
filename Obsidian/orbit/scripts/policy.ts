@@ -1,6 +1,20 @@
 import { isBuiltin } from "node:module";
 import type { Import } from "./imports.ts";
 
+// Each slot is consumed once. These subscriptions last exactly as long as their owning Stay's abort signal.
+const wholeStay: Readonly<Record<string, readonly string[]>> = {
+  "src/modules/detail/desk.ts": ["blanks"],
+  "src/modules/identity/overview.ts": ["known", "devices"],
+  "src/modules/identity/status.ts": ["known", "devices"],
+  "src/modules/layout/index.ts": ["kind"],
+  "src/modules/mention/index.ts": ["rows", "putAway"],
+  "src/modules/ui/look.ts": ["looks"],
+};
+
+export function lifetimeSubscriptions(file: string) {
+  return new Set(wholeStay[file]);
+}
+
 const vaultMethods = new Set(["vault.read", "vault.cachedRead", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"]);
 
 // repo-08: privacy decisions stay in the note readers; host bridges only get their specific storage operations.
@@ -20,6 +34,7 @@ const vaultReaders: Readonly<Record<string, readonly string[]>> = {
 
 export function forbiddenRead(file: string, method: string, reader: string | undefined) {
   if (file === "src/modules/lifecycle/index.ts" && reader === "proof" && method === "vault.read") return false;
+  if (file === "src/modules/lifecycle/lists.ts" && reader === "readSharedListFile" && method === "vault.read") return false;
   if (file === "src/platform/services/links.ts" && reader === "readFileText"
     && (method === "vault.read" || method === "vault.cachedRead")) return false;
   if (file === "src/platform/services/link-guard.ts" && reader === "references" && method === "vault.read") return false;
@@ -41,10 +56,10 @@ const allowed: Record<string, readonly string[]> = {
   platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic", "npm:fflate:static"],
   desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
   ui: ["ui", "kernel", "contracts", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
-  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type", "npm:docx:dynamic", "npm:docx:type", "npm:docx/math:dynamic", "npm:docx/math:type"],
+  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type"],
   workers: [
     "workers", "kernel", "shared", "contracts:type", "npm:@earendil-works/pi-durable", "npm:@earendil-works/pi-ai",
-    "npm:@earendil-works/pi-schema", "npm:@earendil-works/chord",
+    "npm:@earendil-works/pi-schema", "npm:@earendil-works/chord", "npm:docx", "npm:docx/math",
   ],
 };
 

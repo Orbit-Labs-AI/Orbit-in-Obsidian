@@ -1,6 +1,8 @@
 import type { OldKind, OldSource, Reading } from "../../../contracts/old-records.ts";
-import { oldProjectWriter, projects, type ProjectKey } from "../../../contracts/project.ts";
+import { oldProjectWriter, projectLimits, projects, type ProjectKey } from "../../../contracts/project.ts";
 import { digest, type Look } from "../../../kernel/index.ts";
+import { folderKey, whyNoProject } from "../../../shared/home.ts";
+import { folderId } from "../folders.ts";
 import { fold, inTurns } from "../../../shared/old.ts";
 import { mentionedId, personalSteps, projectFiles, projectSteps, sources, teamSteps, type OldProject, type OldProjects } from "./index.ts";
 
@@ -49,6 +51,7 @@ export function oldProjects(look: Look): OldKind<typeof projects> {
         const origin = row.$.made.old;
         if (!row.$.private && origin?.bound) bindings.set(origin.bound, row.key);
       }
+      const disputed = new Set(result.questions.filter(q => q.is === "folder").map(q => folderKey(q.words)));
       const readings: Reading<typeof projects>[] = result.remarks.map(remark => ({ remark, unread: remark.is === "damaged" }));
       for (const { key, record, later: { folders, repositories, branches, targets: destinations } } of result.projects) {
         if (++steps % 64 === 0) await source.pause();
@@ -59,11 +62,21 @@ export function oldProjects(look: Look): OldKind<typeof projects> {
         const synthetic = record.from === sources.texts, from = destination !== key ? sources.texts : record.from;
         const mark = digest(fold(name));
         targets.set(key, oldProjectWriter.destination(look, destination, from, false));
-        readings.push({ key: destination, record: { ...record, from,
+        const kept: Record<string, string> = {};
+        const team = source.edition === "team";
+        for (const path of folders) {
+          const hidden = team && source.private(path + "/index.md");
+          if (hidden || disputed.has(folderKey(path)) || whyNoProject(path, team ? "team" : "solo") || path.length > 1000 || Object.keys(kept).length >= projectLimits.folders) {
+            readings.push({ remark: { is: "value", field: "folder", words: path, id: key, says: {
+              zh: "这个文件夹不能自动归入项目，请检查。", en: "This folder could not be assigned automatically. Check its project.",
+            } }, ...hidden && { private: true } });
+          } else kept[folderId(path, kept)] = path;
+        }
+        readings.push({ key: destination, record: { ...record, from, values: { ...record.values, folders: kept },
           ...(destination !== key && { bound: key }),
           ...(!synthetic && { edition: record.from === sources.team ? "team" as const : "personal" as const }),
           ...(from === sources.texts && { marks: { name: mark, formerNames: mark } }),
-        }, later: { folders, repositories, ...(Object.keys(branches).length && { branches }),
+        }, later: { repositories, ...(Object.keys(branches).length && { branches }),
           ...(Object.keys(destinations).length && { targets: destinations }) } });
       }
       const lookup = (text: string) => {

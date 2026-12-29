@@ -46,6 +46,9 @@ export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | unde
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
+/** A note in such a folder is kept to be read: nobody votes, answers or fills in a form there. */
+export const archivedPath = (path: string) => path.replaceAll("\\", "/").split("/").slice(0, -1).some(part => /^(?:archive|archives|archived|归档)$/i.test(part));
+
 export const fileKey = key("file", {
   en: "Lasting file key (file:…)",
   zh: "持久文件编号（file:…）",
@@ -74,6 +77,7 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
+  startupMoves?(eye: Look): RegisterChange["moved"];
   privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
   keyOf(path: string, eye: Look): FileKey | undefined;
   about(key: FileKey, eye: Look): FileState;
@@ -257,7 +261,7 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
-  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "person", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },

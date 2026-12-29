@@ -5,12 +5,14 @@ import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSys
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
+import { keptVersionPurge } from "../../contracts/erase.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
 import { hostDevice } from "../host/form.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
+import { DeviceAccess } from "./access.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
 import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-copy.ts";
 import {
@@ -38,8 +40,12 @@ import {
   type Themes,
   type Workers,
 } from "../../contracts/services.ts";
+import { obsidianSettings } from "../../contracts/config.ts";
+import { createObsidianSettings } from "./obsidian-settings.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
-import { installLinkGuard, type LinkGuardHost } from "./link-guard.ts";
+import { installLinkGuard, rememberLinks, updateLinks, type LinkGuardHost, type RememberedNote } from "./link-guard.ts";
+import { createObsidianCopies } from "./copies.ts";
+import { createObsidianOwnWays } from "./own-ways.ts";
 import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
@@ -48,14 +54,21 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
+import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
-import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
+import { copies, noteLinks, ownWays, type Copies, type NoteLinks, type OwnWays } from "../../contracts/lifecycle.ts";
+import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
+import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
+
+declare const ORBIT_USAGE: false | { readonly to: string };
 
 export interface HostServicesRuntime {
   readonly desktop: boolean;
@@ -76,6 +89,7 @@ export interface HostServicesRuntime {
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
   readonly obsidianSync: ObsidianSyncRuntime;
+  readonly noteVersions: NoteVersionsController;
   readonly links: ObsidianLinksController;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
@@ -192,16 +206,30 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const time = createClock(window, document, signal, !desktop);
 
   let guard: Guard | undefined;
-  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true);
+  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
+  const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
   const filesCtrl = createObsidianFiles({
+    trashOption: () => borrowed.read("vaultConfig", vault => vault.getConfig("trashOption")),
+    readDeletion: copiesSvc.readDeletion,
     protection: protectedFiles,
+    desktop,
     app,
     clock: time,
     emit: (sig, change) => { bridge.emit(sig, change); },
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
-  const linksCtrl = createObsidianLinks({ app, clock: time, signal });
+  const linksCtrl = createObsidianLinks({
+    app, clock: time, signal,
+    hasPlace(path, part) {
+      const file = app.vault.getFileByPath(path), cache = file && app.metadataCache.getFileCache(file);
+      return !!cache && obsidian.resolveSubpath(cache, part) !== null;
+    },
+    linkText(path, from) {
+      const file = app.vault.getFileByPath(path);
+      return file ? app.metadataCache.fileToLinktext(file, from, true) : path;
+    },
+  });
 
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
@@ -224,14 +252,24 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     isOnline: () => surroundingsCtrl.service.online,
   });
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
+  const noteVersionsCtrl = createNoteVersions({
+    app,
+    desktop,
+    ...(defaultCwd !== undefined ? { root: defaultCwd } : {}),
+    versions: options.versions,
+    now: () => time.now(),
+    watchSync: listener => obsidianSyncCtrl.watch(report => { if (report.phase === "settled") listener(); }),
+  });
 
+  const access = new DeviceAccess(typeof ORBIT_USAGE !== "undefined" && ORBIT_USAGE
+    ? { module: "telemetry", setting: "telemetry.send", url: ORBIT_USAGE.to + "/v1/days" } : undefined);
   const netCtrl = await createObsidianNet({
     desktop,
     isOnline: () => surroundingsCtrl.service.online,
     signal,
   });
 
-  const secretsSvc = createObsidianSecrets(app, borrowed);
+  const keychain = createObsidianSecrets(app, borrowed), secretsSvc = keychain?.service;
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
@@ -281,27 +319,55 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
 
   const ignoresSvc = createObsidianIgnores(app, signal);
+  const ownWaysCtrl = createObsidianOwnWays(app, signal);
+  const linksWithRepair: NoteLinks = {
+    get complete() { return linksCtrl.service.complete; },
+    usedBy: path => linksCtrl.service.usedBy(path),
+    uses: path => linksCtrl.service.uses(path),
+    leads: (link, from) => linksCtrl.service.leads(link, from),
+    follow: (link, from, mayRead) => linksCtrl.service.follow(link, from, mayRead),
+    write: (path, from) => linksCtrl.service.write(path, from),
+    watch: changed => linksCtrl.service.watch(changed),
+    remember: paths => rememberLinks(app, paths),
+    async repair(moved, remembered, notes, moveSignal) {
+      const res = await updateLinks(app, moved, {
+        remembered: remembered as readonly RememberedNote[],
+        notes,
+        pages: options.pages,
+        host: linkGuardHost,
+        excluded: protectedFiles.excluded,
+        signal: moveSignal ?? signal,
+      });
+      return { unrepaired: res.unrepaired.map(item => ({ path: item.path, original: item.original })) };
+    },
+  };
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
-    offer<NoteLinks>(noteLinks, linksCtrl.service),
+    offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
+    offer<NoteLinks>(noteLinks, linksWithRepair),
+    offer<Copies>(copies, copiesSvc),
+    offer<OwnWays>(ownWays, ownWaysCtrl.service),
     offer(keptVersions, protectedFiles),
+    offer(keptVersionPurge, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
-    offer<Net>(net, netCtrl.service),
+    offer<Net>(net, access.net(netCtrl.service)),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
-    offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
+    offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
+    offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
+    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
   }
-  if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
-  if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
+  if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
+  if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
-  if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, saveAsSvc));
+  if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));
   if (printingCtrl) entries.push(offer<Printing>(printing, printingCtrl.service));
 
   let disposed = false;
@@ -309,10 +375,12 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     if (disposed) return;
     disposed = true;
     attachedOrbit = undefined;
+    ownWaysCtrl.dispose();
     uninstallLinkGuard();
     app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
+    access.dispose();
     linksCtrl.dispose();
     filesCtrl.dispose();
     surroundingsCtrl.dispose();
@@ -321,6 +389,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     leavingCtrl.dispose();
     obsidianSyncCtrl.dispose();
     await Promise.all([
+      noteVersionsCtrl.dispose(),
       processesCtrl?.dispose() ?? Promise.resolve(),
       printingCtrl?.dispose() ?? Promise.resolve(),
     ]);
@@ -329,6 +398,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   async function attach(orbit: Orbit): Promise<void> {
     if (disposed || signal.aborted) return;
     attachedOrbit = orbit;
+    access.attach(orbit);
     orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
     await orbit.part(bridge.module.of.id).start();
   }
@@ -353,6 +423,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     printing: printingCtrl,
     leaving: leavingCtrl,
     obsidianSync: obsidianSyncCtrl,
+    noteVersions: noteVersionsCtrl,
     links: linksCtrl,
     attach,
     dispose,

@@ -243,6 +243,26 @@ export const dialog: readonly Proof[] = [
     await screen.click(await beside(screen));
     assert.equal(await screen.run(there), false);
   } },
+  { name: "Close stands beside the first line of a long title and ends where the content ends", async run({ screen }) {
+    for (const [width, height, touch] of [[1000, 800, false], [360, 760, true]] as const) {
+      await screen.size(width, height, touch);
+      await screen.run(() => {
+        orbit.clear();
+        orbit.stand("long", (ground, life) => orbit.createElement(orbit.UnfoldingAction, { icon: "pencil", label: ["编辑", "Edit"], words: "shown", onPress: () => {
+          orbit.openDialog(ground, life, { key: "proof-long-title", title: ["江口滩涂鸻鹬类越冬调查：十二月大潮前后的分布与换羽进度，附三处观测点的潮位和人数", "Wintering waders on the estuary flats: numbers and moult before and after the spring tides of December"], start: {}, width: "medium", draw: () => orbit.createElement("p", { class: "orbit", id: "long-text", style: { margin: 0 } }, "36") });
+        } }), "padding:20px");
+      });
+      await screen.click(await screen.at("#long .orbit-unfolding-action"));
+      await screen.rest(120);
+      const seen = await screen.run((touch: boolean) => {
+        const range = document.createRange(), close = document.querySelector<HTMLElement>(".orbit-dialog-controls > .orbit-unfolding-action:last-child")!, middle = ({ top, bottom }: DOMRect) => (top + bottom) / 2;
+        range.selectNodeContents(document.querySelector(".orbit-dialog-title > .orbit-dialog-words")!);
+        const lines = range.getClientRects(), shown = close.querySelector(touch ? ".orbit-unfolding-action-words" : "svg")!.getBoundingClientRect();
+        return { lines: lines.length, lower: middle(close.getBoundingClientRect()) - middle(lines[0]!), beyond: shown.right - document.querySelector("#long-text")!.getBoundingClientRect().right };
+      }, touch);
+      assert.ok(seen.lines > 1 && Math.abs(seen.lower) <= 1 && Math.abs(seen.beyond) <= 1, `${width}: ${JSON.stringify(seen)}`);
+    }
+  } },
   { name: "a view that ends in the middle of everything leaves nothing: dialog, hint, drag and write", async run({ screen }) {
     await screen.run(view);
     await openIt(screen);
@@ -262,7 +282,7 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { document.body.style.setProperty("--font-text-size", "24px"); });
       await screen.run(view);
       await openIt(screen);
-      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), "24px");
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), width < 600 ? "22.5px" : "21px");
       await write(screen, "Mine");
       await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot [data-tone=main]")!.click(); });
       await screen.run(() => { writes.fail!(new Error("the connection to the shared folder was lost while the task was written")); });
@@ -322,6 +342,7 @@ export const dialog: readonly Proof[] = [
         };
         const opened = pinned();
         const linked = stream.querySelector<HTMLElement>('[data-entry="c8"]')!;
+        linked.focus({ preventScroll: true });
         const control = linked.querySelector("button")!;
         const rect = control.getBoundingClientRect();
         const clear = control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))

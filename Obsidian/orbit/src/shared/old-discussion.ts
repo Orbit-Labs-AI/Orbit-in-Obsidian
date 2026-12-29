@@ -48,7 +48,7 @@ export function timeline(events: CommentEvent[]) {
 
 export function unread(file: OldFile, words = file.text): OldRemark {
   return { is: "damaged", words, path: file.path, says: {
-    en: "The old discussion is incomplete or inconsistent. Check the original before trying again.",
+    en: "The old thread is incomplete or inconsistent. Check the original before trying again.",
     zh: "旧版讨论不完整或记录不一致，请核对原文后重试。",
   } };
 }
@@ -60,8 +60,8 @@ export function waitingRemark(path: string, hidden: boolean, id?: string): Remar
     remark: {
       is: "waiting", path, ...(id && { id }),
       says: hidden
-        ? { en: "This discussion belongs to a private page and stays where it is until the private log can take it.", zh: "这段讨论属于私密页面，在私密日志可用前保留在原处。" }
-        : { en: "This note cannot be matched yet. The discussion stays where it is until the note is found.", zh: "尚无法匹配这篇笔记，找到笔记前讨论保留在原处。" },
+        ? { en: "This thread belongs to a private note and stays where it is until private records can take it.", zh: "这段讨论属于私密笔记，在私密记录可用前保留在原处。" }
+        : { en: "This note cannot be matched yet. The thread stays where it is until the note is found.", zh: "尚无法匹配这篇笔记，找到笔记前讨论保留在原处。" },
     },
     waiting: true, ...(hidden && { private: true }),
   };

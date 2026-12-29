@@ -1,7 +1,8 @@
-import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
-import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
+import type { Face } from "./ui.ts";
+import type { AnyOperation, Day, Done, Draw, Each, Gesture, Json, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
 
@@ -46,6 +47,7 @@ export interface FieldData {
   readonly name: Name;
   readonly alone?: Name;
   readonly type: Type<any>;
+  readonly icon?: string;
   readonly in: "title" | "path" | "sentence" | "facts" | "text" | "rows" | "advanced";
   readonly shown?: "always" | "set";
   readonly literal?: true;
@@ -55,7 +57,10 @@ export interface FieldData {
   /** A fact with it stands in the sentence once it is set, as one more clause around its {value}. One without it is folded away with the others. */
   readonly says?: Name;
   readonly fits?: (value: never, workspace: Workspace) => boolean;
+  /** Only what its list offers: words that a person types there find something and make nothing. */
+  readonly chosen?: true;
   readonly write?: (item: never, change: never) => Act;
+  /** Makes what the field then holds, from words that were typed or from a choice that has no key yet. `made` gives the change. */
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
 }
 /** The unit that goes with a number: one working day, two working days. */
@@ -64,9 +69,10 @@ export interface Sentence { readonly has?: readonly string[]; readonly for?: Wor
 
 export interface PartData {
   readonly name: Name;
-  /** What the item is about stands open in the middle, below its sentence. Everything else is a word in the one folded line. */
+  /** What the item is about stands open in the middle, below its sentence, and to add to it is the one act while no step is the next. Everything else is a word in the one folded line. */
   readonly place: "centre" | "folded";
   readonly order: number;
+  readonly tab?: { readonly id: string; readonly name: Name; readonly order?: number };
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
@@ -74,8 +80,10 @@ export interface PartData {
   readonly says?: { readonly one: Name; readonly many: Name };
   /** It stands open while one of its rows can still be ticked, until the person has folded it. */
   readonly waits?: true;
-  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
+  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act; readonly notes?: (item: never, paths: readonly string[]) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
+  /** What Add calls changing a part that draws itself. It is then drawn at "options/edit", with the name of the part in front. */
+  readonly edit?: Name;
 }
 export interface Moved { readonly rank: string; readonly order: readonly string[] }
 
@@ -87,21 +95,36 @@ export interface ItemData {
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
   readonly addLabel?: Name;
-  /** Its centre needs the width, such as two versions side by side. */
-  readonly wide?: true;
+  /** The part of its centre that needs the width while it stands there, such as two versions side by side. */
+  readonly wide?: string;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;
     readonly needs: readonly string[];
+    /** What the empty title asks: "What needs doing?" */
+    readonly asks: Name;
     readonly stays?: true;
     readonly missing: Name;
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
+    readonly private?: true;
     readonly act: (values: never) => Act;
     readonly made: (out: never) => Key;
+    /** A refusal that a person may overrule, and what goes along then. */
+    readonly anyway?: { readonly code: string; readonly name: Name; readonly with: Values };
   };
 }
 
 export const placesOf = (words: string): readonly string[] => [...words.matchAll(/\{([a-zA-Z-]+)\}/g)].map(found => found[1]!);
+
+export function clausesOf(words: string, language: "zh" | "en"): { readonly state: boolean; readonly rest: readonly string[] } {
+  const clean = words.trim().replace(/[。.]$/, "");
+  if (!clean) return { state: false, rest: [] };
+  const sep = language === "zh" ? "，" : ", ";
+  const state = clean.startsWith("{state}");
+  const tail = state ? clean.slice("{state}".length).replace(/^(?:[，,：:]\s*|\s+)/, "") : clean;
+  const rest = tail ? tail.split(sep).map(one => one.trim()).filter(Boolean) : [];
+  return { state, rest };
+}
 
 function sound(data: ItemData): ItemData {
   const wrong = (why: string): never => { throw new TypeError(`${data.kind}: ${why}`); };
@@ -113,6 +136,11 @@ function sound(data: ItemData): ItemData {
     const zh = placesOf(words.zh).toSorted(), en = placesOf(words.en).toSorted();
     if (zh.join() !== en.join()) wrong(`"${words.en}" has other places in Chinese`);
     for (const place of en) if (place !== "state" && fields[place]?.in !== "sentence") wrong(`"${words.en}" names ${place}, which is no word of a sentence`);
+    for (const language of ["zh", "en"] as const) {
+      for (const clause of clausesOf(words[language], language).rest) {
+        if (placesOf(clause).filter(place => Boolean(fields[place]?.write)).length > 1) wrong(`"${words[language]}" has more than one editable place in "${clause}"`);
+      }
+    }
   }
   for (const workspace of ["solo", "team"] as const) if (!sentences.some(one => (one.for ?? workspace) === workspace && !one.has?.length)) wrong(`${workspace}: no sentence without values`);
   for (const name of creates?.needs ?? []) if (!fields[name]) wrong(`a new one needs ${name}, which is no field`);
@@ -122,7 +150,7 @@ function sound(data: ItemData): ItemData {
 export const itemKind = <const K extends string>(kind: K) => ({
   field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
   part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
-    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, all: readonly Seen<Key<C>>[], rank: string) => Act };
+    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, all: readonly Seen<Key<C>>[], rank: string) => Act; readonly notes?: (item: Seen<Key<K>>, paths: readonly string[]) => Act };
     readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;
   }) => more as PartData,
   item: (data: Omit<ItemData, "kind">) => sound({ kind, ...data }),
@@ -130,8 +158,8 @@ export const itemKind = <const K extends string>(kind: K) => ({
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
 /** A name says the same in both languages, such as several people or a part of a sentence. */
-export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
-export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
+export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string; readonly agent?: string } | { readonly day: Day } | { readonly at: string };
+export interface Line { readonly of?: string; readonly words: Name; readonly read?: string; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[]; /** The field with which a person puts it right, opened from the line. */ readonly mends?: { readonly field: string; readonly name: Name } }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
 export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
@@ -162,8 +190,11 @@ export const cameOf = ({ after, along, says = [] }: Pick<Step, "after" | "along"
 
 export interface Text { readonly text: string; readonly revision: Revision }
 export interface ItemTool { readonly id: string; readonly icon: string; readonly name: Name; run(event: unknown): unknown }
+export interface PrivateCopy { readonly act: () => Act; readonly made: (out: unknown) => Key }
 interface Shown {
   readonly tools?: readonly ItemTool[];
+  readonly private?: true;
+  readonly privateCopy?: PrivateCopy;
   readonly item: Seen;
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
@@ -173,7 +204,7 @@ interface Shown {
   readonly lines: readonly Line[];
 }
 export type ItemNow =
-  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly open: readonly Open[] }
+  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; /** Fields and parts that this person can't change now; "every" for an item that is over. */ readonly mayNot: readonly string[] | "every"; readonly whyNot?: Readonly<Record<string, Name>>; readonly open: readonly Open[] }
   | Shown & { readonly fate: "damaged" }
   | Shown & { readonly fate: "deleted"; readonly steps: readonly Step[] }
   | { readonly fate: "on-its-way" | "unknown" };
@@ -183,6 +214,7 @@ export interface Row {
   readonly title: string;
   readonly item?: Seen;
   readonly to?: Key;
+  readonly path?: string;
   readonly mark?: Mark;
   readonly under?: Line;
   readonly rank?: string;
@@ -190,20 +222,31 @@ export interface Row {
   readonly tick?: { readonly done: boolean; readonly step?: Step };
   readonly remove?: { readonly name: Name; readonly act: Act };
 }
+/** From the few rows that stand here to all of them, at the place where they are at home. It leaves the dialog. */
+export interface Whole { readonly name: Name; readonly act: Act }
 export interface PartCode {
-  readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
+  readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[], whole?: Whole) => void) => Stop;
   readonly draw?: Draw;
-  /** For a part that draws itself: what the folded line says about it, complete by itself, such as "3 of 4 have voted". Null: there is nothing to say, and the part isn't there. */
-  readonly says?: (item: Key, stay: Stay, show: (words: Name | null) => void) => Stop;
+  /** What it says about itself, complete by itself, such as "3 of 4 have voted": its word in the folded line, or in the centre one more clause of the sentence. Null: there is nothing to say, and a part that draws itself isn't there. */
+  readonly says?: (item: Key, stay: Stay, show: (words: Name | null, count?: string | number | null) => void) => Stop;
+  /** What becomes of it when the item goes into the trash, for the line that says so. */
+  readonly stays?: (item: Key, stay: Stay) => Told | null;
+  /** Live per-item counts for list badges (e.g. comments on a task or decision row), without coupling list modules to the part's module. */
+  readonly counts?: (stay: Stay, show: (counts: ReadonlyMap<Key, number>) => void) => Stop;
+  /** Supplies the already-linked paths and archive predicate when a part adds notes via the shared notes picker. */
+  readonly notes?: (item: Key, stay: Stay) => { readonly linked: () => readonly string[]; readonly archived?: (path: string) => boolean; readonly most?: number };
 }
-/** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
-export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }
+/** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. `make`: it has no key yet, and `make` of its field gives it one from these words. */
+export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly face?: Face; readonly refused?: Name; readonly make?: string }
 export interface ItemCode {
+  readonly report?: (item: Key, stay: Stay) => Promise<Line | null>;
   readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
   readonly now?: (item: Key, stay: Stay) => ItemNow;
   readonly parts: Readonly<Record<string, PartCode>>;
-  readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
+  readonly choices: (of: string, item: Key | null, stay: Stay, values?: Values) => readonly Choice[];
+  readonly hasPrivate?: (stay: Stay) => boolean;
+  readonly isPrivate?: (item: Key, stay: Stay) => boolean;
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
   /** What the empty page of a new one begins with, from the settings of its module. What is known already comes before it. */
   readonly begins?: (stay: Stay, known?: Values) => Values;
@@ -227,8 +270,8 @@ export const openItem = operation({
   id: "detail.open", feature: "detail.item", does: "read", agent: "may",
   name: { zh: "打开条目", en: "Open an item" },
   what: { zh: "在弹窗里打开一个条目，并停在指定的位置。使用者正在看别的内容时只给出提示，由他自己打开。", en: "Shows an item in the dialog, at the place that is named. While the person looks at something else it is only offered, and he opens it himself." },
-  input: shape({ ...inPlace, among: maybe(list(item, 2 * NEIGHBOURS + 1, { zh: "它在列表里的前后各条，按列表的顺序，供上一条、下一条使用", en: "Its neighbours in the list it was opened from, in that order, for previous and next" })) }),
-  output: shape({ shown: one({ dialog: { zh: "在弹窗里", en: "In the dialog" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  input: shape({ ...inPlace, beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })), among: maybe(list(item, 2 * NEIGHBOURS + 1, { zh: "它在列表里的前后各条，按列表的顺序，供上一条、下一条使用", en: "Its neighbours in the list it was opened from, in that order, for previous and next" })) }),
+  output: shape({ shown: one({ dialog: { zh: "在弹窗里", en: "In the dialog" }, side: { zh: "在侧边栏里", en: "At the side" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": { zh: "没有启用能打开它的模块", en: "No module that shows it is on" } },
   example: { input: { item: "task:it12bhwxblp5xmmv", at: "subtasks" }, output: { shown: "dialog" } },
 });
@@ -298,33 +341,38 @@ export const openNote = operation({
 export const openNotes = setting({
   id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", at: "general/work", order: 20, normal: "known",
   type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
+  replaces: ["team/orbit-notify", "personal/orbit-notify"].map(plugin => ({ key: `${plugin}/setting/openIn`, read: (old: Json) => old === "current" ? "current" as const : old === "tab" ? "new" as const : old === "reuse" ? "known" as const : undefined })),
   name: { zh: "从条目打开笔记", en: "Open notes from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
   what: { zh: "按住 Ctrl 或 ⌘ 点按，总是用新标签页。", en: "With Ctrl or ⌘ held, always in a new tab." },
   words: [
     { zh: "标签页 打开方式 新标签 当前", en: "tab open mode new current reuse" },
-    { zh: "点通知时把正在看的笔记换掉了", en: "a click on a notice replaces the note I am reading" },
+    { zh: "点消息时把正在看的笔记换掉了", en: "a click on a message replaces the note I am reading" },
   ],
   says: {
-    known: { zh: "从条目和通知打开的笔记，用{已打开它的标签页}。", en: "A note opened from an item or a notice uses {the tab that shows it already}." },
-    current: { zh: "从条目和通知打开的笔记，用{当前标签页}。", en: "A note opened from an item or a notice uses {the current tab}." },
-    new: { zh: "从条目和通知打开的笔记，用{新标签页}。", en: "A note opened from an item or a notice uses {a new tab}." },
+    known: { zh: "在这台设备上，从条目和消息打开的笔记，用{已打开它的标签页}。", en: "On this device, a note opened from an item or a message uses {the tab that shows it already}." },
+    current: { zh: "在这台设备上，从条目和消息打开的笔记，用{当前标签页}。", en: "On this device, a note opened from an item or a message uses {the current tab}." },
+    new: { zh: "在这台设备上，从条目和消息打开的笔记，用{新标签页}。", en: "On this device, a note opened from an item or a message uses {a new tab}." },
   },
 });
 
-export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: place });
+export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: shape({ item: maybe(item), at: inPlace.at }) });
 
-const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(20_000);
+export const history = give(parts, {
+  id: "detail.history", feature: "task.history",
+  data: { on: "every", name: { zh: "历史", en: "History" }, place: "folded", order: 10_000, as: "own" },
+});
+const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(1_200_010);
 export const listChanges = operation({
-  id: "detail.list-changes", feature: "task.history", does: "read", agent: "may",
+  id: "detail.list-changes", feature: "detail.item", does: "read", agent: "may",
   name: { zh: "查看条目的历史", en: "List the changes of an item" },
   what: { zh: "谁在什么时候把哪个字段从什么改成了什么，以及附上的理由；新的在前。", en: "Who changed which field from what to what, when, and the reason that was given; the latest first." },
-  input: shape({ item, after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
+  input: shape({ item, act: maybe(text(80, { zh: "只看这一次修改", en: "Only this change" })), after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
   output: shape({
     changes: list(shape({
-      act: text(80), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
-      fields: list(shape({ field: text(60), name: text(200), from: value, to: value }), 60),
+      act: text(80), source: one(["here", "away", "import"]), what: one(["created", "changed", "deleted", "restored"]), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
+      fields: list(shape({ field: text(60), name: text(200), from: value, to: value, known: flag({ zh: "能查证原来的值", en: "The old value can be verified" }) }), 60),
     }), 100),
-    more: orNull(text(200)),
+    more: orNull(text(200)), partial: flag({ zh: "有一部分历史还无法读取", en: "Some history is unavailable" }),
   }),
   refuses: { missing: { zh: "找不到这一条", en: "This item can't be found" } },
   example: { input: { item: "task:it12bhwxblp5xmmv", limit: 10 } },
@@ -334,21 +382,15 @@ export const showing = signal<{ readonly item: Key; readonly open: boolean }>({ 
 
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
-export const toBuild = {
-  "detail-beside": {
-    operations: { openNote }, settings: [openNotes], gives: [sideView],
-    takes: { "detail.open": { beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })) } },
-    shown: { side: { zh: "在侧边栏里", en: "At the side" } },
-  },
-  "task-past": { operations: { listChanges } },
-} as const;
+export const toBuild = {} as const;
 
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],
-  operations: { copyLink, dropBlank, keepBlank, openItem, openNew },
+  operations: { copyLink, dropBlank, keepBlank, listChanges, openItem, openNew, openNote },
+  settings: [openNotes],
   signals: [showing],
-  gives: [copyLinkMenu, itemLink],
+  gives: [copyLinkMenu, history, sideView, itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {

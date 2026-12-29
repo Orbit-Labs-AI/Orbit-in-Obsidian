@@ -9,7 +9,7 @@ import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
 import { boxes, change, different, hasSigns, plain } from "./checkbox.ts";
 import { path as readable } from "./readable.ts";
-import type { Work } from "./work.ts";
+import { requireResolved, type Work } from "./work.ts";
 
 type Actions = Pick<Implementation<typeof taskModule>["operations"], "makeNoteTask" | "checkboxes" | "listCheckboxes" | "updateCheckbox">;
 type Row = Of<typeof listCheckboxes.output>["rows"][number];
@@ -26,7 +26,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   let registered: readonly Rec<typeof registeredFiles>[] = [], ready: Promise<void> | undefined;
   const list = () => ready ??= new Promise<void>(resolve => {
     context.live(registeredFiles, {
-      where: row => !row.gone && !row.sameAs && !row.$.private && row.path !== readable && /\.md$/i.test(row.path),
+      where: row => !row.gone && !row.sameAs && row.path !== readable && /\.md$/i.test(row.path),
       order: (a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0,
     }, rows => { registered = rows; resolve(); });
   });
@@ -60,18 +60,22 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
         if (cost <= 2_000_000) { cache.set(file, entries); weight += cost; }
       }
     }
-    const note = work.noteTask(turn, file)?.key ?? null;
+    const scope = work.homeScope(file, turn)?.scope;
+    const note = work.noteTask(turn, file, scope === "shared" ? "shared" : undefined)?.key ?? null;
     const agents = context.workspace.kind === "solo" ? await work.agents() : null;
-    return entries.map(entry => ({
-      ...entry, names: agents ? agents(entry.names).map(one => one.agent) : entry.names, parent: entry.parent ? turn.get(tasks, entry.parent) ? entry.parent : null : note,
-    })).filter(entry => !marked || hasSigns(entry));
+    return entries.map(entry => {
+      const parent = entry.parent ? (() => { const row = turn.get(tasks, entry.parent); return row && !(scope === "shared" && row.$.private) ? entry.parent : null; })() : note;
+      return { ...entry, names: agents ? agents(entry.names).map(one => one.agent) : entry.names, parent };
+    }).filter(entry => !marked || hasSigns(entry));
   }
   return {
     forget,
     makeNoteTask: { async run({ file }, turn) {
       const notes = await open(), page = await notes.read({ file }, turn);
-      work.requireShared(file, turn);
-      const existing = work.noteTask(turn, file);
+      requireResolved(page.text);
+      const target = work.requireScope(file, turn);
+      const mine = target.scope === "private";
+      const existing = work.noteTask(turn, target.file, target.scope);
       if (existing) return { task: existing.key };
       const head = editYaml(page.text, []);
       if (!head.ok || page.path === readable) throw different();
@@ -82,20 +86,21 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       const next = marked.text;
       const first = peopleOfNote(page.path, next);
       const input = {
-        title: first.title, home: { file, as: "note" as const, at: "", words: first.title },
+        title: first.title, ...(mine && { private: true }), home: { file: target.file, as: "note" as const, at: "", words: first.title },
         assignees: context.workspace.kind === "team" ? first.assignees : (await work.agents())(first.assignees.map(one => one.person.slice(3))),
       };
       await turn.call(createTask, input, { dry: true });
       if (marked.changed) await notes.write({
         file, key: turn.key, undo: "own step",
         make({ text }) {
-          work.requireShared(file, turn);
-          if (text !== page.text) throw different();
+          const now = work.requireScope(file, turn, target.scope);
+          if (now.file !== target.file || text !== page.text) throw different();
           return [minimalChange(text, next)];
         },
       }, { operation: makeNoteTask, input: { file }, turn });
-      work.requireShared(file, turn);
-      const { out } = await turn.call(createTask, input, { key: "document-task:" + (work.register?.canonical(file, turn) ?? file) });
+      const now = work.requireScope(file, turn, target.scope);
+      if (now.file !== target.file) throw different();
+      const { out } = await turn.call(createTask, input, { key: "document-task:" + target.file });
       return { task: out.tasks[0]! };
     } },
     checkboxes: { async run({ file, marked, after = 0 }, turn) {
@@ -106,7 +111,8 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     listCheckboxes: { async run({ marked, after }, turn) {
       await open();
       await list();
-      const files = registered, page: Row[] = [];
+      const sharedOnly = context.look(turn).sharedAnswer || turn.by.agent !== undefined || turn.by.person !== context.me;
+      const files = sharedOnly ? registered.filter(row => !row.$.private) : registered, page: Row[] = [];
       const [key, at] = after?.split("/") ?? [];
       let pos = 0, end = files.length, offset = Number(at ?? 0);
       if (key) {
@@ -121,7 +127,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       const last = Math.min(pos + 20, files.length);
       while (pos < last && page.length < 100) {
         const { file } = files[pos]!;
-        if (turn.get(registeredFiles, file) && work.register?.about(file, turn).is === "here") {
+        if (turn.get(registeredFiles, file) && work.register?.canonical(file, turn) === file && work.register?.about(file, turn).is === "here") {
           const found = await rows(file, turn, marked);
           const picked = found.slice(offset, offset + 100 - page.length);
           page.push(...picked);

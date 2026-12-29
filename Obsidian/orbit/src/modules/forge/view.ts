@@ -1,237 +1,374 @@
-import { amongOf, openItem, type ItemCode, type ItemTool, type Mark } from "../../contracts/detail.ts";
-import { changed, copyLink, linkItem, openGitHub, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../contracts/forge.ts";
-import { net, secrets } from "../../contracts/services.ts";
+import { amongOf, openItem } from "../../contracts/detail.ts";
+import { changed, connectGitHub, openGitHub, type Item, type Reading } from "../../contracts/forge.ts";
+import { createIssue, getRepository, refusals } from "../../contracts/forge-act.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
-import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
-import type { Context, Draw, Key, Revision, Screen, Stay } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, Segmented, StateMark, Thread, Time,
-  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type Words,
+  ActionRow, AlertBar, Button, Chip, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
+  asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
+  type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
-import { empty, lifetime, withoutItem } from "./client.ts";
-import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
+import { itemKey, newPullUrl, projectForFolder, select, urlOf } from "./display.ts";
+import {
+  actions, ageOf, detail, lastProject, mark, observe, showBody, status, visible, words,
+} from "./item/page.ts";
+import { keyOf } from "./once.ts";
+import { createPublishedTab } from "./publish/published.ts";
 import type { Session } from "./session.ts";
 
-const words = {
-  github: ["GitHub", "GitHub"], project: ["项目", "Project"], repository: ["GitHub 仓库", "GitHub repository"],
-  add: ["添加仓库", "Add repository"], format: ["请输入 owner/name。", "Enter owner/name."],
-  projectFirst: ["先新建项目，再为它添加 GitHub 仓库。", "Create a project first, then add its GitHub repository."],
-  token: ["GitHub 个人访问令牌", "GitHub personal access token"], connect: ["连接 GitHub", "Connect to GitHub"],
-  keychain: ["只保存在本机的 Obsidian 钥匙串中。同一库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
-  disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
-  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
-  all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
-  kind: ["类型", "Type"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
-  author: ["作者", "Author"], updates: ["更新", "Updated"], checks: ["检查", "Checks"],
-  unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
-  none: ["无检查", "No checks"], noItems: ["这个仓库还没有议题或拉取请求。", "No issues or pull requests in this repository."],
-  noMatch: ["没有符合条件的条目。", "No matching items."], count: ["显示 {n} 条", "{n} shown"],
-  unknownAge: ["本机副本，无法确定核对时间", "Device copy, age unknown"],
-  fresh: ["刚刚核对过", "Just checked"], recent: ["本机副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["本机副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
-  partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
-  openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copied: ["已复制链接", "Link copied"],
-  related: ["关联任务", "Related tasks"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
-  wait: ["让任务等待此条目", "Make task wait for this item"], choose: ["选择任务", "Choose task"],
-  description: ["正文与讨论", "Description and thread"], noBody: ["没有正文", "No description"],
+export { ageOf, detail, observe, showBody };
+
+type Tab = "pull" | "issue" | "published";
+type RepoOut = Of<typeof getRepository.output>;
+
+interface StoredPrefs {
+  readonly project?: string;
+  readonly repos?: Readonly<Record<string, string>>;
+  readonly tab?: Tab;
+  readonly scope?: string;
+  readonly mine?: boolean;
+}
+
+const extra = {
+  newIssue: ["新建议题", "New issue"],
+  newPull: ["新建拉取请求", "New pull request"],
+  issueTitle: ["标题", "Title"],
+  issueBody: ["正文", "Description"],
+  issueConfirm: ["在 {repo} 新建议题，账号 @{login}", "Open issue in {repo} as @{login}"],
+  issueCreated: ["已创建议题 {repo}#{n}", "Created issue {repo}#{n}"],
+  createBtn: ["创建议题", "Create issue"],
+  titleRequired: ["请输入议题标题。", "Enter an issue title."],
+  tabs: ["视图", "Views"],
+  health: ["仓库状态", "Repository health"],
+  revealFolder: ["定位文件夹", "Reveal folder"],
+  folderPath: ["绑定文件夹：{folder}", "Bound folder: {folder}"],
 } as const satisfies Record<string, Words>;
-const reasons = {
-  "signed-out": ["还没有连接 GitHub。", "Not connected to GitHub."],
-  rejected: ["GitHub 拒绝了令牌，请换一个。", "GitHub rejected this token. Enter a different one."],
-  storage: ["无法访问这台设备的钥匙串。", "Cannot access the keychain on this device."],
-  offline: ["当前离线。", "You’re offline."], limited: ["GitHub 暂时限制了请求。", "GitHub is limiting requests."],
-  denied: ["没有权限读取。", "Access denied."], missing: ["找不到，或没有权限查看。", "Not found or not accessible."],
-  gone: ["条目已移除。", "This item is gone."], moved: ["地址已改变，请在 GitHub 上核对。", "The address changed. Check it on GitHub."],
-  failed: ["没有读到完整答复。", "Could not read a complete answer."],
-} as const satisfies Record<Problem, Words>;
-const pair = ([zh, en]: Words) => ({ zh, en });
-const mark = { open: "in-progress", closed: "done", merged: "done" } as const satisfies Record<Item["state"], Mark>;
-type Point = { repository: string; number?: number };
-type SurfaceHere = Surface<Screen, Stay>;
 
-export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context["work"], "minute"> }, stay: Stay, signal: AbortSignal, render: (reading: Reading | undefined) => void) {
-  let shown: Reading | undefined;
-  const tell = (reading: Reading | undefined) => { shown = reading; render(reading); };
-  let point: Point | undefined, serial = 0, visible = false, at = 0;
-  const show = async (mode: Mode) => {
-    const ticket = ++serial, input = point;
-    if (!input || signal.aborted) return;
-    at = ctx.now();
-    const active = () => !signal.aborted && ticket === serial;
-    try {
-      const ask = async (mode: Mode) => (await stay.call(readGitHub, { ...input, mode }, { signal })).out;
-      if (mode === "open") {
-        const first = Promise.withResolvers<Reading>();
-        const stop = stay.answer(readGitHub, { ...input, mode: "copy" }, first.resolve, first.reject);
-        const copy = await first.promise.finally(stop);
-        if (!active()) return;
-        if (copy.source === "copy") {
-          tell(copy);
-          if (at >= copy.checked && at - copy.checked < lifetime) { at = copy.checked; return; }
+const repoCheckMark = {
+  success: "done",
+  failure: "failed",
+  pending: "running",
+  none: "todo",
+  unknown: "waiting",
+} as const satisfies Record<RepoOut["checks"], "done" | "failed" | "running" | "todo" | "waiting">;
+
+function readPrefs(raw: unknown): StoredPrefs {
+  if (typeof raw === "string") return { project: raw };
+  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) return raw as StoredPrefs;
+  return {};
+}
+
+function typingInView(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return !!target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .orbit-composer");
+}
+
+function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
+  const account = session.account;
+  if (!account) return false;
+  const ui = ctx.use(screens);
+  const title = state("");
+  const body = state("");
+  const err = state<Words | null>(null);
+  const token = `${ctx.now()}:${Math.random().toString(36).slice(2, 10)}`;
+  openDialog(ui.here, ui.host.life, {
+    key: `forge:new-issue:${repo.toLowerCase()}`,
+    title: extra.newIssue,
+    width: "medium",
+    start: {},
+    draw: form => {
+      const submit = async ({ event }: From) => {
+        const nowAcc = session.account;
+        if (!nowAcc) { err.value = [refusals.account.zh, refusals.account.en]; return; }
+        const cleanTitle = title.peek().trim();
+        if (!cleanTitle) { err.value = extra.titleRequired; return; }
+        err.value = null;
+        const input = { account: nowAcc, repository: repo, title: cleanTitle, text: body.peek() };
+        try {
+          const { out } = await stay.call(createIssue, input, {
+            key: keyOf(createIssue, input, token),
+            press: ui.pressed(event),
+          });
+          toast(ui.here, { key: "forge.issue-created", text: fill(extra.issueCreated, { repo, n: out.number }) });
+          form.layer.close("done");
+        } catch (error) {
+          err.value = error instanceof Refusal
+            ? [error.says.zh, error.says.en]
+            : [refusals.unsure.zh, refusals.unsure.en];
         }
-      }
-      const answer = await ask(mode);
-      if (active()) tell(answer);
-    } catch {
-      if (active()) tell(empty(ctx.has(net) ? ctx.has(secrets) ? "failed" : "storage" : "offline"));
-    }
-  };
-  stay.on(changed, ({ reset, problem, repository, number }) => {
-    if (signal.aborted || !reset || (repository && repository.toLowerCase() !== point?.repository.toLowerCase())) return;
-    if (number && number !== point?.number) {
-      if (!point?.number && shown?.items.some(item => item.number === number)) tell(withoutItem(shown, number));
-      return;
-    }
-    serial++;
-    tell(problem ? empty(problem) : undefined);
-    if (!problem) void show("open");
+      };
+      return [
+        sentence(extra.issueConfirm, { repo: asWritten(repo), login: asWritten(account.login) }, "side"),
+        err.value && h(AlertBar, { text: err.value, tone: "warn" }),
+        h(TextField, { label: extra.issueTitle, value: title, first: true }),
+        h(PlainField, { label: extra.issueBody, value: body, kind: "words" }),
+        h(Button, {
+          label: extra.createBtn,
+          tone: "main",
+          icon: "plus",
+          ...(!title.value.trim() ? { blocked: extra.titleRequired } : {}),
+          onPress: submit,
+        }),
+      ];
+    },
   });
-  ctx.work.minute(() => {
-    if (visible && point && ctx.now() - at >= lifetime) void show("open");
-  }, signal);
-  return {
-    start(input?: Point) { point = input; serial++; tell(undefined); if (input) void show("open"); },
-    refresh: () => show("refresh"),
-    seen(value: boolean) { visible = value; },
-  };
+  return true;
 }
-type Observer = ReturnType<typeof observe>;
-
-export function ageOf(reading: Reading, now: number): Words {
-  if (now < reading.checked) return words.unknownAge;
-  if (reading.source === "live") return words.fresh;
-  return now - reading.checked < lifetime ? words.recent : fill(words.copy, { n: Math.floor((now - reading.checked) / lifetime) });
-}
-
-function status(reading: Reading, now: number, refresh: () => Promise<void>): Child {
-  const { problem, source, partial, until } = reading, parts: Words[] = [];
-  if (!problem && !partial && !(until && until > now)) return sentence(ageOf(reading, now), {}, "side");
-  if (source === "copy") parts.push(ageOf(reading, now));
-  if (partial) parts.push(words.partial, fill(words.count, { n: reading.items[0]?.body !== undefined ? reading.conversation.length : reading.items.length }));
-  if (problem) parts.push(reasons[problem]);
-  if (until && until > now) parts.push(fill(words.waitUntil, { at: new Date(until).toLocaleString() }));
-  if (!parts.length) return null;
-  const text: Words = [parts.map(one => one[0]).join("　"), parts.map(one => one[1]).join(" ")];
-  return h(AlertBar, { text, tone: problem || partial ? "warn" : "ink",
-    ...(problem && problem !== "signed-out" && problem !== "rejected" && { exits: [{ label: words.retry, onPress: refresh }] }) });
-}
-
-function actions(ctx: Context, stay: Stay, repo: string, item: Item): ItemTool[] {
-  return [
-    { id: "browser", name: pair(words.openWeb), icon: "external-link", run: () => {
-      ctx.use(screens).here.win.peek().open(urlOf(repo, item), "_blank", "noopener,noreferrer");
-    } },
-    { id: "copy", name: pair(words.copyLink), icon: "copy", run: async event => {
-      const ui = ctx.use(screens);
-      await stay.call(copyLink, { repository: repo, number: item.number }, { press: ui.pressed(event) });
-      toast(ui.here, { key: "forge.copy", text: words.copied });
-    } },
-  ];
-}
-const refresh = (reader: Observer): Line => ({ id: "refresh", icon: "refresh-cw", label: words.refresh, onPress: reader.refresh });
-function visible(life: Life, element: HTMLElement, reader: Observer) {
-  const doc = element.ownerDocument;
-  let inView = false;
-  const see = () => reader.seen(inView && !doc.hidden);
-  life.seen(element, value => { inView = value; see(); });
-  life.on(doc, "visibilitychange", see);
-  life.own(() => reader.seen(false));
-}
-
-const lastProject = (ctx: Context) => "forge:" + ctx.device + ":" + ctx.me;
 
 export const view = (ctx: Context, session: Session): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface;
     surface.title(words.github);
+    void session.opened();
     const all = surface.live<Project>(projects, { where: (row: Project) => !row.archived });
-    const input = openGitHub.input.check(screen.input ?? {});
-    const selected = state<string>(input.ok ? input.value.project ?? input.value.id ?? "" : ""), repo = state("");
-    const read = state<Reading | undefined>(undefined), typed = state(""), token = state(""), adding = state(false);
-    const kind = state("all"), scope = state("all"), search = state(""), error = state<Words | null>(null);
+    const parsed = openGitHub.input.check(screen.input ?? {});
+    const place = lastProject(ctx);
+    const stored = readPrefs(ground.host.keep.read(place));
+    const fromPath = parsed.ok && parsed.value.path ? projectForFolder(all.peek(), parsed.value.path)?.key : undefined;
+    const initialProject = (parsed.ok ? parsed.value.project ?? parsed.value.id : undefined) ?? fromPath ?? stored.project ?? "";
+    const selected = state<string>(initialProject);
+    const repo = state<string>(initialProject && stored.repos?.[initialProject] ? stored.repos[initialProject]! : "");
+    const tab = state<string>(stored.tab === "issue" || stored.tab === "published" ? stored.tab : "pull");
+    const scope = state<string>(stored.scope ?? "open");
+    const mine = state<boolean>(!!stored.mine);
+    const search = state("");
+    const read = state<Reading | undefined>(undefined);
+    const health = state<RepoOut | null>(null);
+    const typed = state("");
+    const adding = state(false);
+    const error = state<Words | null>(null);
     const project = derived(() => all.value.find(row => row.key === selected.value) ?? all.value[0]);
     const reader = observe(ctx, stay, life.signal, value => { read.value = value; });
+    const publishedTab = createPublishedTab(ctx, stay, life.signal, session);
     visible(life, screen.el, reader);
-    const place = lastProject(ctx);
-    const last = ground.host.keep.read(place);
-    if (!selected.peek() && typeof last === "string") selected.value = last;
+
+    const savePrefs = () => {
+      const prev = readPrefs(ground.host.keep.read(place));
+      const curProj = project.peek()?.key;
+      const curRepo = repo.peek();
+      const curTab = tab.peek();
+      const repos = { ...(prev.repos ?? {}), ...(curProj && curRepo ? { [curProj]: curRepo } : {}) };
+      ground.host.keep.write(place, {
+        ...(curProj ? { project: curProj } : {}),
+        repos,
+        tab: curTab === "issue" || curTab === "published" ? curTab : "pull",
+        scope: scope.peek(),
+        mine: mine.peek(),
+      });
+    };
+
+    const loadHealth = async (name: string, mode: "open" | "refresh" = "open") => {
+      if (!name || life.signal.aborted) { health.value = null; return; }
+      try {
+        const { out } = await stay.call(getRepository, { repository: name, mode }, { signal: life.signal });
+        if (!life.signal.aborted && repo.peek() === name) health.value = out.source !== "none" ? out : null;
+      } catch {
+        if (!life.signal.aborted && repo.peek() === name) health.value = null;
+      }
+    };
+
     life.effect(() => {
       const current = project.value;
-      if (!current) { reader.start(); return; }
+      if (!current) { reader.start(); health.value = null; return; }
       selected.value = current.key;
-      if (!current.repositories.includes(repo.value)) repo.value = current.repositories[0] ?? "";
-      ground.host.keep.write(place, current.key);
+      const savedRepo = readPrefs(ground.host.keep.read(place)).repos?.[current.key];
+      if (!current.repositories.includes(repo.peek())) {
+        repo.value = (savedRepo && current.repositories.includes(savedRepo) ? savedRepo : current.repositories[0]) ?? "";
+      }
+      savePrefs();
     });
+
     life.effect(() => {
       const name = repo.value;
       reader.start(name ? { repository: name } : undefined);
+      void loadHealth(name, "open");
       search.value = "";
       error.value = null;
+      savePrefs();
     });
-    stay.on(changed, ({ reset, repository }) => { if (reset && !repository) { search.value = ""; token.value = ""; } });
-    life.own(() => { token.value = ""; });
-    const connect = (disconnect: boolean) => async ({ event }: From) => {
-      const secret = token.peek();
-      token.value = "";
-      error.value = null;
-      const result = await session.change(disconnect ? null : secret, stay, screen.pressed(event));
-      if ("problem" in result && !disconnect) error.value = reasons[result.problem];
+
+    life.effect(() => {
+      const activeTab = tab.value;
+      const current = project.value;
+      publishedTab.setVisible(activeTab === "published", current?.key);
+      savePrefs();
+    });
+
+    life.effect(() => {
+      void scope.value;
+      void mine.value;
+      savePrefs();
+    });
+
+    stay.on(changed, ({ reset, repository: changedRepo }) => {
+      if (reset && !changedRepo) { search.value = ""; health.value = null; }
+      else if (changedRepo && changedRepo.toLowerCase() === repo.peek().toLowerCase()) void loadHealth(repo.peek(), "open");
+    });
+
+    const refreshAll = async () => {
+      if (tab.peek() === "published") {
+        await publishedTab.refresh(project.peek()?.key);
+        return;
+      }
+      await Promise.all([reader.refresh(), loadHealth(repo.peek(), "refresh")]);
     };
+
+    const disconnect = async ({ event }: From) => {
+      error.value = null;
+      await session.change(null, stay, screen.pressed(event));
+    };
+
     const add = async () => {
       const row = project.peek(), name = typed.peek().trim();
       if (!row || !repository(name)) { error.value = words.format; return; }
-      await stay.call(updateProject, { project: row.key, set: { repositories: { add: [name] } } });
-      adding.value = false;
-      typed.value = "";
-      repo.value = name;
+      error.value = null;
+      try {
+        await stay.call(updateProject, { project: row.key, set: { repositories: { add: [name] } } });
+        adding.value = false;
+        typed.value = "";
+        repo.value = name;
+      } catch (err) {
+        error.value = err instanceof Refusal ? [err.says.zh, err.says.en] : [refusals.refused.zh, refusals.refused.en];
+      }
     };
-    const filter = (label: Words, value: typeof kind, ids: (keyof typeof words)[]) =>
-      h(Segmented, { label, value, options: ids.map(id => ({ id, label: words[id] })) });
+
+    life.on(screen.el, "keydown", event => {
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (typingInView(event.target)) return;
+      if (event.key === "Escape" && search.peek()) { event.preventDefault(); search.value = ""; return; }
+      if (event.shiftKey) return;
+      if (event.key === "/") { event.preventDefault(); find(screen.el); return; }
+      if (event.key === "r") { event.preventDefault(); void refreshAll(); return; }
+      if (event.key === "1") { event.preventDefault(); tab.value = "pull"; return; }
+      if (event.key === "2") { event.preventDefault(); tab.value = "issue"; return; }
+      if (event.key === "3") { event.preventDefault(); tab.value = "published"; return; }
+      if (event.key === "m" && tab.peek() !== "published") { event.preventDefault(); mine.value = !mine.peek(); return; }
+      if (event.key === "j" || event.key === "k" || event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+        const rows = [...screen.el.querySelectorAll<HTMLElement>("[role='row'], [role='listitem'], [data-row]")];
+        if (!rows.length) return;
+        const doc = screen.el.ownerDocument;
+        const cur = rows.findIndex(r => r === doc.activeElement || r.contains(doc.activeElement));
+        let next = cur;
+        if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = rows.length - 1;
+        else if (event.key === "j" || event.key === "ArrowDown") next = cur < 0 ? 0 : Math.min(rows.length - 1, cur + 1);
+        else next = cur <= 0 ? 0 : cur - 1;
+        const target = rows[next];
+        if (target) { event.preventDefault(); target.focus(); }
+      }
+    });
+
+    const tabs = [
+      { id: "pull", label: words.pull, icon: "git-pull-request" },
+      { id: "issue", label: words.issue, icon: "circle-dot" },
+      { id: "published", label: words.published, icon: "upload" },
+    ];
+    const scopes = (["open", "closed", "merged"] as const).map(id => {
+      const on = state(false);
+      life.effect(() => { on.value = scope.value === id; });
+      life.effect(() => { if (on.value !== (scope.peek() === id)) scope.value = on.value ? id : "all"; });
+      return { id, on };
+    });
+    const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
+      id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) },
+      icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      onPress: () => { selected.value = row.key; repo.value = id; },
+    })));
+
+    const reviewWord = (item: Item): Words | null => {
+      const decision = item.facts?.pull?.decision;
+      if (decision === "approved") return words.approved;
+      if (decision === "changes") return words.changes;
+      if (decision === "waiting") return words.waiting;
+      return null;
+    };
+
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
-      const rows = select(reading?.items ?? [], search.value, kind.value, scope.value);
+      const activeTab = tab.value;
       const listed = !!reading && reading.source !== "none";
-      const more: Line[] = [
-        ...(name && login ? [refresh(reader)] : []),
-        ...(current ? [{ id: "add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } }] : []),
-        ...(login ? [{ id: "disconnect", label: words.disconnect, icon: "log-out", onPress: connect(true) }] : []),
+      const rows = activeTab === "published" ? [] : select(reading?.items ?? [], search.value, activeTab, scope.value, mine.value);
+      const repoInfo = health.value;
+      const folder = current ? Object.values(current.folders).find(f => f.trim().length > 0) : undefined;
+      const branchName = repoInfo?.branch || null;
+
+      const tools: Tool[] = [
+        ...(name && login ? [{ id: "forge.refresh", icon: "refresh-cw", label: words.refresh, onPress: refreshAll }] : []),
       ];
+      const act = name && login && activeTab === "issue"
+        ? { label: extra.newIssue, icon: "plus", tone: "main" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }
+        : name && login && activeTab === "pull"
+          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name, session.host), "_blank", "noopener,noreferrer"); } }
+          : undefined;
+      const more: Line[] = [
+        ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
+        ...(folder ? [{ id: "forge.reveal", label: extra.revealFolder, note: asWritten(folder), icon: "folder", section: "open" as const, onPress: () => { ctx.use(screens).notes.show(folder); } }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: disconnect }] : []),
+      ];
+
+      const healthStrip: Child = (branchName || folder) ? h(ActionRow, { label: extra.health },
+        branchName ? h(StateMark, { state: repoCheckMark[repoInfo!.checks], label: words[repoInfo!.checks], words: "none" }) : null,
+        branchName ? h(Button, {
+          label: asWritten(branchName),
+          icon: "git-branch",
+          onPress: () => {
+            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }, session.host), "_blank", "noopener,noreferrer");
+          },
+        }) : null,
+        folder ? h(Button, {
+          label: asWritten(folder),
+          icon: "folder",
+          onPress: () => { ctx.use(screens).notes.show(folder); },
+        }) : null) : null;
+
+      const told = activeTab !== "published" && reading ? status(reading, ctx.now(), refreshAll) : null;
+      const calm = !!reading && !reading.problem && !reading.partial && !(reading.until && reading.until > ctx.now());
+
       return h(Page, {
-        title: login ? asWritten("GitHub · @" + login) : words.github,
-        ...(listed && { find: { label: words.search, value: search } }),
-        ...(listed && { views: { label: words.kind, value: kind, options: (["all", "issue", "pull"] as const).map(id => ({ id, label: words[id] })) } }),
-        ...(more.length && { more }),
-        news: [
-          reading && status(reading, ctx.now(), reader.refresh),
-          error.value && h(AlertBar, { text: error.value, tone: "warn" }),
-        ],
+        title: name ? asWritten(name) : words.github,
+        turns: places,
+        ...(login && { beside: asWritten("@" + login) }),
+        ...(tools.length ? { tools } : {}),
+        ...(act ? { act } : {}),
+        more,
+        ...(current ? { views: { label: extra.tabs, value: tab, options: tabs } } : {}),
+        ...(listed && activeTab !== "published" ? {
+          find: { label: words.search, value: search },
+          counts: [
+            h(FilterChip, { key: "mine", label: words.mine, count: select(reading.items, search.value, activeTab, scope.value, true).length, on: mine }),
+            ...scopes.map(({ id, on }) => h(FilterChip, { key: id, label: words[id], count: select(reading.items, search.value, activeTab, id, mine.value).length, on })),
+          ],
+        } : {}),
+        news: !calm ? told : null,
+        foot: (healthStrip || (calm && told)) ? h(FootLine, {}, healthStrip, calm ? told : null) : null,
       },
-      !current ? h(EmptyState, { reason: words.projectFirst }) : [
-        h(Picker, { label: words.project, place: "cell", value: selected, searchable: true, options: all.value.map(row => ({ id: row.key, label: asWritten(row.name) })) }),
-        !!name && h(Picker, { label: words.repository, place: "cell", value: repo, options: current?.repositories.map(id => ({ id, label: asWritten(id) })) ?? [] }),
-        listed && filter(words.status, scope, ["all", "open", "closed", "merged"]),
+      error.value && h(AlertBar, { text: error.value, tone: "warn" }),
+      !current ? h(EmptyState, { reason: words.projectFirst }) : activeTab === "published" ? publishedTab.draw() : [
         (!name || adding.value) && [
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
           h(Button, { label: words.add, icon: "plus", onPress: add }),
         ],
-        !!name && !login && reading && [
-          h(PlainField, { label: words.token, value: token, kind: "secret", keychain: words.keychain }),
-          h(Button, { label: words.connect, tone: "main", onPress: connect(false), ...(!token.value.trim() && { blocked: words.token }) }),
-        ],
+        !!name && !login && reading && h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
         !!name && !reading && h(LoadingState, {}),
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,
           empty: reading.items.length ? words.noMatch : words.noItems,
-          sign: item => h(StateMark, { state: mark[item.state], label: words[item.state], words: "hidden" }),
-          after: item => "#" + item.number,
+          sign: item => h(StateMark, {
+            state: item.facts?.pull?.merges === "conflicts" ? "failed" : item.facts?.pull?.draft ? "backlog" : mark[item.state],
+            label: item.facts?.pull?.draft ? words.draft : words[item.state],
+            words: "hidden",
+          }),
+          after: item => `#${item.number}`,
           facts: [
-            { id: "kind", name: words.kind, width: 124, draw: item => item.kind === "pull" ? ["拉取请求", "Pull request"] : ["议题", "Issue"] },
-            { id: "status", name: words.status, width: 88, draw: item => words[item.state] },
-            { id: "author", name: words.author, width: 132, draw: item => item.author ? "@" + item.author : words.unknown },
-            { id: "when", name: words.updates, width: 110, draw: item => h(Time, { at: item.updated }) },
-            { id: "checks", name: words.checks, width: 130, draw: item => item.kind === "pull" ? words[item.checks] : null },
+            { id: "status", name: words.status, width: 92, draw: item => reviewWord(item) ?? (item.facts?.pull?.draft ? words.draft : words[item.state]) },
+            { id: "checks", name: words.checks, width: 112, draw: item => item.kind === "pull" ? h(StateMark, { state: repoCheckMark[item.checks], label: words[item.checks], words: "shown" }) : null },
+            { id: "size", name: words.size, width: 92, draw: item => item.facts?.pull ? h(Chip, { label: asWritten(`+${item.facts.pull.added} -${item.facts.pull.removed}`) }) : null },
+            { id: "labels", name: words.labels, width: 140, draw: item => item.labels.length ? h(Chip, { label: asWritten(item.labels.slice(0, 2).join(", ")) }) : null },
+            { id: "author", name: words.author, width: 120, draw: item => item.author ? "@" + item.author : words.unknown },
+            { id: "when", name: words.updates, width: 100, draw: item => h(Time, { at: item.updated }) },
           ],
-          actions: item => actions(ctx, stay, name, item).map(({ id, icon, name, run }) => ({
-            id, icon, label: [name.zh, name.en], onPress: ({ event }) => run(event),
+          actions: item => actions(ctx, stay, name, item, session.host).map(({ id, icon, name: actionName, run }) => ({
+            id, icon, label: [actionName.zh, actionName.en], onPress: ({ event }) => run(event),
           })),
           onOpen: item => {
             const key = itemKey(name, item.number);
@@ -242,115 +379,3 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     };
   });
 };
-
-function showBody(element: HTMLElement, body: string) {
-  const text = (part: string) => {
-    if (!part) return;
-    const span = element.ownerDocument.createElement("span");
-    span.innerText = part;
-    element.append(span);
-  };
-  let cursor = 0;
-  for (const { href, label, from, to } of foreign(body)) {
-    if (from < cursor) continue;
-    text(body.slice(cursor, from));
-    cursor = to;
-    const link = element.ownerDocument.createElement("a");
-    link.href = href;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    const host = new URL(href).host;
-    link.textContent = label === host ? host : label + " (" + host + ")";
-    element.append(link);
-  }
-  text(body.slice(cursor));
-}
-
-function conversation(reader: Observer, reading: Reading, now: number): Child {
-  const item = reading.items[0], trouble = reading.partial || reading.problem || (reading.until ?? 0) > now;
-  const check = item?.kind === "pull" ? words[item.checks] : undefined;
-  const age = trouble ? undefined : ageOf(reading, now);
-  return [
-    trouble && status(reading, now, reader.refresh),
-    item && sentence(["{who} 更新于 {when}。{note}", "Last update by {who}: {when}. {note}"], {
-      who: item.author ? asWritten("@" + item.author) : words.unknown, when: h(Time, { at: item.updated }),
-      note: check && age ? fill(["{check}，{age}。", "{check}. {age}."], { check, age }) : check ?? age ?? null,
-    }, "side"),
-    item && (item.body ? h(Native, { key: String(reading.checked), mount: (el: HTMLElement) => showBody(el, item.body!) }) : sentence(words.noBody, {}, "side")),
-    !!reading.conversation.length && h(Thread, { label: words.description,
-      entries: reading.conversation.map((message, i) => ({
-        id: String(i), at: message.at, author: { name: message.author || "—", kind: "person" as const },
-        body: { key: reading.checked + ":" + i, draw: (el: HTMLElement) => showBody(el, (message.review ? message.review + "\n" : "") + message.body) },
-      })),
-    }),
-  ];
-}
-
-function related(ctx: Context, surface: SurfaceHere, key: Key<"github">, point: Point & { number: number }) {
-  const { stay } = surface, selected = state("");
-  const all = surface.live<Task>(tasks, { where: (row: Task) => !row.archived });
-  const connect = (mode: "make" | "attach" | "wait") => async () => {
-    const project = bound(stay, point.repository, surface.ground.host.keep.read(lastProject(ctx)));
-    if (!project) return;
-    const { out } = await stay.call(linkItem, { ...point, project: project.key,
-      ...(mode !== "make" && { task: selected.peek() as TaskKey, wait: mode === "wait" }) });
-    await stay.call(openItem, { item: out.task });
-  };
-  return () => {
-    const rows = all.value.filter(row => linked(row, key));
-    return [
-      ...rows.map(row => h(ItemLink, { key: row.key, title: row.title, to: "task", onOpen: () => stay.call(openItem, { item: row.key }) })),
-      !rows.length && h(Button, { label: words.make, icon: "plus", onPress: connect("make") }),
-      !!all.value.length && h(Picker, { label: words.choose, value: selected, kind: "tasks", searchable: true, placeholder: words.choose,
-        options: all.value.map(row => ({ id: row.key, label: asWritten(row.title) })) }),
-      !!selected.value && [
-        h(Button, { label: words.attach, icon: "link", onPress: connect("attach") }),
-        h(Button, { label: words.wait, icon: "clock", onPress: connect("wait") }),
-      ],
-    ];
-  };
-}
-
-export function detail(ctx: Context, session: Session): ItemCode {
-  const current = new WeakMap<Stay, { reader: Observer; answer: ReturnType<typeof state<Reading | undefined>> }>();
-  return {
-    watch(key, stay, show) {
-      const point = address(key);
-      if (!point) { show({ fate: "unknown" }); return () => {}; }
-      const answer = state<Reading | undefined>(undefined);
-      const reader: Observer = observe(ctx, stay, stay.signal, reading => {
-        answer.value = reading;
-        const item = reading?.items[0], title = item?.title ?? key.slice(7);
-        const stateName = item ? words[item.state] : reading?.problem ? reasons[reading.problem] : words.loading;
-        show({
-          fate: "here", item: { key, title, revision: String(reading?.checked ?? 0) as Revision },
-          tools: [{ id: "refresh", icon: "refresh-cw", name: pair(words.refresh), run: reader.refresh }, ...item ? actions(ctx, stay, point.repository, item) : []],
-          state: { words: pair(stateName), mark: item ? mark[item.state] : "waiting" },
-          values: { title }, texts: {}, path: [{ title: point.repository + "#" + point.number }], lines: [], steps: [], mayNot: ["title"], open: [],
-        });
-      });
-      current.set(stay, { reader, answer });
-      reader.start(point);
-      return () => { current.delete(stay); };
-    },
-    parts: {
-      conversation: { draw(screen, stay) {
-        const point = address((screen.input as { item: string }).item), here = current.get(stay);
-        if (!point || !here) return;
-        mount(screen, stay, surface => {
-          visible(surface.life, screen.el, here.reader);
-          return () => here.answer.value ? conversation(here.reader, here.answer.value, ctx.now()) : h(LoadingState, {});
-        });
-      } },
-      tasks: { draw(screen, stay) {
-        const key = (screen.input as { item: Key<"github"> }).item, point = address(key), here = current.get(stay);
-        if (!point || !here) return;
-        mount(screen, stay, surface => {
-          const draw = related(ctx, surface, key, point);
-          return () => here.answer.value?.items.length && session.login ? draw() : null;
-        });
-      } },
-    },
-    choices: () => [], nameOf: (_, value) => String(value),
-  };
-}

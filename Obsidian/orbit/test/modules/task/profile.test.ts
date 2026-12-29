@@ -63,13 +63,44 @@ test("a profile and its cursors stay bounded in UTF-8, with a lossless descripti
   }
 });
 
+test("the acceptor and the returning agent read the current status words, through three trips between devices", { tags: ["task.history"] }, async () => {
+  const { alice, bob, key, meet } = await two({ assignees: [{ to: "person", person: "gh-bob" }] });
+  const tasks = [key];
+  assert.equal((await alice.me(getTask, { task: key })).out.said, null);
+  for (const status of ["in-progress", "todo", "backlog"]) {
+    const report = "Ready for proofing: " + status;
+    await bob.me(submitTask, { tasks, report });
+    await meet();
+    const { said, step } = (await alice.me(getTask, { task: key })).out;
+    assert.deepEqual([step, said.did, said.by, said.words], ["accept", "task.submit", { person: "gh-bob", agent: null }, report]);
+    assert.ok(Date.parse(said.at));
+    const reason = "Please check the index: " + status;
+    await alice.me(updateTask, { tasks, status, reason });
+    await alice.me(updateTask, { tasks, set: { title: status }, reason: "Renamed" });
+    await meet();
+    const back = (await bob.agent(getTask, { task: key })).out.said;
+    assert.deepEqual([back.did, back.by.person, back.words], ["task.update", "gh-alice", reason]);
+  }
+  await bob.me(submitTask, { tasks });
+  assert.equal((await bob.agent(getTask, { task: key })).out.said, null);
+});
+
+test("an escaped report never pushes task.get over its byte budget", { tags: ["task.history"] }, async () => {
+  const { alice, key } = await two();
+  await alice.me(submitTask, { tasks: [key], report: "Proof" + "\u0001".repeat(19_995) });
+  const { out } = await alice.me(getTask, { task: key });
+  assert.ok(Buffer.byteLength(JSON.stringify(out)) < limits.profileBytes);
+  assert.ok(out.said.words.startsWith("Proof"));
+  assert.ok(out.partial);
+});
+
 test("an agent cannot send back or accept a human submission; task.list continues from the same position after a new row arrives", async () => {
   const { alice, key } = await two();
   await alice.me(submitTask, { tasks: [key] });
   assert.equal((await alice.me(getTask, { task: key })).out.step, "accept");
   const agent = (await alice.agent(getTask, { task: key })).out;
   assert.equal(agent.step, null);
-  assert.equal(agent.mayNot["task.finish"], "目前不能执行此操作");
+  assert.equal(agent.mayNot["task.finish"], "当前状态下无法执行这项操作");
   await alice.me(createTask, { title: "Second" });
   const { out } = await alice.me(listTasks, { limit: 1 });
   assert.equal(out.tasks[0].title, "Second");

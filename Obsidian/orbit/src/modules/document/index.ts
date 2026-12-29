@@ -61,7 +61,7 @@ type PrivateMove = { readonly file: FileKey; readonly to: string | null };
 const RECONCILE = "document:reconcile";
 
 function requireHost(tx: Tx): void {
-  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有笔记库可以报告文件变更。" });
+  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有仓库可以报告文件修改。" });
 }
 
 function makeKey(tx: Tx, device: string, path: string): FileKey {
@@ -80,9 +80,24 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
-export default implement(documentModule, context => {
+export default implement(documentModule, async context => {
   const guarded = context.isOn(guardModule);
   let guard: Guard | undefined;
+  let onGuardChange: (() => void) | undefined;
+  if (guarded) {
+    let initial: { readonly code: Guard | undefined; load(): Promise<Guard> } | undefined;
+    context.items(transferGuard, items => {
+      const item = items.find(one => one.module === guardModule.id);
+      initial ??= item;
+      guard = item?.code;
+      onGuardChange?.();
+    });
+    if (!guard && initial) {
+      await initial.load().catch(() => undefined);
+      if (!context.signal.aborted && !guard && initial.code) guard = initial.code;
+    }
+    if (context.signal.aborted) throw new Refusal("off", '"document" was switched off', { module: documentModule.id });
+  }
   const privacy = (path: string) => guarded && !guard ? "unknown" : pagePrivacy(context.workspace, path, guard);
   const noteScope = createScopeController(context, context.has(vaultIgnores) ? context.use(vaultIgnores) : undefined);
   let lifecycleRunning = false;
@@ -340,7 +355,11 @@ export default implement(documentModule, context => {
     return key && awaitingFile(key) ? key : undefined;
   };
 
+  const startupMoves: RegisterChange["moved"][number][] = [];
   const register: FileRegister = {
+    startupMoves(eye) {
+      return startupMoves.filter(({ key, from, to }) => register.privacy(from, eye) === "shared" && register.privacy(to, eye) === "shared" && eye.get(registeredFiles, key)?.path === to);
+    },
     privacy(path, eye) {
       const scope = privacy(path);
       if (scope === "unknown") return scope;
@@ -446,10 +465,7 @@ export default implement(documentModule, context => {
       }));
   };
   if (guarded) {
-    context.items(transferGuard, items => {
-      guard = items.find(item => item.module === guardModule.id)?.code;
-      recheck();
-    });
+    onGuardChange = recheck;
     context.hear(policyChanged, recheck);
   }
 
@@ -474,8 +490,14 @@ export default implement(documentModule, context => {
   const reconcile = async (speaker: Speaker) => { await applyPlan(planStartupReconciliation(index, snapshot, vault, context.device), speaker); };
   if (startupHasWrites) {
     void context.work.once(RECONCILE, "now", async speaker => {
-      if (revision === startupRevision) await applyPlan(startupPlan, speaker);
-      else await reconcile(speaker);
+      const plan = revision === startupRevision
+        ? startupPlan
+        : planStartupReconciliation(index, snapshot, vault, context.device);
+      for (const { from, to } of plan.moved) {
+        const key = index.keyOf(from);
+        if (key) startupMoves.push({ key, from, to });
+      }
+      await applyPlan(plan, speaker);
     });
   } else if (snapshotDirty) {
     scheduleSnapshot();
@@ -483,7 +505,7 @@ export default implement(documentModule, context => {
 
   context.hear(rereading, (_value, from) => context.work.run({ keys: [RECONCILE], lane: "now", from }, reconcile));
 
-  if (!guarded) adoptPrivatePaths();
+  if (!guarded || guard) adoptPrivatePaths();
 
   context.defer(() => {
     watchers.clear();

@@ -14,8 +14,15 @@ test("a language leak names the text and side, including templates, paired label
   const choices: string[] = [];
   checkSettingWords({ options: [{ zh: "保存 Save", en: "Save" }] }, "test", error => choices.push(error));
   assert.deepEqual(choices, ["test.options.0.zh: Save in 保存 Save"]);
+  const calm = fixture(t, {
+    "src/contracts/block.ts": 'const example = { zh: "chart: 每月只数\\nby: 月份\\nas: lines", en: "chart: Birds each month\\nby: Month\\nas: lines" };',
+    "src/shared/verbs.ts": 'const verbs = { average: { en: "average of", zh: ["平均", "均值"] } }; const language = say({ zh: "zh", en: "en" });',
+  });
+  assert.deepEqual(checkSourceWords(calm), [], "the syntax of a block, a list of synonyms and the names of the languages are no copy");
+  const loud = fixture(t, { "src/contracts/block.ts": 'const example = { zh: "chart: 每月只数\\nby: Month", en: "chart: Birds\\nby: Time" };' });
+  assert.match(checkSourceWords(loud).join(), /Month/, "a word that only the Chinese source has is still a leak");
   assert.deepEqual(mixed("用 Obsidian Sync 保存 Orbit 的 PDF。", "zh"), []);
-  assert.deepEqual(mixed("旧的 Orbit Sync 插件、Orbit/README.md、user.name 和 user.email，运行 git fetch --unshallow。", "zh"), []);
+  assert.deepEqual(mixed("旧的 Orbit Sync 插件、Orbit/README.md、Orbit/Tasks.md、user.name 和 user.email，运行 git fetch --unshallow。", "zh"), []);
   assert.deepEqual(mixed("Windows 保留了这个名称，请 retry", "zh"), ["retry"]);
   assert.deepEqual(mixed("先 fetch，后 Sync", "zh"), ["fetch", "Sync"]);
   assert.deepEqual(mixed("Orbit is not Orbiting.", "zh"), ["is", "not", "Orbiting"]);

@@ -19,7 +19,7 @@ const REPEAT_PRESETS: readonly { readonly id: string; readonly label: Words }[] 
   { id: "daily", label: ["每天", "Daily"] },
   { id: "weekdays", label: ["工作日", "Working days"] },
   { id: "weekly", label: ["每周", "Weekly"] },
-  { id: "biweekly", label: ["每两周", "Every 2 wks"] },
+  { id: "biweekly", label: ["每两周", "Every 2 weeks"] },
   { id: "monthly", label: ["每月", "Monthly"] },
   { id: "every", label: ["自定义", "Custom"] },
 ];
@@ -546,7 +546,7 @@ export const DateField = component({
     return createElement("div", ui.at(undefined, { open: open.value }),
       createElement(Field, {
         label, place, note, problem, locked, scope, onReset, changed,
-        framed: true,
+        framed: false,
         invalid: Boolean(problem),
         controlId: ids.control,
         labelId: ids.label,

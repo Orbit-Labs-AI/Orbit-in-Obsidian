@@ -57,10 +57,15 @@
     justify-items: start;
   }
 
+  /* The act stays in sight below a long list, at the edge of the dialog itself. */
   .orbit-setting-sheet-act {
+    position: sticky;
+    inset-block-end: calc(-1 * var(--orbit-foot, 0px));
+    z-index: 1;
     display: grid;
     justify-content: end;
-    margin-block-start: 10px;
+    padding-block: 10px 6px;
+    background: var(--orbit-ground);
   }
 
   .orbit-setting-find,
@@ -115,10 +120,6 @@
   .orbit-setting-find-results {
     gap: 16px;
     margin-block-start: 10px;
-  }
-
-  .orbit-setting-find-results:empty {
-    display: none;
   }
 
   .orbit-setting-found-where,
@@ -194,7 +195,7 @@
   }
 
   .orbit-setting-item {
-    --orbit-setting-item-line: 36px;
+    --orbit-setting-item-line: max(36px, var(--orbit-target));
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 12px;
@@ -250,10 +251,6 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-setting-item-beside[data-waits] {
-    color: var(--orbit-warn);
-  }
-
   .orbit-setting-item-acts {
     display: flex;
     flex-wrap: wrap;
@@ -278,7 +275,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-block-size: 32px;
+    min-block-size: var(--orbit-target);
     overflow-wrap: anywhere;
     font-size: var(--orbit-side);
   }

@@ -1,9 +1,9 @@
 import { journeys } from "./journeys.ts";
 import type {
-  AdapterName, BlameLine, Capability, Comment, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Capability, Comment, CommentThreadRead, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
 } from "./types.ts";
 
-export type { AdapterName, BlameLine, Capability, Comment, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace };
+export type { AdapterName, BlameLine, Capability, Comment, CommentThreadRead, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace };
 export const sides = ["here", "mini"] as const;
 
 type Fields = Record<string, unknown>;
@@ -42,6 +42,19 @@ function isVisibleComment(value: unknown): value is VisibleComment {
   return isText(author) && isText(words);
 }
 
+function isCommentThreadRead(value: unknown): value is CommentThreadRead {
+  const { thread, initiallyVisible, opened, error, missing, comments } = fields(value);
+  return (
+    isNonEmpty(thread) &&
+    isBool(initiallyVisible) &&
+    isBool(opened) &&
+    (error === undefined || isText(error)) &&
+    isTexts(missing) &&
+    Array.isArray(comments) &&
+    comments.every(isVisibleComment)
+  );
+}
+
 function isBlameLine(value: unknown): value is BlameLine {
   const { line, author } = fields(value);
   return isText(line) && isText(author);
@@ -73,12 +86,13 @@ function isNotesMap(value: unknown): value is Record<string, string> {
 }
 
 function isLook(value: unknown): value is Look {
-  const { threads, comments, shown, shownComments, note, noteShown, blame, places, conflictCards, sync, vaultFiles, notes, tasks, decisions } = fields(value);
+  const { threads, comments, shown, shownComments, commentThreads, note, noteShown, blame, places, conflictCards, sync, vaultFiles, notes, tasks, decisions } = fields(value);
   return (
     isInt(threads) &&
     Array.isArray(comments) && comments.every(isComment) &&
     isTexts(shown) &&
     (shownComments === undefined || (Array.isArray(shownComments) && shownComments.every(isVisibleComment))) &&
+    (commentThreads === undefined || (Array.isArray(commentThreads) && commentThreads.every(isCommentThreadRead))) &&
     isText(note) &&
     (noteShown === undefined || isText(noteShown)) &&
     Array.isArray(blame) && blame.every(isBlameLine) &&
@@ -105,9 +119,10 @@ function isChecks(value: unknown): value is ReportChecks {
 }
 
 function isReport(value: unknown): value is Report {
-  const { run, pair, journey, side, seed, person, machine, ownApp, adapter, looks, checks, unproven } = fields(value);
+  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, looks, checks, unproven } = fields(value);
   if (
     ![run, pair, seed, person, machine].every(isText) ||
+    (personId !== undefined && !isNonEmpty(personId)) ||
     !isJourneyId(journey) ||
     !sides.some(name => name === side) ||
     !isBool(ownApp) ||

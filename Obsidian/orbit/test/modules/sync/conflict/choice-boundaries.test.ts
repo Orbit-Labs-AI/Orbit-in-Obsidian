@@ -102,12 +102,15 @@ function comparison(path = "Plan.txt", local = false) {
   const all = () => [];
   const turn = { by, key: "decision-1", via: "ui", signal, get, all, may } as unknown as Eye & Speaker & { key: string };
   const guard = { generation: 0, privacy: () => local ? "private" : "shared", beforeWrite: async () => {} };
+  let lifetime = new AbortController();
   const context = {
-    by, signal, me: by.person, device: "tablet", workspace: { kind: "team", name: "Studio" }, get, now: () => 1,
+    get signal() { return lifetime.signal; },
+    defer(stop: () => void) { lifetime.signal.addEventListener("abort", stop, { once: true }); },
+    by, me: by.person, device: "tablet", workspace: { kind: "team", name: "Studio" }, get, now: () => 1,
     all, has: () => false,
     items(point: unknown, show: (items: unknown[]) => void) {
       show(point === transferGuard ? [{ module: "guard", code: guard }] : []);
-      return () => {};
+      return () => show([]);
     },
   } as unknown as Context;
   const open = () => {
@@ -151,7 +154,11 @@ function comparison(path = "Plan.txt", local = false) {
       return handlers.resolveFileConflict.run({ conflict, review: token, take }, turn);
     };
   }
-  return { state, journal, undo, review, privateReview, restart: () => { handlers = open(); } };
+  return { state, journal, undo, review, privateReview, restart() {
+    lifetime.abort();
+    lifetime = new AbortController();
+    handlers = open();
+  } };
 }
 
 test("sync.conflict-safe-choice: an edit outside the quote also expires a displayed review", async () => {

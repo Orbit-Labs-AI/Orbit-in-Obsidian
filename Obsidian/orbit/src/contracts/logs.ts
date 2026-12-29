@@ -1,7 +1,8 @@
 import {
   collection, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, service, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import { give, type Act, type ActId, type Change, type Contract, type Day, type Event, type Eye, type Key, type Moment, type Name, type Of, type Rec, type Signal, type Words } from "../kernel/index.ts";
+import { eraseCopies } from "./erase.ts";
 
 export type IncidentDayKey = Key<"day">;
 export type RunKey = Key<"run">;
@@ -98,7 +99,7 @@ export type IncidentEntry = Of<typeof incidentEntry>;
 export const incidentDays = collection({
   id: "logs.incidents",
   feature: "logs.incidents",
-  name: { zh: "本机错误与拒绝日志", en: "Local error and refusal log" },
+  name: { zh: "这台设备的错误与拒绝日志", en: "Device error and refusal log" },
   place: "device",
   most: logLimits.incidentDays,
   key: { day: key("day") },
@@ -342,13 +343,49 @@ export const clearIncidents = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清空本机错误日志", en: "Clear local error log" },
-  what: { zh: "由本人点击清空这台设备上的错误与拒绝日志，不影响工作空间记录。", en: "Clears local error and refusal entries on this device when clicked by the person; workspace acts are untouched." },
+  name: { zh: "清空这台设备的错误日志", en: "Clear device error log" },
+  what: { zh: "由本人点击清空这台设备上的错误与拒绝日志，不影响工作空间记录。", en: "Clears error and refusal entries on this device when clicked by the person; workspace acts are untouched." },
   input: shape({}),
   output: shape({ clearedDays: whole(0, 1_000_000), clearedEntries: whole(0, 1_000_000) }),
   writes: [writes(incidentDays, { delete: true })],
-  refuses: { "person-only": { zh: "只有本人可以在窗口中清空本机错误日志。", en: "Only the person in the window can clear local error logs." } },
+  refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的错误日志。", en: "Only the person in the window can clear this device’s error log." } },
   example: { input: {} },
+});
+
+export const scrubIncidents = operation({
+  id: "logs.scrub-incidents",
+  feature: "logs.incidents",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的本机错误条目", en: "Remove local incident entries referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的错误条目。",
+    en: "Removes local incident entries referencing permanently erased records.",
+  },
+  input: shape({
+    incidents: list(shape({ day: key("day"), entries: list(text(80), logLimits.incidentsPerDay) }), 30),
+  }),
+  output: shape({ removed: whole(0, 10_000) }),
+  writes: [writes(incidentDays, { fields: ["entries"], delete: true })],
+  refuses: { "not-allowed": onlyOrbit },
+});
+
+export const scrubRuns = operation({
+  id: "logs.scrub-runs",
+  feature: "logs.runs",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的本机运行记录", en: "Remove local run traces referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的运行记录。",
+    en: "Removes local run traces referencing permanently erased records.",
+  },
+  input: shape({ runs: list(key("run"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(runs, { delete: true })],
+  refuses: { "not-allowed": onlyOrbit },
 });
 
 export const clearRuns = operation({
@@ -357,12 +394,12 @@ export const clearRuns = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清空本机运行记录", en: "Clear local run traces" },
-  what: { zh: "由本人点击清空这台设备上的 Agent 运行记录，不影响工作空间记录。", en: "Clears local agent run traces on this device when clicked by the person; workspace acts are untouched." },
+  name: { zh: "清空这台设备的运行记录", en: "Clear device run traces" },
+  what: { zh: "由本人点击清空这台设备上的 Agent 运行记录，不影响工作空间记录。", en: "Clears agent run traces on this device when clicked by the person; workspace acts are untouched." },
   input: shape({}),
   output: shape({ cleared: whole(0, 1_000_000) }),
   writes: [writes(runs, { delete: true })],
-  refuses: { "person-only": { zh: "只有本人可以在窗口中清空本机运行记录。", en: "Only the person in the window can clear local run traces." } },
+  refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的运行记录。", en: "Only the person in the window can clear this device’s run traces." } },
   example: { input: {} },
 });
 
@@ -545,8 +582,15 @@ export const logsModule = contract({
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
   collections: [incidentDays, runs],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, recordIncident, recordRun, scrubIncidents, scrubRuns, getState },
   points: [stateSources, runSources],
+  gives: [
+    give(eraseCopies, {
+      id: "logs.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [runs.id, incidentDays.id], label: { en: "Local run traces and error log", zh: "本机运行记录与错误日志" } },
+    }),
+  ],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
     zh: "日志与状态由这台设备上的程序维护。不要改写记录，也不要把日志内容发给他人。",

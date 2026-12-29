@@ -32,14 +32,14 @@ export class World {
 
   // Between two steps some promises go on, but not necessarily all: a slow processor is a legal order too.
   // Only before the end a real turn of the event loop makes sure that nothing is left.
-  async run(until = Infinity): Promise<void> {
-    const last = this.steps + 60_000;
+  async run(until?: number): Promise<void> {
+    const limit = until ?? this.now + 3_600_000, last = this.steps + 60_000;
     for (let sure = false; ;) {
       if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
       if (sure) await new Promise(resolve => setImmediate(resolve)); else for (let i = 0; i < 24; i++) await null;
       let next = -1;
       for (const [i, item] of this.#due.entries()) {
-        if (item.at <= until && (next < 0 || item.at < this.#due[next]!.at || (item.at === this.#due[next]!.at && item.order < this.#due[next]!.order))) next = i;
+        if (item.at <= limit && (next < 0 || item.at < this.#due[next]!.at || (item.at === this.#due[next]!.at && item.order < this.#due[next]!.order))) next = i;
       }
       if (next < 0 && sure) break;
       sure = next < 0 || (!sure && this.#due[next]!.at > this.now + 8);
@@ -49,7 +49,7 @@ export class World {
       this.steps++;
       item!.run();
     }
-    if (until !== Infinity) this.now = Math.max(this.now, until);
+    if (until !== undefined && until !== Infinity) this.now = Math.max(this.now, until);
   }
   get waiting(): number { return this.#due.length; }
 
@@ -57,10 +57,22 @@ export class World {
     let result: { value: T } | { error: unknown } | undefined;
     work.then(value => { result = { value }; }, (error: unknown) => { result = { error }; });
     await this.run();
+    const last = this.steps + 60_000;
+    while (!result && this.#due.length) {
+      if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
+      let soonest = Infinity;
+      for (const item of this.#due) if (item.at < soonest) soonest = item.at;
+      await this.run(soonest);
+    }
     if (!result) throw new Error("nothing is due any more, but the work has not ended");
     if ("error" in result) throw result.error;
     return result.value;
   }
+}
+
+/** Standing alarms always schedule another turn. Drain only nearby work unless the test advances to a particular moment. */
+export class ActiveWorld extends World {
+  override run(until = this.now + 1_000) { return super.run(until); }
 }
 
 export type Cut = "killed" | "power";

@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import type { Ground, Live } from "./component.ts";
+import type { Child, Ground, Live } from "./component.ts";
 import type { Host } from "./host.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Life } from "./life.ts";
@@ -17,6 +17,7 @@ export interface KernelScreen {
   readonly signal: AbortSignal;
   readonly input: unknown;
   title(words: string): void;
+  heading?(draw: (() => unknown) | null): void;
   close(): void;
   pressed(event: unknown): unknown;
   readonly host?: Host;
@@ -52,12 +53,14 @@ export interface Surface<Sc extends KernelScreen = KernelScreen, St extends Kern
   readonly life: Life;
   /** Keeps the screen title in step with the active language (and with live words, if given). */
   title(words: Words | Live<Words>): void;
+  /** Draws the title of its dialog, such as the field in which a new thing gets its name. False where the place has no title to draw. */
+  heading(draw: () => Child): boolean;
   /** Turns any kernel subscription (such as stay.live with full kernel inference) into a live signal owned by this surface. */
   watch<T>(subscribe: (show: (value: T) => void) => Stop, initial: T): Live<T>;
   /** Subscribes to rows of a collection; a function question re-subscribes when reactive inputs change. */
   live<Row = unknown, Q = unknown>(of: unknown, question?: Q | (() => Q)): Live<readonly Row[]>;
-  /** Subscribes to a read operation's answer; a function input re-subscribes and drops stale responses. */
-  answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I)): AnswerState<O>;
+  /** Subscribes to a read operation's answer; a function input re-subscribes and drops stale responses. While it gives null nothing is asked. */
+  answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I | null)): AnswerState<O>;
   /** Reads a declared setting now and follows changes to it. */
   setting<T>(of: { readonly normal: T }): Live<T>;
   /** Checks whether an operation may run now and re-evaluates whenever rights, modules, or workspace state change. */
@@ -113,6 +116,13 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
       });
     },
 
+    heading(draw) {
+      if (!screen.heading) return false;
+      screen.heading(draw);
+      life.own(() => screen.heading?.(null));
+      return true;
+    },
+
     watch<T>(subscribe: (show: (value: T) => void) => Stop, initial: T): Live<T> {
       const box = signal<T>(initial);
       if (life.ended) return box;
@@ -136,7 +146,7 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
       return rows;
     },
 
-    answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I)): AnswerState<O> {
+    answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I | null)): AnswerState<O> {
       const value = signal<O | undefined>(undefined), error = signal<unknown>(null), ready = signal(false);
       if (life.ended || !stay.answer) return { value, error, ready };
       const subscribe = stay.answer.bind(stay);
@@ -150,8 +160,15 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
         return () => { active = false; stop(); };
       };
       if (typeof input === "function") {
-        const ask = input as () => I;
-        life.effect(() => run(ask()));
+        const ask = input as () => I | null;
+        life.effect(() => {
+          const given = ask();
+          if (given !== null) return run(given);
+          value.value = undefined;
+          error.value = null;
+          ready.value = true;
+          return undefined;
+        });
       } else {
         life.own(run(input));
       }

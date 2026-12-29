@@ -14,6 +14,7 @@ const keep = operation({ ...base("keep"), id: "docmodel.keep", does: "write", ag
 const put = operation({ ...base("put"), id: "docmodel.put", ...what, uses: [pages] });
 const mail = operation({ ...base("mail"), id: "docmodel.mail", ...what, uses: [pages, files] });
 const send = operation({ ...base("send"), id: "docmodel.send", ...what });
+const checkMay = operation({ ...base("check-may"), id: "docmodel.check-may", does: "read", agent: "may", input: kernel.shape({}), output: kernel.shape({ send: kernel.json(), mail: kernel.json(), put: kernel.json(), keep: kernel.json() }) });
 type Input = kernel.Of<typeof put.input>;
 
 class Desk extends Device {
@@ -34,11 +35,15 @@ async function start(t: TestContext) {
     written.push(into);
   } };
   const notes = drive(contract({
-    id: "docmodel", name: words("docmodel"), collections: [papers], operations: { keep, put, mail, send }, follows: { kept: { event: kept, runs: "everywhere", feature } },
+    id: "docmodel", name: words("docmodel"), collections: [papers], operations: { keep, put, mail, send, checkMay }, follows: { kept: { event: kept, runs: "everywhere", feature } },
   }), given => {
     context = given;
     return {
-      operations: { keep: (tx: kernel.Tx, { id }: { id: string }) => { tx.create(papers, { text: id }, { key: id, private: !id.startsWith("open") }); }, put: write, mail: write, send: write },
+      operations: {
+        keep: (tx: kernel.Tx, { id }: { id: string }) => { tx.create(papers, { text: id }, { key: id, private: !id.startsWith("open") }); },
+        put: write, mail: write, send: write,
+        checkMay: (_input: unknown, eye: kernel.Eye) => ({ send: eye.may(send), mail: eye.may(mail), put: eye.may(put), keep: eye.may(keep) }),
+      },
       follows: { async kept({ record }: { record: string }, caller: kernel.Caller) {
         if (record !== secret) for (const [by, into] of [...places.map(into => [put, into] as const), [send, "private"] as const]) heard.push(await codeOf(caller.call(by, { into })));
       } },
@@ -151,4 +156,35 @@ for (const reads of [secret, undefined]) test(`a colleague's device gets no trac
   assert.equal(shared(), before);
   assert.equal(await go(me.call(put, { into: "shared" }, { key: "for all" })), "written");
   assert.notEqual(shared(), before);
+});
+
+test("after a private read, may() and Eye.may() refuse operations that leave the device with privateRun words", { tags: ["ops.check-access"] }, async t => {
+  const { world, entry, open, go } = await start(t), { run } = open("own-chat");
+  const refused = {
+    yes: false,
+    code: "private",
+    says: {
+      en: "This run read a private record and cannot share its contents.",
+      zh: "本次运行读取了私密记录，不能分享其中的内容。",
+    },
+  };
+  assert.equal(run.may(send).yes, true);
+  assert.equal(run.may(mail).yes, true);
+  assert.equal(run.may(put).yes, true);
+  assert.equal(run.may(keep).yes, true);
+  const before = (await world.finish(run.call(checkMay, {}))).out;
+  assert.deepEqual(before, { send: { yes: true }, mail: { yes: true }, put: { yes: true }, keep: { yes: true } });
+  assert.equal(await go(run.call(send, { into: "shared" }, { key: "before-private" })), "written");
+  assert.equal(entry.get(run, papers, secret)?.text, secret);
+  assert.equal(entry.drew(run), true);
+  assert.deepEqual(run.may(send), refused);
+  assert.deepEqual(run.may(send, { into: "private" }), refused);
+  assert.deepEqual(run.may(send, { into: "private" }, "permission"), { yes: true });
+  assert.equal(await go(run.call(send, { into: "private" }, { key: "still-external" })), "private");
+  assert.deepEqual(run.may(mail), refused);
+  assert.equal(run.may(put).yes, true);
+  assert.equal(run.may(keep).yes, true);
+  const after = (await world.finish(run.call(checkMay, {}))).out;
+  assert.deepEqual(after, { send: refused, mail: refused, put: { yes: true }, keep: { yes: true } });
+  assert.equal((await world.finish(run.became(send, "before-private"))).is, "done");
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { history, undo, undoDepth } from "@codemirror/commands"
 import { ChangeSet, EditorState, Transaction } from "@codemirror/state"
 import type { TransactionSpec } from "@codemirror/state"
-import type { By, Origin, PageNow, Pages } from "../../../src/kernel/index.ts"
+import type { By, Origin, PageNow, PageWork, Pages } from "../../../src/kernel/index.ts"
 import { diffChanges } from "../../../src/modules/docmodel/diff.ts"
 import { Notes } from "../../../src/modules/docmodel/notes.ts"
 import type { Guard, Intent } from "../../../src/modules/docmodel/types.ts"
@@ -124,13 +124,13 @@ export class MemoryPages implements Pages {
     this.#join(path)
   }
 
-  turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null> {
+  turn<T>(path: string, origin: Origin, work: (now: PageNow) => PageWork<T>, signal: AbortSignal): Promise<T | null> {
     this.origins.push(origin)
     const mine: Promise<T | null> = (this.#queue.get(path) ?? Promise.resolve()).then(() => this.#turn(path, work, signal))
     this.#queue.set(path, mine.catch(() => {}))
     return mine
   }
-  async #turn<T>(path: string, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null> {
+  async #turn<T>(path: string, work: (now: PageNow) => PageWork<T>, signal: AbortSignal): Promise<T | null> {
     for (;;) {
       if (signal.aborted || !this.files.has(path)) return null
       if (this.panes(path).some(({ composing }) => composing)) { await new Promise(resolve => setTimeout(resolve, 1)); continue }
@@ -139,7 +139,7 @@ export class MemoryPages implements Pages {
       if (signal.aborted || !this.files.has(path) || !this.#join(path)) return null
       const raw = this.files.get(path)!, panes = this.panes(path), file = new FileText(raw)
       const before = panes[0]?.text ?? "", now = { raw: panes[0] ? file.with(diffChanges(file.text, before)) : raw, panes }
-      const { write, then } = panes.reduceRight((work, pane) => () => pane.write(work), () => work(now))()
+      const { write, then, check } = panes.reduceRight((work, pane) => () => pane.write(work), () => work(now))()
       if (write === null) return then(true)
       this.meanwhile("decided", path)
       await null
@@ -150,6 +150,10 @@ export class MemoryPages implements Pages {
       const found = this.files.get(path)
       if (found === undefined) return null
       if (found !== raw) { if (panes.length) return then(false); continue }
+      try { check?.() } catch (error) {
+        for (const pane of panes) pane.withdraw()
+        throw error
+      }
       this.files.set(path, write)
       if (panes.length) this.#base.set(path, write)
       this.meanwhile("replaced", path)

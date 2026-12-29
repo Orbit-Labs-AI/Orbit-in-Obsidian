@@ -26,6 +26,7 @@ import { detailModule, items as detailItems, type ItemCode } from "../../../src/
 import { fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule, fields, triggers, type FieldsService } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { contract, flag, implement, setting, updateSettings } from "../../../src/kernel/index.ts";
 import { foreignEditWords, lockWords } from "../../../src/modules/config/sentence.ts";
@@ -96,7 +97,7 @@ async function openPeer(
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
     ...(options.full ? [
       { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-      { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+      { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
       { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
       { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
