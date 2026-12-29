@@ -38,7 +38,7 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     direct.map(action => entryAction(action, action.id)),
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
   const name = createElement("div", { ...at("name"), role: "gridcell", ...signs > 0 && !phone ? { style: { "--orbit-acts": signs } } : {} }, begin,
-    createElement("span", at("words"), ...entryName(row, how, say)), !slim && quiet);
+    createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
   if (!slim) return [
     name,
     facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
@@ -87,9 +87,9 @@ export const List = component({
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
-    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;
+    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, formatted } = ui.props.value;
     const least = LEAST_NAME + (chosen ? 1.75 : 0);
-    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, finger: ground.win.value.matchMedia("(hover: none)").matches, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    return { name, title, sign, after, more, belongs, facts, unread, actions, formatted, slim: slim.value, finger: ground.win.value.matchMedia("(hover: none)").matches, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const grid = entryGrid(set, ui.at, host.language, how, Cells, true);
   let begun = false;

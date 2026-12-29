@@ -1,6 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
+import { drawnName } from "../../entry-grid.ts";
 import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { foldingAt } from "../../folds.ts";
@@ -52,7 +53,7 @@ const isRefused = (verdict: Verdict): verdict is { readonly refused: Words } => 
 
 /** What one can stand on in a card: a row, or the line for its other parts. */
 type Entry = { readonly id: string; readonly kind: "row" | "more"; readonly part: Part<Row>; readonly count: number; readonly lead: boolean };
-type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "done" | "group"> & { readonly groups: ReadonlyMap<string, Words>; readonly dense: boolean; readonly acts: boolean };
+type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "done" | "group" | "formatted"> & { readonly groups: ReadonlyMap<string, Words>; readonly dense: boolean; readonly acts: boolean };
 type Doing = {
   readonly at: Ui<{}, {}>["at"];
   readonly language: Live<Language>;
@@ -116,7 +117,7 @@ const EntryView = component({
     return createElement("div", about,
       cell("line",
         how.sign && createElement("span", at("sign"), how.sign(row)),
-        createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row)),
+        createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), drawnName(how.title ? how.title(row) : how.name(row), how.formatted, say, ui.host)),
         how.acts && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu(id) })),
       cut.value && !whole.value && cell("full", createElement("button", { ...at("full-word"), type: "button", onClick: () => { whole.value = true; } }, say(WORDS.whole))),
       (last.length > 0 || !isNothing(after)) && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
@@ -278,7 +279,7 @@ export const Columns = component({
   };
   const facts = steady(() => { const { facts, by } = ui.props.value; return by === undefined ? facts : facts.filter(fact => fact.id !== by); });
   const groups = derived(() => ui.props.value.groups), names = derived(() => new Map(groups.value?.map(group => [group.id, group.name])));
-  const how = steady<How>(() => { const { name, title, sign, after, more, belongs, unread, done, group, dense, actions, onMove } = ui.props.value; return { name, title, sign, after, more, belongs, unread, done, group, dense, facts: facts.value, groups: names.value, acts: actions !== undefined || onMove !== undefined }; });
+  const how = steady<How>(() => { const { name, title, sign, after, more, belongs, unread, done, group, dense, actions, onMove, formatted } = ui.props.value; return { name, title, sign, after, more, belongs, unread, done, group, dense, formatted, facts: facts.value, groups: names.value, acts: actions !== undefined || onMove !== undefined }; });
 
   /** The headed parts of a column, each dealt out to its tracks: like a line of text from left to right, then the next one. */
   const laidOut = derived(() => lanes.value.flatMap(lane => {

@@ -20,6 +20,8 @@ export type { MarginCard, MarginContent } from "./parts/margin/margin.ts";
 export { Beside as LogBeside, Excerpt, Opened as LogOpened } from "./logs.ts";
 export { NoteList } from "./parts/notes/notes.ts";
 export { Native } from "./native.ts";
+export { written } from "./rich-field/inline.ts";
+export { withoutMarks } from "../shared/markdown/plain.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";

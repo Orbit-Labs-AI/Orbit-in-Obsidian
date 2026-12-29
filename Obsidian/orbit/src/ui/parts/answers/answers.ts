@@ -1,6 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, type Child, state } from "../../component.ts";
 import { Icon } from "../../icon.ts";
+import { written } from "../../rich-field/inline.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 
@@ -96,11 +97,11 @@ export const Answers = component({
         const told = (word: "more" | "people", n: number) => ui.say(fill(ui.words(word), { n }));
         const inside = [
           signs && createElement("i", { ...ui.at("sign"), key: "sign", "aria-hidden": "true" }, (won || several && mine) && createElement(Icon, { name: "check" })),
-          createElement("span", { ...ui.at("words"), key: "words", id: of("words") }, ui.say(words), won && createElement("span", { class: "orbit", "data-unseen": "" }, " ", ui.say(ui.words("won")))),
+          createElement("span", { ...ui.at("words"), key: "words", id: of("words") }, written(ui.say(words), ui.host), won && createElement("span", { class: "orbit", "data-unseen": "" }, " ", ui.say(ui.words("won")))),
           tally && createElement("span", { ...ui.at("count"), key: "count", id: of("count") }, ui.say(tally.count)),
           note && createElement("span", { ...ui.at("note"), key: "note", id: of("note") }, ui.say(note)),
           points.length > 0 && createElement("span", { ...ui.at("points"), key: "points", id: of("points") }, points.map(({ side, words }, at) => createElement("span", { ...ui.at("point"), key: at },
-            createElement(Icon, { name: side === "for" ? "plus" : "minus" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say(ui.words(side))), createElement("span", ui.at("said"), ui.say(words))))),
+            createElement(Icon, { name: side === "for" ? "plus" : "minus" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say(ui.words(side))), createElement("span", ui.at("said"), written(ui.say(words), ui.host))))),
           tally && createElement("i", { ...ui.at("share"), key: "share", "aria-hidden": "true", style: { "--orbit-share": tally.share } }),
         ];
         return createElement("div", { ...ui.at("answer", { mine, won: Boolean(won), out: Boolean(out) }), key: id, role: live ? "none" : "listitem" },

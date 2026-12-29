@@ -1,6 +1,8 @@
 import { createElement } from "preact";
 import type { Child, Live, Ui } from "./component.ts";
-import { drawCell, type Entries, type Fact, type Row } from "./entries.ts";
+import type { Host } from "./host.ts";
+import { written } from "./rich-field/inline.ts";
+import { drawCell, isWords, type Cell, type Entries, type Fact, type Row } from "./entries.ts";
 import type { Line } from "./outline.ts";
 import type { ToolbarAction } from "./parts/toolbar/toolbar.ts";
 import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
@@ -12,13 +14,14 @@ export const entryWords = {
   title: ["标题", "Title"], count: ["{count} 项", "{count}"], counts: ["{count} 项，已完成 {done} 项", "{count}, {done} finished"], rest: ["已完成 {count} 项", "{count} finished"], more: ["更多", "More"], unread: ["未读", "Unread"],
 } as const satisfies Record<string, Words>;
 
-export type EntryLayout = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "belongs" | "facts" | "unread" | "actions"> & {
+export type EntryLayout = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "belongs" | "facts" | "unread" | "actions" | "formatted"> & {
   readonly picks: boolean;
 };
 
 type Doing = Pick<Rowset, "fold" | "heading" | "actions"> & {
   readonly at: Ui<{}, {}>["at"];
   readonly language: Live<Language>;
+  readonly host: Host;
 };
 
 export type EntryCells<H extends EntryLayout> = {
@@ -36,10 +39,14 @@ export function groupCount(line: Line<Row>, say: Say) {
   return group!.more !== undefined ? drawCell(say, group!.more) : say(fill(done ? entryWords.counts : entryWords.count, { count, done }));
 }
 
-export function entryName(row: Row, how: EntryLayout, say: Say) {
+export function drawnName(cell: Cell, formatted: boolean | undefined, say: Say, host: Host) {
+  return formatted && (typeof cell === "string" || isWords(cell)) ? written(typeof cell === "string" ? cell : say(cell), host) : drawCell(say, cell);
+}
+
+export function entryName(row: Row, how: EntryLayout, say: Say, host: Host) {
   return [
     how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(entryWords.unread), " "),
-    how.title ? drawCell(say, how.title(row)) : how.name(row),
+    drawnName(how.title ? how.title(row) : how.name(row), how.formatted, say, host),
   ];
 }
 
@@ -60,7 +67,7 @@ export function entryGrid<H extends EntryLayout>(
   Cells: (props: EntryCells<H>) => Child, stemOnRow: boolean,
 ) {
   const { rows, steps, fold, actions, heading } = set;
-  const doing = { at, language, fold, actions, heading };
+  const doing = { at, language, fold, actions, heading, host: set.ground.host };
   type Outside = EntryCells<H> & { readonly index: number; readonly away: number | null; readonly stop: boolean };
   function LineView({ index, away, stop, ...inside }: Outside) {
     const { line, chosen, how } = inside;
