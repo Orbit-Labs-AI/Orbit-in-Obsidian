@@ -75,7 +75,7 @@ export function migration(context: Context) {
       };
       const host: RecordHost = {
         ...source.host, ...trackMoves(source.host), workspace: context.workspace.kind, maintainer: context.role() === "maintainer",
-        device: context.has(oldDevice) ? context.use(oldDevice) : null, now: context.now,
+        device: context.has(oldDevice) ? context.use(oldDevice) : null,
         pause: () => context.work.breathe(turn), settled: async () => permitted(store),
         person(login) {
           const name = login.trim().replace(/^@/, "").toLowerCase();
@@ -94,7 +94,7 @@ export function migration(context: Context) {
         const caller = { ...turn, signal, importProgress: () => {
           if (!permitted(store)) throw refused("maintainer-first");
           if (current) turn.importProgress?.({ now: current.kind, counts: current.counts });
-          else turn.importProgress?.();
+          else turn.importProgress?.(undefined);
         } };
         let completed = false;
         try {

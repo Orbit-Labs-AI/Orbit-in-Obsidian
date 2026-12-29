@@ -54,7 +54,9 @@ test("old move chains follow the original document, not the new note at its form
     [`Collaboration/log/documents/${index}.json`, JSON.stringify({ schema: 1, id: String(index), documentId: doc,
       event: "moved", path: from + ".md", to: to + ".md", by: "mira", at: `2026-09-0${index + 2}T10:00:00Z` })]));
   const trail = trackMoves({ paths: () => files.keys(), read: async path => files.get(path) });
-  await Array.fromAsync(trail.paths());
+  const paths = [];
+  for await (const path of trail.paths()) paths.push(path);
+  deepStrictEqual(paths, [...files.keys()]);
   equal(trail.moved("A.md", "2026-09-01T00:00:00Z"), "C.md");
   equal(trail.moved("A.md", "2026-09-04T00:00:00Z"), "D.md");
 });
