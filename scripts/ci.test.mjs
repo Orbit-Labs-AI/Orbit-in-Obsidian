@@ -20,6 +20,7 @@ import {
 import {
   checkLineEndings,
   discoverPackageTests,
+  fingerprints,
   packageGroupArgs,
   packageTestArgs,
   parseCli,
@@ -546,6 +547,10 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       checkTitle: title => steps.push(`checkTitle:${title}`),
       checkRange: (base, head) => steps.push(`checkRange:${base}..${head}`),
       checkLicenses: manifests => steps.push(`checkLicenses:${manifests.map(([name]) => name).join(",")}`),
+      checkProvenance: () => {
+        steps.push("checkProvenance");
+        return options.provenance ?? { ok: true, errors: [] };
+      },
       checkLineEndings: () => {
         steps.push("checkLineEndings");
         return { total: repoFiles.length, lf: repoFiles.length, crlf: 0, none: 0 };
@@ -593,6 +598,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "checkTitle:docs(registry): add term",
         "checkRange:forkbase77..prhead99",
         "checkLicenses:package.json",
+        "checkProvenance",
         "npm:ci --ignore-scripts --no-audit --no-fund",
         "npm:run check:docs",
         "npm:run check:registry",
@@ -609,6 +615,9 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     }
   );
 
+  assert.throws(() => runRecorded(["README.md"], {
+    phase: "fast", provenance: { ok: false, errors: ["unapproved package", "missing attribution"] }
+  }), /unapproved package[\s\S]*missing attribution/);
   const pushed = runRecorded(["scripts/ci.mjs"], {
     phase: "fast",
     env: { GITHUB_EVENT_NAME: "push", PR_TITLE: "", PR_HEAD: "", PR_BASE: "before99" }
@@ -643,6 +652,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "checkTitle:test(ui): shard browser pages",
         "checkRange:forkbase77..prhead99",
         "checkLicenses:package.json",
+        "checkProvenance",
         "npm:ci --ignore-scripts --no-audit --no-fund",
         "npm:run check:docs",
         "npm:run check:registry",
@@ -832,6 +842,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "checkTitle:ci(repo): split tests",
         "checkRange:forkbase77..prhead99",
         "checkLicenses:package.json",
+        "checkProvenance",
         "run:node --check scripts/ci.mjs",
         "run:node kit/tools/build.mjs --check",
         "reproduce:begin",
@@ -968,6 +979,7 @@ test("policy-only changes run scripts/ci.test.mjs with zero third-party dependen
     "./ci.mjs",
     "./ci.test.mjs",
     "./repo-check.mjs",
+    "./provenance-guard.mjs",
     "./stage-next-package.mjs",
     "../Obsidian/orbit/scripts/licenses.ts",
     "../Obsidian/orbit/scripts/test-files.ts"
@@ -1104,6 +1116,7 @@ test("two fresh builds must produce identical non-empty files and clean up even 
     dirs.push(out);
     mkdirSync(join(out, "plugin"), { recursive: true });
     writeFileSync(join(out, "plugin", "main.js"), value);
+    assert.deepEqual(Object.keys(fingerprints(out)), ["plugin/main.js"]);
   };
   reproduce(out => build(out, "same"));
   assert.throws(() => reproduce(out => build(out, String(dirs.length))), /Build output changed/);

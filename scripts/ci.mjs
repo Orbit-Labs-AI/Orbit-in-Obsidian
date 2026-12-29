@@ -3,10 +3,11 @@ import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
 import { checkRange, checkTitle } from "./repo-check.mjs";
+import { checkProvenance } from "./provenance-guard.mjs";
 import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTests, partitionPackageTests, plan } from "./ci-plan.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
@@ -62,7 +63,7 @@ export function fingerprints(dir) {
     if (entry.isDirectory()) continue;
     if (!entry.isFile()) throw new Error(`Not a regular output file: ${entry.name}`);
     const path = join(entry.parentPath, entry.name);
-    result[relative(dir, path)] = hash("sha256", readFileSync(path));
+    result[relative(dir, path).split(sep).join("/")] = hash("sha256", readFileSync(path));
   }
   if (!Object.keys(result).length) throw new Error("Build produced no files");
   return result;
@@ -343,6 +344,10 @@ export function verify(ref, io = {}) {
   }
   const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
   verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
+  if (phase === "fast") {
+    const result = (io.checkProvenance ?? checkProvenance)();
+    if (!result.ok) throw new Error(`Provenance check failed:\n${result.errors.join("\n")}`);
+  }
   const job = plan(files, changed, read, { baseline });
   log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
   if (job.docs) log("Documentation: npm run check:docs");
