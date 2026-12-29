@@ -1359,6 +1359,69 @@ const hideThread = (who: Peer, thread: ThreadKey) => who.call(deleteThread, { th
 const bringBackThread = (who: Peer, thread: ThreadKey) => who.call(restoreThread, { thread }, { expect: viewOf(who, thread).deletedThread!.$.revision });
 async function restart(who: Peer) { await who.device.close(); await who.open(); }
 
+test("undo observes the rights of the reverse comment action, including across solo devices", { tags: ["comment.delete", "comment.authorship"] }, async () => {
+  for (const pair of [["gh-ann", "gh-bo"], ["me", "me"]]) {
+    const { one, two, meet } = await start(pair);
+    const root = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+    const { thread, comment } = root.out;
+    await meet();
+    const denied = async (act: string) => {
+      const before = committedActs(two.device).length;
+      await assert.rejects(two.call(undo, { act }), refused("not-yours"));
+      assert.equal(committedActs(two.device).length, before);
+    };
+    await denied(root.act!);
+    const answer = await one.call(replyTo, { thread, text: "Second" });
+    await meet();
+    await denied(answer.act!);
+    const removed = await hide(one, thread, comment);
+    await meet();
+    await denied(removed.act!);
+    const restored = await bringBack(one, comment);
+    await meet();
+    await denied(restored.act!);
+    const hidden = await hideThread(one, thread);
+    await meet();
+    const opened = await two.call(undo, { act: hidden.act! });
+    assert.ok(viewOf(two, thread).thread);
+    await denied(opened.act!);
+    await meet();
+    await hideThread(one, thread);
+    await meet();
+    const allowed = await bringBackThread(two, thread);
+    await denied(allowed.act!);
+    await meet();
+    assert.deepEqual(viewOf(one, thread).visible.map(row => row.said.text), ["First", "Second"]);
+  }
+});
+
+test("a writer cannot undo a thread restore over a new reply from somebody else", { tags: ["comment.delete"] }, async () => {
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
+  const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  await hideThread(one, thread);
+  const opened = await bringBackThread(one, thread);
+  await meet();
+  const { out: { comment } } = await two.call(replyTo, { thread, text: "Keep this" });
+  await meet();
+  await assert.rejects(one.call(undo, { act: opened.act! }), refused("not-yours"));
+  await hide(two, thread, comment);
+  await meet();
+  assert.ok(viewOf(one, thread).thread);
+  assert.equal(viewOf(one, thread).deletedBeforeReply, null);
+});
+
+test("an empty coverage list announces no deletion when a first comment arrives", { tags: ["comment.delete"] }, async () => {
+  const { one, world } = await start(["gh-ann"]);
+  const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  const row = one.thread(thread)!;
+  await world.finish(one.device.orbit.store.commit({
+    by: { person: "gh-ann" }, via: "window", op: deleteThread.id,
+    do: [{ in: threads.id, id: thread, seen: [row.$.made.act], set: { "covered/device": [] } }],
+  }));
+  assert.ok(viewOf(one, thread).thread);
+  assert.equal(viewOf(one, thread).deletedBeforeReply, null);
+});
+
 test("individual deletions survive offline and later replies; resolve alone cannot reopen deleted threads", { tags: ["comment.delete"] }, async () => {
   for (const action of ["resolve", "delete", "answer", "hide-answer", "hide-root"]) {
     const { one, two, all, meet } = await start(["gh-ann", "gh-ann", "gh-bo"]);

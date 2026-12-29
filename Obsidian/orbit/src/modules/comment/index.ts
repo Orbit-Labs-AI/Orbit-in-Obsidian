@@ -8,8 +8,8 @@ import type { FileKey } from "../../contracts/document.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
-import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity, type DeleteRefusal } from "./rules.ts";
-import { destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
+import { allowDelete, destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -81,14 +81,9 @@ export function createCommentModule(options: CommentOptions = {}) {
   };
   const point = (tx: Tx, { on, reads }: About): readonly AnchorKey[] => reads.map(read => tx.do(createAnchor, { file: on as FileKey, read }).anchor);
 
-  const allowDelete = (problem: DeleteRefusal | null) => {
-    if (problem) throw new Refusal(problem, commentRefusals[problem]);
-  };
-
-  const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy);
-
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
+    const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
     const changeComment = (restoring: boolean) => ({
       checkUndo,
       async look({ comment }: Of<typeof deleteComment.input>, eye: Eye): Promise<Destination | null> {

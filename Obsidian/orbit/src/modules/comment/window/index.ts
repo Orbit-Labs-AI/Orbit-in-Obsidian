@@ -143,9 +143,10 @@ function windowOf(
 
   const views = () => {
     void trashTick.value;
+    const byId = new Map(all.value.map(row => [row.thread, row]));
     const live = Map.groupBy(said.value, row => row.thread);
     const gone = Map.groupBy(trash?.comments() ?? [], row => row.thread);
-    return (id: ThreadKey) => projectThread(stay, stay.get(threads, id), live.get(id) ?? [], gone.get(id) ?? []);
+    return (id: ThreadKey) => projectThread(stay, byId.get(id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
   const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
@@ -189,7 +190,10 @@ function windowOf(
         return;
       }
       const gone = kind === "comment" ? trash?.comments().find(one => one.comment === id) : views()(id as ThreadKey).deletedThread;
-      if (!gone) return;
+      if (!gone) {
+        toast(ground, { key: "comment-undo-finished:" + id, text: words.nothingToUndo });
+        return;
+      }
       const gesture = screen.pressed(from.event) as Gesture | undefined;
       if (act && gesture) {
         const liveThread = kind === "comment" && (gone as CommentRow).thread ? stay.get(threads, (gone as CommentRow).thread!) : undefined;
