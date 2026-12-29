@@ -4,16 +4,15 @@ import {
   type NamedChoice, type NameSpace, type NoteAct, type NoteHeading, type TableSource, type TableTarget,
 } from "../../contracts/component.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { filesChanged, type Context, type Item, type ModuleState, type Operation, type Stay, type Stop } from "../../kernel/index.ts";
+import { filesChanged, type Context, type Item, type ModuleState, type Operation, type Stop, type Watch } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { find as findName } from "../../shared/block/words.ts";
-import { find as findPlace, nameOf as markdownNameOf, placeOf, spotOf, type FileKey, type Place } from "../../shared/markdown/place.ts";
+import { find as findPlace, placeFor, type Place } from "../../shared/markdown/place.ts";
 import { tableOf } from "../../shared/markdown/table.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
-import { isUnit } from "../../shared/markdown/units.ts";
 import { isOldDecisionFence, type BlockFence } from "./old.ts";
 
-const HERE = "" as FileKey;
+export { placeFor };
 
 export interface OffKind {
   readonly kind: KindData;
@@ -53,10 +52,6 @@ export function componentBlocksOf(tree: MarkdownTree): readonly CodeBlock[] {
   const found: CodeBlock[] = [];
   for (const block of tree.blocks()) if (isComponentCode(block)) found.push(block);
   return found;
-}
-
-export function placeFor(tree: MarkdownTree, block: Block): string {
-  return isUnit(tree, block) ? markdownNameOf(tree, block) : placeOf(tree, HERE, spotOf([block]));
 }
 
 export function headingsOf(tree: MarkdownTree): readonly NoteHeading[] {
@@ -158,7 +153,10 @@ export function nextMidnightIso(nowMs: number): string {
   return next.toISOString();
 }
 
+const MAX_HEIGHTS = 500;
+
 export class BlockRegistry {
+  readonly #heights = new Map<string, number>();
   readonly #context: Context;
   readonly #listeners = new Set<() => void>();
   readonly #pathListeners = new Map<string, Set<() => void>>();
@@ -256,6 +254,20 @@ export class BlockRegistry {
 
   workspace(): Here["workspace"] {
     return this.#context.workspace.kind === "solo" ? "alone" : "team";
+  }
+
+  lastHeight(key: string): number | undefined {
+    return this.#heights.get(key);
+  }
+
+  rememberHeight(key: string, height: number): void {
+    if (!(height > 0)) return;
+    this.#heights.delete(key);
+    this.#heights.set(key, Math.round(height));
+    if (this.#heights.size > MAX_HEIGHTS) {
+      const oldest = this.#heights.keys().next().value;
+      if (oldest !== undefined) this.#heights.delete(oldest);
+    }
   }
 
   async ready(): Promise<void> {
@@ -443,7 +455,7 @@ export class BlockRegistry {
     this.#notify();
   }
 
-  async #loadNames(items: readonly Item<{ readonly space: NameSpace }, (stay: Stay, show: (names: readonly NamedChoice[]) => void) => Stop>[]): Promise<void> {
+  async #loadNames(items: readonly Item<{ readonly space: NameSpace }, (watch: Watch, show: (names: readonly NamedChoice[]) => void) => Stop>[]): Promise<void> {
     const activeIds = new Set(items.map(item => `${item.module}:${item.id}`));
     for (const [id, stop] of [...this.#nameStops]) {
       if (!activeIds.has(id)) {
@@ -452,7 +464,6 @@ export class BlockRegistry {
         this.#nameValues.delete(id);
       }
     }
-    const stay = this.#context as unknown as Stay;
     await Promise.all(items.map(async item => {
       const id = `${item.module}:${item.id}`;
       if (this.#nameStops.has(id)) return;
@@ -460,7 +471,7 @@ export class BlockRegistry {
         const code = item.code ?? await item.load();
         if (!code || this.#context.signal.aborted || this.#nameStops.has(id)) return;
         this.#nameValues.set(id, { space: item.data.space, choices: [] });
-        const stop = code(stay, choices => {
+        const stop = code(this.#context, choices => {
           if (this.#context.signal.aborted) return;
           this.#nameValues.set(id, { space: item.data.space, choices });
           this.#notify();

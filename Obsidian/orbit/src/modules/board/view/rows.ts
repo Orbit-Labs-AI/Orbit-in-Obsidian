@@ -1,7 +1,7 @@
 import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { repeatWords } from "../../../shared/days/repeat.ts"
-import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, Chip, DEEPEST, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
@@ -101,14 +101,17 @@ export class Rows {
   group = (row: Row) => String(row.group ?? "")
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
-  belongs = ({ item }: Row, apart: boolean): Child => {
+  belongs = ({ item, level }: Row, apart: boolean): Child => {
     const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
     const project = !named && (own || item.project !== (item.path.at(-1)?.project ?? null)) ? board.projects.value.find(one => one.key === item.project) : undefined
+    const deepest = (board.slim?.value ?? board.phone?.value) ? DEEPEST.slim : DEEPEST.wide
+    const clamped = !own && (layout === "list" || layout === "table") && level > deepest
+    const ancestors = own ? item.path : clamped ? item.path.slice(-1) : []
     const steps: Step[] = [
       ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],
-      ...own ? item.path.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })) : [],
+      ...ancestors.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: (beside: boolean) => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found, beside) } })),
     ]
-    return steps.length > 0 && h(Path, { steps, line: true })
+    return steps.length > 0 && h(Path, { steps, ...clamped && { most: 1 }, line: true })
   }
   about = (row: Row) => about(this.board, row.item)
   project = (row: Row) => String(row.item.project ?? "")

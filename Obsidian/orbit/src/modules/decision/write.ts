@@ -1,5 +1,5 @@
 import {
-  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, proposals, standing, updateDecision, wordingOf,
+  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
@@ -238,6 +238,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
     return row;
   };
   return {
+    importTeam: oldDecisionWriter.take, importSolo: oldDecisionWriter.take,
     vote(tx, { decision, wording, options, words }) {
       if (!options.length && !words?.trim()) refuse("nothing-chosen");
       return cast(tx, decision, wording, options, words?.trim());

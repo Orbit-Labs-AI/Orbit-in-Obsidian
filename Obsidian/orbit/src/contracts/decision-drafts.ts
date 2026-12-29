@@ -91,8 +91,8 @@ export const listDecisionDrafts = operation({
   agent: "may",
   name: { zh: "列出未保存的决策草稿", en: "List unsaved decision drafts" },
   what: {
-    zh: "列出当前账号与工作空间在这台设备上保留的未保存决策草稿（含从旧版导入的草稿）。",
-    en: "Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from earlier Team or Personal versions.",
+    zh: "列出当前账号与工作空间在这台设备上保留的未保存决策草稿（含从 dev.23 或 Personal 导入的草稿）。",
+    en: "Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from dev.23 or Personal.",
   },
   input: shape({
     includeDiscarded: maybe(flag({ zh: "是否包含 10 秒撤销窗口内刚丢弃的草稿", en: "Whether to include drafts discarded within the 10-second Undo window" })),
@@ -164,8 +164,8 @@ export const importLegacyDecisionDrafts = operation({
   agent: "never",
   name: { zh: "导入旧版决策草稿", en: "Import legacy decision drafts" },
   what: {
-    zh: "把旧版团队版与个人版留在这台设备上的未保存决策草稿一次性迁入，不重复导入。",
-    en: "Imports unsaved decision drafts left on this device by earlier Team and Personal versions without duplicates.",
+    zh: "把 dev.23 团队空间（`orbit-decisions-drafts`）与个人空间（`orbit-ui-draft:choice`）留在这台设备上的未保存决策草稿一次性迁入，不重复导入。",
+    en: "Imports unsaved decision drafts left on this device by dev.23 team spaces (`orbit-decisions-drafts`) and personal spaces (`orbit-ui-draft:choice`) without duplicates.",
   },
   input: shape({
     entries: list(shape({

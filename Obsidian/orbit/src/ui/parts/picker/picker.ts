@@ -38,6 +38,7 @@ export type PickerPerson = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
   readonly away?: Words | undefined;
   readonly status?: "ready" | "off" | undefined;
@@ -116,6 +117,13 @@ type ListProps = {
   readonly onSelect: (option: PickerOption, event: Event) => void;
 });
 
+function optionTitle(option: PickerOption, say: (words: Words) => string, separateDetail = false) {
+  const p = option.person;
+  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: separateDetail ? undefined : p.behalf, model: separateDetail ? undefined : p.model, hue: p.hue, left: p.left, seal: true });
+  if (option.state) return createElement(StateMark, { state: option.state, label: option.label });
+  return [option.icon && createElement(Icon, { name: option.icon }), createElement("span", { class: "orbit" }, say(option.label))];
+}
+
 export const PickerList = component({
   id: "picker-list",
   name: ["选择列表", "Choice list"],
@@ -131,6 +139,7 @@ export const PickerList = component({
     done: ["完成", "Done"],
     cancel: ["取消", "Cancel"],
     thinking: ["思考档位", "Thinking level"],
+    owner: ["{owner} 的 Agent", "{owner}’s agent"],
     ready: ["就绪", "ready"],
     off: ["离线", "off"],
     unresolved: ["尚未配置，暂无法请求", "Not configured; cannot be asked"],
@@ -444,7 +453,15 @@ export const PickerList = component({
         const grp = option.group ? ui.say(option.group) : null;
         const showGrp = !searching && grp !== null && grp !== lastGroup;
         if (grp !== null) lastGroup = grp;
-        const p = option.person;
+        const p = option.person, name = p?.name ?? ui.say(option.label);
+        const detail = [
+          refused && ui.say(refused),
+          p?.away && ui.say(p.away),
+          p?.kind === "agent" && p.behalf && ui.say(fill(ui.words("owner"), { owner: p.behalf })),
+          p?.status && ui.say(p.status),
+          p?.model,
+          option.note && ui.say(option.note),
+        ].filter(Boolean).join(" · ");
         return [
           showGrp && createElement("div", { ...ui.at("group"), key: `g:${grp}`, role: "presentation" }, grp),
           createElement("div", {
@@ -462,14 +479,10 @@ export const PickerList = component({
           },
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),
-            createElement("span", ui.at("title"),
-              p ? createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, left: p.left, seal: true })
-                : option.state ? createElement(StateMark, { state: option.state, label: option.label })
-                  : [option.icon && createElement(Icon, { name: option.icon }), createElement("span", { class: "orbit" }, ui.say(option.label))],
-              p?.status && createElement("span", ui.at("status", { status: p.status }), ui.say(p.status)),
-              p?.away && createElement("span", ui.at("away"), ui.say(p.away))),
-            option.note && createElement("span", ui.at("note"), ui.say(option.note)),
-            refused && createElement("span", { ...ui.at("refused"), id: `${optDomId}-why` }, ui.say(refused)))),
+            createElement("span", { ...ui.at("title"), title: name }, optionTitle(option, ui.say, true)),
+            detail && createElement("span", {
+              ...ui.at("note", { refused: !!refused, away: !!p?.away, status: p?.status }), title: detail, id: refused ? `${optDomId}-why` : undefined,
+            }, detail))),
         ];
       }),
       padBottom > 0 && createElement("div", { class: "orbit", style: { blockSize: `${padBottom}px` }, "aria-hidden": "true" }),
@@ -720,20 +733,32 @@ export const Picker = component({
     const described = describedOf(ids, { note, locked, problem });
 
     const renderValue = (option: PickerOption) => {
-      const p = option.person;
-      if (p) {
-        return createElement("span", ui.at("value-wrap"),
-          createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, left: p.left, seal: true }),
-          p.away && createElement("span", ui.at("away-inline"), ui.say(p.away)));
-      }
-      if (option.state) return createElement(StateMark, { state: option.state, label: option.label });
-      return createElement("span", ui.at("value-wrap"),
-        option.icon && createElement(Icon, { name: option.icon }),
-        createElement("span", { class: "orbit" }, ui.say(option.label)));
+      const title = optionTitle(option, ui.say);
+      if (!option.person && option.state) return title;
+      const away = option.person?.away;
+      return createElement("span", ui.at("value-wrap"), title, away && createElement("span", ui.at("away-inline"), ui.say(away)));
     };
 
     const singleEntry = !multiple ? chosen[0] : undefined;
     const singleOption = singleEntry?.option;
+    const trigger = {
+      ref: triggerRef,
+      id: ids.control,
+      type: "button",
+      role: "combobox",
+      "aria-expanded": open.value,
+      "aria-haspopup": "listbox",
+      "aria-labelledby": `${ids.label} ${ui.id(multiple ? "add-text" : "val")}`,
+      "aria-describedby": described,
+      "aria-disabled": locked ? true : undefined,
+      "aria-invalid": problem ? true : undefined,
+      "data-first": first ? "" : undefined,
+      onClick: openSlip,
+      onKeyDown: (event: KeyboardEvent) => {
+        if (composing(event)) return;
+        if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
+      },
+    } as const;
 
     return createElement("div", ui.at(undefined, { multiple, open: open.value }),
       createElement(Field, {
@@ -756,47 +781,11 @@ export const Picker = component({
               if (s) s.value = s.peek().filter(id => id !== opt.id);
             },
           })),
-          createElement("button", {
-            ...ui.at("add"),
-            ref: triggerRef,
-            id: ids.control,
-            type: "button",
-            role: "combobox",
-            "aria-expanded": open.value,
-            "aria-haspopup": "listbox",
-            "aria-labelledby": `${ids.label} ${ui.id("add-text")}`,
-            "aria-describedby": described,
-            "aria-disabled": locked ? true : undefined,
-            "aria-invalid": problem ? true : undefined,
-            "data-first": first ? "" : undefined,
-            onClick: openSlip,
-            onKeyDown: (event: KeyboardEvent) => {
-              if (composing(event)) return;
-              if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
-            },
-          },
+            createElement("button", { ...ui.at("add"), ...trigger },
           createElement(Icon, { name: "plus" }),
           createElement("span", { class: "orbit", id: ui.id("add-text") }, ui.say("add"))))
         : createElement("div", ui.at("single-row"),
-          createElement("button", {
-            ...ui.at("trigger", { empty: !singleOption }),
-            ref: triggerRef,
-            id: ids.control,
-            type: "button",
-            role: "combobox",
-            "aria-expanded": open.value,
-            "aria-haspopup": "listbox",
-            "aria-labelledby": `${ids.label} ${ui.id("val")}`,
-            "aria-describedby": described,
-            "aria-disabled": locked ? true : undefined,
-            "aria-invalid": problem ? true : undefined,
-            "data-first": first ? "" : undefined,
-            onClick: openSlip,
-            onKeyDown: (event: KeyboardEvent) => {
-              if (composing(event)) return;
-              if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
-            },
-          },
+            createElement("button", { ...ui.at("trigger", { empty: !singleOption }), ...trigger },
           createElement("span", { ...ui.at("val"), id: ui.id("val") },
             singleOption ? renderValue(singleOption) : ui.say(placeholder ?? "choose")),
           createElement("span", ui.at("caret"), createElement(Icon, { name: "chevron-down" }))),

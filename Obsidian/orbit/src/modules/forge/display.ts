@@ -29,6 +29,7 @@ export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: Co
   return `${base}/pull/${item.number}#pullrequestreview-${of.review}`;
 }
 
+export const destination = (host: string, repo: string) => host.toLowerCase() === "github.com" ? repo : host + "/" + repo;
 export const newPullUrl = (repo: string, host = "github.com") => `https://${host || "github.com"}/${repo}/compare`;
 
 export function projectForFolder(all: readonly Project[], rawPath: string): Project | undefined {

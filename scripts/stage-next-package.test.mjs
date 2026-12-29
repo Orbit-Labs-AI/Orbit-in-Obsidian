@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { readZipEntries } from "../Obsidian/orbit/test/modules/export/word/ooxml-validator.ts";
 import { stageNextPackage } from "./stage-next-package.mjs";
 
@@ -48,6 +49,20 @@ test("stage only the built Orbit files and notices, with identical ZIP contents 
   const sums = names.map(name => createHash("sha256").update(readFileSync(join(out, name))).digest("hex") + "  " + name + "\n");
   assert.equal(readFileSync(join(out, "SHA256SUMS"), "utf8"), sums.join(""));
   assert.equal(readFileSync(output, "utf8"), "previous=value\nshort_sha=a9fef3178\nartifact_name=orbit-next-a9fef3178\n");
+});
+
+test("the checkout installer verifies the staged checksums before copying Orbit into a vault", t => {
+  const { root, out, stage } = fixture(t);
+  stage();
+  const vault = join(root, "Vault");
+  mkdirSync(join(vault, ".obsidian"), { recursive: true });
+  const install = () => execFileSync(process.execPath, [fileURLToPath(new URL("../Obsidian/orbit/install.mjs", import.meta.url)), vault, "--from", out, "--replace"], { stdio: "pipe", timeout: 15000 });
+  install();
+  const installed = join(vault, ".obsidian", "plugins", "orbit");
+  assert.deepEqual(readdirSync(installed).sort(), ["main.js", "manifest.json", "styles.css"]);
+  writeFileSync(join(out, "main.js"), "changed");
+  assert.throws(install, /SHA256SUMS mismatch for main.js/);
+  assert.equal(readFileSync(join(installed, "main.js"), "utf8"), files["main.js"]);
 });
 
 test("staging refuses a Git worktree even through an alias of a nested folder", t => {
