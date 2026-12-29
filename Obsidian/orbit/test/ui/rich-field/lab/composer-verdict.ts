@@ -5,7 +5,7 @@ import { OTHERS, sleep, type LabHost, type Reporter } from "./harness.ts";
 export const setup = { alone: true } as const;
 
 export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
-  const { open, close, focus, get, state, strip, texts, button, stored, trigger, told } = boxes(lab);
+  const { open, close, focus, get, state, strip, texts, button, stored, trigger, told } = boxes(lab, "en");
   const PLUGINS = ["orbit-field-lab", "nosy"];
 
   await lab.eval(async (filePath: string) => {
@@ -27,7 +27,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
       };
       return true;
     }, key);
-    const id = await lab.eval((k: DraftKey) => (globalThis as any).__lab.open({ kind: "composer", draft: k }), key);
+    const id = await lab.eval((k: DraftKey) => (globalThis as any).__lab.open({ kind: "composer", language: "en", draft: k }), key);
     await focus(id);
     await lab.type("hi", 10);
     await lab.enter({ mod: true, wait: 650 });
@@ -50,10 +50,11 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
       afterFirstSend.sent.length === 0
         && afterFirstSend.text === "IMPORTANT OLD DRAFT\nhi"
         && afterFirstSend.disk?.text === "IMPORTANT OLD DRAFT\nhi"
+        && afterFirstSend.st.state === "draft" && afterFirstSend.st.locked === false
         && afterFirstSend.st.bar.includes("Loaded an earlier draft")
         && afterSecondSend.sent.length === 1
         && afterSecondSend.sent[0]?.text === "IMPORTANT OLD DRAFT\nhi"
-        && afterSecondSend.disk === null,
+        && afterSecondSend.text === "" && afterSecondSend.disk === null,
       { afterFirstSend, afterSecondSend },
     );
   }
@@ -78,7 +79,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
       };
       return true;
     }, key, base);
-    const id = await lab.eval((k: DraftKey, b: Base) => (globalThis as any).__lab.open({ kind: "composer", draft: k, base: b }), key, base);
+    const id = await lab.eval((k: DraftKey, b: Base) => (globalThis as any).__lab.open({ kind: "composer", language: "en", draft: k, base: b }), key, base);
     await lab.eval((i: number) => {
       (globalThis as any).__lab.held[i].field.focus(0);
       return true;
@@ -263,17 +264,19 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
     }, id);
     await button("Back to the text", id);
     await sleep(100);
-    const afterBack = await state(id);
+    const afterBack = await state(id), prompt = await get(id), sent = await texts(id);
     await trigger();
     await close(id);
+    const draft = await stored(key);
     check(
       "withoutAsking=false hides Send without asking when before() fails and keeps the draft waiting",
       st.state === "asking"
         && !hasSkip
         && st.bar.includes("Back to the text")
         && afterBack.state === "draft"
-        && (await stored(key))?.sending === undefined,
-      { st, hasSkip, afterBack, draft: await stored(key) },
+        && prompt === "@AlphainO check this" && sent.length === 0
+        && draft?.text === prompt && draft.sending === undefined,
+      { st, hasSkip, afterBack, prompt, sent, draft },
     );
   }
 
@@ -324,22 +327,20 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
       { name: "composer-mobile-light-en", width: 360, height: 740, theme: "light", lang: "en" },
       { name: "composer-desktop-dark-en", width: 1100, height: 800, theme: "dark", lang: "en" },
     ];
-    const origLang = await lab.eval(() => window.localStorage.getItem("language"));
     const results: Record<string, { overflow: boolean; sendLabel: string; cancelLabel: string; bar: string; strip: string }> = {};
     for (const c of cases) {
       await lab.size(c.width, c.height);
       await lab.eval(
-        (theme: string, lang: string) => {
+        (theme: string) => {
           document.body.classList.toggle("theme-dark", theme === "dark");
           document.body.classList.toggle("theme-light", theme === "light");
-          window.localStorage.setItem("language", lang);
           return true;
         },
         c.theme,
-        c.lang,
       );
       const id = await open({
         draft: ["shot", c.name],
+        language: c.lang,
         title: c.lang === "zh" ? "回复讨论" : "Reply",
         width: "min(92vw, 560px)",
         fail: c.lang === "zh" ? "网络已断开" : "Network offline",
@@ -376,13 +377,11 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
         return true;
       }, id);
     }
-    await lab.eval((lang: string | null) => {
+    await lab.eval(() => {
       document.body.classList.remove("theme-dark");
       document.body.classList.add("theme-light");
-      if (lang === null) window.localStorage.removeItem("language");
-      else window.localStorage.setItem("language", lang);
       return true;
-    }, origLang);
+    });
     await lab.size(1280, 860);
 
     const noOverflow = Object.values(results).every(r => !r.overflow);
@@ -390,12 +389,14 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
       results["composer-desktop-light-zh"]?.sendLabel === "发送"
       && results["composer-desktop-light-zh"]?.cancelLabel === "取消"
       && Boolean(results["composer-desktop-light-zh"]?.bar.includes("未发送"))
-      && Boolean(results["composer-mobile-dark-zh"]?.bar.includes("重试"));
+      && Boolean(results["composer-mobile-dark-zh"]?.bar.includes("重试"))
+      && Boolean(results["composer-mobile-dark-zh"]?.strip.includes("询问 AlphainO"));
     const enOk =
       results["composer-mobile-light-en"]?.sendLabel === "Send"
       && results["composer-mobile-light-en"]?.cancelLabel === "Cancel"
       && Boolean(results["composer-desktop-dark-en"]?.bar.includes("Not sent:"))
-      && Boolean(results["composer-desktop-dark-en"]?.bar.includes("Try again"));
+      && Boolean(results["composer-desktop-dark-en"]?.bar.includes("Try again"))
+      && Boolean(results["composer-desktop-dark-en"]?.strip.includes("Asks agent:AlphainO"));
     check(
       "responsive composer look: zero horizontal overflow at 360px/1100px light/dark with bilingual zh/en strip, banner, and buttons",
       noOverflow && zhOk && enOk,

@@ -125,7 +125,7 @@ const comment: Steps = [
     });
     await hand.until("the box", composerFocused, SURFACE);
     await mention("how many boats pay?");
-    await hand.until("the line", shows, ", on your ");
+    await hand.until("the line", shows, "on your Google account");
     await hand.press("send", "Comment");
     asking = await next();
     assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
@@ -202,7 +202,7 @@ const MARKED = "nine of them pay", passage: Steps = [
         && !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
     }, MARKED, SURFACE);
     await mention("is this right?");
-    await hand.until("the line", shows, ", on your ");
+    await hand.until("the line", shows, "on your Google account");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();
@@ -384,7 +384,7 @@ const task: Steps = [
     await hand.clickOn(BOX);
     await hand.until("the caret", selector => !!document.activeElement?.closest(selector), BOX);
     await mention("how many boats pay?");
-    await hand.until("the line", shows, ", on your ");
+    await hand.until("the line", shows, "on your Google account");
     await hand.picture("1-before-send");
     await hand.press("send", "Comment");
     asking = await next();

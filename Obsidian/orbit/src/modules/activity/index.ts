@@ -1,4 +1,4 @@
-import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, openOnStart, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
+import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, openOnStart, taskChangeWriter, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
 import { syncChanged, syncModule, syncStatus } from "../../contracts/sync.ts";
 import { implement, Refusal, type Eye, type Name, type Speaker } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
@@ -8,6 +8,7 @@ import { actsSource } from "./acts.ts";
 import { Commits } from "./commits.ts";
 import { gathered, read, spotOf, weigh, whoOf, type Source } from "./merge.ts";
 import { noteDown, NoteLog, notesSource } from "./notes.ts";
+import { oldTasks, takeNotes } from "./old.ts";
 import { asksFor, page } from "./page.ts";
 import { recordsSource } from "./records.ts";
 import { Things } from "./things.ts";
@@ -88,6 +89,7 @@ export default implement(activityModule, context => {
       });
     },
     operations: {
+      importTeam: taskChangeWriter.take, importSolo: taskChangeWriter.take, takeOver: takeNotes(context, things),
       noteChanged(tx, input) { noteDown(tx, input, tx.now); },
       async listActivity({ record, since, before, limit = limits.page, each, soon, git, ...filters }, eye) {
         await things.ready();
@@ -127,6 +129,6 @@ export default implement(activityModule, context => {
         return { shown: "offered" };
       },
     },
-    gives: { "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things, () => { opened = true; }) },
+    gives: { "activity.old": oldTasks, "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things, () => { opened = true; }) },
   };
 });

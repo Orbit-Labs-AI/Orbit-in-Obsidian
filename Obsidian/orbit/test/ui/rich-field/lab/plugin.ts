@@ -1,5 +1,6 @@
 import { Component, MarkdownRenderer, MarkdownView, Modal, Plugin, TFile, type App, type Editor } from "obsidian";
 import { StateEffect, StateField } from "@codemirror/state";
+import { signal } from "@preact/signals";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import {
   allowFieldCommand,
@@ -32,6 +33,7 @@ import { look, lookAgain, type ObsidianEditor, type Owner } from "../../../../sr
 import { lapsedOf, picksOf } from "../../../../src/ui/rich-field/picks.ts";
 import { Shown } from "../../../../src/ui/rich-field/show.ts";
 import { OrbitText } from "../../../../src/ui/rich-field/text.ts";
+import type { FieldLanguage } from "../../../../src/ui/rich-field/words.ts";
 
 export type Way = "today" | "note" | "same path" | "own path" | "ours";
 
@@ -53,6 +55,7 @@ export interface Held {
 
 export interface OpenSpec extends Partial<Omit<ComposerOptions, "send" | "onEscape">> {
   readonly kind?: "field" | "composer" | "text";
+  readonly language?: FieldLanguage;
   readonly title?: string;
   readonly width?: string;
   readonly height?: string;
@@ -338,7 +341,7 @@ export default class RichFieldLab extends Plugin {
         }
       },
       strip: (picks, line, change) => {
-        const chinese = line.ownerDocument.defaultView?.localStorage?.getItem("language") === "zh";
+        const chinese = (line.closest<HTMLElement>(".orbit-lab-body[lang]")?.lang ?? line.ownerDocument.defaultView?.localStorage?.getItem("language")) === "zh";
         const names = picks.map(({ value }) => value.split(/[:/]/));
         line.createSpan({
           text: chinese
@@ -425,6 +428,7 @@ export default class RichFieldLab extends Plugin {
   open(spec: OpenSpec = {}): number {
     const {
       kind = "field",
+      language,
       title = "A field",
       width,
       height,
@@ -446,7 +450,7 @@ export default class RichFieldLab extends Plugin {
     let currentText = options.base?.text ?? options.text ?? "";
 
     const build = (parent: HTMLElement, owner: Component): OrbitField | OrbitComposer | OrbitText => {
-      const host: FieldHost = { app: this.app, owner };
+      const host: FieldHost = { app: this.app, owner, ...language && { language: signal(language) } };
       const baseCommon: FieldOptionsBase & { readonly shape?: Shape; readonly enter?: "line" | "send" } = {
         label: title,
         ...options,
@@ -549,6 +553,7 @@ export default class RichFieldLab extends Plugin {
       if (width) dialog.modalEl.style.width = width;
       if (height) dialog.modalEl.style.height = height;
       dialog.contentEl.addClass("orbit-lab-body");
+      if (language) dialog.contentEl.lang = language;
       if (!bare) dialog.contentEl.createEl("input", { type: "text", cls: "before" });
       made = build(dialog.contentEl, component);
       if (!bare) dialog.contentEl.createEl("button", { text: "After", cls: "after" });

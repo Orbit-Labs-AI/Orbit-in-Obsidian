@@ -22,7 +22,7 @@ import { clipboard } from "./services.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { assignee, assignTask, cancelTask, createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
-  byPerson, signal, collection, command, contract, day, digest, each, either, event, flag, give, key, list, long, maybe, moment, one, operation, orNull, patch, shape, text, view, way, whole, writes,
+  byPerson, signal, collection, command, contract, day, digest, each, either, event, flag, give, key, list, long, maybe, moment, one, operation, orNull, patch, setting, shape, text, updateSettings, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
@@ -59,7 +59,7 @@ const voteFields = {
   quorum: maybe(whole(1, 1_000, { zh: "至少几个人投票才算数", en: "How many people have to vote for it to count" })),
   ballots: byPerson(list(cast, CASTS_KEPT), { zh: "每个人的选票，只有本人能写", en: "Each person's ballot, writable only by them" }),
   majority: flag({ zh: "单选须获过半数选票", en: "Require more than half of the ballots for a single winner" }),
-  tieBreaker: maybe(person, { zh: "平票拍板人，留空由发起人拍板", en: "Tie-breaker; defaults to the owner if left empty" }),
+  tieBreaker: maybe(person, { zh: "平票拍板人；新建时未指定则沿用团队默认人选，没有默认人选时由发起人拍板", en: "Tie-breaker; a new decision uses the team default if omitted, or the owner if none is set" }),
   applied: maybe(text(40, { zh: "已落实的结果", en: "The outcome that was carried out" })),
   objections: byPerson(objection, { zh: "成员对结果的异议", en: "Each person's objection to the outcome" }),
 };
@@ -85,7 +85,7 @@ export const decisions = collection({
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
   },
   quiet: ["same"], countsFor: { ballots: [], objections: [] },
-  replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
+  replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "team/orbit-identity/record/Collaboration/log/flags/<uuid>.json", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
 });
 export type Decision = Rec<typeof decisions>;
 export const oldDecisionWriter = oldWriter(decisions, "decision.record");
@@ -634,11 +634,31 @@ export const keepPlacements = operation({
 });
 export type NoteOperation = "placeDecision" | "copyDecision" | "decisionPlaces" | "quickDecision" | "requestDecision" | "undoPlacement" | "keepPlacements";
 
+const teamSetting = { workspace: "team", role: "maintainer" } as const;
+export const defaultTieBreaker = setting({
+  id: "decision.tie-breaker", feature: "decision.tie-breaker", type: person, normal: "",
+  for: "team", agent: "asks", level: "advanced", at: "team/team-ways", order: 10, when: teamSetting,
+  name: { zh: "默认平票拍板人", en: "Default tie-breaker" },
+  what: { zh: "填写已确认成员的完整编号，留空由发起人拍板。只用于新建且未指定拍板人的决策。", en: "Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice." },
+  says: { none: { zh: "新决策平票时，默认由{发起人}拍板。", en: "For new decisions, {the owner} breaks ties by default." }, some: { zh: "新决策平票时，默认由{<text>}拍板。", en: "For new decisions, {<text>} breaks ties by default." } },
+  words: [{ zh: "平票 拍板 投票 决策 票数相同", en: "tie breaker vote decision equal ballots" }],
+  replaces: [{ key: "team/orbit-identity/setting/team.tieBreaker" }],
+});
+
+export const setTieBreaker = operation({
+  id: "decision.set-tie-breaker", feature: "decision.tie-breaker", does: "write", agent: "never", when: teamSetting,
+  name: { zh: "设置默认平票拍板人", en: "Set the default tie-breaker" }, what: defaultTieBreaker.what,
+  input: shape({ tieBreaker: person }), writes: [], with: [updateSettings], refuses: refuses("voting-rules"),
+  says: ({ tieBreaker }, language) => language === "zh" ? `新决策默认由${tieBreaker || "发起人"}拍板` : `Default tie-breaker for new decisions: ${tieBreaker || "the owner"}`,
+  replaces: ["team/orbit-identity/operation/team.set"],
+});
+
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
   collections: [decisions, decisionDrafts, placementIndex, proposals], reads: [registeredFiles, projects, tasks],
-  operations: { applyDecision, archiveDecision, conclude, copyDecision, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importTeam: oldDecisionWriter.team, importSolo: oldDecisionWriter.solo, importLegacyDecisionDrafts, keepDecisionDraft, keepPlacements, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, placeDecision, decisionPlaces, propose, purgeDecisionDraft, quickDecision, reopenDecision, requestDecision, restoreDecision, restoreDecisionDraft, reword, startVote, undoPlacement, updateDecision, vote, withdraw },
+  settings: [defaultTieBreaker],
+  operations: { applyDecision, archiveDecision, conclude, copyDecision, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importTeam: oldDecisionWriter.team, importSolo: oldDecisionWriter.solo, importLegacyDecisionDrafts, keepDecisionDraft, keepPlacements, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, placeDecision, decisionPlaces, propose, purgeDecisionDraft, quickDecision, reopenDecision, requestDecision, restoreDecision, restoreDecisionDraft, reword, setTieBreaker, startVote, undoPlacement, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,

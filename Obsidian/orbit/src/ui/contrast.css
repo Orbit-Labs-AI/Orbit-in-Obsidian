@@ -123,6 +123,12 @@
       border: 1px solid currentColor;
     }
 
+    .orbit-chart-grid-offers,
+    .orbit-schedule-bar {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+
     .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
       border: 1px solid CanvasText;
       background-color: Canvas;

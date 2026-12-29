@@ -100,4 +100,9 @@
     background: var(--interactive-accent);
     color: var(--text-on-accent);
   }
+
+  /* A picture says nothing: its words are drawn here, so that nothing in it is text. */
+  .orbit-window-sample [data-word]::before {
+    content: attr(data-word);
+  }
 }
