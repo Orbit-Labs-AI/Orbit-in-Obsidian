@@ -5,7 +5,8 @@ import { waysOut } from "./ways-out.ts";
 
 export type Status = Of<typeof syncStatus.output>;
 export type Mark = "synced" | "waiting" | "failed" | "canceled";
-export interface Said { readonly mark: Mark; readonly short: Words; readonly long: Words; readonly asks: boolean }
+export interface Said { /** None while Orbit is at work: that is neither good nor bad. */
+  readonly mark: Mark | null; readonly short: Words; readonly long: Words; readonly asks: boolean }
 
 /** Whose turn it is with a file that isn't in step. */
 export const turns: Readonly<Record<HeldWhy, "you" | "orbit" | "rule">> = {
@@ -13,6 +14,9 @@ export const turns: Readonly<Record<HeldWhy, "you" | "orbit" | "rule">> = {
   later: "orbit", open: "orbit", busy: "orbit", restore: "orbit",
   private: "rule", excluded: "rule", "shared-before": "rule", unknown: "rule", "too-large": "rule", hidden: "rule", name: "rule", "type-off": "rule", "other-types-off": "rule", full: "rule",
 };
+
+/** Somebody has chosen that these stay here, so nothing is missing and nothing has to be said of them. */
+export const meant = (why: HeldWhy) => why === "private" || why === "excluded" || why === "hidden";
 
 /** Deletions are decided together, in the guard, and not file by file. */
 export const together = (why: HeldWhy) => why === "many" || why === "unexpected";
@@ -26,18 +30,21 @@ const files = (n: number): Words => [n + " 个文件", n === 1 ? "1 file" : n + 
 const waits = (n: number): Words => fill(["{files}待发出", "{files} to send"], { files: files(n) });
 export const stillHere = (n: number): Words => fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(n) });
 
+const DECIDE: Words = ["{n} 项等你决定", "{n} for you to decide"];
+
 export function said(now: Status): Said {
   const asks = now.asks > 0;
   const held = fill(["{files}未同步", "{files} held back"], { files: files(now.held) });
   const base = ((): Omit<Said, "asks"> => {
     switch (now.phase) {
       case "settled":
-        if (now.held) return { mark: "waiting", short: held, long: held };
+        if (asks) return { mark: "waiting", short: fill(DECIDE, { n: now.asks }), long: fill(["{n} 项等你决定，其余内容都已同步。", "{n} for you to decide. Everything else is in step."], { n: now.asks }) };
+        if (now.held) return { mark: "waiting", short: held, long: fill(["{files}还没有同步，其余内容都已同步。", "{files} not in step yet. Everything else is."], { files: files(now.held) }) };
         if (now.waiting) return { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) };
         return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
       case "working": return now.waiting
-        ? { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) }
-        : { mark: "waiting", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
+        ? { mark: null, short: waits(now.waiting), long: stillHere(now.waiting) }
+        : { mark: null, short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
       case "offline": return { mark: "waiting", short: ["离线", "Offline"], long: ["现在离线。", "You are offline."] };
       case "paused": {
         if (now.holds) return { mark: "waiting", short: ["暂缓同步", "Sync on hold"], long: ["本批操作结束后再同步。", "Sync will resume after this batch."] };
@@ -57,7 +64,7 @@ export function said(now: Status): Said {
   let { short } = base;
   if (now.held && now.phase !== "settled") short = fill(["{short}，{held}", "{short}, {held}"], { short, held });
   if (now.waiting && now.phase !== "working" && (now.phase !== "settled" || now.held)) short = fill(["{short}，{waits}", "{short}, {waits}"], { short, waits: waits(now.waiting) });
-  if (asks) short = fill(["{short} · {n} 项等你决定", "{short} · {n} for you to decide"], { short, n: now.asks });
+  if (asks && now.phase !== "settled") short = fill(["{short} · {asks}", "{short} · {asks}"], { short, asks: fill(DECIDE, { n: now.asks }) });
   return { ...base, short, asks };
 }
 
@@ -67,5 +74,5 @@ export function item(now: Status): { readonly words: Words | null; readonly tone
   if (now.damaged) return { words: ["检查同步设置", "Check sync settings"], tone: "attention" };
   if (!now.by.includes("git")) return { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
-  return { words: short, tone: now.paused?.long || !!now.held || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
+  return { words: short, tone: now.paused?.long || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
 }
