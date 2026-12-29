@@ -121,4 +121,11 @@ test("ten planted faults in the settings register are each caught", () => {
     row.data = rest;
   });
   assert.ok(f11.some(e => e.includes('device:"computer"')), String(f11));
+
+  const f12 = mutateRegister(rows => {
+    const row = rows.find(r => r.data.id === "ui.language")!;
+    const { agent: _drop, ...rest } = row.data;
+    row.data = rest;
+  });
+  assert.ok(f12.some(e => e.includes("invalid agent")), String(f12));
 });

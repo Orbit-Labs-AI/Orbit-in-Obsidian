@@ -236,7 +236,7 @@ export const saveSnapshot = operation({
 const folders = list(text(200), 100);
 const folderHint = { en: "Enter folder paths relative to the vault.", zh: "请输入相对于仓库根目录的文件夹路径。" };
 export const excludedFolders = setting({
-  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 20,
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: checked(folders.json, (raw, path) => {
     const names = folders.check(raw, path).map(name => name.replaceAll("\\", "/").replace(/\/$/, ""));
     if (names.some(name => name.split("/").some(part => !part || part === "." || part === ".." || /[\0:]/.test(part)))) throw new Refusal("invalid", folderHint);

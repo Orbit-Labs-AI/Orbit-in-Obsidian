@@ -122,6 +122,10 @@
     min-inline-size: 0;
   }
 
+  .orbit-dialog-head .orbit-dialog-controls > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
+  }
+
   .orbit-dialog-move > .orbit-unfolding-action {
     cursor: grab;
   }
