@@ -1,24 +1,34 @@
 name: Feature request · 功能建议
-description: Explain a task that Orbit does not yet support. 描述 Orbit 尚未支持的工作。
+description: Propose a workflow or capability for Orbit in Obsidian. 提出 Orbit 尚未支持的工作流或功能建议。
 labels: ["kind: feature"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use English or Simplified Chinese. Use invented examples and omit private notes and account information.
-        请用英文或简体中文。请举虚构的例子，不要附上私人笔记和账号信息。
+        Use English or Simplified Chinese. Use synthetic examples and omit private notes, paths, and account information.
+        请使用英文或简体中文。请举虚构的例子，不要附上私人笔记、路径或账号信息。
+  - type: dropdown
+    id: workspace
+    attributes:
+      label: Workspace context · 使用场景
+      options:
+        - Solo vault · 个人单独使用
+        - Shared team vault · 团队共享使用
+        - Both · 两者都需要
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
       label: What are you trying to do? · 你想完成什么？
-      description: Name the edition or plugin if relevant. 如果与特定版本或插件有关，请写明名称。
+      description: Describe the task and mention the relevant view or module if known. 描述具体任务，如知道相关视图或模块可一并写明。
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: What would a good result look like? · 你希望得到什么结果？
-      description: Give a concrete example that someone could try. 请举一个可供他人验证的具体例子。
+      label: What would a good result look like? · 期望的结果是什么？
+      description: Give a concrete example that someone could verify. 请举一个可供他人验证的具体例子。
     validations:
       required: true
   - type: textarea

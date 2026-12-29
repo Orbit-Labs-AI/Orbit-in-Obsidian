@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { LegacyEdition } from "../../contracts/transfer.ts";
+import { devicePlaces, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
 import {
   ActionRow, AlertBar, Button, Disclosure, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
   type Host, type Property, type Words,
@@ -17,9 +17,39 @@ const EDITION_WORDS: Record<LegacyEdition, Words> = {
   none: ["无旧版插件", "None"],
 };
 
-export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: () => Promise<void>, details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>) {
+function versionRows(summary: DeviceSummary): Property[] {
+  const rows: Property[] = [];
+  const rule = (id: string, name: Words, waiting: readonly string[]) => {
+    const blocked = summary.problems.length || !summary.devices.length;
+    const draw: Words = blocked ? ["无法核对，请先检查设备记录", "Check the device records first"]
+      : waiting.length ? ["等待更新：" + waiting.join("、"), "Waiting for an update: " + waiting.join(", ")] : ["可升级", "Ready"];
+    rows.push({ id, name, draw });
+  };
+  rule("store", ["存储格式", "Store format"], summary.storeWaiting);
+  if (summary.team) {
+    const { decisionWaiting, decisionFormat, tieBreaker, maintainers } = summary.team;
+    rule("decision", ["决策格式 2", "Decision format 2"], decisionWaiting);
+    rows.push({ id: "current", name: ["当前决策格式", "Current decision format"], draw: [String(decisionFormat), String(decisionFormat)] });
+    if (tieBreaker) rows.push({ id: "tie", name: ["平票裁决人", "Tie-breaker"], draw: [tieBreaker, tieBreaker] });
+    if (maintainers.length) rows.push({ id: "maintainers", name: ["维护者", "Maintainers"], draw: [maintainers.join("、"), maintainers.join(", ")] });
+  }
+  for (const problem of summary.problems) {
+    rows.push({ id: "issue-" + rows.length, name: ["无法核对", "Could not verify"], draw: [problem, problem] });
+  }
+  for (const row of summary.devices) {
+    const state = devicePlaces[row.is], who = row.person + " · " + row.device.slice(0, 8);
+    rows.push({
+      id: "version-" + rows.length, name: row.here ? ["本机", "This device"] : [who, who],
+      draw: [row.build + " · " + state.zh + " · 决策格式 " + row.decisionFormat, row.build + " · " + state.en + " · Decision format " + row.decisionFormat],
+    });
+  }
+  return rows;
+}
+
+export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: () => Promise<void>, details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>, versions: () => Promise<DeviceSummary | null>) {
   const d = gate.device, installed = gate.installed(), live = d.live();
   const problem = state<Words | null>(null), info = state<Property[]>([]), busy = state(false), offered = state(false);
+  const devices = state<Property[]>([]);
   const report = (error: unknown) => {
     if (error instanceof Refusal) problem.value = [error.says.zh, error.says.en];
     else {
@@ -47,6 +77,10 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     for (const one of keys.untranslatable) rows.push({ id: one.oldFullId, name: [one.oldFullId, one.oldFullId], draw: [one.says.zh, one.says.en] });
     for (const one of keys.conflicts) rows.push({ id: "conflict-" + rows.length, name: [one.targetId, one.targetId], draw: [one.message.zh, one.message.en] });
     info.value = rows;
+    if (!sleeping) {
+      const summary = await versions();
+      if (summary) devices.value = versionRows(summary);
+    }
     if (sleeping) {
       if (await gate.unsupported()) problem.value = ["不支持旧版 0.0.1。", "Version 0.0.1 is not supported."];
       else if (!live.some(isLegacyPluginId)) problem.value = ["插件列表已更改，请重新加载 Obsidian。", "The plugin list changed. Reload Obsidian."];
@@ -84,6 +118,9 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     ] }),
     h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
       id: "plugins", says: [installed.length + " 个旧插件", installed.length + " legacy plugins"], draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
-    }] })),
+    }, ...devices.value.length ? [{
+      id: "devices", says: ["设备与格式兼容性", "Devices and format compatibility"] as Words,
+      draw: () => h(PropertyList, { label: ["设备兼容性", "Device compatibility"], properties: devices.value }),
+    }] : []] })),
   });
 }
