@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, test } from "node:test";
 import {
   DEFAULT_DARK_THEME,
@@ -11,6 +13,7 @@ import {
   parseHeatmap,
   renderHeatmapSvg,
 } from "../../../src/shared/diagram/heatmap.ts";
+import { styles } from "../../ui/kit/serve.ts";
 
 describe("heatmap parsing and headless SVG rendering", () => {
   test("reads Team mermaid-heatmap blocks with frontmatter, comments, quoted %%, spaces and brackets", { tags: ["diagram.heatmap"] }, () => {
@@ -62,6 +65,19 @@ describe("heatmap parsing and headless SVG rendering", () => {
     assert.deepEqual(reparsed, model);
   });
 
+  test("no stylesheet of Orbit reaches the parts of the picture, whose colors are written into it", { tags: ["diagram.heatmap", "diagram.theme"] }, () => {
+    const { svg } = renderHeatmapSvg(parseHeatmap('heatmap\n  title "Tide"\n  columns [A, B]\n  row R [1, 2]\n  values on'), { theme: "light", width: 480 });
+    const names = new Set([...svg.matchAll(/class="([^"]+)"/g)].flatMap(([, all]) => all!.split(" ")).filter(name => name !== "pele"));
+    assert.ok(names.size >= 6, [...names].join(" "));
+    const css = [styles(), readFileSync(resolve(import.meta.dirname, "../../../src/modules/diagram/styles.css"), "utf8")].join("\n");
+    assert.deepEqual([...names].filter(name => new RegExp(`\\.${name}(?![\\w-])`).test(css)), []);
+  });
+
+  test("points at the number that is wrong, not at the beginning of its row", { tags: ["diagram.heatmap", "diagram.check"] }, () => {
+    const row = "  row X [1, 1, nope]";
+    assert.throws(() => parseHeatmap(`heatmap\n  columns [A, B, C]\n${row}`), (error: HeatmapParseError) => error.line === 3 && error.column === row.indexOf("nope") + 1);
+  });
+
   test("rejects malformed heatmaps with line, column, and reason", { tags: ["diagram.heatmap", "diagram.check"] }, () => {
     const cases: readonly [string, boolean, number, RegExp][] = [
       ["graph TD\n  A --> B", true, 1, /heatmap/i],
@@ -109,7 +125,7 @@ describe("heatmap parsing and headless SVG rendering", () => {
     assert.ok(light.svg.includes('id="hm-light-heat"'));
 
     const lightPalette = buildHeatmapPalette(DEFAULT_LIGHT_THEME);
-    const fills = [...light.svg.matchAll(/class="orbit-heatmap-cell"[^>]*fill="(#[0-9a-f]{6})"|fill="(#[0-9a-f]{6})"[^>]*class="orbit-heatmap-cell"/g)]
+    const fills = [...light.svg.matchAll(/class="orbit-diagrams-heat-cell"[^>]*fill="(#[0-9a-f]{6})"|fill="(#[0-9a-f]{6})"[^>]*class="orbit-diagrams-heat-cell"/g)]
       .map(m => m[1] || m[2]);
     assert.equal(fills.length, 3);
     assert.equal(fills[0], lightPalette.diverging[0]);

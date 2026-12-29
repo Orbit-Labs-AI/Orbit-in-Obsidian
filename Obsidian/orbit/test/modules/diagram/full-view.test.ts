@@ -17,13 +17,8 @@ describe("diagram full-view shared dialog", () => {
     assert.match(css, /@media\s*\(hover:\s*none\)[\s\S]*?\.orbit-diagrams-zoombar[\s\S]*?opacity:\s*1/);
   });
 
-  test("full view renders six distinct icons, handles mouse/touch/keyboard zoom and pan, copy, save, and live language", { tags: ["diagram.full-view", "diagram.copy-image", "diagram.language"] }, async () => {
+  test("the full view shows its scale, zooms and pans by mouse, touch and keyboard, copies, saves, and follows the language", { tags: ["diagram.full-view", "diagram.copy-image", "diagram.language"] }, async () => {
     const { createDiagramFullView, FULL_VIEW_ICONS } = await import("../../../src/modules/diagram/full-view.ts");
-    const iconValues = Object.values(FULL_VIEW_ICONS);
-    assert.equal(iconValues.length, 6);
-    assert.equal(new Set(iconValues).size, 6, "every full-view control must have its own distinct icon");
-    assert.notEqual(FULL_VIEW_ICONS.fit, FULL_VIEW_ICONS.actual);
-
     const env = domHost();
     const icons: string[] = [];
     (env.host as { icon: (name: string) => SVGElement | null }).icon = (name: string) => {
@@ -87,18 +82,9 @@ describe("diagram full-view shared dialog", () => {
 
       const bar = dialog.querySelector(".orbit-diagrams-zoombar") as HTMLElement | null;
       assert.ok(bar);
-      const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button.orbit-unfolding-action")];
-      assert.equal(buttons.length, 6);
-      const renderedIcons = buttons.map(b => b.querySelector("svg")?.getAttribute("data-icon"));
-      assert.deepEqual(renderedIcons, [
-        FULL_VIEW_ICONS.zoomOut,
-        FULL_VIEW_ICONS.fit,
-        FULL_VIEW_ICONS.actual,
-        FULL_VIEW_ICONS.zoomIn,
-        FULL_VIEW_ICONS.copy,
-        FULL_VIEW_ICONS.save,
-      ]);
-      assert.equal(new Set(renderedIcons).size, 6);
+      const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button")], [zoomOut, shown, zoomIn, copy, save] = buttons;
+      assert.deepEqual(buttons.map(b => b.querySelector("svg")?.getAttribute("data-icon") ?? null), [FULL_VIEW_ICONS.zoomOut, null, FULL_VIEW_ICONS.zoomIn, FULL_VIEW_ICONS.copy, FULL_VIEW_ICONS.save]);
+      const percent = async () => { await new Promise(r => setImmediate(r)); env.flushFrames(); return shown!.textContent?.trim(); };
 
       const parseScale = () => {
         const m = /scale\(([-0-9.]+)\)/.exec(stageSvg.style.transform);
@@ -109,17 +95,19 @@ describe("diagram full-view shared dialog", () => {
         return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: NaN, y: NaN };
       };
 
-      buttons[1]!.click();
-      const fitScale = parseScale();
-      assert.equal(fitScale, 2);
+      layer.element.dispatchEvent(Object.assign(new env.win.Event("keydown", { bubbles: true, cancelable: true }), { key: "0", ctrlKey: false, metaKey: false, altKey: false }));
+      assert.deepEqual([parseScale(), await percent()], [2, "200%"]);
 
-      buttons[2]!.click();
-      assert.equal(parseScale(), 1);
+      shown!.click();
+      assert.deepEqual([parseScale(), await percent()], [1, "100%"], "a press on the scale goes to the real size");
+      shown!.click();
+      assert.equal(parseScale(), 2, "and from there back to the whole picture");
+      shown!.click();
 
-      buttons[3]!.click();
-      assert.ok(parseScale() > 1.2);
+      zoomIn!.click();
+      assert.deepEqual([parseScale(), await percent()], [1.25, "125%"]);
 
-      buttons[0]!.click();
+      zoomOut!.click();
       assert.ok(Math.abs(parseScale() - 1) < 0.01);
 
       const beforeDrag = parseTranslate();
@@ -153,13 +141,13 @@ describe("diagram full-view shared dialog", () => {
       stage.dispatchEvent(new env.win.Event("dblclick", { bubbles: true }));
       assert.equal(parseScale(), 1);
 
-      buttons[4]!.click();
+      copy!.click();
       await new Promise(r => setImmediate(r));
       assert.equal(copiedSvgs.length, 1);
       assert.equal(copiedSvgs[0], svg);
       assert.match(doc.body.textContent ?? "", /Image copied to clipboard/);
 
-      buttons[5]!.click();
+      save!.click();
       await new Promise(r => setImmediate(r));
       assert.equal(savedCalls.length, 1);
       assert.equal(savedCalls[0]?.name, "Release Flow.png");
@@ -173,7 +161,7 @@ describe("diagram full-view shared dialog", () => {
       env.win.URL.createObjectURL = () => (downloadedUrl = "blob:diagram-png");
       env.win.URL.revokeObjectURL = () => {};
       try {
-        buttons[5]!.click();
+        save!.click();
         await new Promise(r => setImmediate(r));
         assert.equal(downloadedUrl, "blob:diagram-png");
       } finally {
@@ -183,9 +171,7 @@ describe("diagram full-view shared dialog", () => {
 
       (env.host.language as { value: "zh" | "en" }).value = "zh";
       await new Promise(r => setImmediate(r));
-      assert.equal(buttons[1]!.textContent?.trim(), "适应窗口");
-      assert.equal(buttons[2]!.textContent?.trim(), "原尺寸");
-      assert.equal(buttons[5]!.textContent?.trim(), "保存图片");
+      assert.deepEqual([zoomOut, zoomIn, copy, save].map(one => one!.textContent?.trim()), ["缩小", "放大", "复制图片", "保存图片"]);
 
       assert.equal(env.pressKey("Escape"), true);
       if (layer.open) assert.equal(env.pressKey("Escape"), true);
