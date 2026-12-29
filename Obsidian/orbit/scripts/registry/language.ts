@@ -108,13 +108,17 @@ function contractSyntax(word: string, english: string, keys: ReadonlySet<string>
   return new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(english);
 }
 
+/** The source of a block, such as "chart: …" with its lines, is typed as it stands: the words that both languages have in it are its syntax. */
+const blockSource = (text: string) => text.includes("\n") && text.split("\n").every(line => /^[a-z]+: /.test(line));
+
 function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>) {
   for (const side of ["zh", "en"] as const) {
     const text = side === "zh" ? zh : en;
     const prose = keys && side === "zh" ? text.replace(/(?:\/?[A-Za-z][\w.-]*[/:][\w./:-]+|\/[a-z]+\d[\w]*|[a-z]+:…|\/[a-z]+)/g, example => en.includes(example) ? "" : example) : text;
     const copy = prose.replace(/\{([a-z][A-Za-z0-9]*)\}|<(?:n|first|more|text|mod)>/g, (mark, field: string | undefined) =>
       !field || field === "count" || en.includes("{" + field + "|") || zh.includes(mark) && en.includes(mark) ? "" : mark);
-    const unexpected = mixed(copy, side).filter(word => !keys || side === "en" || !contractSyntax(word, en, keys));
+    const shared = side === "zh" && blockSource(zh) && blockSource(en) ? new Set(mixed(en, "zh")) : undefined;
+    const unexpected = mixed(copy, side).filter(word => !shared?.has(word) && (!keys || side === "en" || !contractSyntax(word, en, keys)));
     if (unexpected.length) fail(`${where}.${side}: ${[...new Set(unexpected)].join(", ")} in ${text}`);
   }
 }
@@ -147,6 +151,8 @@ export function checkSourceWords(dir: string): string[] {
           if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name)) keys.add(node.name.text);
           if (ts.isStringLiteralLikeNode(node) && /^[a-z][a-zA-Z0-9-]*$/.test(node.text)) keys.add(node.text);
         }
+        /** A list of words in one language is no pair of texts. */
+        if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && ["zh", "en"].includes(node.name.text) && ts.isArrayLiteralExpression(node.initializer)) return;
         let zh: string | undefined, en: string | undefined;
         if (ts.isObjectLiteralExpression(node)) {
           for (const prop of node.properties) {
@@ -160,7 +166,7 @@ export function checkSourceWords(dir: string): string[] {
           const first = ts.isStringLiteralLikeNode(start) || ts.isTemplateExpression(start) ? literal(start) : undefined;
           if (first && han.test(first)) { zh = first; en = literal(node.elements[1]); }
         }
-        if (zh !== undefined && en !== undefined) {
+        if (zh !== undefined && en !== undefined && !(zh === "zh" && en === "en")) {
           const line = lease.sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
           pairs.push([zh, en, line]);
         }

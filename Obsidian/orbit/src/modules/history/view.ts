@@ -483,8 +483,8 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         ];
         const counts = [
           curFilters.range !== "all" && h(FilterChip, { key: "range", label: rangeWords[curFilters.range], onRemove: () => { range.value = "all"; } }),
-          curFilters.person && h(FilterChip, { key: "person", label: personOf(curFilters.person), onRemove: () => { person.value = null; } }),
-          curFilters.source && h(FilterChip, { key: "source", label: pair(sources[curFilters.source]), onRemove: () => { sourceFilter.value = null; } }),
+          curFilters.person !== null && h(FilterChip, { key: "person", label: personOf(curFilters.person), onRemove: () => { person.value = null; } }),
+          curFilters.source !== null && h(FilterChip, { key: "source", label: pair(sources[curFilters.source]), onRemove: () => { sourceFilter.value = null; } }),
           newCount.value > 0 && h(FilterChip, { key: "new", label: WORDS.sinceLastLook, count: newCount.value, on: onlyNew }),
           h(FilterChip, { key: "props", label: WORDS.hideProps, on: hideProperties }),
         ];
