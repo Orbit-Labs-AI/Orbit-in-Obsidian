@@ -6,7 +6,7 @@ import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
 import { contextLimits } from "./context.ts";
 import { drafts, noteMarks } from "./editor.ts";
-import { asked, type RequestKey } from "./mention.ts";
+import { asked, type RequestKey } from "./ask.ts";
 import { privateFiles, workers } from "./services.ts";
 
 export type ChatKey = Key<"chat">;

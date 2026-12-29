@@ -3,12 +3,13 @@ import { chats, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { comments, threads } from "../../contracts/comment.ts";
 import type { ComposerOptions } from "../../contracts/editor.ts";
 import {
-  aboutOf, canonical, namesOf, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
+  aboutOf, asks, canonical, namesOf, noWish, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
   type Handle, type Known, type Recipient, type TermsShown, type Unfinished,
 } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { sourceOf } from "./sendings.ts";
+import { sendingOf, sourceOf } from "./sendings.ts";
+import type { TermsScope } from "./strip.ts";
 import { ActionRow, Button, Native, asWritten, h, mount, sentence, state, type Host, type Life } from "../../ui/index.ts";
 
 const words = {
@@ -22,9 +23,15 @@ const words = {
   discard: ["放弃", "Discard"],
 } as const;
 
-const reason = (error: unknown): Name => error instanceof Refusal ? error.says : whyNot("unavailable");
+const reason = (error: unknown): Name => error instanceof Refusal && error.code !== "failed" ? error.says : whyNot("unavailable");
 const original = (item: Key): Handle => ({ on: { to: "item", item }, seen: null, words: null, why: "here" });
 const local = (to: Recipient, me: string): boolean => !to.wish?.at && to.agent.person === me;
+const norm = (to: Recipient | null): Recipient | null => to && { agent: { person: to.agent.person, agent: to.agent.agent }, wish: to.wish ?? noWish };
+const stateOf = (el: Element | null): string | undefined => (el as HTMLElement | null)?.dataset?.state;
+const isComposerBusy = (el: HTMLElement): boolean => {
+  const own = stateOf(el) ?? stateOf(el.querySelector(".orbit-composer"));
+  return own === "sending" || own === "asking";
+};
 
 export function turnStanding(look: Look, source: TurnKey): Known | "hidden" {
   const row = look.get(turns, source);
@@ -37,7 +44,7 @@ export function turnStanding(look: Look, source: TurnKey): Known | "hidden" {
   return look.fate(chats, row.chat) === "on-its-way" ? "unsure" : "hidden";
 }
 
-interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown; readonly choice?: string }
+interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown; readonly choice?: string; readonly shownOwn?: string | null }
 interface Field {
   readonly asker: Pick<Asker, "send">;
   fileOf(path: string): Promise<Key<"file">>;
@@ -47,12 +54,16 @@ interface Field {
 }
 
 export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOptions["send"] => async (text, { key, picks, lapsed }) => {
-  const { press, terms, choice } = via.press(), { asker, signal } = via;
+  const { press, terms, choice, shownOwn } = via.press(), { asker, signal } = via;
   try {
     const at = new Date(via.now()).toISOString(), source = field.source(key);
-    const otherwise = field.otherwise();
-    if (choice !== undefined && choice !== canonical(otherwise)) return { failed: stay.say(whyNot("terms")) };
-    const { to, dropped } = recipients(picks, parse(text), otherwise, lapsed);
+    const otherwise = norm(field.otherwise());
+    const explicit = recipients(picks, parse(text), null, lapsed);
+    const usedOtherwise = !explicit.to.length && !explicit.dropped.length && otherwise !== null;
+    if (usedOtherwise && ((choice !== undefined && choice !== canonical(otherwise)) || (shownOwn !== undefined && shownOwn !== canonical(otherwise)))) {
+      return { failed: stay.say(whyNot("terms")) };
+    }
+    const { to, dropped } = usedOtherwise ? { to: [otherwise], dropped: [] } : explicit;
     if (source.startsWith("turn:")) {
       if (!press) return { failed: stay.say(whyNot("ask-first")) };
       if (!to.every(who => local(who, stay.me))) return { failed: stay.say(whyNot("not-shared")) };
@@ -71,6 +82,7 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
 interface Around {
   readonly host: Host;
   readonly line: AskingBox["line"];
+  readonly scope: TermsScope;
   fileOf(path: string): Promise<Key<"file">>;
   pressed(event: Event): Gesture | undefined;
   now(): number;
@@ -83,8 +95,9 @@ const nameIn = ({ words: text, names, to }: Ask): string => {
   return at ? text.slice(at.from, at.to).replace(/^\[?@\{?|\}$|\]\(.*$/g, "") : to.agent;
 };
 
-export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, pressed, now }: Around): FieldBox {
+export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf, pressed, now }: Around): FieldBox {
   const left = state<readonly Unfinished[]>([]), trouble = state<{ readonly key: string; readonly why: Name } | null>(null);
+  const activeFields = new Set<HTMLElement>(), retrying = new Set<TurnKey>();
   let turn = 0, watching = 0;
   const look = (): void => {
     if (!watching || stay.signal.aborted) return;
@@ -131,45 +144,78 @@ export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, presse
     look, line,
     send(element, life, field) {
       const close = new AbortController(), signal = AbortSignal.any([stay.signal, close.signal]);
-      let last: Pressed | undefined;
+      activeFields.add(element);
+      let last: Pressed | undefined, inFlight = 0;
       const keep = (event: Event) => {
-        if (field.busy?.()) return;
-        if (event.type === "click" || (event as KeyboardEvent).key === "Enter") last = { press: pressed(event), terms: asker.terms(), choice: canonical(field.otherwise()) };
+        if (field.busy?.() || inFlight > 0 || isComposerBusy(element)) return;
+        if (event.type === "click" || (event as KeyboardEvent).key === "Enter") {
+          const scoped = scope.termsFor(element, activeFields);
+          last = {
+            press: pressed(event),
+            terms: scoped.terms,
+            choice: canonical(norm(field.otherwise())),
+            shownOwn: canonical(scoped.own),
+          };
+        }
       };
       element.addEventListener("click", keep, true);
       element.addEventListener("keydown", keep, true);
       life.own(() => {
+        activeFields.delete(element);
         close.abort();
         element.removeEventListener("click", keep, true);
         element.removeEventListener("keydown", keep, true);
       });
-      return sendFrom(stay, field, { asker, fileOf, now, signal, press() {
+      const run = sendFrom(stay, field, { asker, fileOf, now, signal, press() {
         const captured = last;
         last = undefined;
         return captured ?? { press: undefined, terms: new Map() };
       } });
+      return async (text, sending) => {
+        inFlight += 1;
+        try { return await run(text, sending); }
+        finally { inFlight -= 1; }
+      };
     },
     async again(source, to, event, along = []) {
-      const press = pressed(event), terms = asker.terms();
+      const press = pressed(event), scoped = scope.termsAt(event, activeFields);
       if (!press) return whyNot("ask-first");
       if (!local(to, stay.me)) return whyNot("not-shared");
       if (!source.startsWith("turn:")) return whyNot("changed");
+      const normTo = norm(to)!;
+      if (!scoped.own || canonical(scoped.own) !== canonical(normTo)) return whyNot("terms");
       const turn = source as TurnKey;
+      if (retrying.has(turn)) return whyNot("leaving");
+      retrying.add(turn);
       try {
         const question = stay.get(turns, turn);
         if (!question || turnStanding(stay, turn) !== "here") return whyNot("changed");
         const { text, revision } = await stay.text(turns, turn, "words");
         if (question.$.revision !== revision || turnStanding(stay, turn) !== "here") return whyNot("changed");
-        const out = await asker.send({
-          key: `again:${crypto.randomUUID()}`, asker: stay.me, words: text, names: question.names, to: [to], dropped: [],
-          about: aboutOf([original(turn), ...question.about, ...along], question.names), answer: "reply", source: null,
-          at: new Date(now()).toISOString(), signal: stay.signal, press, terms, leave: async () => undefined,
-        });
+        const about = aboutOf([original(turn), ...question.about, ...along], question.names);
+        const wanted = asks({ key: "check", asker: stay.me, words: text, names: question.names, to: [normTo], about, answer: "reply" })[0]!.digest;
+        const prior = [...stay.all(sendings)].map(sendingOf)
+          .filter(row => row.key.startsWith("again:") && sourceOf(row) === turn && row.asks[0]?.asker === stay.me);
+        const currentTime = now();
+        const reusable = prior.find(row => row.asks.length === 1 && row.asks[0].digest === wanted && Date.parse(row.until) > currentTime);
+        for (const old of prior) {
+          if (old === reusable) continue;
+          const stopped = await asker.discard(old.key);
+          if (stopped) return whyNot(stopped.stopped, stopped);
+        }
+        const out = reusable
+          ? await asker.again(reusable.key, scoped.terms, stay.signal, press)
+          : await asker.send({
+              key: `again:${crypto.randomUUID()}`, asker: stay.me, words: text, names: question.names, to: [normTo], dropped: [],
+              about, answer: "reply", source: null, at: new Date(currentTime).toISOString(), signal: stay.signal, press, terms: scoped.terms,
+              leave: async () => undefined,
+            });
         if ("stopped" in out) return whyNot(out.stopped, out);
         if (out.asked.length) return null;
         const why = out.open[0];
         return whyNot(why?.why ?? "unavailable", why);
       } catch (error) { return reason(error); }
+      finally { retrying.delete(turn); }
     },
     under(source, place) {
       if (!watching++) end = watch();
@@ -177,13 +223,13 @@ export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, presse
         const one = left.value.find(({ sending }) => sourceOf(sending) === source);
         if (!one) return null;
         const { sending: { key }, open, why } = one;
-        const said = trouble.value?.key === key ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);
+        const said = trouble.value && (trouble.value.key === key || trouble.value.key === "") ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);
         if (!open.length) return h(ActionRow, { key, label: words.request }, sentence(words.checking, {}, "side"));
         const agents = asWritten(open.map(nameIn).join(", ")), comment = source.startsWith("comment:");
         return [h(ActionRow, { key, label: words.request },
           said ? sentence(comment ? words.unaskedWhy : words.savedWhy, { agents, reason: [said.zh.replace(/。$/, ""), said.en.replace(/\.$/, "")] }, "side")
             : sentence(comment ? words.unasked : words.saved, { agents }, "side"),
-          h(Button, { label: words.askNow, onPress: ({ event }) => act(key, () => asker.again(key, asker.terms(), stay.signal, pressed(event))) }),
+          h(Button, { label: words.askNow, onPress: ({ event }) => act(key, () => asker.again(key, scope.termsUnder(place), stay.signal, pressed(event))) }),
           h(Button, { label: words.discard, onPress: () => act(key, () => asker.discard(key)) })),
         h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => {
           own.own(asker.line(open, place));

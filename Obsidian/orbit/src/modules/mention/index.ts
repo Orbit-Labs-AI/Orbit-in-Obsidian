@@ -1,4 +1,4 @@
-import { agentModule, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
+import { agentModule, drivers, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -70,7 +70,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
   if (stay) context.modules(() => {
     if (!port && context.isOn(agentModule)) {
-      port = requestsBy(stay, () => press);
+      port = requestsBy({ ...stay, get: context.get, live: context.live }, () => press);
       stay.live(rows, {}, () => offers.renew());
     }
     offers.renew();
@@ -96,7 +96,18 @@ export function wireMention(context: Context): { readonly around: Around; readon
       try { return requests().create(request, seal); } finally { press = undefined; }
     },
     known: request => requests().known(request),
-    stop: request => requests().stop(request),
+    async stop(request) {
+      if (!stay?.signal.aborted) return await requests().stop(request);
+      if (!context.isOn(agentModule)) throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" });
+      for (;;) {
+        try {
+          await context.work.run({ lane: "now" }, by => by.call(stopRequest, { request }));
+          return;
+        } catch (error) {
+          if (!(error instanceof Refusal && error.code === "stale")) throw error;
+        }
+      }
+    },
     made: madeIn,
     me: () => context.me,
     shares: ask => !ask.wish.at && ask.asker === context.me && ask.to.person === context.me,
@@ -117,14 +128,30 @@ export function wireMention(context: Context): { readonly around: Around; readon
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
   }
-  if (context.isOn(modelModule)) {
-    stay.answer(listModels, {}, answer => {
-      models.value = answer.models.map(({ blocked, ...model }) => ({ ...model, blocked: blocked && [blocked.says.zh, blocked.says.en] }));
+  let stopModels: (() => void) | undefined, stopAccounts: (() => void) | undefined;
+  const stopModelReads = (): void => {
+    stopModels?.();
+    stopAccounts?.();
+    stopModels = stopAccounts = undefined;
+    models.value = [];
+    payers.value = [];
+  };
+  context.modules(() => {
+    if (context.isOn(modelModule)) {
+      if (!stopModels) {
+        stopModels = stay.answer(listModels, {}, answer => {
+          models.value = answer.models.map(({ blocked, ...model }) => ({ ...model, blocked: blocked && [blocked.says.zh, blocked.says.en] }));
+          offers.renew();
+        }, () => { models.value = []; });
+        stopAccounts = stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
+      }
+    } else if (stopModels) {
+      stopModelReads();
       offers.renew();
-    }, () => { models.value = []; });
-    stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
-  }
-  const { going, strip, lines, line, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek() });
+    }
+  });
+  context.defer(stopModelReads);
+  const { going, strip, lines, line, underLine, scope, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek() });
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
@@ -174,13 +201,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     panels: waiting.panels,
     by: asker => waiting.by(asker),
     box: asker => createBox(stay, asker, {
-      host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line,
+      host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line, scope,
     }),
-    line(asks, place) {
-      offers.renew();
-      const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, words.asked));
-      return () => box.end();
-    },
+    line: underLine,
     async paying(key, gesture, work) {
       if (!gesture || paying.has(key)) return await work();
       paying.set(key, gesture);

@@ -1,7 +1,7 @@
 import { passages } from "./anchor.ts";
 import { comments, mostPassages, threads } from "./comment.ts";
 import { registeredFiles } from "./document.ts";
-import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./mention.ts";
+import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./ask.ts";
 import { projects } from "./project.ts";
 import { tasks } from "./task.ts";
 import {
