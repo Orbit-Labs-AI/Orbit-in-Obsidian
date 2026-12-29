@@ -103,6 +103,8 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
   active = true;
   await a.now();
   assert.equal(await s.there("Plan.md"), "old");
+  const rejected = await a.git("hash-object", "Plan.md");
+  await assert.rejects(a.git("cat-file", "-e", rejected));
   await a.now();
   assert.equal(await s.there("Plan.md"), "pending");
 });

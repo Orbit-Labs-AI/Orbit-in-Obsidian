@@ -17,6 +17,7 @@ interface Parts {
   readonly folder: Folder;
   readonly copy: WorkingCopy;
   readonly guard: Guard;
+  readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
   readonly now: () => number;
   readonly waits: (path: string) => HeldWhy | null;
@@ -123,7 +124,7 @@ export class Exchange {
         await this.#plan(signal);
         if (await this.#send(signal)) {
           await this.#bring(signal);
-          await copy.follow(signal);
+          if (!this.#apart.size && !this.held.size && !this.waiting) await copy.follow(signal);
           if (!this.#newLog || ![...this.held.values()].includes("unexpected")) return;
         }
         if (tries === 5) throw new GitError("rejected");
@@ -183,11 +184,13 @@ export class Exchange {
       await copy.begin(tip, signal);
       await this.#begin(signal);
     }
-    const { local, shared } = copy.points;
+    const { shared } = copy.points, pending = copy.pending;
     if (tip !== shared && await repo.mergeBase(shared, tip, signal) !== shared) throw new Trouble("rewritten");
-    if (local !== shared && await repo.mergeBase(local, tip, signal) === local) await this.#advance(local, true, signal);
+    if (pending?.from === shared && await repo.known(pending.to, signal) && await repo.mergeBase(pending.to, tip, signal) === pending.to)
+      await this.#advance(pending.to, true, signal);
     await this.#advance(tip, false, signal);
     await this.#save(signal);
+    if (pending) { copy.pending = undefined; await copy.save(); }
   }
 
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
@@ -271,6 +274,13 @@ export class Exchange {
       if (why) this.held.set(path, why);
     }
     await this.#inspect(signal);
+    const logs = this.#list("in").filter(path => path.startsWith("Orbit/log/") && this.#there.has(path));
+    if (logs.length && this.#is.receive) {
+      await this.#judge("coming", logs, signal);
+      await this.#bring(signal, logs.filter(path => !this.held.has(path)));
+      await this.#is.receive(logs.map(path => path.slice(6)));
+      await this.#inspect(signal);
+    }
     await this.#judge("coming", this.#list("in"), signal);
     if (await this.#judge("going", this.#list("out").concat(this.#list("clash")), signal)) await this.#judge("coming", this.#list("in"), signal);
     await this.#clashes(signal);
@@ -373,19 +383,27 @@ export class Exchange {
       if (!await this.#approved(names, signal)) continue;
       this.#authorized();
       const message = "docs(sync): " + (names.length === 1 ? "1 file" : names.length + " files");
-      const commit = await repo.build(this.#tip, pages, { author, message, at: now() }, signal);
-      if (!commit) throw new GitError("damaged");
-      await copy.advance({ local: commit }, signal);
-      await passed("built");
-      if (!await this.#approved(names, signal)) continue;
-      await copy.check(signal);
-      this.#authorized();
-      for (const path of names) this.#sending.add(path);
-      try { await repo.push(remote.push, remote.branch, commit, { signal, expected: this.#tip }).catch(away); }
+      let commit;
+      try {
+        commit = await repo.build(this.#tip, pages, { author, message, at: now() }, signal, {
+          remote: remote.push, branch: remote.branch, expected: this.#tip, approve: async to => {
+            await passed("built");
+            if (!await this.#approved(names, signal)) return false;
+            await copy.check(signal);
+            this.#authorized();
+            copy.pending = { from: this.#tip, to };
+            await copy.save();
+            this.#authorized();
+            for (const path of names) this.#sending.add(path);
+            return true;
+          },
+        });
+      }
       catch (error) {
         if (error instanceof GitError && error.kind === "rejected") return false;
         throw error;
       } finally { this.#sending.clear(); }
+      if (!commit) continue;
       await passed("pushed");
       for (const path of names) {
         const pick = this.#picks.get(path);
@@ -431,9 +449,8 @@ export class Exchange {
     return small;
   }
 
-  async #bring(signal: AbortSignal) {
+  async #bring(signal: AbortSignal, list = this.#list("in")) {
     const { repo, copy, folder, waits, passed, port, note } = this.#is;
-    const list = this.#list("in");
     const brought: { path: string; gone?: true }[] = [];
     const land = async (path: string, bytes: Uint8Array | null) => {
       signal.throwIfAborted();
@@ -498,7 +515,7 @@ export class Exchange {
     if (!this.#dirty) return;
     const { repo, author, now, copy, passed } = this.#is, shared = this.#tip;
     const common = await repo.project(shared, this.#apart, { author, message: "Retain pending versions", at: now() }, signal);
-    await copy.advance({ common, shared, local: shared }, signal);
+    await copy.advance({ common, shared }, signal);
     this.#dirty = false;
     await passed("saved");
   }

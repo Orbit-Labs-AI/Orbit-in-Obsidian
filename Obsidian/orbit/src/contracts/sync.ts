@@ -3,7 +3,6 @@ import {
   type AnyOperation, type Name, type Of, type Service,
 } from "../kernel/index.ts";
 import { guardReasons, type Guard } from "./guard.ts";
-import { surroundings } from "./services.ts";
 
 export interface Piece { readonly path: string; readonly bytes: number; readonly sum: string }
 export type Arrived = "yes" | "not-yet" | "never";
@@ -82,7 +81,7 @@ export interface Transport {
   /** False if either side is another than the version that was shown. */
   choose(path: string, version: string, action: HeldAction, signal: AbortSignal): Promise<boolean>;
   place(path: string): FilePlace | null;
-  use(...choice: [on: true, guard: Guard] | [on: false, guard: null]): void;
+  use(...choice: [on: true, guard: Guard, receive?: (paths: readonly string[]) => Promise<void>] | [on: false, guard: null]): void;
   nudge(): void;
   now(signal: AbortSignal): Promise<void>;
 }
@@ -124,7 +123,7 @@ export const syncNow = operation({
 });
 
 export const syncStatus = operation({
-  id: "sync.status", feature: "sync.delivery-status", does: "read", agent: "may", uses: [surroundings],
+  id: "sync.status", feature: "sync.delivery-status", does: "read", agent: "may",
   name: { zh: "查看同步状态", en: "See what is in step" },
   what: { zh: "说明这台设备用什么同步、修改是否已发出、为什么停下、有几项等人决定；也可以只问一个文件到了哪里。", en: "Says what keeps this device in step, whether its changes are out, why it stopped and how many things wait for a person; or where one file has arrived." },
   input: shape({ file: maybe(path) }),

@@ -39,6 +39,7 @@ export class GitCarrier implements Carrier, Transport {
   #opened: Opened | undefined;
   #state: CarrierState;
   #guard: Guard | null = null;
+  #receive?: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly #ignored = (path: string) => this.#opened?.exchange.ignored(path) ?? null;
   #wasOff = false;
   #ask = false;
@@ -81,7 +82,8 @@ export class GitCarrier implements Carrier, Transport {
     await this.#ended;
   }
 
-  use(on: boolean, guard: Guard | null): void {
+  use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
+    this.#receive = receive;
     const previous = this.#guard;
     this.#guard = guard;
     if (previous !== guard && this.#run) {
@@ -262,7 +264,7 @@ export class GitCarrier implements Carrier, Transport {
       const owner = this;
       const exchange = new Exchange({
         repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
-        get guard() { return owner.#guard!; },
+        get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common),
       });
       for (const path of this.#touched) exchange.touch(path);

@@ -6,7 +6,7 @@ import { Trouble } from "./trouble.ts";
 
 const key = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
 const operation = /^(?:MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|BISECT_START|rebase-(?:apply|merge)|sequencer)$/;
-type Points = { shared: string; common: string; local: string; track: string };
+type Points = { shared: string; common: string; track: string };
 
 export class WorkingCopy {
   readonly removed = new Map<string, string>();
@@ -18,6 +18,7 @@ export class WorkingCopy {
   #branch = "";
   #head = "";
   #mark = "";
+  pending: { from: string; to: string } | undefined;
 
   constructor(repo: GitRepository, root: string, device: string, alone: () => Promise<void>) {
     this.#repo = repo;
@@ -74,13 +75,14 @@ export class WorkingCopy {
     const settings = await this.check(signal);
     const id = await readFile(this.#file, "utf8").then(JSON.parse, error => { if (error.code !== "ENOENT") throw error; return null; });
     if (id && id.refs !== this.#refs && !follow) throw new Trouble("moved");
+    if (id?.refs === this.#refs) this.pending = id.pending;
     if (id?.refs === this.#refs) for (const [path, version] of id.removed) this.removed.set(path, version);
     for await (const { name, oid } of this.#repo.refs(signal)) if (name.startsWith(this.#refs)) {
       const field = name.slice(this.#refs.length);
-      if (field === "shared" || field === "local" || field === "common" || field === "track") this.#points[field] = oid;
+      if (field === "shared" || field === "common" || field === "track") this.#points[field] = oid;
     }
     const count = Object.keys(this.#points).length;
-    if (count !== 4 && (count || id?.refs === this.#refs)) throw new Trouble("moved");
+    if (count !== 3 && (count || id?.refs === this.#refs)) throw new Trouble("moved");
     if (count && id?.refs !== this.#refs) await this.save();
     return settings;
   }
@@ -88,7 +90,7 @@ export class WorkingCopy {
   async begin(tip: string, signal: AbortSignal) {
     const base = await this.#repo.mergeBase(this.#head, tip, signal);
     if (!base) throw new Trouble("separate-history");
-    await this.advance({ shared: base, common: base, local: base, track: base }, signal);
+    await this.advance({ shared: base, common: base, track: base }, signal);
     await this.save();
   }
 
@@ -113,7 +115,7 @@ export class WorkingCopy {
 
   async save() {
     const part = this.#file + ".part";
-    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed] }), { mode: 0o600 });
+    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending }), { mode: 0o600 });
     await rename(part, this.#file);
   }
 }

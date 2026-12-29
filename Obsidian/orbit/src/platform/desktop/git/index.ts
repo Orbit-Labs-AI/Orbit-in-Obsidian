@@ -168,6 +168,10 @@ class Repository extends Recorder {
     return watchRefs(this.#gitDir, this.#commonDir, this.refFormat, this.#git.lifetime(signal), notify);
   }
 
+  async known(commit: string, signal: AbortSignal) {
+    return !!await this.#git.text(["rev-parse", "--verify", "--quiet", oid(commit, this.objectFormat) + "^{commit}"], { signal, ok: [0, 1] });
+  }
+
   async mergeBase(a: string, b: string, signal?: AbortSignal) {
     const value = await this.#git.text(["merge-base", oid(a, this.objectFormat), oid(b, this.objectFormat)], { signal, ok: [0, 1] });
     return value ? oid(value, this.objectFormat) : null;
