@@ -34,7 +34,7 @@
 {"old":"work/decision.conflict","to":"decision.conflict","why":"One component settles the versions of every record."}
 {"old":"work/decision.context","to":"decision.background","why":"Context now names what an agent gets to read; a decision has a background."}
 {"old":"work/decision.counted-ballots","to":"decision.counted","why":"One rule says which ballots count; the three were parts of it."}
-{"old":"work/decision.create","to":["decision.create","decision.voters"],"why":"Form, agent, plugin and command line call the same operation."}
+{"old":"work/decision.create","to":"decision.voters","why":"Form, agent, plugin and command line call the same operation."}
 {"old":"work/decision.delete","to":"decision.delete","why":"The trash is the same for every item."}
 {"old":"work/decision.details","to":"decision.details"}
 {"old":"work/decision.discussion","to":"decision.discussion","why":"Who may discuss is a word about the discussion."}

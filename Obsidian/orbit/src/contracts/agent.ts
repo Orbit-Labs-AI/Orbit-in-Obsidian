@@ -3,7 +3,8 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { below, comments } from "./comment.ts";
+import { below, comments, threads } from "./comment.ts";
+import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
 
@@ -164,12 +165,12 @@ export interface Handoff {
   readonly ask: Ask;
   readonly terms: Terms;
   readonly signal: AbortSignal;
-  readonly as: Speaker;
+  readonly as: Reader;
   unread(replies: number): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
-  terms(request: NewRequest, as: Speaker): Promise<Terms>;
+  terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
 /** `sends`: the operation by which the driver reaches a model. The rules of the agent are asked about it as well as those of the person, who starts it. */
@@ -193,7 +194,7 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [answers, requests],
-  reads: [comments],
+  reads: [comments, threads],
   uses: [agentEntry],
   operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
   points: [answering, desk, drivers, requestsView],

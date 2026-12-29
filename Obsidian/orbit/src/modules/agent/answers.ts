@@ -2,7 +2,7 @@ import { cannot, isActive, requests, settleRequest, type Handoff, type Why } fro
 import {
   answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
-import { comments, threadOf, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
+import { visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
@@ -34,7 +34,7 @@ interface Growing {
   readonly outer: Speaker;
   text: string;
   drew: boolean;
-  to: Placement;
+  to: Placement | null;
   reading?: Promise<void | { error: unknown }>;
   finishing?: Promise<Why | null>;
 }
@@ -136,17 +136,20 @@ export class Answers implements Answering {
     return !signal.aborted && row?.run === run && (publishing ? row.state === "publishing" : isActive(row.state));
   }
 
-  #placementOf({ about, answer }: Ask): Placement {
+  #placementOf({ about, answer }: Ask): Placement | null {
     const [{ on, seen, words }] = about, isNote = answer !== "reply", unread = { was: on.to === "place" ? words : null, version: null, parts: [] };
     switch (on.to) {
       case "place": return isNote ? { how: answer, place: on.place, since: seen, ...unread } : { how: "comment", on: { at: on.place, since: seen ?? "" } };
       case "file": return isNote ? { how: answer, place: on.file, since: null, ...unread } : { how: "comment", on: { item: on.file } };
       case "item": {
         const { item } = on;
-        if (item.startsWith("thread:")) return { how: "reply", thread: item as ThreadKey, after: null };
+        if (item.startsWith("thread:")) {
+          const row = visibleThread(this.#context, item as ThreadKey);
+          return row ? { how: "reply", thread: row.thread, after: null } : null;
+        }
         if (!item.startsWith("comment:")) return { how: "comment", on: { item } };
-        const after = item as CommentKey, around = about.flatMap(({ on }) => on.to === "item" && on.item.startsWith("thread:") ? [on.item as ThreadKey] : []);
-        return { how: "reply", thread: this.#context.get(comments, after)?.thread ?? around[0] ?? threadOf(after), after };
+        const row = visibleComment(this.#context, item as CommentKey);
+        return row?.thread ? { how: "reply", thread: row.thread, after: row.comment } : null;
       }
       case "tool": throw cannot("unavailable");
     }
@@ -198,6 +201,7 @@ export class Answers implements Answering {
 
   async #fresh(kept: Kept): Promise<Kept> {
     const { to } = kept, wait = (why: KeptWhy): Kept => ({ ...kept, state: "kept", why });
+    if (!to) return wait("gone");
     if (!isNote(to)) return kept;
     const now = await this.#passage(to);
     if (typeof now === "string") return wait(now);

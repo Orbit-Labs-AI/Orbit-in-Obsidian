@@ -35,6 +35,93 @@ const measure = (screen: Screen, old: boolean) => screen.run(async (TEXT: string
   return { low, least: Object.fromEntries(Object.entries(least).map(([name, value]) => [name, value.toFixed(2)])), themes: Object.keys(themes).length };
 }, TEXT, old);
 
+const blockedContrast = async (screen: Screen, state: "rest" | "hover" | "active") => {
+  await screen.run(() => {
+    const stage = document.createElement("div");
+    stage.id = "blocked-probe";
+    stage.style.cssText = "position:fixed;left:20px;top:20px;z-index:9999;display:flex;gap:8px;padding:12px";
+    stage.className = "orbit orbit-root";
+    const mk = (tag: string, cls: string, attrs: Record<string, string>, text: string) => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      el.textContent = text;
+      stage.append(el);
+      return el;
+    };
+    mk("button", "orbit orbit-button", { type: "button", "data-tone": "main", "data-blocked": "", "aria-disabled": "true" }, "Create");
+    mk("button", "orbit orbit-button", { type: "button", "data-tone": "danger", "data-blocked": "", "aria-disabled": "true" }, "Delete");
+    mk("button", "orbit orbit-button", { type: "button", "data-tone": "main" }, "Ready");
+    const composer = document.createElement("div");
+    composer.className = "orbit-composer";
+    const foot = document.createElement("div");
+    foot.className = "orbit-composer-foot";
+    const cta = document.createElement("button");
+    cta.type = "button";
+    cta.className = "mod-cta";
+    cta.disabled = true;
+    cta.textContent = "Comment";
+    const ctaReady = document.createElement("button");
+    ctaReady.type = "button";
+    ctaReady.className = "mod-cta";
+    ctaReady.textContent = "Post";
+    foot.append(cta, ctaReady);
+    composer.append(foot);
+    stage.append(composer);
+    document.body.append(stage);
+  });
+  const targets = ["#blocked-probe > button:nth-child(1)", "#blocked-probe > button:nth-child(2)", "#blocked-probe .orbit-composer button.mod-cta:disabled"];
+  const low: string[] = [];
+  for (const selector of targets) {
+    if (state === "hover" || state === "active") {
+      const pt = await screen.at(selector);
+      await screen.move(pt);
+      if (state === "active") await screen.mouse("mousePressed", pt);
+    }
+    const found = await screen.run(async (selector: string, state: string) => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.querySelector<HTMLElement>("#blocked-probe")!;
+      const btn = document.querySelector<HTMLElement>(selector)!;
+      const ready = document.querySelector<HTMLElement>(selector.includes("mod-cta") ? "#blocked-probe .orbit-composer button.mod-cta:not(:disabled)" : "#blocked-probe > button:nth-child(3)")!;
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const blend = (top: number[], under: number[], alpha: number) => top.map((c, i) => Math.round(c * alpha + under[i]! * (1 - alpha)));
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const diff = (a: number[], b: number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
+      const problems: string[] = [];
+      for (const kind of ["", "dialog"] as const) {
+        stage.className = kind ? "orbit orbit-layer" : "orbit orbit-root";
+        stage.dataset.kind = kind;
+        for (const [theme, values] of Object.entries(themes)) {
+          document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+          document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+          const style = getComputedStyle(btn), readyStyle = getComputedStyle(ready), rootStyle = getComputedStyle(stage);
+          const page = getComputedStyle(document.body).backgroundColor;
+          const ground = paint(page, rootStyle.getPropertyValue("--orbit-ground").trim() || page);
+          const op = parseFloat(style.opacity);
+          const rawBg = paint(page, rootStyle.getPropertyValue("--orbit-ground").trim() || page, style.backgroundColor);
+          const bg = op < 1 ? blend(rawBg, ground, op) : rawBg;
+          const rawFg = paint(page, rootStyle.getPropertyValue("--orbit-ground").trim() || page, style.backgroundColor, style.color);
+          const fg = op < 1 ? blend(rawFg, ground, op) : rawFg;
+          const cr = contrast(fg, bg);
+          if (cr < 4.5) problems.push(`${theme} ${kind || "page"} ${state} ${btn.textContent}: contrast ${cr.toFixed(2)}`);
+          const readyBg = paint(page, rootStyle.getPropertyValue("--orbit-ground").trim() || page, readyStyle.backgroundColor);
+          if (diff(bg, readyBg) < 25) problems.push(`${theme} ${kind || "page"} ${state} ${btn.textContent}: looks like ready (${bg} vs ${readyBg})`);
+        }
+      }
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return problems;
+    }, selector, state);
+    if (state === "active") await screen.mouse("mouseReleased", await screen.at(selector));
+    low.push(...found);
+  }
+  await screen.move({ x: 1, y: 1 });
+  await screen.run(() => { document.querySelector("#blocked-probe")?.remove(); });
+  return low;
+};
+
 export const tones: readonly Proof[] = [
   { name: "every tone can be read on every ground of all recorded themes, also below a pointer", async run({ screen }) {
     const { low, themes } = await measure(screen, false);
@@ -43,5 +130,171 @@ export const tones: readonly Proof[] = [
   } },
   { name: "every tone can be read where the engine can't limit its lightness", async run({ screen }) {
     assert.deepEqual((await measure(screen, true)).low, []);
+  } },
+  { name: "a main or danger button that is not ready stays readable (4.5 to 1) at rest, under pointer and when pressed across all recorded themes", async run({ screen }) {
+    const failures = [
+      ...await blockedContrast(screen, "rest"),
+      ...await blockedContrast(screen, "hover"),
+      ...await blockedContrast(screen, "active"),
+    ];
+    assert.deepEqual(failures, []);
+  } },
+  { name: "in Orbit's own look a field sits in warm recessed paper/dark well with an ink focus ring, readable in dialog, settings and page", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const out: string[] = [];
+      for (const theme of ["orbit-light", "orbit-dark"] as const) {
+        const values = themes[theme]!;
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+        const s = getComputedStyle(document.body);
+        const field = paint(s.getPropertyValue("--background-modifier-form-field").trim());
+        const focus = paint(s.getPropertyValue("--background-modifier-border-focus").trim());
+        const ink = paint(s.getPropertyValue("--text-normal").trim());
+        const muted = paint(s.getPropertyValue("--text-muted").trim());
+        const faint = paint(s.getPropertyValue("--text-faint").trim());
+        if (theme === "orbit-light" && field[0] === 255 && field[1] === 255 && field[2] === 255) out.push("orbit-light field is pure white #fff");
+        if (Math.max(...focus) - Math.min(...focus) > 20) out.push(`${theme} focus ring is bright/chromatic (${focus.join(",")})`);
+        for (const [name, groundVar] of [["page", "--background-primary"], ["dialog", "--modal-background"], ["settings", "--background-primary"]] as const) {
+          const ground = paint(s.getPropertyValue(groundVar).trim());
+          const focusCr = contrast(focus, ground);
+          if (focusCr < 3) out.push(`${theme} ${name} focus contrast ${focusCr.toFixed(2)}`);
+        }
+        for (const [label, col] of [["ink", ink], ["muted", muted], ["faint", faint]] as const) {
+          const cr = contrast(col, field);
+          if (cr < 4.5) out.push(`${theme} ${label} on field contrast ${cr.toFixed(2)}`);
+        }
+        if (contrast(focus, field) < 3) out.push(`${theme} focus on field contrast ${contrast(focus, field).toFixed(2)}`);
+      }
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
+  { name: "the knob of a switch that is on contrasts at least 3 to 1 with its track in Orbit dark and all recorded themes", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.createElement("div");
+      stage.className = "orbit orbit-root";
+      stage.innerHTML = '<div class="orbit orbit-switch" data-on=""><span class="orbit orbit-switch-track"><span class="orbit orbit-switch-thumb"></span></span></div>';
+      document.body.append(stage);
+      const track = stage.querySelector<HTMLElement>(".orbit-switch-track")!;
+      const thumb = stage.querySelector<HTMLElement>(".orbit-switch-thumb")!;
+      const probe = document.body.appendChild(document.createElement("i"));
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const of = (v: string) => { probe.style.color = ""; probe.style.color = v; return getComputedStyle(probe).color; };
+      const out: string[] = [];
+      for (const [theme, values] of Object.entries(themes)) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+        const page = getComputedStyle(document.body).backgroundColor;
+        const tr = paint(page, getComputedStyle(track).backgroundColor);
+        const th = paint(page, getComputedStyle(track).backgroundColor, getComputedStyle(thumb).backgroundColor);
+        const cr = contrast(th, tr);
+        if (cr < 3) out.push(`${theme} orbit switch knob: ${cr.toFixed(2)}`);
+        if (theme === "orbit-dark" || theme === "orbit-light") {
+          const obsTrack = paint(page, of("var(--interactive-accent)"));
+          const obsThumb = paint(page, of("var(--interactive-accent)"), of("var(--toggle-thumb-color)"));
+          const obsCr = contrast(obsThumb, obsTrack);
+          if (obsCr < 3) out.push(`${theme} obsidian toggle knob: ${obsCr.toFixed(2)}`);
+        }
+      }
+      stage.remove();
+      probe.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
+  { name: "a rich field draws one frame that becomes the focus ring, never a frame inside a frame", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.createElement("div");
+      stage.className = "orbit orbit-layer";
+      stage.dataset.kind = "dialog";
+      stage.style.cssText = "position:fixed;left:20px;top:20px;width:420px;padding:16px";
+      stage.innerHTML = [
+        '<div class="orbit-composer"><div class="orbit-field" data-shape="short"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Comment</div></div></div></div></div>',
+        '<div class="orbit-composer"><div class="orbit-field" data-shape="short"><textarea>Fallback</textarea></div></div>',
+        '<div class="orbit-text is-edited" data-shape="long"><div class="orbit-field" data-shape="long"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Description</div></div></div></div></div>',
+        '<div class="orbit-dialog-title"><div class="orbit-field" data-shape="line"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Title</div></div></div></div></div>',
+      ].join("");
+      document.body.append(stage);
+      const out: string[] = [];
+      for (const theme of ["orbit-light", "orbit-dark", "default-light", "default-dark"] as const) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
+        for (const [label, sel, innerSel] of [
+          ["comment-cm", ".orbit-composer:nth-child(1) .orbit-field", ".cm-content"],
+          ["comment-ta", ".orbit-composer:nth-child(2) .orbit-field", "textarea"],
+          ["task-desc", ".orbit-text.is-edited .orbit-field", ".cm-content"],
+        ] as const) {
+          const field = stage.querySelector<HTMLElement>(sel)!;
+          const inner = field.querySelector<HTMLElement>(innerSel)!;
+          inner.focus();
+          const fs = getComputedStyle(field);
+          if (parseFloat(fs.borderTopWidth) < 1) out.push(`${theme} ${label}: field lacks frame border`);
+          if (fs.boxShadow === "none") out.push(`${theme} ${label}: focused field lacks focus ring`);
+          for (const child of [field.querySelector<HTMLElement>(".cm-editor"), inner].filter(Boolean) as HTMLElement[]) {
+            const cs = getComputedStyle(child);
+            if (parseFloat(cs.borderTopWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner border ${cs.borderTopWidth}`);
+            if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner outline ${cs.outline}`);
+            if (cs.boxShadow !== "none") out.push(`${theme} ${label} ${child.tagName}: inner shadow ${cs.boxShadow}`);
+          }
+        }
+        const titleField = stage.querySelector<HTMLElement>(".orbit-dialog-title .orbit-field")!;
+        titleField.querySelector<HTMLElement>(".cm-content")!.focus();
+        if (getComputedStyle(titleField).boxShadow !== "none") out.push(`${theme} title field should stay frameless`);
+      }
+      stage.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
+  { name: "two main buttons that can be pressed look the same everywhere across all recorded themes", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.createElement("div");
+      stage.className = "orbit orbit-layer";
+      stage.dataset.kind = "dialog";
+      stage.style.cssText = "position:fixed;left:20px;top:20px;display:flex;gap:12px;padding:16px";
+      stage.innerHTML = '<button type="button" class="orbit orbit-button" data-tone="main">Create</button><div class="orbit orbit-root"><div class="orbit-composer"><div class="orbit-composer-foot"><button type="button" class="mod-cta">Reply</button></div></div></div>';
+      document.body.append(stage);
+      const orbitMain = stage.querySelector<HTMLElement>('.orbit-button[data-tone="main"]')!;
+      const composerMain = stage.querySelector<HTMLElement>(".orbit-composer button.mod-cta")!;
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const out: string[] = [];
+      for (const [theme, values] of Object.entries(themes)) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+        const a = getComputedStyle(orbitMain), b = getComputedStyle(composerMain);
+        const page = getComputedStyle(document.body).backgroundColor;
+        const aBg = paint(page, a.backgroundColor), bBg = paint(page, b.backgroundColor);
+        const aFg = paint(page, a.backgroundColor, a.color), bFg = paint(page, b.backgroundColor, b.color);
+        if (aBg.join(",") !== bBg.join(",")) out.push(`${theme}: bg mismatch ${aBg} vs ${bBg}`);
+        if (aFg.join(",") !== bFg.join(",")) out.push(`${theme}: fg mismatch ${aFg} vs ${bFg}`);
+        if (a.fontWeight !== b.fontWeight) out.push(`${theme}: weight mismatch ${a.fontWeight} vs ${b.fontWeight}`);
+        if (contrast(bFg, bBg) < 4.5) out.push(`${theme}: contrast ${contrast(bFg, bBg).toFixed(2)}`);
+      }
+      stage.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
   } },
 ];

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 
-const [shots, scenario = "desk"] = process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
+export const appParts = ["desk", "phone", "judged"] as const;
+const [shots, scenario = appParts[0]] = process.env.ORBIT_APP_BUILD ? [process.env.ORBIT_APP_PICTURES, process.argv[2]] : process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "detail", deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } });

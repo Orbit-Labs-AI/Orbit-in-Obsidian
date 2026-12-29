@@ -5,7 +5,7 @@ import { projects } from "./project.ts";
 import { tasks } from "./task.ts";
 import {
   contract, flag, give, key, list, one, operation, orNull, point, shape, text, whole,
-  type Key, type Of, type Speaker, type Words,
+  type Key, type Look, type Of, type Speaker, type Words,
 } from "../kernel/index.ts";
 
 export type { Ask, Handle, Reference, RequestKey };
@@ -97,10 +97,12 @@ export type ContextPacket = Of<typeof contextPacket>;
 
 /** What gives this is asked at the beginning of each reading, the function about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
 export type Takes = () => (line: Discussion["lines"][number]) => boolean;
+/** Somebody who reads: what he may do, and at once what he sees at this moment. */
+export type Reader = Speaker & Pick<Look, "get">;
 export interface Packer {
   /** All of a packet stood at one moment: what changes while it is composed is read again. */
-  pack(as: Speaker, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
-  /** Whether everything that this packet was made of still stands as it was read and may still be read. Answers at once. */
+  pack(as: Reader, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
+  /** Whether the reader of this packet may still read everything that it was made of, sees it, and it stands as it was read. Answers at once, from the store and not from a notification. */
   isCurrent(packet: ContextPacket): boolean;
 }
 

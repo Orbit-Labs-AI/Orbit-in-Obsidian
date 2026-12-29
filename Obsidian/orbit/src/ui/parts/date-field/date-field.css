@@ -137,7 +137,15 @@
     gap: 4px;
   }
 
+  .orbit-date-field-slip-missing-holidays {
+    display: block;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    font-weight: 400;
+  }
+
   .orbit-date-field-slip-month {
+    text-align: center;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
