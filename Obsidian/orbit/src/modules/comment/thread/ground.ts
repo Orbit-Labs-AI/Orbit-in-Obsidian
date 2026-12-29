@@ -5,6 +5,7 @@ import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import { listModels, modelModule } from "../../../contracts/model.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
@@ -46,6 +47,14 @@ export interface Around {
 
 export const both = ({ zh, en }: Name): Words => [zh, en];
 export const writeKey = (about: Around["about"], on: Key, eye?: Look): Key => about(on, eye)?.key ?? on;
+
+export function displayModel(id: string, known: ReadonlyMap<string, string>): string {
+  const name = known.get(id)?.trim();
+  if (name && !name.includes("/")) return name;
+  return id.slice(id.lastIndexOf("/") + 1).trim().split(/[-_\s]+/u).map(word =>
+    word.charAt(0).toUpperCase() + word.slice(1)
+  ).join(" ");
+}
 
 export interface WhoNamed {
   readonly author: ThreadAuthor;
@@ -154,6 +163,10 @@ export function createCommentEnv(
   const note = derived(() => on.value && about(on.value));
   const name = derived(() => note.value?.name ?? taskRow.value?.title ?? "");
 
+  const models = state<ReadonlyMap<string, string>>(new Map());
+  if (stay.isOn(modelModule)) life.own(stay.answer(listModels, {}, ({ models: available }) => {
+    models.value = new Map(available.map(({ model, name }) => [model, name]));
+  }));
   const whoOf = (made: Stamp): WhoNamed => {
     void identityTick.value;
     const resolvedIdentity = resolveIdentity(identity);
@@ -180,8 +193,9 @@ export function createCommentEnv(
     });
     const displayName = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
+    const model = named.model && displayModel(named.model, models.value);
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name: displayName, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      ? { kind: "agent", name: displayName, ...(model ? { model } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name: displayName };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };

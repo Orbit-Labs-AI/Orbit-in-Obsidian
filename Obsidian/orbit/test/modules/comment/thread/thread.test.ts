@@ -7,11 +7,19 @@ import {
 import type { FieldsService } from "../../../../src/contracts/editor.ts";
 import type { Key, Module } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
+import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import { commentParts, partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import { state } from "../../../../src/ui/component.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { domHost } from "../../../ui/dom-host.ts";
+
+test("comment bylines use catalogue spelling, never the model provider path", { tags: ["comment.authorship"] }, () => {
+  const known = new Map([["provider/fast-v3", "Fast 3 (Preview)"]]);
+  assert.equal(displayModel("provider/fast-v3", known), "Fast 3 (Preview)");
+  assert.equal(displayModel("google/gemini-4-neon", known), "Gemini 4 Neon");
+  assert.equal(displayModel("outer/inner/other_name", known), "Other Name");
+});
 
 const NOTE_KEY = "file:harbour02" as Key<"file">;
 
