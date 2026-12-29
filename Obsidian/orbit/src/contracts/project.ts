@@ -4,6 +4,7 @@ import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/
 export type ProjectKey = Key<"project">;
 
 const file = key("file"), person = text<string>(80);
+export const repository = (name: string) => name.length <= 200 && /^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(name);
 export const noProject: Name = { zh: "找不到项目", en: "Project not found." };
 export const noPerson: Name = { zh: "找不到这个人，请选择一位成员", en: "Nobody is known by that name. Choose a member." };
 export const projectLimits = { name: 100, members: 100, files: 500 } as const;
@@ -16,6 +17,7 @@ export const projects = collection({
     formerNames: each(text(projectLimits.name), 100, { zh: "以前的名称，仍能找到它", en: "Names that it had; they still find it" }),
     note: maybe(key("file", { zh: "说明目标的笔记", en: "The note that says what it is for" })),
     files: each(file, projectLimits.files, { zh: "别处也属于它的笔记和附件", en: "Notes and files elsewhere that belong to it as well" }),
+    repositories: each(text(200), 50, name => name.toLowerCase(), { zh: "在 GitHub 上查看的仓库，格式为 owner/name", en: "Repositories to read on GitHub, as owner/name" }),
     lead: maybe(text<string>(80, { zh: "找谁商量", en: "Whom one asks" })),
     members: each(person, projectLimits.members, { zh: "谁在做，分配时先列出", en: "Who works on it, and so is offered first" }),
     archived: flag({ zh: "已结束", en: "It is over" }),
@@ -27,6 +29,7 @@ export type ProjectField = FieldOf<typeof projects>;
 
 export const projectFields = {
   name: { zh: "名称", en: "Name", shown: "always" }, formerNames: { zh: "以前的名称", en: "Former names", shown: "set" }, note: { zh: "说明笔记", en: "Its note", shown: "always" },
+  repositories: { zh: "GitHub 仓库", en: "GitHub repositories", shown: "set" },
   files: { zh: "其他笔记与附件", en: "Other notes and files", shown: "set" },
   lead: { zh: "项目负责人", en: "Lead", shown: "team" }, members: { zh: "项目成员", en: "Project members", shown: "team" }, archived: { zh: "已归档", en: "Archived", shown: "apart" },
 } as const satisfies Record<ProjectField, Name & { readonly shown: "always" | "set" | "team" | "advanced" | "apart" }>;
@@ -56,7 +59,7 @@ export const createProject = operation({
   name: { zh: "新建项目", en: "New project" },
   what: { zh: "重名时请先确认，不自动合并。个人空间中 Agent 可直接创建项目；团队空间中会将使用者设为项目负责人，需本人确认一次。", en: "Ask before reusing a name. An agent creates a project directly in a personal workspace; in a team, naming its owner as project lead requires one confirmation." },
   input: shape({
-    name: projects.fields.name, note: projects.fields.note, files: maybe(projects.fields.files),
+    name: projects.fields.name, note: projects.fields.note, files: maybe(projects.fields.files), repositories: maybe(projects.fields.repositories),
     again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),
   }),
   output: written,
@@ -68,10 +71,10 @@ export const createProject = operation({
 export const updateProject = operation({
   ...authority("update"), feature: "project.record", does: "write",
   name: { zh: "修改项目", en: "Change a project" },
-  what: { zh: "修改名称、说明笔记和其他笔记。改名后，以前的名称仍能找到它。", en: "Changes its name, its note and other notes. After a new name the old one still finds it." },
-  input: shape({ project: which, set: patch(projects, ["name", "note", "files"], { zh: "只写要改的", en: "Only what changes" }) }),
+  what: { zh: "修改名称、说明笔记、其他笔记和供查看的 GitHub 仓库。改名后，以前的名称仍能找到它。", en: "Changes its name, notes and repositories to read on GitHub. After a new name the old one still finds it." },
+  input: shape({ project: which, set: patch(projects, ["name", "note", "files", "repositories"], { zh: "只写要改的", en: "Only what changes" }) }),
   output: written,
-  writes: [writes(projects, { fields: ["name", "formerNames", "note", "files"] })],
+  writes: [writes(projects, { fields: ["name", "formerNames", "note", "files", "repositories"] })],
   refuses: { "name-taken": taken },
   says: says({ zh: "修改项目", en: "Change the project" }),
 });
