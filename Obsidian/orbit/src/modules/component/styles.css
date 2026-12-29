@@ -68,14 +68,6 @@
       opacity: 0;
       pointer-events: none;
     }
-
-    .orbit-block .orbit-unfolding-action.orbit:not([aria-pressed="true"]) {
-      color: var(--orbit-soft);
-    }
-
-    .orbit-block .orbit-unfolding-action-words {
-      display: none;
-    }
   }
 
   .orbit-block-says-slot,
