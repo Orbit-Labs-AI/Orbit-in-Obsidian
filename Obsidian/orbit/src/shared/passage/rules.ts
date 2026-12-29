@@ -429,7 +429,7 @@ export function createPassageEngine<
     }
 
     const start = locate(tree, version, basis, basis, sameFile);
-    if (start.is === "here") return stepStandings.length > 0 ? { ...start, proven: false } : start;
+    if (start.is === "here") return stepStandings.length > 0 || kept.step?.of === basisName ? { ...start, proven: false } : start;
     const all = [...stepStandings.map(one => one.standing), start];
     return all.find(one => one.is === "rewritten") ?? all.find(one => one.is === "unsure") ?? all[0]!;
   }
