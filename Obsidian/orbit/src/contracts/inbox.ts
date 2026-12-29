@@ -4,6 +4,7 @@ import {
 import type { Eye, Key, Name, Of, Open, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
+import { deviceTakers, oldDevice, oldVersion, taken } from "./transfer.ts";
 
 export const kinds = {
   settle: { zh: "需要你选定的", en: "To settle", calls: true },
@@ -325,6 +326,15 @@ export const updateEntries = operation({
   example: { input: { entries: [{ entry: "accept/task:it12bhwxblp5xmmv", round: "1" }], set: { read: true } } },
 });
 
+export const takeOver = operation({
+  id: "inbox.take-over", feature: "inbox.reminder-import", does: "write", agent: "never", uses: [oldVersion, oldDevice],
+  name: { zh: "接管旧版的收件箱标记", en: "Take over the marks of the old inbox" },
+  what: { zh: "这台设备切换时读一次旧版的已读、收起和推迟标记，只写给现在还在的条目。旧文件保持原样，读不出的会说出在哪里。", en: "At the switch of this device, reads the read, put away and put off marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named." },
+  input: shape({}), output: taken,
+  writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
+  says: (_, language) => language === "zh" ? "接管旧版的收件箱标记" : "Take over the marks of the old inbox",
+});
+
 export const openInbox = operation({
   id: "inbox.open", feature: "inbox.open", does: "read", agent: "may",
   name: { zh: "打开收件箱", en: "Open the inbox" },
@@ -342,7 +352,7 @@ export const inboxView = view({
 export const inboxModule = contract({
   id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和推迟了哪些。", en: "Lists what waits for you, and remembers what you have read, put away or put off." },
   collections: [clock, marks, reports, snapshots],
-  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, updateEntries },
+  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, takeOver, updateEntries },
   points: [waiting, progress],
   gives: [
     way("link", openInbox, { id: "inbox.link" }),
@@ -351,6 +361,7 @@ export const inboxModule = contract({
       "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),
     give(waiting, { id: "inbox.reports", feature: "inbox.agent-report", data: {} }),
     way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
+    give(deviceTakers, { id: "inbox.take-over", feature: "inbox.reminder-import", data: { name: takeOver.name, take: takeOver } }),
   ],
   skill: {
     zh: "使用者问“有什么要处理”时用 inbox.list。读过不等于做完：收起或标为已读不会完成任务、也不会回复评论。只有使用者要求时才收起或推迟，entry 和 round 原样取自 inbox.list。",

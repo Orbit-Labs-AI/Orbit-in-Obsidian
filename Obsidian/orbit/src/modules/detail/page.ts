@@ -33,10 +33,10 @@ export type Saved = { readonly done: true; readonly base?: Text } | { readonly f
 
 type Shown = Extract<ItemNow, { readonly item: Seen }>;
 const words = {
-  failed: { zh: "没有完成，请再试一次。", en: "It did not work. Try again." },
-  changed: { zh: "它刚刚在别处改过，这里显示的是新的内容。请看过再决定。", en: "It has just been changed elsewhere, and what stands here now is new. Look at it before you decide." },
-  notUndone: { zh: "之后又有改动，所以没有撤销。", en: "It has been changed since, so nothing was undone." },
-  partly: { zh: "只撤销了一部分。其余的之后又有改动，没有动。", en: "Partly undone. The rest has been changed since and was left as it is." },
+  failed: { zh: "操作未完成，请重试。", en: "Action could not be completed. Try again." },
+  changed: { zh: "它刚刚在别处被修改，这里显示的是最新内容，请核对后再决定。", en: "It was just changed elsewhere; the latest version is shown here. Check it before deciding." },
+  notUndone: { zh: "之后又有修改，所以未撤销。", en: "It has been changed since, so nothing was undone." },
+  partly: { zh: "只撤销了一部分；其余内容之后又有修改，保持原样。", en: "Partially undone. The remaining changes were edited since and left as is." },
   conflict: { zh: "它有两个版本，请先选定一个。", en: "It has two versions. Choose one of them first." },
   onlyHere: { zh: "这台设备存不下刚写的内容。请在关闭 Obsidian 之前再打开它，保存或复制。", en: "This device has no room for what you just wrote. Open it again and save or copy it before Obsidian closes." },
 } satisfies Record<string, Name>;
@@ -60,7 +60,7 @@ export const reasonOf = (error: unknown): Name => {
   if (error.code === "invalid") return { zh: "输入内容无效，请检查后再试。", en: error.message || words.failed.en };
   if (error.code === "too-many") return { zh: "数量超过上限，请先移除一部分。", en: error.message || words.failed.en };
   if (error.code === "too-large") return { zh: "内容过长，请缩短后再试。", en: error.message || words.failed.en };
-  if (error.code === "forbidden" || error.code === "not-allowed") return { zh: "你没有权限执行此更改。", en: error.message || words.failed.en };
+  if (error.code === "forbidden" || error.code === "not-allowed") return { zh: "你没有权限执行这项修改。", en: error.message || words.failed.en };
   return { zh: words.failed.zh, en: error.message || words.failed.en };
 };
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;

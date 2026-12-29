@@ -9,20 +9,21 @@ import type { Listing } from "../../shared/model/session.ts";
 
 type Offer = Omit<ProviderSnapshot, "models"> & { models: readonly AnyModel[] };
 
+/** Each `defaultModelId` is the model that Pi 1.12 takes at this provider when nobody has chosen one. */
 const offers: readonly Offer[] = [
   {
-    id: "anthropic", name: "Anthropic", models: Object.values(ANTHROPIC_MODELS),
+    id: "anthropic", name: "Anthropic", defaultModelId: "claude-opus-5-5", models: Object.values(ANTHROPIC_MODELS),
     auth: {
       apiKey: { name: "Anthropic API key", interactiveLogin: true },
       oauth: { name: "Anthropic (Claude Pro/Max)", isSubscription: true },
     },
   },
   {
-    id: "google", name: "Google", models: Object.values(GOOGLE_MODELS),
+    id: "google", name: "Google", defaultModelId: "gemini-4-argon", models: Object.values(GOOGLE_MODELS),
     auth: { apiKey: { name: "Gemini API key", interactiveLogin: true } },
   },
   {
-    id: "openai", name: "OpenAI", models: [...Object.values(OPENAI_MODELS), ...Object.values(OPENAI_CLASSIFIER_MODELS)],
+    id: "openai", name: "OpenAI", defaultModelId: "gpt-6.2-sol", models: [...Object.values(OPENAI_MODELS), ...Object.values(OPENAI_CLASSIFIER_MODELS)],
     auth: {
       apiKey: { name: "OpenAI API key", interactiveLogin: true },
       oauth: { name: "OpenAI (ChatGPT subscription)", isSubscription: true, loginLabel: "Sign in with ChatGPT" },
