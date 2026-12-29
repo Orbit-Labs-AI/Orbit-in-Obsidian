@@ -1,8 +1,9 @@
 import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
 import { statuses, type Status } from "../../../contracts/task.ts"
+import { repeatWords } from "../../../shared/days/repeat.ts"
 import { daysBetween } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { asWritten, Button, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, Chip, Tooltip, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
 import { archived, lateIn, whenOf, type Item } from "../tasks.ts"
 import { actionsOf, dueWord, mark, priorityWord, stateWord, whoWord } from "./change.ts"
 import { namesOf, pair, type Board, type Row } from "./board.ts"
@@ -73,6 +74,12 @@ export class Rows {
   id = (row: Row) => row.key
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
+  after = ({ item }: Row): Child => {
+    const { repeat, due } = item.row
+    if (!repeat) return null
+    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+    return h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))
+  }
   done = (row: Row) => row.item.status === "done" || row.item.status === "canceled"
   open = (row: Row) => this.board.open(row.item)
   actions = (row: Row) => actionsOf(this.board, row)
@@ -94,7 +101,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, today = view.layout === "today", cell = (row: Row, id: string) => view.layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? this.cards.value : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
+      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? this.cards.value : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, after: this.after, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
       parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || today && row.item.project ? "\naway" : null),
       belongs: today ? this.whole : this.under,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },

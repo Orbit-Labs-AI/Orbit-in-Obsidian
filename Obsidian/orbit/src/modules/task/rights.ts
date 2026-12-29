@@ -104,7 +104,7 @@ export type TaskRecordChange = {
 const yes: May = { yes: true };
 const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot change this task.", zh: "没有权限修改这个任务。" } };
 const byField = {
-  parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept",
+  parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept", repeat: "repeat", repeatedFrom: "permission",
 } as const satisfies Partial<Record<TaskField, TaskAction>>;
 const step = (from: string, to: string): TaskAction => to === "done" ? "finish" : to === "canceled" ? "cancel" : from === "done" || from === "canceled" ? "reopen"
   : to === "in-review" ? "submit" : from === "in-review" ? "send-back" : to === "in-progress" ? "start" : from === "in-progress" && to === "todo" ? "pause" : "update";

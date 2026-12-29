@@ -7,6 +7,7 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list and
 ## What it does
 
 - Today shows what waits for you, what is overdue, what to go on with, what can begin and what waits. It takes no filter; a search, or a press on a person, leads to the list.
+- **Repeats** filters the board to [repeating tasks](../../../README.md#repeating-tasks). The sign after a title names the rule.
 - The list groups by project and shows levels, the path to what a task belongs to, and what it waits for.
 - The columns show one state each. The foot says how many tasks lie below. The line after a column sizes it: pull it, press Shift with an arrow on the name of the column, or double-click the line to share the room again. Pulled over a column, the line makes it a strip. The widths stay on this device.
 - A question about subtasks confirms exactly what it shows. If one of them changes in between, it stays open, names what changed and asks again.

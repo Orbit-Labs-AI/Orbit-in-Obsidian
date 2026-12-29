@@ -15,6 +15,14 @@
 
 Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `decision.get` 和 `decision.list` 查看决策。对于已经作出的决定，Agent 得请本人重新打开后才能修改。只有本人点按才能调用 `decision.conclude`，并且需要带上[决策契约](src/contracts/decision.ts)返回的措辞标识。调用 `decision.conclude` 时省略理由，就不会记录理由。任务可以把决策列为前置条件。[任务契约](src/contracts/task.ts)通过 `task.ties` 给任务和看板提供同一结果。
 
+## 重复任务
+
+打开任务，依次选择**添加**和**重复**，应用前先看接下来的三个日期。**周一至周五**始终按星期计算。**每个工作日**按中国的法定节假日和调休上班日计算。某年的安排缺失时，Orbit 会提醒你，并暂按周一至周五计算那一年。选择**自定义**，可以按天、按周（指定星期）、按月（指定日期或最后一天）或按年重复。可以从截止日或完成日算起。没有截止日期时，第一次从完成日算起。
+
+**完成**或**跳过本次**都最多生成一个后续任务，即使两台设备离线操作也是如此。后续任务沿用原任务的文字、人员、权限、项目和父任务，清单从未勾选状态开始。结果、讨论和原来的日期留在原任务上。撤销时两处一起撤销。重新打开后再完成，后续任务上的修改会保留，已经删除的后续任务不会恢复。取消任务会结束重复。笔记里带 🔁 的复选框仍由 Tasks 插件处理。
+
+Agent 创建任务时不设置重复，设置或结束重复前先征求同意。调用 `task.set-repeat` 时传入 `tasks` 和 `repeat`，后者是[结构化规则](src/contracts/repeat.ts)或 `null`。例如，`{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` 表示每月最后一个工作日，含本次共六次。只跳过一次时，调用 `task.cancel` 并传入 `skip: true`。后台定时器不会创建任务。
+
 ## 构建与测试
 
 在仓库根目录用 Node.js 22.19 或更高版本及 npm 运行以下命令。测试直接运行 TypeScript 源文件。严格类型检查启用了 `noUncheckedIndexedAccess`。即使桌面端的依赖引用了 Node 类型，手机端的检查仍会排除 Node 全局变量。

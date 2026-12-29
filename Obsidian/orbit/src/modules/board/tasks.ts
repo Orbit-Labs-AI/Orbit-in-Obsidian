@@ -108,6 +108,7 @@ export function sourceOf({ say, person, projects, known }: Naming, { me, today, 
     rank: plain(item => item.row.rank, { writable: true }),
     ready: plain(item => item.ready),
     overdue: plain(item => item.overdue),
+    repeat: plain(item => !!item.row.repeat),
     concerns: plain(item => item.concerns, { multiple: true }),
     today: plain(item => item.today, { values: words(todayParts) }),
   }
