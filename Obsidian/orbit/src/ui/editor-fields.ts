@@ -32,6 +32,7 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
+import { vaultKeep } from "./obsidian.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
 import { Component, look, MarkdownView, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
@@ -127,7 +128,10 @@ export function createEditorServices(
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
-      const writings = new Writings(runtime.store, runtime.clock);
+      const writings = new Writings(runtime.store, runtime.clock, {
+        person: runtime.actor().id,
+        keep: vaultKeep(app, error => options.report?.("editor.drafts", error)),
+      });
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
