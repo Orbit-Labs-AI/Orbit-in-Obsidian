@@ -9,6 +9,15 @@ import type { Json } from "../../kernel/index.ts";
 const WIDTH_VARS = ["--file-line-width", "--line-width"] as const;
 const normVaultPath = (path: string) => path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\/+/g, "/");
 const LEGACY_KEYS = ["orbit-text-width", "orbit-sidebar-tabs", "orbit-sync-team-layout", "orbit-sync-workspace-applied", "orbit-board-view"] as const;
+const OBSIDIAN_VIEW_KEYS: Readonly<Record<string, string>> = {
+  "all-properties": "plugins.properties.name-global",
+  "file-properties": "plugins.properties.name-local",
+  graph: "plugins.graph.name",
+  localgraph: "plugins.graph.local-name",
+  tag: "plugins.tag-pane.short-name",
+  footnotes: "plugins.footnotes-pane.short-name",
+  "webviewer-history": "plugins.webviewer.history-name",
+};
 const IDLE_BLUR_MS = 10 * 60_000;
 
 interface ObsidianInternals {
@@ -246,8 +255,14 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     ws.ensureSideLeaf = wrapper;
     return () => { if (ws.ensureSideLeaf === wrapper) { if (own) ws.ensureSideLeaf = original; else delete ws.ensureSideLeaf; } };
   };
-  /** A plugin of Obsidian with several panels has one name for all of them, which is the name of none. */
+  /** Asks Obsidian for its localized panel name: first via i18next for multi-view core plugins, then single-view internal plugins. */
   const viewName = (type: string): string | null => {
+    const key = OBSIDIAN_VIEW_KEYS[type];
+    const i18n = (globalThis as { i18next?: { exists?(k: string): boolean; t?(k: string): unknown } }).i18next;
+    if (key && i18n?.t && (!i18n.exists || i18n.exists(key))) {
+      const translated = i18n.t(key);
+      if (typeof translated === "string" && translated && translated !== key) return translated;
+    }
     const plugin = Object.values(internal.internalPlugins?.plugins ?? {}).find(one => Object.keys(one.views ?? {}).join() === type);
     return plugin?.instance?.name || null;
   };

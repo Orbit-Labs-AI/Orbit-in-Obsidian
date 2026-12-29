@@ -33,6 +33,7 @@ const w = {
   back: ["换回这个布局", "Go back to it"],
   beside: ["在旁边打开", "Open alongside"],
   instead: ["替换当前标签页", "Replace open tabs"],
+  anotherOffer: ["另一个布局：{name}", "Another layout: {name}"],
   others: ["另外 {n} 个", "{n} others"],
   more: ["更多", "More"],
   remove: ["删除这个布局", "Delete this layout"],
@@ -52,6 +53,7 @@ const w = {
 
 const notesIn = (count: number) => counted(count, "篇笔记", "note", "notes");
 export const offerName = (offer: Pick<TeamTemplateRec, "note">): Words => offer.note ? asWritten(offer.note) : w.offer;
+export const anotherOfferLabel = (offer: Pick<TeamTemplateRec, "note">): Words => fill(w.anotherOffer, { name: offerName(offer) });
 /** A device whose name nobody has told is called by what it is, never by its key. */
 export const deviceCalled = ({ device, deviceName, form }: Pick<TabHandoffRec, "device" | "deviceName" | "form">): Words =>
   deviceName && deviceName !== device ? asWritten(deviceName) : form === "phone" ? w.phone : w.computer;
@@ -172,9 +174,10 @@ export function drawLayoutOffers({ device, host, act }: { readonly device: strin
         if (!matter) return h(EmptyState, { density: "inline", reason: !inTeam ? w.emptySolo : desktop ? w.emptyTeam : w.emptyPhone });
         const { says, sketch, acts } = matter.is === "offer" ? offerDrawn(matter) : matter.is === "former" ? formerDrawn(matter) : tabsDrawn(matter);
         const others = matters.value.filter(one => one !== matter);
+        const endLabel = (one: Matter): Words => one.is === "offer" ? anotherOfferLabel(one.offer) : one.name;
         const end = others.length > 2
           ? h(Button, { label: fill(w.others, { n: others.length }), onPress: menu(() => others.map((one): Line => ({ id: `layout.${one.key}`, label: one.name, icon: one.icon, onPress: choose(one) }))) })
-          : others.map(one => h(Button, { key: one.key, icon: one.icon, label: one.name, onPress: choose(one) }));
+          : others.map(one => h(Button, { key: one.key, icon: one.icon, label: endLabel(one), onPress: choose(one) }));
         return [says, sketch, h(ActionRow, { key: "acts", label: matter.name, ...(others.length ? { end } : {}) }, ...acts)];
       };
     });

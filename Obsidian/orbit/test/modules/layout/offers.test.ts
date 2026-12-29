@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { deviceCalled, waiting } from "../../../src/modules/layout/offers.ts";
+import { anotherOfferLabel, deviceCalled, waiting } from "../../../src/modules/layout/offers.ts";
 import { changes, notesOf, sideTabs, sketchOf, withStartup, type Naming } from "../../../src/modules/layout/panels.ts";
 import { applyTeamToLayout } from "../../../src/modules/layout/workspace.ts";
 
@@ -66,5 +66,6 @@ describe("what waits for a person", { tags: ["layout.account-tabs", "layout.team
     const rows = notesOf(paths, new Set(["B/Plan.md"]), naming);
     assert.deepEqual(drawn({ groups: [rows.slice(0, 3)] }), [["A/Plan:new", "B/Plan", "Gone:missing"]]);
     assert.deepEqual([rows.length, rows.at(-1)!.name], [9, ["还有 4 篇", "and 4 more"]]);
+    assert.deepEqual(anotherOfferLabel({ note: "Review setup" }), ["另一个布局：Review setup", "Another layout: Review setup"]);
   });
 });

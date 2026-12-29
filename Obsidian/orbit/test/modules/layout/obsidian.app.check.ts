@@ -171,6 +171,11 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
 
   {
     const zh = language === "zh";
+    await hand.until("initial inbox seeded before relaunch", () => {
+      const types: string[] = [], see = (node: any) => { if (node?.type === "leaf") types.push(node.state?.type); for (const one of node?.children ?? []) see(one); };
+      see((window as any).app.workspace.getLayout().right);
+      return types.includes("orbit-inbox.main") || types.includes("orbit-notify-inbox");
+    });
     await hand.run(lang => localStorage.setItem("language", lang), language);
     await session.relaunch();
     await ready();
@@ -192,23 +197,29 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
     const says = await dialogSays();
     assert.match(says, zh ? /^Writing setup[^]*，alice ?给了团队这个窗口布局/ : /^Writing setup[^]*Offered to the team by alice, /);
     assert.doesNotMatch(says, /digest|bob/, "nothing that only the program understands, and one offer at a time");
+    if (zh) {
+      assert.doesNotMatch(says, /All properties/i, "All properties takes its localized name from Obsidian in Chinese");
+      assert.match(says, /另一个布局：Review setup/, "the lower-right action names another layout clearly");
+    } else {
+      assert.match(says, /Another layout: Review setup/, "the lower-right action names another layout clearly");
+    }
     for (const dark of [false, true]) for (const width of [1100, 760, 360]) await checkDialogLayout(`team-${language}-${dark ? "dark" : "light"}-${width}`, width, dark, false);
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
     await hand.run(() => (window as any).app.changeTheme("moonstone"));
     await settle();
 
     if (zh) {
-      await hand.press("the other offer by its name", "Review setup");
+      await hand.press("the other offer by its name", "另一个布局：Review setup");
       await hand.until("the other offer in the middle", () => /^Review setup[^]*bob/.test(document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""));
       await hand.picture("team-zh-other");
-      await hand.press("back to the first", "Writing setup");
+      await hand.press("back to the first", "另一个布局：Writing setup");
       await hand.until("the first offer in the middle", () => /^Writing setup/.test(document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""));
       const before = await hand.run(() => JSON.stringify((({ left, right }) => ({ left, right }))((window as any).app.workspace.getLayout())));
-      assert.ok((await inRight()).includes("orbit-inbox.main"), "the Inbox stands in the right sidebar before");
+      assert.ok((await inRight()).some(type => type === "orbit-inbox.main" || type === "orbit-notify-inbox"), "the Inbox stands in the right sidebar before");
       await hand.press("apply it", "应用这个布局");
       await hand.until("the dialog has closed and the message stands", () => !document.querySelector(".orbit-dialog") && document.body.innerText.includes("窗口换成了“Writing setup”"));
       const after = await inRight();
-      assert.ok(after.includes("orbit-inbox.main") && after.includes("bookmarks"), `the Inbox stays beside what the team offers: ${after}`);
+      assert.ok(after.some(type => type === "orbit-inbox.main" || type === "orbit-notify-inbox") && after.includes("bookmarks"), `the Inbox stays beside what the team offers: ${after}`);
       await hand.picture("team-zh-applied");
       await hand.press("undo", "撤销");
       await hand.until("the former layout is back", before => JSON.stringify((({ left, right }) => ({ left, right }))((window as any).app.workspace.getLayout())) === before, before);
