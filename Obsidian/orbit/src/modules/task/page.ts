@@ -136,12 +136,16 @@ const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (step
 
 function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boolean, stay: Stay): Step[] {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), current = held(row), { may } = current;
+  const allowed = (step: Step) => {
+    const call = step.act({ words: "", along: step.along?.whole ? step.along.items : [] });
+    return stay.may(call.by, call.input).yes;
+  };
   const own = ownAssignees(current.held.assignees, stay.by);
-  const giveBack: Step[] = !solo && !may("assign") && own.length > 0 && may("giveBack", own) && stay.may(assignTask, { tasks: [key], remove: own }).yes
+  const giveBack: Step[] = !solo && !may("assign") && own.length > 0 && may("giveBack", own)
     ? [{ id: "give-back", name: says.giveBack, after: says.handedBack, icon: "user-minus", item, rare: true, act: () => act(assignTask, { tasks: [key], remove: own }, []) }]
     : [];
   const last = may("delete") ? [deleting(row, index, (one, action) => held(one).may(action))] : [];
-  if (row.archived) return [...may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [], ...giveBack, ...last];
+  if (row.archived) return [...may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [], ...giveBack, ...last].filter(allowed);
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
   const found = states(row).filter(id => may(id) && !(id === "submit" && (solo || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
@@ -152,7 +156,7 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }
-  return [...all, ...giveBack, ...last];
+  return [...all, ...giveBack, ...last].filter(allowed);
 }
 
 function restoring(row: Task, trash: Trash): Step[] {
@@ -211,7 +215,13 @@ class Source {
 
   constructor(work: Work, stay: Stay) { this.work = work; this.stay = stay; }
 
-  get index() { return this.#index ??= this.work.index(this.stay); }
+  get index() {
+    if (!this.#index) {
+      this.#index = this.work.index(this.stay);
+      if (!this.#shows.size) queueMicrotask(() => { if (!this.#shows.size) this.#index = undefined; });
+    }
+    return this.#index;
+  }
 
   follow(show: () => void): Stop {
     this.#shows.add(show);
@@ -325,6 +335,7 @@ export function page(work: Work): ItemCode {
   };
 
   return {
+    now(item, stay) { return of(stay).now(item as TaskKey, undefined); },
     watch(item, stay, show) {
       const key = item as TaskKey, source = of(stay);
       let text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined, last = "", asked = "", over = false;

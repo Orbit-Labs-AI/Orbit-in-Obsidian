@@ -1,8 +1,8 @@
 import { looks, refusals, taskKind, updateLook, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { items as itemPages, type Act, type ItemCode } from "../../../contracts/detail.ts"
+import { items as itemPages, type Act, type ItemCode, type ItemNow, type Step } from "../../../contracts/detail.ts"
 import { act, amongOf, openItem, openNew, sends, showing, type Send } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
-import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type DeletedPlace, type InTrash, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, type Assignee, type DeletedPlace, type InTrash, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, countedIn, layoutOf, lookOf } from "../looks.ts"
@@ -67,7 +67,7 @@ export class Board {
   readonly #rights = state(0)
   readonly #call: Send
   readonly #moving = new Map<string, Promise<unknown>>()
-  #editable = new WeakMap<Item, boolean>()
+  #now = new WeakMap<Item, ItemNow | null>()
   #cameFromToday = false
   #last: ActId | null = null
 
@@ -91,16 +91,16 @@ export class Board {
       for (const [box, value] of late) box.value = value as never
       late.clear()
     })
-    life.own(stay.live(taskRecords, {}, rows => show(this.rows, rows)))
-    life.own(stay.live(projectRecords, {}, rows => show(this.#projects, rows)))
+    life.own(stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); show(this.rows, rows) }))
+    life.own(stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); show(this.#projects, rows) }))
     life.own(stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) })))
     life.effect(() => {
       const limit = this.trash.value
       if (limit) return stay.answer(listDeleted, { limit }, found => { this.inTrash.value = found })
       this.inTrash.value = null
     })
-    life.own(stay.rights(() => { this.#editable = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
-    life.own(stay.items(itemPages, all => { this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
+    life.own(stay.rights(() => { this.#now = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
+    life.own(stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
 
     const day = () => { this.today.value = dayOf(clock.now()) }
     const alarm = () => { day(); life.after(untilMidnight(clock.now()), alarm) }
@@ -179,11 +179,30 @@ export class Board {
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
-  mayEdit(item: Item) {
+  now(item: Item): ItemNow | null {
     this.#rights.value
-    let may = this.#editable.get(item)
-    if (may === undefined) this.#editable.set(item, may = item.status !== "archived" && item.status !== "done" && item.status !== "canceled" && this.stay.may(updateTask, { tasks: [item.key], set: { priority: item.row.priority } }).yes)
-    return may
+    this.rows.value
+    const code = this.code.value
+    if (!code?.now) return null
+    let found = this.#now.get(item)
+    if (found === undefined) this.#now.set(item, found = code.now(item.key, this.stay))
+    return found
+  }
+  stepsOf(item: Item): readonly Step[] {
+    const now = this.now(item)
+    if (now?.fate !== "here") return []
+    return now.steps.filter(step => {
+      const call = step.act({ words: "", along: step.along?.whole ? step.along.items : [] })
+      return this.stay.may(call.by, call.input).yes
+    })
+  }
+  mayField(item: Item, field: "due" | "priority" | "assignees" | "project"): boolean {
+    const now = this.now(item)
+    if (now?.fate !== "here" || now.mayNot.includes(field)) return false
+    const write = taskItem.fields[field]!.write as (seen: { readonly key: TaskKey; readonly title: string; readonly revision: Revision }, change: unknown) => Act
+    const value = field === "assignees" ? {} : field === "due" ? item.due : field === "priority" ? item.row.priority : item.project
+    const call = write({ key: item.key, title: item.title, revision: item.row.$.revision }, value)
+    return this.stay.may(call.by, call.input).yes
   }
 
   from(key: string, event: Event): From {
@@ -267,6 +286,7 @@ export class Board {
   }
 
   #drop(item: Item, status: Status | "archived") {
+    if (item.row.$.open.some(one => one.is === "unreadable") || this.now(item)?.fate === "damaged") return { refused: "read-only", says: undefined } as const
     if (item.status === "archived" || status === "archived") return { refused: item.status === "archived" ? "archived" : "to-archive", says: undefined } as const
     const plan = planDrop(this.tasks.peek()!.items, this.source.peek(), this.asked.peek(), item.key, { kind: "group", value: status })
     if (!plan.ok) return { refused: plan.reason, says: plan.says } as const
