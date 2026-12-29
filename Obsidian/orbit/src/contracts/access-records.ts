@@ -24,7 +24,7 @@ export type RecordChange<C extends AnyCollection, R extends AnyCollection = neve
 );
 
 export type MayChange<C extends AnyCollection, R extends AnyCollection = never> = (change: RecordChange<C, R>, by: Actor) => May;
-export interface RecordRule<C extends AnyCollection = any, R extends AnyCollection = any> { readonly of: C; readonly reads: readonly R[]; readonly may: MayChange<C, R> }
+export interface RecordRule<C extends AnyCollection = AnyCollection, R extends AnyCollection = AnyCollection> { readonly of: C; readonly reads: readonly R[]; readonly may: MayChange<C, R> }
 
 type DeclaredRule = Omit<RecordRule, "may"> & { readonly may: RecordRule["may"] | "owner" };
 export const recordRules = point<DeclaredRule, RecordRule["may"]>({ id: "access.record-rules", feature: "access.check", name: { zh: "谁可以修改记录", en: "Who may change a record" } });
