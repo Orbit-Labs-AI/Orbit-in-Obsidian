@@ -233,6 +233,8 @@ export const stays = [
   { kind: "operation", id: "message.import-messages", gate: "never", zone: "talk", rule: "rights", why: "Imports historical team messages with their original authors; only a person can start the transfer." },
   { kind: "operation", id: "message.import-messages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal agent reports and their old authors during the device transfer." },
   { kind: "operation", id: "message.set-draft", gate: "never", zone: "talk", rule: "internal", why: "The compose dialog alone saves unsent recipients and titles to this device." },
+  { kind: "operation", id: "metrics.import-days", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import earlier team activity counts under their original authors." },
+  { kind: "operation", id: "metrics.import-days-solo", gate: "never", zone: "work", rule: "rights", why: "Only the vault owner can import private daily counts from the Personal edition." },
   { kind: "operation", id: "model.check-server", gate: "never", zone: "agent", rule: "rights", why: "Only the owner can press to request the model list from the configured server, using its key if required." },
   { kind: "operation", id: "model.choose-account", gate: "never", zone: "agent", rule: "money", why: "Chooses which billing account pays; no other account steps in silently." },
   { kind: "operation", id: "model.create-consent", gate: "never", zone: "agent", rule: "money", why: "Authorizes sending vault text to a paid provider under published terms, remembered until terms change." },
