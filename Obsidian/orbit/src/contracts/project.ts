@@ -15,6 +15,7 @@ const perRepository = text(200);
 export const projects = collection({
   id: "project.projects", feature: "project.record", name: { zh: "项目", en: "Projects" },
   key: { key: key("project") }, shownAs: "name",
+  oldRights: { lead: [], members: "remove" },
   fields: {
     name: text(projectLimits.name, { zh: "怎么称呼它", en: "What it is called" }),
     formerNames: each(text(projectLimits.name), 100, { zh: "以前的名称，仍能找到它", en: "Names that it had; they still find it" }),

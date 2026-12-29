@@ -59,7 +59,7 @@ export default implement(projectModule, context => {
     return row;
   }
 
-  return { gives: { "project.old": oldProjects() }, operations: {
+  return { gives: { "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     createProject(tx, { name, again, about, note, files }) {
       checkName(tx, name, undefined, again);

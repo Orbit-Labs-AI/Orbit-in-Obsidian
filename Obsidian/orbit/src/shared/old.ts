@@ -23,7 +23,7 @@ export function uninterrupted<A extends unknown[], T>(steps: (...args: A) => Gen
 export async function inTurns<T>(work: Generator<void, T>, pause: () => Promise<void>): Promise<T> {
   let step = work.next(), done = 0;
   while (!step.done) {
-    if (++done % 128 === 0) await pause();
+    if (++done % 32 === 0) await pause();
     step = work.next();
   }
   return step.value;

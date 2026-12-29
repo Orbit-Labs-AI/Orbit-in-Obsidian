@@ -9,7 +9,7 @@ import { freeze } from "./store/table.ts";
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
-  readonly old?: { readonly from: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
+  readonly old?: { readonly from: string; readonly bound?: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
 }
 
 export interface Property<T = any> {

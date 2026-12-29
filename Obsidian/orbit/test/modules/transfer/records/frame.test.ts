@@ -8,7 +8,7 @@ import { Device, World } from "../../../kit/world/world.ts";
 import { oldStore } from "./source.ts";
 
 const feature = "transfer.import-records", name = { en: "Take over", zh: "接管" };
-const rows = collection({ id: "example.rows", feature, key: { key: key("entry") }, fields: { title: text(500) } });
+const rows = collection({ id: "example.rows", feature, oldRights: {}, key: { key: key("entry") }, fields: { title: text(500) } });
 const writer = oldWriter(rows, feature);
 const read = operation({ id: "example.run", feature, name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
 const edit = operation({ id: "example.edit", feature, name, what: name, does: "write", agent: "may", input: shape({ key: key("entry") }), says: () => "edit", writes: [writes(rows, { fields: ["title"] })] });
@@ -269,7 +269,7 @@ test("10,000 records yield to a person's edit while the import is still running"
   host.progress = row => { seen = row.seen; };
   host.pause = async () => {
     turns++;
-    assert.ok(seen - previous <= 32, "more than one write batch before a pause: " + (seen - previous));
+    assert.ok(seen - previous <= 10, "more than one write batch before a pause: " + (seen - previous));
     previous = seen;
     peak = Math.max(peak, process.memoryUsage().heapUsed);
     if (!edited && seen >= editAt) {

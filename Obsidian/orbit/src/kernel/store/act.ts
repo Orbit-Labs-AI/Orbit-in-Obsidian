@@ -12,6 +12,7 @@ export interface Origin {
   readonly from: string; readonly place: string; readonly by?: By; readonly at?: string; readonly sum: string;
   readonly edition?: "team" | "personal";
   readonly rev?: number;
+  readonly bound?: string;
   readonly marks?: Readonly<Record<string, string>>;
   readonly unresolved?: readonly string[];
   readonly made?: { readonly by?: By; readonly at?: string };
@@ -75,6 +76,7 @@ const isChange = (x: unknown): x is Change =>
   && (x.for === undefined || (plain(x.for) && Object.values(x.for).every(about => plain(about) && Object.values(about).every(list =>
     Array.isArray(list) && list.every(id => id === "this" || valid(id) || (typeof id === "string" && id.startsWith("?") && valid(id.slice(1))))))))
   && (x.old === undefined || (plain(x.old) && oldAuthor(x.old) && typeof x.old.from === "string" && typeof x.old.place === "string" && sum(x.old.sum)
+    && (x.old.bound === undefined || typeof x.old.bound === "string" && x.old.bound.length <= 200)
     && (x.old.rev === undefined || Number.isSafeInteger(x.old.rev) && Number(x.old.rev) > 0)
     && (x.old.edition === undefined || x.old.edition === "team" || x.old.edition === "personal")
     && (x.old.marks === undefined || plain(x.old.marks) && Object.values(x.old.marks).every(mark => typeof mark === "string"))

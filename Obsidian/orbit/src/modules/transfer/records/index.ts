@@ -62,14 +62,16 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
       }
       if (!await host.settled()) { warnings.add("sync-pending"); return done("partial"); }
       await pause(true);
-      const personalNotes = edition === "mixed" ? new Map<string, string>() : undefined;
-      for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition] as const) {
-        const source = await sources(host, store, kinds, note, pause, personalNotes);
-        if (store === "personal") personalNotes?.clear();
-        for (const kind of kinds) {
+      for (const { store, kinds: readers, source } of await sources(host, edition, kinds, note, pause)) {
+        for (const kind of readers) {
           const { input, read } = source(kind), { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
           counts.push(row);
-          const found = new Set<string>();
+          const absent = new Map<string, string>(), field = Object.keys(writer.of.key)[0]!;
+          for (const record of caller.all(writer.of, "shared")) {
+            await pause();
+            const origin = record.$.made.old;
+            if (origin && (origin.edition === store || kind.projects && edition === "mixed")) absent.set(record[field] as string, origin.place);
+          }
           const local = count(row.kind);
           personal.counts.push(local);
           const take = async (item: Reading<AnyCollection>) => {
@@ -86,7 +88,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
             const { record, deletedAt } = item;
             let key = item.key;
             const write = async (old: OldRecord<AnyCollection>) => {
-              const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: store } }, { dry: dryRun });
+              const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
               if (typeof out === "string") return out;
               key = out.key;
               return out.outcome;
@@ -115,7 +117,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
               } else {
                 if (outcome === "already-deleted" || (record.values === null || deletedAt !== undefined) && (outcome === "taken" || dryRun)) stats.deleted++;
                 else stats.here++;
-                found.add(key);
+                absent.delete(key);
                 book.keys.add(key);
                 if (changed && !dryRun) { stats.added++; book.added.add(key); }
               }
@@ -144,19 +146,16 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           };
           for await (const item of read(input)) {
             if ("remark" in item) { await pause(); await take(item); continue; }
-            found.add(item.key);
+            absent.delete(item.key);
             if (batch.has(item.key)) await flush();
             batch.set(item.key, item);
             if (row.seen + local.seen === 0 || batch.size === 10) await flush();
           }
           if (batch.size) await flush();
-          const field = Object.keys(writer.of.key)[0]!;
-          for (const record of caller.all(writer.of, "shared")) {
+          for (const [id, path] of absent) {
             await pause();
-            const origin = record.$.made.old, id = record[field] as string;
-            if (origin?.edition !== store || record.$.private || found.has(id)) continue;
             warnings.add("missing");
-            remarks.push({ is: "missing", says: missing, id, path: origin.place });
+            remarks.push({ is: "missing", says: missing, id, path });
           }
         }
       }
