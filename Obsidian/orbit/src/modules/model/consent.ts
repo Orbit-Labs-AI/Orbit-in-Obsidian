@@ -55,6 +55,9 @@ export function termsOf(plan: Plan, month: Terms["month"], choiceRevision?: stri
   };
 }
 
+/** A server of one's own costs nothing, so the limit of the month never covers it. */
+export const monthLimitApplies = ({ month: { limit }, provider }: Terms): boolean => limit > 0 && !isOwn(provider);
+
 /** A yes that was given for other terms: what has changed since. */
 function askedAgain(terms: Terms, read: Read | null | undefined): Words {
   const now = readOf(terms), same = (part: keyof Read) => JSON.stringify(now[part]) === JSON.stringify(read?.[part]);
@@ -76,7 +79,7 @@ export function withheld(terms: Terms, consents: readonly Consent[], seal?: stri
     terms.here ? `请先同意由本机的 ${terms.providerName} 处理内容。` : `内容会发给 ${terms.providerName}，需要你先同意。`,
     terms.here ? `Approve processing by ${terms.providerName} on this device first.` : `Content would go to ${terms.providerName}. You have to agree first.`);
   const { limit, used } = terms.month;
-  if (limit === 0 || isOwn(terms.provider)) return null;
+  if (!monthLimitApplies(terms)) return null;
   if (used === null || !Number.isFinite(used) || used < 0) {
     return usageProblem === "absent"
       ? blockedBy("usage-off",
