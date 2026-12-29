@@ -12,7 +12,7 @@ async function coauthors(turn: Speaker, path: string, authors: readonly string[]
   if (already && wanted.length) {
     try {
       const { out } = await turn.call(getProperties, { path });
-      return wanted.filter(person => !out.authors?.includes(person));
+      return wanted.filter(person => !out.people?.authors?.includes(person));
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       return wanted;
@@ -22,7 +22,7 @@ async function coauthors(turn: Speaker, path: string, authors: readonly string[]
   for (const person of wanted) {
     try {
       const { out } = await turn.call(updatePeople, { path, authors: { add: [person] } });
-      if (!out.authors?.includes(person)) missed.push(person);
+      if (!out.people?.authors?.includes(person)) missed.push(person);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       missed.push(person);
