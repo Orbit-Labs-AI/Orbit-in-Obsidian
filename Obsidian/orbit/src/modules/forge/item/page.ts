@@ -255,7 +255,7 @@ function metadataLines(item: Item): Line[] {
     lines.push({
       words: {
         zh: `+${pull.added} -${pull.removed}（${pull.files} 个文件）`,
-        en: `+${pull.added} -${pull.removed} (${pull.files} files)`,
+        en: `+${pull.added} -${pull.removed} (${pull.files} ${pull.files === 1 ? "file" : "files"})`,
       },
     });
     if (pull.decision === "approved") lines.push({ words: pair(words.approved) });

@@ -323,7 +323,7 @@ test("a private plan keeps both the approval and the resulting change private", 
   const input = { id, title: "Changed" }, options = { key: "edit", expect: me.get(notes, id)!.$.revision };
   await assert.rejects(Promise.resolve(agent.call(rename, input, options)), { code: "ask-first" });
   const question = [...me.all(questions)][0]!;
-  await me.call(agree, { question: question.key }, { press: orbit.press() });
+  await me.call(agree, { questions: [question.key] }, { press: orbit.press() });
   assert.equal(contents(disk, "log/"), "");
   await agent.call(rename, input, { ...options, plan: question.plan.seal });
   assert.equal(me.get(notes, id)?.title, input.title);
@@ -445,7 +445,7 @@ test("team Git must prove that private files and history are excluded before eve
   const { disk, orbit, me } = await start({ carrier: carrier("git"), privacy: { git: async () => proof } }, true);
   for (const problem of ["tracked", "history", "missing"] as const) {
     proof = problem;
-    await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit\/private\// });
+    await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit-Ob\/private\// });
     await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "picture"), { code: "private" });
     await assert.rejects(orbit.store.privateFiles.write("conflicts/passage-1.json", "text"), { code: "private" });
   }
@@ -472,6 +472,31 @@ test("a concurrent common edit does not wait for Git proof; cancelling the priva
   await assert.rejects(cancelled, { code: "cancelled" });
   assert.equal(contents(disk, "private/log/"), "");
   assert.equal(me.get(notes, other.out)?.title, common.title);
+  await orbit.close();
+});
+
+test("one approval batch keeps private and shared answers in their own logs", { tags: ["ops.dispatch"] }, async () => {
+  const { me, orbit, disk } = await start();
+  const agent = orbit.as({ person: "ann", agent: { id: "helper" } }, "agent");
+  for (const input of [secret, common]) {
+    const { out: id } = await me.call(write, input);
+    await assert.rejects(Promise.resolve(agent.call(rename, { id, title: "reviewed" }, {
+      key: id, expect: me.get(notes, id)!.$.revision,
+    })), { code: "ask-first" });
+  }
+  const pending = [...me.all(questions)], input = { questions: pending.map(row => row.key) };
+  assert.deepEqual(pending.map(row => !!row.plan.private).sort(), [false, true]);
+  const { out } = await me.call(agree, input, { press: orbit.press(), key: "both" });
+  assert.deepEqual(out.answers.map(answer => answer.status), ["approved", "approved"]);
+  for (const [i, row] of pending.entries()) {
+    const answer = out.answers[i]!, mine = !!row.plan.private;
+    assert.ok(answer.act);
+    assert.equal(orbit.store.privateAct(answer.act), mine);
+    assert.equal(contents(disk, "private/log/").includes(row.plan.seal), mine);
+    assert.equal(contents(disk, "log/").includes(row.plan.seal), !mine);
+    assert.ok(!contents(disk, "log/").includes(row.key));
+  }
+  assert.deepEqual((await me.call(agree, input, { press: orbit.press(), key: "both" })).out, out);
   await orbit.close();
 });
 
@@ -631,7 +656,7 @@ test("solo devices witness each other only in private acts and an unknown profil
   const told: string[] = [];
   const stranger = await start({ disk, privacy: { tell: words => told.push(words.en) } }, true, "ben");
   assert.equal(stranger.me.get(notes, note.out), undefined);
-  assert.ok(told.some(words => words.includes("Orbit/private/")));
+  assert.ok(told.some(words => words.includes("Orbit-Ob/private/")));
   await stranger.orbit.close();
 });
 
@@ -669,16 +694,16 @@ test("diagnostics and errors reveal no file names or details from the private fo
   const health = await orbit.health();
   assert.ok(health.aside.length);
   assert.ok(!JSON.stringify(health).includes(secret.title));
-  await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit\/private/ });
-  await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "mine"), { code: "private", message: /Orbit\/private/ });
+  await assert.rejects(Promise.resolve(me.call(write, secret)), { code: "private", message: /Orbit-Ob\/private/ });
+  await assert.rejects(orbit.store.privateFiles.write("files/photo.jpg", "mine"), { code: "private", message: /Orbit-Ob\/private/ });
   await orbit.close();
 });
 
 test("a shared record cannot send a link to private files, even before any private record exists", async () => {
   const { orbit, disk, me } = await start({ carrier: carrier("git") });
   await orbit.store.privateFiles.write("files/photo.jpg", "mine");
-  assert.equal(orbit.store.privateFiles.carries("Orbit/private/files/photo.jpg", 4)?.yes, false);
-  for (const title of ["![[Orbit/private/files/photo.jpg]]", "Look at private/files/photo.jpg", "private\\conflicts\\draft.json"]) {
+  assert.equal(orbit.store.privateFiles.carries("Orbit-Ob/private/files/photo.jpg", 4)?.yes, false);
+  for (const title of ["![[Orbit-Ob/private/files/photo.jpg]]", "Look at private/files/photo.jpg", "private\\conflicts\\draft.json"]) {
     await assert.rejects(Promise.resolve(me.call(write, { ...common, title })), { code: "private" });
   }
   assert.equal(contents(disk, "log/"), "");

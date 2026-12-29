@@ -1,4 +1,5 @@
-import { sha256, type Address, type Name } from "../../../contracts/mention.ts";
+import { sha256Url } from "../../../kernel/index.ts";
+import type { Address, Name } from "../../../contracts/mention.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey } from "../../../shared/markdown/place.ts";
 import type { Block } from "../../../shared/markdown/tree.ts";
@@ -49,7 +50,7 @@ export function scan(text: string, path: string, roster: Names): readonly Entry[
     const names = direct.filter(one => one.to <= start + words.length).slice(0, 1000)
       .map(({ from, to, target }) => ({ from: from - start, to: to - start, target }));
     const at = placeOf(tree, "" as FileKey, spotOf([block]));
-    result.push({ id: "mention:" + sha256(JSON.stringify([path, at])), at, words, names, inherited });
+    result.push({ id: "mention:" + sha256Url(JSON.stringify([path, at])), at, words, names, inherited });
   }
   return result;
 }
