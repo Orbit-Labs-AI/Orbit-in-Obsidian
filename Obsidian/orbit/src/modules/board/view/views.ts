@@ -2,7 +2,7 @@ import { layouts, taskKind, type BoardView, type ViewField } from "../../../cont
 import { Refusal } from "../../../kernel/index.ts"
 import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Words,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, component, fill, h, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Words,
 } from "../../../ui/index.ts"
 import { builtins, unsupportedIn, type Saved } from "../views.ts"
 import { pair, type Board } from "./board.ts"
@@ -13,8 +13,7 @@ const NAME = 100, KEY = "board.view"
 const words = {
   views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], shared: ["团队共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
   asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
-  keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], rename: ["重命名…", "Rename…"], delete: ["删除视图…", "Delete view…"],
-  deleteTitle: ["删除视图“{name}”？", "Delete view “{name}”?"], deleteSays: ["只删除这种看法，里面的任务不变。", "Deletes this way of looking; the tasks in it stay."], deleteAct: ["删除视图", "Delete view"],
+  keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], rename: ["重命名…", "Rename…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
   name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请写名称", "It needs a name"], long: ["最多 {n} 个字", "At most {n} characters"],
   share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
@@ -111,7 +110,7 @@ export const viewsLines = (board: Board): Line[] => {
   if (!today) add("save-as", row ? words.saveAs : words.saveView, "share", { icon: "bookmark-plus", onPress: naming(board, board.view.peek()) })
   if (row && mine) {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
-    add("delete", words.delete, "danger", { icon: "trash-2", onPress: confirm({ title: fill(words.deleteTitle, { name: row.name }), says: words.deleteSays, act: { label: words.deleteAct, onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) } }) })
+    add("delete", words.delete, "danger", { icon: "trash-2", onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) })
   }
   return lines
 }

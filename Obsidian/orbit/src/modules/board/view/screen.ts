@@ -121,7 +121,7 @@ const BoardPage = component({
     }
     const name = board.name.value
     return h(Page, {
-      title: today ? [`${name[0]} · ${date.value[0]}`, `${name[1]} · ${date.value[1]}`] : name, turns: viewsLines(board), news: h(ViewNews, { board }),
+      title: today ? [`${name[0]} · ${date.value[0]}`, `${name[1]} · ${date.value[1]}`] : name, turns: () => viewsLines(board), news: h(ViewNews, { board }),
       ...some && { find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() },
       ...(some || all) && { more }, ...narrowed && { narrowed }, foot: h(Foot, { board }),

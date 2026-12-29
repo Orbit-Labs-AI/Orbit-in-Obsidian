@@ -165,7 +165,7 @@ async function run(): Promise<void> {
     await sleep(500);
     await command(session);
     await until(session, "the note lists its thread", now => now.text.includes("These two belong together"));
-    await press(session, ["These two belong together"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     const later = await until(session, "each passage tells for itself what became of it", now => now.passages.length === 3 && now.passages[2]!.lost && now.passages[0]!.note !== "");
     assert.equal(later.passages[0]!.lost, false, JSON.stringify(later.passages));
     assert.equal(later.passages[1]!.note, "", "the untouched one says nothing");
@@ -226,7 +226,7 @@ async function run(): Promise<void> {
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
     await press(session, ["全部讨论", "All threads"]);
-    await press(session, ["These two belong together"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");
   } catch (error) {
