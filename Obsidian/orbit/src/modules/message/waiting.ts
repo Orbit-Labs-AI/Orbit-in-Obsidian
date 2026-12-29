@@ -2,8 +2,8 @@ import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { act, openItem } from "../../contracts/detail.ts";
 import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
-import { limits as inboxLimits, readMarkState, type Found, type WaitingSource } from "../../contracts/inbox.ts";
-import { coSenderConfirmOf, coSenderConfirms, coSenderKey, itemsOf, markedAs, messages, replyWaits, waitOf } from "../../contracts/message.ts";
+import { limits as inboxLimits, readMarkState, type Found, type Markable, type MarkTarget, type WaitingSource } from "../../contracts/inbox.ts";
+import { coSenderConfirmOf, coSenderConfirms, coSenderKey, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, type MessageKey, type Mine } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
@@ -44,18 +44,22 @@ function whereOf(keys: readonly Key[], look: Eye, context: Context, reg: FileReg
   return null;
 }
 
+const isMessageKey = (value: string): value is MessageKey => value.startsWith("message:");
+
 export function waitingMessages({ context, register, identity }: WaitingDeps): WaitingSource {
   return {
     read(look: Eye) {
       const alone = context.workspace.kind === "solo";
       const mine = mineOf(context.workspace.kind, look.by.person, identity());
       const reg = register();
+      const now = context.now();
       const entries: Found[] = [];
 
       for (const row of look.all(messages)) {
         if (messageConcern(row, look.by, mine, look, alone) !== "to-me") continue;
         if (row.$.made.old && !row.asWritten?.late) continue;
         if (row.asWritten && !row.asWritten.sure) continue;
+        if (standsUntil(row) <= now) continue;
         const { entry, round } = markedAs(row.message);
         const state = readMarkState(look, entry, round, look.by, alone, Boolean(row.$.private));
         const waitingReply = !alone && !look.by.agent && look.get(replyWaits, waitOf(row.message, look.by.person))?.status === "waiting";
@@ -87,6 +91,25 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
       }
 
       return { entries };
+    },
+    resolve(look: Eye, wanted: readonly MarkTarget[]) {
+      const alone = context.workspace.kind === "solo";
+      const now = context.now();
+      let mine: Mine | undefined;
+      const found: Markable[] = [];
+      for (const { entry, round } of wanted) {
+        if (round !== "sent" || !entry.startsWith("message/")) continue;
+        const key = entry.slice("message/".length);
+        if (!isMessageKey(key)) continue;
+        const row = look.get(messages, key);
+        if (!row) continue;
+        if (row.asWritten && !row.asWritten.sure) continue;
+        if (standsUntil(row) <= now) continue;
+        mine ??= mineOf(context.workspace.kind, look.by.person, identity());
+        if (messageConcern(row, look.by, mine, look, alone) === null) continue;
+        found.push({ entry, round, private: Boolean(row.$.private) });
+      }
+      return found;
     },
     opens: ({ item }) => act(openItem, { item }, []),
   };

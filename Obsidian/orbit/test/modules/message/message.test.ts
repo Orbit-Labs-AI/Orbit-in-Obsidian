@@ -474,7 +474,13 @@ test("messageItemCode handles withdrawn state, put-away/put-back state, invalid 
   const stop = code.watch(key, device.orbit.me as any, now => { snaps.push(now); });
   await world.run();
   assert.equal(snaps.at(-1).state.words.en, "Put away");
-  assert.ok(snaps.at(-1).steps.some((s: any) => s.id === "put-back"));
+  const putBackStep = snaps.at(-1).steps.find((s: any) => s.id === "put-back");
+  assert.ok(putBackStep);
+  const putBackAct = putBackStep.act();
+  await me(putBackAct.by, putBackAct.input);
+  await world.run();
+  assert.equal(snaps.at(-1).state.words.en, "Unread");
+  assert.ok(snaps.at(-1).steps.some((s: any) => s.id === "put-away"));
 
   const rev = device.orbit.me.get(messages, key)!.$.revision;
   await me(withdrawMessage, { message: key }, { expect: rev });

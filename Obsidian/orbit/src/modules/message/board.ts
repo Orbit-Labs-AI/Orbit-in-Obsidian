@@ -227,7 +227,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       }
       const keys = shownEntries.filter((one): one is Extract<BoardEntry, { readonly is: "message" }> => one.is === "message").map(one => one.row.message);
       const opened = await guarded(() => stay.call(openItem, { item: entry.row.message, among: amongOf(keys, entry.row.message) }));
-      if (opened && !entry.read && entry.concern !== "from-me") {
+      if (opened && !entry.read && !entry.expired && entry.concern !== "from-me") {
         await setEntryMarks([entryMarkKey(entry)], { read: true });
       }
     };
@@ -239,7 +239,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       if (event.key === "/") { take(); find(el); return; }
       const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"];
       const entry = id ? shownEntries.find(one => entryId(one) === id) : undefined;
-      if (!entry) return;
+      if (!entry || (entry.is === "message" && entry.expired)) return;
       const key = event.key.toLowerCase();
       if (key === "e") {
         take();
@@ -403,28 +403,30 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       const actions = (one: BoardEntry): readonly ToolbarAction[] => {
         const items: ToolbarAction[] = [];
         const markKey = entryMarkKey(one);
-        if (one.away) {
-          items.push({
-            id: "put-back",
-            icon: "archive-restore",
-            label: words.putBack,
-            onPress: () => setEntryMarks([markKey], { away: false }, words.putBackOne),
-          });
-        } else {
-          if (one.is === "update" || one.concern !== "from-me") {
+        if (one.is === "update" || !one.expired) {
+          if (one.away) {
             items.push({
-              id: "toggle-read",
-              icon: one.read ? "circle-dot" : "check",
-              label: one.read ? words.markUnread : words.markRead,
-              onPress: () => setEntryMarks([markKey], { read: !one.read }),
+              id: "put-back",
+              icon: "archive-restore",
+              label: words.putBack,
+              onPress: () => setEntryMarks([markKey], { away: false }, words.putBackOne),
+            });
+          } else {
+            if (one.is === "update" || one.concern !== "from-me") {
+              items.push({
+                id: "toggle-read",
+                icon: one.read ? "circle-dot" : "check",
+                label: one.read ? words.markUnread : words.markRead,
+                onPress: () => setEntryMarks([markKey], { read: !one.read }),
+              });
+            }
+            items.push({
+              id: "put-away",
+              icon: "archive",
+              label: words.putAway,
+              onPress: () => setEntryMarks([markKey], { away: true }, words.putAwayOne),
             });
           }
-          items.push({
-            id: "put-away",
-            icon: "archive",
-            label: words.putAway,
-            onPress: () => setEntryMarks([markKey], { away: true }, words.putAwayOne),
-          });
         }
         if (one.is === "message" && mayWithdraw(one.row, meBy, mine)) {
           items.push({

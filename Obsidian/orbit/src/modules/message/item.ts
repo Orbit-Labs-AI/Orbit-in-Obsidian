@@ -189,6 +189,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const target = { entries: [markedAs(key)], ...(row.$.private && { private: true }) };
         const untilMs = standsUntil(row);
+        const expired = typeof context.now === "function" && untilMs <= context.now();
         const untilDay = Number.isFinite(untilMs) ? localDay(new Date(untilMs).toISOString()) : null;
         const rawText = row.said.text.trim();
         const bodyText = rawText === row.title.trim() ? "" : row.said.text;
@@ -259,33 +260,35 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           lines.push({ words: nameOfWords([words.gotItBy[0].replace("{who}", names.join("、")), words.gotItBy[1].replace("{who}", names.join(", "))]) });
         }
         const steps: Step[] = [];
-        if (mark.away) {
-          steps.push({
-            id: "put-back",
-            name: nameOfWords(words.putBack),
-            after: nameOfWords(words.putBackOne),
-            icon: "archive-restore",
-            item: seen,
-            act: () => act(updateEntries, { ...target, set: { away: false } }, []),
-          });
-        } else {
-          steps.push({
-            id: "put-away",
-            name: nameOfWords(words.putAway),
-            after: nameOfWords(words.putAwayOne),
-            icon: "archive",
-            item: seen,
-            act: () => act(updateEntries, { ...target, set: { away: true } }, []),
-          });
-          if (concern !== "from-me") {
+        if (!expired) {
+          if (mark.away) {
             steps.push({
-              id: mark.read ? "mark-unread" : "mark-read",
-              name: nameOfWords(mark.read ? words.markUnread : words.markRead),
-              after: nameOfWords(mark.read ? words.stateUnread : words.stateRead),
-              icon: mark.read ? "circle-dot" : "check",
+              id: "put-back",
+              name: nameOfWords(words.putBack),
+              after: nameOfWords(words.putBackOne),
+              icon: "archive-restore",
               item: seen,
-              act: () => act(updateEntries, { ...target, set: { read: !mark.read } }, []),
+              act: () => act(updateEntries, { ...target, set: { away: false } }, []),
             });
+          } else {
+            steps.push({
+              id: "put-away",
+              name: nameOfWords(words.putAway),
+              after: nameOfWords(words.putAwayOne),
+              icon: "archive",
+              item: seen,
+              act: () => act(updateEntries, { ...target, set: { away: true } }, []),
+            });
+            if (concern !== "from-me") {
+              steps.push({
+                id: mark.read ? "mark-unread" : "mark-read",
+                name: nameOfWords(mark.read ? words.markUnread : words.markRead),
+                after: nameOfWords(mark.read ? words.stateUnread : words.stateRead),
+                icon: mark.read ? "circle-dot" : "check",
+                item: seen,
+                act: () => act(updateEntries, { ...target, set: { read: !mark.read } }, []),
+              });
+            }
           }
         }
         if (!alone && !row.$.made.old && pendingCo) {
