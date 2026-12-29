@@ -20,7 +20,8 @@
     "test": "node Obsidian/orbit/scripts/test.ts",
     "test:apps": "node Obsidian/orbit/scripts/test.ts --apps",
     "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
-    "check:docs": "node --test --test-concurrency=2 \"Obsidian/orbit-collab-core/test/rule-docs-*.test.mjs\"",
+    "docs": "node Obsidian/orbit/scripts/docs.ts",
+    "check:docs": "node Obsidian/orbit/scripts/docs.ts --check",
     "check:registry": "node Obsidian/orbit/scripts/registry.ts"
   },
   "devDependencies": {
