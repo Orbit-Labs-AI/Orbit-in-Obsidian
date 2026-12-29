@@ -76,11 +76,8 @@ export function readCatalogue(raw: unknown): CatalogueSnapshot | null {
   return projectCatalogue(raw as unknown as CatalogueSnapshot);
 }
 
-export type CatalogueLister = (() => Promise<CatalogueSnapshot>) & { readonly cached: () => CatalogueSnapshot | undefined };
-
-export function lister(context: Context): CatalogueLister {
+export function lister(context: Context, fits: (snapshot: CatalogueSnapshot) => boolean): () => Promise<CatalogueSnapshot> {
   let listed: Promise<CatalogueSnapshot> | undefined;
-  let ready: CatalogueSnapshot | undefined;
   let serial = 0;
   const ask = () => context.work.run({ lane: "now", signal: context.signal }, async caller => {
     const done = new AbortController(), timer = `catalogue:${++serial}`;
@@ -92,8 +89,7 @@ export function lister(context: Context): CatalogueLister {
       for await (const message of channel.messages) {
         if (!isRecord(message) || message.kind !== "catalogue") break;
         const snapshot = readCatalogue(message.snapshot);
-        if (!snapshot) break;
-        ready = snapshot;
+        if (!snapshot || !fits(snapshot)) break;
         return snapshot;
       }
     } catch (error) {
@@ -104,8 +100,5 @@ export function lister(context: Context): CatalogueLister {
     }
     throw new Refusal("failed", { zh: "读不到模型目录。", en: "The list of models could not be read." });
   });
-  return Object.assign(
-    () => listed ??= ask().catch(error => { listed = undefined; throw error; }),
-    { cached: () => ready },
-  );
+  return () => listed ??= ask().catch(error => { listed = undefined; throw error; });
 }

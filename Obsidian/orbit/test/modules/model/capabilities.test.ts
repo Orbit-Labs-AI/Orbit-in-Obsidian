@@ -4,7 +4,7 @@ import {
   checkAttachments,
   resolveAnswerLimit,
   validateThinkingLevel,
-} from "../../../src/modules/model/index.ts";
+} from "../../../src/modules/model/capabilities.ts";
 import { projectCatalogue } from "../../../src/shared/model/catalogue.ts";
 import { SAMPLE_MODELS } from "./fixtures.ts";
 

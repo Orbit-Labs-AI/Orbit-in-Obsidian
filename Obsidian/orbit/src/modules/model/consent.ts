@@ -12,14 +12,14 @@ function disclosureOf({ handle, name, providerName, destination }: Plan, price: 
   const place = destination.replace("https://", ""), label = handle.accountLabel, care = cares[handle.providerId];
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
-    ? `每 100 万个 Token（一小段文字），读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
+    ? `每个 Token 是一小段文字。每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
     : "Orbit 不知道它的价格，所以每月费用上限管不到它。";
   const en = known
-    ? `about $${price.read} for a million tokens (small pieces of text) read and $${price.written} for a million written${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
+    ? `Each token is a small piece of text. A million tokens cost about $${price.read} to read and $${price.written} to write${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
     : "Orbit knows no price for it, so the limit for a month doesn't cover it.";
   return {
-    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费：${zh}${care?.zh ?? ""}`,
-    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays: ${en}${care?.en ?? ""}`,
+    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费。${zh}${care?.zh ?? ""}`,
+    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays. ${en}${care?.en ?? ""}`,
   };
 }
 

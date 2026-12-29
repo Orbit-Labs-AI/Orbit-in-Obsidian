@@ -3,11 +3,12 @@ import { test, type TestContext } from "node:test";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listModels, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { STREAM_WINDOW_BYTES } from "../../../src/shared/model/exchange.ts";
+import { formats } from "../../../src/modules/model/transport.ts";
+import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
@@ -58,8 +59,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
   await press(updateSettings, { for: "device", set: { "model.month-limit": month } });
   await press(updateSettings, { for: "person", set: { "model.longest-answer": longest } });
   const ask = async (seal?: string) => (await world.finish(here.orbit.me.call(status, { ...(seal !== undefined && { seal }) }))).out;
-  const { terms } = await ask();
-  ok(terms);
+  const { terms: before } = await ask(), terms = before!;
   const agree = async (input: { readonly account: typeof account; readonly model: string; readonly notice: string }) => {
     const preview = await world.finish(here.orbit.me.call(createConsent, input, { dry: true }));
     ok(preview.plan);
@@ -140,11 +140,46 @@ test("nothing is opened on terms that no longer hold, and a provider that the pr
   await it.begun();
   await it.press(updateSettings, { for: "person", set: { "model.longest-answer": 2_000 } });
   await rejects(it.begun(), code("changed"));
-  const anthropic = await open(t, { provider: "anthropic", model: "anthropic/claude-opus-5-6" });
-  deepStrictEqual(await anthropic.world.finish(anthropic.got.door!.terms({}, new AbortController().signal)), anthropic.terms);
-  const openai = await open(t, { provider: "openai", model: "openai/gpt-5.4" });
-  deepStrictEqual(await openai.world.finish(openai.got.door!.terms({}, new AbortController().signal)), openai.terms);
-  deepStrictEqual([silent, it, anthropic, openai].map(one => one.providers.answers.length), [0, 0, 0, 0]);
+  deepStrictEqual([silent, it].map(one => one.providers.answers.length), [0, 0]);
+});
+
+test("status, the list and the door agree on what this build can send, and a yes leads to an open door at every provider", { tags: ["model.why-not", "model.disclosure"] }, async t => {
+  for (const [provider, model] of [["anthropic", "anthropic/claude-opus-5-6"], ["google", NEON.model], ["openai", "openai/gpt-6.3-astra"]] as const) {
+    const it = await open(t, { provider, model, consent: false });
+    const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {})), state = await it.ask(), door = () => it.world.finish(it.got.door!.terms({}, new AbortController().signal));
+    const listed = out.models.find(one => one.model === model)!;
+    deepStrictEqual([listed.blocked, state.blocked?.why], [null, "consent"], model);
+    await rejects(door(), code("consent"));
+    ok(formats[SUPPORTED_WORKER_ROUTES.find(one => one.provider === provider)!.api]);
+    await it.agree({ account: it.account, model, notice: it.terms.notice });
+    deepStrictEqual(await door(), it.terms);
+  }
+});
+
+test("an account that is removed and added again with the same provider, name and key is another account and needs a yes of its own", { tags: ["model.disclosure", "auth.remove-account"] }, async t => {
+  const it = await open(t), terms = it.terms;
+  await it.press(deleteAccount, { account: it.account });
+  await it.settle();
+  strictEqual((await it.ask(terms.seal)).blocked?.why, "account-gone");
+  const { account } = await it.world.finish(it.got.entry!.connect({ provider: "google", label: "Own key", key: sampleKeys.google }, { caller: it.here.orbit.me, press: it.here.orbit.press() }));
+  ok(account !== it.account);
+  strictEqual((await it.ask()).blocked?.why, "account-gone");
+  await it.press(chooseAccount, { account });
+  strictEqual((await it.ask()).blocked?.why, "consent");
+  strictEqual((await it.ask(terms.seal)).blocked?.why, "changed");
+  await rejects(it.begun(), code("changed"));
+});
+
+test("thinking fits into what is left of an answer on every turn, with room for words, and stops when there is none", { tags: ["model.longest-answer", "model.thinking"] }, async t => {
+  const it = await open(t, { model: "google/gemini-2.5-pro", longest: 16_000 }), run = await it.begun();
+  const body = bodyOf(16_000, { generationConfig: { maxOutputTokens: 16_000, thinkingConfig: { includeThoughts: true, thinkingBudget: 32_768 } } });
+  const sent: unknown[] = [];
+  for (const written of [13_000, 1_500]) sent.push((await answered(it, { ...run, send: () => run.send({ body }) }, id => known(id, { written, cost: 10 }))).parsed.generationConfig);
+  deepStrictEqual(sent, [[16_000, 14_976], [3_000, 1_976]].map(([maxOutputTokens, thinkingBudget]) => ({ maxOutputTokens, thinkingConfig: { includeThoughts: true, thinkingBudget } })));
+  run.send({ body });
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length], [["answer-full"], 2]);
+  strictEqual(it.rows().reduce((sum, row) => sum + row.written, 0), 14_500);
 });
 
 test("a request of another kind than the one that was opened isn't sent and costs nothing", { tags: ["model.disclosure", "model.longest-answer"] }, async t => {

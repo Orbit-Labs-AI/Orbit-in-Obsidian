@@ -9,7 +9,7 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { accountFacts } from "../../../src/contracts/model.ts";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
-import { catalogue, facts, opus, own, work } from "./pi.ts";
+import { catalogue, facts, googleWork, opus, own, work } from "./pi.ts";
 
 const piModels = [...Object.values(ANTHROPIC_MODELS), ...Object.values(GOOGLE_MODELS), ...Object.values(OPENAI_MODELS)];
 const plan = (more: Partial<Facts> = {}, wanted: Wanted = {}) => selection(facts(more)).plan(wanted);
@@ -134,9 +134,29 @@ test("the shown address is where Pi itself would send, for every model", { tags:
   }
 });
 
+test("where this build has no route, status and list say so before anybody is asked for an account", { tags: ["model.why-not"] }, () => {
+  for (const accounts of [[], [work]]) {
+    const found = plan({ routes: [], accounts, payers: [] });
+    ok("why" in found);
+    strictEqual(found.why, "unsupported-provider");
+    match(found.says.en, /can't answer with Claude Opus 5\.6 of Anthropic yet/);
+    deepStrictEqual([...new Set(selection(facts({ routes: [], accounts, payers: [] })).models().map(({ blocked }) => blocked?.why))], ["unsupported-provider"]);
+  }
+});
+
+test("thinking at Google needs room for an answer, and a limit without it is refused with what to choose", { tags: ["model.longest-answer", "model.thinking"] }, () => {
+  const google = { accounts: [googleWork], payers: [{ provider: "google", account: work.account, label: work.label }] }, model = "google/gemini-2.5-pro";
+  const found = plan({ ...google, longest: 1_535 }, { model, level: "high" });
+  ok("why" in found && found.why === "hard-output-limit-unsupported");
+  match(found.says.en, /With thinking on, choose 0 or at least 1536 tokens/);
+  match(found.says.zh, /开着思考时.*0.*1536/);
+  strictEqual(why({ ...google, longest: 1_536 }, { model, level: "high" }), null);
+  strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
+});
+
 test("a model without a known address releases nothing", { tags: ["model.disclosure"] }, () => {
   const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "somewhere-else" })) }));
-  strictEqual(why({ catalogue: { ...catalogue, providers } }), "no-address");
+  strictEqual(why({ catalogue: { ...catalogue, providers } }), "unsupported-provider");
 });
 
 test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {

@@ -3,6 +3,7 @@ import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
 import { minEnforcedOutputTokens } from "./capabilities.ts";
 import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
+import type { SupportedWorkerRoute } from "../../shared/model/exchange.ts";
 import type { AccountInput, ModelCapability, ResolvedModelHandle } from "./types.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
@@ -10,6 +11,7 @@ export interface Payer { readonly provider: string; readonly account: AccountFac
 export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
   readonly catalogue: CatalogueSnapshot;
+  readonly routes: readonly SupportedWorkerRoute[];
   readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
   readonly payers: readonly Payer[];
@@ -87,7 +89,7 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
   };
 }
 
-export function selection({ catalogue, accounts, choice, payers, longest }: Facts) {
+export function selection({ catalogue, routes, accounts, choice, payers, longest }: Facts) {
   const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
   const usable = "why" in verified ? [] : verified;
   const inputs = usable.map(({ account, provider, label, method, state, revision }): AccountInput => ({
@@ -115,10 +117,12 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
   };
 
   const planFor = (model: ModelCapability, wanted: Wanted, level: string | undefined): Plan | Blocked => {
+    const address = addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
+    if (!address || !model.maxTokens || !routes.some(one => one.provider === model.providerId && one.api === model.api && one.methods.includes("api-key"))) {
+      return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
+    }
     const payer = payerOf(model.providerId);
     if ("why" in payer) return payer;
-    const address = addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
-    if (!address) return blockedBy("no-address", `Orbit 不知道 ${model.name} 的地址，所以不会发送。`, `Orbit doesn't know the address of ${model.name}, so nothing is sent.`);
     const found = adapter.resolveSelection({
       providerId: model.providerId, modelId: model.id, accountId: payer.account, expectedModelType: "chat", expectedAccountRevision: payer.revision,
       thinkingLevel: level as PiThinkingLevel | undefined, attachments: Array.from({ length: pictures }, () => ({ kind: "image", messageIndex: 0 })), requestBytes: bytes,
@@ -126,13 +130,13 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
     });
     if (!found.ok) {
       if (found.code === "hard-output-limit-unsupported") {
-        const min = minEnforcedOutputTokens(model, level as PiThinkingLevel | undefined);
-        if (min > 1 && longest > 0 && longest < min) {
-          return min === 16
-            ? blockedBy(found.code, "这个模型的一次回答上限请选择 0（由模型决定），或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model (0 lets the model decide).")
-            : blockedBy(found.code, `这个模型开启思考时，一次回答上限请选择 0（由模型决定），或者至少 ${min} 个 Token。`, `With thinking on, choose 0 or at least ${min} tokens for this model (0 lets the model decide).`);
-        }
-        return blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
+        const least = minEnforcedOutputTokens(model, level as PiThinkingLevel | undefined);
+        const thinks = least > minEnforcedOutputTokens(model);
+        return longest < least
+          ? blockedBy(found.code,
+            `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
+            `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
+          : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
       }
       return { why: found.code, says: found.text };
     }

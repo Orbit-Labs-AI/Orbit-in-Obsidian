@@ -18,6 +18,7 @@ export default implement(authModule, context => {
   const blocked = () => context.has(secrets) ? null : noKeychain;
   const staying = (look: Look) => [...look.all(accounts)].filter(({ state }) => state !== "leaving");
   const gone = (): never => { throw new Refusal("gone", checkAccount.refuses.gone); };
+  const neverUsed = (revision: number, now: string) => Math.max(revision + 1, Date.parse(now));
   const present = (look: Look, account: AccountKey) => {
     const row = look.get(accounts, account);
     return row && row.state !== "leaving" ? row : gone();
@@ -88,7 +89,7 @@ export default implement(authModule, context => {
         const row = present(tx, account);
         tx.change(accounts, account, {
           ...(label !== undefined && { label: named(tx, row.provider, label, account) }),
-          ...(newKey && { state: "missing", revision: row.revision + 1, checked: null, trouble: null }),
+          ...(newKey && { state: "missing", revision: neverUsed(row.revision, tx.now), checked: null, trouble: null }),
         });
       },
       checkAccount: {
@@ -102,7 +103,7 @@ export default implement(authModule, context => {
           if (found === "changed" || row.revision !== revision || latest.get(account) !== ticket) return now();
           if (found === "ready" || found === "refused") tx.change(accounts, account, { state: found, checked: tx.now, trouble: null });
           else if (found === "missing" || found === "another") {
-            tx.change(accounts, account, { state: "missing", checked: null, trouble: null, ...(row.state !== "missing" && { revision: revision + 1 }) });
+            tx.change(accounts, account, { state: "missing", checked: null, trouble: null, ...(row.state !== "missing" && { revision: neverUsed(revision, tx.now) }) });
           } else if (found !== "keychain" && (row.state === "ready" || row.state === "refused")) return { state: row.state, blocked: troubleWith(row, found) };
           else tx.change(accounts, account, { state: "unchecked", trouble: found });
           return now();

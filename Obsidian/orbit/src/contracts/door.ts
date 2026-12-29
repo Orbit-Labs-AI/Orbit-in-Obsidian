@@ -3,7 +3,9 @@ import type { Terms } from "./model.ts";
 
 export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
 export const accountFacts = shape({
-  account: key("account"), provider: text(80), label: text(60), method: one(["api-key"]), state: one(accountStates), revision: whole(1, Number.MAX_SAFE_INTEGER),
+  account: key("account", { zh: "哪个账号；移除之后，同一个编号和版本不会再给别的密钥", en: "Which account; once removed, its key and revision together never stand for another key" }),
+  provider: text(80), label: text(60), method: one(["api-key"]), state: one(accountStates),
+  revision: whole(1, Number.MAX_SAFE_INTEGER, { zh: "背后的密钥一变就换成更大的、从未用过的数", en: "Whenever the key behind it changes, a higher number that was never used" }),
 });
 export type AccountFacts = Of<typeof accountFacts>;
 
