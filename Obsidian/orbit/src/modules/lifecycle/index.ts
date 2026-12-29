@@ -114,7 +114,7 @@ export default implement(lifecycleModule, async context => {
             await save(state, destination);
             if (await proof(vault, path) !== evidence) return "changed";
           }
-          if (await vault.move(path, destination)) return "applied";
+          if (await vault.move(path, destination, { links: "stay" })) return "applied";
         }
         return "blocked";
       };
