@@ -8,9 +8,9 @@ export function addWords(to: Partial<Record<typeof fields[number], number>>, not
   for (const key of fields) if (note[key] !== undefined) to[key] = (to[key] ?? 0) + note[key]!;
 }
 
-function keepLargest(notes: Record<string, NoteDay>, rest: DayCount["rest"] | undefined) {
+export function keepLargest(notes: Record<string, NoteDay>, rest: DayCount["rest"] | undefined) {
   const all = Object.keys(notes);
-  if (all.length <= limits.notes) return;
+  if (all.length <= limits.notes) return rest;
   all.sort((a, b) => sizeOf(notes[b]!) - sizeOf(notes[a]!) || (a < b ? -1 : a > b ? 1 : 0));
   const smaller = { notes: 0, ...rest };
   for (const key of all.slice(limits.notes)) {

@@ -125,7 +125,7 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   return {
     from, to, who: scope, before: previous ? { from: previous[0]!.day, to: previous.at(-1)!.day } : null,
     figures: figuresOf(metrics, rows, previous, daily, unavailable),
-    coverage: { ...covered, people, says },
+    coverage: { ...covered, ...writing.hasGit && covered.history === "none" && { history: "elsewhere" as const }, people, says },
     ...showPeople && group && { people: group.people },
     ...daily && { days: list },
     ...want.includes("now") && { now: standing(told, now, own ? here?.vault : null) },

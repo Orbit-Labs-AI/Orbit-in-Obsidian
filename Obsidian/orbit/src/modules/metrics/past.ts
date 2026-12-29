@@ -36,7 +36,7 @@ async function privateWriting(eye: Eye, local: Counting) {
 function describe(commit: VaultCommit, context: Context, scope: Scope, eye: Eye, hidden: Map<Day, Set<string>>): GitCommit | undefined {
   const team = context.workspace.kind === "team";
   if (!commit.changes.length || team && /^docs\(backup\):/.test(commit.message)) return;
-  const author: VaultCommit["author"] & { person?: string; local?: boolean } = commit.author;
+  const { author } = commit;
   const person = !team || author.local ? context.me : author.person ?? null;
   const named = typed(commit.message), changes: GitChange[] = [], day = localDay(commit.at) as Day;
   const privateNotes = person === context.me ? hidden.get(day) : undefined;
@@ -78,7 +78,7 @@ export async function* countHistory(context: Context, local: Counting | undefine
     if (after === head) { local.history = "read"; return none; }
     const hidden = await privateWriting(turn, local), commits: GitCommit[] = [];
     const collect = async () => {
-      for await (const commit of await history.commits(head, after, signal)) {
+      for await (const commit of history.commits(head, after, signal)) {
         signal.throwIfAborted();
         const metadata = describe(commit, context, scope, turn, hidden);
         if (metadata) commits.push(metadata);
@@ -96,7 +96,7 @@ export async function* countHistory(context: Context, local: Counting | undefine
     yield report(0, count);
     for (let start = 0; start < ids.length; start += 1024) {
       const wanted = ids.slice(start, start + 1024), contents: [string, ArrayBuffer | null][] = [], move: ArrayBuffer[] = [];
-      for await (const bytes of await history.contents(wanted, signal)) {
+      for await (const bytes of history.contents(wanted, signal)) {
         signal.throwIfAborted();
         const buffer = bytes && bytes.byteLength <= 1_048_576 ? Uint8Array.from(bytes).buffer : null;
         if (buffer) move.push(buffer);

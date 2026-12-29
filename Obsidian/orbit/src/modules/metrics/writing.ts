@@ -90,7 +90,7 @@ function larger(a: NoteDay | undefined, b: NoteDay) {
 
 function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map<string, Set<string>>) {
   const authors = new Map<string, Writing>(), git = new Map<Writing, Notes>();
-  const outside = new Map<string, { owner: Writing; note: NoteDay }>();
+  const outside = new Map<string, { owner: Writing; note: NoteDay }>(), gitFiles = new Map<Writing, number>();
   for (const row of rows) {
     let author = authors.get(row.person);
     if (!author) {
@@ -101,7 +101,8 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
     if (row.from !== "git") author.counted = true;
     if (row.rest) measure(values, row.rest, row.rest.notes);
     if (row.changes) add(values, "metrics.changes", row.changes);
-    if (row.attachments) add(values, "metrics.attachments", row.attachments);
+    if (row.attachments && row.from === "git") gitFiles.set(author, (gitFiles.get(author) ?? 0) + row.attachments);
+    else if (row.attachments) add(values, "metrics.attachments", row.attachments);
     if (row.commits) add(values, "metrics.commits", row.commits);
     if (row.arrived && rows.length === 1) {
       const { notes, words, cut } = row.arrived;
@@ -137,6 +138,7 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
       if (categories.some(([kind]) => kind !== "outside" && (own[kind] !== undefined || own[`${kind}Cut`] !== undefined))) notes.set(key, combine(notes.get(key), own));
     }
   }
+  for (const [{ values }, files] of gitFiles) values["metrics.attachments"] = Math.max(values["metrics.attachments"] ?? 0, files);
   for (const [owner, notes] of git) for (const [key, note] of notes) owner.notes.set(key, larger(owner.notes.get(key), note));
   for (const { notes } of authors.values()) {
     for (const [key, note] of notes) {
@@ -156,17 +158,18 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
 export function writingOf(records: Iterable<DayCount>, scope: Scope) {
   const days = new Map<Day, Map<string, Writing>>(), last = new Map<string, Day>(), imported = new Map<string, Set<string>>();
   const estimated = new Set<Day>(), gaps: [Day, Day][] = [];
-  let from: Day | null = null, previous: Day | null = null;
+  let from: Day | null = null, previous: Day | null = null, hasGit = false;
   for (const [day, rows] of Map.groupBy(entries(records, scope), row => row.day)) {
     const authors = countDay(rows, day, last, imported);
     days.set(day, authors);
     if (scope.who !== "everyone" && !authors.has(scope.who)) continue;
     const ours = scope.who === "everyone" ? rows : rows.filter(row => row.person === scope.who);
+    hasGit ||= ours.some(row => row.from === "git");
     from ??= day;
     if (ours.some(row => row.estimated)) estimated.add(day);
     if (previous && ours.every(row => row.since)) gaps.push([previous, day]);
     previous = day;
   }
   const covered = (day: string) => !!from && day >= from && !gaps.some(([start, end]) => start < day && day < end);
-  return { days, from, covered, estimated, imported };
+  return { days, from, covered, estimated, imported, hasGit };
 }

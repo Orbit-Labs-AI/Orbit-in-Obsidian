@@ -4,6 +4,7 @@ import { files, filesChanged, leaving, type Context, type Day, type FileChange, 
 import { localDay } from "../../shared/day.ts";
 import type { Here, HereDays } from "./here.ts";
 import { Scope, titleOf } from "./scope.ts";
+import { keepLargest } from "./update.ts";
 import { Counter } from "./worker.ts";
 
 const writer = (origin: Origin): Observation["by"] => origin.is === "orbit" && origin.by.agent ? "agent" : origin.is;
@@ -23,6 +24,11 @@ export async function saveDays(caller: Speaker, rows: readonly Daily[], sharing:
     };
     for (const { apart: privacy, ...row } of rows) {
       if (privacy !== apart) continue;
+      if (Object.keys(row.notes).length > limits.notes) {
+        const notes = { ...row.notes }, rest = keepLargest(notes, row.rest)!;
+        row.notes = notes;
+        row.rest = rest;
+      }
       const bytes = JSON.stringify(row).length + 1;
       if (size + bytes > 490_000 || batch.length === limits.atOnce) await send();
       batch.push(row);
