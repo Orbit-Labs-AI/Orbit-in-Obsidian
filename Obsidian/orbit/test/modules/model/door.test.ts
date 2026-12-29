@@ -1063,6 +1063,70 @@ test("a full worker pool holds a question until a worker is free, reads the list
   strictEqual(it.rows().length, 1, "one exchange is recorded");
 });
 
+test("one caller cancelling the shared list read never refuses another caller", { tags: ["model.choose", "model.why-not"] }, async t => {
+  const it = await open(t, { maxActive: 1 });
+  await it.here.close();
+  it.fake.register("held", () => {});
+  const hold = new AbortController();
+  it.fake.service.start("held", hold.signal);
+  await it.begin();
+  const door = it.got.door!, sigA = new AbortController(), sigB = new AbortController(), listedBefore = it.fake.started.filter(id => id === "alphaino").length;
+  const first = door.terms({}, sigA.signal);
+  first.catch(() => undefined);
+  await it.world.run(it.world.now + 100);
+  const listing = it.here.orbit.me.call(status, {}), joining = door.terms({}, sigB.signal);
+  await it.world.run(it.world.now + 100);
+  sigA.abort();
+  await it.world.run(it.world.now + 20);
+  hold.abort();
+  const [seen, terms] = await it.world.finish(Promise.all([listing, joining]));
+  strictEqual(seen.out.blocked, null, "the joining status is not refused");
+  ok(terms, "the joining caller still receives its terms");
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, listedBefore + 1, "the shared list is read once");
+});
+
+test("a pre-aborted caller neither starts a worker nor refuses a healthy caller in the same tick", { tags: ["model.choose", "model.why-not"] }, async t => {
+  const it = await open(t, { maxActive: 2 });
+  await it.here.close();
+  await it.begin();
+  const door = it.got.door!, started = it.fake.started.filter(id => id === "alphaino").length;
+  const sigA = new AbortController();
+  sigA.abort();
+  let aDone = false, aError: unknown;
+  door.terms({}, sigA.signal).then(() => { aDone = true; }, error => { aDone = true; aError = error; });
+  const terms = await it.world.finish(door.terms({}, new AbortController().signal));
+  await it.world.run(it.world.now + 1_000);
+  strictEqual(aDone, true, "the pre-aborted caller ends at once");
+  ok(aError instanceof Refusal, "the pre-aborted caller is cancelled");
+  ok(terms, "the healthy caller in the same tick receives terms");
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, started + 1, "the list worker starts once");
+});
+
+test("a caller joining a shared list read can cancel without waiting for the read", { tags: ["model.choose", "model.why-not"] }, async t => {
+  const it = await open(t, { maxActive: 1 });
+  await it.here.close();
+  it.fake.register("held", () => {});
+  const hold = new AbortController();
+  it.fake.service.start("held", hold.signal);
+  await it.begin();
+  const door = it.got.door!, sigA = new AbortController(), sigB = new AbortController();
+  const first = door.terms({}, sigA.signal);
+  first.catch(() => undefined);
+  await it.world.run(it.world.now + 100);
+  let bDone = false, bError: unknown;
+  door.terms({}, sigB.signal).then(() => { bDone = true; }, error => { bDone = true; bError = error; });
+  await it.world.run(it.world.now + 100);
+  strictEqual(bDone, false, "the joining caller waits while the pool is full");
+  sigB.abort();
+  await it.world.run(it.world.now + 10);
+  await new Promise(setImmediate);
+  strictEqual(bDone, true, "Cancel ends the joining caller's wait at once");
+  ok(bError instanceof Refusal, "Cancel refuses the joining caller");
+  sigA.abort();
+  hold.abort();
+  await it.world.run(it.world.now + 35_000);
+});
+
 test("a question that was turned away for want of credit marks its account until another one is answered", { tags: ["model.usage", "model.why-not"] }, async t => {
   const it = await open(t), one = await it.begun(), usedUp = async () => (await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.map(({ usedUp }) => usedUp);
   const usage = async () => (await it.world.finish(it.here.orbit.me.call(listUsage, {}))).out;

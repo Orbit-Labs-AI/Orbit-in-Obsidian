@@ -65,6 +65,17 @@ async function invalidKey(out: NetAnswer["out"]): Promise<boolean> {
 }
 
 const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模型的请求已经结束。", en: "The request to the model has ended." });
+function stoppedWhen<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    void work.catch(() => undefined);
+    return Promise.reject(ended("stopped"));
+  }
+  const watched = AbortSignal.any([signal]);
+  return new Promise<T>((resolve, reject) => {
+    watched.onabort = () => { watched.onabort = null; reject(ended("stopped")); };
+    work.then(value => { watched.onabort = null; resolve(value); }, error => { watched.onabort = null; reject(error); });
+  });
+}
 /** What a request rests on has changed since it was read. */
 const again = ended("changed");
 type Owned = ReturnType<typeof belongsTo>;
@@ -144,7 +155,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands, cho
     return { terms: terms!, plan: plan! };
   };
   const find = async (wanted: Wanted & { readonly seal?: string }, signal: AbortSignal) => {
-    const all = await known(wanted, signal);
+    const all = await stoppedWhen(known(wanted, signal), signal);
     if (signal.aborted) throw ended("stopped");
     return { all, ...allowed(stands(context, all, wanted)) };
   };
