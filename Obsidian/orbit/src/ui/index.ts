@@ -2,7 +2,7 @@
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
-export { modOf, screens, viewType, type Host, type ModKey, type Screens } from "./host.ts";
+export { modOf, screens, viewType, type Host, type MarginOwner, type ModKey, type NoteMargin, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
 export { linkAddress, readLink } from "./shell/links.ts";
 export { claimKeys } from "./layers.ts";
@@ -10,6 +10,7 @@ export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export { Contribution } from "./contribution.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
+export type { MarginCard, MarginContent } from "./parts/margin/margin.ts";
 export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
