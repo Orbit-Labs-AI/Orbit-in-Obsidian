@@ -400,6 +400,19 @@ test("retrying box.again after failure reuses or settles the prior again sending
   bench.program.terms = baseTerms;
 });
 
+test("closing the stay while posting a new turn still stops dispatch and keeps the posted words recoverable", { tags: ["mention.ask", "mention.unasked"] }, async t => {
+  const closeStay = new AbortController();
+  const { bench, me, show, write, press } = await chatBox(t, here, {
+    staySignal: closeStay.signal,
+    onWrite: async run => { await run(); closeStay.abort(); },
+  });
+  await show();
+  press();
+  assert.deepEqual(await write("How many?"), { failed: me.say(whyNot("closed")) });
+  assert.equal(bench.program.runs.length, 0);
+  assert.deepEqual([...me.all(sendings)].map(row => row.source), [source]);
+});
+
 test("aborting stay right after storing an again sending halts before dispatch and clears the sending", { tags: ["mention.ask", "mention.unasked"] }, async t => {
   const closeStay = new AbortController();
   const { bench, me, show, write, press, box, win } = await chatBox(t, here, { staySignal: closeStay.signal });

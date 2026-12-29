@@ -29,7 +29,7 @@ class Window extends Bench {
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
       { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
     ] });
-    const bench = this, seat = { host: host ?? { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
+    const bench = this, seat = { host: host ?? { language: state("en" as const) }, pressed: () => bench.orbit.press(), stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
     const { device } = this, setup = device.setup.bind(device);
     device.setup = () => { const has = setup(); return { ...has, services: [...has.services ?? [], offer(screens, seat)] }; };
   }
@@ -159,6 +159,26 @@ test("a press before the line has shown its terms writes nothing; once they stan
   assert.deepEqual(bench.asker.terms(), bench.terms);
   assert.ok("done" in await send(bench.asker.terms()));
   assert.equal(bench.program.runs.length, 1);
+});
+
+test("replacing the composer with a reply field after posting keeps the approved request", { tags: ["mention.ask"] }, async t => {
+  const { win, host, dispose } = domHost();
+  t.after(dispose);
+  const bench = await new Window(1, host).open(), pick = await bench.pick("@AlphainO");
+  const text = "@AlphainO boats?", element = win.document.createElement("div"), strip = win.document.createElement("div");
+  win.document.body.append(element);
+  element.append(strip);
+  let replace = (): void => {};
+  const { send } = startOn(bench.orbit.me, NOTE, () => { replace(); element.remove(); }, {
+    fileOf: bench.asks.fileOf,
+    bind: field => bench.asker.box.send(element, { own: end => replace = end }, field),
+  });
+  bench.list.strip!([pick], strip, () => {}, { text, picks: [pick], lapsed: [] });
+  await bench.pass();
+  element.dispatchEvent(new win.Event("click", { bubbles: true }));
+  const result = await bench.soon(send(text, { key: "posted", picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
+  assert.deepEqual(result, { done: true, made: commentOf("posted") });
+  assert.deepEqual([element.isConnected, bench.said(), bench.program.runs.length, bench.stored()], [false, [text], 1, 0]);
 });
 
 test("a second Send of the same draft while the first is leaving is refused in words", { tags: ["mention.ask"] }, async () => {
