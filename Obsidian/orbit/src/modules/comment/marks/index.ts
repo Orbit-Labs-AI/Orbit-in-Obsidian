@@ -72,11 +72,12 @@ export function noteMarksOf(context: Context, need: MarksNeed): NoteMarksCode {
       };
       const afresh = () => { base = null; steps = []; held = new Map(); };
       const typed = (changed: readonly NoteSpan[], step?: NoteEditStep) => {
-        /** A change from the disk replaces the whole note in one step, which then says nothing of where the words went. */
-        const follows = step && !changed.some(({ from, to }) => from === 0 && to === host.length);
+        const follows = step && step.origin !== "disk" && !changed.some(({ from, to }) => from === 0 && to === host.length);
         if (follows && base) steps.push(step);
         else { afresh(); marks = null; }
-        if (!context.signal.aborted) context.work.after(follows ? REST_MS : 0, resting, look);
+        if (context.signal.aborted) return;
+        if (step?.origin === "disk") look();
+        else context.work.after(follows ? REST_MS : 0, resting, look);
       };
       const forget = () => {
         stopTyping?.();
