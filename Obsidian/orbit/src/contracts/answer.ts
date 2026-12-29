@@ -50,7 +50,7 @@ const states = {
 } as const;
 const says = shape({ zh: text(4_000), en: text(4_000) });
 const author = shape({ id: text(200), model: orNull(text(400)), session: orNull(text(200)) });
-const inverse = either(shape({ act: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200) }));
+const inverse = either(shape({ act: text(400), plan: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200), original: list(passage, 200) }));
 export type Inverse = Of<typeof inverse>;
 const content = { inverse: maybe(orNull(inverse)), text: text(LONGEST), whole: flag(), state: one(states), agent: author, session: text(80), drew: flag() };
 

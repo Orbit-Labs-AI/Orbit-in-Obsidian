@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dropAnswer } from "../../../src/contracts/answer.ts";
+import { deleteComment } from "../../../src/contracts/comment.ts";
 import { TASK } from "./bench.ts";
 import { Desk, refused, SECRET, TEXT } from "./desk.ts";
 import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
 
-const tags = ["agent.once", "agent.answer-in-note"];
 const places = ["comment", "task", "below", "instead"] as const;
 
 async function ready(place: typeof places[number], undo: boolean) {
@@ -38,7 +38,7 @@ async function ready(place: typeof places[number], undo: boolean) {
 
 for (const place of places) for (const undo of [false, true]) {
   const label = (undo ? "Undo" : "place") + " " + place;
-  test(`${label}: cut power after each step from the first durable write`, { tags }, async () => {
+  test(`${label}: cut power after each step from the first durable write`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
     for (let left = !undo && place !== "instead" ? 4 : 0; left < 80; left++) {
       const { desk, sent, act, count, check } = await ready(place, undo);
       desk.device.fuse.left = left;
@@ -58,7 +58,7 @@ for (const place of places) for (const undo of [false, true]) {
     assert.fail("the walk did not finish");
   });
 
-  test(`${label}: fail each disk step once, without restarting`, { tags }, async () => {
+  test(`${label}: fail each disk step once, without restarting`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
     for (let step = 1; step < 80; step++) {
       const { desk, act, count, check } = await ready(place, undo);
       const { disk, local, fuse } = desk.device, at = fuse.used + step;
@@ -78,7 +78,7 @@ for (const place of places) for (const undo of [false, true]) {
   });
 }
 
-for (const record of ["requests", "answers"]) test(`a failed ${record} receipt cannot give a second press or discard`, { tags }, async () => {
+for (const record of ["requests", "answers"]) test(`a failed ${record} receipt cannot give a second press or discard`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const { desk, sent, act, count, check } = await ready("below", false), disk = desk.device.local, write = disk.write.bind(disk);
   let failed = false;
   disk.write = async (path, text) => {
@@ -96,7 +96,7 @@ for (const record of ["requests", "answers"]) test(`a failed ${record} receipt c
 
 for (const place of ["below", "instead"] as const) for (const undo of [false, true]) {
   for (const moment of ["decided", "replaced"] as const) for (const power of [false, true]) {
-    test(`${undo ? "Undo" : "place"} ${place}: ${power ? "power cut" : "write failed"} at the page's ${moment} step`, { tags }, async () => {
+    test(`${undo ? "Undo" : "place"} ${place}: ${power ? "power cut" : "write failed"} at the page's ${moment} step`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
       const { desk, act, check } = await ready(place, undo);
       let hit = false;
       desk.notes.meanwhile = step => {
@@ -115,7 +115,38 @@ for (const place of ["below", "instead"] as const) for (const undo of [false, tr
   }
 }
 
-test("Undo cannot claim a removal that only the editor accepted", { tags }, async () => {
+test("an old Undo refuses to claim a comment that another action already removed", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), sent = await desk.ask(await desk.question());
+  const old = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), [answer] = desk.by(TEXT);
+  assert.ok(old && answer);
+  await desk.soon(desk.orbit.me.call(deleteComment, { comment: answer.comment }, { expect: answer.$.revision, press: desk.orbit.press() }));
+  await assert.rejects(desk.soon(old(desk.orbit.press())));
+  assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});
+
+for (const undo of [false, true]) test(`a closed pane does not prove an unsaved ${undo ? "Undo" : "answer"}`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.notes.open(NOTE);
+  const sent = await desk.askNote();
+  if (undo) await desk.go();
+  const takeBack = undo && await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  let closed = false;
+  desk.notes.meanwhile = moment => {
+    if (closed || moment !== "decided") return;
+    closed = true;
+    desk.notes.files.set(NOTE, (undo ? DONE : NOW).replace("Nobody", "Somebody"));
+    desk.notes.panes = () => [];
+  };
+  if (takeBack) await assert.rejects(desk.soon(takeBack(desk.orbit.press()), 30_000));
+  else await desk.go();
+  await desk.pass(40_000);
+  assert.ok(closed);
+  assert.equal(desk.count(), Number(undo));
+  assert.equal(desk.became(sent)?.state, undo ? "placed" : "kept");
+  if (!undo) assert.equal(desk.became(sent)?.text, TEXT);
+});
+
+test("Undo cannot claim a removal that only the editor accepted", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open();
   desk.notes.open(NOTE);
   const sent = await desk.askNote();
@@ -135,7 +166,7 @@ test("Undo cannot claim a removal that only the editor accepted", { tags }, asyn
   assert.match(desk.text, /Somebody/);
 });
 
-for (const how of ["below", "instead"] as const) for (const pane of [false, true]) test(`Undo never follows a pre-existing twin (${how}, open: ${pane})`, { tags }, async () => {
+for (const how of ["below", "instead"] as const) for (const pane of [false, true]) test(`Undo never follows a pre-existing twin (${how}, open: ${pane})`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open();
   desk.words = "Approved.";
   desk.notes.files.set(NOTE, NOW + "\n# Another\n\nApproved.\n\nNobody has paid yet.\n");
@@ -153,7 +184,7 @@ for (const how of ["below", "instead"] as const) for (const pane of [false, true
   assert.equal(await undo(), null);
 });
 
-test("a private replacement interrupted during a press always has just one warning", { tags }, async () => {
+test("a private replacement interrupted during a press always has just one warning", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const outcomes = new Set<string>();
   for (let left = 0; left < 60; left++) {
     const desk = await new NoteDesk(undefined, true).open(), read = await desk.secret();

@@ -269,6 +269,19 @@ test("one press takes the answer back out of the note and leaves what was typed 
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
 
+test("a tracked edit above the question leaves Undo at the very end of the note", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), before = "# Delta\n\nTwelve boats.\n\n" + LINE;
+  desk.notes.files.set(NOTE, before);
+  desk.notes.open(NOTE);
+  const sent = await desk.askNote();
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  assert.ok(undo);
+  desk.type("Twelve boats.", "Two boats.");
+  await desk.soon(undo(desk.orbit.press()));
+  assert.equal(desk.text, before.replace("Twelve boats.", "Two boats."));
+});
+
 test("an answer that somebody has worked on since stays: a press is refused in words, and Undo is offered no more", { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
   await desk.go();

@@ -1,7 +1,7 @@
 import type { Inverse, KeptAnswer } from "../../contracts/answer.ts";
-import { commentOf, createComment, replyTo, type CommentKey } from "../../contracts/comment.ts";
+import { commentOf, comments, createComment, replyTo, type CommentKey } from "../../contracts/comment.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
-import { undo, type Gesture, type Key, type Operation, type Speaker } from "../../kernel/index.ts";
+import { Refusal, undo, type Gesture, type Key, type Operation, type Speaker } from "../../kernel/index.ts";
 import { isNote, noteWay } from "./note.ts";
 
 export type Undo = (caller: Speaker) => Promise<Inverse>;
@@ -22,7 +22,11 @@ function saying<I>(operation: Operation<I, { readonly comment: CommentKey }>, in
     },
     async put(run) {
       const { out, act } = await run.call(operation, input, { key });
-      return { is: "written", answer: out.comment, ...act && { undo: async (caller: Speaker) => { await caller.call(undo, { act }, { dry: true }); return { act }; } } };
+      return { is: "written", answer: out.comment, ...act && { undo: async (caller: Speaker) => {
+        const { plan, would } = await caller.call(undo, { act }, { key: key + "/undo", dry: true });
+        if (!plan || !would?.some(c => c.in === comments.id && c.id === out.comment)) throw new Refusal("changed", { zh: "原评论已变，无法撤销", en: "The comment changed and cannot be taken back" });
+        return { act, plan: plan.seal };
+      } } };
     },
   };
 }
@@ -35,7 +39,7 @@ export function wayTo(request: RequestKey, { to, text, press, inverse }: Pick<Ke
       const past = await run.became(undo, key + "/undo");
       return past.is === "done" ? { is: "written", answer: null } : { is: past.is === "never" ? "never" : "unclear" };
     },
-    async put(run, _, press) { await run.call(undo, inverse, { key: key + "/undo", press }); return { is: "written", answer: null }; },
+    async put(run, _, press) { await run.call(undo, { act: inverse.act }, { key: key + "/undo", plan: inverse.plan, press }); return { is: "written", answer: null }; },
   };
   if (inverse) return noteWay(inverse, "", key + "/undo");
   if (!to) return null;

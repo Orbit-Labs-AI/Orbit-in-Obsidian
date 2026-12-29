@@ -3,12 +3,10 @@ import { getBlocks, keepIntent, patchNote, type NoteEdit, type NoteRefused, type
 import { digest, Refusal, type Key, type Speaker, type Words } from "../../kernel/index.ts";
 import type { Undo, Way } from "./ways.ts";
 
-const MOST = 200_000;
+const MOST = 200_000, SAVES = 5;
 const MOVED: ReadonlySet<string> = new Set(["changed", "unsure", "gone", "stale"]);
 const NOTHING_THERE: ReadonlySet<string> = new Set(["unsure", "gone", "no-note", "stale"]);
 const UNKNOWN: ReadonlySet<string> = new Set(["conflict", "reused", "no-note", "busy", "uncertain"]);
-
-const SAVES = 5;
 
 export type Passage = Pick<NotePlacement, "version" | "parts">;
 export const isNote = (to: Placement | null | undefined): to is NotePlacement => to?.how === "below" || to?.how === "instead";
@@ -30,13 +28,11 @@ async function standing(caller: Speaker, place: string, text: string): Promise<n
   const { out } = await caller.call(getBlocks, { file: fileOf(place), words, budget: MOST });
   return out.next === null ? out.blocks.reduce((sum, block) => sum + block.text.split(words).length - 1, 0) : Infinity;
 }
-/** The place was found by what it looks like. That is enough only while nothing else in the note reads the same. */
 async function hasNoTwin(caller: Speaker, { place }: NotePlacement, { parts }: Passage): Promise<boolean> {
   for (const { text } of parts) if (await standing(caller, place, text) === 1) return true;
   return false;
 }
 
-/** The heading over an uncertain place, or the block before it: the words alone don't tell which of two is meant. */
 async function overIt(caller: Speaker, { place }: NotePlacement, { version, parts: [first] }: Passage): Promise<string | null> {
   const { out } = await caller.call(getBlocks, { file: fileOf(place), budget: MOST });
   if (out.version !== version || !first) return null;
@@ -54,7 +50,6 @@ const candidatesOf = ({ detail }: Refusal): { readonly version: string | null; r
   return { version, all: refused.flatMap(({ candidates = [] }) => candidates) };
 };
 
-/** `over` is null for a certain place. Any other is only offered, and shown with what stands over it. */
 export interface Found extends Passage { readonly over: string | null }
 export async function passageAt(caller: Speaker, to: NotePlacement): Promise<Found | "gone" | "unsure"> {
   const file = fileOf(to.place);
@@ -74,7 +69,7 @@ export async function passageAt(caller: Speaker, to: NotePlacement): Promise<Fou
   return over === null ? "unsure" : { ...found, over };
 }
 
-const unsaved: Words = { zh: "回答已在打开的笔记中，但还没有存入文件", en: "The answer stands in the open note, but the file doesn’t have it yet" };
+const unsaved: Words = { zh: "还不能确认文件中是否已保存这次更改", en: "It is not clear whether the file saved this change" };
 const stays: Words = { zh: "回答写入之后，它或前后的段落有过修改，因此保留原样", en: "The answer, or the text around it, was changed after it was written, so it stays as it is" };
 const inWords = (error: unknown, moved?: Words): unknown => {
   if (!(error instanceof Refusal)) return error;
@@ -97,16 +92,15 @@ async function undoing(run: Speaker, file: string, { version: since, back }: Not
   const [first, twin] = texts.length && original.version === since ? matches(original.blocks, texts) : [];
   const left = side(original.blocks.slice(0, first)), right = side(original.blocks.slice((first ?? 0) + texts.length));
   return async caller => {
-    const { version, blocks } = await full(caller);
-    let edits = [...back];
-    if (version !== since) {
-      const [at, other] = first !== undefined && twin === undefined ? matches(blocks, texts) : [];
-      if (at === undefined || other !== undefined || !((left && side(blocks.slice(0, at)) === left) || (right && side(blocks.slice(at + texts.length)) === right))) throw new Refusal("changed", stays);
-      edits = blocks.slice(at, at + texts.length).map(({ at }, i) => i || only!.do === "remove" ? { do: "remove", at } : { ...only!, at });
-    }
-    const inverse = { file, since: version, edits };
-    try { await caller.call(patchNote, { ...inverse, dryRun: true }); return inverse; }
-    catch (error) { throw inWords(error, stays); }
+    const check = async (since: string, edits: NoteEdit[]) => {
+      await caller.call(patchNote, { file, since, edits, dryRun: true });
+      return { file, since, edits, original: twin === undefined ? texts : [] };
+    };
+    try { return await check(since, [...back]); }
+    catch (error) { if (!(error instanceof Refusal && error.code === "unsure")) throw inWords(error, stays); }
+    const { version, blocks } = await full(caller), [at, other] = first !== undefined && twin === undefined ? matches(blocks, texts) : [];
+    if (at === undefined || other !== undefined || !((left && side(blocks.slice(0, at)) === left) || (right && side(blocks.slice(at + texts.length)) === right))) throw new Refusal("changed", stays);
+    return check(version, blocks.slice(at, at + texts.length).map(({ at }, i) => i || only!.do === "remove" ? { do: "remove", at } : { ...only!, at }));
   };
 }
 
@@ -119,8 +113,15 @@ function editsOf({ how, parts }: NotePlacement, text: string): NoteEdit[] {
 export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, text: string, key: string): Way | null {
   const undo = "edits" in to, file = undo ? to.file : fileOf(to.place);
   if (!undo && !to.parts.length && (to.how === "instead" || !isWhole(to))) return null;
-  const input = undo ? { ...to, key } : { file, ...(to.parts.length && to.version !== null && { since: to.version }), edits: editsOf(to, text), key };
+  const input = undo ? { file, since: to.since, edits: [...to.edits], key } : { file, ...(to.parts.length && to.version !== null && { since: to.version }), edits: editsOf(to, text), key };
   const answer = file.startsWith("file:") ? file as Key : null;
+  const effect = async (run: Speaker): Promise<boolean | null> => {
+    if (!undo) return (await standing(run, to.place, text)) > 0;
+    const { out } = await run.call(getBlocks, { file, budget: MOST });
+    if (out.version === to.since) return false;
+    if (!to.original.length || out.next || out.blocks.some(part => part.cut)) return null;
+    return matches(out.blocks, to.original).length === 0;
+  };
   return {
     allows: [getBlocks, keepIntent, patchNote],
     async became(run) {
@@ -130,7 +131,7 @@ export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, 
         return out.saved ? { is: "written", answer } : { is: "unclear" };
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        if (error.code === "conflict" && !undo && !await standing(run, to.place, text)) return { is: "never" };
+        if (error.code === "conflict" && await effect(run) === false) return { is: "never" };
         if (UNKNOWN.has(error.code)) return { is: "unclear" };
         if (error.code in patchNote.refuses) return { is: "never" };
         throw error;
@@ -139,7 +140,12 @@ export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, 
     async put(run, pause) {
       try {
         const { out } = await run.call(patchNote, input);
-        for (let tries = 1; !out.saved && !(await run.call(patchNote, { file, edits: [] })).out.saved; tries++) {
+        for (let tries = 1; !out.saved; tries++) {
+          const { out: fileNow } = await run.call(patchNote, { file, edits: [] });
+          if (fileNow.saved) {
+            if (fileNow.version === out.version || await effect(run)) break;
+            throw new Refusal("uncertain", unsaved);
+          }
           if (tries === SAVES || run.signal.aborted) throw new Refusal("uncertain", unsaved);
           await pause();
         }
