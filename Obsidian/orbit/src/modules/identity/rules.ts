@@ -33,6 +33,7 @@ export interface Me {
 export interface Row {
   readonly source: Source;
   readonly self: boolean;
+  readonly autoName?: boolean | null;
   readonly answer: "yes" | "words" | "no" | null;
   readonly whose: PersonId | null;
   readonly gone: boolean;
@@ -232,6 +233,7 @@ export function confirmSelf(list: List, me: Me, seen: readonly KeyText[]): Row |
 export const blank = (source: Source, card: Card | null): Row => ({
   source,
   self: false,
+  autoName: false,
   answer: null,
   whose: null,
   gone: false,
@@ -259,7 +261,7 @@ export function claim(list: List, me: Me, source: Source, found: Proven | undefi
 }
 
 /** The list of a key that has none yet. A hand that started anew as the same person carries everything over; otherwise only names stay, never a right. */
-export function begin(me: Me, first: FirstCard, before: List = new Map(), previous?: KeyText): Map<Source, Row> {
+export function begin(me: Me, first: FirstCard, before: List = new Map(), previous?: KeyText, autoName = false): Map<Source, Row> {
   const rows = [...before.values()], was = rows.find(row => row.self && (!previous || row.source === previous));
   const whole = !!previous && !!was?.gone && was.answer === "yes" && !was.conflict;
   const card: Card = {
@@ -269,7 +271,7 @@ export function begin(me: Me, first: FirstCard, before: List = new Map(), previo
   return new Map([
     ...rows.filter(row => whole || isOld(row.source)).map(row => [row.source, row] as const),
     [me.key, {
-      ...blank(me.key, card), self: true, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
+      ...blank(me.key, card), self: true, autoName: was ? Boolean(was.autoName) : autoName, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
       agents: (was ? agentsOf(was) : DEFAULT_AGENTS).map(one => ({ ...one, answers: false })),
     }],
   ]);

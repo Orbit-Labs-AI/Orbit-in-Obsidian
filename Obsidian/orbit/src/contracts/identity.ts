@@ -3,6 +3,7 @@ import {
 } from "../kernel/index.ts";
 import { dialog, each, json, key as recordKey, moment, way } from "../kernel/index.ts";
 import type { AnyOperation, By, Eye, Json, Of, Stamp, Words } from "../kernel/index.ts";
+import { waiting } from "./inbox.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
@@ -78,6 +79,7 @@ export const known = collection({
   fields: {
     home: maybe(keyText),
     self: flag(),
+    autoName: maybe(flag()),
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
     gone: flag(),
@@ -158,7 +160,7 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
-const editList = writes(known, { create: true, fields: ["home", "self", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
+const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
   id: "identity.confirm-device",
@@ -889,6 +891,8 @@ export const workspacePart = settingsPart({
   tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
 });
 
+export const waitingDevices = give(waiting, { id: "identity.waiting", feature: "identity.status", data: {} });
+
 export const statusItem = give(statusItems, {
   id: "identity.status",
   feature: "identity.status",
@@ -1002,6 +1006,7 @@ export const identityModule = contract({
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
+    waitingDevices,
     workspacePart,
   ],
 });
