@@ -77,7 +77,7 @@ test("Google search needs its own consent and payer, never sends a stale passage
   strictEqual((await it.ask({ work: "vectors" })).blocked, null);
   await it.agree("ranking");
   await it.press(choose, { work: "vectors", model: null });
-  strictEqual((await it.ask({ work: "ranking" })).blocked, null);
+  strictEqual((await it.ask({ work: "ranking" })).blocked?.why, "consent", "turning off a cloud search must revoke the ranker's permission as well");
   await it.press(choose, { work: "vectors", model: vectors.model });
   const again = await it.ask({ work: "vectors" });
   strictEqual(again.blocked?.why, "consent", "turning off a cloud search must revoke its permission");

@@ -2,6 +2,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { accessReads, type AccessReads } from "../../contracts/access.ts";
 import { agentModule, canDeliver, drivers, whyNot, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
+import { concernOf, messages, replyWaits, waitOf, type MessageKey, type Mine } from "../../contracts/message-records.ts";
 import { listPrograms, programKinds } from "../../contracts/crew.ts";
 import { programChoices, type ProgramChoice } from "./program-choices.ts";
 import { deliveryModule, evidence, send, type Route } from "../../contracts/delivery.ts";
@@ -129,6 +130,21 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const madeIn = (source: Key): Known | "hidden" => {
     try {
       if (source.startsWith("turn:")) return turnStanding(context, source as Key<"turn">);
+      if (source.startsWith("message:")) {
+        const id = source as MessageKey;
+        const row = context.get(messages, id);
+        if (!row) {
+          const fate = context.fate(messages, id);
+          return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
+        }
+        if (row.$.made.by?.agent || row.automatic || row.$.made.old) return "hidden";
+        const alone = context.workspace.kind === "solo";
+        const reads = identity.peek();
+        const mine: Mine = alone ? () => true : (person, written) => person === context.me || reads?.who(person, { device: written.device, old: written.old }) === context.me;
+        const visible = concernOf(row, { person: context.me }, mine) !== null
+          || (!alone && context.get(replyWaits, waitOf(row.message, context.me)) !== undefined);
+        return visible ? "here" : "hidden";
+      }
       if (!source.startsWith("comment:")) return "unsure";
       const id = source as Key<"comment">;
       if (visibleComment(context, id)) return "here";
@@ -249,7 +265,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   });
   context.defer(stopModelReads);
   const setUp = (): void => { context.emit(settingUp, null, stay); };
-  const { going, strip, lines, line, underLine, scope, end } = stripOf({
+  const { going, strip, lines, line, recipientLines, underLine, scope, end } = stripOf({
     host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp,
     async askOnSave({ item, run }, event) {
       const asker = boxAsker, press = ui.pressed(event);
@@ -359,7 +375,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
     by: asker => { boxAsker = asker; waiting.by(asker); },
     box: asker => createBox(stay, asker, {
-      host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line, scope,
+      host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line, lines: recipientLines, scope,
     }),
     line: underLine,
     confirm: confirmRequest,

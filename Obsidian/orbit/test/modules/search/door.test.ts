@@ -41,7 +41,7 @@ test("the settings row says how far the index and the meaning index have come", 
     indexState(stay, lines => { shown.push(lines); });
     await pending;
     const line = shown.at(-1)![0]!;
-    return line.kind === "item" ? line.beside : undefined;
+    return line.kind === "state" ? line.says : undefined;
   };
   assert.deepEqual(await beside({ model: "EmbeddingGemma 2", here: true, ready: 120, all: 200, waits: null }), { zh: "已读入 38/200 篇 · 语义 120/200", en: "Indexed 38/200 · Meaning 120/200" });
   assert.deepEqual(await beside(null), { zh: "已读入 38/200 篇笔记", en: "38 of 200 notes read" });

@@ -51,8 +51,8 @@ export interface LocalEmbeddings {
 }
 
 export const localEmbeddings = service<LocalEmbeddings>("localEmbeddings", {
-  en: "Local search by meaning needs llama-embedding on a computer. Search by words still works.",
-  zh: "本地按意思查找需要电脑上的 llama-embedding。仍然可以按文字查找。",
+  en: "Local search by meaning needs llama.cpp on a computer. Search by words still works.",
+  zh: "本地按意思查找需要电脑上的 llama.cpp。仍然可以按文字查找。",
 }, "named", ["install"]);
 
 export interface NetRequest {

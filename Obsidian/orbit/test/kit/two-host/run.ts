@@ -49,6 +49,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       journeys: plans.map(plan => ({
         journey: plan.journey,
         words: plan.words.here,
+        allWords: { here: plan.words.here, mini: plan.words.mini },
         ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
         ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
       })),
@@ -63,6 +64,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       journeys: plans.map(plan => ({
         journey: plan.journey,
         words: plan.words.mini,
+        allWords: { here: plan.words.here, mini: plan.words.mini },
         ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
         ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
       })),
@@ -225,8 +227,11 @@ const selected = resolveSelection(positionals, values.set, values.all);
 const adapter = values.adapter as AdapterName;
 if (adapter !== "dev23" && adapter !== "orbit") throw new Error(`unknown adapter: ${adapter}`);
 
+const mixed = selected.includes("moves-later");
+if (mixed && adapter === "orbit") throw new Error("moves-later starts on dev.23; use --adapter dev23");
+
 let orbitPackageDir = "";
-if (adapter === "orbit") {
+if (adapter === "orbit" || mixed) {
   const candidate = values.package ? resolve(values.package) : resolve(checkout, "Obsidian/orbit/dist");
   const checked = await validateOrbitPackage(candidate);
   if (!checked.ok) {
@@ -240,9 +245,11 @@ if (adapter === "orbit") {
 
 const folder = await mkdtemp(join(tmpdir(), "orbit-two-host-"));
 try {
-  const { repository, tree } = adapter === "orbit"
-    ? await makeOrbitSeed(folder, orbitPackageDir)
-    : await makeSeed(folder);
+  const { repository, tree } = mixed
+    ? await makeSeed(folder, orbitPackageDir)
+    : adapter === "orbit"
+      ? await makeOrbitSeed(folder, orbitPackageDir)
+      : await makeSeed(folder);
   const run = randomUUID();
   const machine = machineTag(run);
   const people = { here: "maint", mini: "bob" } as const;

@@ -4,6 +4,7 @@ import { clipboard } from "../../../../src/contracts/services.ts";
 import { copyReport, diagnostic, flush, logLimit, recent, recordHealth, stats, systemModule, type Diagnostic } from "../../../../src/contracts/system.ts";
 import { contract, implement, offer, settingsParts, statusItems, type Context, type Item, type Lines, type Line, type Setup } from "../../../../src/kernel/index.ts";
 import { Device, World } from "../../../kit/world/world.ts";
+import { pressesOf } from "../../../kit/lines.ts";
 
 async function start(form: "computer" | "phone" = "computer") {
   let from!: Context, publish: ((count: number, newer?: boolean) => void) | undefined, copied = "";
@@ -173,7 +174,8 @@ test("one sign and the same settings entry disappear on repair, not on an unrela
   await world.run();
   match(words, /Orbit/);
   equal(lines.length, 1);
-  const review = lines[0]?.kind === "item" && lines[0].acts?.[0];
+  equal(lines[0]?.kind === "state" && lines[0].tone, "warn");
+  const [review] = lines.flatMap(pressesOf);
   equal(review && "opens" in review && review.opens.id, "system.problems");
   doesNotMatch(JSON.stringify(lines), /team|member|团队|成员/i);
   count()!(2, true);

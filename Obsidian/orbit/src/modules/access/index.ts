@@ -4,7 +4,7 @@ import { oldDecisionWriter } from "../../contracts/decision.ts";
 import { oldReviewWriter } from "../../contracts/review.ts";
 import { oldCountWriter } from "../../contracts/metrics.ts";
 import { oldMessageWriter } from "../../contracts/message.ts";
-import { files, implement, personSettings, resolveConflict, settings, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
+import { files, implement, personSettings, resolveConflict, settings, undo, type AnyCollection, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { accessBlock } from "./block.ts";
 import { changesOf } from "./change.ts";
@@ -36,10 +36,12 @@ function ownerRule(context: Context, owner: string, id: string): RecordRule["may
 
 function guard(context: Context, touched: (asked: Asked) => May): Guard {
   const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
-  const sight = sightOf(context);
+  const registered = new Set<AnyCollection>();
+  const sight = sightOf(context, registered);
   let issue = 0;
   const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
   const stop = context.modules(parts => {
+    for (const owner of parts) for (const collection of owner.of.collections ?? []) registered.add(collection);
     for (const owner of parts) for (const gift of owner.of.gives ?? []) {
       if (gift.to === sightRules) sight.add(owner.of, gift.data as NonNullable<typeof sightRules.data>);
       if (gift.to !== recordRules) continue;

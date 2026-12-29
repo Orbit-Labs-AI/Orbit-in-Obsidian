@@ -20,21 +20,21 @@ const change = (value: string) => hand.run(async value => {
   await orbit.me.call(orbit.named("config.update"), { set: { "ui.language": value }, for: "person" });
   await orbit.still();
 }, value);
-const heading = (pane: Hand) => pane.run(() => document.querySelector(".setting-page-content .orbit-editable-word")?.closest(".setting-page")?.querySelector<HTMLElement>(".setting-page-title")?.innerText);
+const heading = (pane: Hand) => pane.run(() => document.querySelector(".setting-page-content .orbit-setting-select")?.closest(".setting-page")?.querySelector<HTMLElement>(".setting-page-title")?.innerText);
 const switchToChinese = async (pane: Hand) => {
-  await pane.until("the language sentence", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-editable-word")?.innerText === "the same language as Obsidian");
+  await pane.until("the language control", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-setting-select")?.innerText === "Same as Obsidian");
   await pane.until("General stops moving", () => !document.querySelector(".setting-page.is-sliding"));
-  await pane.reach("the language control", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-editable-word"));
-  await pane.until("the choices", () => document.querySelector('[data-words="Simplified Chinese"]'));
-  await pane.reach("Simplified Chinese", () => document.querySelector<HTMLElement>('[data-words="Simplified Chinese"]'));
-  await pane.until("the chosen language", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-editable-word")?.innerText === "简体中文");
+  await pane.reach("the language control", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-setting-select"));
+  await pane.until("the choices", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu .orbit-menu-line")].some(one => one.innerText.trim() === "Simplified Chinese"));
+  await pane.reach("Simplified Chinese", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu .orbit-menu-line")].find(one => one.innerText.trim() === "Simplified Chinese"));
+  await pane.until("the chosen language", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-setting-select")?.innerText === "简体中文");
 };
 const snapshot = () => hand.run(() => {
   const app = (window as any).app;
   const said = (css: string) => document.querySelector<HTMLElement>(css)?.innerText;
   return {
     dialog: said(".orbit-dialog"), menu: said(".orbit-menu"), board: said('[data-type="orbit-board.main"] .orbit-page'), tabs: [...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title")].map(one => one.innerText),
-    command: app.commands.commands["orbit:task.new"].name, badge: said(".orbit-text-width-badge"),
+    command: app.commands.commands["orbit:task.new"].name, badge: (() => { const one = document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="layout.text-width-status"]'); return one ? one.innerText || one.getAttribute("aria-label") || "" : undefined; })(),
     kernel: app.plugins.plugins.orbit.running.orbit.me.say({ en: "English", zh: "中文" }),
     ribbon: [...document.querySelectorAll(".side-dock-ribbon-action")].map(el => el.getAttribute("aria-label")),
     hint: [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-placeholder")].map(one => one.textContent).join(" "),
@@ -109,7 +109,7 @@ await walk(session, hand, "language", ready, [
       assert.equal(await heading(hand), "通用");
 
 
-      await hand.until("focus is back in the row", () => document.activeElement?.matches(".orbit-editable-word"));
+      await hand.until("focus is back in the row", () => document.activeElement?.matches(".orbit-setting-select"));
     } finally {
       await hand.run(() => { (window as any).app.setting.close(); });
       await change("obsidian");
@@ -125,7 +125,7 @@ await walk(session, hand, "language", ready, [
     await hand.until("the new task", () => document.querySelector(".orbit-dialog [data-first]"));
     await hand.type("Alpha 甲");
     const pane = await otherWindow(session, () => settings(true), shots && join(shots, "separate-"));
-    await pane.until("General in its own window", () => document.querySelector(".setting-page-content .orbit-editable-word"));
+    await pane.until("General in its own window", () => document.querySelector(".setting-page-content .orbit-setting-select"));
     await pane.until("the page is at rest", () => !document.querySelector(".setting-page.is-sliding"));
     assert.equal(await heading(pane), "General");
     await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog .orbit-editable-word")?.click());
@@ -136,7 +136,7 @@ await walk(session, hand, "language", ready, [
     assert.equal(before.kernel, "English");
     assert.match(before.badge ?? "", /px/);
     const scroll = await pane.run(() => {
-      const page = document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-editable-word)")!;
+      const page = document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-setting-select)")!;
       page.style.maxHeight = "120px";
       page.style.overflowY = "auto";
       page.scrollTop = 36;
@@ -154,11 +154,11 @@ await walk(session, hand, "language", ready, [
     assert.equal(after.kernel, "中文");
     assert.match(after.badge ?? "", /像素/);
     assert.ok(await hand.run(() => document.activeElement?.hasAttribute("data-held-focus")));
-    assert.equal(await pane.run(() => document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-editable-word)")!.scrollTop), scroll);
+    assert.equal(await pane.run(() => document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-setting-select)")!.scrollTop), scroll);
     assert.equal(await heading(pane), "通用");
     await settled();
     await hand.picture("after");
-    await pane.run(() => { document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-editable-word)")!.style.removeProperty("max-height"); });
+    await pane.run(() => { document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-setting-select)")!.style.removeProperty("max-height"); });
     await pane.picture("after");
     assert.equal(await hand.run(() => (window as any).app.vault.adapter.read("Alpha.md")), "# Alpha 甲\n");
     await session.relaunch();
