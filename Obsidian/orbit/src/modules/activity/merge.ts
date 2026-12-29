@@ -15,7 +15,7 @@ const later = (a: string | null, b: string | null): string | null => a === null 
 export const written = ({ at, line }: Spot): string => `${at} ${line}`;
 export function spotOf(words: string): Spot {
   const [at, line] = [words.slice(0, 24), words.slice(25)];
-  if (!line || words[24] !== " " || Number.isNaN(Date.parse(at)) || new Date(at).toISOString() !== at) throw new Refusal("wrong-place", { zh: "`before` 要用上一次答案的 `next`。", en: "`before` takes the `next` of an answer." });
+  if (!line || words[24] !== " " || Number.isNaN(Date.parse(at)) || new Date(at).toISOString() !== at) throw new Refusal("wrong-place", { zh: "请用上一次查询返回的游标来读取下一页。", en: "`before` takes the `next` of an answer." });
   return { at, line };
 }
 
