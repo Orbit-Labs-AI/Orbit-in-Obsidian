@@ -16,13 +16,16 @@ const words = {
 export function showFirstSteps(screen: Screen, stay: Stay, ui: Pick<Screens, "host" | "note" | "notes">, host: Pick<GuideHost, "lastNote">) {
   mount(screen, stay, ({ life }) => {
     const { rows } = new FirstSteps(stay, life), say = ([zh, en]: Words) => stay.say({ zh, en });
-    const table = () => list<Row>({
-      label: words.steps, place: "system.first-steps", rows: rows.value ?? [], facts: [], empty: null,
-      id: row => row.step.id, name: row => say(row.name), more: row => row.done ? null : row.says,
-      sign: row => h(StateMark, { state: row.done ? "done" : "todo", label: row.done ? words.done : words.open, words: "hidden" }),
-      onOpen: row => row.step.act({ stay, ui, host }),
-      actions: ({ step: { page } }) => page ? [{ id: "how", icon: "book-open", label: words.how, onPress: () => stay.call(openGuide, page) }] : [],
-    });
+    const table = () => {
+      const all = rows.value ?? [], next = all.find(row => !row.done);
+      return list<Row>({
+        label: words.steps, place: "system.first-steps", rows: all, facts: [], empty: null,
+        id: row => row.step.id, name: row => say(row.name), more: row => row.done ? null : row.says,
+        sign: row => h(StateMark, { state: row.done ? "done" : "todo", label: row.done ? words.done : words.open, words: "hidden" }),
+        onOpen: row => row.step.act({ stay, ui, host }),
+        actions: ({ step: { id, page } }) => page && id === next?.step.id ? [{ id: "how", icon: "book-open", label: words.how, onPress: () => stay.call(openGuide, page) }] : [],
+      });
+    };
     return () => {
       const all = rows.value;
       if (!all?.length) return null;

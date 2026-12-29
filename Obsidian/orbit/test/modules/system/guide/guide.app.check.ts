@@ -48,6 +48,7 @@ const closeAll = async () => {
 
 await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   await hand.until("Obsidian and Orbit run", running);
+  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   if (language === "zh") await hand.run(() => { localStorage.setItem("language", "zh"); });
   if (form === "phone") await hand.emulate("phone");
   else if (language === "zh") await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
@@ -65,6 +66,10 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   ["a task that is written counts at once", async () => {
     await press("the step for a task", step("task"));
     await hand.until("an empty task", () => !!document.querySelector(".orbit-dialog"));
+    if (form === "phone") {
+      console.log("the bar of the phone: " + (await hand.run(() => [...document.querySelectorAll(".mobile-navbar-action, .mobile-navbar-actions-container > *")].map(one => one.className + " " + (one.getAttribute("aria-label") ?? "")))).join(" | "));
+      await hand.reach("the title", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog input, .orbit-dialog textarea, .orbit-dialog [contenteditable=true]")].find(one => one.getClientRects().length));
+    }
     await hand.until("its title takes words", () => !!document.activeElement?.closest(".orbit-dialog") && document.activeElement.matches("input, textarea, [contenteditable]"));
     await hand.type(TASK);
     await picture("3-task");
@@ -88,7 +93,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   }],
   ["the settings open from the guide and that counts", async () => {
     await press("the step for a setting", step("setting"));
-    await hand.until("the settings of Orbit", () => !!document.querySelector(".modal.mod-settings, .orbit-settings, .modal"));
+    await hand.until("the settings of Orbit", () => !!document.querySelector(".modal.mod-settings"));
     await picture("5-settings");
     await closeAll();
     await inGuide();
@@ -100,7 +105,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await hand.until("the card of the board", card, say(stop("board").name));
     if (form === "computer") assert.deepEqual(await hand.run(() => [...document.querySelectorAll(".orbit-pointed")].map(one => one.getAttribute("aria-label"))), [say(stop("board").by.name)]);
     assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("system.start-tour"), {})).out.active; }), true, "while the card stands the tour says that it is under way");
-    await hand.until("still one card", () => document.querySelectorAll("[role=dialog]").length === 1);
+    await hand.until("still one card", () => document.querySelectorAll("[role=dialog]:not([data-leaving])").length === 1);
     await picture("7-tour-board");
     await hand.reach("try the board", button, say(stop("board").by.name), "[role=dialog]");
     await hand.until("the board opens beside the card", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-board'], .workspace-leaf.mod-active .orbit-page"));
@@ -128,6 +133,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     for (const id of ["comments", "decisions"]) {
       await hand.reach("the next stop", button, two("下一处", "Next"), "[role=dialog]");
       await hand.until("the card of " + id, card, say(stop(id).name));
+      assert.equal(await hand.run(() => document.querySelectorAll("[role=dialog]:not([data-leaving])").length), 1, "one card, also where two stops share a place");
       await picture("12-tour-" + id);
     }
     await hand.reach("the end", button, two("完成", "Done"), "[role=dialog]");
@@ -136,6 +142,9 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   }],
   ["a module that is off takes its step and its stop with it", async () => {
     await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "comment", on: false, for: "device" }); });
-    await hand.until("the step for a comment is gone", words => document.body.innerText.includes(words), progress(3, 3));
+    await hand.until("the step for a comment is gone and the others stay", (gone, stays) => {
+      const names = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-name")].map(one => one.innerText.trim().split("\n").at(-1));
+      return !names.includes(gone) && names.includes(stays);
+    }, step("comment"), step("setting"));
   }],
 ]);

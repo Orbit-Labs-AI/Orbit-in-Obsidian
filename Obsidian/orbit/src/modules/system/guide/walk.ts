@@ -81,7 +81,7 @@ export class Walk implements Stage {
   #open(stop: Stop, lost?: Element) {
     const at = [this.#host.sign(this.#stay.say(stop.by.name)), this.#host.front()].find(place => place && place !== lost);
     if (!at) { this.#tour.leave(); return; }
-    const turn = ++this.#turn, stands = () => this.#turn === turn && this.#shown.peek()?.stop === stop;
+    const turn = ++this.#turn, stands = () => this.#turn === turn && this.#shown.peek()?.stop === stop, before = this.#card;
     this.#card = popover({
       title: pair(stop.name), stays: true, draw: () => this.#draw(stop),
       onClose: reason => {
@@ -90,6 +90,7 @@ export class Walk implements Stage {
         else if (reason !== "done" && reason !== "replaced") this.#tour.leave(reason === "owner" || reason === "window" ? "stopped" : "left");
       },
     })({ at, ground: this.#ui.host.home, life: this.#life });
+    before?.close();
   }
 
   #try({ by, tries }: Stop) { return tries ? tries.act({ stay: this.#stay, ui: this.#ui, host: this.#host }) : this.#stay.call(by, {}); }
