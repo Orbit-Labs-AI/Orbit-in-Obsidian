@@ -222,7 +222,6 @@ abstract class View {
           const host = el.parentElement;
           if (!host) return;
           life.on(host, "input", event => {
-            if ((event as InputEvent).isComposing) return;
             const target = event.target as HTMLInputElement | HTMLTextAreaElement | null;
             if (target && "value" in target) capture(target.value);
           });
@@ -402,7 +401,6 @@ abstract class View {
             blurRestored();
           });
           life.on(host, "input", event => {
-            if ((event as InputEvent).isComposing) return;
             const target = event.target as HTMLInputElement | null;
             if (target && "value" in target) { onTyped(target.value); syncDecides(); }
           });

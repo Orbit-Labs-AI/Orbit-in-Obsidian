@@ -136,7 +136,7 @@ step("killed in the middle of a title, the words are offered in the same field a
 });
 
 const field = (task: string, name: string) => call("task.get", { task }).then((done: any) => done.fields[name]);
-const holds = (name: string, task: string, field: string, wanted: string) => hand.until(name, async (task: string, field: string, wanted: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify((await orbit.me.call(orbit.named("task.get"), { task })).out.fields[field]).includes(wanted); }, task, field, wanted);
+const holds = (name: string, task: string, field: string, wanted: string) => hand.until(name, async (task: string, field: string, wanted: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; try { return JSON.stringify((await orbit.me.call(orbit.named("task.get"), { task })).out.fields[field]).includes(wanted); } catch { return false; } }, task, field, wanted);
 const says = (words: string) => hand.until("it says: " + words, (s: string, words: string) => document.querySelector<HTMLElement>(s)?.innerText.replace(/\s+/g, " ").includes(words), TASK_DIALOG, words);
 /** Two devices that did not know of each other write a title and a text. */
 const apart = (task: string, versions: readonly (readonly [string, string])[]) => hand.run(async (task: string, versions: readonly (readonly [string, string])[]) => {
@@ -295,6 +295,7 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
       await into(0);
       await finger.keyboard(336);
       await hand.type(part1);
+      await new Promise(done => setTimeout(done, 40));
       await hand.type(part2);
       const typed = performance.now();
       await finger.killAndReturn(typed, ages.title);
@@ -348,6 +349,7 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
       await hand.run(() => { const input = document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input')!; input.focus(); input.select(); });
       await finger.keyboard(336);
       await hand.type("7");
+      await new Promise(done => setTimeout(done, 40));
       await hand.type("7");
       const typed = performance.now();
       await finger.killAndReturn(typed, ages.estimate);
