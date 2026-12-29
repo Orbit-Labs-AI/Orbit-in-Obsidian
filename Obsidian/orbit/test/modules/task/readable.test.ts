@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTask, tasks, type Task, type TaskKey } from "../../../src/contracts/task.ts";
+import { addDays, localDay } from "../../../src/shared/day.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { firstPage, marked, pageChange, readable } from "../../../src/modules/task/readable.ts";
 import { taskParts, two } from "./fixture.ts";
@@ -52,6 +53,20 @@ test("only the marked part can change, not a BOM, a line break or words beside i
   }
   assert.equal(marked(raw).length, 1);
   assert.throws(() => pageChange(raw, raw), { code: "reserved" });
+});
+
+test("recently finished work contributes only its title and ages out on day thirty", { tags: ["task.readable-copy"] }, async () => {
+  const { alice, world, key } = await two({ description: "Not part of the title" });
+  await alice.finish([key]);
+  const copy = (today: string) => world.finish(readable({
+    today, rows: alice.orbit.me.all(tasks), eye: alice.orbit.me, say: name => name.en,
+    comments: async keys => { assert.equal(keys.length, 0); return new Map(); },
+  }));
+  const finished = localDay(alice.orbit.me.wrote(tasks, key, "status").at);
+  const recent = await copy(addDays(finished, 29));
+  assert.match(recent, /Print the book/);
+  assert.doesNotMatch(recent, /Not part of the title/);
+  assert.doesNotMatch(await copy(addDays(finished, 30)), /Print the book/);
 });
 
 test("open tasks are grouped by project and parent; closed fences keep the next task out of the code", { tags: ["task.readable-copy", "task.comments-copy", "task.close-fence"] }, async () => {

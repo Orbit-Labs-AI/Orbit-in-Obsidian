@@ -1,5 +1,5 @@
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
-import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
+import { Refusal, type Context, type Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
 
@@ -11,7 +11,7 @@ export class Work {
   get register() { return this.sources.register; }
   readonly sources: TieSources;
   readonly homes = new Map<FileKey, Set<TaskKey>>();
-  #beside: readonly Item<Record<never, never>, Beside>[] = [];
+  #beside: readonly Beside[] = [];
 
   onBeside?: () => void;
 
@@ -19,13 +19,14 @@ export class Work {
     this.context = context;
     this.sources = new TieSources(context);
     context.items(beside, items => {
-      if (items.length === this.#beside.length && items.every((item, n) => item.code === this.#beside[n]?.code && item.id === this.#beside[n]?.id)) return;
-      this.#beside = items;
+      const sources = items.flatMap(item => item.code ?? []);
+      if (sources.length === this.#beside.length && sources.every((code, n) => code === this.#beside[n])) return;
+      this.#beside = sources;
       this.onBeside?.();
     });
   }
 
-  get beside() { return this.#beside.flatMap(item => item.code ?? []); }
+  get beside() { return this.#beside; }
 
   other(key: string, look: Look) {
     return this.sources.read(key, look);
