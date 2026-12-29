@@ -1,4 +1,4 @@
-import { EditorSelection, StateEffect, StateField, type Extension, type Range as CMRange, type Text } from "@codemirror/state";
+import { EditorSelection, StateEffect, StateField, type Extension, type Range, type Text as CMText } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type {
   ContributedNoteMarks,
@@ -131,7 +131,7 @@ interface MarksState {
   readonly decorations: DecorationSet;
 }
 
-const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly marks: readonly NoteMark[]; readonly source: Text }>();
+const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly marks: readonly NoteMark[]; readonly source: CMText }>();
 const clearMarksEffect = StateEffect.define<string>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
@@ -219,8 +219,8 @@ export function markAttrs(ownerId: string, mark: NoteMark): Record<string, strin
   };
 }
 
-function buildDecorations(byOwner: MarksState["byOwner"], doc: Text): DecorationSet {
-  const ranges: CMRange<Decoration>[] = [];
+function buildDecorations(byOwner: MarksState["byOwner"], doc: CMText): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
   for (const [ownerId, list] of byOwner) {
     for (const mark of list) {
       const { from, to } = mark;
