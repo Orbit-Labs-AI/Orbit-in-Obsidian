@@ -83,6 +83,8 @@ import { examples as picker } from "./parts/picker/examples.ts";
 import { Picker } from "../../src/ui/parts/picker/picker.ts";
 import { examples as plainField } from "./parts/plain-field/examples.ts";
 import { PlainField } from "../../src/ui/parts/plain-field/plain-field.ts";
+import { examples as writingField } from "./parts/writing-field/examples.ts";
+import { WritingField } from "../../src/ui/parts/writing-field/writing-field.ts";
 import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "../../src/ui/parts/popover/popover.ts";
 import { examples as propertyList } from "./parts/property-list/examples.ts";
@@ -157,6 +159,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
+  { group: "fields", declaration: WritingField.declaration, examples: writingField },
   { group: "fields", declaration: Notes.declaration, examples: notes },
   { group: "fields", declaration: People.declaration, examples: people },
   { group: "fields", declaration: Picker.declaration, examples: picker },

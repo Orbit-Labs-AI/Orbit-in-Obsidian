@@ -69,6 +69,10 @@
     min-inline-size: 4em;
   }
 
+  .orbit-list-after > * + * {
+    margin-inline-start: 8px;
+  }
+
   .orbit-list-belongs {
     max-inline-size: 45%;
   }

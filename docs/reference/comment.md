@@ -25,7 +25,7 @@ Keeps threads on a note, block, passage or several notes.
 
 ### Auto-collapse margin comments (`comment.auto-collapse-margin`)
 
-A small mark stays and opens them at a press.
+Automatically collapses margin comments into compact markers when not in use to reduce reading clutter. Never collapses while a draft or control is active; select any marker to expand it.
 
 | Property | Value |
 | --- | --- |
@@ -39,9 +39,9 @@ A small mark stays and opens them at a press.
 | `true` | Comments beside the text collapse when nobody uses them. |
 | `false` | Comments beside the text always stay open. |
 
-### Collapse the margin when nobody uses it (`comment.collapse-margin`)
+### Auto-collapse margin (`comment.collapse-margin`)
 
-Never while there is a draft or a control in use.
+Automatically collapses margin comments into compact markers when not in use to reduce reading clutter. Never collapses while a draft or control is active.
 
 | Property | Value |
 | --- | --- |
@@ -55,9 +55,9 @@ Never while there is a draft or a control in use.
 | `true` | When nobody uses them, comments beside the text collapse. |
 | `false` | Comments beside the text stay expanded. |
 
-### Width of the margin (`comment.margin-width`)
+### Comment margin width (`comment.margin-width`)
 
-In pixels; you can also drag the left edge of the margin.
+Sets the default width of the comment margin beside note text on this device, from 220 to 400 px. You can also drag the left edge of the margin directly.
 
 | Property | Value |
 | --- | --- |
@@ -68,11 +68,11 @@ In pixels; you can also drag the left edge of the margin.
 
 | Value | Sentence |
 | --- | --- |
-| `280` | Comments beside the text are 280 pixels wide. |
+| `280` | On this device, comments beside the text are 280 pixels wide. |
 
-### Show comments beside the text (`comment.show-in-margin`)
+### Show comments in the margin (`comment.show-in-margin`)
 
-Where there is no room only small marks stand there; one press opens the thread.
+Displays anchored comments directly in the margin beside note text, collapsing to compact markers when space is tight. When disabled, all threads remain available in the comment sidebar.
 
 | Property | Value |
 | --- | --- |
@@ -86,9 +86,9 @@ Where there is no room only small marks stand there; one press opens the thread.
 | `true` | On this device, comments stand beside the text. |
 | `false` | On this device, comments stand only in the sidebar. |
 
-### Show resolved threads too (`comment.show-resolved`)
+### Show resolved threads (`comment.show-resolved`)
 
-Marks in the text and the margin include threads that are resolved.
+Shows resolved threads in both note text markers and the comment margin. Disabling hides them without deleting past discussions.
 
 | Property | Value |
 | --- | --- |
@@ -99,8 +99,8 @@ Marks in the text and the margin include threads that are resolved.
 
 | Value | Sentence |
 | --- | --- |
-| `true` | Resolved threads are shown in the text and beside it. |
-| `false` | Resolved threads are left out of the text and the margin. |
+| `true` | On this device, resolved threads are shown in the text and beside it. |
+| `false` | On this device, resolved threads are left out of the text and the margin. |
 
 ## Operations
 
@@ -395,6 +395,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -418,6 +419,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -441,6 +443,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -464,6 +467,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
