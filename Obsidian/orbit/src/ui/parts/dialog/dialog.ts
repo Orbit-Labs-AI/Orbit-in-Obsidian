@@ -112,13 +112,19 @@ export const Dialog = component({
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` holds the height while the matters change in a window that was as high as its first one. */
-  const height = state(kept?.height ?? null), still = state<number | null>(null), tall = computed(() => height.value ?? still.value), placed = state(false);
+  const height = state(kept?.height ?? null), still = state<number | null>(null), tall = computed(() => height.value ?? still.value), ownHeight = state(0), placed = state(false);
+  let moved = Boolean(kept);
   const least = () => ({ width: Math.min(LEAST.width, room.peek().width), height: Math.min(LEAST.height, room.peek().height) });
   /** Where it stands while another one stands beside it. */
   const lent = state<Box | null>(null);
-  const seen = computed(() => fit({ ...lent.value ?? box.value, height: tall.value ?? 0 }, room.value, { width: LEAST.width, height: tall.value === null ? 0 : LEAST.height }, EDGE_PX));
+  const seen = computed(() => {
+    const roomNow = room.value, maxW = Math.max(0, roomNow.width - 2 * EDGE_PX), maxH = Math.max(0, roomNow.height - 2 * EDGE_PX);
+    const wantH = tall.value ?? Math.min(ownHeight.value, maxH);
+    return fit({ ...lent.value ?? box.value, height: wantH }, roomNow, { width: Math.min(LEAST.width, maxW), height: tall.value === null ? 0 : Math.min(LEAST.height, maxH) }, EDGE_PX);
+  });
 
   const remember = () => {
+    moved = true;
     const at = box.peek();
     host.keep.write(key, { dx: middle(at) - middle(room.peek()), top: at.top - room.peek().top, width: at.width, height: height.peek() } satisfies Kept);
   };
@@ -142,6 +148,7 @@ export const Dialog = component({
   const around = state(0), aside = state(0);
   const measure = () => {
     if (!frame.current) return;
+    ownHeight.value = frame.current.offsetHeight;
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
     aside.value = controls.current!.offsetWidth;
   };
@@ -158,8 +165,8 @@ export const Dialog = component({
   const gesture = (change: (from: Box, dx: number, dy: number) => void) => () => {
     if (page.peek()) return null;
     settle();
-    const from = real(), before = [box.peek(), height.peek()] as const;
-    return { move: (dx: number, dy: number) => change(from, dx, dy), drop: remember, cancel: () => { [box.value, height.value] = before; } };
+    const from = real(), before = [box.peek(), height.peek()] as const, wasMoved = moved;
+    return { move: (dx: number, dy: number) => change(from, dx, dy), drop: remember, cancel: () => { [box.value, height.value] = before; moved = wasMoved; } };
   };
   /** An edge is there only while the window is none of a phone, and what it does with it. */
   const edges = EDGES.map(edge => {
@@ -175,19 +182,23 @@ export const Dialog = component({
     remember();
   };
 
-  const look = () => { room.value = roomOf(win.peek()); letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize); };
+  let begun = false, stood = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
+  /** In the middle of the window, where it was before, or beside its partner. */
+  const stand = () => {
+    const { left, top, width: wide, height: high } = room.peek(), own = frame.current!.offsetHeight, across = page.peek() ? wide : Math.min(box.peek().width, wide - 2 * EDGE_PX);
+    box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)), width: box.peek().width, height: own };
+  };
+  const look = () => {
+    room.value = roomOf(win.peek());
+    letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
+    if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
+  };
   life.effect(() => {
     const { visualViewport: seenPart } = win.value, ends = [life.on(win.value, "resize", look), ...seenPart ? ["resize", "scroll"].map(type => life.on(seenPart as EventTarget, type, look)) : []];
     untracked(look);
     return () => { for (const end of ends) end(); };
   });
   const shownPage = () => frame.current!.querySelector<HTMLElement>(".orbit-dialog-body:not([inert])")!;
-  /** In the middle of the window, where it was before, or beside its partner. */
-  const stand = () => {
-    const { left, top, width: wide, height: high } = room.peek(), own = frame.current!.offsetHeight, across = page.peek() ? wide : Math.min(box.peek().width, wide - 2 * EDGE_PX);
-    box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)), width: box.peek().width, height: own };
-  };
-  let begun = false, stood = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
   ui.drawn(() => {
     if (carried !== null) scroller().scrollTop = carried;
     carried = null;
@@ -232,7 +243,8 @@ export const Dialog = component({
     if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
     const { left, top, width: wide } = page.value ? room.value : seen.value;
     const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
-    const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, LEAST.height, room.value.height);
+    const maxH = Math.max(0, room.value.height - 2 * EDGE_PX);
+    const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, Math.min(LEAST.height, maxH), maxH);
     const now = JSON.stringify([wide, title, pages.at(-1)!.key, news.map(({ key }) => key)]);
     if (now !== about) { about = now; reason = 0; }
     const scarce = most - Math.max(around.value, reason) < CONTENT_EM * letter.value;

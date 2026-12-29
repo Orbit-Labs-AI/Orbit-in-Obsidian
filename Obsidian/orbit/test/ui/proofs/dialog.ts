@@ -320,4 +320,44 @@ export const dialog: readonly Proof[] = [
     await other.key("Escape");
     await other.rest(50);
   } },
+  { name: "when the window changes size, an unmoved dialog stays in the middle and a moved one stays whole inside", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(view);
+    await openIt(screen);
+    const centerDelta = (box: readonly [number, number, number, number], width: number) => Math.abs(box[0] + box[2] / 2 - width / 2);
+    const inside = (box: readonly [number, number, number, number], width: number, height: number) =>
+      box[0] >= 8 && box[1] >= 8 && box[0] + box[2] <= width - 8 && box[1] + box[3] <= height - 8;
+    const at1100 = await screen.run(frame);
+    assert.ok(centerDelta(at1100, 1100) <= 2, `1100: ${JSON.stringify(at1100)}`);
+    await screen.size(1440, 900);
+    await screen.rest(60);
+    const at1440 = await screen.run(frame);
+    assert.ok(centerDelta(at1440, 1440) <= 2 && inside(at1440, 1440, 900), `1440: ${JSON.stringify(at1440)}`);
+    await screen.size(760, 500);
+    await screen.rest(60);
+    const at760 = await screen.run(frame);
+    assert.ok(centerDelta(at760, 760) <= 2 && inside(at760, 760, 500), `760: ${JSON.stringify(at760)}`);
+    await screen.size(360, 640, true);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(frame), [0, 0, 360, 640]);
+    await screen.size(1440, 900, false);
+    await screen.rest(60);
+    const back1440 = await screen.run(frame);
+    assert.ok(centerDelta(back1440, 1440) <= 2 && inside(back1440, 1440, 900), `back1440: ${JSON.stringify(back1440)}`);
+    const head = { x: back1440[0] + 120, y: back1440[1] + 20 };
+    await screen.drag(head, { x: head.x + 260, y: head.y + 220 });
+    await screen.rest(40);
+    const moved = await screen.run(frame);
+    assert.ok(moved[0] > back1440[0] + 200 && moved[1] > back1440[1] + 150, `moved: ${JSON.stringify(moved)}`);
+    await screen.size(760, 420);
+    await screen.rest(60);
+    const clamped = await screen.run(frame);
+    assert.ok(inside(clamped, 760, 420), `moved clamped at 760x420: ${JSON.stringify(clamped)}`);
+    assert.ok(clamped[0] + clamped[2] / 2 > 760 / 2 + 20, `moved stays off-center right when room allows: ${JSON.stringify(clamped)}`);
+    await screen.size(1440, 900);
+    await screen.rest(60);
+    const restored = await screen.run(frame);
+    assert.deepEqual(restored.slice(0, 2), moved.slice(0, 2), `moved keeps its place when window grows again`);
+    await screen.key("Escape");
+  } },
 ];
