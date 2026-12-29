@@ -102,7 +102,10 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     async update(id, value, scope) { await stay.call(updateSettings, { set: { [id]: value }, for: scope }); },
     async invoke(act, from) {
       if ("opens" in act) return open(act.opens as Given, act.input);
-      await stay.call(act.by as AnyOperation, act.input, { press: pressed(from?.event) });
+      await stay.call(act.by as AnyOperation, act.input, {
+        press: pressed(from?.event),
+        ...(act.expect !== undefined ? { expect: act.expect } : {}),
+      });
     },
   };
   return own;

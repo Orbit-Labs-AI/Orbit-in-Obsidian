@@ -885,10 +885,6 @@ export class Gate {
         if (of && reviewed(rule, of).length && !hasSeen(rule.in)) throw new Refusal("unseen", "review the record before deciding");
       }
     };
-    if (operation === agree) {
-      const row = this.#store.lookUp.get(questions, (input as Of<typeof agree.input>).question);
-      if (!row || row.by.person === by.person && !this.#waits(row.plan.seal)) throw changedPlan();
-    }
     const saved: (() => void)[] = [];
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
@@ -1035,16 +1031,25 @@ export class Gate {
         throw new Refusal("uncertain", { en: "This may have happened; check before trying again.", zh: "操作可能已经完成，请在重试前检查。" });
       }
     }
+    if (operation === agree) {
+      const decided = await this.#approve(caller, out as Of<typeof agree.output>, signal);
+      out = decided as O;
+      if ("question" in (input as Of<typeof agree.input>)) {
+        const first = decided.answers[0];
+        if (!first?.act) throw changedPlan();
+        if (!key) return { out, act: first.act };
+      }
+    }
     const skips = operation === stopWaiting ? (out as { without: string[] }).without : undefined;
     if (tx.old) [key, sum] = await Promise.all([request(this.#store, { person: "" }, tx.old), this.#store.hash([operation.id, input])]);
-    if (caller.automaticKey && key && !changes.length && !reaching && out === undefined && operation !== agree) {
+    if (caller.automaticKey && key && !changes.length && !reaching && out === undefined) {
       caller.skipped?.add(key);
       return { out };
     }
-    if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out };
+    if (!changes.length && (!key || operation.does === "read") && !skips?.length) return { out };
     this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
-    const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
+    const deviceOnly = operation === agree ? questions.id : changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
@@ -1053,13 +1058,32 @@ export class Gate {
         try { fn(); } catch (error) { this.#report(operation.id, error); }
       }
     });
-    if (operation === agree) {
-      const id = (input as { question: string }).question;
-      await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
-      if (!this.#waits(tx.words)) throw changedPlan();
-      this.#agreements.set(tx.words, act.act);
-    }
     return deviceOnly ? { out } : { out, act: act.act };
+  }
+
+  async #approve(caller: Caller, preview: Of<typeof agree.output>, signal: AbortSignal): Promise<Of<typeof agree.output>> {
+    const { by, via } = caller, answers = [];
+    for (const answer of preview.answers) {
+      if (answer.status !== "waiting") { answers.push(answer); continue; }
+      const id = answer.question;
+      const act = await this.#work.do(["kernel:approve:" + id], "now", async () => {
+        const row = this.#store.lookUp.get(questions, id);
+        if (!row || id !== "question:" + await this.#store.hash(row.plan.seal)) return null;
+        const { seal, records } = row.plan;
+        if (!this.sees(by, questions, id) || this.#store.busy(records)) return null;
+        for (const record of records) {
+          const of = this.#find(record.in);
+          if (!of || !this.#store.has(of) || !same(this.#store.table(of).change(record.id, {}).seen, record.seen)) return null;
+        }
+        const approval = await this.#store.commit({ by, via, op: agree.id, do: [], words: seal }, signal, undefined, row.plan.private);
+        await this.#store.commit({ by, via, op: agree.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
+        if (!this.#waits(seal)) return null;
+        this.#agreements.set(seal, approval.act);
+        return approval.act;
+      }, signal);
+      answers.push({ question: id, status: act ? "approved" as const : "plan-changed" as const, act });
+    }
+    return freeze({ answers });
   }
 
   async #question({ by, run }: Caller, operation: Operation, plan: Plan, now: number, signal: AbortSignal): Promise<void> {

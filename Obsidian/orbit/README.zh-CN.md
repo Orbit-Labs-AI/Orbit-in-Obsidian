@@ -13,6 +13,8 @@
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
+[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的智能体方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
+
 ## 旧版本
 
 确认接管后，Orbit 只读取旧记录，不改动原件。在团队中，只有维护者可以发起接管。各模块按照[读取约定](src/contracts/old-records.ts)向 `oldKinds` 提供读取器，只写入自己管理的记录集合。[任务读取器](src/modules/task/old/import.ts)会合并任务页、任务日志和整篇笔记作为任务时的权限。除非有任务引用，复选框仍留在笔记中。

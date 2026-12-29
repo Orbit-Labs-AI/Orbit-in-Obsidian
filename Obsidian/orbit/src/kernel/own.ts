@@ -2,7 +2,7 @@ import type { Act, By, Change } from "./store/act.ts";
 import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
-import { flag, json, key as recordKey, list, maybe, named, one, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
+import { checked, either, flag, json, key as recordKey, list, maybe, named, one, orNull, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal, type Head } from "./store/table.ts";
 
@@ -41,11 +41,19 @@ export const expired = (at: string | number, now: number) => {
   const age = now - (typeof at === "string" ? Date.parse(at) : at);
   return !(age >= 0 && age < 3_600_000);
 };
-const question = recordKey("question"), agreeName = { en: "Approve this plan", zh: "同意此方案" };
+const question = recordKey("question"), agreeName = { en: "Approve selected plans", zh: "同意所选方案" };
+const selected = list(question, 50);
+const selection = checked({ ...selected.json, minItems: 1 }, (value, path) => {
+  const keys = selected.check(value, path);
+  if (!keys.length) throw new Refusal("invalid", "choose at least one question");
+  return keys;
+});
 export const questions = collection({ id: "ops.questions", feature: "ops.dispatch", place: "device", key: { key: question },
   fields: { by: json() as Solid<By>, operation: text(200), says: shape({ en: text(20_000), zh: text(20_000) }), plan: json() as Solid<Plan>, at: text(40) } });
 export const agree = operation({ id: "ops.agree", feature: "ops.dispatch", does: "write", name: agreeName, what: agreeName, agent: "never", writes: [],
-  input: shape({ question }), says: (_, language) => agreeName[language] });
+  input: either(shape({ question }), shape({ questions: selection })),
+  output: shape({ answers: list(shape({ question, status: one("waiting", "approved", "plan-changed", "duplicate"), act: orNull(text(100)) }), 50) }),
+  says: (_, language) => agreeName[language] });
 const stopName = { en: "Stop waiting for missing changes", zh: "不再等待缺失的修改" };
 export const stopWaiting = operation({ id: "store.stop-waiting", feature: "store.stop-waiting", does: "write", name: stopName, what: stopName, agent: "asks", writes: [],
   input: shape({ of: text(160), key: text(200) }), output: shape({ without: list(text(100), 100_000) }),
@@ -90,9 +98,13 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
   type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
-      const row = tx.need(questions, input.question);
-      if (row.by.person !== tx.by.person || expired(row.at, Date.parse(tx.now))) throw new Refusal("not-allowed", "this plan cannot be approved");
-      tx.say(row.plan.seal);
+      const seen = new Set<string>();
+      const keys = "question" in input ? [input.question] : input.questions;
+      return { answers: keys.map(question => {
+        const status = seen.has(question) ? "duplicate" : tx.visible.get(questions, question) ? "waiting" : "plan-changed";
+        seen.add(question);
+        return { question, status, act: null };
+      }) };
     } }],
     [stopWaiting.id, { do: (_, input: Of<typeof stopWaiting.input>) => ({ without: store.missing(input.of, input.key) }) }],
     [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, UndoPlan & { steps: Step[] }>({
