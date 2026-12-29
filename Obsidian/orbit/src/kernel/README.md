@@ -25,6 +25,8 @@ If the same caller confirms the same plan again while the first call is running,
 
 ## What remains visible
 
+If another module passes a `Speaker` to your contribution, use `context.look(from)` to read on that speaker’s behalf. The speaker must still belong to this session. A shared run cannot see a private record through `get` or `all`, and a private read counts against the run just as it does in an operation. Ask again before returning an answer after a wait.
+
 The owner sees shared and private records in one view. Follow the [private record rules](store/README.md) before saving or sending anything. Use `checkUndo(act, eye)` to verify the target again when access depends on it. Otherwise Orbit repeats `look` when it can reconstruct valid input. If it cannot, only an ordinary shared change can be undone. When you stop waiting for a missing private change, its ID stays in your private log.
 
 In a module contract, `guards: true` starts a general access rule with the workspace. Use `guards: "shared"` for a module that checks its own collections only for agents answering in shared places. It starts at the usual time. The gate passes the current row to `Guard.sees` as a fourth argument. Until the module starts, or if it stops, the check refuses with `off` instead of reporting empty results. The person and private runs do not use this extra rule.

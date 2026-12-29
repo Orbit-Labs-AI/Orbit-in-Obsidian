@@ -3,6 +3,7 @@ import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
+export const absentNote: Words = { en: "There is no such note.", zh: "没有这篇笔记。" };
 
 const noteAt = text(1_100, {
   en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)",
@@ -57,6 +58,7 @@ export const getOutline = operation({
     characters: whole(0, 100_000_000, { en: "Characters of the whole note", zh: "整篇字数" }),
     headings: list(heading, 100_000, { en: "Headings in order", zh: "按顺序排列的标题" }),
   }),
+  refuses: { "no-note": absentNote },
   example: { input: { file: "Projects/Delta.md" } },
 });
 
@@ -95,7 +97,7 @@ export const getBlocks = operation({
     next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
   }),
   refuses: {
-    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    "no-note": absentNote,
     stale: { en: "The note has changed since the first page of this reading.", zh: "读第一页之后笔记已有修改。" },
     unsure: { en: "The place can no longer be told apart from others.", zh: "无法确定是哪个位置。" },
     gone: { en: "The place is no longer in the note.", zh: "笔记中已没有这个位置。" },
@@ -154,7 +156,7 @@ export const patchNote = operation({
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
     reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
-    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    "no-note": absentNote,
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });

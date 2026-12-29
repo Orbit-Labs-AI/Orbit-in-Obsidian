@@ -1,4 +1,4 @@
-import type { NoteEdit, NoteRefusal } from "../../contracts/docmodel.ts"
+import { absentNote, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
 import { Refusal } from "../../kernel/index.ts"
 import type { Words } from "../../kernel/index.ts"
 
@@ -89,8 +89,8 @@ export const elsewhere = (index: number) => new Refusal("invalid", {
 }, { edit: index })
 
 export const noNote = (asked: string | undefined, near: readonly string[]) => new Refusal("no-note", {
-  en: (asked === undefined ? "There is no such note." : 'There is no note "' + asked + '".') + (near.length ? " Did you mean " + near.map(path => '"' + path + '"').join(" or ") + "?" : ""),
-  zh: (asked === undefined ? "没有这篇笔记。" : "没有笔记“" + asked + "”。") + (near.length ? "是不是" + near.map(path => "“" + path + "”").join("或") + "？" : ""),
+  en: (asked === undefined ? absentNote.en : 'There is no note "' + asked + '".') + (near.length ? " Did you mean " + near.map(path => '"' + path + '"').join(" or ") + "?" : ""),
+  zh: (asked === undefined ? absentNote.zh : "没有笔记“" + asked + "”。") + (near.length ? "是不是" + near.map(path => "“" + path + "”").join("或") + "？" : ""),
 }, asked === undefined ? { near } : { asked, near })
 export const onItsWay = () => new Refusal("no-note", { en: "The note has not arrived on this device yet.", zh: "这篇笔记还没有同步到这台设备。" })
 export const stale = () => new Refusal("stale", {

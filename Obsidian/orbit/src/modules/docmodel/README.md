@@ -20,6 +20,7 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 
 ## Behaviour
 
+- An agent answering in a shared place gets the same `no-note` refusal for a private note as for a missing one. Suggestions list only visible notes. The register checks the caller before the read and again before returning text, places, previews or undo edits. The same rule applies to growing answers and to `managedNotes`. The owner and an agent answering in the owner’s own chat can still read private notes.
 - What looks alike may be shown, it is never written. A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
 - Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts and proves nothing, however alike the note looks: from there on only an `^id` that stands once leads to a block. The same holds for changes of other plugins that don't say what a person did. In a closed note nothing is seen.
 - A block is what is left of its words. One edit that replaces or deletes all of them makes a new block, whatever it writes there, also the same words; bullets, numbers, `#`, fences and an `^id` don't count as words. After it only the `^id` leads to the block. Words typed into it and a part that is replaced leave it what it is.
