@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  commentOf, createComment, draftOf, reopenThread, replyTo, resolveThread, sourceOf, threadOf,
+  commentModule, commentOf, createComment, deleteComment, deleteSays, deleteThread, deleted, draftOf, reopenThread, replyTo,
+  resolveThread, restoreComment, restoreThread, restored, sourceOf, threadOf,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
-  isDurableKey, linesOf, mayChange, namesFit, readable, sameAgain, sameSending, standingOf, unsettled,
+  authorPerson, checkDeleteRight, checkDeleteThreadRight, isDurableKey, linesOf, mayChange, myIdsFor,
+  namesFit, readable, sameAgain, sameSending, standingOf, unsettled,
 } from "../../../src/modules/comment/rules.ts";
 import type { By, Key, Open } from "../../../src/kernel/index.ts";
 
@@ -324,4 +326,70 @@ test("readable task projection hides private comments and closes unclosed code f
     "- **Bo**, 2026-12-29\n  Do this:\n  ```\n  ls\n  ```\n- **Bo**, 2026-12-29\n  Done",
   );
   assert.equal(readable([{ ...base, text: "```\na\n```\nb" }]).match(/```/g)?.length, 2);
+});
+
+test("delete and restore declarations are separate from replyTo and declare agent asks and events", { tags: ["comment.delete"] }, () => {
+  assert.equal(replyTo.writes.some(rule => rule.delete), false);
+  for (const op of [deleteComment, restoreComment, deleteThread, restoreThread]) {
+    assert.equal(op.feature, "comment.delete");
+    assert.equal(op.does, "write");
+    assert.equal(op.agent, "asks");
+    assert.ok(op.refuses && "private" in op.refuses);
+    if (op !== restoreThread) assert.ok("not-yours" in op.refuses && "old-record" in op.refuses && "unknown-author" in op.refuses, op.id);
+    assert.equal(op.writes.some(rule => rule.delete), op !== restoreThread, op.id);
+  }
+  assert.equal(deleted.id, "comment.deleted");
+  assert.equal(deleted.is, "deleted");
+  assert.equal(restored.id, "comment.restored");
+  assert.equal(restored.is, "restored");
+  assert.ok(commentModule.events?.includes(deleted));
+  assert.ok(commentModule.events?.includes(restored));
+});
+
+test("authorPerson, checkDeleteRight and checkDeleteThreadRight enforce person+device credit, identity.author, old records and unknown authors", { tags: ["comment.delete", "comment.authorship"] }, () => {
+  const credit = { device: "dev-1", mine: ["gh-ann", "me", "", "unknown"] };
+  const me: By = { person: "me" };
+  assert.deepEqual([...myIdsFor(ann, ["me", "", "unknown"])], ["gh-ann", "me"]);
+
+  assert.equal(checkDeleteRight(stamped(ann), ann, credit), null);
+  assert.equal(checkDeleteRight(stamped(hers), ann, credit), null);
+  assert.equal(checkDeleteRight(stamped(me), ann, credit), null);
+  assert.equal(checkDeleteRight(stamped(me), me, { device: "dev-1" }), null);
+  assert.equal(checkDeleteRight(stamped(me), me, { device: "dev-2" }), "not-yours");
+  assert.equal(checkDeleteRight(stamped(me), me), "not-yours");
+  assert.equal(checkDeleteRight(stamped(hers), hers, credit), null);
+  assert.equal(checkDeleteRight(stamped(ann), hers, credit), "not-yours");
+  assert.equal(checkDeleteRight(stamped(other), hers, credit), "not-yours");
+  assert.equal(checkDeleteRight(stamped(bo), ann, credit), "not-yours");
+  assert.equal(checkDeleteRight(stamped({ person: "gh-bo", agent: { id: "alphaino" } }), ann, credit), "not-yours");
+  assert.equal(checkDeleteRight(stamped(ann, true), ann, credit), "old-record");
+  assert.equal(checkDeleteRight(stamped(hers, true), hers, credit), "old-record");
+
+  const credited = {
+    author: (wrote: { readonly by?: By | undefined; readonly device: string | null }) =>
+      wrote.device === "dev-revoked" ? null : wrote.device === "dev-1" ? "gh-ann" : null,
+    mine: ["gh-ann"],
+  };
+  assert.equal(authorPerson(stamped(me).$.made, credited), "gh-ann");
+  assert.equal(checkDeleteRight(stamped(me), ann, credited), null);
+  assert.equal(checkDeleteRight({ $: { made: { ...stamped(ann).$.made, device: "dev-revoked" } } }, ann, credited), "not-yours");
+
+  const noAuthor = { $: { made: { act: "w.9", n: 9, at: "2026-12-29T00:00:00.000Z", device: "dev-1" } } };
+  const unknownAuthor = stamped({ person: "unknown" });
+  const emptyAuthor = stamped({ person: "  " });
+  const nullDevice = { $: { made: { act: "w.10", n: 10, at: "2026-12-29T00:00:00.000Z", by: ann, device: null } } };
+  assert.equal(checkDeleteRight(noAuthor as any, ann, credit), "unknown-author");
+  assert.equal(checkDeleteRight(unknownAuthor, ann, credit), "unknown-author");
+  assert.equal(checkDeleteRight(emptyAuthor, ann, credit), "unknown-author");
+  assert.equal(checkDeleteRight(nullDevice as any, ann, credit), "unknown-author");
+
+  assert.equal(checkDeleteThreadRight(stamped(ann), [stamped(ann), stamped(hers)], ann, credit), null);
+  assert.equal(checkDeleteThreadRight(stamped(ann), [stamped(ann), stamped(bo)], ann, credit), "not-yours");
+  assert.equal(checkDeleteThreadRight(stamped(hers), [stamped(hers), stamped(ann)], hers, credit), "not-yours");
+  assert.equal(checkDeleteThreadRight(stamped(ann), [stamped(ann, true)], ann, credit), "old-record");
+  assert.equal(checkDeleteThreadRight(stamped(ann), [unknownAuthor], ann, credit), "unknown-author");
+
+  assert.equal(deleteSays.en, "Hidden on all devices. The words stay in the log.");
+  assert.equal(deleteSays.zh, "所有设备上都会隐藏，文字仍保留在记录中。");
+  assert.equal(/git/i.test(deleteComment.what.en + deleteComment.what.zh + commentModule.labels!["delete-says"]!.en + commentModule.labels!["delete-says"]!.zh), false);
 });

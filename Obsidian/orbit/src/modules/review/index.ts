@@ -6,6 +6,7 @@ import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
 import { operations } from "./ops.ts";
 import { page } from "./page.ts";
+import { waitingReviews } from "./waiting.ts";
 
 export default implement(reviewModule, context => {
   let registers: readonly Item<Record<string, never>, FileRegister>[] = [];
@@ -30,6 +31,7 @@ export default implement(reviewModule, context => {
     gives: {
       "review.counted": countedReviews,
       "review.item": page(context, getRegister),
+      "review.waiting": waitingReviews(context, getRegister),
     },
   };
 });
