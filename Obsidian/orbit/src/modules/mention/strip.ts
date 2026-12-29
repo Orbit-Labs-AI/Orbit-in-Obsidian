@@ -3,7 +3,7 @@ import { whyNot } from "../../contracts/agent.ts";
 import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type AgentRef, type Ask, type AskingBox, type Choice, type Recipient, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type Place, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import { read, type Look, type Names } from "./names.ts";
 import { termsKey, type Offers, type Reading } from "./offers.ts";
@@ -106,7 +106,7 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
       else if (one.seen || place.parentElement === null) { one.mounted.end(); one.release(); shown.delete(place); }
     }
   };
-  const modelWord = (editable: unknown, wish: Wish, on: Words, pick: (next: Partial<Wish>) => void): Child =>
+  const modelWord = (editable: unknown, wish: Wish, on: Words, pick: (next: Partial<Wish>) => void): Place =>
     !editable || !models.value.length ? on : wordFor(
       words.model, wish.model, on,
       models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })),
