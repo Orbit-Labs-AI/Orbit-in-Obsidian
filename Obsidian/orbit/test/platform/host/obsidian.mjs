@@ -248,6 +248,14 @@ try {
     assert.equal(initial.keeps, "power");
     assert.equal(initial.form, "computer");
     assert.deepEqual(initial.problems, []);
+    const started = await host.eval(async () => {
+      const { orbit } = window.app.plugins.plugins.orbit.running;
+      await orbit.still();
+      const { out } = await orbit.me.call(orbit.named("lifecycle.list-finds"), { of: "loose", limit: 1 });
+      return { kind: orbit.me.workspace.kind, waits: out.waits, problems: orbit.problems.map(problem => problem.where) };
+    });
+    assert.deepEqual(started, { kind: "team", waits: null, problems: [] });
+    console.log("Team startup: lifecycle checked references after attachment without errors");
     await storage(host);
     await contend(host);
     await secondWindow(host);

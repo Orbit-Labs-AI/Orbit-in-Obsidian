@@ -64,8 +64,8 @@ export default implement(lifecycleModule, async context => {
       returnOrigins.set(pathKey(move.to), move.origin);
     }
   });
-  let ready = false;
-  const check: Check = { context, register, sources: () => sources, ready: () => ready, listIssues: lists.listIssues };
+  let startup: "new" | "waiting" | "ready" = "new";
+  const check: Check = { context, register, sources: () => sources, ready: () => startup === "ready", listIssues: lists.listIssues };
   const planDeps: PlanDeps = {
     context,
     register,
@@ -146,13 +146,18 @@ export default implement(lifecycleModule, async context => {
 
   return {
     alarms() {
-      if (ready) return;
-      context.work.once("start", "idle", async caller => {
-        ready = true;
+      if (startup !== "new") return;
+      startup = "waiting";
+      const start = (session?: AbortSignal) => context.work.once("start", "idle", async caller => {
+        if (session?.aborted) return;
+        startup = "ready";
         if (!context.has(files)) return;
         const { out } = await caller.call(listFinds, { of: "loose", limit: 1 });
-        if (out.counts.some(row => row.count)) wakeInbox(check);
+        if (!session?.aborted && out.counts.some(row => row.count)) wakeInbox(check);
       });
+      const ui = context.has(screens) ? context.use(screens) : undefined;
+      if (ui?.whenAttached) context.defer(ui.whenAttached(start));
+      else start();
     },
     gives: {
       "lifecycle.old": oldMoves(path => proof(context.use(files), path)), "lifecycle.old-outcomes": oldOutcomes,

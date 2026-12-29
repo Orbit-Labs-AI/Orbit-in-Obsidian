@@ -7,7 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import type { Version } from "../../../src/contracts/guard.ts";
 import { sourceSays } from "../../../src/contracts/history.ts";
-import { createNoteVersions, fingerprint, keptSource, obsidianSyncSource, probeSyncPlugin, recoverySource } from "../../../src/platform/history/index.ts";
+import { createNoteVersions, desktopBackups, fingerprint, keptSource, obsidianSyncSource, probeSyncPlugin, recoverySource } from "../../../src/platform/history/index.ts";
 import type { Local } from "../../../src/platform/host/local.ts";
 import { keepVersion } from "../../../src/platform/host/versions.ts";
 
@@ -376,13 +376,16 @@ test("createNoteVersions gives person kept versions, agent person-only, mobile n
   await runFile("git", ["add", "Note.md"], { cwd: root, env });
   await runFile("git", ["commit", "-m", "init"], { cwd: root, env });
 
-  const desktop = createNoteVersions({ app: {}, desktop: true, root, versions: () => local, now: () => BASE });
+  const desktop = createNoteVersions({ app: {}, desktop: true, root, backupHistory: await desktopBackups(), versions: () => local, now: () => BASE });
+  let checked = false;
+  t.after(desktop.backupHistory!.bind(root, async () => { checked = true; return null; }));
   t.after(() => desktop.dispose());
   const desktopPerson = typeof desktop.provider === "object" && "for" in desktop.provider
     ? desktop.provider.for({ module: "history", by: { person: "ada" }, signal })
     : desktop.provider;
   const desktopGit = desktopPerson.sources.find(s => s.id === "git")!;
   const gitList = await desktopGit.list("Note.md", { most: 10, after: null, since: null }, signal);
+  assert.equal(checked, true, "the lazy Git reader asks the same approval owner as the backup desk");
   assert.equal(gitList.state, "ready");
   assert.equal(gitList.versions.length, 1);
   assert.equal(typeof desktopGit.authors, "function");
