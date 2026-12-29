@@ -131,13 +131,20 @@ export function manageProcesses(options: {
         controller.error(failure ?? error);
         throw failure ?? error;
       }));
+      const err = opened.then(handle => handle.err ?? handle.ended.then(() => "", () => "")).catch(() => "");
       return {
         ended,
+        err,
         async write(data) {
           const handle = await opened;
           if (signal.aborted) throw stoppedProcess();
           await handle.write(data);
           stats.bytesIn += size(data);
+        },
+        async closeInput() {
+          const handle = await opened;
+          if (signal.aborted) throw stoppedProcess();
+          await handle.closeInput?.();
         },
         out: {
           async *[Symbol.asyncIterator]() {
