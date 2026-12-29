@@ -39,6 +39,6 @@ export const features = [
   {"id":"board.swimlanes","zh":"泳道","en":"Swimlanes","what":"With columns, a second field lies across them as bands, made from every task that is shown.","level":"advanced"},
   {"id":"board.today","zh":"今天","en":"Today","what":"One page of what concerns me: what waits for me, what is overdue, what to go on with, what can begin and what waits, each task once and with its place. It takes no filter.","solo":"changed: everything is his, and his agents stand in a line of their own"},
   {"id":"board.unsaved-guard","zh":"更新等待未保存的内容","en":"An update waits for unsaved words","what":"Changes of a view that aren't saved are on the disk already, so an update or a restart loses none."},
-  {"id":"board.visit-view","zh":"视图链接","en":"A link to a view","what":"A link opens layout, filters and person for one visit and changes nothing that was kept.","solo":"changed: links that name a colleague open his own board"},
+  {"id":"board.visit-view","zh":"临时打开视图","en":"A visit to a view","what":"An operation opens a view, or a layout and filters, for one visit and changes nothing that was kept."},
   {"id":"board.waiting","zh":"等我处理","en":"Waiting for you","what":"What only this person can accept, each with its reason, and the same number for the navigation while no board is open.","solo":"changed: his own tasks and those of his agents"},
 ] as const satisfies readonly Feature<"board">[];
