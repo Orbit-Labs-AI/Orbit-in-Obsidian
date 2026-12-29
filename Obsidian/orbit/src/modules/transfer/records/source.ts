@@ -184,7 +184,8 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   return source;
 }
 
-export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>) {
+export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>,
+  apply?: (store: OldSource["edition"], kind: OldKind, input: OldSource, read: OldKind["read"]) => Promise<void>, dryRun = false) {
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
   const paths = new Set<string>();
@@ -196,7 +197,26 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];
   const notes = edition === "mixed" ? new Map<string, string>() : undefined;
   for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition]) {
-    const source = await scan(host, paths, store, kinds, note, pause, notes);
+    let deferred: Parameters<Note>[] | null = [];
+    const source = await scan(host, paths, store, kinds, (...args) => { if (deferred) deferred.push(args); else note(...args); }, pause, notes);
+    if (apply) {
+      for (const phase of ["privacy", "files"] as const) for (const kind of kinds) {
+        if (kind.before === phase) await apply(store, kind, source(kind), kind.read);
+      }
+      if (host.ensure && !dryRun && !stores.length) {
+        for (const path of paths) {
+          await pause();
+          if (!/\.md$/i.test(path) || team.test(path) || path.startsWith("Orbit/")) continue;
+          try { await host.ensure(path); }
+          catch (error) {
+            if (!(error instanceof Refusal) || ["cancelled", "over", "uncertain", "maintainer-first"].includes(error.code)) throw error;
+            note({ is: error.code, says: error.says, path }, true);
+          }
+        }
+      }
+    }
+    for (const args of deferred) note(...args);
+    deferred = null;
     const ready = new Map<OldKind, OldKind["read"]>();
     for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
     stores.push({ store, source, ready });
@@ -210,7 +230,7 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   };
   const project = await projects[0]?.projects?.(combined, texts);
   return stores.map(({ store, source, ready }, index) => ({
-    store, kinds: index ? kinds.filter(kind => !kind.projects) : kinds,
+    store, kinds: kinds.filter(kind => !(apply && kind.before) && !(index && kind.projects)),
     source(kind: OldKind) {
       const read = ready.get(kind) ?? kind.read;
       ready.delete(kind);

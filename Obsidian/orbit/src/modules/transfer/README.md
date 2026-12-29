@@ -18,6 +18,8 @@ Open the device list in the switch dialog to check versions and format compatibi
 
 ## Operations and tests
 
+Before preparing tasks, comments and access rules, the import reads the earlier protection rules, registers file moves and assigns keys to notes without one. A preview does not create keys.
+
 When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running, and `transfer.open` opens the dialog. There is no switch-back operation, automatic recovery operation or shared transition record.
 
 With Orbit awake, choose **Check only** to count the historical records. Review the counts before pressing **Import records**. If the import stops, repeat the check and continue. The source files stay as they are. The import runs only on request; it does not follow later edits by an old plugin. **Needs review** shows unreadable or conflicting records on this device. **Reviewed, leave unchanged** dismisses one without changing the original.

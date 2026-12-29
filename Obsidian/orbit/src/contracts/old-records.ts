@@ -45,6 +45,7 @@ export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roste
   paths(): AsyncIterable<string> | Iterable<string>;
   read(path: string): Promise<string | undefined>;
   file(path: string, at: string): Key<"file"> | null;
+  ensure?(path: string): Promise<void>;
   hasMoves?(path: string): boolean;
   moved(path: string, at: string, stillHere?: boolean): string | null;
   progress(count: Readonly<ImportCount>): void;
@@ -69,6 +70,7 @@ export type Reading<C extends AnyCollection> =
 export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
   readonly writer: OldWriter<C>;
+  readonly before?: "privacy" | "files";
   accepts(path: string, event?: string): boolean;
   inspects?(path: string, event?: string): boolean;
   personalNote?(text: string): boolean;
