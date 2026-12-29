@@ -92,7 +92,7 @@ export function catalogue(open: (signal: AbortSignal) => Promise<Opened>): Pick<
     saves: (cursor, signal) => read(cursor, signal, async ({ repo, binding }, position, remember) => {
       if (position && !("heads" in position)) stale();
       if (!binding) throw new Refusal("missing", {
-        en: "Review the Git backup destination to see saved states for this vault.",
+        en: "Check the Git backup destination to see saved states for this vault.",
         zh: "请先核对 Git 备份位置，再查看这个仓库已保存的版本。",
       });
       const heads = position ? new Map(position.heads) : await tips(repo, binding, signal);

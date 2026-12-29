@@ -45,7 +45,7 @@ function stateOfVote(data: DecisionRead, votes: boolean, here: Here): VotePart["
     case "draft": return { id: "draft", text: say(here, "Draft, not open for votes yet", "草稿，还没开始投票") };
     case "open": return { id: "open", text: votes ? say(here, "Voting", "投票中") : say(here, "Open", "还没决定") };
     case "counting": return { id: "ended", text: say(here, "Counting votes, result in about two minutes", "计票中，约两分钟后有结果") };
-    case "tie": return { id: "ended", text: say(here, "Tie, waiting for tie-breaker", "平票，等待定夺") };
+    case "tie": return { id: "ended", text: say(here, "Tie, waiting for tie-breaker", "平票，等待平票拍板人决定") };
     case "unanswered": return { id: "ended", text: say(here, "Vote ended without enough votes, waiting for owner", "票数不足，等待发起人决定") };
     case "incomplete": return { id: "ended", text: say(here, "Syncing votes, waiting for all records", "部分投票尚未同步完成") };
     case "decided": return { id: "decided", text: say(here, "Decided", "已决定") };
@@ -186,7 +186,7 @@ export const decisionKindCode: KindCode<Values, DecisionRead> = {
     }
     if (votes && poll) {
       if (poll.several && (data.state === "open" || data.state === "draft")) {
-        facts.push(say(here, "Several answers allowed", "可以选几个"));
+        facts.push(say(here, "Multiple choices allowed", "可多选"));
       }
       if (tallyShown) {
         const total = poll.voters.length;
@@ -195,7 +195,7 @@ export const decisionKindCode: KindCode<Values, DecisionRead> = {
           : say(here, `${ballots.length} voted`, `${ballots.length} 人已投票`));
       }
       if (myBallot?.words) {
-        facts.push(say(here, `Your answer: “${myBallot.words}”`, `你写的是：“${myBallot.words}”`));
+        facts.push(say(here, `Your answer: “${myBallot.words}”`, `你的回答：“${myBallot.words}”`));
       }
       if (needsRevote && data.state === "open") {
         facts.push(say(here, "Wording changed; check your vote", "措辞已改，请重新确认选票"));
@@ -212,7 +212,7 @@ export const decisionKindCode: KindCode<Values, DecisionRead> = {
     }
 
     const openLabel = needsRevote && data.state === "open"
-      ? say(here, "Check your vote", "重新确认你的一票")
+      ? say(here, "Check your vote", "重新确认选票")
       : votes && active && data.state === "open" && poll?.canVote && !inlineVote
         ? myBallot ? say(here, "Change vote", "改投") : say(here, "Vote", "投票")
         : say(here, "Open details", "打开详情");
