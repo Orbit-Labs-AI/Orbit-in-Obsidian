@@ -1,3 +1,4 @@
+import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import type { About, NoteChange, PageType, propertyModule, PropertyHost, PropertyReads, reasons } from "../../contracts/property.ts";
 import type { Caller, Context, Day, Implementation } from "../../kernel/index.ts";
 
@@ -34,6 +35,8 @@ export interface Desk {
   readonly context: Context;
   readonly rules: Rules;
   readonly host: PropertyHost;
+  /** This module's own way into notes; index.ts gets it through `property.notes`, soon after docmodel has started. */
+  readonly notes: Promise<ManagedNotes>;
   schemeOf(path: string): Scheme;
 }
 
