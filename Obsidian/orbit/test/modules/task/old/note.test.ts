@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { copyOf, readNote, rosterOf, settle } from "../../../../src/modules/task/old/index.ts";
-import { anyNote, busyNote, members, old, pageOf, parseYaml, path, personalNote, scanMarkdown, uuid } from "./old-build.ts";
+import { anyNote, busyNote, foreignProperties, members, old, pageOf, parseYaml, path, personalNote, scanMarkdown, uuid } from "./old-build.ts";
 
 const { notes, idOfNote }: { readonly idOfNote: string; readonly notes: readonly { readonly text: string; readonly boxes: readonly { readonly line: number }[] }[] } = JSON.parse(readFileSync(process.env.ORBIT_OLD_STORIES ?? new URL("./personal-0.0.12.json", import.meta.url), "utf8"));
 const note = "Docs/Plan.md";
@@ -114,13 +114,14 @@ function withheld(text: string, edition: "team" | "personal" = "team") {
   assert.deepEqual(settle([page, naming(uuid(8))]).tasks.map(one => one.id), [uuid(1)]);
 }
 
-test("a single unsupported property withholds the task and every linked checkbox with the original words", () => {
+test("an unsupported Orbit property or an ambiguous top-level name withholds the task and every linked checkbox with the original words", () => {
   const task = ["orbit_kind: document-task", `orbit_document_id: ${uuid(5)}`, "orbit_project: Guide"];
   for (const prop of [
-    "Owner:\n  maya", "Owner: maya\n  # keep", "Owner: !!str maya", "Owner: &o maya", "Owner: *o",
-    "{Owner: maya, orbit_permission: owner}", "? orbit_permission\n: owner", "orbit_status: {a: b}", "extra: a: b", "extra:\n  nested: value",
-    "orbit_permission: owner # keep", 'orbit_title: "fix" # comment', "tags: [one, *o]", "tags: [a, {b: c}]", "tags: [unclosed",
-    "tags:\n  - !name maya", "tags:\n\t- maya", "tags:\n-\n-bad", "tags:\n  - \t!!str maya", "Owner:\t!!str maya", "Owner: \t&o maya", "\torbit_permission: owner", "tags: [a, 'b]", "Owner: 'maya' extra", "Owner: \"maya",
+    "<<: *defaults", '" << ": {Owner: maya}', "unreadable line", "'no end: value", "not a name # comment: text", "extra: x\n- not a name",
+    "Owner: maya\n' owner ': bea", "orbit_permission: owner\nORBIT_PERMISSION: team", "Owner:\n  maya", "Owner: maya\n  # keep", "Owner: !!str maya", "Owner: &o maya", "Owner: *o",
+    "{Owner: maya, orbit_permission: owner}", "? orbit_permission\n: owner", "orbit_status: {a: b}", "orbit_extra: a: b", "orbit_extra:\n  nested: value",
+    "orbit_permission: owner # keep", 'orbit_title: "fix" # comment', "orbit_labels: [one, *o]", "orbit_labels: [a, {b: c}]", "orbit_labels: [unclosed",
+    "orbit_labels:\n  - !name maya", "orbit_labels:\n\t- maya", "orbit_labels:\n-\n-bad", "orbit_labels:\n  - \t!!str maya", "Owner:\t!!str maya", "Owner: \t&o maya", "\torbit_permission: owner", "orbit_labels: [a, 'b]", "Owner: 'maya' extra", "Owner: \"maya",
     "orbit_status: todo\norbit_status: done", "orbit_description: Secret\norbit_description: Overwritten", "orbit_kind: task",
     "orbit_title: One\n'orbit_title' : Two", "Owner: maya\n\"Owner\" : bea", "extra: a\nextra: a", "orbit_editors: [bea]\norbit_editors: [yu]",
     "orbit_permission: owner\norbit_permission : team", 'orbit_assignees: [bea]\n"orbit_assignees": [yu]', "orbit_title: >\n  Words\n bad indentation",
@@ -130,6 +131,42 @@ test("a single unsupported property withholds the task and every linked checkbox
     withheld(text, "personal");
   }
   withheld(`---\nOwner: maya\norbit_permission: owner\n- [ ] Draft ^orbit-${uuid(8)}\n`);
+});
+
+test("properties of other plugins leave the same checkbox as dev.23", () => {
+  for (const prop of foreignProperties) {
+    const text = front(prop) + `# Plan\n- [ ] Draft ^orbit-${uuid(8)}\n`;
+    const [theirs] = scanMarkdown(note, text, parseYaml);
+    for (const edition of ["team", "personal"] as const) {
+      const page = readNote(note, text, edition);
+      assert.deepEqual(page.boxes.map(box => [box.id, box.line, box.title]), [[theirs.id, theirs.source.line, theirs.values.title]], prop);
+      assert.deepEqual(page.remarks, [], prop);
+    }
+  }
+});
+
+test("duplicate foreign names and tab indentation fail in dev.23; comments inside status still need review", () => {
+  for (const [prop, error] of [["tags: a\ntags: b", /Map keys must be unique/], ["tags: a\n' tags ': b\n'tags': c", /Map keys must be unique/], ["tags:\n\t- a", /Tabs are not allowed/], ["status: open # check", null]] as const) {
+    const text = front(prop) + `# Plan\n- [ ] Draft ^orbit-${uuid(8)}\n`;
+    if (error) assert.throws(() => scanMarkdown(note, text, parseYaml), error);
+    else assert.equal(scanMarkdown(note, text, parseYaml)[0].id, uuid(8));
+    withheld(text);
+    withheld(text, "personal");
+  }
+});
+
+test("only first-column names set rights, before or after opaque values", () => {
+  for (const prop of ["banner:\n  Owner: bea\n  orbit_permission: team", "summary: |\n  Owner: bea\n  orbit_permission: team", "'a:b': {Owner: bea, orbit_permission: team}", 'info: "Owner: bea\n  orbit_permission: team"']) {
+    for (const fields of [[prop, "Owner: maya", "orbit_permission: owner"], ["Owner: maya", "orbit_permission: owner", prop], ["Owner: maya", prop, "orbit_permission: owner"]]) {
+      const text = front(...fields) + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+      const [theirs] = scanMarkdown(note, text, parseYaml), page = readNote(note, text, "team");
+      assert.deepEqual(page.boxes.map(box => [box.task.given.owner, box.task.given.permission]), [[theirs.values.owner, theirs.values.permission]], text);
+    }
+    withheld(front(prop, "orbit_permission: owner # keep") + "- [ ] Draft\n");
+  }
+  for (const name of ["Owner", "Author", "Participants", "type", "status", "excalidraw-plugin", "orbit_future"]) {
+    withheld(front("banner: x", '"' + name.toUpperCase() + '" : {a: b}') + "- [ ] Draft\n");
+  }
 });
 
 test("rights must agree across a Git conflict inside or around a note and its checkboxes", () => {

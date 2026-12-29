@@ -12,7 +12,7 @@ const asOld = (one: OldTask, data: Record<string, unknown>) => Object.fromEntrie
   return [name, Array.isArray(given) ? [...new Set(given)].join() === (value as string[]).join() ? given : value : value];
 }));
 function agrees(raw: string) {
-  const theirs = oldPages.parsePersonalTasks(raw), { tasks, remarks } = readTaskPage(path, raw, "team");
+  const theirs = oldPages.parsePersonalTasks(raw), { tasks, remarks } = readNote(path, raw, "team");
   assert.equal(tasks.length, theirs.tasks.length);
   for (const [i, one] of theirs.tasks.entries()) {
     const { version, ...data } = one.data;

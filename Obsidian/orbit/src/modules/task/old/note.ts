@@ -75,19 +75,33 @@ function inline(text: string): unknown {
   }
   return values;
 }
+const documentKeys = new Set(["owner", "author", "participants", "type", "status", "excalidraw-plugin"]);
+const propertyKey = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:|^[^\s:'"](?:[^:]|:(?!\s|$))*:(?=\s|$)/;
 function propertiesOf(lines: readonly Line[]) {
   const found: Record<string, unknown> = Object.create(null);
   if (lines[0]?.text.trimEnd() !== "---") return { found, body: 0 };
   const end = lines.findIndex((one, at) => at > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(one.text));
   if (end < 0) return;
+  const seen = new Set<string>();
   for (let at = 1; at < end; at++) {
     const line = lines[at]!.text;
-    if (/^ *$/.test(line)) continue;
-    const [, key, raw] = /^([^\s:][^:]*): *(.*)$/.exec(line) ?? [];
-    const name = key && scalar(key.trimEnd());
-    if (typeof name !== "string" || !name || name.trim() !== name || name === "<<" || Object.hasOwn(found, name)) return;
-    const first = raw!.trim(), block = /^([|>])(?:[+-]?[1-9]?|[1-9][+-])$/.exec(first), below: string[] = [];
-    while (at + 1 < end && /^(?: |-(?: |$)|$)/.test(lines[at + 1]!.text)) below.push(lines[++at]!.text);
+    if (/^(?: *$|#)/.test(line)) continue;
+    const key = propertyKey.exec(line)?.[0], name = key && scalar(key.slice(0, -1).trimEnd());
+    if (!key || typeof name !== "string") return;
+    const folded = name.trim().toLowerCase(), ours = folded.startsWith("orbit_") || documentKeys.has(folded);
+    const identity = ours ? folded : name;
+    if (!folded || folded === "<<" || seen.has(identity)) return;
+    seen.add(identity);
+    const below: string[] = [];
+    while (at + 1 < end) {
+      const row = lines[at + 1]!.text;
+      if (row.startsWith("#")) { at++; continue; }
+      if (row && !row.startsWith(" ") && !(ours && /^-(?: |$)/.test(row))) break;
+      if (ours) below.push(row);
+      at++;
+    }
+    if (!ours) continue;
+    const first = line.slice(key.length).trim(), block = /^([|>])(?:[+-]?[1-9]?|[1-9][+-])$/.exec(first);
     const rows = below.filter(one => one.trim());
     let value: unknown;
     if (block) {
@@ -101,7 +115,7 @@ function propertiesOf(lines: readonly Line[]) {
       if (!lead || rows.some(row => !row.startsWith(lead) || !/^(?: |$)/.test(row.slice(lead.length)))) return;
       value = rows.map(row => scalar(row.slice(lead.length).trim()));
     }
-    if (value === undefined || Array.isArray(value) && value.includes(undefined) || name === "orbit_permission" && !readField("permission", value)) return;
+    if (value === undefined || Array.isArray(value) && value.includes(undefined) || folded === "orbit_permission" && !readField("permission", value)) return;
     found[name] = value;
   }
   return { found, body: end + 1 };
@@ -264,7 +278,7 @@ const LEAD = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s*)?)?/;
 const wordsIn = (text: string, rows: readonly Row[], isItem: boolean) => rows.map(({ from, to }, n) => n || !isItem ? n ? text.slice(from, to) : text.slice(from, to).replace(QUOTED, "") : text.slice(from, to).replace(LEAD, ""));
 
 const known = new Set(["orbit_kind", "orbit_title", "orbit_description", "orbit_status", "orbit_priority", "orbit_due", "orbit_labels", "orbit_project", "orbit_cycle", "orbit_archived", "orbit_rank", "orbit_parent_id", "orbit_blocked_by", "orbit_related", "orbit_decision", "orbit_related_note"]);
-const teamOnly = new Set(["Owner", "Author", "orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
+const teamOnly = new Set(["orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
 function ownerOf(found: Given): People {
   const key = ["Owner", "orbit_owner", "Author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
   if (key === "Author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
