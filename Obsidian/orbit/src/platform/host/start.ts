@@ -1,7 +1,9 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
+import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
+import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { transport } from "../../contracts/sync.ts";
-import { anonymous, offer as provide, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
@@ -246,10 +248,15 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    const configured = setup.services ?? [];
+    const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
+    const supplied = hasCustomPrivateFiles
+      ? configured
+      : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
-      services: [...setup.services ?? [], ...services, ...git ? [provide(transport, git)] : []],
+      services: [...supplied, ...services, ...(git ? [offerService(transport, git)] : [])],
     });
     await orbit.settled;
     carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);

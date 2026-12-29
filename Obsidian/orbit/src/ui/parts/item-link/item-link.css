@@ -1,4 +1,11 @@
 @layer orbit.parts {
+  .orbit-item-link-pair {
+    display: inline-flex;
+    align-items: center;
+    max-inline-size: 100%;
+    vertical-align: middle;
+  }
+
   .orbit-item-link {
     padding-block: 4px;
     color: var(--orbit-link);
