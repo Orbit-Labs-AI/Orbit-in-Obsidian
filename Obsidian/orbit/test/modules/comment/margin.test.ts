@@ -7,7 +7,7 @@ import {
   type Comment, type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
-import { setDraft } from "../../../src/contracts/editor.ts";
+import { drafts, setDraft } from "../../../src/contracts/editor.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
@@ -28,7 +28,7 @@ const gonePassage = (): Shown => ({
   span: null,
 }) as unknown as Shown;
 
-async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = {}) {
+async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = {}, focus: () => void = () => {}) {
   let setupFn = undefined as ((margin: NoteMargin) => MarginOwner) | undefined;
   const menuLines: Line[] = [{ id: "history.open", label: ["笔记历史", "Note history"], onPress: () => {} }];
   const h = await side(t, {
@@ -53,6 +53,7 @@ async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = 
     life,
     roomNow: () => room.peek(),
     scrollTo: card => { scrolled.push(card); },
+    focus,
   });
   t.after(() => { life.end(); });
 
@@ -397,4 +398,32 @@ test("an agent's command to open a new comment is offered and takes no keyboard;
   h.renderPart(h.content()!.cards[0]!.draw);
   await h.settle();
   assert.equal(h.dom.win.document.activeElement === h.write.here[0]!.area, true, "the press opens the box with the keyboard in it");
+});
+test("Escape closes the new comment card, keeps its draft and returns the keyboard to the note; an outside press leaves it open", { tags: ["comment.margin", "comment.write"] }, async t => {
+  let note: HTMLInputElement | null = null;
+  const h = await withMargin(t, {}, () => note?.focus());
+  note = h.dom.win.document.createElement("input");
+  h.dom.win.document.body.append(note);
+  t.after(() => note?.remove());
+  const file = await h.keyOf(A);
+  const press = (event: Event) => h.owner.onOpen(null, { at: h.dom.win.document.body, event, ground: h.dom.host.home, life: h.dom.host.life });
+
+  await h.world.finish(h.me.call(openNew, {}));
+  await h.settle();
+  h.renderPart(h.content()!.cards[0]!.draw);
+  await h.settle();
+  const draft = draftOf(h.me.me, { on: file });
+  await h.world.finish(h.me.call(setDraft, { draft: JSON.stringify(draft), module: "comment", parts: [...draft], preview: "Unsent", text: "Unsent", sending: "k-margin-escape" }));
+  await h.settle();
+
+  press(new h.dom.win.Event("pointerdown"));
+  await h.settle();
+  assert.equal(h.content()?.open, "new", "an outside press leaves the new card open");
+  assert.equal(h.dom.win.document.activeElement === h.write.here[0]!.area, true, "an outside press takes no keyboard");
+
+  press(new h.dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await h.settle();
+  assert.equal(h.content()?.open ?? null, null, "Escape closes the new card");
+  assert.equal([...h.me.all(drafts)].some(row => row.preview === "Unsent" && row.parts[2] === "on"), true, "the draft of the closed card stays");
+  assert.equal(h.dom.win.document.activeElement === note, true, "typing goes back to the note");
 });
