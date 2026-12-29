@@ -1596,11 +1596,6 @@ export const Schedule = component({
     createElement("div", { ...ui.at("said"), "aria-live": "polite", "data-unseen": "" }, said.value),
 
     createElement("header", ui.at("toolbar"),
-      createElement("div", ui.at("nav"),
-        createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prev"), words: "icon", toward: "end", onPress: () => stepPeriod(-1) }),
-        createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
-        createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("next"), words: "icon", toward: "start", onPress: () => stepPeriod(1) }),
-        createElement("h2", { ...ui.at("range"), id: ui.id("range-title"), ...isNarrow && { hidden: true } }, rangeTitle)),
       createElement("div", ui.at("controls"),
         !isNarrow && m === "timeline" && createElement(Segmented, {
           label: ui.words("scaleLabel"),
@@ -1624,10 +1619,12 @@ export const Schedule = component({
           on: f.on,
           tone: f.tone,
         }))),
-      !isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount)),
-
-    !hasVisibleItems && createElement("p", ui.at("empty-banner"),
-      props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
+      !isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
+      createElement("div", ui.at("nav"),
+        createElement("h2", { ...ui.at("range"), id: ui.id("range-title"), ...isNarrow && { hidden: true } }, rangeTitle),
+        createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prev"), words: "icon", toward: "start", onPress: () => stepPeriod(-1) }),
+        createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
+        createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("next"), words: "icon", toward: "start", onPress: () => stepPeriod(1) }))),
 
     createElement("div", { ...ui.at("body"), ref: bodyRef },
       isNarrow
@@ -1635,6 +1632,8 @@ export const Schedule = component({
         : m === "timeline"
           ? renderTimeline(range.days, today, lang, timelineRows.value, props.mark)
           : renderMonthOrWeek(m, range.weeks, a, today, ws, lang, idx, props.mark, props.solo)),
+    !hasVisibleItems && createElement("p", ui.at("empty-banner"),
+      props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
 
     isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
     agenda("undated", WORDS.undatedTitle, WORDS.undatedCount),

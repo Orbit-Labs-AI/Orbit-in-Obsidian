@@ -58,7 +58,8 @@ export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
   delete stack.dataset.fallback;
   lift(stack, ground, bars, feet);
   const narrow = room.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name));
-  const order: string[] = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
+  /** A corner is kept only while something lies over the views; the bar of a phone is always there. */
+  const order: string[] = now && fronts.some(front => !bars.includes(front)) ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
   if (!narrow && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
   const fits = !!card && order.some(corner => {
     stack.dataset.corner = corner;

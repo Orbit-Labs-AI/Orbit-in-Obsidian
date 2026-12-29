@@ -120,6 +120,8 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const rows = () => Number(document.querySelector(".orbit-list")!.getAttribute("aria-rowcount"))
     const before = await page.screen.run(rows)
     const count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
+    const line = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].map(one => one.innerText.replace(/\s*\d+$/, "")))
+    ok(line.length <= 4 && !line.some(name => ["Ready", "Repeats", "No project"].includes(name)), `the line holds what presses, the filter the rest: ${line.join(", ")}`)
     await page.press("Overdue", ".orbit-page-counts")
     await page.until("only those", (count: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count)
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-page-counts [aria-pressed=true]")?.textContent?.startsWith("Overdue")), true)
@@ -661,11 +663,9 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const { screen } = page, stands = () => screen.run(() => {
       const box = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height] }
       const corner = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top } = one.getBoundingClientRect(); return [left, top] }
-      const end = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { top, right } = one.getBoundingClientRect(); return [top, right] }
       return {
-        boxes: [".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more"].map(box),
-        corners: [".orbit-page-find input", ".orbit-page-views"].map(corner),
-        ends: [".orbit-page-counts"].map(end),
+        boxes: [".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more", ".orbit-page-views", ".orbit-page-counts"].map(box),
+        corners: [".orbit-page-find input"].map(corner),
       }
     })
     const shown = await screen.run(() => board.all().length)

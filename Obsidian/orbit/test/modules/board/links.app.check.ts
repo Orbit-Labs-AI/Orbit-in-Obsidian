@@ -89,7 +89,7 @@ const typeSearch = async (text: string) => {
   await hand.focusPageTitle()
 }
 
-let taskKey = "", savedViewKey = "", commentKey = "", vaultName = ""
+let taskKey = "", savedViewKey = "", commentKey = "", commentThread = "", vaultName = ""
 
 step("two tabs keep independent looks, Back restores filter and layout, and workspace.json holds zero search words", async () => {
   await ready()
@@ -99,8 +99,9 @@ step("two tabs keep independent looks, Back restores filter and layout, and work
   await call("task.create", { title: "Check index", priority: "medium" })
   const v1 = await call("board.create-view", { name: "Sprint", view: { layout: "columns", filters: { priority: ["high"] } }, shared: false }) as { view: string }
   savedViewKey = v1.view
-  const c1 = await call("comment.create", { on: { item: taskKey }, text: "Check paragraph 2" }) as { comment: string }
+  const c1 = await call("comment.create", { on: { item: taskKey }, text: "Check paragraph 2" }) as { thread: string; comment: string }
   commentKey = c1.comment
+  commentThread = c1.thread
 
   await openBoardLeaf(false)
   await hand.until("board tab 1 open", () => Boolean(document.querySelector(".orbit-page")))
@@ -228,13 +229,20 @@ step("Copy link on a comment opens that exact comment via obsidian://orbit, and 
   await hand.reach("open the comment thread", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-list-line[data-kind=row]")].find(row => row.innerText.includes("Check paragraph 2")))
   await hand.until("comment thread open", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(row => row.innerText.includes("Check paragraph 2")))
   await pressOne("copy comment link", ["Copy link", "复制链接"])
-  await hand.until("clipboard has comment link", async () => {
+  await hand.until("clipboard has comment link", async (comment: string, thread: string) => {
     const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
     const text = e || await navigator.clipboard.readText().catch(() => "")
-    return text.startsWith("obsidian://orbit?open=item&") && text.includes("at=comments")
-  })
+    if (!text.startsWith("obsidian://orbit?")) return false
+    const params = new URLSearchParams(text.slice("obsidian://orbit?".length))
+    return params.get("open") === "comment"
+      ? params.get("thread") === thread && params.get("comment") === comment
+      : params.get("open") === "item" && params.get("at") === "comments/" + comment
+  }, commentKey, commentThread)
   const commentLink = await readClip()
-  assert.ok(decodeURIComponent(commentLink).includes("at=comments/" + commentKey), "comment link carries exact comment key: " + commentLink)
+  const commentParams = await hand.run(text => Object.fromEntries(new URLSearchParams(text.slice("obsidian://orbit?".length))), commentLink)
+  assert.ok(commentParams.open === "comment"
+    ? commentParams.thread === commentThread && commentParams.comment === commentKey
+    : commentParams.open === "item" && commentParams.at === "comments/" + commentKey, "comment link carries exact comment key: " + commentLink)
 
   await hand.key("Escape", "Escape", 27)
   await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"))
@@ -247,7 +255,7 @@ step("Copy link on a comment opens that exact comment via obsidian://orbit, and 
   await openUri(`obsidian://orbit?open=item&item=task%3Adoesnotexist&vault=${encodeURIComponent(vaultName)}`)
   await hand.until("neutral missing item sentence", () => {
     const text = document.querySelector(".orbit-dialog")?.textContent ?? ""
-    return text.includes("找不到这一条。它可能已经删除，或者你看不到它。") || text.includes("This can’t be found. It may have been deleted, or you may not be able to see it.")
+    return text.includes("找不到这一条。它可能已删除，或你没有查看权限。") || text.includes("This item can’t be found. It may have been deleted, or you may not have permission to view it.")
   })
   await hand.picture("missing-item")
 

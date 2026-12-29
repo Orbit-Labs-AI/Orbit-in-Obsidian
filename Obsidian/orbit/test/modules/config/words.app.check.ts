@@ -5,8 +5,14 @@ import { Touch } from "../../e2e/touch.ts";
 
 const session = await openOrbitApp({ name: "unsent-words", deadlineMs: 200_000 });
 const hand = new Touch(session);
-const field = ".orbit-popover input.orbit-plain-field-input, .orbit-dialog input.orbit-text-field-input, .orbit-dialog .orbit-plain-field input[data-first]";
-const read = () => hand.run(selector => document.querySelector<HTMLInputElement>(selector)?.value, field);
+const field = ".orbit-popover input.orbit-plain-field-input, .orbit-dialog input.orbit-text-field-input, .orbit-dialog .orbit-plain-field input[data-first], .orbit-dialog .orbit-writing-field [contenteditable][data-first]";
+const read = () => hand.run(selector => {
+  const found = document.querySelector<HTMLElement>(selector);
+  if (!found?.isContentEditable) return (found as HTMLInputElement | null)?.value;
+  const shown = found.cloneNode(true) as HTMLElement;
+  for (const hint of shown.querySelectorAll(".cm-placeholder")) hint.remove();
+  return shown.innerText.replace(/[\u200b\n]/g, "");
+}, field);
 const places = ["dialog", "decision", "list", "setting"] as const;
 type Place = typeof places[number];
 const open = async (place: Place) => {
@@ -60,8 +66,9 @@ for (const age of [0, 50, 300]) for (const place of places) {
     const stored = await summary();
     const before = await read(), typed = place === "setting" ? String(900 + age) : age === 300 ? "候鸟手册-" + place : place + "-" + age;
     await hand.run(selector => {
-      const input = document.querySelector<HTMLInputElement>(selector)!;
-      input.focus(); input.select();
+      const input = document.querySelector<HTMLElement>(selector)!;
+      input.focus();
+      if (input.isContentEditable) getSelection()!.selectAllChildren(input); else (input as HTMLInputElement).select();
     }, field);
     if (age === 300 && place !== "setting") {
       await session.host.cdp!.send("Input.imeSetComposition", { text: typed, selectionStart: typed.length, selectionEnd: typed.length });

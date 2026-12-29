@@ -5,6 +5,8 @@ import type { SaveAs } from "../../../src/contracts/services.ts";
 import type { Gesture } from "../../../src/kernel/index.ts";
 import type { Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { openChrome } from "../../ui/kit/chrome.ts";
+import { serve } from "../../ui/kit/serve.ts";
 
 describe("diagram full-view shared dialog", () => {
   test("full view uses Orbit Dialog instead of Obsidian Modal and hides zoombar at desktop rest while keeping it on phones", { tags: ["diagram.full-view", "diagram.buttons"] }, () => {
@@ -203,6 +205,85 @@ describe("diagram full-view shared dialog", () => {
       assert.equal(doc.querySelector(".orbit-dialog"), null);
     } finally {
       env.dispose();
+    }
+  });
+
+  test("the full view takes the room under its title, keeps its controls in one row inside the dialog, also where the room is short", { tags: ["diagram.full-view", "diagram.buttons"] }, async () => {
+    const [files, chrome] = await Promise.all([serve(), openChrome()]);
+    try {
+      const screen = await chrome.page(`${files.url}/test/ui/gallery/index.html?bare`);
+      for (let turn = 0; turn < 100; turn += 1) {
+        if (await screen.run(() => "orbit" in window).catch(() => false)) break;
+        await new Promise(done => setTimeout(done, 40));
+      }
+      const measure = async (form: "phone" | "computer", width: number, height: number, strip = 0) => {
+        await screen.size(width, height, form === "phone");
+        await screen.rest(80);
+        return screen.run(async (baseUrl: string, form: string, strip: number) => {
+          const orbit = (window as unknown as { orbit: Record<string, any> }).orbit;
+          document.querySelector(".mobile-toolbar")?.remove();
+          if (strip > 0) {
+            const bar = document.createElement("div");
+            bar.className = "mobile-toolbar";
+            bar.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${strip}px`;
+            document.body.append(bar);
+          }
+          Object.assign(orbit.host.hands, { value: { form, keyboard: form === "phone" ? "screen" : "keys" } });
+          const { createDiagramFullView } = await import(`${baseUrl}/src/modules/diagram/full-view.ts`) as { createDiagramFullView: (deps: unknown) => { open(svg: SVGSVGElement): unknown; close(): void } };
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("viewBox", "0 0 300 200");
+          svg.setAttribute("width", "300");
+          svg.setAttribute("height", "200");
+          document.body.append(svg);
+          if (!orbit.grounds.has("diagram-full")) orbit.stand("diagram-full", () => null);
+          const viewer = createDiagramFullView({ ui: { host: orbit.host, here: orbit.grounds.get("diagram-full"), pressed: () => undefined }, copySvg: async () => true, exportSvgPng: async () => null });
+          viewer.open(svg as unknown as SVGSVGElement);
+          await new Promise(done => setTimeout(done, 300));
+          const dialog = document.querySelector(".orbit-dialog")!;
+          const rect = (selector: string) => {
+            const at = (selector === "" ? dialog : dialog.querySelector(selector)!).getBoundingClientRect();
+            return { left: at.left, right: at.right, top: at.top, bottom: at.bottom, width: at.width, height: at.height };
+          };
+          const bar = rect(".orbit-diagrams-zoombar"), hit = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2);
+          const box = {
+            page: dialog.hasAttribute("data-page"), short: dialog.hasAttribute("data-short"), reach: hit !== null && dialog.contains(hit),
+            dialog: rect(""), stage: rect(".orbit-diagrams-stage"), bar, button: rect(".orbit-diagrams-zoombar button"), picture: rect(".orbit-diagrams-stage > svg"),
+          };
+          viewer.close();
+          svg.remove();
+          document.querySelector(".mobile-toolbar")?.remove();
+          await new Promise(done => setTimeout(done, 150));
+          return box;
+        }, files.url, form, strip);
+      };
+
+      const inside = (box: { dialog: { top: number; bottom: number }; stage: { top: number; bottom: number; height: number }; bar: { left: number; right: number; top: number; bottom: number; height: number }; reach: boolean }, width: number, what: string) => {
+        assert.ok(box.stage.height >= 100 && box.stage.bottom <= box.dialog.bottom && box.stage.top >= box.dialog.top, `${what}: the picture stands in the dialog ` + JSON.stringify(box));
+        assert.ok(box.bar.height <= 64 && box.bar.top >= box.dialog.top && box.bar.bottom <= box.dialog.bottom, `${what}: the controls stand in one row inside the dialog ` + JSON.stringify(box.bar));
+        assert.ok(box.bar.left >= 8 && box.bar.right <= width - 8 && box.reach, `${what}: a finger reaches the controls ` + JSON.stringify(box.bar));
+      };
+
+      const phone = await measure("phone", 390, 844);
+      assert.equal(phone.page, true, "the full view is a page on a phone");
+      assert.ok(phone.stage.height >= 600 && phone.stage.width === 390, JSON.stringify(phone.stage));
+      inside(phone, 390, "phone");
+      assert.equal(phone.button.width, 44);
+      assert.ok(phone.picture.width > 100 && phone.picture.height > 20, JSON.stringify(phone.picture));
+
+      const desk = await measure("computer", 1100, 800);
+      assert.ok(desk.stage.height >= 600, JSON.stringify(desk.stage));
+      inside(desk, 1100, "desktop");
+
+      const side = await measure("phone", 667, 375, 44);
+      assert.deepEqual([side.page, side.short], [true, true], "a phone on its side above its toolbar has little room: the page turns short");
+      inside(side, 667, "phone on its side");
+
+      const low = await measure("computer", 1100, 320);
+      assert.equal(low.short, true, "a low window has little room: the dialog turns short");
+      inside(low, 1100, "low window");
+    } finally {
+      await chrome.close();
+      files.close();
     }
   });
 });

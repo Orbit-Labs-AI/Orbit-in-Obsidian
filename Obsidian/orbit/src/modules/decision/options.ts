@@ -5,8 +5,8 @@ import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
-  AlertBar, Answers, asWritten, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
-  keepWords, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
+  AlertBar, Answers, asWritten, counted, h, mount, Native, pair, lastPress, state, toast, UnfoldingAction,
+  keepWords, WritingField, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
@@ -182,8 +182,8 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       };
       const input = (id: string, label: Words, change: (text: string) => Changes, drop?: Changes) => {
         if (!entries.has(id)) entries.set(id, state(""));
-        return h(PlainField, {
-          key: id, label, place: "cell", first: id === (row.options[0]?.id ?? "new"), kind: "words", ...!drop && { placeholder: label }, value: entries.get(id)!, keep: keep(id), clears: !drop,
+        return h(WritingField, {
+          key: id, label, place: "slip", first: id === (row.options[0]?.id ?? "new"), lines: "one", ...!drop && { placeholder: label }, value: entries.get(id)!, keep: keep(id), clears: !drop,
           validate: (text: string) => !text.trim() && drop ? ["请写下内容", "Enter some text"] : undefined,
           onCommit: async (text: string) => { if (text.trim()) await update(change(text)); },
         });
@@ -218,10 +218,10 @@ export const options = (context: Context, people: People, receipts: ProposalRead
             },
           }).field.focus();
         } }),
-        settling && chosen[0] === OTHER && h(PlainField, { key: "words", kind: "words", value: ownWords, label: words.other, keep: keep("own") }),
+        settling && chosen[0] === OTHER && h(WritingField, { key: "words", lines: "one", value: ownWords, label: words.other, keep: keep("own") }),
         (settling || carries) && follows.draw(row, settling && !row.again ? again : null, preparedBy && pair(people.name(stay.me, stay, preparedBy.agent))),
         (settling || resumingReason.value && (deciding || carries) || carries && follows.changes) && settle(),
-        written && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => { active.frame(() => { if (!row.options.length || screen.el.ownerDocument.defaultView?.matchMedia("(hover: hover)").matches) screen.el.querySelector<HTMLElement>("input[data-first]")?.focus(); }); } }),
+        written && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => { active.frame(() => { if (!row.options.length || screen.el.ownerDocument.defaultView?.matchMedia("(hover: hover)").matches) screen.el.querySelector<HTMLElement>("[data-first]")?.focus(); }); } }),
       ];
     };
   });

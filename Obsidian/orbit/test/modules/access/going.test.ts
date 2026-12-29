@@ -71,6 +71,12 @@ test("the committed owner counts, not an owner just typed here; a later grant re
   assert.deepEqual(await check(), []);
 });
 
+test("internal Orbit-Ob paths stay outside folder access rules", { tags: ["access.commit-hold"] }, async () => {
+  const paths = ["Orbit-Ob/migration/orbit-ob/1", "Orbit-Ob/migration/orbit-ob/0123456789abcdef0123.json", "Orbit-Ob/log/dev/one.jsonl", "Orbit-Ob/state/device.json", "Orbit-Ob/data/index.json", ".obsidian/hotkeys.json"];
+  const held = await judgeBatch({ before: () => denied }, [...paths, "Notes/Plan.md"].map(path => edit(path)), by, new Map(), mine, new AbortController().signal, async () => {});
+  assert.deepEqual(held.map(row => row.path), ["Notes/Plan.md"]);
+});
+
 test("both ends, a reused name and the other end of a swap wait together without stopping unrelated paths", { tags: ["access.wait-together"] }, async () => {
   const files = [edit("A.md", { previous: "one", version: "new" }), edit("B.md", { previous: "two", version: "one" }),
     edit("C.md", { previous: "three", version: "two" }), edit("D.md", { version: "three" }), edit("Free.md")];

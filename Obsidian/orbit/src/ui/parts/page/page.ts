@@ -25,7 +25,7 @@ type Act = {
   readonly blocked?: Words;
   readonly onPress: (from: From) => unknown;
 };
-/** What stands in the line above the content, with its word where there is room and as a sign where there is less. `section` and `order` say where it goes in More when even that is too much. */
+/** What stands in the line above the content: a sign that says its name to whoever comes near. `section` and `order` say where it goes in More when even that is too much. */
 export type Tool = Pick<Act, "label" | "onPress"> & { readonly id: string; readonly icon: string; readonly blocked?: Words | undefined; readonly count?: number | undefined; readonly note?: Words | undefined; readonly keys?: string | undefined };
 
 const visibleBar = (win: Win, bar: Element) => {
@@ -34,7 +34,7 @@ const visibleBar = (win: Win, bar: Element) => {
   return !cs || (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) !== 0);
 };
 
-const FOLDS = { search: 1, words: 2, tools: 3, act: 4, seek: 5 } as const;
+const FOLDS = { search: 1, tools: 2, act: 3, seek: 4 } as const;
 /** And in the second one: the signs of the views, the counts that are not chosen, the words of the views, the views. */
 const TURNS = { signs: 1, counts: 2, names: 3, views: 4 } as const;
 class Searches {
@@ -58,7 +58,7 @@ export function find(within: Element) {
 export const Page = component({
   id: "page",
   name: ["页面", "Page"],
-  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。变窄时先收起搜索框，再隐藏工具名称，最后把工具移进“更多”。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. As space runs out, search folds to an icon, then tools lose their labels and finally move into More."],
+  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。工具平时只有图标，指针靠近、键盘聚焦或长按时说出名称。变窄时搜索改为铺满一行，再把工具移进“更多”。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. Tools rest as icons and say their names to a pointer, the keyboard or a held finger. As space runs out, search opens over the whole line, then the tools move into More."],
   props: {
     title: s.words(),
     back: s.optional(s.own<{ readonly label: Words; readonly onPress: () => void }>()),
@@ -76,6 +76,8 @@ export const Page = component({
     wide: s.preset(s.flag(), false),
     find: s.optional(s.own<Find>()),
     more: s.optional(s.own<Lines>()),
+    /** What one does with what is open, such as renaming or deleting it. These lines stand in More as they were when it opened: what one does is done to what one saw. */
+    acts: s.optional(s.own<() => readonly Line[]>()),
     news: s.optional(s.slot()),
     /** A list beside the one thing that somebody opened from it. */
     margin: s.optional(s.slot()),
@@ -106,10 +108,11 @@ export const Page = component({
     named.add(views);
     hint(ui.ground, ui.life, views, {
       at: target => (pointed = target.closest(".orbit-segmented-option")) as HTMLElement | null,
+      soon: true,
       text: () => turn() === TURNS.names ? pointed?.querySelector(".orbit-segmented-name")?.textContent ?? null : null,
     });
   };
-  let measured = "", watched = false, from: HTMLElement | null = null;
+  let measured = "", measuredSize = "", watched = false, from: HTMLElement | null = null;
   let queuedBottom: End | null = null;
   let barSizes: ReturnType<typeof ui.life.sizes> | null = null;
   let barChanges: ReturnType<typeof ui.life.changes> | null = null;
@@ -182,9 +185,10 @@ export const Page = component({
     const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!;
     return words.scrollWidth > words.clientWidth + 1;
   };
+  const writing = (at: HTMLElement) => Boolean(at.querySelector(".orbit-page-find")?.contains(at.ownerDocument.activeElement));
   const narrow = (at: HTMLElement, line: RefObject<HTMLElement | null>, mark: "fold" | "turn", from: number, most: number, fits: () => boolean) => {
     /** A field in which somebody writes is never hidden, not even while this measures: it goes over the line instead. */
-    const writes = mark === "fold" && at.querySelector(".orbit-page-find")?.contains(at.ownerDocument.activeElement);
+    const writes = mark === "fold" && writing(at);
     for (let next = from; next <= most; next += 1) {
       if (writes && next >= FOLDS.search) at.toggleAttribute("data-finding", true);
       at.dataset[mark] = String(next);
@@ -196,9 +200,11 @@ export const Page = component({
     if (!at || !line?.clientWidth) return;
     /** A phone shows the title, the search, More and the main act on every page alike, and below them only what is chosen. */
     const phone = ui.host.hands.peek().form === "phone";
-    const now = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font} ${line.textContent} ${second.current?.textContent}`;
-    if (measured === now) return;
+    const size = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font}`;
+    const now = `${size} ${line.textContent} ${second.current?.textContent}`;
+    if (measured === now || writing(at) && measuredSize === size) return;
     measured = now;
+    measuredSize = size;
     narrow(at, bar, "fold", phone ? FOLDS.tools : 0, FOLDS.seek, () => !cut());
     narrow(at, second, "turn", phone ? TURNS.views : 0, TURNS.views, () => true);
     if (!title.current!.querySelector("button") && cut()) title.current!.tabIndex = 0;
@@ -232,7 +238,7 @@ export const Page = component({
     if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
   ui.life.effect(() => { void ui.host.hands.value; fold(); });
-  ui.life.effect(() => { void ui.host.css?.value; measured = ""; fold(); });
+  ui.life.effect(() => { void ui.host.css?.value; measured = ""; measuredSize = ""; fold(); });
   ui.drawn(() => {
     fold();
     if (root.current && barSizes) barSizes.add(root.current);
@@ -250,40 +256,46 @@ export const Page = component({
       seek();
     });
     ui.life.size(top.current, fold);
-    ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; fold(); });
+    ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; measuredSize = ""; fold(); });
     hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
   let seen: readonly Line[] = [];
   const offered = menu(() => {
-    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = ui.ground.places?.value ?? [];
-    return turns.length ? [...turns, ...places.map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
+    /** Where something waits stands among the tools, and beside other choices the page that is open needs no line to itself. */
+    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = (ui.ground.places?.value ?? []).filter(({ count }) => count === undefined);
+    return turns.length ? [...turns, ...places.filter(({ current, section }) => !current || section !== "open").map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
   });
   const destinations = Object.assign((from: From) => {
     const { turns } = ui.props.peek();
     if (typeof turns === "function") seen = turns();
     return offered(from);
   }, offered);
+  let acted: readonly Line[] = [];
   const choices = menu(() => {
     const { views, more = [] } = ui.props.value;
     const lines: Line[] = [];
     if (views && turn() >= TURNS.views) {
       views.options.forEach(({ id, label, icon, blocked, note }, index) => lines.push({
-        id: `page.view.${id}`, label, icon: views.value.value === id ? "check" : icon, blocked, note, section: "open", order: index - views.options.length - 1,
+        id: `page.view.${id}`, label, icon, current: views.value.value === id, blocked, note, section: "open", order: index - views.options.length - 1,
         onPress: () => { views.value.value = id; },
       }));
     }
     const { find } = ui.props.value;
     if (find && step() >= FOLDS.seek) lines.push({ id: "page.find", label: find.label, icon: "search", keys: "/", section: "change", order: -40, onPress: seek });
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
-    return [...lines, ...(typeof more === "function" ? more() : more)];
+    return [...lines, ...acted, ...(typeof more === "function" ? more() : more)];
   });
-  return ({ title: name, back, beside, turns, views, counts, act, find, more, wide, news, margin, foot, children }) => {
-    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length), all = tools(), searched = find?.value.value.trim();
+  const others = Object.assign((from: From) => {
+    acted = ui.props.peek().acts?.() ?? [];
+    return choices(from);
+  }, choices);
+  return ({ title: name, back, beside, turns, views, counts, act, find, more, acts, wide, news, margin, foot, children }) => {
+    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length || acts), all = tools(), searched = find?.value.value.trim();
     return createElement("section", { ...ui.at(undefined, { wide, margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
         createElement("div", { ...ui.at("bar"), ref: bar },
-          back && createElement(Button, { icon: "arrow-left", label: back.label, tone: "quiet", onPress: () => back.onPress() }),
+          back && createElement(UnfoldingAction, { icon: "arrow-left", label: back.label, onPress: () => back.onPress() }),
           createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
@@ -293,9 +305,9 @@ export const Page = component({
             createElement(UnfoldingAction, { label: ui.words("close"), icon: "x", words: "icon", onPress: close })),
           find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),
           all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
-            createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress }), count ? createElement("span", ui.at("count"), count) : null)),
+            createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress, action: id }), count ? createElement("span", ui.at("count"), count) : null)),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
-            createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: choices })),
+            createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: others })),
           act && createElement(Button, act))),
         (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
           views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),

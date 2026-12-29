@@ -125,7 +125,7 @@ class FakeLeaf {
   getViewState() { return { pinned: false }; }
 }
 
-function makeApp(tab: "known" | "current" | "new" = "known") {
+function makeApp() {
   const workspace = new FakeWorkspace();
   const vaultHandlers = new Set<() => void>();
   const vault = {
@@ -135,7 +135,7 @@ function makeApp(tab: "known" | "current" | "new" = "known") {
   };
   const clock = fakeClock();
   const life = new Life({ win: signal({} as never), clock, report: err => { throw err; } });
-  const { notes } = openNote({ workspace, vault } as never, { life, clock: { now: () => 0, after: () => () => undefined }, tab: () => tab }, new Sections(), () => { throw new Error("nobody points here"); });
+  const { notes } = openNote({ workspace, vault } as never, { life }, new Sections(), () => { throw new Error("nobody points here"); });
   return { workspace, vault, life, notes };
 }
 
@@ -154,9 +154,9 @@ test("a mobile window request opens the PDF in a new tab at the requested page",
   } finally { life.end(); }
 });
 
-test("detail.open-mode: notes.show reuses the showing tab, the current tab or a new tab as chosen", { tags: ["detail.open-mode"] }, async () => {
-  const setup = (tab: "known" | "current" | "new") => {
-    const { workspace, vault, life, notes } = makeApp(tab);
+test("detail.open-mode: a plain click takes the current tab, never a pinned one or one beside; a fresh one takes a new tab", { tags: ["detail.open-mode"] }, async () => {
+  const setup = () => {
+    const { workspace, vault, life, notes } = makeApp();
     const TFileCtor = TFile as unknown as new (p: string) => InstanceType<typeof TFile>;
     const fileA = new TFileCtor("Notes/A.md"), fileB = new TFileCtor("Notes/B.md");
     const leafA = new FakeLeaf(fileA, makePane("A", fileA), "source");
@@ -172,20 +172,28 @@ test("detail.open-mode: notes.show reuses the showing tab, the current tab or a 
     Object.assign(vault, { getAbstractFileByPath: (path: string) => path === fileA.path ? fileA : path === fileB.path ? fileB : null });
     return { workspace, life, notes, fileA, fileB, leafA, opened, acted };
   };
-  const known = setup("known");
-  await known.notes.show("Notes/A.md");
-  assert.deepEqual(known.opened, [], "known reuses the tab that shows the note");
-  await known.notes.show("Notes/B.md");
-  assert.deepEqual(known.opened, ["tab", "Notes/B.md"], "known uses a new tab when no tab shows the note");
-  known.life.end();
-  const current = setup("current");
-  await current.notes.show("Notes/B.md");
-  assert.deepEqual([current.opened, current.acted], [[], [["openFile", "Notes/B.md"]]], "current uses the current tab");
-  current.life.end();
-  const fresh = setup("new");
-  await fresh.notes.show("Notes/A.md");
-  assert.deepEqual(fresh.opened, ["tab", "Notes/A.md"], "new uses a new tab even when the note is showing");
+  const plain = setup();
+  await plain.notes.show("Notes/B.md");
+  assert.deepEqual([plain.opened, plain.acted], [[], [["openFile", "Notes/B.md"]]], "the current tab takes the note");
+  plain.life.end();
+  const shown = setup();
+  await shown.notes.show("Notes/A.md");
+  assert.deepEqual([shown.opened, shown.acted], [[], []], "the note that the current tab shows stays");
+  shown.life.end();
+  const fresh = setup();
+  await fresh.notes.show("Notes/A.md", undefined, { fresh: true });
+  assert.deepEqual(fresh.opened, ["tab", "Notes/A.md"], "a new tab even when the note is showing");
   fresh.life.end();
+  const pinned = setup();
+  Object.assign(pinned.leafA, { getViewState: () => ({ pinned: true }) });
+  await pinned.notes.show("Notes/B.md");
+  assert.deepEqual([pinned.opened, pinned.acted], [["tab", "Notes/B.md"], []], "a pinned tab is left alone");
+  pinned.life.end();
+  const aside = setup();
+  Object.assign(aside.leafA, { view: {}, getRoot: () => aside.workspace.leftSplit });
+  await aside.notes.show("Notes/B.md");
+  assert.deepEqual([aside.opened, aside.acted], [["tab", "Notes/B.md"], []], "a tab in the side stays");
+  aside.life.end();
 });
 
 test("caret is null before anyone sets a cursor and never guesses 0", () => {

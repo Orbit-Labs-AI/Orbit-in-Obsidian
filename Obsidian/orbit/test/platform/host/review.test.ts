@@ -516,7 +516,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     getMostRecentLeaf() { return null; },
     getLeavesOfType() { return []; },
     iterateAllLeaves() {},
-    containerEl: { ownerDocument: { defaultView: window } },
+    containerEl: { ownerDocument: { defaultView: window, querySelector: () => null } },
   };
   const registrations: string[] = [];
   Object.assign(globalThis, { __orbitTestNotices: messages });
@@ -1179,4 +1179,213 @@ test("a disk that does not answer keeps neither Obsidian from opening nor from q
   assert.equal(await within(2000, asked), "done", "startup reached the deliberately stalled adapter");
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
+});
+test("a team marker in the new root makes a vault a team, and a solo store never gets one", { tags: ["runtime.solo-workspace-mode", "store.locate-folder"] }, async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes"), told: string[] = [];
+  await vault.mkdir("Orbit-Ob");
+  await vault.mkdir("Orbit-Ob/log");
+  await vault.mkdir("Orbit-Ob/log/me");
+  await vault.write("Orbit-Ob/log/me/2026-01-01.jsonl", "{}\n");
+  await vault.write("Orbit-Ob/README.md", "# Orbit");
+  assert.equal((await open()).kind, "solo");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), true);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await open()).kind, "team");
+  await vault.write("Orbit-Ob/team.json", "kept by hand");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), "kept by hand");
+  assert.deepEqual(told, []);
+});
+
+test("a team marker left in the earlier root counts, and an unwritable new root says so", { tags: ["store.locate-folder"] }, async () => {
+  const earlier = obsidian();
+  await earlier.mkdir("Orbit");
+  await earlier.write("Orbit/team.json", '{"schema":1}\n');
+  assert.equal((await location.workspace(earlier, ".obsidian", "Notes")).kind, "team");
+
+  const vault = obsidian(), told: string[] = [];
+  vault.write = async () => { throw new Error("EROFS"); };
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(told.length, 1);
+  assert.equal((await location.workspace(vault, ".obsidian", "Notes")).kind, "solo");
+});
+
+test("a team marker arriving in a solo vault pauses writes and restarts Orbit", { tags: ["store.locate-folder"] }, async () => {
+  const vault = obsidian();
+  let restarts = 0;
+  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Orbit-Ob");
+  await vault.write("Orbit-Ob/team.json", '{"schema":1}\n');
+  state.arrived("Orbit-Ob/team.json");
+  await new Promise(done => setTimeout(done, 20));
+  assert.equal(restarts, 1);
+  assert.equal(state.paused(), true);
+});
+test("a team marker arriving under Orbit-Ob reaches the monitor through the vault watch", { tags: ["store.locate-folder"] }, async t => {
+  await plugin(t);
+  const { watch } = await import("../../../src/platform/host/start.ts");
+  const handlers = new Map<string, (file: { path: string }) => void>(), arrived: (string | undefined)[] = [], reported: (string | undefined)[] = [];
+  const app = { vault: { on(name: string, fn: (file: { path: string }) => void) { handlers.set(name, fn); return fn; }, offref() {} } };
+  const life = new AbortController();
+  const { observe } = watch(app as never, { woke() {} } as never, life.signal, path => arrived.push(path), () => {}, () => {});
+  observe(path => reported.push(path), life.signal);
+  for (const path of ["Orbit-Ob/team.json", "Orbit-Ob/log/me/2026-01-01.jsonl"]) handlers.get("create")!({ path });
+  assert.deepEqual(arrived, ["Orbit-Ob/team.json", "Orbit-Ob/log/me/2026-01-01.jsonl"]);
+  assert.deepEqual(reported, ["team.json", "log/me/2026-01-01.jsonl"]);
+});
+
+test("the team marker is written into a vault that has no Orbit-Ob folder yet", { tags: ["store.locate-folder"] }, async () => {
+  const files = new Map<string, string>(), dirs = new Set<string>();
+  const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const strict = {
+    async stat(path: string) {
+      if (!files.has(path) && !dirs.has(path)) return null;
+      return { type: files.has(path) ? "file" as const : "folder" as const, size: files.get(path)?.length ?? 0, mtime: 1, ctime: 1 };
+    },
+    async list(dir: string) { return { files: [...files.keys()].filter(path => dirOf(path) === dir), folders: [...dirs].filter(path => dirOf(path) === dir) }; },
+    async read(path: string) { return files.get(path)!; },
+    async mkdir(dir: string) { if (dirs.has(dir)) throw new Error("EEXIST"); dirs.add(dir); },
+    async write(path: string, text: string) { if (!dirs.has(dirOf(path))) throw new Error("ENOENT"); files.set(path, text); },
+  };
+  const told: string[] = [];
+  assert.equal(await location.markTeam(strict, words => told.push(words.en)), true);
+  assert.equal(told.length, 0);
+  assert.equal(files.get("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await location.workspace(strict, ".obsidian", "Notes")).kind, "team");
+  assert.equal(await location.markTeam(strict, words => told.push(words.en)), false);
+  assert.equal(told.length, 0);
+});
+
+test("recordHealth.watch supports multiple concurrent aside observers without clobbering", async t => {
+  profile(t);
+  const files = new Map<string, string>();
+  const adapter = obsidian(files, new Set());
+  const { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const { recordHealth } = await import("../../../src/contracts/system.ts");
+  const { contract, implement } = await import("../../../src/kernel/index.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock });
+  t.after(() => sync.dispose());
+  let health: { readonly version: string; watch(show: (aside: number, newer?: boolean) => void): () => void } | undefined;
+  const probeContract = contract({ id: "system", name: { en: "Probe", zh: "探针" }, uses: [recordHealth] });
+  const probeMod = { of: probeContract, load: async () => ({ default: implement(probeContract, ctx => { health = ctx.use(recordHealth); return {}; }) }) };
+  const session = start(app, [probeMod], {}, () => {}, {
+    version: "0.1.0-dev.24", language: () => "en", sync, clock,
+    device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
+    restart: () => {},
+  });
+  try {
+    const running = await session.ready;
+    await running.orbit.part("system").start();
+    assert.ok(health);
+    const seenA: [number, boolean][] = [], seenB: [number, boolean][] = [];
+    const stopA = health.watch((count, newer) => seenA.push([count, Boolean(newer)]));
+    const stopB = health.watch((count, newer) => seenB.push([count, Boolean(newer)]));
+    const futureLine = JSON.stringify({ v: 99, act: "futuredev001.1", n: 1, at: "2026-12-30T00:00:00.000Z", by: { person: "me" }, device: "futuredev", via: "window", op: "test", do: [] }) + "\n";
+    const futureSum = (await hash(futureLine)).slice(0, 20);
+    const futureLog = futureLine + JSON.stringify({ seal: "", of: 1, sum: futureSum }) + "\n";
+    const futurePath = "Orbit-Ob/log/futuredev/futuredev001-1-1." + (await hash(futureLog)).slice(0, 20) + ".jsonl";
+    await adapter.mkdir("Orbit-Ob");
+    await adapter.mkdir("Orbit-Ob/log");
+    await adapter.mkdir("Orbit-Ob/log/futuredev");
+    await adapter.write(futurePath, futureLog);
+    await running.orbit.reread();
+    await running.orbit.still();
+    assert.ok(seenA.some(([c, n]) => c >= 1 && n));
+    assert.ok(seenB.some(([c, n]) => c >= 1 && n));
+    const countABefore = seenA.length, countBBefore = seenB.length;
+    stopA();
+    const futureLine2 = JSON.stringify({ v: 99, act: "futuredev001.2", n: 2, at: "2026-12-30T00:01:00.000Z", by: { person: "me" }, device: "futuredev", via: "window", op: "test", do: [] }) + "\n";
+    const futureSum2 = (await hash(futureLine2)).slice(0, 20);
+    const futureLog2 = futureLine2 + JSON.stringify({ seal: "", of: 1, sum: futureSum2 }) + "\n";
+    const futurePath2 = "Orbit-Ob/log/futuredev/futuredev001-2-2." + (await hash(futureLog2)).slice(0, 20) + ".jsonl";
+    await adapter.write(futurePath2, futureLog2);
+    await running.orbit.reread();
+    await running.orbit.still();
+    assert.equal(seenA.length, countABefore);
+    assert.ok(seenB.length > countBBefore);
+  } finally {
+    await session.close();
+  }
+});
+
+test("start() serializes a restart behind an in-flight close even after the 5s close limit elapses", async t => {
+  profile(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const adapter = obsidian(new Map(), new Set());
+  const { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const { contract, implement } = await import("../../../src/kernel/index.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock });
+  t.after(() => sync.dispose());
+  let secondStarted = false;
+  const secondContract = contract({ id: "secondrun", name: { en: "Second", zh: "第二" } });
+  const secondMod = { of: secondContract, load: async () => ({ default: implement(secondContract, () => { secondStarted = true; return {}; }) }) };
+  const opts = {
+    version: "0.1.0-dev.24", language: () => "en" as const, sync, clock,
+    device: { platform: "phone" as const, form: "phone" as const, system: "ios" as const, macKeys: true },
+    restart: () => {},
+  };
+  const first = start(app, [], {}, () => {}, opts);
+  const running1 = await first.ready;
+  const closeEntered = Promise.withResolvers<void>();
+  const releaseClose = Promise.withResolvers<void>();
+  const realClose = running1.close;
+  (running1 as { close: () => Promise<void> }).close = async () => {
+    closeEntered.resolve();
+    await releaseClose.promise;
+    return realClose();
+  };
+  const closing1 = first.close();
+  await closeEntered.promise;
+  t.mock.timers.tick(5_500);
+  await clock.advance(5_500);
+  await closing1;
+
+  let secondRunEntered = false;
+  const origStat = adapter.stat.bind(adapter);
+  adapter.stat = async path => {
+    secondRunEntered = true;
+    return origStat(path);
+  };
+  const second = start(app, [secondMod], {}, () => {}, opts);
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.equal(secondRunEntered, false);
+  assert.equal(secondStarted, false);
+  releaseClose.resolve();
+  const running2 = await second.ready;
+  await running2.orbit.part("secondrun").start();
+  assert.equal(secondRunEntered, true);
+  assert.equal(secondStarted, true);
+  await second.close();
+});
+
+test("OrbitPlugin restarts and person switches do not accumulate active.register language listeners", async t => {
+  profile(t);
+  const adapter = obsidian();
+  const { orbit: instance } = await plugin(t, adapter);
+  const pluginProto = Object.getPrototypeOf(Object.getPrototypeOf(instance)) as { register: (cb: () => void) => void };
+  const origRegister = pluginProto.register;
+  let registrationsAfterBoot = 0;
+  let counting = false;
+  pluginProto.register = function (cb: () => void) {
+    if (counting) registrationsAfterBoot++;
+    return origRegister.call(this, cb);
+  };
+  try {
+    await instance.onload();
+    await instance.ready;
+    counting = true;
+    await instance.changePerson({ kind: "signIn", name: "alice" });
+    await instance.changePerson({ kind: "signIn", name: "bob" });
+    assert.equal(registrationsAfterBoot, 0);
+  } finally {
+    pluginProto.register = origRegister;
+    await instance.close();
+  }
 });
