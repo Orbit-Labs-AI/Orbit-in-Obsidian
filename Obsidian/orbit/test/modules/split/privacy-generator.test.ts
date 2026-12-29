@@ -125,6 +125,11 @@ for (const joining of [false, true]) test(`shuffled split operations: ${joining 
           keep.set(mine, "record");
           await verify("before promotion");
           await world.finish(call(moveDeviceRulesToVault, {}));
+          for (const [path, kind] of keep) {
+            if (!/^(Policy|Ignore)/.test(path) || path === folder || path === ignored) continue;
+            assert.equal([...d.orbit.me.all(places)].find(row => row.file === path)?.kind, kind);
+            keep.delete(path);
+          }
           break;
         case "rename":
           await world.finish(call(markKind, { paths: [shared], kind: "audit" }));

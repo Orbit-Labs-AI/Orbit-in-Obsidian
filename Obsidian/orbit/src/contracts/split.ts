@@ -252,6 +252,7 @@ export const splitChangedSignal = signal<{ readonly reason: "panes" | "rules" | 
 });
 
 const emptyInput = shape({});
+const writePlaces = writes(places, { create: true, restore: true, fields: ["file", "section", "kind", "prior", "alternatives"] });
 
 export const restoreStep = operation({
   id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks", with: [updateSettings],
@@ -261,7 +262,7 @@ export const restoreStep = operation({
   output: shape({ token: key("restore") }),
   writes: [
     writes(panes, { create: true, fields: ["panes", "alternatives"] }),
-    writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }),
+    writePlaces,
     writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["patterns", "places", "hiddenExceptions", "paneFolders"] }),
     writes(deviceState, { create: true, fields: ["pending", ...Object.keys(layoutFields) as (keyof typeof layoutFields)[]] }),
@@ -350,7 +351,7 @@ export const markKind = operation({
   },
   input: shape({ paths: list(pathText, 10_000), kind: one(["record", "audit", "ordinary", "inherit"]), marked: maybe(flag()), scope: maybe(ruleScopeType) }),
   output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  writes: [writePlaces, writes(deviceRules, { create: true, fields: ["places", "history"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，无法标记为 Agent 日志或笔记。", en: "No Agent pane is visible; cannot mark items as Agent logs or Agent notes." },
   },
@@ -381,7 +382,7 @@ export const undoLastChange = operation({
   name: { zh: "撤销上次分区修改", en: "Undo the last file section change" },
   what: { zh: "撤销这台设备上最近一次分区修改。", en: "Undo the latest section change on this device." },
   input: emptyInput, output: shape({ undone: flag() }),
-  writes: [writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "history"] })],
+  writes: [writePlaces, writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "history"] })],
   says: (_, lang) => lang === "zh" ? "撤销上次分区修改" : "Undo the last file section change",
 });
 
@@ -459,7 +460,7 @@ export const switchSection = operation({
   },
   input: shape({ paths: list(pathText, 10_000), section: sectionType, scope: maybe(ruleScopeType) }),
   output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  writes: [writePlaces, writes(deviceRules, { create: true, fields: ["places", "history"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，不能将文件切入不可见分区。", en: "No Agent pane is visible; cannot switch items out of view." },
   },
@@ -536,7 +537,7 @@ export const followPaths = operation({
   output: shape({}),
   writes: [
     writes(panes, { create: true, fields: ["panes", "alternatives"] }),
-    writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }),
+    writePlaces,
     writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "paneFolders", "history"] }),
     writes(deviceState, { create: true, fields: ["scope", "reveals", "teamMigrated"] }),
@@ -585,7 +586,7 @@ export const updateRules = operation({
   writes: [
     writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "paneFolders", "history"] }),
-    writes(places, { create: true, fields: ["file", "section", "kind", "prior", "alternatives"] }),
+    writePlaces,
   ],
   refuses: {
     "regex-unsupported": { zh: "分区规则仅支持通配符，不支持正则表达式。", en: "Section rules support globs only, not regular expressions." },

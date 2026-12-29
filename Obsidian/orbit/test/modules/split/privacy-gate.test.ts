@@ -305,6 +305,26 @@ test("judge B2 & B6: concurrent places edit vs clear leaves no private file in o
   assert.equal((await at(ben, "OpenDir/x.md")).kind, null);
 });
 
+for (const redo of [false, true]) test(`a folder can be marked again immediately after undo${redo ? ", redo and undo" : ""}`,
+  { tags: ["split.section-history", "split.mark-logs-and-agent-notes"] }, async () => {
+  const { world, ann, ben, call, at, meet } = await guardPair();
+  const path = "Design";
+  const first = await world.finish(call(markKind, { paths: [path], kind: "record" }));
+  const back = await world.finish(call(undo, { act: first.act! }));
+  if (redo) {
+    const again = await world.finish(call(undo, { act: back.act! }));
+    assert.equal((await at(ann, path)).kind, "record");
+    await world.finish(call(undo, { act: again.act! }));
+  }
+  assert.equal((await at(ann, path)).kind, null);
+  const changed = await world.finish(call(markKind, { paths: [path], kind: "audit" }));
+  await meet();
+  for (const who of [ann, ben]) assert.equal((await at(who, path)).kind, "audit");
+  await world.finish(call(undo, { act: changed.act! }));
+  await meet();
+  for (const who of [ann, ben]) assert.equal((await at(who, path)).kind, null);
+});
+
 test("judge B5: resolveConflict and redo cannot restore a path after it becomes private", { tags: ["split.section-rules"] }, async () => {
   const { world, ann, ben, meet, setFolder } = await guardPair();
   await world.finish(ann.orbit.me.call(updateRules, { scope: "vault", patterns: [rule("/Design/a.md")] }));

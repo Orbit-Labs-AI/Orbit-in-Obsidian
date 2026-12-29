@@ -390,8 +390,8 @@ export class ShareGate {
     if (Object.hasOwn(change.set, "$gone")) {
       if (change.set.$gone === true && Object.entries(change.set).every(([k, v]) => k === "$gone" || v === null)) return false;
       if (change.set.$gone === null) {
-        const live = this.#context.get(col as never, change.id as never);
-        if (!live || this.#recordHasPrivate(col.id, live as unknown as Record<string, unknown>)) return true;
+        const live = this.#context.get(col as never, change.id as never) ?? this.#context.deleted(col as never, change.id as never);
+        return !live || this.#recordHasPrivate(col.id, live as unknown as Record<string, unknown>);
       }
     } else if (Object.values(change.set).every(value => value === null)) {
       return false;
@@ -496,7 +496,15 @@ export class ShareGate {
               ...(prior ? { prior } : {}),
               ...(nextAlts ? { alternatives: nextAlts } : {}),
             };
-            sharedWrites.push(() => { tx.create(places, payload, { key: id }); });
+            sharedWrites.push(() => {
+              const gone = tx.deleted(places, id);
+              if (!gone) tx.create(places, payload, { key: id });
+              else {
+                tx.expect(gone.$.revision);
+                tx.restore(places, id);
+                tx.change(places, id, { file: path, section: nextSection ?? null, kind: nextKind ?? null, prior, alternatives: nextAlts });
+              }
+            });
             markKey(places.id, id);
           } else {
             const resolveFields = new Set<string>(write.resolve ?? []);
