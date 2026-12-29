@@ -256,8 +256,8 @@ export const sendQuestion = operation({
 export const answerLength = setting({
   id: "alphaino.answer-length", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 10,
   type: one({ "as-needed": { zh: "按需要", en: "As needed" }, short: { zh: "简短", en: "Short" }, thorough: { zh: "详细", en: "Thorough" } }), normal: "as-needed",
-  name: { zh: "回答的长短", en: "Length of answers" },
-  what: { zh: "只是给 AlphainO 的要求，问题里写明的长短优先。", en: "Guidance for AlphainO; what the question itself asks for comes first." },
+  name: { zh: "回答详略程度", en: "Answer length" },
+  what: { zh: "为 AlphainO 设定默认回答长度（按需要、简短或详细）。若单次提问中明确指定了篇幅要求，以提问中的要求为准。", en: "Sets the default length for AlphainO's responses (As needed, Short, or Thorough). Explicit length instructions inside a question always take priority." },
   words: [
     { zh: "回答 长度 简短 详细 啰嗦", en: "answer length short long verbose" },
     { zh: "AlphainO 回答太长", en: "answers are too long" },
@@ -272,7 +272,7 @@ export const instructions = setting({
   id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "每次提问前它都会先读这段说明。", en: "It reads them before every question." },
+  what: { zh: "填写希望 AlphainO 长期遵循的写作风格、语言要求或背景说明。每次提问前，AlphainO 都会先读取这段说明。", en: "Custom guidance on tone, language, or working context that AlphainO reads before answering every question." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },
@@ -285,8 +285,8 @@ export const instructions = setting({
 
 export const enterSends = setting({
   id: "alphaino.enter-sends", feature: "alphaino.chat", for: "device", level: "advanced", agent: "may", at: "agents/answers", order: 40, type: flag(), normal: true,
-  name: { zh: "按回车发送", en: "Enter sends" },
-  what: { zh: "在对话中按回车发送，Shift 加回车换行；关闭后用 Mod 加回车发送。触屏键盘的回车始终换行。", en: "In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with Enter sends. On a touch keyboard Enter always makes a line." },
+  name: { zh: "按回车键发送", en: "Enter key sends message" },
+  what: { zh: "控制在 AlphainO 对话中按 Enter 键的行为：启用时 Enter 发送、Shift+Enter 换行；停用时 Enter 换行、修饰键+Enter 发送。触屏键盘上的回车始终换行。", en: "Controls the Enter key in AlphainO chats: when enabled, Enter sends and Shift+Enter inserts a new line; when disabled, Enter inserts a new line and Mod+Enter sends. On a touch keyboard, Enter always inserts a new line." },
   says: { on: { zh: "在对话中按回车{直接发送}。", en: "In a chat Enter {sends}." }, off: { zh: "在对话中按回车{换行}。", en: "In a chat Enter {makes a line}." } },
 });
 

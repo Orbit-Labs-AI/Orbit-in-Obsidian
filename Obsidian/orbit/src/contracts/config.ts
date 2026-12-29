@@ -479,8 +479,8 @@ export const keepOwnAppearance = declareSetting({
   level: "advanced",
   agent: "may",
   when: { workspace: "team" },
-  name: { zh: "保留这台设备的外观", en: "Keep my own appearance" },
-  what: { zh: "主题、颜色、字体和代码片段不再跟随团队。", en: "Theme, colors, fonts and snippets no longer follow the team." },
+  name: { zh: "保留这台设备的外观", en: "Keep this device's appearance" },
+  what: { zh: "启用后，这台设备的主题、配色、字体与 CSS 片段不再跟随团队统一配置。停用后将恢复跟随团队外观设置。", en: "Keeps this device's theme, colors, fonts, and CSS snippets independent from team appearance updates. Disable to follow the team's appearance again." },
   replaces: [{ key: "team/orbit-sync/setting/keepsAppearance", read: old =>
     old === true
     || old === "true"
