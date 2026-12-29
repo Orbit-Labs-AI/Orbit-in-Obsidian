@@ -1,26 +1,15 @@
 import type { App, Component } from "obsidian";
 import { signal } from "@preact/signals";
-import type { Clock } from "../draft.ts";
+import type { ActionButton, DraftKey, DraftRecord, EditorClockPort as FieldClock, EditorDraftPort, FieldShape } from "../../contracts/editor.ts";
 import { Life, type Win } from "../life.ts";
-import type { Draft, DraftKey, Shape } from "./types.ts";
 
-export interface DraftStore {
-  get(key: DraftKey): Promise<Draft | null | undefined>;
-  put(draft: Draft): Promise<void>;
-  delete(key: DraftKey): Promise<void>;
-  list(): Promise<readonly Draft[]>;
+export type { ActionButton, EditorClockPort as FieldClock, FieldFrame, FieldFrameIds, FieldFrameStatus } from "../../contracts/editor.ts";
+
+export interface DraftStore extends Omit<EditorDraftPort, "get"> {
+  get(key: DraftKey): Promise<DraftRecord | null | undefined>;
 }
 
 export type MergeThree = (base: string, mine: string, theirs: string) => string | null;
-
-export interface ActionButton {
-  readonly label: string;
-  readonly primary?: boolean;
-  readonly disabled?: boolean;
-  readonly icon?: string;
-  readonly ariaLabel?: string;
-  readonly onClick: () => void;
-}
 
 export interface BannerHost {
   show(
@@ -41,33 +30,10 @@ export type RenderPreview = (
   app: App,
   parent: HTMLElement,
   text: string,
-  shape: Shape,
+  shape: FieldShape,
   note: string,
   owner: Component,
 ) => void | Promise<void>;
-
-export type FieldClock = Clock;
-
-export interface FieldFrameIds {
-  readonly control: string;
-  readonly label: string;
-  readonly note: string;
-  readonly locked: string;
-  readonly problem: string;
-}
-
-export interface FieldFrameStatus {
-  readonly tone: "info" | "warn" | "error";
-  readonly message: string;
-  readonly actions?: readonly ActionButton[];
-  readonly theirs?: string;
-}
-
-export interface FieldFrame {
-  readonly ids?: Partial<FieldFrameIds>;
-  readonly barParent?: HTMLElement;
-  onStatus?(status: FieldFrameStatus | null): boolean | void;
-}
 
 export function frameClock(win: Win | null): FieldClock {
   return {

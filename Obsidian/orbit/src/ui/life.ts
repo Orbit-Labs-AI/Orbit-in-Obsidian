@@ -74,8 +74,28 @@ export class Life {
   /** Before the next picture of the window the element is in. */
   frame(run: () => void): End {
     const end = this.#inWindow(win => {
-      const id = win.requestAnimationFrame(() => { end(); this.#safely(run); });
-      return () => win.cancelAnimationFrame(id);
+      const doc = win.document;
+      let raf = 0, listening = false;
+      const stopListen = () => {
+        if (!listening) return;
+        listening = false;
+        doc.removeEventListener("visibilitychange", check);
+      };
+      const schedule = () => {
+        stopListen();
+        raf = win.requestAnimationFrame(() => { raf = 0; end(); this.#safely(run); });
+      };
+      const check = () => {
+        if (!doc.hidden && !raf) schedule();
+      };
+      if (doc?.hidden && typeof doc.addEventListener === "function") {
+        listening = true;
+        doc.addEventListener("visibilitychange", check);
+      } else schedule();
+      return () => {
+        stopListen();
+        if (raf) { win.cancelAnimationFrame(raf); raf = 0; }
+      };
     });
     return end;
   }

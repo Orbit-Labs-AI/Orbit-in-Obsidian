@@ -450,11 +450,12 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
 
   it("extracts ZH_CATALOG, tuple, and object bilingual labels", () => {
     const extracted = extractLabelsFromSource(
-      `const a = { zh: "新建", en: "Create" }; const b = { en: "Open", zh: "打开" }; const c = ["导出", "Export"]; const d = { "Save now": "立即保存" };`,
+      `const a = { zh: "新建", en: "Create" }; const b = { en: "Open", zh: "打开" }; const c = ["导出", "Export"]; const d = { "Save now": "立即保存" }; const e = said("手动排序", "Manual order");`,
       "export",
     );
     assert.ok(extracted.some(l => l.en === "Create" && l.zh === "新建" && l.module === "export"));
     assert.ok(extracted.some(l => l.en === "Open" && l.zh === "打开"));
+    assert.ok(extracted.some(l => l.en === "Manual order" && l.zh === "手动排序"));
     assert.ok(extracted.some(l => l.en === "Export" && l.zh === "导出"));
     assert.ok(extracted.some(l => l.en === "Save now" && l.zh === "立即保存"));
   });

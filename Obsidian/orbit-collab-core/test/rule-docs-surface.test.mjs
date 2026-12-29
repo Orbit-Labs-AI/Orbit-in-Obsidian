@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { collectInterfaceLabels } from "../../orbit/scripts/docs/labels.ts";
 import { createSandbox } from "./load.cjs";
 import { COLLAB_PLUGIN_FOLDERS, createBundleHost, drainBackground, installHostGlobals, runStartupToIdle, settle } from "./helpers/bundle-host.mjs";
 import { checkDocs, documents, inlineCode, isChinese, markdown, pairOf, read, repoFiles, repoPath, rowSites, tables } from "./helpers/docs.mjs";
@@ -109,6 +114,9 @@ async function surface(language) {
       labels.add(shortName(plugin.name, command));
     }
   }
+  for (const pair of collectInterfaceLabels(repoPath("Obsidian/orbit/src")).labels) {
+    labels.add(language === "zh-CN" ? pair.zh : pair.en);
+  }
   return { plugins, labels: [...labels] };
 }
 
@@ -186,6 +194,22 @@ if (process.argv[2] === "--registered") {
     assert.deepEqual(labelSites(file, lines, new Set(["打开", "关闭", "显示"])).map(site => site.key), ["bold: Show"]);
     const valid = markdown("## 命令\n| 命令 | 效果 |\n| --- | --- |\n| **Orbit: 打开** | 弹窗 |\n| **关闭** | 退出 |\n## 设置\n| 设置 | 效果 |\n| --- | --- |\n| **显示** | 可见 |");
     assert.deepEqual(guideSites(file, valid, plugins), []);
+  });
+
+  it("accepts bilingual labels from Obsidian/orbit/src/**/*.ts without exemptions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-surface-labels-"));
+    try {
+      mkdirSync(join(dir, "modules", "delivery"), { recursive: true });
+      writeFileSync(join(dir, "modules", "delivery", "view.ts"), 'const ALLOW_ONCE = ["仅允许这一次", "Allow once"];\n');
+      const collected = collectInterfaceLabels(dir).labels;
+      const enLabels = new Set(collected.map(pair => pair.en));
+      const zhLabels = new Set(collected.map(pair => pair.zh));
+      assert.deepEqual(labelSites("Obsidian/orbit/src/modules/delivery/README.md", markdown("Press **Allow once** to proceed."), enLabels), []);
+      assert.deepEqual(labelSites("Obsidian/orbit/src/modules/delivery/README.zh-CN.md", markdown("点 **仅允许这一次** 继续。"), zhLabels), []);
+      assert.deepEqual(labelSites("Obsidian/orbit/src/modules/delivery/README.zh-CN.md", markdown("点 **Allow once** 继续。"), zhLabels).map(site => site.key), ["bold: Allow once"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("guide tables match registered commands and settings and bold text is a label in that language", t => {
