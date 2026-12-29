@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ensureFile } from "../../../src/contracts/document.ts";
 import { carryRules, checkAccess, listPlaces, places, protectPlace, setPriority } from "../../../src/contracts/access.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
-import { ensureFile } from "../../../src/contracts/document.ts";
 import { contract, implement, operation, shape, text, undo, type Module } from "../../../src/kernel/index.ts";
 import { Home, home } from "./home.ts";
 

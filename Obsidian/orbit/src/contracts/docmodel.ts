@@ -1,7 +1,7 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
 import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
-import { touching } from "./access.ts";
+import { touching } from "./access-touches.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
