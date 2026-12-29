@@ -785,6 +785,7 @@
 | --- | --- | --- | --- |
 | `tasks` | `array<key(task)> (<= 1000)` | 是 | 哪些任务；没有写出来的不会跟着变 |
 | `set` | `object` | 否 | 只写要改的；列表写加入和移除 |
+| `attachPaths` | `array<string (<= 1100)> (<= 100)` | 否 | — |
 | `descriptionDigest` | `string (<= 40)` | 否 | task.get-description 返回的 digest；替换超过 4,000 字的说明时必须提供 |
 | `status` | `enum: backlog \| todo \| in-progress` | 否 | — |
 | `reason` | `string (<= 20000)` | 否 | 原因，留在历史里 |

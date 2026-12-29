@@ -27,7 +27,7 @@ Orbit 的界面和窗口的外观。
 | 属性 | 值 |
 | --- | --- |
 | 默认值 | `obsidian` (与 Obsidian 相同) |
-| 类型与范围 | `obsidian` (与 Obsidian 相同)、`zh-CN` (简体中文)、`en` (English) |
+| 类型与范围 | `obsidian` (与 Obsidian 相同)、`zh-CN` (简体中文)、`en` (英文) |
 | 适用层级 | 个人（所有设备） |
 | 层级 | 主要 |
 
@@ -35,7 +35,7 @@ Orbit 的界面和窗口的外观。
 | --- | --- |
 | `obsidian` (与 Obsidian 相同) | Orbit 的界面使用与 Obsidian 相同的语言，笔记内容不会被翻译。 |
 | `zh-CN` (简体中文) | Orbit 的界面使用简体中文，笔记内容不会被翻译。 |
-| `en` (English) | Orbit 的界面使用英文，笔记内容不会被翻译。 |
+| `en` (英文) | Orbit 的界面使用英文，笔记内容不会被翻译。 |
 
 ## 操作
 

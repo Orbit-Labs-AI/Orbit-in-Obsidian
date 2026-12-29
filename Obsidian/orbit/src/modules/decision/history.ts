@@ -176,7 +176,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
             by,
             rule: false,
             summary: withdrawn
-              ? say("撤回了选票", "Withdrew ballot")
+              ? say("撤回了选票", "Withdrew vote")
               : index > 0
                 ? say(`改投：${chosen}`, `Changed vote to: ${chosen}`)
                 : say(`投票：${chosen}`, `Voted: ${chosen}`),

@@ -295,6 +295,39 @@ describe("saved board views in Chrome on the real kernel", () => {
     deepStrictEqual(wrong, [])
   })
 
+  test("at both wide folds a long view name and its menu stay clear of the search, even open", { tags: ["board.search"] }, () => stand({ lang: "en", view: { layout: "list" } }, async screen => {
+    const name = "Summer launch and review dates"
+    const key = await screen.run((name: string) => board.seedView({ name, view: { layout: "list" }, shared: false }), name)
+    await screen.run((start: string) => board.show({ start }), key)
+    await until(screen, "the saved view and its search", (name: string) => document.querySelector("h2")?.innerText.trim() === name && document.querySelector(".orbit-page-find input") && document.querySelector(".orbit-list-line[data-kind=row]"), name)
+    const widths = await screen.run(() => {
+      const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, widths: number[] = []
+      for (let width = 1100; width >= 400; width -= 12) {
+        place.style.inlineSize = `${width}px`
+        document.fonts.dispatchEvent(new Event("loadingdone"))
+        const fold = Number(top.dataset.fold)
+        if (fold >= 2) break
+        widths[fold] = width
+      }
+      return widths
+    })
+    ok(widths[0] && widths[1], JSON.stringify(widths))
+    for (const width of widths) {
+      await screen.run((width: number) => {
+        document.querySelector<HTMLElement>("#place")!.style.inlineSize = `${width}px`
+        document.fonts.dispatchEvent(new Event("loadingdone"))
+        document.querySelector<HTMLElement>(".orbit-page-title button")!.focus()
+      }, width)
+      await screen.key("Tab")
+      await until(screen, "Tab opens the search", () => document.activeElement?.matches(".orbit-page-find input") && !document.querySelector(".orbit-page-field")!.getAnimations().length)
+      const state = await screen.run(() => {
+        const title = document.querySelector(".orbit-page-title button")!, name = title.querySelector(".orbit-button-words")!, field = document.querySelector(".orbit-page-field")!.getBoundingClientRect()
+        return { width: field.width, fits: name.scrollWidth <= name.clientWidth + 1, clear: title.getBoundingClientRect().right <= field.left }
+      })
+      deepStrictEqual(state, { width: 208, fits: true, clear: true }, `at ${width}px`)
+      await screen.key("Escape")
+    }
+  }))
   test("typing in the search moves nothing in the head, also not in a saved view", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
     const places = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-find input, .orbit-page-find > button")].map(one => {
       const { left, top, width, height } = one.getBoundingClientRect()
@@ -306,7 +339,7 @@ describe("saved board views in Chrome on the real kernel", () => {
     await until(screen, "the rows", () => document.querySelector(".orbit-list-line[data-kind=row]"))
     await screen.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus())
     await screen.key("/")
-    await until(screen, "the search has the focus", () => document.activeElement?.closest(".orbit-page-find"))
+    await until(screen, "the search is open and focused", () => document.activeElement?.matches(".orbit-page-find input") && !document.querySelector(".orbit-page-field")!.getAnimations().length)
     const before = await places()
     for (const letter of "zzq") {
       await screen.type(letter)
@@ -372,7 +405,7 @@ function headFaults(): string[] {
     if (a.right > right + 11) faults.push(`beyond the edge: ${said(one)}`)
     const words = [one, ...one.querySelectorAll<HTMLElement>("*")].filter(part => part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflowX !== "visible" && part.clientWidth > 1)
     if (words.length) faults.push(`cut: ${said(one)}`)
-    if (one instanceof HTMLInputElement) {
+    if (one instanceof HTMLInputElement && getComputedStyle(one, "::placeholder").opacity !== "0") {
       const measure = document.createElement("canvas").getContext("2d")!
       measure.font = getComputedStyle(one).font
       if (measure.measureText(one.placeholder).width > one.clientWidth) faults.push(`cut: ${one.placeholder}`)

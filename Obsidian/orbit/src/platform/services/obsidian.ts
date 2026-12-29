@@ -205,7 +205,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   let guard: Guard | undefined;
   const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
+  const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
   const filesCtrl = createObsidianFiles({
+    trashOption: () => borrowed.read("vaultConfig", vault => vault.getConfig("trashOption")),
+    readDeletion: copiesSvc.readDeletion,
     protection: protectedFiles,
     desktop,
     app,
@@ -314,7 +317,6 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
 
   const ignoresSvc = createObsidianIgnores(app, signal);
-  const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
   const ownWaysCtrl = createObsidianOwnWays(app, signal);
   const linksWithRepair: NoteLinks = {
     get complete() { return linksCtrl.service.complete; },

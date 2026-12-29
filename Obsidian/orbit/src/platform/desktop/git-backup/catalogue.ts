@@ -75,7 +75,7 @@ export function catalogue(open: (signal: AbortSignal) => Promise<Opened>): Pick<
       }
       throw new Refusal("failed", {
         en: "Can’t read this repository. Check that the vault is a complete Git working copy.",
-        zh: "无法读取这个仓库。请检查当前仓库是不是完整的 Git 工作副本。",
+        zh: "无法读取这个 Git 仓库。请检查当前仓库是否是完整的 Git 工作副本。",
       });
     } finally {
       await source?.repo.dispose();
