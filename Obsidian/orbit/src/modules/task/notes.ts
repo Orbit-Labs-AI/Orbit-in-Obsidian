@@ -55,6 +55,7 @@ export function notes(work: Work) {
     stops = work.beside.flatMap(one => one.watchReadable?.(affected) ?? []);
     if (hasTasks) changed();
   };
+  work.onBeside();
   async function publish(turn: Turn, request: ManagedWork, review?: string) {
     const [notes, expected, sources] = await Promise.all([open(), declared.promise, work.discussions()]);
     if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
