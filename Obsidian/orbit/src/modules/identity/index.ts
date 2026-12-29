@@ -275,6 +275,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         heard = cards;
         const wasAwaited = isAwaited;
         isAwaited = false;
+        proofChanged(false);
         if (wasAwaited || claimsFingerprint !== before && context.newest(known)?.act === act) announce(turn);
         wakeInbox(context);
         schedulePublish();

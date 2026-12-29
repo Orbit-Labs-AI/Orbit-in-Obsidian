@@ -302,6 +302,7 @@ export class Store {
             changed = true;
             told = true;
             accepted = true;
+            this.#unconfirmed.delete(id);
             this.#intake(held.raw, line, held.past, held.mine);
             break;
           }
@@ -311,7 +312,8 @@ export class Store {
         if (line !== held.line || reason !== held.reason) { changed = true; kept.push({ ...held, line, reason }); }
         else kept.push(held);
       }
-      if (accepted || !this.#unconfirmed.has(id)) continue;
+      if (accepted) { changed = true; continue; }
+      if (!this.#unconfirmed.has(id)) continue;
       if (!kept.length) { this.#unconfirmed.delete(id); changed = true; }
       else this.#unconfirmed.set(id, kept);
     }
@@ -1117,6 +1119,7 @@ export class Store {
   #intake(raw: Act, line: Act, history: boolean, mine: boolean): void {
     const order = this.#order;
     if (order.seen.has(line.act) || order.blocked.has(line.act)) return;
+    if (this.#unconfirmed.delete(line.act)) this.#proofTell();
     if (!mine && raw.redacted && line.do.length < raw.do.length) {
       const keptKeys = new Set(line.do.map(targetKey));
       const missed = new Set(raw.do.filter(c => c.redacted && !keptKeys.has(targetKey(c))).map(targetKey));

@@ -255,6 +255,7 @@ test("an act before the card or before the yes waits; after the yes it counts wi
   await carol.trust(bob2);
   await net.syncAll(admin, bob, carol, bob2);
   assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "counts after the yes without restart");
+  assert.equal((carol.inst as any).store.unconfirmed().length, 0, "nothing is listed as unconfirmed once it counts");
 
   await carol.close(); await carol.open(); await carol.load();
   assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "counts after restart");
@@ -265,6 +266,27 @@ test("an act before the card or before the yes waits; after the yes it counts wi
   await bob2.commit(orbit.decision.decisions, "d:late", { "ballots/bob": [{ at: "2026-07-07T07:07:07.000Z", wording: "w1", options: ["o2"], labels: [] }] });
   await net.syncAll(admin, bob, carol, bob2);
   assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late")?.ballots?.bob?.[0]?.options, ["o1"], "what it writes later does not count");
+});
+
+test("a vote written by a confirmed device that a later removal did not see leaves the table and is listed as unconfirmed", async t => {
+  const { net, admin, bob, carol } = await team(t, 6208);
+  const bob2 = await net.open(t, "bob", "Bob-2");
+  await bob2.load();
+  await net.syncAll(admin, bob, carol, bob2);
+  await bob.commit(orbit.decision.decisions, "d:late-removed", { question: "Which?", options: [{ id: "o1", words: "A" }], asked: AT });
+  await net.syncAll(admin, bob, carol, bob2);
+  await carol.trust(bob2);
+  await net.syncAll(admin, bob, carol, bob2);
+  const vote = await bob2.commit(orbit.decision.decisions, "d:late-removed", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  await carol.receive(bob2.files());
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late-removed")?.ballots?.bob?.[0]?.options, ["o1"], "counts while the device counts");
+  await bob.inst.me.call(orbit.identity.removeDevice, { key: bob2.key() }, { press: bob.inst.press() });
+  await net.syncAll(admin, bob, carol);
+  await carol.rest(); await carol.rest();
+  assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:late-removed") as any)?.ballots?.bob ?? null, null, "the vote leaves the table when a removal that did not see it arrives");
+  assert.equal(carol.inst.me.get(orbit.decision.decisions, "d:late-removed")?.question, "Which?", "the rest of the decision stays");
+  const held = (carol.inst as any).store.unconfirmed().filter((one: any) => one.act.act === vote.act);
+  assert.equal(held.length, 1, "the dropped vote is listed, not dropped in silence");
 });
 
 test("a forged file with the ID of Bob's true act arriving first does not hide it; the true act counts in either order", async t => {

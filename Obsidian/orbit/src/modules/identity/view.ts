@@ -433,7 +433,10 @@ const IdentityPage = component(
                   : act.op === "decision.conclude" || act.op === "decision.apply" || act.op === "decision.reopen" ? W.unconfirmedOutcome
                     : act.op === "decision.archive" || act.op === "decision.restore" ? W.unconfirmedArchive
                       : act.op === "identity.update-member" || act.op === "identity.create-member" || act.op === "identity.delete-member" ? W.unconfirmedMember
-                        : W.unconfirmedOther;
+                        : act.op === "identity.join" ? W.unconfirmedJoin
+                          : act.op === "review.submit" ? W.unconfirmedReviewSubmit
+                            : act.op === "decision.create" ? W.unconfirmedDecisionCreate
+                              : W.unconfirmedOther;
             return h(SettingItemRow, {
               key: "unconfirmed:" + act.act, id: "unconfirmed:" + act.act, icon: "shield-check", name: kind,
               beside: fill(W.unconfirmedWho, { who: asWritten(who), at }),
