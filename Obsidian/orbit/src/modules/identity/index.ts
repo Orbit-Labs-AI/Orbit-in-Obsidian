@@ -154,6 +154,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     let claims: Found = new Map();
     let claimsFingerprint = "";
+    let renewing = false;
 
     const claimOf = (device: DeviceId, person: PersonId): Card | undefined => {
       let matched: Card | undefined;
@@ -445,14 +446,25 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         removeDevice: byHand<Of<typeof removeDevice.input>>((list, { key, late }, found, _, seen) =>
           rules.remove(list, me, key, found.get(key), seen.get(key), late === true), ({ key, late }) => ({ key, late: late === true }),
         ),
-        renewDevice: byHand<Of<typeof renewDevice.input>>((list, { before, person }, _, tx, seen) => {
-          if (before === "other" && person !== undefined && !host.others?.some(one => one.id === person)) {
-            throw new Refusal("unknown", renewDevice.refuses.unknown);
-          }
-          const lost = before === "me" && !!tx.get(devices, me.key)?.$.open.some(one => one.is === "incomplete");
-          if (lost) tx.say(context.say(listLost));
-          return rules.renew(list.get(me.key)!, me, before, lost, before === "other" ? person : undefined, seen.get(me.key));
-        }, ({ before }) => before === "me" ? { key: me.key } : undefined),
+        renewDevice: (() => {
+          const inner = byHand<Of<typeof renewDevice.input>>((list, { before, person }, _, tx, seen) => {
+            if (before === "other" && person !== undefined && !host.others?.some(one => one.id === person)) {
+              throw new Refusal("unknown", renewDevice.refuses.unknown);
+            }
+            const lost = before === "me" && !!tx.get(devices, me.key)?.$.open.some(one => one.is === "incomplete");
+            if (lost) tx.say(context.say(listLost));
+            return rules.renew(list.get(me.key)!, me, before, lost, before === "other" ? person : undefined, seen.get(me.key));
+          }, ({ before }) => before === "me" ? { key: me.key } : undefined);
+          return {
+            ...inner,
+            async look(input: Of<typeof renewDevice.input>, eye: Eye) {
+              if (renewing) throw new Refusal("over", identityRefusals.over);
+              renewing = true;
+              try { return await inner.look(input, eye); }
+              finally { renewing = false; }
+            },
+          };
+        })(),
         setDevice: {
           async look(_, eye) {
             const own = over() ? undefined : listOf(eye).get(me.key), record = eye.get(devices, me.key), at = eye.get(known, me.key)?.$.revision;

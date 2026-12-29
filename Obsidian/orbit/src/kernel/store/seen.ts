@@ -78,12 +78,43 @@ export class Seen {
   }
 
   static from(text: string): Seen {
-    const seen = new Seen();
+    const seen = new Seen(), byWriter = new Map<string, [number, number][]>();
     for (const entry of text ? text.split(";") : []) {
-      const [writer, runs] = entry.split(":") as [string, string];
-      seen.#runs.set(writer, runs.split(/[-,]/).map(Number));
+      const colon = entry.indexOf(":");
+      if (colon <= 0) continue;
+      const writer = entry.slice(0, colon), runs: [number, number][] = [];
+      let ok = true;
+      for (const part of entry.slice(colon + 1).split(",")) {
+        const match = /^(\d+)-(\d+)$/.exec(part);
+        const from = match ? Number(match[1]) : NaN, to = match ? Number(match[2]) : NaN;
+        if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= 0 || from > to) { ok = false; break; }
+        runs.push([from, to]);
+      }
+      if (ok) byWriter.set(writer, [...byWriter.get(writer) ?? [], ...runs]);
+    }
+    for (const [writer, runs] of byWriter) {
+      runs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const merged: number[] = [];
+      for (const [from, to] of runs) {
+        if (merged.length && from <= merged[merged.length - 1]! + 1) merged[merged.length - 1] = Math.max(merged[merged.length - 1]!, to);
+        else merged.push(from, to);
+      }
+      seen.#runs.set(writer, merged);
     }
     return seen;
+  }
+
+  static valid(text: string): boolean {
+    return text === "" || text.split(";").every(entry => {
+      const colon = entry.indexOf(":");
+      if (colon <= 0) return false;
+      return entry.slice(colon + 1).split(",").every(part => {
+        const match = /^(\d+)-(\d+)$/.exec(part);
+        if (!match) return false;
+        const from = Number(match[1]), to = Number(match[2]);
+        return Number.isSafeInteger(from) && Number.isSafeInteger(to) && from > 0 && from <= to;
+      });
+    });
   }
 }
 
