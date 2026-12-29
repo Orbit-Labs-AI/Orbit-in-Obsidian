@@ -39,6 +39,12 @@ const teamLines: Lines = (stay, show) => {
       lines.push({ kind: "item", id: "signatures", name: signersDialog.name,
         beside: available ? signerStates[s.signerState] : { zh: "需在使用 Git 的电脑上查看。", en: "Available on a computer using Git." },
         acts: available ? [{ opens: signersDialog, name: signerStatusOp.name, icon: signersDialog.icon }] : [] });
+      for (const [i, { author, target }] of (s.refusedWrites ?? []).entries()) {
+        lines.push({ kind: "todo", id: "refused-" + i, says: {
+          en: `Orbit did not apply ${author}’s change to ${target}. The signature or permission could not be verified.`,
+          zh: `无法核实签名或权限，未采用 ${author} 对 ${target} 的更改。`,
+        } });
+      }
       if (s.heldConfigCount) lines.push({ kind: "todo", id: "held", says: {
         zh: `暂缓应用 ${s.heldConfigCount} 项团队设置或插件文件。`, en: `Team settings or plugin files on hold: ${s.heldConfigCount}.`,
       } });

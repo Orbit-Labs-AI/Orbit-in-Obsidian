@@ -6,6 +6,7 @@ import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
+import { TeamRights } from "./team-rights.ts";
 import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
@@ -58,6 +59,7 @@ export class Store {
   readonly #stop: AbortSignal;
   readonly device: string;
   readonly log: Log;
+  readonly teamRights?: TeamRights;
   readonly lookUp: Omit<Look, "by"> = {
     readPrivate: () => true,
     nameOf: key => this.nameOf(key),
@@ -501,6 +503,26 @@ export class Store {
     this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
+    if (team) {
+      this.log.checkWriter = act => act.do.some(c => {
+        const rule = this.#schemas.get(c.in)?.teamRight;
+        return rule && (rule !== "setting" || !c.id.includes("@"));
+      });
+      this.teamRights = new TeamRights(() => this.#order, act => {
+        const signedBy = this.log.signers.get(act) ?? null;
+        const local = act.device === this.device && act.by.person === this.person &&
+          (this.log.justWritten.has(act) || signedBy !== null && signedBy === host.keys?.id && this.origin(act));
+        return { local, signedBy };
+      }, (of, id, acts) => {
+        const table = this.#tables.get(of);
+        if (!table) return;
+        table.erase(id);
+        for (const act of this.#order.replay(acts)) for (const c of act.do) {
+          if (c.in === of && c.id === id) table.fold(stampOf(act), c);
+        }
+        this.#lives.attach(of);
+      });
+    }
     this.#files = new FileUses({
       schemas: this.#schemas, fileColumns: this.#privateFileCols, isHeld: name => this.#isHeld(name),
       log: this.log, work, stop, tables: this.#tables, order: () => this.#order, now: () => host.clock.now(), whole: () => !this.#hasUnloadedPrivateWork(),
@@ -683,7 +705,7 @@ export class Store {
       for (const change of act.do) {
         if (this.ready && this.#files.droppedBy(change)) deletedPrivateFile = true;
         const table = this.#tables.get(change.in);
-        if (table && table.of.place !== "device" && table.admits(act)) { table.fold(stamp, change, twin); this.#lives.touch(change.in, change.id, act); }
+        if (table && table.of.place !== "device" && table.admits(act) && table.review?.(act, change) !== false) { table.fold(stamp, change, twin); this.#lives.touch(change.in, change.id, act); }
         const tail = this.#images.get(change.in)?.since;
         if (!table && tail && tail.at(-1) !== act.act) tail.push(act.act);
       }
@@ -833,6 +855,12 @@ export class Store {
   knows(id: ActId): boolean { return this.#order.seen.has(id); }
   get known(): string { return this.#order.seen.toString(); }
 
+  #sharedTable(of: AnyCollection, recovery?: Recovery) {
+    const rule = of.teamRight, rights = this.teamRights;
+    const table: Table = new Table(of, this.#order, recovery, rule && rights ? (act, change) => rights.admit(act, change, rule, table) : undefined);
+    return table;
+  }
+
   #publish(table: Table): void {
     const name = table.of.id;
     table.missing = id => [...this.#partial.get(name + "/" + id) ?? []].map(key => {
@@ -938,7 +966,7 @@ export class Store {
       }
       const ready: Table[] = [];
       for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
-        const table = new Table(old.of, this.#order, old.recovery);
+        const table = this.#sharedTable(old.of, old.recovery);
         table.replay(acts);
         ready.push(table);
       }
@@ -1011,8 +1039,8 @@ export class Store {
         return;
       }
       const image = this.#images.get(name);
-      let table = new Table(of, this.#order, recovery), restored = false;
-      if (image && image.print === table.print) try {
+      let table = this.#sharedTable(of, recovery), restored = false;
+      if (!table.review && image && image.print === table.print) try {
         const text = image.file ? await local.read(image.file) : "";
         if (text !== undefined) {
           if (text) table.overlay(text);
@@ -1032,10 +1060,10 @@ export class Store {
       if (!restored) {
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(name);
-        table = new Table(of, this.#order, recovery);
+        table = this.#sharedTable(of, recovery);
         const acts: Act[] = this.#during = [];
         try {
-          for await (const batch of this.log.all(() => this.#retry.add(name))) {
+          for await (const batch of this.log.all(() => this.#retry.add(name), table.review ? name : undefined)) {
             for (const act of batch) if (act.do.some(c => c.in === name)) acts.push(act);
             await this.#work.breathe();
           }

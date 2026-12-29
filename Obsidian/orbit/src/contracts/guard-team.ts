@@ -36,7 +36,7 @@ const termEntry = shape({
  * Authority and handover resolution live in one file (authority.ts) so the user's choice in identity/team.md #1 stays isolated.
  */
 export const maintainerRoster = collection({
-  id: "guard.maintainers", feature: "guard.hand-over-maintainers",
+  id: "guard.maintainers", teamRight: "roster", feature: "guard.hand-over-maintainers",
   name: { zh: "团队维护者名单", en: "Team maintainer list" },
   oldRights: guardTeamOldRights["guard.maintainers"],
   key: { roster: key("roster") },
@@ -59,7 +59,7 @@ export type MaintainerRoster = Rec<typeof maintainerRoster>;
 
 /** Protected paths, exceptions, top-level folder restriction and optional Git hook (replaces Tools/obsidian/protection.json). */
 export const protectedRules = collection({
-  id: "guard.protected", feature: "guard.protected-paths",
+  id: "guard.protected", teamRight: "maintainer", feature: "guard.protected-paths",
   name: { zh: "受保护路径规则", en: "Protected path rules" },
   oldRights: guardTeamOldRights["guard.protected"],
   key: { rule: key("rule") },
@@ -111,7 +111,7 @@ export type SignerPin = Rec<typeof signerPin>;
 
 /** Approved third-party or team plugin builds with SHA-256 hashes (imported once at switch from collaboration-plugins.json / team-plugins.json). */
 export const approvedBuilds = collection({
-  id: "guard.approved-builds", feature: "guard.unapproved-plugins",
+  id: "guard.approved-builds", teamRight: "maintainer", feature: "guard.unapproved-plugins",
   name: { zh: "批准的团队插件构建", en: "Approved team plugin builds" },
   oldRights: guardTeamOldRights["guard.approved-builds"],
   key: { plugin: key("plugin") },
@@ -390,6 +390,7 @@ export const teamGuardStatus = operation({
     }),
     signerState: one(signerStates),
     signingUnavailable: flag(),
+    refusedWrites: maybe(list(shape({ author: text(200), target: text(300) }), 20)),
     heldConfigCount: count,
     heldConfig: list(shape({
       path: vaultPath, reason: one(heldConfigReasons), says: wordsShape, at: moment(),

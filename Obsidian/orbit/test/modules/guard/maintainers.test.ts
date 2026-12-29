@@ -17,6 +17,7 @@ import {
 } from "../../../src/modules/guard/authority.ts";
 import { createMaintainersPart } from "../../../src/modules/guard/maintainers.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
+import { SigningWorld } from "../../kit/world/platform/keys.ts";
 import { Device, World, seeded } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
@@ -40,7 +41,7 @@ class WorkspaceDevice extends Device {
     kind: "solo" | "team",
     options: { role?: When["role"]; services?: readonly (readonly [any, unknown])[] } = {},
   ) {
-    super(world, modules, person);
+    super(world, modules, person, world instanceof SigningWorld ? { keys: world.keys(person) } : {});
     this.#kind = kind;
     this.#role = options.role;
     this.#services = options.services ?? [];
@@ -89,7 +90,7 @@ function fakeIdentityModule(options: {
           isHere: () => false,
           answers: () => false,
           mayAsk: async () => ({ ok: false, why: "stub" } as never),
-          vouches: () => false,
+          vouches: key => !!key,
         };
         return { gives: { "identity.reads": reads } };
       }),
@@ -161,7 +162,10 @@ function makeGuardTestModule(options: {
     of: modContract,
     load: async () => ({
       default: implement(modContract, (context, caller) => {
-        const part = createMaintainersPart(context, caller, { knownPerson: options.knownPeople });
+        const part = createMaintainersPart({
+          ...context,
+          reviewTeamWrites: judge => context.reviewTeamWrites(write => (write.operation === seedRosterOp.id || write.operation === txProbeOp.id) ? write.local || !!write.signedBy : judge(write)),
+        }, caller, { knownPerson: options.knownPeople });
         api = part.maintainers;
         getSnap = part.snapshot;
         refresh = part.refreshGit;
@@ -700,7 +704,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("one verified administrator appoints several maintainers; a peer cannot take over, even through the record rule", { tags: ["guard.hand-over-maintainers"] }, async () => {
-    const world = new World(206), hub = new Hub(world);
+    const world = await SigningWorld.withPeople(206, ["alice", "bob"]), hub = new Hub(world);
     const alice = makeGuardTestModule(), bob = makeGuardTestModule();
     const first = new WorkspaceDevice(world, [fakeIdentityModule().module, alice.module], "alice", "team");
     const second = new WorkspaceDevice(world, [fakeIdentityModule().module, bob.module], "bob", "team");
@@ -737,7 +741,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("legacy concurrent removals retain both maintainers on cold restart until the administrator confirms", { tags: ["guard.hand-over-maintainers", "guard.maintainer-chain"] }, async () => {
-    const world = new World(203);
+    const world = await SigningWorld.withPeople(203, ["alice", "bob", "carol"]);
     const hub = new Hub(world);
     const makeDev = (person: string) => {
       const id = fakeIdentityModule();
@@ -820,7 +824,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("concurrent add + remove across offline devices converges to remaining + added with diverged flag, and shallow Git clone promotes after verification", { tags: ["guard.hand-over-maintainers", "guard.maintainer-chain", "guard.unverified-device"] }, async () => {
-    const world = new World(204);
+    const world = await SigningWorld.withPeople(204, ["alice", "bob", "carol"]);
     const hub = new Hub(world);
     const makeDev = (person: string) => {
       const id = fakeIdentityModule();
@@ -906,12 +910,12 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
   });
 
   test("maintained(stamp) preserves former maintainer rules after cold restart and keeps post-switch Orbit acts valid beside Git history", { tags: ["guard.maintainer-chain", "guard.hand-over-maintainers"] }, async () => {
-    const world = new World(205);
+    const world = await SigningWorld.withPeople(205, ["alice", "bob", "carol"]);
     const hub = new Hub(world);
     const gitSnap: GitMaintainerSnapshot = {
       verified: true,
       genesis: "1".repeat(40),
-      maintainers: ["alice", "bob"],
+      maintainers: [],
       diverged: false,
       terms: [{ commit: "2".repeat(40), roles: { bob: false } }],
     };

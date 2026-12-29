@@ -105,6 +105,15 @@ export function resolveRoster(
   record: MaintainerRoster | undefined,
   gitSnapshot?: GitMaintainerSnapshot | null,
 ): ResolvedRoster {
+  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) {
+    return {
+      ...emptyRoster(gitSnapshot.genesis),
+      verified: true,
+      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
+      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
+      maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
+    };
+  }
   if (record) {
     if (record.$.open.some(item => item.is === "incomplete" || item.is === "unreadable" || item.is === "too-many")) {
       return emptyRoster(record.genesis ?? null, {
@@ -146,16 +155,6 @@ export function resolveRoster(
         maintainers: effective, logins, terms, disputed: diverged ? computeDisputed(writtenSides) : new Set(), diverged, source: record.source,
       };
     }
-  }
-
-  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) {
-    return {
-      ...emptyRoster(gitSnapshot.genesis),
-      verified: true,
-      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
-      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
-      maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
-    };
   }
 
   return emptyRoster(gitSnapshot?.genesis ?? null, gitSnapshot?.reason);

@@ -251,7 +251,7 @@ export const carryRules = operation({
 });
 
 export const enforceRules = setting({
-  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, when: { workspace: "team", role: "maintainer" },
+  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, unverified: true, when: { workspace: "team", role: "maintainer" },
   name: { zh: "强制执行编辑规则", en: "Enforce folder edit rules" },
   what: { zh: "不让修改时，笔记以只读打开，同步也会拦下越权的修改。", en: "When edits are stopped, such notes open read-only and sync holds back edits against the rules." },
   says: {

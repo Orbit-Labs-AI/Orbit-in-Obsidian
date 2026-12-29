@@ -17,6 +17,8 @@ Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itsel
 
 Only verified maintainers can change team settings, protection rules, the signer list, approved builds and the maintainer list. Members can still change their own personal and device settings. The list of maintainers cannot be empty. Once Orbit verifies the list, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
 
+Before applying a synced change to a roster, protected path, exception, approved build, team setting or lock, Orbit checks the device signature and the writer’s authority at the time. A verified Git roster takes precedence. If a check fails, the previous accepted value stays in effect. **Team**, under **Advanced**, shows the claimed author and the change Orbit refused, not its value.
+
 ## Older builds
 
 When you switch from the earlier Team edition, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.

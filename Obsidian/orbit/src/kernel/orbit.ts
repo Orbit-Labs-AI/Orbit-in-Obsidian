@@ -1,4 +1,5 @@
 import { Answers } from "./answers.ts";
+import type { Review, TeamWrite } from "./store/team-rights.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
@@ -137,6 +138,7 @@ export interface Context extends Watch {
   readonly keptSoloSettings: boolean;
   readonly linked?: string | undefined;
   receiveLog(paths: readonly string[]): Promise<void>;
+  reviewTeamWrites(judge: (write: TeamWrite) => boolean): Review;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
@@ -733,6 +735,9 @@ export class Orbit {
       return { value: locked.value, from: "team", locked: true, wrote: locked.wrote, ...(conflicts ? { conflicts } : {}), ...held };
     }
     const team = readLayer(settings, module, "values");
+    if (!solo && !team && of.unverified !== undefined && this.store.teamRights?.refusedSetting(settings.id, module, of.id)) {
+      return { value: of.unverified, from: "team", locked: true, wrote: null, ...held };
+    }
     const conflicts = !solo && team ? this.#teamConflicts(of, module, false, team.value) : undefined;
     const conflictField = conflicts ? { conflicts } : {};
     if (of.for === "team" || (!solo && of.when?.role === "maintainer")) {
@@ -995,6 +1000,10 @@ export class Orbit {
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
+      },
+      reviewTeamWrites: judge => {
+        if (!this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) throw new Refusal("forbidden", "Only the roster owner can check team records");
+        return this.store.teamRights.review(judge, alive.signal);
       },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
