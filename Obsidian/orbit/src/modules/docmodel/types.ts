@@ -84,5 +84,10 @@ export interface WriteRequest {
   readonly key?: string | undefined
   readonly module: string
   readonly undo: "own step" | "none"
-  make(tree: MarkdownTree): readonly Change[]
+  make(tree: MarkdownTree, version: Version): readonly Change[]
+}
+export interface CreateRequest extends Pick<WriteRequest, "path" | "by" | "key" | "module"> {
+  readonly text: string
+  /** Makes the file, or false if one is there. */
+  put(path: string, text: string): Promise<boolean>
 }

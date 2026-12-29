@@ -1,16 +1,18 @@
-import { docmodelModule, intents, keepIntent, noteRegions } from "../../contracts/docmodel.ts"
-import type { NoteEdit } from "../../contracts/docmodel.ts"
+import { docmodelModule, getBlocks, intents, keepIntent, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import type { NoteEdit, NoteText } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { By, Item, Pane, Point } from "../../kernel/index.ts"
+import type { By, Caller, Item, May, Pane, Point } from "../../kernel/index.ts"
 import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
+import type { MarkdownTree } from "../../shared/markdown/tree.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
 import { Draft } from "./draft.ts"
 import { asWritten, Notes } from "./notes.ts"
+import { unix } from "./patch.ts"
 import { HERE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage } from "./reading.ts"
 import type { Edit, Guard, Patched } from "./types.ts"
@@ -108,9 +110,42 @@ export default implement(docmodelModule, context => {
     if (!answer.ok) throw refuse(answer.refused, answer.version, "write")
     return asWritten(path, answer)
   }
+  /** A module may do here what the one for whom it works may do. */
+  function allow(may: May, { signal }: Caller): Notes {
+    if (!may.yes) throw new Refusal(may.code, may.says)
+    if (signal.aborted) throw refuse([{ edit: 0, why: "stopped" }], null, "write")
+    if (!notes) throw new Refusal("off", pages.missing)
+    return notes
+  }
+  const keyFor = (by: By, module: string, key: string | undefined) => (key === undefined ? undefined : keyOfWork(by, JSON.stringify([module, key])))
+  const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText => ({
+    path, version, text: tree.text,
+    headings: tree.roots.flatMap(root => { if (root.kind !== "heading") return []; const { from, to } = tree.section(root); return [{ level: root.level, title: root.title, from, to }] }),
+  })
 
   return {
     gives: {
+      "docmodel.managed": {
+        async read({ file }, caller) {
+          allow(caller.may(getBlocks, { file }), caller)
+          const { path, tree, version } = await reading(file, caller.by)
+          return inFull(path, tree, version)
+        },
+        async write({ file, module, key, undo, make }, caller) {
+          const may = () => allow(caller.may(patchNote, { file, edits: [] }), caller), to = may(), path = await noteAt(file)
+          await loadGuards()
+          return answered(path, await to.write({
+            path, by: caller.by, key: keyFor(caller.by, module, key), module, undo,
+            make(tree, version) { may(); return make(inFull(path, tree, version)).map(({ from, to, insert }) => ({ from, to, insert: unix(insert) })) },
+          }))
+        },
+        async create({ path: asked, module, key, text }, caller) {
+          const may = () => allow(caller.may(patchNote, { file: asked, edits: [] }), caller), to = may(), path = asked.normalize("NFC")
+          if (!/[^/]\.md$/i.test(path)) throw new Refusal("invalid", { en: `The path of a note ends in .md: "${asked}".`, zh: `笔记的路径以 .md 结尾：“${asked}”。` })
+          await loadGuards()
+          return answered(path, await to.create({ path, by: caller.by, key: keyFor(caller.by, module, key), module, text: unix(text), put: (path, text) => { may(); return context.use(files, caller).write(path, null, text) } }))
+        },
+      },
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)

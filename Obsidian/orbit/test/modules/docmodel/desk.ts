@@ -23,7 +23,7 @@ export class Desk extends Device {
     const vault: Files = {
       all: () => [...this.pages.files.keys()].map(info), get: path => (this.pages.files.has(path) ? info(path) : undefined),
       read: async path => this.pages.files.get(path)!, bytes: async path => new TextEncoder().encode(this.pages.files.get(path)!),
-      write: async () => false, move: async () => false, trash: async () => {},
+      write: async (path, seen, text) => { if (seen !== null || this.pages.files.has(path)) return false; this.pages.files.set(path, text); this.pages.meanwhile("replaced", path); return true }, move: async () => false, trash: async () => {},
     }
     const base = super.setup()
     return { ...base, services: [...base.services!, offer(files, vault), ...(this.hasPages ? [offer(pages, this.pages)] : [])] }
@@ -47,9 +47,9 @@ export async function desk(texts: Readonly<Record<string, string>> = { [DELTA]: 
 
 const agentModule = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, what: { en: "Runs agents.", zh: "运行智能体。" }, uses: [agentEntry] })
 /** A desk at which agents work: every run has its own end and may do only what it names. */
-export async function deskWithRuns(texts?: Readonly<Record<string, string>>) {
+export async function deskWithRuns(texts?: Readonly<Record<string, string>>, more: readonly Module[] = []) {
   let context: Context | undefined
-  const one = await desk(texts, true, [{ of: agentModule, load: async () => ({ default: implement(agentModule, given => { context = given; return {} }) }) }])
+  const one = await desk(texts, true, [{ of: agentModule, load: async () => ({ default: implement(agentModule, given => { context = given; return {} }) }) }, ...more])
   await one.world.finish(one.orbit.part("agent").start())
   const entry: AgentEntry = context!.use(agentEntry)
   let answers: GrowingAnswers | undefined
