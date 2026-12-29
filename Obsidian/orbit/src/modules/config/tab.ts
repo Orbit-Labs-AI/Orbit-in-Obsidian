@@ -466,8 +466,33 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     latestModules = next;
     rebuild();
   });
+  let disconnectParts: Stop | undefined;
   const stopParts = options.stay.parts(next => {
-    latestParts = next;
+    disconnectParts?.();
+    const stops: Stop[] = [];
+    let connected = true;
+    disconnectParts = () => {
+      connected = false;
+      for (const stop of stops) stop();
+    };
+    latestParts = next.map(part => {
+      if (!part.data.warnsWhenWaiting) return part;
+      let warning: Name | undefined;
+      const listen = (lines: Lines) => {
+        if (!connected) return;
+        const stop = lines(stay, rows => {
+          const item = rows.find(row => row.kind === "item" && row.waits);
+          const next = item?.kind === "item" ? item.name : undefined;
+          if (warning?.zh === next?.zh && warning?.en === next?.en) return;
+          warning = next;
+          onChanged();
+        });
+        if (stop) stops.push(stop);
+      };
+      if (part.code) listen(part.code);
+      else void part.load().then(listen).catch(error => host.report(error));
+      return { ...part, data: { ...part.data, warns: () => !!warning, tells: () => warning ?? { zh: "", en: "" } } };
+    });
     rebuild();
   });
   const stopEnvironment = derived(() => [host.language.value, stay.carrier]).subscribe(rebuild);
@@ -478,6 +503,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     stopTells = undefined;
     stopEnvironment();
     stopParts();
+    disconnectParts?.();
     stopModules();
   };
 }

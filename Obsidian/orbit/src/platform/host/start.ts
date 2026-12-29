@@ -38,6 +38,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 }
 
 interface Options {
+  readonly version: string;
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
   readonly sync: ObsidianSyncRuntime;
@@ -235,20 +236,21 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
-    let aside = 0, changedAside: ((count: number) => void) | undefined;
-    const health = provide(recordHealth, { watch(show) {
+    let aside = 0, update = false, changedAside: ((count: number, newer: boolean) => void) | undefined;
+    const health = provide(recordHealth, { version: options.version, watch(show) {
       changedAside = show;
-      show(aside);
+      show(aside, update);
       return () => { changedAside = undefined; };
     } });
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
       services: [...setup.services ?? [], ...services, health, deviceCare(() => orbit)],
-      onAside(count) {
+      onAside(count, newer) {
         aside = count;
-        changedAside?.(count);
-        setup.onAside?.(count);
+        update = newer;
+        changedAside?.(count, newer);
+        setup.onAside?.(count, newer);
       },
     });
     await orbit.settled;

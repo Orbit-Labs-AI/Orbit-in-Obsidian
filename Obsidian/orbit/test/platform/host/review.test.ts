@@ -544,7 +544,7 @@ test("restoring a second profile neither lists nor opens the first person's kept
       assert.equal(active.length, 1);
       rows.set(active[0]!, person);
     }
-    const session = start(app, [], first ? {} : { person }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
+    const session = start(app, [], first ? {} : { person }, () => {}, { language: "en", version: "0.1.0-dev.24", sync, restart: () => assert.fail("unexpected restart") });
     try {
       const { host } = await session.ready;
       assert.equal(host.person.id, person);

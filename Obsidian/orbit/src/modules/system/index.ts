@@ -1,5 +1,5 @@
 import { clipboard } from "../../contracts/services.ts";
-import { diagnostic, diagnosticFields, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
+import { diagnostic, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
 import { implement, leaving } from "../../kernel/index.ts";
 import { careHandlers } from "./care/index.ts";
 import { DeviceLog } from "./log.ts";
@@ -15,8 +15,9 @@ export default implement(systemModule, (context, caller) => {
   context.hear(leaving, async (_, caller) => {
     if (log.stats(context).pending) await caller.call(flush, {});
   });
-  if (context.has(recordHealth)) context.defer(context.use(recordHealth).watch(count =>
-    context.emit(diagnostic, { step: "store.aside", count, level: count ? "warning" : "resolved" })));
+  const health = context.has(recordHealth) ? context.use(recordHealth) : undefined;
+  if (health) context.defer(health.watch((count, newer) =>
+    context.emit(diagnostic, { step: newer ? "store.newer" : "store.aside", count, level: count ? "warning" : "resolved" })));
 
   return {
     operations: {
@@ -26,18 +27,19 @@ export default implement(systemModule, (context, caller) => {
       stats: (_, eye) => log.stats(eye),
       flush: tx => log.save(tx),
       copyReport: { async run(_, turn) {
-        await context.use(clipboard, turn).write({ text: log.recent().map(row => JSON.stringify(row)).join("\n") });
+        const entries = log.recent().map(row => ({ ...row, at: new Date(row.at).toISOString() }));
+        await context.use(clipboard, turn).write({ text: JSON.stringify({ version: health?.version, entries }) });
       } },
     },
     gives: {
       ...care.gives,
       ...reader.gives,
       "system.status": (stay, show) => {
-        const stop = log.watch(() => show({ words: log.aside ? stay.say({ zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
+        const stop = log.watch(() => show({ words: log.aside ? stay.say(log.newer ? log.warning : { zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
         stay.signal.addEventListener("abort", stop, { once: true });
       },
       "system.state": (_, show) => log.watch(() => show(log.aside ? [{
-        kind: "item", id: "system.unread", icon: "activity", name: diagnosticFields.fields.step.options["store.aside"], acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
+        kind: "item", id: "system.unread", icon: "activity", name: log.warning, waits: true, acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
       }] : [])),
       "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, acts: [{ opens: logDialog, name: { zh: "打开日志", en: "Open log" } }] }]),
       "system.problems": async (screen, stay) => { (await import("./screen.ts")).showProblems(screen, stay, log); },

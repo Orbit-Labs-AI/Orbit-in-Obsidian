@@ -753,8 +753,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "system."
         ],
-        "zh": "Orbit 的版本和修复",
-        "en": "Orbit's version and repair"
+        "zh": "记录状态与本机诊断",
+        "en": "record status and device diagnostics"
       },
       {
         "of": [
@@ -799,8 +799,8 @@ export const PAGES: readonly Page[] = [
           "system.log",
           "system.care"
         ],
-        "zh": "本机日志与文件清理",
-        "en": "the device log and file cleanup"
+        "zh": "本机日志与缓存重建",
+        "en": "the device log and rebuilding caches"
       }
     ]
   }

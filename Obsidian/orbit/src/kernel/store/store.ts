@@ -99,6 +99,7 @@ class Live {
   }
 }
 
+const needsUpdate = (reason: string) => reason.includes("newer");
 const asideLines = (reason: string) => /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
 
 export class Unopened extends Refusal {
@@ -110,8 +111,9 @@ export class Unopened extends Refusal {
 }
 
 export class Store {
-  readonly #onAside: ((count: number) => void) | undefined;
+  readonly #onAside: ((count: number, newer: boolean) => void) | undefined;
   #aside = 0;
+  #newer = false;
   readonly #host: Host;
   readonly #work: Work;
   readonly #news: News;
@@ -220,7 +222,7 @@ export class Store {
   readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string>; publish: (act?: Act) => void }>();
   #more: () => unknown = () => undefined;
 
-  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean, onAside?: (count: number) => void) {
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean, onAside?: (count: number, newer: boolean) => void) {
     this.person = person;
     this.#host = host;
     this.#work = work;
@@ -315,10 +317,15 @@ export class Store {
       this.#began = this.ready = true;
       this.#tell();
       if (this.#onAside) {
-        const count = this.log.reported.reduce((total, [, reason]) => total + asideLines(reason).length, 0);
-        if (count !== this.#aside) {
+        let count = 0, newer = false;
+        for (const [, reason] of this.log.reported) {
+          count += asideLines(reason).length;
+          newer ||= needsUpdate(reason);
+        }
+        if (count !== this.#aside || newer !== this.#newer) {
           this.#aside = count;
-          void this.#work.watch("store.aside", () => this.#onAside?.(count));
+          this.#newer = newer;
+          void this.#work.watch("store.aside", () => this.#onAside?.(count, newer));
         }
       }
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
@@ -763,7 +770,7 @@ export class Store {
   async health(): Promise<Health> {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
-      const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      const why = reason.startsWith("not-allowed:") ? "not-allowed" : needsUpdate(reason) ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
       const mine = path.startsWith("private/");
       const says = mine ? { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } : { en: reason, zh: "记录无法读取，已单独保留。" };
       return asideLines(reason).map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));

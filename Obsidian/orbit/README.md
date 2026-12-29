@@ -145,9 +145,9 @@ A module can use [the editor contract](src/contracts/editor.ts) to put a panel b
 
 ## Diagnostics on this device
 
-If Orbit sets a record aside, **Maintenance** explains what might be missing. The warning goes away when Orbit can read the record again. Under **Maintenance** > **Advanced**, open **Device log** to search. **Copy for a report** copies all recent entries, not just the search results.
+If Orbit cannot read records, the settings list marks **Maintenance** on phones and computers. Open it to see what might be missing and whether this device needs an update. The warning clears when the records can be read again. Under **Advanced**, search the **Device log** by local time or event. **Copy for a report** includes the Orbit version and exact UTC times for all recent entries, not just the search results. **Rebuild caches** rebuilds local indexes without changing notes, drafts or settings.
 
-Modules emit [`diagnostic`](src/contracts/system.ts) once per occurrence. Only declared steps and levels, duration, count and the device time enter the log. Keep messages, paths, names and credentials out of the event. The device keeps at most three monthly groups of 500 entries each. `system.recent` returns up to 500 entries, newest first, with optional module, step, level and time filters. `system.stats` counts retained, pending and dropped entries. `system.flush` saves pending entries. Only a person can invoke `system.copy-report` with a click or key press.
+Modules emit [`diagnostic`](src/contracts/system.ts) once per occurrence. Only declared steps and levels, duration, count and the device time enter the log. Keep messages, paths, names and credentials out of the event. The device keeps one list of the latest 500 entries and saves pending entries on quit. `system.recent` returns up to 500 entries, newest first, with optional module, step, level and time filters. `system.stats` counts retained, pending and dropped entries. `system.flush` saves pending entries. Only a person can invoke `system.copy-report` with a click or key press.
 
 ## The server for usage data
 

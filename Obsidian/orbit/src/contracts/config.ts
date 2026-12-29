@@ -289,6 +289,7 @@ export interface PartData {
   readonly first?: number;
   readonly tells?: () => Name;
   readonly warns?: () => boolean;
+  readonly warnsWhenWaiting?: true;
   readonly when?: When;
 }
 
