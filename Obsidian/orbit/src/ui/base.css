@@ -218,6 +218,7 @@
 
   .orbit-broken-again {
     margin-inline-start: 8px;
+    min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     text-decoration: underline;
     cursor: pointer;
@@ -228,6 +229,10 @@
     .orbit-layer {
       --orbit-text: max(16px, var(--font-text-size));
       --orbit-target: max(44px, calc(var(--orbit-text) * 2));
+    }
+
+    .orbit-broken-again {
+      min-inline-size: var(--orbit-target);
     }
   }
 
