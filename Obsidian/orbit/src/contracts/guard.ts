@@ -102,6 +102,7 @@ export interface Guard {
   readonly generation: number;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
+  delivered(direction: "going" | "coming"): void;
   going: Inspect;
   coming: Inspect;
 }
