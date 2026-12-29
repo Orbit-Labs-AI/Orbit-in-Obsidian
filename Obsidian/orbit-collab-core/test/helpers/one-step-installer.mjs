@@ -17,6 +17,14 @@ export const TEAM = EDITIONS.team;
 export const LABEL = "0.1.0-dev.18";
 export const supported = process.platform !== "win32";
 export const BASH = supported ? (await run("bash", ["-c", "command -v bash"])).stdout.trim() : "";
+export const powerShellInstallerFiles = supported ? `Add-Type -ErrorAction Stop -TypeDefinition @'
+using System.IO;
+public static class OrbitInstallFiles {
+  public static string DirectoryPath(string path) { return Path.GetFullPath(path); }
+  public static bool IsCloudPlaceholder(string path) { return false; }
+  public static void Replace(string source, string target) { File.Move(source, target, true); }
+}
+'@` : "";
 
 export function tree(folder) {
   if (!existsSync(folder)) return null;
