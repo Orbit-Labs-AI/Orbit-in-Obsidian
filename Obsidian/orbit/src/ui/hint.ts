@@ -77,4 +77,5 @@ export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = (
   return () => life.end();
 }
 
-export const isCut = (part: HTMLElement) => part.scrollWidth > part.clientWidth + 1 || part.scrollHeight > part.clientHeight + 1;
+/** A single line is cut at its end alone: the ground of a word that can be changed is higher than the line and says nothing. */
+export const isCut = (part: HTMLElement) => part.scrollWidth > part.clientWidth + 1 || part.scrollHeight > part.clientHeight + 1 && part.ownerDocument.defaultView!.getComputedStyle(part).whiteSpace !== "nowrap";

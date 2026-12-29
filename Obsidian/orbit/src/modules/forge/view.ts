@@ -4,13 +4,13 @@ import { createIssue, getRepository, refusals } from "../../contracts/forge-act.
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, EmptyState, FilterChip, LoadingState, Page, Picker, PlainField, Segmented, StateMark, TextField, Time, Toolbar,
+  ActionRow, AlertBar, Button, Chip, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
-  type Child, type From, type ToolbarAction, type Words,
+  type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
 import { itemKey, newPullUrl, projectForFolder, select, urlOf } from "./display.ts";
 import {
-  actions, ageOf, detail, lastProject, mark, observe, reasons, refresh, showBody, status, visible, words,
+  actions, ageOf, detail, lastProject, mark, observe, reasons, showBody, status, visible, words,
 } from "./item/page.ts";
 import { keyOf } from "./once.ts";
 import { createPublishedTab } from "./publish/published.ts";
@@ -127,7 +127,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     const initialProject = (parsed.ok ? parsed.value.project ?? parsed.value.id : undefined) ?? fromPath ?? stored.project ?? "";
     const selected = state<string>(initialProject);
     const repo = state<string>(initialProject && stored.repos?.[initialProject] ? stored.repos[initialProject]! : "");
-    const tab = state<Tab>(stored.tab === "issue" || stored.tab === "published" ? stored.tab : "pull");
+    const tab = state<string>(stored.tab === "issue" || stored.tab === "published" ? stored.tab : "pull");
     const scope = state<string>(stored.scope ?? "open");
     const mine = state<boolean>(!!stored.mine);
     const search = state("");
@@ -146,11 +146,12 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const prev = readPrefs(ground.host.keep.read(place));
       const curProj = project.peek()?.key;
       const curRepo = repo.peek();
+      const curTab = tab.peek();
       const repos = { ...(prev.repos ?? {}), ...(curProj && curRepo ? { [curProj]: curRepo } : {}) };
       ground.host.keep.write(place, {
         ...(curProj ? { project: curProj } : {}),
         repos,
-        tab: tab.peek(),
+        tab: curTab === "issue" || curTab === "published" ? curTab : "pull",
         scope: scope.peek(),
         mine: mine.peek(),
       });
@@ -261,6 +262,23 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       }
     });
 
+    const tabs = [
+      { id: "pull", label: words.pull, icon: "git-pull-request" },
+      { id: "issue", label: words.issue, icon: "circle-dot" },
+      { id: "published", label: words.published, icon: "upload" },
+    ];
+    const scopes = (["open", "closed", "merged"] as const).map(id => {
+      const on = state(false);
+      life.effect(() => { on.value = scope.value === id; });
+      life.effect(() => { if (on.value !== (scope.peek() === id)) scope.value = on.value ? id : "all"; });
+      return { id, on };
+    });
+    const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
+      id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) },
+      icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      onPress: () => { selected.value = row.key; repo.value = id; },
+    })));
+
     const reviewWord = (item: Item): Words | null => {
       const decision = item.facts?.pull?.decision;
       if (decision === "approved") return words.approved;
@@ -276,16 +294,22 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const rows = activeTab === "published" ? [] : select(reading?.items ?? [], search.value, activeTab, scope.value, mine.value);
       const repoInfo = health.value;
       const folder = current ? Object.values(current.folders).find(f => f.trim().length > 0) : undefined;
+      const branchName = repoInfo?.branch || null;
 
-      const tools: ToolbarAction[] = [
-        ...(name && login && activeTab === "issue" ? [{ id: "new-issue", label: extra.newIssue, icon: "plus", tone: "here" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }] : []),
-        ...(name && login && activeTab === "pull" ? [{ id: "new-pull", label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name), "_blank", "noopener,noreferrer"); } }] : []),
-        ...(name && login ? [{ ...refresh(reader), onPress: refreshAll }] : []),
-        ...(current ? [{ id: "add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } }] : []),
-        ...(login ? [{ id: "disconnect", label: words.disconnect, icon: "log-out", onPress: connect(true) }] : []),
+      const tools: Tool[] = [
+        ...(name && login ? [{ id: "forge.refresh", icon: "refresh-cw", label: words.refresh, onPress: refreshAll }] : []),
+      ];
+      const act = name && login && activeTab === "issue"
+        ? { label: extra.newIssue, icon: "plus", tone: "main" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }
+        : name && login && activeTab === "pull"
+          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name), "_blank", "noopener,noreferrer"); } }
+          : undefined;
+      const more: Line[] = [
+        ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
+        ...(folder ? [{ id: "forge.reveal", label: extra.revealFolder, note: asWritten(folder), icon: "folder", section: "open" as const, onPress: () => { ctx.use(screens).notes.show(folder); } }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: connect(true) }] : []),
       ];
 
-      const branchName = repoInfo?.branch || null;
       const healthStrip: Child = (branchName || folder) ? h(ActionRow, { label: extra.health },
         branchName ? h(StateMark, { state: repoCheckMark[repoInfo!.checks], label: words[repoInfo!.checks], words: "none" }) : null,
         branchName ? h(Button, {
@@ -301,43 +325,26 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           onPress: () => { ctx.use(screens).notes.show(folder); },
         }) : null) : null;
 
-      const saysSlot: Child = [
-        healthStrip,
-        activeTab !== "published" && reading && status(reading, ctx.now(), refreshAll),
-      ];
+      const told = activeTab !== "published" && reading ? status(reading, ctx.now(), refreshAll) : null;
+      const calm = !!reading && !reading.problem && !reading.partial && !(reading.until && reading.until > ctx.now());
 
       return h(Page, {
-        title: words.github,
+        title: name ? asWritten(name) : words.github,
+        turns: places,
         ...(login && { beside: asWritten("@" + login) }),
-        ...(listed && activeTab !== "published" ? { find: { label: words.search, value: search } } : {}),
-        tools: h(Toolbar, { label: words.github, actions: tools }),
-        controls: [
-          current && h(Picker, { label: words.project, place: "cell", value: selected, searchable: true, options: all.value.map(row => ({ id: row.key, label: asWritten(row.name) })) }),
-          name && (current?.repositories.length ?? 0) > 1 && h(Picker, { label: words.repository, place: "cell", value: repo, options: current?.repositories.map(id => ({ id, label: asWritten(id) })) ?? [] }),
-          current && h(Segmented, {
-            label: extra.tabs,
-            value: tab,
-            options: [
-              { id: "pull", label: words.pull },
-              { id: "issue", label: words.issue },
-              { id: "published", label: words.published },
-            ],
-          }),
-          listed && activeTab !== "published" && h(FilterChip, {
-            label: words.mine,
-            on: mine,
-          }),
-          listed && activeTab !== "published" && h(Segmented, {
-            label: words.status,
-            value: scope,
-            options: [
-              { id: "open", label: words.open },
-              { id: "closed", label: words.closed },
-              { id: "all", label: words.all },
-            ],
-          }),
-        ],
-        says: saysSlot,
+        ...(tools.length ? { tools } : {}),
+        ...(act ? { act } : {}),
+        more,
+        ...(current ? { views: { label: extra.tabs, value: tab, options: tabs } } : {}),
+        ...(listed && activeTab !== "published" ? {
+          find: { label: words.search, value: search },
+          counts: [
+            h(FilterChip, { key: "mine", label: words.mine, count: select(reading.items, search.value, activeTab, scope.value, true).length, on: mine }),
+            ...scopes.map(({ id, on }) => h(FilterChip, { key: id, label: words[id], count: select(reading.items, search.value, activeTab, id, mine.value).length, on })),
+          ],
+        } : {}),
+        news: !calm ? told : null,
+        foot: (healthStrip || (calm && told)) ? h(FootLine, {}, healthStrip, calm ? told : null) : null,
       },
       error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : activeTab === "published" ? publishedTab.draw() : [
@@ -358,7 +365,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
             label: item.facts?.pull?.draft ? words.draft : words[item.state],
             words: "hidden",
           }),
-          after: item => item.facts?.pull?.draft ? `#${item.number} · Draft` : `#${item.number}`,
+          after: item => `#${item.number}`,
           facts: [
             { id: "status", name: words.status, width: 92, draw: item => reviewWord(item) ?? (item.facts?.pull?.draft ? words.draft : words[item.state]) },
             { id: "checks", name: words.checks, width: 112, draw: item => item.kind === "pull" ? h(StateMark, { state: repoCheckMark[item.checks], label: words[item.checks], words: "shown" }) : null },
