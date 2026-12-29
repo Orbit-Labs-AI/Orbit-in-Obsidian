@@ -245,7 +245,7 @@
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 写入 |
+| 类型 | 外部操作 |
 | 权限 | 仅限本人；依赖服务 `transfer.old-version`、`transfer.old-device` |
 | 所属功能 | `inbox.reminder-import` |
 
@@ -276,7 +276,8 @@
 | --- | --- | --- | --- |
 | `entries` | `array<object> (<= 500)` | 是 | 哪些条目 |
 | `set` | `object` | 是 | — |
-| `private` | `boolean` | 否 | 条目的标记记入私密日志 |
+| `private` | `boolean` | 否 | 只允许写入私密日志。私密条目始终写入私密日志。 |
+| `ifUnmarked` | `boolean` | 否 | 仅在所有条目都没有标记时写入 |
 
 #### 返回
 
@@ -286,6 +287,8 @@
 
 | 错误码 | 说明 |
 | --- | --- |
+| `changed` | 收件箱已变化，请刷新后再试。 |
+| `private` | 请分开整理私密条目和共享条目。 |
 | `wrong-time` | 稍后提醒时间不能超过 30 天后 |
 
 #### 示例
