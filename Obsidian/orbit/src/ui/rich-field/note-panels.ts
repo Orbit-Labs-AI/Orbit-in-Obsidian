@@ -283,6 +283,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
             get mode() {
               return noteInfoOf(view.state)?.mode ?? "live";
             },
+            text: () => view.state.doc.toString(),
             set: panels => {
               if (!token.active || !this.#alive) return;
               this.#effects.send(setPanelsEffect.of({ owner, panels }), ownerId);

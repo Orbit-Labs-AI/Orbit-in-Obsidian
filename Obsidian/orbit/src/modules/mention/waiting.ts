@@ -4,7 +4,7 @@ import type { NotePaneId, NotePanelHost, NotePanelSpec, NotePanelsCode, NotePick
 import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type RequestKey, type Stopped, type TermsShown } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { placeOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
+import { find, placeOf, spanOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
 import { AlertBar, asWritten, h, mount, Native, sentence, state, type Child, type Host, type Life, type Words } from "../../ui/index.ts";
@@ -97,7 +97,7 @@ export class Waiting {
   readonly panels: NotePanelsCode = {
     watch: host => {
       const id = host.pane, one = this.#paneOf({ pane: id, note: host.note });
-      Object.assign(one, { panels: host, lined: CLOSED.lined });
+      Object.assign(one, { panels: host, lined: CLOSED.lined, ...(host.text ? { text: host.text } : {}) });
       const stop = this.#ground.left(host.note, left => { one.left = left; this.#later(id, one); });
       return () => {
         stop();
@@ -158,7 +158,8 @@ export class Waiting {
   #on(note: string): readonly (readonly [NotePaneId, Pane])[] { return [...this.#panes].filter(([, one]) => one.note === note); }
   #laterOn(note: string): void { for (const [pane, one] of this.#on(note)) this.#later(pane, one); }
   #look(one: Pane): void {
-    const tree = one.text && (one.picks.length || one.left.size) ? parse(one.text()) : null;
+    const readText = one.text ?? one.panels?.text ?? null;
+    const tree = readText && (one.picks.length || one.left.size) ? parse(readText()) : null;
     if (one.tree && tree) one.at = carried(one.tree.text, tree.text, one.at);
     one.tree = tree;
     if (!tree) return this.#draw(one);
@@ -224,9 +225,26 @@ export class Waiting {
     });
     const standing = new Set(this.#on(one.note).flatMap(([, { picks }]) => picks.flatMap(({ id }) => this.#asked.get(id) ?? [])));
     const lost = [...left.keys()].filter(request => !standing.has(request) && !this.#leaving.has(request) && !this.#isHidden(left, request));
-    if (lost.length) below.push({
-      id: "left", at: tree ? tree.text.slice(0, one.at).trimEnd().length : 0, key: lost.join(" "),
-      render: this.#box(() => lost.map(request => {
+    const proven = new Map<number, RequestKey[]>(), fallback: RequestKey[] = [];
+    for (const request of lost) {
+      const place = left.get(request)?.place ?? null;
+      const found = tree && place ? find(tree, place) : null;
+      if (found && (found.state === "same" || (found.state === "changed" && found.by === "id"))) {
+        const at = tree!.text.slice(0, spanOf(tree!, found.at).to).trimEnd().length;
+        const group = proven.get(at) ?? [];
+        group.push(request);
+        proven.set(at, group);
+      } else {
+        fallback.push(request);
+      }
+    }
+    for (const [at, group] of proven) below.push({
+      id: `kept:${group.join("+")}`, at, key: group.join(" "),
+      render: this.#box(() => group.map(request => this.#request(one, request))),
+    });
+    if (fallback.length) below.push({
+      id: "left", at: tree ? tree.text.slice(0, one.at).trimEnd().length : 0, key: fallback.join(" "),
+      render: this.#box(() => fallback.map(request => {
         const passage = one.left.get(request)?.passage;
         return [!!passage && sentence(words.passage, { passage: asWritten(inShort(passage)) }, "side"), this.#request(one, request)];
       })),

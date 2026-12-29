@@ -6,7 +6,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
-import { derived, mount, screens, state, type Screens } from "../../ui/index.ts";
+import { derived, mount, screens, state, type Life, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { leftOn } from "./left.ts";
@@ -149,8 +149,15 @@ export function wireMention(context: Context): { readonly around: Around; readon
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
     draw(request, el, life, hide, again) {
-      const { draw } = seen.peek() ?? {};
-      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      let own: Life | null = null;
+      const clear = (): void => { own?.end(); own = null; el.replaceChildren(); };
+      life.own(clear);
+      life.own(seen.subscribe(code => {
+        clear();
+        if (!code || life.ended) return;
+        own = life.child();
+        inlay(code.draw, el, own, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      }));
     },
     async fileOf(path) {
       const known = register.peek()?.keyOf(path, stay);

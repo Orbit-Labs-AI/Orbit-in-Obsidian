@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cannot } from "../../../src/contracts/agent.ts";
+import { cannot, requestsView, stopRequest } from "../../../src/contracts/agent.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
@@ -28,6 +28,7 @@ class Open extends Desk {
   refreshed = 0; unwatch = (): void => {};
   pressed = 0;
   list!: TriggerCode<Row>;
+  seat!: Screens;
   constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }, register = documentEntry) {
     const notes = new MemoryPages();
     notes.files.set(NOTE, text);
@@ -42,6 +43,7 @@ class Open extends Desk {
       host, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
       pressed: (event: Event): Gesture | undefined => { if (event.type !== "real" && event.type !== "click") return undefined; bench.pressed++; return bench.orbit.press(); },
     } as unknown as Screens;
+    this.seat = seat;
     const showFields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; return { update: async (next: string) => { parent.textContent = next; } }; } })) as unknown as FieldsService;
     device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat), offer(fields, showFields)] }; };
   }
@@ -49,7 +51,7 @@ class Open extends Desk {
     await super.open();
     this.notes.open(NOTE);
     this.list = await this.given(triggers as Point<any, TriggerCode<Row>>);
-    this.unwatch = (await this.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p1", mode: "live", set: panels => { this.panels = panels; } });
+    this.unwatch = (await this.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p1", mode: "live", text: () => this.text, set: panels => { this.panels = panels; } });
     await this.pass();
     return this;
   }
@@ -573,6 +575,177 @@ test("Ask again refuses unseen terms and Hide after a failure removes the panel 
       assert.deepEqual(hideNote.waiting, [], "Hide leaves no waiting Ask chip");
     } finally {
       endHide();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("after a restart, a kept answer reattaches beside its proven paragraph with Place and Throw it away, even if requestsView arrives late, and never sends again (talk-20)", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    for (const action of ["place", "drop"] as const) {
+      const note = await new Open(undefined, undefined, host).open();
+      const hold = Promise.withResolvers<void>(), { from } = await note.pick();
+      note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Three more boats"); await hold.promise; return null; };
+      await note.press(from);
+      const request = note.rows()[0]!.request;
+      await note.soon(note.orbit.me.call(stopRequest, { request }));
+      hold.resolve();
+      await note.pass();
+      assert.deepEqual(note.rows().map(({ state }) => state), ["stopped"]);
+      assert.equal([...note.orbit.me.all(answers)][0]?.text, "Three more boats");
+
+      await note.device.close();
+      note.picks = [];
+      await note.open();
+      await note.pass(60_000);
+      assert.deepEqual([note.asked.length, note.stored()], [1, 0], "restart never sends again");
+      assert.equal(note.panels.length, 1);
+      assert.notEqual(note.panels[0]!.id, "left", "proven paragraph must reattach beside the paragraph, not in the fallback list");
+      assert.deepEqual(boxes(note).map(([, line]) => line), [ASK], "panel attaches right below the proven paragraph");
+
+      const el = win.document.createElement("div");
+      const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+      try {
+        await note.pass();
+        const buttons = () => [...el.querySelectorAll("button")].map(b => b.textContent?.trim() ?? "");
+        assert.ok(buttons().some(b => /Insert partial answer below/i.test(b)), `expected Place button, got ${JSON.stringify(buttons())}`);
+        assert.ok(buttons().includes("Throw it away"), `expected Throw it away button, got ${JSON.stringify(buttons())}`);
+        if (action === "place") {
+          const placeBtn = [...el.querySelectorAll("button")].find(b => /Insert partial answer below/i.test(b.textContent ?? ""))!;
+          placeBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+          await note.pass();
+          assert.equal(note.text, around(`${ASK}\n\nThree more boats`));
+        } else {
+          const dropBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Throw it away")!;
+          dropBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+          await note.pass();
+          assert.deepEqual(note.panels, []);
+          await note.device.close();
+          await note.open();
+          assert.deepEqual(note.panels, []);
+        }
+      } finally {
+        end();
+      }
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("when requestsView arrives after a kept-answer panel mounts on startup, Place and Throw it away still appear (talk-20)", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    const { wireMention } = await import("../../../src/modules/mention/index.ts");
+    const note = await new Open(undefined, undefined, host).open();
+    const hold = Promise.withResolvers<void>(), { from } = await note.pick();
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Three more boats"); await hold.promise; return null; };
+    await note.press(from);
+    const request = note.rows()[0]!.request;
+    await note.soon(note.orbit.me.call(stopRequest, { request }));
+    hold.resolve();
+    await note.pass();
+
+    let pushView: ((items: readonly { readonly id: string; readonly data: Record<never, never>; readonly code?: { readonly draw: unknown }; load(): Promise<{ readonly draw: unknown }> }[]) => void) | undefined;
+    let realDraw: { readonly draw: unknown } | undefined;
+    note.orbit.me.items(requestsView, ([one]) => { realDraw = one?.code; });
+    assert.ok(realDraw, "real requestsView must be loaded");
+
+    const base = note.orbit.me, deferred: (() => void)[] = [], timers = new Map<string, () => void>();
+    const wrapped = {
+      me: base.me, workspace: base.workspace, signal: base.signal,
+      now: () => Date.now(),
+      has: (s: unknown) => s === screens,
+      use: () => note.seat,
+      isOn: (m: unknown) => base.isOn(m as never),
+      hear: () => () => {},
+      defer: (fn: () => void) => { deferred.push(fn); },
+      modules: (fn: () => void) => { fn(); return () => {}; },
+      work: {
+        once: (_k: string, _l: string, run: () => void) => { void Promise.resolve().then(run); },
+        after: (_ms: number, k: string, run: () => void) => { timers.set(k, run); void Promise.resolve().then(() => { if (timers.get(k) === run) { timers.delete(k); run(); } }); },
+        forget: (k: string) => { timers.delete(k); },
+        breathe: async () => {},
+      },
+      items(point: unknown, show: (...args: any[]) => void) {
+        if (point === requestsView) { pushView = show; show([]); return () => {}; }
+        return base.items(point as never, show as never);
+      },
+    };
+    const { front } = wireMention(wrapped as never);
+    let mounted: readonly NotePanelSpec[] = [];
+    const stop = front!.panels.watch({ note: NOTE, pane: "late", mode: "live", text: () => note.text, set: panels => { mounted = panels; } });
+    await note.pass();
+    assert.equal(mounted.length, 1);
+    const el = win.document.createElement("div");
+    const end = mounted[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      assert.equal(el.querySelectorAll("button").length, 0, "before requestsView arrives, nothing is drawn yet");
+      pushView!([{ id: "agent.requests-here", data: {}, code: realDraw, load: async () => realDraw! }]);
+      await note.pass();
+      const buttons = [...el.querySelectorAll("button")].map(b => b.textContent?.trim() ?? "");
+      assert.ok(buttons.some(b => /Insert partial answer below/i.test(b)), `expected Place after late requestsView, got ${JSON.stringify(buttons)}`);
+      assert.ok(buttons.includes("Throw it away"), `expected Throw it away after late requestsView, got ${JSON.stringify(buttons)}`);
+    } finally {
+      end();
+      stop();
+      for (const fn of deferred) fn();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("after a restart, uncertain or deleted passages wait in one kept-answer list and never send again (talk-20)", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    const note = await new Open(around(`${ASK}\n\n${NAME} second question?`), undefined, host).open();
+    const hold1 = Promise.withResolvers<void>();
+    await note.pick("a", 0);
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("First kept"); await hold1.promise; return null; };
+    await note.press(note.picks[0]!.from);
+    await note.soon(note.orbit.me.call(stopRequest, { request: note.rows()[0]!.request }));
+    hold1.resolve();
+    await note.pass();
+
+    const hold2 = Promise.withResolvers<void>();
+    await note.pick("b", 1);
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Second kept"); await hold2.promise; return null; };
+    await note.press(note.picks[1]!.from);
+    await note.soon(note.orbit.me.call(stopRequest, { request: note.rows()[1]!.request }));
+    hold2.resolve();
+    await note.pass();
+
+    await note.device.close();
+    note.picks = [];
+    const pane = note.notes.panes(NOTE)[0]!;
+    pane.type({ from: 0, to: pane.text.length, insert: "# Harbour\n\nTwelve boats lie here.\n\nThe end.\n" });
+    note.notes.files.set(NOTE, pane.text);
+    await note.open();
+    await note.pass(60_000);
+    assert.equal(note.asked.length, 2, "restart never sends again");
+    assert.deepEqual(note.panels.map(({ id }) => id), ["left"], "both deleted kept answers wait in one list");
+
+    await note.device.close();
+    pane.type({ from: 0, to: pane.text.length, insert: `# Other\n\n${ASK}\n\n${ASK}\n\n${NAME} second question?\n\n${NAME} second question?\n\nOther end.\n` });
+    note.notes.files.set(NOTE, pane.text);
+    await note.open();
+    await note.pass(60_000);
+    assert.equal(note.asked.length, 2, "duplicated restart never sends again");
+    assert.deepEqual(note.panels.map(({ id }) => id), ["left"], "uncertain duplicated passages wait in one list");
+    const el = win.document.createElement("div");
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const text = el.textContent ?? "";
+      assert.match(text, /how many boats pay\?/);
+      assert.match(text, /second question\?/);
+      assert.equal([...el.querySelectorAll("button")].filter(b => b.textContent?.trim() === "Throw it away").length, 2);
+    } finally {
+      end();
     }
   } finally {
     dispose();
