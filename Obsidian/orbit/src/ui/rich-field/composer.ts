@@ -4,11 +4,13 @@ import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
 import { lapsedOf, picksOf } from "./picks.ts";
 import type { ActionButton } from "./ports.ts";
-import type { Asked, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
+import type { Asked, AtWork, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
 import { errorWords, Writer, type AskOutcome, type BarRenderer, type Shared } from "./writer.ts";
 
 const LATE_QUESTION_MS = 400;
+/** A second press that was still meant for Send ends nothing. */
+const MEANT_MS = 500;
 
 const pickNames = (picks: readonly Picked[]): string =>
   picks.map(({ id, value }) => `${id} ${value}`).join("\n");
@@ -22,6 +24,8 @@ export class OrbitComposer extends Writer implements Composer {
   readonly #strip: HTMLElement;
   #drawn = "";
   #question: Question | undefined;
+  #work: AtWork | null = null;
+  #endsSince: number | null = null;
 
   constructor(host: FieldHost, parent: HTMLElement, options: ComposerOptions, shared: Shared) {
     super(host, options, shared);
@@ -63,9 +67,15 @@ export class OrbitComposer extends Writer implements Composer {
       label: options.sendLabel ?? say(FIELD_WORDS.send, this.language),
       primary: true,
       onClick: () => {
-        void this.send();
+        if (this.#endsSince === null) void this.send();
+        else if (this.clock.now() - this.#endsSince > MEANT_MS) this.#work?.stop();
       },
     });
+    this.refresh();
+  }
+
+  atWork(end: AtWork | null): void {
+    this.#work = end;
     this.refresh();
   }
 
@@ -107,9 +117,11 @@ export class OrbitComposer extends Writer implements Composer {
     if (field.locked !== away) field.locked = away;
     this.el.dataset.state = state;
     const { sendLabel = say(FIELD_WORDS.send, this.language), sendEmpty } = this.options as ComposerOptions;
-    const label = field.empty && sendEmpty ? sendEmpty : sendLabel;
+    const ends = state === "empty" ? this.#work : null;
+    this.#endsSince = ends && (this.#endsSince ?? this.clock.now());
+    const label = ends?.label ?? (field.empty && sendEmpty ? sendEmpty : sendLabel);
     if (this.#send.textContent !== label) this.#send.setText(label);
-    this.#send.disabled = away || (state === "empty" && !sendEmpty);
+    this.#send.disabled = away || (state === "empty" && !sendEmpty && !ends);
     this.#drawStrip();
     this.say(this.#show);
   }

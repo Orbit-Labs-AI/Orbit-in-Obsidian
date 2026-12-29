@@ -6,23 +6,27 @@ export const features = [
     zh: "按字数限额优先裁剪上下文",
     en: "Bound context packet by one character limit",
     what: "Counts the entire packet, citations and omissions included, and takes whole units nearest the chosen passage before more distant context.",
+    platforms: "all",
   },
   {
     id: "context.freshness",
     zh: "核对来源版本变化与缺失",
     en: "Detect changed and missing context sources",
     what: "Checks the version of the live note, including unsaved edits, or the revision of a record or thread, and reports changed, missing and ambiguous passages.",
+    platforms: "all",
   },
   {
     id: "context.pack",
     zh: "组装本地请求上下文包",
     en: "Pack context for one local request",
     what: "Reads notes, passages, tables, visible comments and threads with the words they stand on, tasks and projects as the caller and gives each source a citation for one local Ask. Replies never name a hidden parent.",
+    platforms: "all",
   },
   {
     id: "context.privacy",
     zh: "标记私密来源并保护可见范围",
     en: "Mark private sources and enforce visibility",
     what: "Checks record privacy in the caller’s view and keeps private sources for the owner’s own request, without naming them in shared sources.",
+    platforms: "all",
   },
 ] as const satisfies readonly Feature<"context">[];

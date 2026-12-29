@@ -356,7 +356,7 @@ export class Orbit {
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
     if (service !== agentEntry && service.only !== "named") return true;
     const of = this.#parts.get(id)?.of;
-    return service === agentEntry && !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
+    return !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }

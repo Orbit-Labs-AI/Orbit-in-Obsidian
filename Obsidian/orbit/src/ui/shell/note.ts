@@ -1,7 +1,7 @@
 import { FileView, MarkdownView, TFile, type App, type WorkspaceLeaf } from "obsidian";
 import { FileText } from "../../shared/markdown/text.ts";
 import { state, type Child, type Ground, type Live, type State } from "../component.ts";
-import type { Host, Notes, OpenNote, Picked } from "../host.ts";
+import type { Cursor, Host, Notes, OpenNote, Picked } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
 import { caretOf, nextCaretStamp } from "../note-layer/caret.ts";
@@ -100,6 +100,16 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
       }
       const text = view.getViewData(), span = drawn && sections.spanOf(drawn, path, text);
       return { path, text: new FileText(text).text, spans: span ? [span] : [] };
+    },
+    cursor(): Cursor | null {
+      come(active());
+      const view = leaf?.view, path = now.peek()?.path;
+      if (!path || !(view instanceof MarkdownView)) return null;
+      if (inSource(view)) {
+        const { editor } = view, text = editor.getValue();
+        return { path, text, offset: Math.min(editor.posToOffset(editor.getCursor("to")), text.length) };
+      }
+      return { path, text: new FileText(view.getViewData()).text, offset: null };
     },
     async text(path) {
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);

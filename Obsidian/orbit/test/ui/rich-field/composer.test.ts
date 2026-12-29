@@ -1404,6 +1404,39 @@ test("Send without asking (question=skipped) sends empty lapsed alongside empty 
   reopened.unload();
 });
 
+test("while what was sent is at work the button of the empty field ends it, words written meanwhile go out, and a second press for Send ends nothing", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), sent: string[] = [];
+  let stopped = 0;
+  const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
+    label: "Chat", draft: ["alphaino", "ada", "new"], send: async text => { sent.push(text); return { done: true }; },
+  }, { triggers: new Set<Trigger>(), writings: new Writings(store, clock), merge: standInMergeThree, clock });
+  const write = (words: string) => { box.headlessField.view.dispatch({ changes: { from: 0, insert: words }, userEvent: "input.type" }); };
+  const press = async () => { box.sendButton.click(); await box.settle(); };
+  box.load();
+  await box.ready;
+  assert.deepEqual([box.sendButton.textContent, box.sendButton.disabled], ["Send", true]);
+
+  write("How much is the fee?");
+  await press();
+  box.atWork({ label: "Stop", stop: () => { stopped += 1; } });
+  assert.deepEqual([box.sendButton.textContent, box.sendButton.disabled], ["Stop", false]);
+  await press();
+  assert.equal(stopped, 0, "the second half of a double click was meant for Send");
+
+  await clock.advance(600);
+  write("And at night?");
+  assert.equal(box.sendButton.textContent, "Send");
+  await press();
+  assert.deepEqual([sent, stopped], [["How much is the fee?", "And at night?"], 0]);
+
+  await clock.advance(600);
+  await press();
+  assert.equal(stopped, 1);
+  box.atWork(null);
+  assert.deepEqual([box.sendButton.textContent, box.sendButton.disabled], ["Send", true]);
+  box.unload();
+});
+
 test("a key reads the whole text only for a trigger that looks at it, and then once", { tags: ["editor.composer"] }, async () => {
   const typed = async (triggers: readonly Trigger[]): Promise<number> => {
     const clock = new FakeClock();

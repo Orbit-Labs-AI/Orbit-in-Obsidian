@@ -41,6 +41,13 @@ function sampleComposer(placeholder: Words, lang: "zh" | "en"): ThreadComposer {
   };
 }
 
+const uses: NonNullable<ThreadEntry["actions"]> = [
+  { id: "insert", icon: "file-text", label: ["放进笔记", "Put into the note"], onPress: nothing },
+  { id: "copy", icon: "copy", label: ["复制", "Copy"], onPress: nothing },
+  { id: "comment", icon: "message-square", label: ["发表为评论", "As a comment"], onPress: nothing },
+  { id: "note", icon: "plus", label: ["新建笔记", "New note"], onPress: nothing },
+];
+
 const guideEntries: readonly ThreadEntry[] = [
   {
     id: "c1",
@@ -141,6 +148,20 @@ export const examples: readonly Example[] = [
       status: "resolved",
       entries: guideEntries,
       onReopen: nothing,
+    }),
+  },
+  {
+    name: ["与 Agent 一问一答：最后一次问答在最前面看到，操作在回答下面一行", "Question and answer with an agent: the last answer is seen first, its acts in one line below"],
+    shows: ["questions"],
+    draw: ground => createElement(Thread, {
+      label: ["停泊费的对话", "Chat about the harbour fee"], look: "exchange",
+      entries: [
+        { id: "q1", author: { name: "我", kind: "me" }, body: prose("停泊费是怎么算的？") },
+        { id: "a1", author: { name: "AlphainO", kind: "agent" }, body: prose("按船长计算，每米每晚 4 克朗；超过 12 米的部分减半。"), actions: uses },
+        { id: "q2", author: { name: "我", kind: "me" }, body: prose("涨潮的时候会贵多少？") },
+        { id: "a2", author: { name: "AlphainO", kind: "agent" }, body: prose("笔记里没有写数字。\n\n2025 年的收费表列出低潮 40 克朗、高潮 55 克朗，大约贵三分之一。"), actions: uses },
+      ],
+      composer: sampleComposer(["继续问", "Ask on"], ground.host.language.value),
     }),
   },
   {

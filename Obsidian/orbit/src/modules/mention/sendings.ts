@@ -1,5 +1,5 @@
 import {
-  mentionModule, sendings, settleSending, storeSending, type Known, type RequestKey, type Sending,
+  mentionModule, sendings, settleSending, storeSending, type Handle, type Known, type RequestKey, type Sending,
 } from "../../contracts/mention.ts";
 import type { Key, Look, Rec, Speaker } from "../../kernel/index.ts";
 
@@ -10,9 +10,15 @@ export interface Evidence {
 }
 
 export type Standing = "draft" | "committed" | "finished" | "unsure" | "hidden";
-type Exact = Pick<Sending, "source"> & { readonly asks: readonly Pick<Sending["asks"][0], "request">[] };
+type Exact = Pick<Sending, "source"> & { readonly asks: readonly { readonly request: RequestKey; readonly about?: readonly Handle[] }[] };
 
-export function standing({ asks, source }: Exact, evidence: Evidence): Standing {
+export function sourceOf({ source, asks }: Exact): Key | null {
+  const on = asks[0]?.about?.[0]?.on;
+  return source ?? (on?.to === "item" && on.item.startsWith("turn:") ? on.item : null);
+}
+
+export function standing(sending: Exact, evidence: Evidence): Standing {
+  const { asks } = sending, source = sourceOf(sending);
   const known = asks.map(({ request }) => evidence.known(request)), made = source === null ? "here" : evidence.made(source);
   if (asks.length && known.every(one => one === "here")) return "finished";
   if (made === "hidden") return "hidden";

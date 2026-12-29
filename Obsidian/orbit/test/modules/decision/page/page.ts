@@ -40,7 +40,7 @@ export async function start() {
       [...modules, { of: decisionModule, load: () => import("../../../../src/modules/decision/index.ts") }, names], {
         person, language: host.language.value, workspace: { kind: team ? "team" : "solo", name: "Press" },
         services: [
-          offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }),
+          offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }),
           offer(fields, ((life: Parameters<typeof standIn>[0]) => standIn(life, host.home)) as unknown as FieldsService),
         ],
       });
