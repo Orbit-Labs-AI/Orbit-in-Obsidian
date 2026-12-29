@@ -66,8 +66,13 @@ test("Team settings show each folder's current sentence and give a lost folder a
   await one.move("Finance", "Budget", { is: "carrier" });
   await one.world.run();
   assert.ok(lines.some(row => row.kind === "todo" && row.says.en.includes("Finance") && row.act));
+  const offered = () => lines.flatMap(row => row.kind === "item" ? row.acts?.map(({ name }) => name?.en) ?? [] : []);
+  await one.press(updateRule, { path: "Budget", edits: "owners", owners: { add: ["dan"] } });
+  await one.world.run();
+  assert.deepEqual(offered(), ["Change the rule"]);
   one.orbit.setRole(null);
   await one.world.run();
+  assert.deepEqual(offered(), ["Show the rule"], "whoever may not change a rule isn't offered to");
   assert.equal(one.offers(updateRule, { path: "Budget", edits: "everyone" }), false);
   assert.equal(one.offers(openAccess, { path: "Budget" }), true);
 });
