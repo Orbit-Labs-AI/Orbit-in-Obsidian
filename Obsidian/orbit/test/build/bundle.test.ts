@@ -5,8 +5,19 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { gunzipSync } from "node:zlib";
 import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
-import { fixture, pluginManifest } from "./fixture.ts";
+import { fixture, linkDependencies, pluginManifest } from "./fixture.ts";
+import { isEntryPoint } from "../../scripts/entry.ts";
+
+test("a script runs as the entry point even on Node without import.meta.main", () => {
+  const filename = import.meta.filename;
+  assert.equal(isEntryPoint({ filename }, filename), true);
+  assert.equal(isEntryPoint({ filename }, join(import.meta.dirname, "fixture.ts")), false);
+  assert.equal(isEntryPoint({ filename }, "[eval]"), false);
+  assert.equal(isEntryPoint({ filename, main: false }, filename), false);
+  assert.equal(isEntryPoint({ filename, main: true }, ""), true);
+});
 
 test("a default bundle rejects the wrong plugin identity and malformed release versions", { tags: ["system.bundle-build"] }, async t => {
   const manifest = JSON.parse(pluginManifest);
@@ -36,6 +47,11 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   assert.equal(manifest.minAppVersion, "1.15.0");
   assert.equal(manifest.isDesktopOnly, false);
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
+  const intended = (await buildWorkers()).sources.alphaino;
+  assert.ok(intended);
+  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)];
+  const matches = payloads.filter(([, data]) => gunzipSync(Buffer.from(data!, "base64")).equals(Buffer.from(intended)));
+  assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
   assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
@@ -62,7 +78,7 @@ test("bundling the shared matcher stays within budget and carries verbatim third
   assert.ok(files.get("main.js")!.length > 90_000);
 });
 
-test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", async t => {
+test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
     "manifest.json": pluginManifest,
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
@@ -74,9 +90,17 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/workers/math/label.ts": 'export const label = "求和";',
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
+  linkDependencies(root);
   const files = await buildPlugin(root);
   assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  let decodes = 0;
   const context = {
+    atob(payload: string) {
+      decodes++;
+      const binary = atob(payload);
+      assert.equal(binary.slice(0, 2), "\x1f\x8b");
+      return binary;
+    },
     module: { exports: {} as { startWorker: (id: string) => { source: Blob; url: string } } },
     Blob, URL,
     Worker: class {
@@ -90,10 +114,19 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     },
   };
   const code = files.get("main.js")!.toString();
-  assert.match(code, /求和/);
+  assert.doesNotMatch(code, /求和/);
   runInNewContext(code, context);
   const start = context.module.exports.startWorker;
+  assert.equal(decodes, 0);
+  const decode = context.atob;
+  context.atob = () => "broken payload";
+  assert.throws(() => start("math"), /gzip/i);
+  context.atob = decode;
   const worker = start("math");
+  assert.equal(decodes, 1);
+  assert.equal(await worker.source.text(), (await buildWorkers(root)).sources.math);
+  assert.equal(await start("math").source.text(), await worker.source.text());
+  assert.equal(decodes, 1);
   assert.equal(resolveObjectURL(worker.url), undefined);
   const messages: unknown[] = [];
   runInNewContext(await worker.source.text(), { postMessage: (value: unknown) => messages.push(value) });

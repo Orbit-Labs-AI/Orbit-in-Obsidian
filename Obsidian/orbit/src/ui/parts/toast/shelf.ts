@@ -1,4 +1,4 @@
-import { state, type Ground, type Live, type State } from "../../component.ts";
+import { derived, state, type Ground, type State } from "../../component.ts";
 import type { End, Life } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { fill, type Words } from "../../words.ts";
@@ -14,6 +14,8 @@ export type ToastSpec = {
   readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } | undefined;
   /** Stays until somebody closes it: only where something would be lost otherwise. */
   readonly lasting?: boolean | undefined;
+  /** Called once for a person's dismissal, never for expiry, replacement, withdrawal or the action. */
+  readonly closed?: ((event: Event) => void) | undefined;
 };
 /** One message, with all that belongs to it wherever it stands: how much of its time is left, and the work of its action. */
 export type Note = {
@@ -30,10 +32,7 @@ export type Note = {
 
 /** Where messages stand: a corner of the window, or the last line of a view. */
 export type Stand = {
-  /** So many stand there at once at most. */
-  readonly cap: Live<number>;
-  /** So many have room there now; the older ones wait behind them, and their time waits too. */
-  readonly most: State<number>;
+  readonly fits: State<boolean>;
   /** Shows the place; its life counts the time of the messages. */
   open(): Life | null;
   /** Nothing is left to show. */
@@ -48,14 +47,14 @@ let serial = 0;
 /** What the message says now, and how. */
 export const saying = ({ spec: { action, text, tone = "ink" }, failed }: Note) => failed.value ? { text: fill(FAILED, { what: action!.label }), tone: "crit" } as const : { text, tone };
 
-const timeOf = ({ text, action, tone, lasting }: ToastSpec) => lasting ? Infinity : Math.max(action || tone === "crit" ? LONG_MS : SHORT_MS, Math.max(...text.map(words => words.length)) * READ_MS);
+const timeOf = ({ text, action, tone, lasting }: ToastSpec) => lasting || tone === "crit" ? Infinity : Math.max(action ? LONG_MS : SHORT_MS, Math.max(...text.map(words => words.length)) * READ_MS);
 const same = (a: Words, b: Words) => a[0] === b[0] && a[1] === b[1];
 
 /** Does what the message offers, once: whoever asks again, wherever the message stands by then, gets the same work. */
 export function act(note: Note, run: () => unknown, report: (error: unknown) => void): Promise<void> {
   if (note.busy.peek()) return note.work;
   const work = async () => {
-    try { await run(); note.shelf?.close(note); } catch (error) { note.failed.value = true; note.told = false; report(error); } finally { note.busy.value = false; note.shelf?.settle(); }
+    try { await run(); note.shelf?.close(note); } catch (error) { note.left = Infinity; note.failed.value = true; note.told = false; report(error); } finally { note.busy.value = false; note.shelf?.settle(); }
   };
   note.busy.value = true;
   note.shelf?.settle();
@@ -65,6 +64,10 @@ export function act(note: Note, run: () => unknown, report: (error: unknown) => 
 /** The messages of one place. A note counts down only while it can be used, its action rests, nobody points at it and nothing in it has the focus. */
 export class Shelf {
   readonly notes = state<readonly Note[]>([]);
+  readonly current = derived(() => {
+    const notes = this.notes.value;
+    return notes.findLast(note => note.failed.value || note.spec.tone === "crit") ?? notes.at(-1);
+  });
   /** What a screen reader is told now. */
   readonly said = state<readonly ReturnType<typeof saying>[]>([]);
   readonly stand: Stand;
@@ -94,7 +97,11 @@ export class Shelf {
   #put(note: Note, other: Note | undefined) {
     if (other) this.#drop(other);
     note.shelf = this;
-    this.notes.value = [...this.notes.peek().filter(one => one !== other), note].sort((a, b) => a.id - b.id);
+    const next = [...this.notes.peek().filter(one => one !== other), note].sort((a, b) => a.id - b.id);
+    for (const previous of next.slice(0, -1)) {
+      if (!previous.busy.peek() && previous.left !== Infinity) this.#drop(previous);
+    }
+    this.notes.value = next.filter(one => one.shelf === this);
     this.#life = this.stand.open();
     this.settle();
   }
@@ -135,11 +142,10 @@ export class Shelf {
     }
   }
 
-  /** Those that have room in sight, and whose action no dialog keeps from the keyboard. */
   #usable(): readonly Note[] {
-    if (!this.#life || this.#life.ended || this.#held.has("hidden")) return [];
-    const notes = this.notes.peek();
-    return notes.slice(Math.max(0, notes.length - this.stand.most.peek())).filter(note => !note.spec.action || !this.#held.has("dialog"));
+    if (!this.#life || this.#life.ended || this.#held.has("hidden") || !this.stand.fits.peek()) return [];
+    const current = this.current.peek();
+    return current && (!current.spec.action || !this.#held.has("dialog")) ? [current] : [];
   }
 
   #tell() {
