@@ -56,7 +56,7 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.press("other editor", "Any other editor, or a mail");
     await hand.press("properties", "No properties");
     await hand.reach("include author", () => document.querySelector(".orbit-layer .orbit-checkbox"));
-    await hand.key("Escape");
+    await hand.key("Escape", "Escape", 27);
     await says("1 property");
     await hand.press("PDF", "PDF");
     await drawn();
@@ -182,12 +182,13 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
     await pastFirstPage(hand);
-    assert.deepEqual(await hand.run(() => Object.keys((window as any).app.commands.commands).filter(id => id.startsWith("orbit:export")).sort()), ["orbit:export.open", "orbit:export.run-word"]);
+    assert.deepEqual(await hand.run(() => Object.keys((window as any).app.commands.commands).filter(id => id.startsWith("orbit:export")).sort()), ["orbit:export.copy-markdown", "orbit:export.open", "orbit:export.run-markdown", "orbit:export.run-word"]);
     await note("Harbour.md");
     await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
     await hand.press("options", "选项");
-    await says("1.16");
+    await says("保存在这个仓库里");
+    if (!await hand.run(() => (window as any).app.plugins.plugins.orbit.exportModule.canPrint)) await says("1.16");
     await hand.press("preview", "预览");
     await hand.picture("5-phone-zh-dark");
     await hand.press("export", "导出");
