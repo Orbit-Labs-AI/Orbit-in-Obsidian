@@ -21,6 +21,14 @@
     line-height: 1.5;
   }
 
+  .orbit-popover-aside {
+    margin-inline-start: 0.6em;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
   .orbit-popover-close {
     grid-area: 1 / 2;
     align-self: start;

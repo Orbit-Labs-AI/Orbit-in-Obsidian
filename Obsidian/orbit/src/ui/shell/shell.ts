@@ -2,7 +2,8 @@ import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { createGuideHelp } from "../guide-help.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Child, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
@@ -91,8 +92,27 @@ export class Shell extends Component {
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
+    const guide = createGuideHelp(
+      () => {
+        this.#turn.value;
+        const orbit = (this.#orbit.value, this.#running);
+        if (!orbit || !orbit.operations().some(op => op.id === "system.open-guide")) return null;
+        return {
+          workspace: orbit.me.workspace.kind,
+          role: orbit.me.workspace.kind === "team" && orbit.me.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+          allows: when => orbit.unmet(when) === undefined,
+        };
+      },
+      async (target, event) => {
+        const orbit = this.#running;
+        if (!orbit) throw notReady();
+        const op = orbit.operations().find(one => one.id === "system.open-guide");
+        if (!op) return;
+        await orbit.me.call(op, target, { press: this.pressed(event) });
+      },
+    );
     this.#pluginHost = obsidianHost(plugin.app, {
-      language, leaving: this.#ending.signal,
+      language, leaving: this.#ending.signal, guide,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error) && !isQuiet(error)) console.error(error);
@@ -393,6 +413,7 @@ export class Shell extends Component {
   #placesFor(id: string, leaf: WorkspaceLeaf) {
     const { app } = this.#plugin;
     return computed(() => {
+      if (id === "system.guide-view") return [];
       this.#layout.value;
       const all = this.#places.value;
       if (!all || isBeside(app, leaf)) return [];

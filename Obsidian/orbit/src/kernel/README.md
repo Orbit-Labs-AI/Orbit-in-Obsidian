@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > An agent wrote this guide. It awaits human review.
 
-Import [the kernel API](index.ts), not another module’s implementation. The [reading list and review examples](../../test/kernel/declarations.test.ts) run without Obsidian. Declare the records, operations, settings, events and contributions before loading the implementation. Name dependencies in `needs`. Register cleanup with `context.defer`; dependants stop first.
+Import [the kernel API](index.ts), not another module’s implementation. The [reading list and review examples](../../test/kernel/declarations.test.ts) run without Obsidian. Declare the records, operations, settings, events and contributions before loading the implementation. Name dependencies in `needs`. Declare host services in an operation’s `uses` or, for work such as an alarm, in the module contract’s `uses`. Only the usage data module may declare `net` outside an operation. Register cleanup with `context.defer`; dependants stop first.
 
 ## What may change
 
@@ -64,6 +64,8 @@ For an owner-only setting declare `for: "person", private: true`. Save it separa
 The person layer of a solo workspace uses `module@me` on every device. The act still names the local author. After joining a team, this device uses those values only for the person who worked alone here, and only where `module@<person>` has no value. Device choices still take precedence.
 
 ## What happens later
+
+After a call returns, `operationEnded` reports its declared operation ID, caller kind, duration in milliseconds and result. A refusal includes a code, never the input, record, request key or message. `thrown` carries the original error and where Orbit caught it. Keep both on this device. The kernel schedules neither signal without a listener. Calls the listener starts, including its module’s own device writes, do not trigger either signal again. Listener failures still appear in the local problems.
 
 Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, `give`, jobs and services across asynchronous steps. The chain ends after eight automatic steps. A page speaks for the person from the start, whoever opened it, and the count begins again there: open one from an operation, never from a follower or a drawing.
 

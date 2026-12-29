@@ -27,15 +27,27 @@ test("unified Orbit tags use orbit-v<version>: development tags target next, sta
   for (const bad of ["0.1.0-dev.24", "0.1.1", "next", "v0.1.0", "orbit-v0.2.0", "orbit-v0.1.0-dev.0", "orbit-v0.1.0-rc.1", "orbit-collab-v0.1.0"]) {
     assert.throws(() => releaseLine(bad));
   }
-  const read = (command, ...args) => {
-    if (command === "rev-list") return args.at(-1).endsWith("/next") ? "tip\nhead\nbase" : "other";
+  const source = (tag, previous) => (command, ...args) => {
+    const version = releaseVersion(tag);
+    const ref = args.at(-1);
+    if (command === "rev-list") return ref.endsWith("/" + releaseLine(tag)) ? "tip\nhead\nbase" : "other";
+    if (command === "tag") return [previous, tag].join("\n");
+    if (command === "diff") return "";
+    if (command === "show") {
+      if (ref === "head") return "base topic";
+      if (ref === "head:Obsidian/orbit/manifest.json") return JSON.stringify({ id: "orbit", name: "Orbit in Obsidian", version });
+      if (tag === stableTag) return `## ${version} — 2026-10-09\n\n- Release.`;
+      return ref.endsWith(".zh-CN.md") ? `### 开发版 ${version}（2026-10-09）\n- 更新。` : `### Development build ${version} (2026-10-09)\n- Release.`;
+    }
     return "head";
   };
+  const read = source(devTag, "orbit-v0.1.0-dev.9");
   verifySource(devTag, read);
   assert.throws(() => verifySource(stableTag, read), /first-parent/);
   assert.throws(() => verifySource(stableTag, () => "head"), /merge commit/);
   assert.throws(() => verifySource(devTag, (_, ref) => ref === "HEAD" ? "head" : "new"), /differs/);
-  verifySource(stableTag, command => command === "show" ? "base topic" : "head");
+  verifySource(stableTag, source(stableTag, "orbit-v0.1.1-dev.101"));
+  assert.throws(() => verifySource(stableTag, source(stableTag, "orbit-v0.1.2-dev.1")), /increase/);
 });
 
 const scriptToken = /(?:^|[\s`"'(=])((?:\.[\\/]|%~dp0)?[A-Za-z0-9._-]+\.(?:command|cmd|ps1|sh))(?=$|[\s`"'),.;。；，])/gm;

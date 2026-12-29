@@ -51,6 +51,7 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
   };
   const screenService = { here: { win: { peek: () => fakeWin } } } as unknown as Screens;
   const surroundingsService: Surroundings = {
+    app: "1.16",
     platform: form === "computer" ? "mac" : form === "tablet" ? "tablet" : "phone",
     system: form === "computer" ? "mac" : "ios", form, macKeys: form === "computer",
     language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: null,

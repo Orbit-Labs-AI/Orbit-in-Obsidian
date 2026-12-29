@@ -11,8 +11,8 @@
 
 | 服务 | 桌面端 | 手机端 | 缺失时向用户展示的提示（English / 简体中文） |
 | --- | --- | --- | --- |
-| `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `files` | 支持（Obsidian 笔记库与内存索引，`notes` 随文件变动更新 Markdown 笔记数） | 支持（Obsidian 笔记库与内存索引，`notes` 随文件变动更新 Markdown 笔记数） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式、操作系统、Obsidian 主版本号与次版本号） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式、操作系统、Obsidian 主版本号与次版本号） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | 逐跳核实地址的公网 HTTPS 请求 | 使用 Obsidian 的 `requestUrl`，检查范围见下文 | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |

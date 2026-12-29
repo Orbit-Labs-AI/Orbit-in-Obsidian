@@ -1,5 +1,6 @@
-import { deviceAccess, type Net, type NetOpening, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { deviceAccess, type Net, type NetOpening, type NetRequest, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { accounts } from "../../contracts/auth.ts";
+import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
 import { isPiCheck, piFolder, probes, programKinds } from "../../contracts/crew.ts";
 import { checkServer, consents, reserveRequest, servers, status } from "../../contracts/model.ts";
@@ -14,6 +15,15 @@ const closed = () => Object.assign(new Refusal("off", {
   en: "Enable this feature on this device first.",
   zh: "请先在这台设备上启用这项功能。",
 }), { sent: false });
+
+function isOfficialRelease(raw: string): boolean {
+  let url: URL;
+  try { url = new URL(raw); } catch { return false; }
+  return url.protocol === "https:" && !url.username && !url.password && !url.port && (
+    url.href.startsWith(releaseRoot + "/") ||
+    url.hostname === "objects.githubusercontent.com" || url.hostname === "release-assets.githubusercontent.com"
+  );
+}
 
 const forgeLogin = /^[a-z0-9][a-z0-9-]{0,38}$/i;
 function isForgeCredentialProbe(command: ProcessCommand): boolean {
@@ -105,7 +115,15 @@ export class DeviceAccess {
       const settings = orbit.part(usage.module).of.settings;
       const option = Array.isArray(settings) && settings.find((s: Setting) => s.id === usage.setting);
       if (option) {
-        const refresh = () => this.preference(usage.setting, me.get(start, "here")?.told.includes(usage.setting) === true && me.setting(option) === true);
+        const refresh = () => {
+          const choice = me.explain(option);
+          this.preference(
+            usage.setting,
+            me.get(start, "here")?.told.includes(usage.setting) === true
+              && choice.value === true && !choice.locked
+              && (choice.from === "person" || choice.from === "device"),
+          );
+        };
         this.#stops.push(me.live(start, {}, refresh), me.settings([option], refresh));
       }
     }
@@ -215,12 +233,14 @@ export class DeviceAccess {
 
   net(service: Net): Bound<Net> {
     return { for: who => {
+      let checkedRelease = false;
       const permission = rule(who).net;
       const activeServers = new Set<AbortSignal>();
       const usage = this.#usage?.module === who.module ? this.#usage : undefined;
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
-        || permission === "connection" && this.#active.has("verify");
-      const authorize = (request: NetOpening, stop: AbortSignal, open: boolean) => {
+        || permission === "connection" && this.#active.has("verify")
+        || permission === deviceAccess.system.net && !!who.pressed && who.operation === deviceAccess.system.net;
+      const authorize = (request: NetRequest | NetOpening, stop: AbortSignal, open: boolean) => {
         if (usage && open && request.why === usage.setting && request.method === "POST" && request.url === usage.url) {
           return this.#scope(who, stop, usage.setting);
         }
@@ -228,6 +248,16 @@ export class DeviceAccess {
         if (permission === "connection" && !this.#active.has(permission)) {
           if (!open || request.url !== "https://api.github.com/user" || (request.method ?? "GET") !== "GET" || !request.headers?.authorization) throw closed();
           return this.#scope(who, stop, "verify");
+        }
+        if (permission === deviceAccess.system.net) {
+          if (open || !who.pressed || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
+            || (request.method ?? "GET") !== "GET" || !("redirect" in request) || request.redirect !== "manual"
+            || !isOfficialRelease(request.url)) throw closed();
+          if (!this.#active.has(permission) && !checkedRelease) {
+            take(who);
+            checkedRelease = true;
+          }
+          return this.#scope(who, stop);
         }
         if (permission === deviceAccess.cite.net) {
           const url = new URL(request.url);

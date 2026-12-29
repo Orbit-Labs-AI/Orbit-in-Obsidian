@@ -32,7 +32,7 @@ const markEntry = operation({
 });
 
 const showRead = setting({
-  id: "later.show-read", feature: "later.list", type: flag(), normal: false, for: "person", level: "main",
+  id: "later.show-read", feature: "later.list", type: flag(), agent: "asks", normal: false, for: "person", level: "main",
   name: { zh: "显示已读", en: "Show what has been read" }, what: { zh: "在列表中保留已读的条目。", en: "Keep entries in the list after reading." },
 });
 
@@ -121,7 +121,7 @@ test("an unavailable team writer never shadows a solo writer of the same field, 
 });
 
 const requested = event({ id: "reviews.requested", name, feature: "review.ask", of: reviews, is: "created" });
-const reminders = setting({ id: "reviews.notify", name, what: name, feature: "review.ask", for: "person", level: "main", type: flag(), normal: true });
+const reminders = setting({ id: "reviews.notify", name, what: name, feature: "review.ask", for: "person", level: "main", type: flag(), agent: "asks", normal: true });
 const request = contract({ id: "reviews", name, what: name, collections: [reviews], operations: { ask, decide, overdue }, settings: [reminders],
   events: [requested], follows: { remind: { event: requested, runs: "once", feature: "review.ask" } } });
 
@@ -219,7 +219,7 @@ test("a solo choice follows the files, not the random person on each device", { 
 });
 
 test("a private personal setting is absent from team files and the next person's session on the same device", async () => {
-  const option = setting({ id: "later.note", feature: "later.list", name, what: name, for: "person", level: "main", type: text(200), normal: "", private: true });
+  const option = setting({ id: "later.note", feature: "later.list", agent: "may", name, what: name, for: "person", level: "main", type: text(200), normal: "", private: true });
   const of = contract({ id: "later", settings: [showRead, option] });
   const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({})) }) }], "ann", { privacy: { tell() {} } });
   const enter = async (person: string) => {

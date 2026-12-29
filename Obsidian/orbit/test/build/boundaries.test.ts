@@ -3,10 +3,16 @@ import { posix } from "node:path";
 import { test } from "node:test";
 import { API } from "typescript/sync";
 import { join } from "node:path";
-import { boundaryErrors } from "../../scripts/boundaries.ts";
+import { boundaryErrors, networkErrors } from "../../scripts/boundaries.ts";
 import { imports } from "../../scripts/imports.ts";
 import { layer, violation } from "../../scripts/policy.ts";
 import { fixture } from "./fixture.ts";
+
+test("only the usage data contract can use the network outside an operation", () => {
+  const uses = [{ id: "net" }];
+  assert.deepEqual(networkErrors([{ id: "telemetry", uses }, { id: "other", uses }, { id: "local", uses: [{ id: "surroundings" }] }]),
+    ["other: only telemetry may declare net outside an operation"]);
+});
 
 test("each forbidden edge names the importer, import and broken rule, including type-only and dynamic edges", t => {
   const violations: [string, string, string, string][] = [
@@ -217,6 +223,7 @@ test("vault reads must go through the checked reader, even via aliases", t => {
       "other.read(file);",
     ].join("\n"),
     "src/platform/services/files.ts": "app.vault.read(file);",
+    "src/platform/services/system-build.ts": "function readProgram() { vault.adapter.readBinary(file); vault.adapter.read(file); } vault.adapter.readBinary(note);",
     "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
     "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
     "src/modules/search/keep.ts": "class Reader { #readSharedNote() { this.vault.read(file); this.vault.readBinary(file); } #other() { this.vault.read(file); } }",
@@ -231,6 +238,7 @@ test("vault reads must go through the checked reader, even via aliases", t => {
   assert.equal(errors.filter(error => error.startsWith("src/shared/privacy.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/link-guard.ts:")).length, 1);
+  assert.equal(errors.filter(error => error.startsWith("src/platform/services/system-build.ts:")).length, 2);
   assert.deepEqual(errors.filter(error => error.startsWith("src/modules/search/keep.ts:")).map(error => error.split(": ")[1]).sort(), ["vault.read", "vault.readBinary"]);
-  assert.equal(errors.length, 15);
+  assert.equal(errors.length, 17);
 });

@@ -7,6 +7,9 @@ export { modOf, screens, viewType, type Host, type MarginOwner, type ModKey, typ
 export { inlay } from "./inlay.ts";
 export { linkAddress, readLink } from "./shell/links.ts";
 export { claimKeys } from "./layers.ts";
+export { createGuideHelp, type GuideHelp } from "./guide-help.ts";
+export { guideUnpackCounts, loadGuideBody, loadGuideMeta, setGuidePackForTest } from "./guide-pack.ts";
+export { SurfacePlace, withSurfacePlace, type SurfacePlaceInfo } from "./surface-place.ts";
 export { Life, type End } from "./life.ts";
 export { today } from "./minute.ts";
 export { mount, type Mounted } from "./mount.ts";

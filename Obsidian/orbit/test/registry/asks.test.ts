@@ -40,9 +40,18 @@ export interface DiscoveredConfirm {
   readonly via: string;
 }
 
+export interface DiscoveredSetting {
+  readonly kind: "setting";
+  readonly id: string;
+  readonly agent: unknown;
+  readonly file: string;
+}
+
 export interface ScanResult {
   readonly operations: readonly DiscoveredOperation[];
   readonly confirms: readonly DiscoveredConfirm[];
+  readonly settings: readonly DiscoveredSetting[];
+  readonly errors: readonly string[];
 }
 
 export interface CheckOptions {
@@ -143,22 +152,27 @@ function readAstOperationSpec(arg: ts.Expression): { id: string | null; gate: Op
   return { id, gate };
 }
 
-function collectRuntimeOperations(
+function collectDeclared(
   value: unknown,
   file: string,
   visited: Set<object>,
   found: Map<string, DiscoveredOperation>,
+  settings: Map<string, DiscoveredSetting>,
 ): void {
   if (!value || typeof value !== "object") return;
   if (visited.has(value)) return;
   visited.add(value);
 
   if (Array.isArray(value)) {
-    for (const item of value) collectRuntimeOperations(item, file, visited, found);
+    for (const item of value) collectDeclared(item, file, visited, found, settings);
     return;
   }
 
   const record = value as Record<string, unknown>;
+  if (record["kind"] === "setting" && typeof record["id"] === "string") {
+    if (!settings.has(record["id"])) settings.set(record["id"], { kind: "setting", id: record["id"], agent: record["agent"], file });
+    return;
+  }
   if (record["kind"] === "operation" && typeof record["id"] === "string") {
     const gate: OperationGate | null = record["agent"] === "never" || record["who"] === "person"
       ? "never"
@@ -178,7 +192,7 @@ function collectRuntimeOperations(
 
   if (typeof record["kind"] === "string") return;
   for (const child of Object.values(record)) {
-    if (child && typeof child === "object") collectRuntimeOperations(child, file, visited, found);
+    if (child && typeof child === "object") collectDeclared(child, file, visited, found, settings);
   }
 }
 
@@ -317,6 +331,8 @@ export async function scanAsks(dir: string, cacheBust?: string): Promise<ScanRes
   }
 
   const runtimeOps = new Map<string, DiscoveredOperation>();
+  const settings = new Map<string, DiscoveredSetting>();
+  const errors: string[] = [];
   for (const file of [...runtimeCandidateFiles].sort()) {
     const abs = join(dir, file);
     if (!existsSync(abs)) continue;
@@ -324,9 +340,18 @@ export async function scanAsks(dir: string, cacheBust?: string): Promise<ScanRes
     try {
       const mod = await import(href) as Record<string, unknown>;
       const visited = new Set<object>();
-      for (const value of Object.values(mod)) collectRuntimeOperations(value, file, visited, runtimeOps);
-    } catch {
+      for (const value of Object.values(mod)) collectDeclared(value, file, visited, runtimeOps, settings);
+    } catch (error) {
+      errors.push(`cannot read the declarations of ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  const planned = join(dir, "scripts/settings/register.jsonl");
+  if (existsSync(planned)) for (const line of readFileSync(planned, "utf8").trim().split(/\r?\n/)) {
+    const { id, agent } = JSON.parse(line) as { readonly id: string; readonly agent?: unknown };
+    const inCode = settings.get(id);
+    if (!inCode) settings.set(id, { kind: "setting", id, agent, file: "scripts/settings/register.jsonl" });
+    else if (inCode.agent !== agent) errors.push(`setting:${id} says "${String(inCode.agent)}" in ${inCode.file} and "${String(agent)}" in scripts/settings/register.jsonl`);
   }
 
   for (const op of astOps) {
@@ -349,6 +374,8 @@ export async function scanAsks(dir: string, cacheBust?: string): Promise<ScanRes
   return {
     operations: [...runtimeOps.values()].sort((a, b) => a.id.localeCompare(b.id)),
     confirms: confirms.sort((a, b) => a.id.localeCompare(b.id)),
+    settings: [...settings.values()],
+    errors,
   };
 }
 
@@ -475,7 +502,16 @@ export async function checkAsks(dir: string, list: AskList, options: CheckOption
   }
 
   const scanned = await scanAsks(dir, options.cacheBust);
-  const discovered = new Map<string, DiscoveredOperation | DiscoveredConfirm>();
+  errors.push(...scanned.errors);
+  const discovered = new Map<string, DiscoveredOperation | DiscoveredConfirm | DiscoveredSetting>();
+
+  for (const one of scanned.settings) {
+    const key = rowKey(one);
+    discovered.set(key, one);
+    if (one.agent !== "asks" && one.agent !== "may") errors.push(`${key} doesn't say whether an agent may change it (${one.file})`);
+    else if (one.agent === "asks" && !listed.has(key)) errors.push(`unlisted asking setting: ${key} (${one.file})`);
+    else if (one.agent === "may" && listed.has(key)) errors.push(`an agent may now change ${key} without asking (${one.file}), but it is listed`);
+  }
 
   for (const op of scanned.operations) {
     const key = rowKey(op);
@@ -586,6 +622,37 @@ export const ok = 1;
     assert.ok(errors.some(e => e.includes("unlisted gated operation: operation:demo.prompt (gate=asks")), errors.join("\n"));
     assert.ok(errors.some(e => e.includes("unlisted gated operation: operation:demo.planned (gate=shown")), errors.join("\n"));
     assert.ok(errors.some(e => e.includes("unlisted gated operation: operation:demo.local-never (gate=never")), errors.join("\n"));
+  } finally {
+    fx.clean();
+  }
+});
+
+test("a setting that asks stands on the list with its reason, and one on the list can't silently stop asking", async () => {
+  const fx = makeFixture({
+    "src/kernel/declare.ts": "export function setting(spec) { return { ...spec, kind: 'setting' }; }\n",
+    "src/contracts/demo.ts": `
+import { setting } from "../kernel/declare.ts";
+export const calm = setting({ id: "demo.calm", agent: "may" });
+export const sends = setting({ id: "demo.sends", agent: "asks" });
+export const loosened = setting({ id: "demo.loosened", agent: "may" });
+export const silent = { inside: [setting({ id: "demo.silent" })] };
+export const apart = setting({ id: "demo.apart", agent: "asks" });
+`,
+    "src/contracts/broken.ts": 'throw new Error("no contract");\n',
+    "scripts/settings/register.jsonl": '{"id":"demo.apart","agent":"may"}\n{"id":"demo.planned","agent":"asks"}\n',
+  });
+  const row = (id: string) => ({ kind: "setting", id, zone: "work", rule: "rights", why: "Demo." }) as const;
+  try {
+    const errors = await checkAsks(fx.dir, { stays: [row("demo.loosened"), row("demo.apart"), row("demo.gone")], goes: [] }, { checkGit: false, cacheBust: "settings" });
+    assert.deepEqual(errors.sort(), [
+      "an agent may now change setting:demo.loosened without asking (src/contracts/demo.ts), but it is listed",
+      "cannot read the declarations of src/contracts/broken.ts: no contract",
+      'setting:demo.apart says "asks" in src/contracts/demo.ts and "may" in scripts/settings/register.jsonl',
+      "setting:demo.silent doesn't say whether an agent may change it (src/contracts/demo.ts)",
+      "stale stays entry with nothing behind it: setting:demo.gone",
+      "unlisted asking setting: setting:demo.planned (scripts/settings/register.jsonl)",
+      "unlisted asking setting: setting:demo.sends (src/contracts/demo.ts)",
+    ]);
   } finally {
     fx.clean();
   }

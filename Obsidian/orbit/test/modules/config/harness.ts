@@ -21,6 +21,7 @@ export interface RawRegisterRow {
   readonly id: string;
   readonly feature: string;
   readonly for: "team" | "person" | "device";
+  readonly agent: "may" | "asks";
   readonly level: "main" | "advanced";
   readonly type: {
     readonly kind: "flag" | "whole" | "text" | "one" | "list";
@@ -94,6 +95,7 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
       type: type as any,
       normal: row.normal as any,
       for: row.for,
+      agent: row.agent,
       level: row.level,
       at: `${row.page}/${row.group}` as any,
       order: settings.length * 10,

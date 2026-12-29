@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
+import { packGuide } from "./guide-pack.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 import { routerModels } from "../src/shared/model/routes.ts";
@@ -300,7 +301,8 @@ export function workerEntries(dir: string) {
 
 export function bundleInputs(dir: string, changed: string[]) {
   const assets = changed.filter(file => file.startsWith("src/") && (file.endsWith(".css") || file.startsWith("src/workers/")));
-  return [mainEntry, styleEntry, manifest, notices, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets];
+  const guides = changed.filter(file => /^\.\.\/\.\.\/docs\/guide\/(?:pages\.json|[^/]+\.(?:md|svg))$/.test(file));
+  return [mainEntry, styleEntry, manifest, notices, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets, ...guides];
 }
 
 function checkPhoneGraph({ inputs }: Metafile) {
@@ -407,30 +409,42 @@ export async function compileBundle(dir = root, usage = false) {
   const bannerJs = existsSync(noticeFile) ? formatBanner(readFileSync(noticeFile, "utf8")) : "";
   const banner = usage || bannerJs ? { js: usage ? "\n" + bannerJs : bannerJs } : undefined;
   const description = readFileSync(join(dir, manifest));
-  const version = usage && JSON.parse(description.toString()).version;
+  const version: string = usage ? JSON.parse(description.toString()).version : "";
   if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
     [id, packWorker(source)]));
+  const guide = packGuide(resolve(dir, "../.."), { usage });
   const result = await build({
+    sourcemap: usage ? "external" : false, sourcesContent: usage,
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
     plugins: [workerDataPlugin(dir, packed)],
-    define: { ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
+    define: { ORBIT_GUIDE: JSON.stringify(guide), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
+  let usageMap: Uint8Array | undefined;
   const files = new Map([[manifest, description]]);
-  for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  for (const output of result.outputFiles) {
+    const name = basename(output.path);
+    if (name === "main.js.map") { usageMap = output.contents; continue; }
+    if (name.endsWith(".map")) continue;
+    files.set(name, Buffer.from(output.contents));
+  }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
-  return { files, metafiles };
+  if (!usage) return { files, metafiles };
+  const [{ modules }, { usageBuild }] = await Promise.all([import("../src/modules/index.ts"), import("../src/modules/usage.ts")]);
+  if (!usageMap) throw new Error("A usage build needs a source map");
+  return { files, metafiles, usage: { build: usageBuild(modules, version), map: usageMap } };
 }
 
 export function partOfInput(input: string): string {
   const clean = input.split(sep).join("/");
   if (clean === workerData || clean.startsWith("src/workers/")) return "workers";
+  if (clean === "<define:ORBIT_GUIDE>") return "guide";
   if (/(?:^|\/)node_modules\//.test(clean)) return "packages";
   if (clean.startsWith("src/contracts/")) return "contracts";
   if (clean.startsWith("src/kernel/")) return "kernel";
@@ -486,6 +500,12 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
   for (const [file, data] of files) writeFileSync(join(dir, file), data, { flag: "wx" });
 }
 
+export function writeUsage(folder: string, { build, map }: NonNullable<Awaited<ReturnType<typeof compileBundle>>["usage"]>) {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, build.version + ".map"), map);
+  writeFileSync(join(folder, build.version + ".json"), JSON.stringify(build) + "\n");
+}
+
 export function buildOptions(args: string[]) {
   const { values } = parseArgs({ args, options: {
     out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
@@ -503,10 +523,12 @@ if (isEntryPoint(import.meta)) {
     for (const [part, { bytes }] of [...parts].sort(([a], [b]) => a.localeCompare(b))) console.log(`${part}: ${bytes} bytes`);
     for (const [file, data] of files) console.log(`${file}: ${data.length} bytes`);
   } else {
-    const files = await buildPlugin(root, values.usage);
+    const { files, usage } = await compileBundle(root, values.usage);
+    checkOutputs(files);
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
     writePlugin(out, files);
+    if (usage) writeUsage(join(dirname(out), "usage"), usage);
     for (const [file, data] of files) console.log(`${file}: ${data.length} bytes`);
   }
 }

@@ -11,8 +11,8 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 
 | Service | Desktop | Phone | What a person reads when it is missing (English / 简体中文) |
 | --- | --- | --- | --- |
-| `files` | Yes (Obsidian vault + memory index) | Yes (Obsidian vault + memory index) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | Yes (computer, all windows, theme, font size, time zone, reduced motion, network, carrier) | Yes (phone or tablet, window, theme, font size, time zone, reduced motion, network, carrier) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `files` | Yes (Obsidian vault + memory index; `notes` tracks the Markdown count as files change) | Yes (Obsidian vault + memory index; `notes` tracks the Markdown count as files change) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | Yes (computer, all windows, theme, font size, time zone, reduced motion, network, carrier, operating system, Obsidian major and minor version) | Yes (phone or tablet, window, theme, font size, time zone, reduced motion, network, carrier, operating system, Obsidian major and minor version) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | Yes (Node HTTP/HTTPS streaming, global limits, off switch) | Only cancellable `fetch` streams permitted by the WebView and the server’s cross-origin policy | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | Public HTTPS with a checked address for each hop | Obsidian `requestUrl`, with checks reported below | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | Yes (Obsidian `secretStorage` / OS keychain) | Yes (Obsidian `secretStorage` / device keychain) | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |

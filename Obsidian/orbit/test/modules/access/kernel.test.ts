@@ -420,7 +420,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "logs.runs", "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts",
     "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here",
     "notify.told", "ops.questions", "review.seen", "search.recent", "search.saved", "store.pending-erases",
-    "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops", "template.runs", "tool.approvals",
+    "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops", "system.device-log", "system.guide-progress", "template.runs", "tool.approvals",
     "tool.plans",
     "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);

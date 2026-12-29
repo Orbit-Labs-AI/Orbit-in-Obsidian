@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { Blob, resolveObjectURL } from "node:buffer";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
 import { buildPlugin, buildWorkers, compileBundle, measureParts, packWorker, workerShims, writePlugin } from "../../scripts/build.ts";
+import { packGuide } from "../../scripts/guide-pack.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
@@ -59,7 +60,7 @@ test("a script runs as the entry point even on Node without import.meta.main", (
   assert.equal(isEntryPoint({ filename, main: true }, ""), true);
 });
 
-test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
+test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", { tags: ["system.bundle-build"] }, async t => {
   const dir = fixture(t, {});
   const first = await buildPlugin();
   writePlugin(dir, first);
@@ -78,8 +79,11 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
   const workers = (await buildWorkers()).sources;
   assert.ok(workers.alphaino);
+  const guide = packGuide(resolve(import.meta.dirname, "../../../.."), { usage: false });
   const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)].map(match => match[1]!);
-  assert.equal(payloads.length, Object.keys(workers).length, "only complete workers are compressed");
+  assert.equal(payloads.length, Object.keys(workers).length + 2, "only complete workers and the packed guide are compressed");
+  assert.ok(payloads.includes(guide.meta), "main.js must contain the packed guide metadata");
+  assert.ok(payloads.includes(guide.body), "main.js must contain the packed guide body");
   const decoded = payloads.map(data => gunzipSync(compressedBytes(data, atob)));
   for (const [name, source] of Object.entries(workers)) {
     const bytes = Buffer.from(source);

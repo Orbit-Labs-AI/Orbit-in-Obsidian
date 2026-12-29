@@ -50,9 +50,10 @@ async function teamPair() {
 
 test("a saved view keeps every choice, also that only the title is shown and that there are no groups, and gives each back when it is cleared", async () => {
   const { world, me } = await desk(), whole: BoardView = { layout: "table", search: "ink", filters: { priority: ["high"], due: { ref: "today" } }, group: null, order: [{ field: "title", direction: "desc" }], fields: [], levels: false, done: 5, showCanceled: true, showArchived: true, swimlane: "priority", checkboxes: "marked", density: "compact" }
+  const starts = async () => (await world.finish(me.call(listViews, {}))).out.views.map(one => one.start), built = await starts()
   const { out: { view: key } } = await world.finish(me.call(createView, { name: " Only titles ", view: whole }))
   deepStrictEqual([me.get(views, key)!.name, changedBetween(viewOf(me.get(views, key)!), whole).size], ["Only titles", 0])
-  deepStrictEqual((await world.finish(me.call(listViews, {}))).out.views.map(one => one.start), ["today", "all", "agents", key])
+  deepStrictEqual(await starts(), [...built, key])
   await world.finish(me.call(updateView, { view: key, set: { fields: ["due"], search: "press" }, clear: ["group", "showArchived"], drop: ["priority"] }))
   const now = viewOf(me.get(views, key)!)
   deepStrictEqual([now.fields, now.search, "group" in now, "showArchived" in now, now.filters], [["due"], "press", false, false, { due: { ref: "today" } }])
