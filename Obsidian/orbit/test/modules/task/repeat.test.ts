@@ -85,20 +85,21 @@ test("Skip consumes one occurrence, cancel ends the rule, and a single undo also
   await assert.rejects(alice.me(skipTask, { tasks: [other] }), only("not-repeating"));
 });
 
-test("An agent cannot introduce a rule in a draft, split or patch, and asks to set and end it; query and profile agree", async () => {
+test("An agent can create, split, set and end repeat rules directly while respecting rights; patch still rejects repeat", async () => {
   const { alice, bob, key, meet } = await two({ editing: "asker" });
-  await assert.rejects(alice.agent(createTask, { title: "Book", repeat: daily }), only("ask-first"));
-  await assert.rejects(alice.agent(createTask, { title: "Book", subtasks: [{ title: "Pay", repeat: daily }] }), only("ask-first"));
-  await assert.rejects(alice.agent(splitTask, { task: key, into: [{ title: "Read", repeat: daily }] }), only("ask-first"));
+  const { out: created } = await alice.agent(createTask, { title: "Book", repeat: daily, subtasks: [{ title: "Pay", repeat: daily }] });
+  assert.deepEqual(alice.get(created.tasks[0]!).repeat, daily);
+  const { out: splitOut } = await alice.agent(splitTask, { task: created.tasks[0]!, into: [{ title: "Read", repeat: daily }] });
+  assert.deepEqual(alice.get(splitOut.tasks[0]!).repeat, daily);
   await assert.rejects(alice.agent(updateTask, { tasks: [key], set: { repeat: daily } }), only("invalid"));
   await assert.rejects(bob.me(setRepeat, { tasks: [key], repeat: daily }), only("not-allowed|forbidden"));
-  for (const [i, repeat] of [daily, null].entries()) {
+  await assert.rejects(bob.agent(setRepeat, { tasks: [key], repeat: daily }, seen(bob, key)), only("not-allowed|forbidden"));
+  for (const repeat of [daily, null]) {
     const input = { tasks: [key], repeat };
-    await assert.rejects(alice.agent(setRepeat, input, seen(alice, key)), only("ask-first"));
-    await alice.yes(setRepeat, input, "rule-" + i, seen(alice, key));
+    await alice.agent(setRepeat, input, seen(alice, key));
     await meet();
     assert.deepEqual((await bob.me(getTask, { task: key })).out.fields.repeat, repeat);
-    const rows = (await bob.me(listTasks, { filters: { repeat: [true] } })).out.tasks;
+    const rows = (await bob.me(listTasks, { filters: { repeat: [true] } })).out.tasks.filter((one: { key: string }) => one.key === key);
     assert.equal(rows.length, repeat ? 1 : 0);
   }
   for (const rule of [{ frequency: "monthly", monthDay: 0 }, { frequency: "weekly", weekdays: [] }, { frequency: "daily", weekdays: [1] }]) {

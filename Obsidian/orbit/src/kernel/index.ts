@@ -14,7 +14,7 @@ export type { AgentEntry, Context, Explained, Handlers, HandlersOf as Implementa
 export { agree, deviceSettings, layerAllowed, personSettings, questions, resolveConflict, settingLockAllowed, settings, stopWaiting, switchModule, undo, updateSettings } from "./own.ts";
 export { hasBlockedSharedValue, isDevicePath, isExecutableKey, isSecretKey, scrubSharedObject, type BlockedSharedReason } from "./setting-guard.ts";
 export { sameValue, SettingLoop, type LoopChange, type LoopCommit, type LoopPlan } from "./setting-loop.ts";
-export { byPerson, checked, day, each, either, flag, json, key, list, long, maybe, moment, named, number, one, orNull, Refusal, set, shape, text, whole } from "./store/schema.ts";
+export { byPerson, checked, day, each, either, flag, json, key, list, long, maybe, moment, named, number, one, orNull, privateFile, Refusal, set, shape, text, whole } from "./store/schema.ts";
 export type { ByPerson, Checked, Day, Each, Fields, Json, JsonSchema, Key, Language, ListChange, Long, LongText, Maybe, Mistake, Moment, Name, Named, Of, Reason, Shape, Solid, Type, Words } from "./store/schema.ts";
 export { patch } from "./store/record.ts";
 export type { About, AnyCollection, Archive, Difference, Fate, FieldOf, Health, KeyOf, Look, OldRecord, Open, Patch, Revision } from "./store/record.ts";
