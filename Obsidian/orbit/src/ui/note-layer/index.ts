@@ -5,6 +5,8 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
+import { rememberUndo } from "../../shared/markdown/text.ts";
+import type { Change } from "../../shared/markdown/tree.ts";
 import type { InternalApp } from "../rich-field/internals.ts";
 import { caretLayer } from "./caret.ts";
 
@@ -47,6 +49,9 @@ const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.
 export interface Edited { readonly doc: Text; readonly changes: ChangeSet | null; readonly isExact: boolean; readonly answers: readonly Growing["mount"][]; readonly count: number; before: Edited | null }
 const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, answers: [], count: 0, before: null });
 
+const original = StateEffect.define<readonly Change[]>({ map: () => undefined });
+const lineEnds = invertedEffects.of(tr => tr.effects.filter(effect => effect.is(original)));
+
 const edited = StateField.define<Edited>({
   create: ({ doc }) => start(doc),
   update(last, tr) {
@@ -55,6 +60,7 @@ const edited = StateField.define<Edited>({
       && !tr.annotation(Transaction.remote) && tr.annotation(Transaction.addToHistory) !== false
     );
     if (!tr.docChanged || (!isExact && tr.newDoc.eq(tr.startState.doc))) return last;
+    if (tr.isUserEvent("undo")) for (const effect of tr.effects) if (effect.is(original)) rememberUndo(tr.newDoc, effect.value);
     const from = last.count < KEPT ? last : start(tr.startState.doc);
     return { doc: tr.newDoc, changes: tr.changes, isExact, answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
   },
@@ -179,11 +185,11 @@ export function noteEditorLife(pane: Pane) {
 const arrivals = ViewPlugin.define(noteEditorLife);
 
 /** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
-export const asOneStep = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
-  ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.write", annotations: isolateHistory.of("full") });
+export const asOneStep = (changes: TransactionSpec["changes"], ends?: string, undo?: readonly Change[]): TransactionSpec =>
+  ({ ...(changes && { changes }), effects: [...(ends === undefined ? [] : [hide.of(ends)]), ...(undo ? [original.of(undo)] : [])], userEvent: "orbit.write", annotations: isolateHistory.of("full") });
 /** Without a step of undo: in further editors of the note, and for what Orbit writes by itself. */
 export const asMirror = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
   ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited, answers, deletions, arrivals, caretLayer];
+export const noteLayer: Extension = [edited, answers, deletions, lineEnds, arrivals, caretLayer];

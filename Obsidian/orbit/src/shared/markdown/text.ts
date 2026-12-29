@@ -106,6 +106,21 @@ export class FileText {
   }
 }
 
+const undone = new WeakMap<object, readonly Change[]>()
+
+export function rememberUndo(doc: object, back: readonly Change[]) {
+  undone.set(doc, back)
+}
+
+export function originalBytes(doc: object, raw: string, wanted: string): string | null {
+  const back = undone.get(doc)
+  if (!back) return null
+  const file = new FileText(raw)
+  if (!areSafeChanges(file.text, back)) return null
+  const restored = file.with(back, "original")
+  return new FileText(restored).text === wanted ? restored : null
+}
+
 export function apply(text: string, changes: readonly Change[]): string {
   let out = "", done = 0
   for (const { from, to, insert } of changes) { out += text.slice(done, from) + insert; done = to }

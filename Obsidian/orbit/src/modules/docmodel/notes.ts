@@ -389,7 +389,7 @@ export class Notes {
         if (key !== undefined && (mine?.was !== was || mine.version !== version)) return stay({ intent: { path, file: fileKey, request, was, version, back: isDone ? [] : back, state: "meant" } })
         stood = mine
         if (isDone) return save({ back: [] })
-        panes.forEach((pane, i) => pane.dispatch(i || job.quiet ? asMirror(changes, job.ends) : asOneStep(changes, job.ends)))
+        panes.forEach((pane, i) => pane.dispatch(i || job.quiet ? asMirror(changes, job.ends) : asOneStep(changes, job.ends, made.file?.undo)))
         const doc = asDoc(after.text), advance = () => {
           for (const one of live.standing.values()) one.step(moves, doc)
           this.#advance(live, after, [moves], true)
