@@ -7,7 +7,7 @@ import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contr
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
+import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
 import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
@@ -276,7 +276,7 @@ export class Answers implements Answering {
     this.#recording.set(request, value);
     try {
       for (let tries = 1; ; tries++) try {
-        return await this.#context.work.run({ lane: "now" }, async caller => {
+        return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
           if (value && typeof value === "object") await caller.call(keepAnswer, { request, as: value }, expect ? { expect } : {});
           else await caller.call(settleRequest, { request, answer: value });
         });
@@ -422,12 +422,15 @@ export class Answers implements Answering {
       },
     },
     dropAnswer: (tx: Tx, { request }: Of<typeof dropAnswer.input>): void => {
+      if (!tx.readPrivate()) throw refusal("not-allowed");
       this.#kept(request, tx.get(answers, request));
       tx.change(answers, request, { text: "", sources: [], to: null, why: null, says: null, press: null, state: "dropped" });
     },
-    viewAnswer: async ({ request }: Of<typeof viewAnswer.input>): Promise<Seen> => {
-      const row = this.#context.get(answers, request);
-      if (!row || !pending(row)) return (await this.#seen(this.#kept(request, row))).seen;
+    viewAnswer: async ({ request }: Of<typeof viewAnswer.input>, eye: Eye): Promise<Seen> => {
+      if (!eye.readPrivate()) throw refusal("not-allowed");
+      const row = eye.get(answers, request);
+      if (!row) throw refusal("no-answer");
+      if (!pending(row)) return (await this.#seen(this.#kept(request, row))).seen;
       return { text: row.text, whole: row.whole, why: row.why ?? null, says: row.why === "unclear" ? answerRefusals[row.state === "undoing" ? "undo-uncertain" : "uncertain"] : null,
         how: row.to?.how ?? null, was: null, now: null, over: null, seen: null };
     },
