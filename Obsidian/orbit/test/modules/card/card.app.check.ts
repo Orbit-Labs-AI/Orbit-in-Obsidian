@@ -63,7 +63,7 @@ const steps: [string, () => Promise<void>][] = [
     await hand.until("copied", value => (window as any).handSample.copied === value, address);
     await choose("Refresh");
     await hand.until("renewed", () => document.body.innerText.includes("Field guide 2"));
-    await choose("Show as a link");
+    await choose("Change to short link");
     await hand.until("back to link", () => !(window as any).app.workspace.activeLeaf.view.editor.getValue().includes(' "card"'));
     await undo();
     assert.equal(await text(), before);

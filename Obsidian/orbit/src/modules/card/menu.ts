@@ -28,10 +28,10 @@ export function actions(
     if (!may.yes) return;
     lines.push({ id: "card." + id, label, icon, section: "change", order: lines.length, onPress: () => apply(at, stay, input) });
   };
-  edit("plain", ["显示为普通链接", "Show as a link"], "link", { as: "link" });
-  lines.push({ id: "card.renew", section: "change", order: 1, label: ["更新", "Refresh"], icon: "refresh-cw", onPress: load });
+  edit("plain", ["改为短链接", "Change to short link"], "link", { as: "link" });
+  lines.push({ id: "card.renew", section: "change", order: 1, label: ["刷新", "Refresh"], icon: "refresh-cw", onPress: load });
   if (!stay.setting(fetchOnline)) lines.push({
-    id: "card.always", section: "change", order: 2, label: ["在这台设备上始终加载", "Always on this device"], icon: "wifi",
+    id: "card.always", section: "change", order: 2, label: ["在这台设备上始终加载", "Always load on this device"], icon: "wifi",
     onPress: from => stay.call(setOnline, { online: true }, { press: ui.pressed(from.event) }),
   });
   const limit = Math.min(4000, Math.floor(at.room.peek()));

@@ -77,7 +77,7 @@ export function buildShowcase(actions: DemoAction[]) {
   const makeMenu = (id: string): Lines => () => [
     {
       id: "card.switch",
-      label: ["显示为普通链接", "Show as plain link"],
+      label: ["改为短链接", "Change to short link"],
       section: "change",
       onPress: (from: From) => { actions.push({ id, kind: "menu", trusted: Boolean(from.event?.isTrusted) }); },
     },
