@@ -8,6 +8,7 @@ When a file’s sharing scope is known, the register gives the file a lasting ke
 
 Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
+- `document.check-name` previews a title in an existing folder or beside a note. `document.create` applies the same checks and never overwrites a file, including names that differ only by case or Unicode form. Retry with the same `key` and input. Use the returned `version` with `docmodel.patch`; in a team, `missed` lists co-authors who could not be added.
 - `FileKey`: `Key<"file">` (assignable to `docmodel` and `task` without casts).
 - `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
 - `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
@@ -18,6 +19,10 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
+
+## New note
+
+Run **New note** or choose it from a file or folder menu. The preview shows the destination as you type. Choose an existing folder, add co-authors if you work in a team, and press Enter to create and open the note. Escape keeps the draft on this device, even after restarting Obsidian.
 
 ## Behaviour
 

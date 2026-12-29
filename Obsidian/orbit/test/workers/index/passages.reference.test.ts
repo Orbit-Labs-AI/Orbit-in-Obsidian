@@ -185,7 +185,7 @@ function prng(seed: number) {
   };
 }
 
-test("independent vector reference agrees across incremental edits, re-add after deletion, filters and ties", () => {
+test("independent vector reference agrees across incremental edits, re-add after deletion, filters and ties", { tags: ["store.parsed-index"] }, () => {
   for (const mode of ["int8", "float32"] as const) {
     const nextRand = prng(mode === "int8" ? 202 : 303);
     const pick = <T,>(items: readonly T[]) => items[Math.floor(nextRand() * items.length)]!;

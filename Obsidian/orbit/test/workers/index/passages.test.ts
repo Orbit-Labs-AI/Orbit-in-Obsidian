@@ -44,7 +44,7 @@ test("equal hits use opaque source then passage IDs, not paths or insertion orde
   }
 });
 
-test("replacement only retires that source; a rename changes the route, not the citation", () => {
+test("replacement only retires that source; a rename changes the route, not the citation", { tags: ["store.parsed-index"] }, () => {
   const index = new PassageIndex(space);
   const other = { ...note, sourceId: "other" };
   const edit = { ...note, sequence: 2, revision: "v2" };

@@ -2,6 +2,7 @@ import {
   checkNote,
   documentModule,
   ensureFile,
+  fileKey,
   fileSnapshot,
   getFile,
   pagePrivacy,
@@ -40,6 +41,7 @@ import {
   type LifecycleMoveRow,
   type LifecycleOutcomeRow,
 } from "./index-state.ts";
+import { newNotes } from "./create.ts";
 import { createScopeController } from "./scope.ts";
 import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath, samePath } from "./paths.ts";
 import {
@@ -541,12 +543,14 @@ export default implement(documentModule, context => {
     }
   };
 
+  const creation = newNotes(context, noteScope, register);
   return {
     guard: {
       may: () => ({ yes: true }),
       sees: (_by, of, _id, row) => of === registeredFiles && typeof row?.path === "string" && privacy(row.path) === "shared",
     },
     operations: {
+      ...creation.operations,
       ensureFile(tx, { path }) {
         const clean = assertValidPath(path), mine = requireScope(clean);
         if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -848,6 +852,18 @@ export default implement(documentModule, context => {
       },
     },
     gives: {
+      "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
+      "document.notes": creation.receive,
+      "document.privacy": {
+        classify(target, path) {
+          const key = fileKey.check(target);
+          if (!path || !key.ok) return "unknown";
+          const current = register.about(key.value, context);
+          if (current.is !== "here") return "unknown";
+          const live = register.privacy(current.path, context);
+          return live === "shared" && !samePath(path, current.path) ? "unknown" : live;
+        },
+      },
       "document.register": register,
       "document.scope": noteScope.service,
     },

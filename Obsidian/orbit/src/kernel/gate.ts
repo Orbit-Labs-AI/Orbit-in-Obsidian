@@ -361,7 +361,7 @@ export class Gate {
       for (const turn of turns()) {
         if (turn.own) continue;
         if (!turn.run) {
-          if (name === privateContent && turn.by.agent || turn.observe?.(name, id, scope) === false) hidden = true;
+          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id, scope) === false) hidden = true;
         } else if (this.#private(name, id, turn.run, scope)) {
           if (scope || turn.run.shared) hidden = true;
           else external ||= !!turn.external;
@@ -527,7 +527,9 @@ export class Gate {
       };
       if (change.made) allowed(direct.some(([, rule]) => rule.create), "create");
       const requireOne = (options: typeof rules) => {
-        const choices = options.map(([op]) => op);
+        const all = options.map(([op]) => op);
+        const available = all.length > 1 ? all.filter(op => this.#available(caller, op).yes) : all;
+        const choices = available.length ? available : all;
         const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
         if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };
@@ -883,6 +885,7 @@ export class Gate {
       const row = this.#store.lookUp.get(questions, (input as Of<typeof agree.input>).question);
       if (!row || row.by.person === by.person && !this.#waits(row.plan.seal)) throw changedPlan();
     }
+    const saved: (() => void)[] = [];
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
@@ -901,7 +904,7 @@ export class Gate {
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
-      }, this.look(by, call.signal, observe, () => true, "internal"), shared);
+      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved);
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
@@ -1040,7 +1043,11 @@ export class Gate {
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate);
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, () => {
+      for (const fn of saved) {
+        try { fn(); } catch (error) { this.#report(operation.id, error); }
+      }
+    });
     if (operation === agree) {
       const id = (input as { question: string }).question;
       await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);

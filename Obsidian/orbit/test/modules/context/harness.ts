@@ -24,7 +24,7 @@ export async function openHarness(options: {
   readonly person?: string;
   readonly workspace?: "solo" | "team";
   /** In a team: it is known that the notes are shared. Otherwise none gets a key. */
-  readonly shared?: boolean;
+  readonly shared?: boolean | "without classifier";
   readonly classify?: (target: Key, path?: string) => Visibility;
   readonly guard?: Guard;
   readonly extra?: Module[];
@@ -75,7 +75,9 @@ export async function openHarness(options: {
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
     { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
-    options.shared ? sharedRegister : documentEntry,
+    options.shared === "without classifier"
+      ? { ...sharedRegister, of: { ...sharedRegister.of, gives: (sharedRegister.of.gives ?? []).filter(item => item.to !== privacy) } }
+      : options.shared ? sharedRegister : documentEntry,
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
     { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", anchors: () => engine }) }) },

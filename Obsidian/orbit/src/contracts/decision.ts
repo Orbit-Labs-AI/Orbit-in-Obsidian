@@ -20,7 +20,10 @@ export type Option = Of<typeof option>;
 export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点", en: "Against" } } as const satisfies Record<string, Name>;
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
-const correction = shape({ from: text(40), to: text(40) });
+const wordingChange = shape({ was: text(limits.question), now: text(limits.question) });
+const optionChange = shape({ id: optionId, was: text(limits.option), now: text(limits.option) });
+const correction = shape({ from: text(40), to: text(40), question: maybe(wordingChange), options: maybe(list(optionChange, limits.options)) });
+export type Correction = Of<typeof correction>;
 const outcome = shape({ tie: maybe(flag()), options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
 export type Outcome = Of<typeof outcome>;
 
@@ -76,12 +79,156 @@ export const decisionFields = {
 type Wording = Pick<Decision, "question" | "options" | "same"> & Partial<Pick<Decision, "several" | "own">>;
 export const plain = (words: string): string => words.normalize("NFC").trim().replace(/\s+/gu, " ");
 /** The wording that an answer belongs to: the question and its options, whatever their order. */
+type NormalizedWording = { readonly question: string; readonly options: readonly (readonly [string, string])[] };
+const normalizeWording = ({ question, options }: Pick<Wording, "question" | "options">): NormalizedWording => ({
+  question: plain(question),
+  options: options.map(({ id, words }) => [id, plain(words)] as const).sort(([a], [b]) => a < b ? -1 : 1),
+});
+const hashWording = (state: NormalizedWording, several?: boolean, own?: boolean): string =>
+  digest(JSON.stringify([state.question, state.options, ...several ? ["several"] : [], ...own ? ["own"] : []]));
 export const wordingOf = ({ question, options, several, own }: Omit<Wording, "same">): string =>
-  digest(JSON.stringify([plain(question), options.map(({ id, words }) => [id, plain(words)]).sort(([a], [b]) => a! < b! ? -1 : 1), ...several ? ["several"] : [], ...own ? ["own"] : []]));
+  hashWording(normalizeWording({ question, options }), several, own);
+export function correctionBetween(before: Pick<Wording, "question" | "options">, after: Pick<Wording, "question" | "options">, from: string, to: string): Correction {
+  const question = plain(before.question) !== plain(after.question) ? { was: before.question, now: after.question } : undefined;
+  const prior = new Map(before.options.map(one => [one.id, one.words]));
+  const options = after.options.flatMap(({ id, words }) => {
+    const was = prior.get(id);
+    return was !== undefined && plain(was) !== plain(words) ? [{ id, was, now: words }] : [];
+  });
+  return { from, to, ...question && { question }, ...options.length && { options } };
+}
+const addEdge = (map: Map<string, Set<string>>, from: string, to: string) => {
+  if (from === to) return;
+  let set = map.get(from);
+  if (!set) map.set(from, set = new Set());
+  set.add(to);
+};
+const reachable = (start: string, edges?: ReadonlyMap<string, ReadonlySet<string>>): string[] => {
+  const seen = new Set([start]);
+  if (edges) for (const value of seen) for (const next of edges.get(value) ?? []) seen.add(next);
+  return [...seen];
+};
+const rootsOf = (start: string, back?: ReadonlyMap<string, ReadonlySet<string>>): string[] => {
+  const seen = reachable(start, back);
+  const roots = seen.filter(value => !(back?.get(value)?.size));
+  return roots.length ? roots : seen;
+};
+const combineWordings = (questions: readonly string[], options: readonly (readonly [string, readonly string[]])[], cap: number): NormalizedWording[] => {
+  let states: NormalizedWording[] = questions.slice(0, cap).map(question => ({ question, options: [] }));
+  for (const [id, values] of options) {
+    const next: NormalizedWording[] = [];
+    for (const state of states) {
+      for (const words of values) {
+        next.push({ question: state.question, options: [...state.options, [id, words]] });
+        if (next.length >= cap) break;
+      }
+      if (next.length >= cap) break;
+    }
+    states = next;
+  }
+  return states;
+};
 /** Every wording that means the same as the one that stands, by the corrections that people marked as such. */
 export function sameWordings(row: Wording): ReadonlySet<string> {
-  const found = new Set([wordingOf(row)]);
-  for (const one of found) for (const { from, to } of row.same) { if (from === one) found.add(to); if (to === one) found.add(from); }
+  const initial = normalizeWording(row), current = hashWording(initial, row.several, row.own);
+  const found = new Set([current]);
+  if (!row.same.length) return found;
+  const incident = new Map<string, number[]>();
+  const link = (hash: string, index: number) => {
+    let list = incident.get(hash);
+    if (!list) incident.set(hash, list = []);
+    list.push(index);
+  };
+  for (let i = 0; i < row.same.length; i++) {
+    const { from, to } = row.same[i]!;
+    link(from, i);
+    link(to, i);
+  }
+  const visited = new Uint8Array(row.same.length);
+  const components: {
+    hashes: Set<string>;
+    edges: Correction[];
+    qBack: Map<string, Set<string>>;
+    oBack: Map<string, Map<string, Set<string>>>;
+  }[] = [];
+  for (let i = 0; i < row.same.length; i++) {
+    if (visited[i]) continue;
+    const hashes = new Set<string>(), edges: Correction[] = [];
+    const qBack = new Map<string, Set<string>>(), oBack = new Map<string, Map<string, Set<string>>>();
+    const queue = [i];
+    visited[i] = 1;
+    while (queue.length) {
+      const edge = row.same[queue.pop()!]!;
+      edges.push(edge);
+      hashes.add(edge.from);
+      hashes.add(edge.to);
+      if (edge.question) addEdge(qBack, plain(edge.question.now), plain(edge.question.was));
+      for (const opt of edge.options ?? []) {
+        let map = oBack.get(opt.id);
+        if (!map) oBack.set(opt.id, map = new Map());
+        addEdge(map, plain(opt.now), plain(opt.was));
+      }
+      for (const hash of [edge.from, edge.to]) {
+        for (const next of incident.get(hash) ?? []) if (!visited[next]) { visited[next] = 1; queue.push(next); }
+      }
+    }
+    components.push({ hashes, edges, qBack, oBack });
+  }
+  const rewind = (state: NormalizedWording, qBack: ReadonlyMap<string, ReadonlySet<string>>, oBack: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>) =>
+    combineWordings(rootsOf(state.question, qBack), state.options.map(([id, words]) => [id, rootsOf(words, oBack.get(id))] as const), 64);
+  const matched = new Set<number>();
+  const known = new Map<string, NormalizedWording>([[current, initial]]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (let i = 0; i < components.length; i++) {
+      if (matched.has(i)) continue;
+      const comp = components[i]!;
+      let hits = false;
+      for (const hash of found) if (comp.hashes.has(hash)) { hits = true; break; }
+      const discovered: [string, NormalizedWording][] = [];
+      for (const state of known.values()) {
+        for (const cand of rewind(state, comp.qBack, comp.oBack)) {
+          const hash = hashWording(cand, row.several, row.own);
+          if (comp.hashes.has(hash)) {
+            hits = true;
+            discovered.push([hash, cand]);
+          }
+        }
+      }
+      if (!hits) continue;
+      matched.add(i);
+      grew = true;
+      for (const hash of comp.hashes) found.add(hash);
+      for (const [hash, state] of discovered) if (!known.has(hash)) known.set(hash, state);
+    }
+  }
+  if (matched.size) {
+    const qAdj = new Map<string, Set<string>>(), oAdj = new Map<string, Map<string, Set<string>>>();
+    for (const i of matched) {
+      for (const edge of components[i]!.edges) {
+        if (edge.question) {
+          const was = plain(edge.question.was), now = plain(edge.question.now);
+          addEdge(qAdj, was, now);
+          addEdge(qAdj, now, was);
+        }
+        for (const opt of edge.options ?? []) {
+          let map = oAdj.get(opt.id);
+          if (!map) oAdj.set(opt.id, map = new Map());
+          const was = plain(opt.was), now = plain(opt.now);
+          addEdge(map, was, now);
+          addEdge(map, now, was);
+        }
+      }
+    }
+    const qVals = reachable(initial.question, qAdj);
+    const oVals = initial.options.map(([id, words]) => [id, reachable(words, oAdj.get(id))] as const);
+    let total = qVals.length;
+    for (const [, values] of oVals) total *= values.length;
+    if (total > 1 && total <= 512) {
+      for (const combo of combineWordings(qVals, oVals, 512)) found.add(hashWording(combo, row.several, row.own));
+    }
+  }
   return found;
 }
 /** The outcome, as long as it answers the wording that stands. */
@@ -113,7 +260,7 @@ export const decisionRefusals = {
   "ballots-cast": { zh: "已经有人投票。请说明只是更正，还是换了问题重新投。", en: "People have voted. Say whether this is only a correction, or a new question that everybody answers again." },
   "too-few": { zh: "投票的人还不够，不能现在结束。可以改设截止时间。", en: "Too few have voted to end it now. You can set a deadline instead." }, tied: { zh: "平票，由平票拍板人选定", en: "It is a tie; the tie-breaker chooses" },
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
-  "draft-first": { zh: "Agent 只能先存为草稿，开始投票要由人同意", en: "An agent makes a draft; a person agrees before the vote starts" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
+  "draft-first": { zh: "请先创建草稿，再开始投票", en: "Create a draft before starting a vote" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
@@ -194,16 +341,16 @@ export const updateDecision = operation({
 
 const words = { question: maybe(f.question), options: maybe(list(shape({ id: optionId, words: text(limits.option) }), limits.options, { zh: "改写哪些选项", en: "Options with new words" })) };
 export const correctWording = operation({
-  id: "decision.correct", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
+  id: "decision.correct", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "may",
   name: { zh: "更正措辞", en: "Correct the wording" },
-  what: { zh: "改正错字或说法，意思不变：已投的票照样算数。已有结果时，要先重新决定。只能由人做。", en: "Mends a slip without changing the meaning: votes go on counting. What has been decided has to be reopened first. Only a person does this." },
+  what: { zh: "改正错字或说法，意思不变：已投的票照样算数。只有人能保留已投的票。Agent 可在投票前更正，投票后请用 decision.reword 重新提问。", en: "Corrects a slip without changing the meaning. Only a person can keep existing votes. An agent can correct before a ballot is cast or use decision.reword to ask anew." },
   input: shape({ decision: it, wording: seen, ...words }), output: written,
   writes: [writes(decisions, { fields: ["question", "options", "same"] })],
-  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "decided"),
+  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "decided", "ballots-cast"),
   says: saysOf({ zh: "更正措辞", en: "Correct the wording" }),
 });
 export const reword = operation({
-  id: "decision.reword", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
+  id: "decision.reword", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "may",
   name: { zh: "换个问题重新投", en: "Ask anew" },
   what: { zh: "真正改变问题、选项或答法，所有人重新投票；原来的票保留在历史里。", en: "Really changes the question, the options or how one answers. Everybody votes again; the old votes stay in the history." },
   input: shape({
@@ -216,7 +363,7 @@ export const reword = operation({
   says: saysOf({ zh: "换个问题重新投", en: "Ask anew" }),
 });
 export const startVote = operation({
-  id: "decision.start", feature: "decision.start-end", does: "write", when: { workspace: "team" }, agent: "asks",
+  id: "decision.start", feature: "decision.start-end", does: "write", when: { workspace: "team" }, agent: "may",
   name: { zh: "开始投票", en: "Start the vote" }, what: { zh: "把草稿交给大家投票，投票人随即看到。", en: "Opens a draft for votes. The voters see it at once." },
   input: shape({ decision: it, review: maybe(review), rules: draftRules, closes: maybe(orNull(either(day(), moment()))) }), output: written,
   writes: [writes(decisions, { fields: ["asked", "closes", "voters", "quorum", "tieBreaker", "several", "own", "majority"] })],
@@ -269,9 +416,9 @@ export const conclude = operation({
 });
 
 export const applyDecision = operation({
-  id: "decision.apply", feature: "decision.apply", does: "write", agent: "never", shown: true, when: { workspace: "team" },
+  id: "decision.apply", feature: "decision.apply", does: "write", agent: "may", when: { workspace: "team" },
   name: { zh: "落实结果", en: "Carry it out" },
-  what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。先逐项列出，确认后才写入；笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Each is listed before anything is written. Notes stay as they are; their card shows the outcome." },
+  what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。按看到的决策版本执行，可撤销。笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome." },
   input: shape({ decision: it, review, ...steps }),
   output: written,
   writes: [writes(decisions, { fields: ["applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
@@ -291,7 +438,7 @@ export const reopenDecision = operation({
 });
 
 export const archiveDecision = operation({
-  id: "decision.archive", feature: "decision.archive", does: "write", agent: "asks",
+  id: "decision.archive", feature: "decision.archive", does: "write", agent: "may",
   name: { zh: "归档决策", en: "Archive a decision" },
   what: { zh: "收起决策，仍可查看；不再提醒，也不再让任务等待。", en: "Puts decisions out of sight. They stay readable, remind nobody and hold up no task." },
   input: shape({ decisions: which }), output: written,
@@ -300,7 +447,7 @@ export const archiveDecision = operation({
   replaces: ["personal/orbit-personal/operation/choice.archive"],
 });
 export const deleteDecision = operation({
-  id: "decision.delete", feature: "decision.delete", does: "write", agent: "asks",
+  id: "decision.delete", feature: "decision.delete", does: "write", agent: "may",
   name: { zh: "删除决策", en: "Delete a decision" },
   what: { zh: "放进回收站，可以恢复；等它的任务不再等待。", en: "Moves decisions to the trash, from where they can be restored. Tasks no longer wait for them." },
   input: shape({ decisions: which }), output: written,
@@ -309,7 +456,7 @@ export const deleteDecision = operation({
   replaces: ["team/orbit-decisions/operation/decision.delete", "personal/orbit-personal/operation/choice.delete"],
 });
 export const restoreDecision = operation({
-  id: "decision.restore", feature: "decision.delete", does: "write", agent: "asks",
+  id: "decision.restore", feature: "decision.delete", does: "write", agent: "may",
   name: { zh: "恢复决策", en: "Restore a decision" },
   what: { zh: "从回收站取回；不在回收站的，从归档取回。", en: "Brings decisions back out of the trash, or out of the archive when they aren't in the trash." },
   input: shape({ decisions: which }), output: written,

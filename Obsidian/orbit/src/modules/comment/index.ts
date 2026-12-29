@@ -356,7 +356,8 @@ export function createCommentModule(options: CommentOptions = {}) {
           const { item, at } = screen.input as Place;
           const comment = at?.startsWith("comments/comment:") ? at.slice("comments/".length) as CommentKey : null;
           const thread = comment && stay.get(comments, comment)?.thread;
-          const here = thread && stay.get(threads, thread)?.on === item ? { thread, comment } : {};
+          const found = thread && stay.get(threads, thread)?.on === item;
+          const here = found ? { thread, comment } : comment ? { missingComment: true as const } : {};
           return draw({ ...screen, input: { on: item, embedded: true, ...here } }, stay);
         },
       },

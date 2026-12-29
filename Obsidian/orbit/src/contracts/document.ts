@@ -29,14 +29,20 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
+import { privacy } from "./context-privacy.ts";
+import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
 import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
-export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+export function canRegisterPath(path: string): boolean {
   const parts = path.replaceAll("\\", "/").split("/");
-  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
+  return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
+}
+
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+  if (!canRegisterPath(path)) return "unknown";
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
@@ -362,15 +368,6 @@ export const newNoteDialog = dialog({
   id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
   main: createNote, input: shape({ path: maybe(where) }),
 });
-export const notesToBuild = {
-  operations: { checkName, createNote },
-  gives: [
-    newNoteDialog,
-    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
-    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
-  ],
-} as const;
-
 export const documentModule = contract({
   id: "document",
   fixed: true,
@@ -383,10 +380,15 @@ export const documentModule = contract({
   reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
   settings: [excludedFolders, watchedFolders],
-  operations: { checkNote, ensureFile, getFile, saveSnapshot, updateRegister },
+  operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister, noteScope],
   gives: [
+    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
+    newNoteDialog,
+    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
+    give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
+    give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {
       id: "document.register",
       feature: "document.move-tracking",
@@ -399,8 +401,8 @@ export const documentModule = contract({
     }),
   ],
   skill: {
-    en: "Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
-    zh: "查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
+    en: "Preview a title with document.check-name. Call document.create with a key for safe retries, then use its version with docmodel.patch. Report any missed co-authors. Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
+    zh: "用 document.check-name 预览路径。调用 document.create 时传入 key 可安全重试；修改正文时将返回的版本传给 docmodel.patch。告知用户哪些合著者未能添加。查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
   },
 });
 
