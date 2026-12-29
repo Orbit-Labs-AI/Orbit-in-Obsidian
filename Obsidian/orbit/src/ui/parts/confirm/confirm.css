@@ -23,6 +23,13 @@
     box-shadow: var(--orbit-shadow);
   }
 
+  [data-stands="sheet"] > .orbit-confirm {
+    inset-block-start: auto;
+    margin-block: 0;
+    inline-size: min(640px, calc(100% - var(--orbit-room-left) - var(--orbit-room-right)));
+    max-block-size: calc(100% - var(--orbit-room-top) - var(--orbit-room-bottom));
+  }
+
   .orbit-confirm-title {
     font-size: var(--orbit-part);
     font-weight: 600;

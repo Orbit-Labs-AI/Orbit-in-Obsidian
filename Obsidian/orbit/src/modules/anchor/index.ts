@@ -1,20 +1,24 @@
+import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
-  anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, setSeen, setStep, versionHistory,
+  anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
-  type PassageRow, type Place, type Selection, type Shown, type Version, type VersionsNeed,
+  type PassageRow, type Place, type Selection, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
-import { implement, Refusal, type Context, type Eye, type Look, type Moment, type Stop } from "../../kernel/index.ts";
+import { implement, Refusal, type Context, type Eye, type Look, type Moment } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
-import { createNoteManager, watchLatest, type NoteState } from "./notes.ts";
+import { createNoteManager, type NoteState } from "./notes.ts";
 import {
-  choicesOf, fileOfPlace, nameOf, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
-  readEvidence, spotSpan, stand, stepOf, textAtSpot, toStanding, toStoredStep, trail, validEvidence,
+  choicesOf, fileOfPlace, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
+  readEvidence, spotSpan, stand, stepOf, textAtSpot, toStanding, trail, validEvidence,
   type EngineStanding, type GoneLast, type HistoryStatus,
 } from "./rules.ts";
+
+import { keepPlaces, type Judged } from "./keep.ts";
+import { scopeOf, shareSteps } from "./share.ts";
 
 export interface AnchorOptions {
   readonly history?: () => VersionsNeed | undefined;
@@ -29,7 +33,6 @@ export function createAnchorModule(options: AnchorOptions = {}) {
   return implement(anchorModule, (context: Context) => {
     const notes = createNoteManager(context);
     let historyProvider: VersionsNeed | undefined;
-    const historyWatch = watchLatest(context, versionHistory, code => { historyProvider = code; });
     const getHistory = (): VersionsNeed | undefined => options.history?.() ?? historyProvider;
 
     const MAX_MINTED_READS = 512;
@@ -49,56 +52,17 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       }
     };
 
-    interface WatchEntry { readonly file: FileKey; readonly show: (all: ReadonlyMap<AnchorKey, Shown>) => void; token: number; active: boolean; }
-    const watchers = new Set<WatchEntry>();
-    let stopPassagesLive: Stop | undefined, stopSeenLive: Stop | undefined, stopNoteChanges: (() => void) | undefined;
-
-    const refreshWatcher = (entry: WatchEntry) => {
-      if (!entry.active || context.signal.aborted) return;
-      const token = ++entry.token;
-      void (async () => {
-        await notes.ready;
-        if (!entry.active || entry.token !== token || context.signal.aborted) return;
-        const state = await notes.current(entry.file);
-        if (!entry.active || entry.token !== token || context.signal.aborted) return;
-        const map = new Map<AnchorKey, Shown>();
-        for (const row of notes.passagesOf(entry.file)) {
-          const choices = choicesOf(row, context.wrote(passages, row.key, "chosen"));
-          const was = projectWas(row);
-          if (state.is !== "here") {
-            map.set(row.key, { standing: { is: "gone", near: null }, target: null, choices, at: null, span: null, version: null, was, now: { is: state.is } });
-            continue;
-          }
-          const seenRow = context.get(seen, row.key), { snapshot } = state;
-          const { standing, target } = notes.resolvePassage(snapshot, row, seenRow);
-          const { at, span } = spotSpan(snapshot.tree, standing);
-          const historyState: HistoryStatus | null = standing.is === "gone" && !getHistory() ? "no-source" : null;
-          const now = projectNow({ file: snapshot.file, version: snapshot.version, tree: snapshot.tree }, standing, target, seenRow, historyState);
-          map.set(row.key, { standing: toStanding(standing), target, choices, at, span, version: snapshot.version, was, now });
-        }
-        if (entry.active && entry.token === token && !context.signal.aborted) entry.show(map);
-      })();
-    };
-
-    const refreshMatching = (affectedFiles: readonly FileKey[] | null) => {
-      for (const entry of [...watchers]) {
-        if (affectedFiles === null || affectedFiles.some(file => notes.same(file, entry.file))) refreshWatcher(entry);
-      }
-    };
-
-    const ensureWatchStreams = () => {
-      if (stopPassagesLive) return;
-      stopPassagesLive = context.live(passages, {}, () => refreshMatching(null));
-      stopSeenLive = context.live(seen, {}, () => refreshMatching(null));
-      stopNoteChanges = notes.onChange(refreshMatching);
-    };
-
-    const releaseWatchStreams = () => {
-      if (watchers.size > 0) return;
-      stopPassagesLive?.(); stopPassagesLive = undefined;
-      stopSeenLive?.(); stopSeenLive = undefined;
-      stopNoteChanges?.(); stopNoteChanges = undefined;
-    };
+    const sharing = shareSteps(context, notes);
+    const keeper = keepPlaces(context, notes, sharing, getHistory, async keys => {
+      const judged: Judged[] = [];
+      await resolveBatch(keys, context, judged);
+      return judged;
+    });
+    const historyWatch = watchPoint(context, versionHistory, code => {
+      if (historyProvider === code) return;
+      historyProvider = code;
+      keeper.providerChanged();
+    });
 
     const anchorsApi: Anchors = {
       async read(at: Place, since: Version, span?: Selection["span"]): Promise<{ readonly file: FileKey; readonly read: Evidence }> {
@@ -111,14 +75,12 @@ export function createAnchorModule(options: AnchorOptions = {}) {
         rememberRead(file, picked);
         return { file, read: picked };
       },
-      watch(file: FileKey, show: (all: ReadonlyMap<AnchorKey, Shown>) => void): () => void {
-        const entry: WatchEntry = { file, show, token: 0, active: true };
-        watchers.add(entry);
-        ensureWatchStreams();
-        refreshWatcher(entry);
-        return () => { entry.active = false; entry.token += 1; watchers.delete(entry); releaseWatchStreams(); };
+      watch: keeper.watch,
+      see(file, rawText, edits) {
+        const result = notes.see(file, rawText, edits);
+        if (edits?.length) sharing.edited(file);
+        return result;
       },
-      see: (file, rawText, edits) => notes.see(file, rawText, edits),
       versionOf: rawText => notes.versionOfRaw(rawText),
       async locate(file, version, read) {
         const snapshot = await notes.snapshotAt(file, version);
@@ -136,20 +98,17 @@ export function createAnchorModule(options: AnchorOptions = {}) {
 
     context.defer(() => {
       historyWatch.dispose();
-      for (const entry of watchers) { entry.active = false; entry.token += 1; }
-      watchers.clear();
       mintedReads.clear();
-      releaseWatchStreams();
       notes.dispose();
     });
 
-    const resolveBatch = async (anchorKeys: readonly AnchorKey[], eye: Eye): Promise<PassageReport[]> => {
+    const resolveBatch = async (anchorKeys: readonly AnchorKey[], eye: Look & Pick<Eye, "signal">, judged?: Judged[]): Promise<PassageReport[]> => {
       await notes.ready;
       const fileStates = new Map<FileKey, NoteState>();
       const readState = async (file: FileKey): Promise<NoteState> => {
         const canon = notes.canonical(file, eye), existing = fileStates.get(canon);
         if (existing) return existing;
-        const state = await notes.current(canon, eye);
+        const state = await notes.current(canon, judged ? undefined : eye);
         fileStates.set(canon, state);
         return state;
       };
@@ -162,6 +121,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
         target: ReturnType<typeof shownOf>["target"];
         historyState: HistoryStatus | null;
         lastInfo: GoneLast | null;
+        ended?: Judged["ended"];
       }
 
       const items: Pending[] = [], starts: TrailStart<Place, Version>[] = [], byAnchor = new Map<AnchorKey, Pending>();
@@ -234,6 +194,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
             item.standing = resolved.standing.is === "here" ? { ...resolved.standing, proven: false } : resolved.standing;
             item.target = null;
           } else if (result.is === "ended") {
+            item.ended = { last: result.last, lost: result.lost };
             const meta = versionMeta.get(`${item.state.snapshot.file}|${result.last}`);
             item.lastInfo = { version: result.last, at: meta?.at ?? null, text: meta && result.at ? textAtSpot(meta.tree, result.at) : null };
           } else {
@@ -247,29 +208,29 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           const fate = eye.fate(passages, item.anchor);
           return { anchor: item.anchor, file: null, was: null, choices: [], now: { is: fate === "here" ? "unknown" : fate } };
         }
-        const choices = [...choicesOf(item.row, eye.wrote(passages, item.anchor, "chosen"))];
-        const was = projectWas(item.row);
-        if (item.state?.is !== "here" || !item.standing) {
-          return { anchor: item.anchor, file: item.row.file, was, choices, now: { is: item.state && item.state.is !== "here" ? item.state.is : "unknown" } };
+        const { row, state, standing, target } = item;
+        const choices = choicesOf(row, eye.wrote(passages, row.key, "chosen")), was = projectWas(row);
+        const here = state?.is === "here" ? state.snapshot : null;
+        const now: PassageNow = here && standing ? projectNow(
+          here, standing, target, eye.get(seen, item.anchor), item.historyState, item.lastInfo,
+        ) : { is: state && state.is !== "here" ? state.is : "unknown" };
+        if (judged) {
+          const spot = here && standing ? spotSpan(here.tree, standing) : { at: null, span: null };
+          judged.push({
+            row, waiting: item.historyState === "not-here-yet", ended: item.ended ?? null,
+            shown: { ...spot, standing: standing ? toStanding(standing) : { is: "gone", near: null },
+              target, version: here?.version ?? null, choices, was, now },
+          });
         }
-        const now: PassageNow = projectNow(
-          { file: item.state.snapshot.file, version: item.state.snapshot.version, tree: item.state.snapshot.tree },
-          item.standing, item.target, eye.get(seen, item.anchor), item.historyState, item.lastInfo,
-        );
-        return { anchor: item.anchor, file: item.row.file, was, choices, now };
+        return { anchor: item.anchor, file: row.file, was, choices: [...choices], now };
       });
-    };
-
-    const requireShared = (file: FileKey | null | undefined, refusal: (typeof createAnchor.refuses)["private"], eye: Look) => {
-      if (!file || notes.privacy(file, eye) !== "shared") throw new Refusal("private", refusal);
-      return file;
     };
 
     return {
       operations: {
         importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
         createAnchor(tx, { file, read, anchor }) {
-          requireShared(file, createAnchor.refuses.private, tx.visible);
+          const scope = scopeOf(notes, file, tx.visible, createAnchor.refuses.private);
           const placeFile = fileOfPlace(read.place);
           if (!placeFile || !placeFile.startsWith("file:") || !notes.same(placeFile, file, tx.visible)) {
             throw new Refusal("other-note", createAnchor.refuses["other-note"]);
@@ -289,14 +250,14 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           if (anchor !== undefined) {
             const existing = tx.get(passages, anchor);
             if (existing) {
-              if (existing.file && notes.same(existing.file, file, tx.visible) && sameEvidence(existing.read, read)) return { anchor };
+              if (existing.$.private === scope.private && existing.file && notes.same(existing.file, file, tx.visible) && sameEvidence(existing.read, read)) return { anchor };
               throw new Refusal("taken", createAnchor.refuses.taken);
             }
             if (tx.fate(passages, anchor) !== "unknown") throw new Refusal("taken", createAnchor.refuses.taken);
-            tx.create(passages, { file, read }, { key: anchor });
+            tx.create(passages, { file, read }, { key: anchor, private: scope.private });
             return { anchor };
           }
-          return { anchor: tx.create(passages, { file, read }) };
+          return { anchor: tx.create(passages, { file, read }, { private: scope.private }) };
         },
         getPassage: async ({ anchors: list }, eye) => ({ passages: await resolveBatch(list, eye) }),
         moveAnchor: {
@@ -304,12 +265,12 @@ export function createAnchorModule(options: AnchorOptions = {}) {
             const row = eye.get(passages, anchor);
             if (!row) return { kind: "missing" };
             await notes.ready;
-            const rowFile = requireShared(row.file, moveAnchor.refuses.private, eye);
+            const rowFile = scopeOf(notes, row.file, eye, moveAnchor.refuses.private, row).file;
             if (!to) return { kind: "original", file: rowFile };
             const toFile = fileOfPlace(to.at);
             if (!toFile || !toFile.startsWith("file:")) throw new Refusal("unproven", notSelected.unproven);
             if (!notes.same(toFile, rowFile, eye)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
-            requireShared(toFile, moveAnchor.refuses.private, eye);
+            scopeOf(notes, toFile, eye, moveAnchor.refuses.private, row);
             const snapshot = await notes.snapshotAt(toFile, to.since, eye);
             if (!snapshot) throw new Refusal("stale", notSelected.stale);
             const picked = pick(snapshot.tree, to);
@@ -318,7 +279,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
           do(tx, { anchor }, plan: MovePlan) {
             const live = tx.need(passages, anchor);
-            const liveFile = requireShared(live.file, moveAnchor.refuses.private, tx.visible);
+            const liveFile = scopeOf(notes, live.file, tx.visible, moveAnchor.refuses.private, live).file;
             if (plan.kind === "original") {
               if (!notes.same(plan.file, liveFile, tx.visible)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
               tx.change(passages, anchor, { chosen: null });
@@ -326,43 +287,13 @@ export function createAnchorModule(options: AnchorOptions = {}) {
             }
             if (plan.kind === "chosen") {
               if (!notes.same(plan.file, liveFile, tx.visible)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
-              requireShared(plan.file, moveAnchor.refuses.private, tx.visible);
+              scopeOf(notes, plan.file, tx.visible, moveAnchor.refuses.private, live);
               tx.change(passages, anchor, { chosen: plan.evidence });
             }
           },
         },
-        setSeen: {
-          look: async ({ anchor }) => notes.followedStepOf(anchor),
-          do(tx, { anchor }, local) {
-            if (tx.by.agent || !local) throw new Refusal("not-seen", setSeen.refuses["not-seen"]);
-            const row = tx.need(passages, anchor), basis = row.chosen ?? row.read;
-            if (!basis || local.of !== nameOf({ ...basis, around: basis.around ?? null, span: basis.span ?? null })) {
-              throw new Refusal("not-seen", setSeen.refuses["not-seen"]);
-            }
-            const data = { step: toStoredStep(local), checked: local.version, is: "here" as const, ended: null };
-            if (tx.get(seen, anchor)) tx.change(seen, anchor, data); else tx.create(seen, data, { key: anchor });
-          },
-        },
-        setStep: {
-          async look({ anchor }, eye) {
-            await notes.ready;
-            const row = eye.get(passages, anchor);
-            if (row) requireShared(row.file, setStep.refuses.private, eye);
-            return notes.followedStepOf(anchor);
-          },
-          do(tx, { anchor }, local) {
-            const row = tx.need(passages, anchor);
-            requireShared(row.file, setStep.refuses.private, tx.visible);
-            if (tx.by.agent || !local || !local.sure) throw new Refusal("not-seen", setStep.refuses["not-seen"]);
-            const basis = row.chosen ?? row.read;
-            if (!basis || local.of !== nameOf({ ...basis, around: basis.around ?? null, span: basis.span ?? null })) {
-              throw new Refusal("not-seen", setStep.refuses["not-seen"]);
-            }
-            const stored = toStoredStep(local);
-            if (row.step && JSON.stringify(row.step) === JSON.stringify(stored)) return;
-            tx.change(passages, anchor, { step: stored });
-          },
-        },
+        setSeen: keeper.operation,
+        setStep: sharing.operation,
       },
       gives: {
         "anchor.old-passages": oldPassages(context),
