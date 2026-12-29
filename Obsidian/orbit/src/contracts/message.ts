@@ -228,7 +228,7 @@ export const messageItem = on.item({
     { words: { zh: "{from} 写给 {to}，{state}。", en: "{from} to {to}, {state}." } },
   ],
   parts: {
-    said: on.part({ name: messageFields.said, place: "main", order: 100, as: "text" }),
+    said: on.part({ name: messageFields.said, place: "main", order: 100, as: "text", empty: { zh: "没有补充正文", en: "No additional text" } }),
     about: on.part({ name: messageFields.about, place: "main", order: 200, as: "own" }),
   },
 });

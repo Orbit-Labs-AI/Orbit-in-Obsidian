@@ -13,6 +13,8 @@ import { projectModule } from "../../../src/contracts/project.ts";
 import { createTask, taskModule } from "../../../src/contracts/task.ts";
 import { files, offer, undo, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
+import { messageItem } from "../../../src/contracts/message.ts";
+import { arrange } from "../../../src/modules/detail/rules.ts";
 import { messageItemCode } from "../../../src/modules/message/item.ts";
 import { bodyStart, dayBucket, deriveTitle, recipientsWords, senderWords } from "../../../src/modules/message/words.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -498,4 +500,17 @@ test("openMessages opens for a person and offers for an agent", async () => {
   const { me, agent } = actor(device, world);
   assert.deepEqual((await me(openMessages, {})).out, { shown: "here" });
   assert.equal(opened.length, 1);
+});
+
+test("messageItem arranges the message body part in main so detail renders full text", () => {
+  const arranged = arrange(
+    messageItem,
+    messageItem.parts,
+    { title: "Report", from: "message:1", to: "message:1", at: "2026-12-29T10:00:00.000Z", said: "Full body text", days: "2027-01-28" },
+    new Set(["about"]),
+    () => false,
+    "solo",
+  );
+  assert.ok(arranged.main.includes("said"), `expected said in main parts, got: ${arranged.main.join(", ")}`);
+  assert.ok(arranged.main.includes("about"), `expected about in main parts, got: ${arranged.main.join(", ")}`);
 });

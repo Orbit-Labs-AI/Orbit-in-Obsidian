@@ -349,10 +349,11 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
           icon: "messages-square",
         });
 
-      const foot: Child = filtered.length > 0 && h(FootLine, {}, [
+      const foot: Child = filtered.length > 0 && h(
+        FootLine,
+        {},
         sentence(unreadCount > 0 ? fill(words.shownUnread, { n: filtered.length, unread: unreadCount }) : fill(words.shown, { n: filtered.length }), {}),
-        sentence(words.readOnlyHint, {}, "side"),
-      ]);
+      );
 
       return h(
         Page,
