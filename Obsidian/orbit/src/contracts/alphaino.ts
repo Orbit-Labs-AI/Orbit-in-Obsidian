@@ -262,10 +262,10 @@ export const answerLength = setting({
   },
 });
 export const instructions = setting({
-  id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", level: "main", at: "agents/answers", order: 20,
+  id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", private: true, level: "main", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "每次提问都会把这段说明发给模型。团队成员也能从共享设置记录中读到它，请勿填写私密内容。", en: "The model receives these instructions with every question. In a team, others can read them in the shared settings log. Leave out private details." },
+  what: { zh: "每次提问时发给所选模型。如果以前填过，请在这里重新输入。旧说明不会再使用，但可能仍在团队的共享历史中。", en: "Sent to the selected model with every question. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },
