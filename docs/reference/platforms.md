@@ -147,7 +147,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | `card.refresh` | Refresh link cards in the active note | Tablet, Phone | Another way | the cards are marked, and a tap renews each one |
 | `card.safe-fetch` | Block link card fetches to private addresses | Tablet, Phone | Another way | addresses cannot be checked there, so nothing is loaded without a tap on that card |
 | `card.web` | Web page link cards | Tablet, Phone | Another way | it loads after a tap on the card, and its picture after another |
-| `card.width` | Resize link cards and save width in Markdown | Phone | Another way | Wider and Narrower in the menu, since a card fills the width of a phone |
+| `card.width` | Resize link cards and save width in Markdown | Phone | Another way | Wider and Narrower under Width in the menu, since a card fills the width of a phone |
 | `card.x-article` | X articles, community notes and uncropped media | Tablet, Phone | Another way | each picture loads after a tap |
 | `card.x-fetch` | Fetch X posts without signing in | Tablet, Phone | Another way | one tap makes one request, so the text-only way needs a second tap |
 | `card.x-post` | X post link cards | Tablet, Phone | Another way | the post loads after a tap, and each picture after another |

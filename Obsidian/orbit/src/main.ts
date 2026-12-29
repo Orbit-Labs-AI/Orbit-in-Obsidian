@@ -445,7 +445,7 @@ export default class OrbitPlugin extends Plugin {
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
-      }, guide: shell.host.guide, language: () => shell.host.language.peek() });
+      }, guide: shell.host.guide, language: () => shell.host.language.peek(), whenShown: open => { shell.notice("settings", "config.tab", open); } });
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());

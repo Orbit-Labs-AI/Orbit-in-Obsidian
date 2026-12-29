@@ -12,7 +12,7 @@ export function orbitFullTextOf(place: Element): string | null {
     const sub = belongs?.textContent ?? "";
     return sub ? `${main} ${sub}` : main;
   }
-  const listed = place.closest(".orbit-list-after, .orbit-list-fact, .orbit-thread-passage-text");
+  const listed = place.closest(".orbit-list-words, .orbit-list-after, .orbit-list-fact, .orbit-thread-passage-text");
   if (listed) return listed.textContent;
   const treeCell = place.closest(".orbit-tree-table-cell, .orbit-tree-table-name");
   if (treeCell) {
