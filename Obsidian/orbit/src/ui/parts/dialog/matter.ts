@@ -147,6 +147,7 @@ class Matter<V extends Values> {
   #resumed = false;
   #allowed = false;
   #closingDraft = false;
+  #leftSecret = false;
   readonly #restored: State<boolean>;
   /** The last write took what was typed before it, and more was typed since. */
   readonly #newer = state(false);
@@ -196,7 +197,7 @@ class Matter<V extends Values> {
     this.#closingDraft = true;
     const question = askBeforeLoss(this.#ground, this.form.layer.element, secret, () => {
       if (!unchanged()) return;
-      draft.discard();
+      if (!secret) draft.discard();
       this.#allowed = true;
       go();
     });
@@ -209,6 +210,13 @@ class Matter<V extends Values> {
     const { draft } = this, { home } = this.#ground.host, open = draft.changed.peek() && !draft.busy.peek();
     this.pane = this.returns = null;
     this.#life?.end();
+    this.#leftSecret = false;
+    for (const name of this.spec.secret ?? []) {
+      const field = draft.fields[name];
+      if (!field?.edit.peek()) continue;
+      this.#leftSecret = true;
+      field.drop();
+    }
     draft.flush();
     if (open && reason === "window") { if (this.#ground.win.peek() !== home.win.peek()) toast(home, { key: this.#about, tone: "warn", text: fill(words.elsewhere, { title: this.spec.title }) }); }
     else if (open && reason !== "done") this.#tell(fill(words.unsaved, { where: this.#where() }));
@@ -287,9 +295,9 @@ class Matter<V extends Values> {
   get #about() { return `dialog:${this.spec.key}`; }
 
   #where(): Words {
-    const { draft, spec: { secret = [] } } = this;
+    const { draft } = this;
     if (draft.receipt?.state.peek() === "waiting") return words.pending;
-    return draft.unkept.peek() ? words.unkept : Object.keys(draft.changes()).some(name => secret.includes(name)) ? words.keptButSecret : words.kept;
+    return draft.unkept.peek() ? words.unkept : this.#leftSecret ? words.keptButSecret : words.kept;
   }
 
   /** Said in the corner after it was closed. It stays if the words would be lost with the program. */

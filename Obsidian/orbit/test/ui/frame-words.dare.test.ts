@@ -272,8 +272,13 @@ describe("what survives the end of a field", () => {
     assert.ok(layer.open);
     await discardAndClose(env);
     assert.equal(layer.open, false);
-    assert.equal(form.changed.peek(), false);
-    assert.equal(editor(env).form.fields.title.value, "");
+    assert.equal(form.changed.peek(), true);
+    assert.equal(form.fields.token.value, "");
+    assert.doesNotMatch(env.dom.document.body.textContent ?? "", /not-for-the-device/);
+    const reopened = editor(env).form;
+    assert.equal(reopened.fields.title.value, "personal profile");
+    assert.equal(reopened.fields.token.value, "");
+    assert.doesNotMatch(writes.join("\n"), /not-for-the-device/);
   });
 
   it("if the owner goes before the device answers, the last edit is still written after the first", async t => {
