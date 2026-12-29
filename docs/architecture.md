@@ -33,7 +33,7 @@ To see which modules run, check `src/modules/index.ts`. A feature declaration in
 - No cross-module imports: `npm run check:boundaries` rejects any import from one module folder into another. Shared behavior belongs in `src/contracts/`, `src/shared/`, `src/ui/`, or a declared contribution point.
 - Privacy-checked vault reads: Direct calls to Obsidian read methods (`vault.read`, `vault.cachedRead`, `vault.readBinary`, `vault.adapter.read`, `vault.adapter.readBinary`) are allowed only inside the readers listed in `Obsidian/orbit/scripts/policy.ts`.
 - Desktop isolation: Node.js built-ins and Electron modules are permitted only under `src/platform/desktop/`, which `src/platform/` loads dynamically so mobile type checking (`Obsidian/orbit/tsconfig.mobile.json`) excludes Node types.
-- Build size and notices: `npm run build` writes to `Obsidian/orbit/dist/` unless you specify `--out <dir>`. Run `npm run check:budgets` to check `manifest.json`, `main.js`, and `styles.css` against the limits in `Obsidian/orbit/scripts/build.ts`. Run `npm run check:notices` to verify `THIRD_PARTY_NOTICES.txt`.
+- Build size and notices: `npm run build` writes to `Obsidian/orbit/dist/` unless you specify `--out <dir>`. Run `npm run check:budgets` to build `manifest.json`, `main.js`, and `styles.css`, refuse any other output, and print the size of each part. Run `npm run check:notices` to verify `THIRD_PARTY_NOTICES.txt`.
 
 ## Related pages
 

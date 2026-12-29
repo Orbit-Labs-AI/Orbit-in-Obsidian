@@ -6,11 +6,12 @@ Orbit keeps earlier plugin folders, settings, and shortcuts intact while checkin
 
 ## Before you change over
 
-When Orbit starts, it checks `community-plugins.json` and the active plugins before starting its views or writers. While an installed earlier Orbit plugin is enabled or running, Orbit stays asleep and shows **Orbit is asleep. Check the switch** in the status bar. `obsidian-git` alone does not put Orbit to sleep.
+When Orbit starts, it checks `community-plugins.json` and the active plugins before starting its views or writers. While an installed earlier Orbit plugin is enabled or running, Orbit stays asleep and shows **Orbit is asleep. Check the switch** in the status bar (on a phone, a lasting notice opens the same window). `obsidian-git` alone does not put Orbit to sleep.
 
 1. Click **Orbit is asleep. Check the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
 2. Open **Details** to check **Legacy edition**, **Settings and drafts**, and which sync channels this device uses.
 3. Keep `community-plugins.json` local to each computer. In Obsidian Sync, turn off "Active community plugin list" and check "Installed community plugins".
+4. While Orbit is asleep, **Switch Orbit plugins** is a preview only today: automatic switching inside the dialog is not enabled yet. To wake Orbit, switch the earlier Orbit plugins (including `orbit-sync`) off in Settings → Community plugins first and leave their folders in place.
 
 The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit/store-v1.json`, or `.orbit-personal-v1`) are refused as unsupported. Switching also stops if Obsidian or an earlier plugin has unsaved work or active sync.
 
@@ -18,16 +19,18 @@ The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit
 
 When Orbit starts awake on a computer with earlier plugins installed, it reads `hotkeys.json` once and adds translated Orbit shortcuts without overwriting existing Orbit shortcuts or unrelated plugin shortcuts. It also records which earlier settings and draft files exist on disk without editing or deleting them.
 
-PDF export reads existing `orbit-pdf` settings (`replaceBuiltin` and `customCss`) from `orbit-pdf/data.json`. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.
+PDF export reads your saved layout and format options from `orbit-pdf/data.json` until you save new ones in Orbit. It also uses your earlier choice of PDF export window and your extra PDF CSS until you change or reset each setting in Orbit. Saving a layout does not change either setting. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.
+
+When Orbit is awake in a vault with earlier records, run **Review legacy plugins** to open **Switch Orbit plugins**, press **Check only**, review the counts, and then press **Import records** (or **Stop import** to pause); press **Import old drafts on this device** to recover unsent drafts without overwriting newer ones. Recognized Orbit records in `Orbit/` are also copied once into `Orbit-Ob/` while unrelated notes in `Orbit/` stay untouched, and existing `orbit-decision` and `orbit-choice` blocks keep rendering without rewriting your notes.
 
 ## What needs you
 
-Open **Details** inside **Switch Orbit plugins** to inspect shortcut entries that cannot be moved automatically. Each row names the earlier command and explains where its action lives now or warns when two commands share the same shortcut.
+Open **Details** inside **Switch Orbit plugins** to inspect shortcut entries that cannot be moved automatically. Each row names the earlier command and explains where its action lives now or warns when two commands share the same shortcut. After checking or importing earlier records, open **Needs review** in the same window to inspect unreadable or conflicting items by path and line, and press **Reviewed, leave unchanged** once you have checked one without changing the old file.
 
-When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette and expand **Advanced**. Under **Records from the earlier Personal version** or **Records from before this device was treated as a new one**, choose **I wrote that**, **Not me**, or **Take it back**. That choice changes the display name only and grants no rights.
+When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette. The prompt at the top offers **I wrote that** or **Not me**; under **Advanced**, **Records from the earlier Personal version** and **Records from before this device was treated as a new one** offer **I wrote that** or **Take it back**. That choice changes the display name only and grants no rights.
 
 ## The copy from before
 
-Before Orbit replaces `community-plugins.json` or `hotkeys.json` on a computer, it saves a copy of the original file on that device. Earlier plugin files, settings, and drafts stay in place.
+Before Orbit replaces `community-plugins.json` or `hotkeys.json` on a computer, it saves a copy of the original file on that device. Earlier plugin files, settings, and drafts stay in place. Importing earlier records and copying recognized records from `Orbit/` into `Orbit-Ob/` also leave original files untouched as backups, keep both versions on a conflict, and skip duplicates if run again.
 
 To use the earlier plugins again, enable them in Settings → Community plugins. Orbit pauses automatically. New records stay in `Orbit-Ob/`, but the earlier plugins cannot display them.

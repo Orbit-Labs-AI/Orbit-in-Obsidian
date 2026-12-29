@@ -1,13 +1,9 @@
 @layer orbit.parts {
-  .orbit-dialog[data-dialog="review.ask"] .orbit-dialog-body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+  .orbit-dialog .orbit-picker[data-multiple] + .orbit-date-field ~ .orbit-action-row .orbit-button[data-tone="quiet"] {
+    flex: none;
   }
 
-  .orbit-dialog[data-dialog="review.ask"] .orbit-action-row {
-    margin-block-start: 4px;
-    padding-block-start: 8px;
-    border-block-start: 1px solid var(--orbit-line);
+  .orbit-dialog[data-page] .orbit-picker[data-multiple] + .orbit-date-field ~ .orbit-action-row :is(.orbit-action-row-end, .orbit-button[data-tone="main"]) {
+    flex: 1;
   }
 }

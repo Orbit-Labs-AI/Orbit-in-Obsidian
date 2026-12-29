@@ -29,8 +29,8 @@ const answersIn = (said: unknown, count: number): readonly number[] => {
   return Array.from({ length: count }, (_, index) => score(partOf(answers[`find${index}`]).noul));
 };
 
-export const ranker = (door: () => OwnDoor): Ranker => ({
-  rank: (question, finds, asking) => askOnce(door(), "ranking", asking, model => {
+export const ranker = (door: () => OwnDoor, allowed = () => true): Ranker => ({
+  rank: (question, finds, asking) => askOnce(door(), "ranking", { ...asking, leaves: () => allowed() && asking.leaves() }, model => {
     const api = apiFor("ranking", model);
     return { api, body: api === "rerank" ? { model, query: question, documents: finds }
       : { model, state: { search: question, finds }, questions: Object.fromEntries(finds.map((_, index) => [`find${index}`, helps(index)])) } };
