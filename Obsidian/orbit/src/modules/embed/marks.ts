@@ -1,7 +1,7 @@
 import { sends } from "../../contracts/detail.ts";
 import type { NoteMark, NoteMarkClick, NoteMarkHost, NoteMarksCode } from "../../contracts/editor.ts";
 import { updateLink, type LinkForm, type LinkedNow } from "../../contracts/embed.ts";
-import type { Context, Key, Stop } from "../../kernel/index.ts";
+import type { Context, Key, Stay, Stop } from "../../kernel/index.ts";
 import { findItemLinks, type FoundItemLink } from "../../shared/item-link.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { ActionRow, asWritten, Button, h, popover, screens, sentence, toast, type Child, type Words } from "../../ui/index.ts";
@@ -28,7 +28,10 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
   return {
     watch(host: NoteMarkHost): () => void {
       const ui = context.has(screens) ? context.use(screens) : undefined;
-      const stay = ui ? ui.stay(context.signal) : null;
+      let stay: Stay | null = ui && !ui.whenAttached ? ui.stay(context.signal) : null;
+      let disposed = false;
+      let stopAttached: Stop | undefined;
+      let stopSession: Stop = () => {};
       const itemStops = new Map<Key, Stop>();
       const latest = new Map<Key, LinkedNow>();
       let currentLinks: readonly FoundItemLink[] = [];
@@ -81,14 +84,41 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
         publish();
       };
 
-      const stopChange = host.onChange(() => scan());
-      scan();
-
-      return () => {
-        stopChange();
+      const stopItems = () => {
         for (const stop of itemStops.values()) stop();
         itemStops.clear();
         latest.clear();
+      };
+
+      const stopChange = host.onChange(() => scan());
+      scan();
+
+      if (ui?.whenAttached) {
+        stopAttached = ui.whenAttached(session => {
+          if (disposed || context.signal.aborted || session.aborted) return;
+          stopSession();
+          stay = null;
+          stopItems();
+          const signal = AbortSignal.any([context.signal, session]);
+          const attached = ui.stay(signal);
+          stay = attached;
+          const end = () => {
+            if (disposed || stay !== attached) return;
+            stay = null;
+            stopItems();
+          };
+          signal.addEventListener("abort", end, { once: true });
+          stopSession = () => signal.removeEventListener("abort", end);
+          scan();
+        });
+      }
+
+      return () => {
+        disposed = true;
+        stopAttached?.();
+        stopSession();
+        stopChange();
+        stopItems();
         host.set([], host.version);
       };
     },

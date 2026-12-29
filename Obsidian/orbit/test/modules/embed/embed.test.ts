@@ -18,6 +18,7 @@ import { screens, type Pasted, type PastedAt, type Pasting, type Screens } from 
 import { domHost } from "../../ui/dom-host.ts";
 import { contract, dialogs, files, give, implement, offer, pages, Refusal, type Draw } from "../../../src/kernel/index.ts";
 import { createInserter } from "../../../src/modules/embed/insert.ts";
+import { createEmbedMarks } from "../../../src/modules/embed/marks.ts";
 import type { KnownItems } from "../../../src/modules/embed/known.ts";
 import { apply } from "../../../src/shared/markdown/text.ts";
 import type { Context, Eye, FileInfo, Files, Key, Module, Setup, Stay } from "../../../src/kernel/index.ts";
@@ -261,6 +262,121 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
   assert.equal(marksSeen.at(-1)?.length, 2);
   stopMarks();
   void detailItems;
+});
+
+test("embed.marks waits for shell attachment before staying and releases item watches on detach", { tags: ["embed.link"] }, () => {
+  const text = "See [Old title](obsidian://orbit?task=t1)";
+  function harness() {
+    let attached = false;
+    let attachRun: ((session: AbortSignal) => void) | undefined;
+    let stays = 0, unsubscribed = 0, changeListeners = 0, changeStops = 0;
+    const watched: Key[] = [], stopped: Key[] = [], marksSeen: (readonly NoteMark[])[] = [];
+    const ui = {
+      stay: (_signal: AbortSignal): Stay => {
+        stays++;
+        if (!attached) throw new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
+        return {} as Stay;
+      },
+      whenAttached(run: (session: AbortSignal) => void) {
+        attachRun = run;
+        return () => { unsubscribed++; };
+      },
+    } as unknown as Screens;
+    const known = {
+      describe: (item: Key, now: LinkedNow) => ({
+        item, now,
+        title: now.is === "here" || now.is === "deleted" ? now.title : "",
+        state: null, says: null, is: now.is,
+      }),
+      watch: (item: Key, _stay: Stay, show: (now: LinkedNow) => void) => {
+        watched.push(item);
+        show({ is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] });
+        return () => { stopped.push(item); };
+      },
+    } as unknown as KnownItems;
+    const abort = new AbortController();
+    const context = {
+      signal: abort.signal,
+      has: (service: unknown) => service === screens,
+      use: () => ui,
+      say: (words: { en: string }) => words.en,
+    } as unknown as Context;
+    const host: NoteMarkHost = {
+      note: "Plan.md", pane: "p1", mode: "live",
+      length: text.length,
+      version: Symbol("v"),
+      set: marks => { marksSeen.push(marks); return true; },
+      slice: (from, to) => text.slice(from, to),
+      visible: () => [{ from: 0, to: text.length }],
+      rectOf: () => null,
+      scrollTo: () => {},
+      onViewport: () => () => {},
+      onChange: () => {
+        changeListeners++;
+        return () => { changeListeners--; changeStops++; };
+      },
+    };
+    return {
+      code: createEmbedMarks(context, known),
+      host, marksSeen, watched, stopped,
+      get stays() { return stays; },
+      get unsubscribed() { return unsubscribed; },
+      get changeListeners() { return changeListeners; },
+      get changeStops() { return changeStops; },
+      attach(session: AbortSignal) { attached = true; attachRun?.(session); },
+      fire(session: AbortSignal) { attachRun?.(session); },
+    };
+  }
+
+  const before = harness();
+  const stopBefore = before.code.watch(before.host);
+  assert.equal(before.stays, 0);
+  assert.equal(before.watched.length, 0);
+  assert.equal(before.marksSeen.at(-1)?.length, 1);
+  assert.equal(before.marksSeen.at(-1)![0]!.label, "Old title");
+  assert.equal(before.marksSeen.at(-1)![0]!.tone, "muted");
+  const session = new AbortController();
+  before.attach(session.signal);
+  assert.equal(before.stays, 1);
+  assert.deepEqual(before.watched, ["task:t1"]);
+  assert.equal(before.marksSeen.at(-1)![0]!.label, "Ship release");
+  assert.equal(before.marksSeen.at(-1)![0]!.tone, "chip");
+  session.abort();
+  assert.deepEqual(before.stopped, ["task:t1"]);
+  stopBefore();
+  assert.equal(before.unsubscribed, 1);
+  assert.equal(before.changeListeners, 0);
+  assert.equal(before.changeStops, 1);
+  assert.deepEqual(before.marksSeen.at(-1), []);
+
+  const early = harness();
+  const stopEarly = early.code.watch(early.host);
+  stopEarly();
+  assert.equal(early.unsubscribed, 1);
+  assert.deepEqual(early.marksSeen.at(-1), []);
+  early.fire(new AbortController().signal);
+  assert.equal(early.stays, 0);
+  assert.equal(early.watched.length, 0);
+
+  const aborted = harness();
+  const stopAborted = aborted.code.watch(aborted.host);
+  const ended = new AbortController();
+  ended.abort();
+  aborted.fire(ended.signal);
+  assert.equal(aborted.stays, 0);
+  assert.equal(aborted.watched.length, 0);
+  stopAborted();
+
+  const attached = harness();
+  const stopAttached = attached.code.watch(attached.host);
+  const live = new AbortController();
+  attached.attach(live.signal);
+  assert.deepEqual(attached.watched, ["task:t1"]);
+  stopAttached();
+  assert.deepEqual(attached.stopped, ["task:t1"]);
+  assert.equal(attached.unsubscribed, 1);
+  assert.equal(attached.changeStops, 1);
+  assert.deepEqual(attached.marksSeen.at(-1), []);
 });
 
 test("inserting an item respects block IDs and refuses code or a note changed during lookup", { tags: ["embed.insert"] }, async () => {
