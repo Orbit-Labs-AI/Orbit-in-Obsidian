@@ -6,6 +6,23 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { strayTags, taggedFeatures } from "./features.ts";
 
+test("a feature points to each case that names it, not to a string, a duplicate tag or a different test", () => {
+  const source = [
+    'const example = "tags: [\'demo.fake\']";',
+    'test("first", { tags: ["demo.one", "DEMO.ONE"] }, () => {});',
+    'it.skip("later",',
+    '  { tags: ["demo.one"] }, () => {});',
+    'test({ tags: ["demo.two"], todo: "fix" }, () => {});',
+    'test(choose(), { tags: ["demo.one"] }, () => {});',
+  ].join("\n");
+  const cases: string[] = [];
+  const ids = taggedFeatures(source, ({ id, line, title, held }) => {
+    cases.push([id, line, title, held].join(":"));
+  });
+  assert.deepEqual(ids, ["demo.one", "demo.two"]);
+  assert.deepEqual(cases, ["demo.one:2:first:false", "demo.one:3:later:true", "demo.two:5::true", "demo.one:6::false"]);
+});
+
 test("reads literal tags from test, it, describe, suite, subtests, modifiers, and options-first calls", () => {
   const source = [
     'test("plain", { tags: ["demo.zeta", "demo.alpha"] }, () => {});',

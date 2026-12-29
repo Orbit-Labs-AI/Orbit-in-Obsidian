@@ -67,8 +67,8 @@ test("the old board address keeps the task, decision, review or member it named,
   assert.deepEqual(read({ choice: "b" }, "solo"), { open: "item", item: "decision:b" });
   assert.deepEqual(read({ decision: "c" }, "team"), { open: "item", item: "decision:c" });
   assert.deepEqual(read({ review: "Notes/A.md" }, "solo"), { open: "review", path: "Notes/A.md" });
-  assert.deepEqual(read({ panel: "tasks", member: "amy" }, "team"), { open: "board", view: JSON.stringify({ filters: { concerns: ["gh-amy"] } }) });
-  assert.deepEqual(read({ panel: "tasks", member: "@Alice" }, "team"), { open: "board", view: JSON.stringify({ filters: { concerns: ["gh-alice"] } }) });
+  assert.deepEqual(read({ panel: "tasks", member: "amy" }, "team"), { open: "board", person: "gh-amy" });
+  assert.deepEqual(read({ panel: "tasks", member: "@Alice" }, "team"), { open: "board", person: "gh-alice" });
   assert.deepEqual(read({ panel: "tasks", task: "abc" }, "team"), { open: "item", item: "task:abc" });
   assert.deepEqual(read({ task: "a", choice: "b" }, "solo"), { open: "item", item: "task:a" });
   assert.deepEqual(read({ panel: "tasks", review: "Notes/A.md" }, "solo"), { open: "review", path: "Notes/A.md" });
@@ -297,8 +297,9 @@ test("old review links go through module review guards without overwriting the a
   await teamWorld.finish(teamOrbit.still());
   const { out: { tasks: [createdTask] } } = await teamWorld.finish(teamOrbit.me.call(createTask, { title: "Alice work" }));
   await teamWorld.finish(teamOrbit.me.call(assignTask, { tasks: [createdTask!], add: [{ to: "person", person: "gh-alice" }] }));
-  const teamView = JSON.parse(boardLink.data.readOld!({ member: "alice", panel: "tasks" }, "team")!.view!);
-  const { out: listed } = await teamWorld.finish(teamOrbit.me.call(listBoard, { view: teamView }));
+  const teamOld = boardLink.data.readOld!({ member: "alice", panel: "tasks" }, "team")!;
+  assert.deepEqual(teamOld, { open: "board", person: "gh-alice" });
+  const { out: listed } = await teamWorld.finish(teamOrbit.me.call(listBoard, { view: { filters: { concerns: [teamOld.person!] } } }));
   assert.equal(listed.count, 1);
 });
 
