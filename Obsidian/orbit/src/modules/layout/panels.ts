@@ -1,3 +1,4 @@
+import { noteTitle as pageName, withoutMarkdownExtension } from "../../shared/path.ts";
 import type { StartupEntry } from "../../contracts/layout.ts";
 import type { ViewData } from "../../kernel/index.ts";
 import { viewType, type SketchPanel, type SketchSide, type Words } from "../../ui/index.ts";
@@ -40,7 +41,6 @@ export function panelsOf(side: unknown): readonly (readonly Panel[])[] {
 }
 
 const written = (text: string): Words => [text, text];
-const pageName = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "");
 
 /** Draws both sidebars as they would be, beside what stands there now. */
 export function sketchOf(now: { readonly left: unknown; readonly right: unknown }, then: { readonly left: unknown; readonly right: unknown }, naming: Naming): { readonly left: SketchSide; readonly right: SketchSide } {
@@ -76,7 +76,7 @@ const MOST_NOTES = 8;
 export function notesOf(paths: readonly string[], open: ReadonlySet<string>, naming: Naming): readonly SketchPanel[] {
   const names = paths.map(pageName), twice = new Set(names.filter((name, index) => names.indexOf(name) !== index));
   const rows = paths.map((path, index): SketchPanel => ({
-    name: written(twice.has(names[index]!) ? path.replace(/\.md$/i, "") : names[index]!),
+    name: written(twice.has(names[index]!) ? withoutMarkdownExtension(path) : names[index]!),
     ...(naming.has(path) ? open.has(path) ? {} : { is: "new" as const } : { is: "missing" as const }),
   }));
   const rest = rows.length - MOST_NOTES;

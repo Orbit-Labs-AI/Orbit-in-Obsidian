@@ -1,18 +1,17 @@
-import { createElement, createRef } from "preact";
+import { createElement } from "preact";
+import { ChartCursor } from "../../chart-cursor.ts";
+import { binDateBars, type BarItem } from "../../chart-dates.ts";
+import { chartFrame } from "../../chart-frame.ts";
 import {
-  binDateBars,
   clamp,
-  createTextMeasurer,
   formatTicks,
   formatValue,
   niceScale,
   pickXTicks,
-  readChartFont,
   round1,
   SERIES_TONES,
   toneVar,
   wrapText,
-  type ChartFont,
   type ChartTone,
   type ValueFormat,
 } from "../../charts.ts";
@@ -20,25 +19,8 @@ import { component, state, type Child } from "../../component.ts";
 import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
-import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-export type BarPart = {
-  readonly id: string;
-  readonly name: Words;
-  readonly value: number;
-  readonly tone?: ChartTone;
-};
-
-export type BarItem = {
-  readonly id: string;
-  readonly label: Words;
-  readonly short?: Words;
-  readonly value: number;
-  readonly share?: number;
-  readonly tone?: ChartTone;
-  readonly parts?: readonly BarPart[];
-  readonly date?: string;
-};
+export type { BarItem, BarPart } from "../../chart-dates.ts";
 
 const PAD_RIGHT = 12;
 const WORDS = {
@@ -121,76 +103,9 @@ export const BarChart = component({
     frozen: ["静态导出", "Frozen export"],
   },
 }, ui => {
-  const root = createRef<HTMLElement>();
-  const width = state(520);
-  const font = state<ChartFont>({ px: 13, family: "sans-serif" });
-  const active = state<number | null>(null);
+  const frame = chartFrame(ui, 520);
+  const cursor = new ChartCursor();
   const expanded = state(false);
-  const tableMode = state(false);
-  let watching: Element | null = null;
-  let stopSize: (() => void) | null = null;
-  let currentBars: readonly BarItem[] = [];
-
-  const syncFont = (el: Element) => {
-    const next = readChartFont(el);
-    const cur = font.peek();
-    if (Math.abs(next.px - cur.px) > 0.05 || next.family !== cur.family) font.value = next;
-  };
-
-  ui.drawn(() => {
-    const el = root.current;
-    if (!el) return;
-    syncFont(el);
-    if (el === watching) return;
-    stopSize?.();
-    watching = el;
-    const measured = Math.round(el.getBoundingClientRect().width);
-    if (measured > 0) width.value = measured;
-    stopSize = ui.life.size(el, size => {
-      syncFont(el);
-      const next = Math.round(size.width);
-      if (next > 0 && Math.abs(next - width.peek()) > 2) width.value = next;
-    });
-  });
-
-  const pickAt = (index: number, list: readonly BarItem[] = currentBars) => {
-    const { onPick } = ui.props.peek();
-    const item = list[index];
-    if (item && onPick) onPick(item, index);
-  };
-
-  const startColIndex = (list: readonly BarItem[]) => {
-    if (!list.length) return null;
-    const { selected } = ui.props.peek();
-    if (selected) {
-      const found = list.findIndex(item => item.id === selected);
-      if (found >= 0) return found;
-    }
-    return 0;
-  };
-
-  const onColKey = (event: KeyboardEvent) => {
-    if (composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const { frozen } = ui.props.peek();
-    const count = currentBars.length;
-    if (frozen || count === 0) return;
-    const cur = active.peek() ?? startColIndex(currentBars) ?? 0;
-    let next: number | null = null;
-    if (event.key === "ArrowLeft") next = clamp(cur - 1, 0, count - 1);
-    else if (event.key === "ArrowRight") next = clamp(cur + 1, 0, count - 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = count - 1;
-    else if (event.key === "Enter") { event.preventDefault(); active.value = cur; pickAt(cur); return; }
-    else return;
-    event.preventDefault();
-    active.value = next;
-  };
-
-  const onColFocus = () => {
-    const { frozen } = ui.props.peek();
-    if (frozen || !currentBars.length) return;
-    if (active.peek() === null) active.value = startColIndex(currentBars);
-  };
 
   const onRowKey = (event: KeyboardEvent, index: number, visibleCount: number) => {
     if (composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -201,16 +116,13 @@ export const BarChart = component({
     else if (event.key === "End") next = visibleCount - 1;
     else return;
     event.preventDefault();
-    active.value = next;
-    const items = root.current?.querySelectorAll<HTMLElement>("[data-bar-row]");
+    cursor.move(next);
+    const items = frame.root.current?.querySelectorAll<HTMLElement>("[data-bar-row]");
     items?.[next]?.focus();
   };
 
   return ({ title, unit, format, bars, orientation, selected, limit, loading, frozen, empty, onPick }) => {
     const lang = ui.host.language.value;
-    const curFont = font.value;
-    const fontPx = curFont.px;
-    const measure = createTextMeasurer(root.current, curFont);
     const fmtOpts = format ? { format } : {};
     const fmtVal = (v: number | null | undefined, compactNum = false) => formatValue(v, lang, { compact: compactNum, ...fmtOpts });
 
@@ -265,9 +177,8 @@ export const BarChart = component({
     let groupedBy: "week" | "month" | null = null;
     let verticalBlock: Child = null;
 
-    if (orientation === "vertical" && hasData && !loading && !(tableMode.value && !frozen)) {
-      const boxW = Math.max(160, Math.min(width.value, 960));
-      const compact = boxW < 440;
+    if (orientation === "vertical" && hasData && !loading && !(frame.table && !frozen)) {
+      const { boxW, compact, fontPx, measure } = frame.metrics();
       const prelimExtents = clean.map(itemExtents);
       const prelimScale = niceScale(Math.min(0, ...prelimExtents.map(e => e.neg)), Math.max(0, ...prelimExtents.map(e => e.pos)), { count: 4, fromZero: true });
       const prelimY = formatTicks(prelimScale.ticks, prelimScale.step, lang, { compact: true, ...fmtOpts });
@@ -288,7 +199,6 @@ export const BarChart = component({
           }
         }
       }
-      currentBars = plotted;
 
       const n = plotted.length;
       const extents = plotted.map(itemExtents);
@@ -333,7 +243,7 @@ export const BarChart = component({
       const svgH = padTop + plotH + padBottom;
       const firstTickY = round1(padTop + plotH + Math.ceil(fontPx * 1.05) + 4);
 
-      const idx = active.value !== null && active.value < n ? active.value : null;
+      const idx = cursor.index(n);
       const shownItem = idx !== null ? plotted[idx] : null;
       const plottedTotal = plotted.reduce((sum, item) => sum + item.value, 0);
 
@@ -342,12 +252,6 @@ export const BarChart = component({
         if (rect.width <= 0) return 0;
         const localX = ((clientX - rect.left) / rect.width) * svgW;
         return clamp(Math.floor((localX - padLeft) / Math.max(0.5, band)), 0, n - 1);
-      };
-
-      const scrub = (event: PointerEvent) => {
-        if (frozen) return;
-        if (event.type === "pointermove" && event.pointerType !== "mouse" && event.buttons === 0 && event.pointerType !== "touch") return;
-        active.value = hitIndex(event.currentTarget as Element, event.clientX);
       };
 
       const shownShare = (item: BarItem): string | null => {
@@ -371,21 +275,11 @@ export const BarChart = component({
         createElement("div", {
           ...ui.at("plot", { scroll: needsScroll }),
           role: "img",
-          tabIndex: frozen ? undefined : 0,
           "aria-labelledby": ui.id("title"),
-          onKeyDown: onColKey,
-          onFocus: onColFocus,
-          onPointerMove: frozen ? undefined : scrub,
-          onPointerDown: frozen ? undefined : scrub,
-          onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") active.value = null; },
-          onBlur: frozen ? undefined : () => { active.value = null; },
-          onClick: frozen ? undefined : (event: MouseEvent) => {
-            const hit = event.detail > 0 ? hitIndex(event.currentTarget as Element, event.clientX) : (active.peek() ?? startColIndex(plotted));
-            if (hit !== null) {
-              active.value = hit;
-              if (onPick) pickAt(hit, plotted);
-            }
-          },
+          ...cursor.controls({
+            items: plotted, frozen, hit: hitIndex, pick: onPick,
+            start: () => selected ? Math.max(0, plotted.findIndex(item => item.id === selected)) : 0,
+          }),
         },
         createElement("svg", {
           ...ui.at("svg"),
@@ -463,8 +357,6 @@ export const BarChart = component({
                 class: "orbit-bar-chart-tick",
               }, tick.text))))),
       ];
-    } else {
-      currentBars = clean;
     }
 
     const renderHorizontal = () => {
@@ -527,7 +419,7 @@ export const BarChart = component({
                     ...ui.at("row-btn", { selected: isSelected }),
                     "data-bar-row": "",
                     "aria-pressed": isSelected ? "true" : undefined,
-                    onClick: () => pickAt(idx, clean),
+                    onClick: () => onPick?.(item, idx),
                     onKeyDown: (event: KeyboardEvent) => onRowKey(event, idx, shown.length),
                   }, ...content)
                 : createElement("div", {
@@ -549,27 +441,17 @@ export const BarChart = component({
     const unitLine = unit && groupWord ? `${ui.say(unit)} · ${groupWord}` : unit ? ui.say(unit) : groupWord;
 
     return createElement("section", {
-      ...ui.at(undefined, { orientation, loading, empty: !loading && !hasData, frozen, table: tableMode.value }),
-      ref: root,
+      ...ui.at(undefined, { orientation, loading, empty: !loading && !hasData, frozen, table: frame.table }),
+      ref: frame.root,
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
-      createElement("header", ui.at("head"),
-        createElement("div", ui.at("titles"),
-          createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-          unitLine && createElement("p", ui.at("unit"), unitLine)),
-        !frozen && !loading && hasData && createElement("div", ui.at("tools"),
-          createElement(UnfoldingAction, {
-            icon: "table-2",
-            label: tableMode.value ? WORDS.asChart : WORDS.asTable,
-            pressed: tableMode.value,
-            onPress: () => { tableMode.value = !tableMode.value; },
-          }))),
+      frame.header(title, unitLine ? createElement("p", ui.at("unit"), unitLine) : null, !frozen && !loading && hasData),
       loading
         ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
         : !hasData
           ? createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty))
-          : tableMode.value && !frozen
+          : frame.table && !frozen
             ? renderTable()
             : orientation === "vertical"
               ? verticalBlock

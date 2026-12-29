@@ -101,6 +101,11 @@
     font-size: var(--font-ui-small);
     cursor: pointer;
   }
+  .orbit-suggest-way-step {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .orbit-suggest-way::before {
     content: "\2039";
   }
@@ -371,6 +376,10 @@
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
   }
+  .orbit-note-mark-line[data-orbit-tone="muted"] {
+    outline: 1px dotted var(--text-faint);
+    outline-offset: -1px;
+  }
   .orbit-note-mark-line[data-orbit-tone="active"] {
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   }
@@ -402,21 +411,31 @@
   }
   .orbit-note-mark-badge {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
+    display: inline-block !important;
+    height: auto !important;
     margin-inline-start: 4px;
-    padding: 0 6px;
-    min-height: 20px;
+    padding: 0 6px !important;
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--button-radius);
     background: var(--background-primary);
     color: var(--text-muted);
     font-family: var(--font-interface);
-    font-size: var(--font-ui-smaller);
+    font-size: min(var(--font-ui-smaller), 0.75em) !important;
     line-height: var(--line-height-normal);
     vertical-align: baseline;
     cursor: pointer;
+  }
+  .orbit-note-mark-badge-icon svg {
+    width: 1em !important;
+    height: 1em !important;
+    vertical-align: -0.125em;
+    margin-inline-end: 0.25em;
+  }
+  .orbit-note-mark-badge::after {
+    content: attr(data-orbit-text);
+  }
+  .orbit-note-mark-badge[data-orbit-label]::after {
+    content: attr(data-orbit-text) / attr(data-orbit-label);
   }
   .orbit-note-mark-badge:hover {
     border-color: var(--background-modifier-border-hover);

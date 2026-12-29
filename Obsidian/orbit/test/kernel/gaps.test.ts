@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
@@ -158,6 +158,7 @@ test("declarations carry stable register kinds, own way IDs, bilingual collectio
   const cmdDefault = command(act);
   const cmdWider = command(act, { id: "sample.wider", input: { delta: 5 }, name: zh("Wider", "调宽"), replaces: ["team/orbit-identity/command/text-width-wider"] });
   const cmdNarrower = command(act, { id: "sample.narrower", input: { delta: -5 }, name: zh("Narrower", "调窄"), replaces: ["team/orbit-identity/command/text-width-narrower"] });
+  throws(() => way("link", act, { id: "sample.send" }), /only open a read operation/);
   const linkWay = way("link", readOp, { id: "sample.open", replaces: ["team/orbit-board/link/task"] });
   const menuWay = way("menu", act, { id: "sample.menu", at: "note", group: "change", order: 10 });
   const ribbonWay = way("ribbon", act, { id: "sample.ribbon", icon: "sliders", order: 20 });

@@ -5,24 +5,29 @@ import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
 import { listView } from "./list.ts";
 import { page } from "./page.ts";
+import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
+import { decisionReferences } from "./reference.ts";
 import { alarms } from "./poll.ts";
 import { waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
-export default implement(decisionModule, context => ({
-  alarms: alarms(context),
-  operations: {
-    ...writes(context.device, context.workspace.kind === "team"), ...reads(context),
-    async openDecisions(_, { by }) {
-      const ui = context.use(screens), open = () => ui.open(decisionList);
-      if (!by.agent) { await open(); return { shown: "here" }; }
-      toast(ui.here, { key: "decision.open", text: ["Agent 想打开决策列表", "Your agent wants to show you the decisions"], action: { label: ["打开决策", "Open decisions"], onPress: open }, lasting: true });
-      return { shown: "offered" };
+export default implement(decisionModule, context => {
+  const receipts = new ProposalReads();
+  return {
+    alarms: alarms(context),
+    operations: {
+      ...writes(context, receipts), ...reads(context, receipts),
+      async openDecisions(_, { by }) {
+        const ui = context.use(screens), open = () => ui.open(decisionList);
+        if (!by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "decision.open", text: ["Agent 想打开决策列表", "Your agent wants to show you the decisions"], action: { label: ["打开决策", "Open decisions"], onPress: open }, lasting: true });
+        return { shown: "offered" };
+      },
     },
-  },
-  gives: {
-    "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView,
-    "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
-  },
-}));
+    gives: {
+      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts), "decision.list": listView,
+      "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
+    },
+  };
+});

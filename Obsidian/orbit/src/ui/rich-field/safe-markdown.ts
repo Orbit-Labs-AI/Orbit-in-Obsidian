@@ -200,6 +200,7 @@ export function safeUrl(
   if (options.vaultMedia && upperTag === "IMG" && lowerAttr === "src" && VAULT_MEDIA_SCHEME.test(decoded)) {
     return true;
   }
+  if (upperTag === "A" && STRICT_LINK_ATTRS.has(lowerAttr) && decoded === value && /^obsidian:\/\/orbit\?/.test(value)) return true;
   if (decoded.startsWith("//") || decoded.startsWith("\\\\")) return false;
   const m = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
   if (!m) return true;
@@ -339,7 +340,7 @@ function sanitizeStrictNode(node: Element, tag: string, vaultMedia: boolean): bo
       node.removeAttribute(attr.name);
     } else if (STRICT_LINK_ATTRS.has(name)) {
       const scheme = urlScheme(attr.value);
-      if (scheme && !ALLOWED_PROTOCOLS.has(scheme)) {
+      if (scheme && !safeUrl(attr.value, name, tag)) {
         node.removeAttribute(attr.name);
         if (tag === "A") {
           for (const k of ["href", "data-href", "target"]) node.removeAttribute(k);
