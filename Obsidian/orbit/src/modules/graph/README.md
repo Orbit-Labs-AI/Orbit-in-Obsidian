@@ -22,7 +22,9 @@ Gives every view and agent one reading of task relations, readiness, deciding ch
 | `says.ts` | Maps reading `Issue` records to contract `Fault` objects, deterministic loop cuts and bilingual sentences |
 | `ties.ts` | Relation checks, loop refusals and `task.update` / `task.move` actions |
 | `seat.ts` | Shared `Read` and board `LayoutSeat` types for graph layouts |
-| `map/arrange.ts` | Pure `goalsOf`, `arrangeMap` and `faultsOf` arrangement over `GraphRead` |
+| `map/prepare.ts` | Cached per-`GraphRead` structural index, way collection, critical-chain builder and working-day durations |
+| `map/place.ts` | Pure grid-row placement and crossing-minimization solver (`RowPlacer` / `placeRows`) |
+| `map/arrange.ts` | Pure `goalsOf`, `arrangeMap` and `faultsOf` arrangement over `Prepared` and `placeRows` |
 | `map/open.ts` | Device-kept goal, parent trail, chosen task state and standalone task count |
 | `map/sentence.ts` | Empty-state explanations when no relations exist or only loops remain |
 | `map/explain.ts` | Pure `describeTask` query and `TaskExplanation` component for the chosen card |
