@@ -142,6 +142,7 @@ export interface Screens {
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
+  visible?(view: Given<Draw, "view">): boolean;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
