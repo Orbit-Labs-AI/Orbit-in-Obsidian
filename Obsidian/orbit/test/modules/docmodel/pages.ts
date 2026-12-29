@@ -160,7 +160,7 @@ export class MemoryPages implements Pages {
 
 export function notesOn(pages: MemoryPages, { guards = [], stop = new AbortController() }: { guards?: readonly Guard[]; stop?: AbortController } = {}) {
   return new Notes({
-    pages, signal: stop.signal, guards: () => guards, exists: path => pages.files.has(path), disk: async path => pages.files.get(path)!, keyOf: () => null,
+    pages, signal: stop.signal, guards: () => guards, exists: path => pages.files.has(path), disk: async path => pages.files.get(path)!,
     lost: "It has no home.", soon: (_, run) => queueMicrotask(run), mount: () => { throw new Error("There is no window here.") },
     intents: { get: key => pages.intents.get(key), async set(key, intent) { pages.meanwhile("kept", intent.path); await null; pages.intents.set(key, intent) }, async drop(key) { await null; pages.intents.delete(key) } },
   })

@@ -2,7 +2,7 @@
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
-export { screens, type Host, type Screens } from "./host.ts";
+export { modOf, screens, viewType, type Host, type ModKey, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
 export { linkAddress, readLink } from "./shell/links.ts";
 export { Life, type End } from "./life.ts";
@@ -27,7 +27,7 @@ export { Diagram, type DiagramError } from "./parts/diagram/diagram.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
 export { Diff } from "./parts/diff/diff.ts";
 export { applyDecisions, type Decision, type Passage } from "./parts/diff/engine.ts";
-export { Disclosure } from "./parts/disclosure/disclosure.ts";
+export { Disclosure, type Fold, type Opened } from "./parts/disclosure/disclosure.ts";
 export { columns, type ColumnsProps, type Lane, type Widths } from "./parts/columns/columns.ts";
 export { describedOf, Field, FieldContext, fieldIds, type FieldIds, type FieldPlace, type ForeignEdit } from "./field/index.ts";
 export { EditableWord, type Change, type SlipAction } from "./parts/editable-word/editable-word.ts";
@@ -69,6 +69,7 @@ export { TrendChart, type TrendPoint, type TrendSeries } from "./parts/trend-cha
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { WindowSample, type WindowColors } from "./parts/window-sample/window-sample.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+export { WindowSketch, type SketchPanel, type SketchSide } from "./parts/window-sketch/window-sketch.ts";
 export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
