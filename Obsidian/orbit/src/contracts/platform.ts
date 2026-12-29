@@ -92,6 +92,13 @@ export const platformSupport = {
       zh: "在这里使用联网智能体，或请自己的电脑运行外部程序。",
     } } },
   },
+  vaultHistory: {
+    feature: "metrics.git-word-delta", name: { en: "Word counts from Git history", zh: "Git 历史字数统计" },
+    platforms: { mobile: { kind: "another way", says: {
+      en: "Your computer counts the words changed in Git history. The results sync here with your other records.",
+      zh: "你的电脑会根据 Git 历史统计修改字数。结果会随其他记录同步到这里。",
+    } } },
+  },
   git: {
     feature: "sync.method-choice", name: { en: "Git backup", zh: "Git 备份" },
     platforms: { mobile: { kind: "another way", says: {
