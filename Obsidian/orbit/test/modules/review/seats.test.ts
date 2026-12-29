@@ -225,3 +225,21 @@ test("only people whose approval can fill a waiting seat change the turn and the
   await assert.rejects(world.finish(a.orbit.me.call(updateReview, { path: plan, seats: [{ role: "Development", count: 1, people: ["bob", "carol"] }, { role: "Maintenance", count: 1, people: ["bob", "carol"] }] }, { press: a.orbit.press() })), { code: "answered" });
   await assert.rejects(world.finish(a.orbit.me.call(reopenReview, { path: plan }, { press: a.orbit.press() })), { code: "not-approved" });
 });
+
+test("maintainers fill a maintainer seat only when they are not the submitter, and seats can change before an answer", { tags: ["review.several", "review.new-reviewer", "review.approve"] }, async t => {
+  const { world, a, members, check } = await seating(t);
+  Object.assign(members.find(one => one.key === "alice")!, { maintains: true });
+  const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Maintenance", count: 1, maintainers: true }, { role: "Development", count: 2, people: ["bob", "carol", "dan"] }] }))).out;
+  let now = await check(a.orbit);
+  assert.deepEqual(now.seats.map(one => one.waiting), [["keeper"], ["bob", "carol", "dan"]]);
+  assert.ok(!now.turn.includes("alice"));
+  await assert.rejects(world.finish(a.orbit.me.call(approveReview, { path: plan, version }, { press: a.orbit.press() })), { code: "self-review" });
+  await world.finish(a.orbit.me.call(updateReview, { path: plan, seats: [{ role: "Maintenance", count: 1, maintainers: true }, { role: "Development", count: 1, people: ["bob"] }] }, { press: a.orbit.press() }));
+  now = await check(a.orbit);
+  assert.deepEqual(now.seats.map(one => one.waiting), [["keeper"], ["bob"]]);
+  await world.finish(a.orbit.as({ person: "keeper" }, "window").call(approveReview, { path: plan, version }, { press: a.orbit.press() }));
+  await world.finish(a.orbit.as({ person: "bob" }, "window").call(approveReview, { path: plan, version }, { press: a.orbit.press() }));
+  now = await check(a.orbit);
+  assert.equal(now.state, "approved");
+  assert.deepEqual(now.seats.map(one => one.filled), [["keeper"], ["bob"]]);
+});
