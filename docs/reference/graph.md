@@ -50,6 +50,40 @@ Finds tasks that wait for each other, days in the wrong order, prerequisites tha
 }
 ```
 
+### Export to a canvas (`graph.create-canvas`)
+
+Writes the chosen tasks and other items with their notes and prerequisites into a new Obsidian canvas. It never overwrites a file, and what is changed there doesn't come back into the tasks.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `files` |
+| Feature | `graph.canvas-export` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `items` | `array<string (<= 400)> (<= 200)` | Yes | Which of what the board shows, 200 at most |
+| `name` | `string (<= 160)` | Yes | Name of the canvas |
+| `folder` | `string (<= 400)` | No | In which folder; without it where new notes go |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1000)` | Yes | — |
+| `left` | `array<string (<= 400)> (<= 200)` | Yes | Those that only you can see, which were left out |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-written` | It could not be written; try again |
+| `nothing` | Choose at least one |
+| `private` | Only you can see these, so they can't go into a file that others read |
+| `unnamed` | It needs a name |
+
 ### Explain what comes before and after a task (`graph.explain`)
 
 Says whether a task can begin, what it waits for and where that begins, what it frees, to which goal it leads and what contradicts itself.
@@ -135,6 +169,34 @@ What can be done now, also what is under way and what awaits acceptance, the mos
 }
 ```
 
+### Read where the cards lie (`graph.list-places`)
+
+Where people have put the cards of Free arrangement; those that nobody has moved are left out.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `graph.positions` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cards` | `array<object> (<= 10000)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
 ### List the steps to a goal (`graph.list-steps`)
 
 The chain that decides when a goal is reached, from what can be done now to the last step; without a goal, the longest one.
@@ -171,3 +233,26 @@ The chain that decides when a goal is reached, from what can be done now to the 
   "input": {}
 }
 ```
+
+### Move plane cards (`graph.move-card`)
+
+Puts cards of Free arrangement into a new place, for everybody in the team. Say where you saw them: a card that somebody else has moved meanwhile stays where they put it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `graph.positions` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cards` | `array<object> (<= 10000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `moved` | `integer (0..10000)` | Yes | — |
+| `kept` | `array<key(task)> (<= 10000)` | Yes | Those that somebody else had moved meanwhile |
