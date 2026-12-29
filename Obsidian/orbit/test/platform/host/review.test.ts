@@ -12,6 +12,7 @@ import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { conflictFiles, type ConflictFiles } from "../../../src/contracts/conflict.ts";
 import { getIdentity, renewDevice } from "../../../src/contracts/identity.ts";
 import { leaving, Orbit, switchModule, type Name, type Stamp } from "../../../src/kernel/index.ts";
 import { postComment } from "../../kit/world/contracts/comments.ts";
@@ -475,7 +476,13 @@ test("small files stay while another device shares the folder and nothing proves
 
 async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, sync: unknown = { enabled: false }, manifests: Record<string, { name: string; version: string }> = {}, isMobile = false) {
   const messages: { message: unknown; duration?: number }[] = [];
-  const document = Object.assign(new EventTarget(), { documentElement: { style: {} }, createDocumentFragment: () => ({ createDiv: () => ({}) }) });
+  const document = Object.assign(new EventTarget(), {
+    body: { style: { getPropertyValue: () => "" }, classList: { contains: () => false, toggle() {}, remove() {} } },
+    documentElement: { style: { getPropertyValue: () => "", removeProperty() {} } },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createDocumentFragment: () => ({ createDiv: () => ({}) }),
+  });
   Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
   t.after(() => {
     Reflect.deleteProperty(globalThis, "window");
@@ -957,6 +964,24 @@ test("with the old board listed but not loaded, Orbit registers just the status 
   assert.equal(orbit.running, undefined);
   assert.equal(await adapter.read(".obsidian/community-plugins.json"), '["orbit","orbit-board"]');
   assert.deepEqual(await adapter.list("Orbit-Ob"), { files: [], folders: [] });
+});
+
+test("conflict files can read the active device before Orbit opens", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  const open = Orbit.open;
+  let result: PromiseSettledResult<readonly string[]> | undefined;
+  t.mock.method(Orbit, "open", async (...args: Parameters<typeof open>) => {
+    const files = args[2].services?.find(([key]) => key === conflictFiles)?.[1] as ConflictFiles | undefined;
+    if (files) [result] = await Promise.allSettled([files.local(t.signal)]);
+    return open(...args);
+  });
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    assert.deepEqual(result, { status: "fulfilled", value: [] });
+    assert.ok(orbit.running);
+  } finally { await orbit.close(); }
 });
 
 test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["transfer.plugin-takeover"] }, async t => {

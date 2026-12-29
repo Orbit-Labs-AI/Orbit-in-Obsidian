@@ -249,6 +249,39 @@ describe("what is open and what is gone", () => {
     ]);
   });
 
+  it("retries a clash load after unavailable storage and a rejected read, sharing each attempt", async () => {
+    let reads = 0;
+    const local = {
+      async keys() { return ["private/conflicts/saved.json"]; },
+      async read() {
+        if (++reads === 1) throw new Error("read interrupted");
+        return new Map([["private/conflicts/saved.json", "saved"]]);
+      },
+      async write() {},
+    };
+    let ready = false;
+    const store = deviceClashes(() => ready ? local : undefined);
+    await assert.rejects(store.all(), /storage of this device is not open/);
+    ready = true;
+    await Promise.all([store.all(), store.all()].map(load => assert.rejects(load, /read interrupted/)));
+    assert.deepEqual(await Promise.all([store.all(), store.all()]), [["saved"], ["saved"]]);
+    assert.equal(reads, 2);
+  });
+
+  it("keeps clash records with the active profile when pages survive a restart", async () => {
+    const device = () => ({
+      async keys() { return []; },
+      async read() { return new Map(); },
+      async write() {},
+    });
+    let local = device();
+    const store = deviceClashes(() => local);
+    await store.write("private", "only on the first profile");
+    assert.deepEqual(await store.all(), ["only on the first profile"]);
+    local = device();
+    assert.deepEqual(await store.all(), []);
+  });
+
   it("wraps device storage quota failures as Refusal('full') without leaving ghost entries", async () => {
     const store = deviceClashes(() => ({
       async read() { return new Map(); },
