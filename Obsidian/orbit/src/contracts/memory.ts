@@ -114,7 +114,7 @@ export const memoryRefusals = {
   "no-name": { zh: "请写下归在哪里", en: "Say what it is about" },
   "no-person": { zh: "找不到这个人。没有账号的人写成 people/名字", en: "Nobody is known by that ID. For somebody without an account write people/NAME" },
   "no-project": { zh: "找不到这个项目", en: "This project can't be found" },
-  "no-time": { zh: "时间请写成年月、年和周次或年月日，例如 2026-12 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
+  "no-time": { zh: "时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29", en: "Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29" },
   secret: { zh: "这像是密码或密钥。记忆会随提问发给模型，所以没有记下", en: "This looks like a password or key. Memories go to a model with your questions, so it was not kept" },
   "not-author": { zh: "只有作者、记忆所指的人或维护者可以移走这条记忆。收回只能由作者操作。", en: "Only its author, a person it is about or a maintainer may remove this memory. Only its author may take it back." },
   "private-source": { zh: "共享的记忆只能引用大家都能看到的来源。", en: "A shared memory can only cite sources that everybody can read." },

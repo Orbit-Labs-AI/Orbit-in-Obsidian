@@ -389,7 +389,7 @@ Lists every change, vote, objection, comment and rule-derived step (vote start, 
 
 | Code | Meaning |
 | --- | --- |
-| `missing` | This decision cannot be found |
+| `missing` | This decision cannot be found. |
 
 #### Example
 
@@ -403,7 +403,7 @@ Lists every change, vote, objection, comment and rule-derived step (vote start, 
 
 ### Import legacy decision drafts (`decision.import-drafts`)
 
-Imports legacy dev.23 (orbit-decisions-drafts) and Personal (orbit-ui-draft:choice) unsaved decision drafts from device storage without duplicates.
+Imports unsaved decision drafts left on this device by earlier Team and Personal versions without duplicates.
 
 | Property | Value |
 | --- | --- |
@@ -499,7 +499,7 @@ Finds decisions by words, state and relation. Without a state: those to decide f
 
 ### List unsaved decision drafts (`decision.list-drafts`)
 
-Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from dev.23 or Personal.
+Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from earlier Team or Personal versions.
 
 | Property | Value |
 | --- | --- |
@@ -729,7 +729,7 @@ Restores a recently discarded decision draft within the 10-second Undo window fo
 | --- | --- |
 | `expired` | The 10-second Undo window for this draft has passed. |
 | `missing` | This draft cannot be found. |
-| `wrong-account` | Reopen drafts with the account that wrote them. |
+| `wrong-account` | Switch back to the account that wrote this draft to restore it. |
 
 ### Ask anew (`decision.reword`)
 
