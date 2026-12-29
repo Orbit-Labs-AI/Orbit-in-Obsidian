@@ -333,8 +333,8 @@ test("only a person can write their own daily metrics counts, never an agent or 
   t.after(() => device.close());
   await world.finish(orbit.part("metrics").start());
   const guard = orbit.part("access").living!.guard!;
-  const ownKey = countKey("2026-12-29", "counted", "ann", orbit.device, false);
-  const bobKey = countKey("2026-12-29", "counted", "bob", orbit.device, false);
+  const ownKey = countKey("2026-12-29", "counted", "ann", orbit.store.device, false);
+  const bobKey = countKey("2026-12-29", "counted", "bob", orbit.store.device, false);
   const base = { day: "2026-12-29", from: "counted", notes: {} };
   const may = (id: string, set: Change["set"], by: By = orbit.me.by, made?: true) => guard.may({
     operation: updateDays, by, via: "window", input: {}, changes: [{ in: days.id, id, seen: [], set, ...made && { made } }],
