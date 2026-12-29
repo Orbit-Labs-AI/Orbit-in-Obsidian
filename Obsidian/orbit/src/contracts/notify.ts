@@ -87,6 +87,7 @@ export const tells = {
   settle: { team: "always", alone: "always", title: "name", says: { zh: "“{title}”有两个版本，等你选定", en: "“{title}” has two versions and waits for your choice" } },
   accept: { team: tasks, alone: agents, title: "name", says: { zh: "{who} 做完了“{title}”，等你验收", en: "{who} finished “{title}” and waits for you to accept it" } },
   review: { team: reviews, alone: reviews, title: "name", says: { zh: "“{title}”等你审阅", en: "“{title}” waits for your review" } },
+  revise: { team: reviews, alone: reviews, title: "name", says: { zh: "“{title}”等你修改", en: "“{title}” needs your changes" } },
   decide: { team: decisions, alone: agents, title: "name", says: { zh: "“{title}”等你决定", en: "“{title}” waits for your decision" } },
   mention: { team: mentions, alone: comments, title: "words", says: { zh: "{who} 在“{where}”里提到了你", en: "{who} mentioned you in “{where}”" } },
   answer: { team: comments, alone: comments, title: "words", says: { zh: "{who} 在“{where}”的评论里回复了", en: "{who} replied in a comment on “{where}”" } },
@@ -159,10 +160,18 @@ export const rememberTold = operation({
   name: { zh: "记住通知过什么", en: "Remember what was told" },
   what: { zh: "在这台设备上记住哪些事已经通知过。先记住再弹出横幅；系统没有接收时，再把它们去掉。", en: "Remembers on this device what has been told. It is noted before the banner is shown, and taken back if the system refuses it." },
   input: shape({
-    told: list(shape({ matter, group: text(40), quiet: maybe(flag()) }), limits.remembered), back: maybe(list(matter, limits.atOnce)),
+    told: list(shape({ matter, group: text(40), quiet: maybe(flag()) }), limits.remembered),
     sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收；横幅恢复后写 false", en: "The system refused it; false once a banner works again" })),
   }),
-  writes: [writes(told, { create: true, delete: true, fields: ["group", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
+  writes: [writes(told, { create: true, fields: ["group", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
+});
+
+export const withdrawTold = operation({
+  id: "notify.withdraw-told", feature: "notify.receipts", does: "write", silent: true, agent: "may",
+  name: { zh: "撤回没能发出的通知记录", en: "Withdraw receipts for a refused banner" },
+  what: { zh: "系统拒绝横幅时，让其中的事能在下次重新通知。", en: "When the system refuses a banner, make those matters eligible for another try." },
+  input: shape({ back: list(matter, limits.atOnce) }),
+  writes: [writes(told, { delete: true }), writes(here, { create: true, fields: ["refused"] })],
 });
 
 // Whether banners work here
@@ -250,7 +259,7 @@ export const notifyModule = contract({
   /** Nobody opens notify, so only its alarms start it. */
   alarms: true, uses: [banners],
   collections: [here, told],
-  operations: { rememberTold },
+  operations: { rememberTold, withdrawTold },
   settings: [agents, comments, decisions, mentions, reviews, systemBanners, tasks],
   gives: [mobileBanners],
   skill: {
