@@ -76,11 +76,11 @@ The `obsidian` host package group in `Obsidian/orbit/scripts/policy.ts` covers `
 
 ## Runtime Module Registration
 
-To see which modules run at startup, inspect `src/modules/index.ts`; a feature declaration in `features.ts` alone never registers a module. Across the 63 folders under `src/modules/`:
+To see which modules run at startup, inspect `src/modules/index.ts`; a feature declaration in `features.ts` alone never registers a module. Across the folders under `src/modules/`:
 
-- 57 registered runtime modules load via `src/modules/index.ts`, including 11 always-on fixed modules (`access`, `component`, `config`, `docmodel`, `document`, `editor`, `export`, `guard`, `identity`, `transfer`, `ui`) and 46 optional modules that can be switched on or off by workspace or user preference.
-- 5 kernel and host subsystem folders (`runtime`, `ops`, `events`, `jobs`, `host`) define core kernel/host contracts and feature lists outside the optional module loader.
-- 1 opt-in telemetry contract (`telemetry`) remains unregistered in `src/modules/index.ts` until explicitly enabled by release configuration.
+- Registered runtime modules load via `src/modules/index.ts`, including always-on fixed modules (`access`, `component`, `config`, `docmodel`, `document`, `editor`, `export`, `guard`, `identity`, `transfer`, `ui`) and optional modules that can be switched on or off by workspace or user preference.
+- Kernel and host subsystem folders (`runtime`, `ops`, `events`, `jobs`, `host`) define core kernel/host contracts and feature lists outside the optional module loader.
+- The opt-in telemetry contract (`telemetry`) remains unregistered in `src/modules/index.ts` until explicitly enabled by release configuration.
 
 Modules never poll for changes: the host reacts to startup, wake, and vault file events, commits writes through the single event-sourced store, and notifies followers strictly through the kernel event stream.
 

@@ -21,7 +21,7 @@ Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的�
 | [故障排查](troubleshooting.zh-CN.md) | 按具体现象组织的排查步骤与安全恢复办法 |
 | [常见问题](faq.zh-CN.md) | 关于打包、Markdown 文件、同步选择、订阅与离线使用的简明回答 |
 | [支持与平台状态](../SUPPORT.zh-CN.md) | 求助渠道、缺陷与安全报告入口、平台矩阵与诊断报告导出 |
-| [发布说明](release-notes/0.1.0-dev.24.zh-CN.md) 与 [发布指南](releases.zh-CN.md) | dev.24 包含的内容、已验证的已知问题、版本号规则与发布检查 |
+| [发布说明](release-notes/0.1.0-dev.24.zh-CN.md) 与 [发布指南](releases.zh-CN.md) | 当前构建包含的内容、已验证的已知问题、版本号规则与发布检查 |
 
 <!-- guide:start -->
 ## 从这里开始
@@ -115,7 +115,7 @@ Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的�
 
 | 板块 | 阅读入口 | 包含内容 |
 | --- | --- | --- |
-| 文档 Wiki | [Wiki 主页](wiki/README.zh-CN.md)、[实战教程](wiki/tutorials.zh-CN.md) 与 [Wiki 架构](wiki/architecture.zh-CN.md) | 63 模块功能目录全景图、按角色规划的阅读路径、六套端到端实战手册和分层设计 |
+| 文档 Wiki | [Wiki 主页](wiki/README.zh-CN.md)、[实战教程](wiki/tutorials.zh-CN.md) 与 [架构与内核](wiki/01-architecture-kernel-store.zh-CN.md) | 功能目录全景图、按角色规划的阅读路径、端到端教程和分层设计 |
 | 分步使用指南 | [开始使用 Orbit](guide/start.zh-CN.md) 以及上方的指南分组表 | 对照当前界面标签编写的实操指南，覆盖个人空间日常使用功能 |
 | 生成的模块参考 | [参考文档索引](reference/README.zh-CN.md) | 各模块已声明的操作、输入结构、Agent 权限、设置项与默认值、记录集合、命令与拒绝码 |
 | 平台矩阵与错误码 | [各平台可用性](reference/platforms.zh-CN.md)、[错误码](reference/errors.zh-CN.md) 与 [术语表](reference/words.zh-CN.md) | 按功能逐项生成的平台支持说明、拒绝码和统一界面词汇 |
@@ -129,7 +129,7 @@ Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的�
 | --- | --- |
 | [CONTRIBUTING.md](../CONTRIBUTING.zh-CN.md) | 从克隆仓库到运行构建、拉取请求规则、Agent 署名与审阅流程 |
 | [检查与持续集成](contributing-checks.zh-CN.md) | 本地钩子、校验命令、托管检查与标签含义 |
-| [路线图](../ROADMAP.zh-CN.md) | 从 dev.24 集成到公开测试版和更成熟阶段的顺序与验收条件 |
+| [路线图](../ROADMAP.zh-CN.md) | 从统一集成到公开测试版和更成熟阶段的顺序与验收条件 |
 | [治理规则](../GOVERNANCE.zh-CN.md) | 决策权限、受保护修改、设计提案流程和公开发布前要求 |
 | [更新日志](../CHANGELOG.zh-CN.md) 与 [日志规范](releases.zh-CN.md#更新日志) | 面向使用者的修改记录与版本小节格式 |
 | [行为准则](../.github/CODE_OF_CONDUCT.md) 与 [安全策略](../.github/SECURITY.md) | 社区行为准则与私密漏洞报告方式 |

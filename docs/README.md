@@ -21,7 +21,7 @@ These pages were written with the help of agents and checked against the current
 | [Troubleshooting](troubleshooting.md) | Symptom-by-symptom checks and safe recovery steps |
 | [FAQ](faq.md) | Short answers on packaging, Markdown files, sync choices, subscriptions, and offline use |
 | [Support and platform status](../SUPPORT.md) | Help channels, bug and security reporting, platform matrix, and diagnostic report export |
-| [Release notes](release-notes/0.1.0-dev.24.md) and [release guide](releases.md) | What is in dev.24, verified known issues, version rules, and release checks |
+| [Release notes](release-notes/0.1.0-dev.24.md) and [release guide](releases.md) | What is in this build, verified known issues, version rules, and release checks |
 
 <!-- guide:start -->
 ## Start here
@@ -115,7 +115,7 @@ Start in the Wiki for the big picture across all modules, or use guides for step
 
 | Section | Where to read | What it contains |
 | --- | --- | --- |
-| Documentation Wiki | [Wiki home](wiki/README.md), [Tutorials](wiki/tutorials.md), and [Architecture](wiki/architecture.md) | Module map across the 63-module feature catalog, role-based reading paths, six end-to-end playbooks, and layered design |
+| Documentation Wiki | [Wiki home](wiki/README.md), [Tutorials](wiki/tutorials.md), and [Architecture](wiki/01-architecture-kernel-store.md) | Module map across the feature catalog, role-based reading paths, end-to-end tutorials, and layered design |
 | Step-by-step guides | [Start with Orbit](guide/start.md) and the guide groups above | Task-oriented pages written against live interface labels, for the everyday features of one workspace |
 | Generated module reference | [Reference index](reference/README.md) | Declared operations, input shapes, agent permissions, settings and defaults, collections, commands, and refusal codes per module |
 | Platform matrix and error codes | [What works where](reference/platforms.md), [Error codes](reference/errors.md), and [Words](reference/words.md) | Generated feature-by-feature platform support, refusal codes, and shared interface vocabulary |
@@ -129,7 +129,7 @@ Start in the Wiki for the big picture across all modules, or use guides for step
 | --- | --- |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup from clone, pull request rules, agent attribution, and review flow |
 | [Checks and CI](contributing-checks.md) | Local hooks, verification commands, hosted checks, and label meanings |
-| [Roadmap](../ROADMAP.md) | Ordered work from dev.24 integration to public beta and later maturity |
+| [Roadmap](../ROADMAP.md) | Ordered work from unified integration to public beta and later maturity |
 | [Governance](../GOVERNANCE.md) | Decision authority, protected changes, design proposals, and pre-public gates |
 | [Changelog](../CHANGELOG.md) and [Changelog policy](releases.md#changelogs) | User-visible change log and version section format |
 | [Code of Conduct](../.github/CODE_OF_CONDUCT.md) and [Security Policy](../.github/SECURITY.md) | Community standards and private vulnerability reporting |
