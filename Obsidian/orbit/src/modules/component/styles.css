@@ -64,11 +64,12 @@
 
   @media (hover: none) {
     .orbit-block > .orbit-root > .orbit-unfolding-action:first-child:not(:focus-visible) {
+      inset-inline: auto 0;
       opacity: 0;
       pointer-events: none;
     }
 
-    .orbit-block .orbit-unfolding-action {
+    .orbit-block .orbit-unfolding-action.orbit:not([aria-pressed="true"]) {
       color: var(--orbit-soft);
     }
 
