@@ -368,7 +368,9 @@ test("solo.json works on the real kernel with no word about colleagues or other 
   try {
     const next = (await world.finish(me.call(listNext, {}))).out;
     const mine = (await world.finish(me.call(listNext, { mine: true }))).out;
-    assert.equal(next.all, mine.all);
+    const held = new Set([...me.all(taskRecords)].filter(row => row.assignees.some(one => one.person === "me" || one.person === fixture.workspace.me)).map(row => row.key));
+    assert.ok(mine.all > 0 && mine.all < next.all);
+    assert.ok(mine.tasks.every(one => held.has(one.task)));
     assert.ok(next.all > 0);
     const s019 = (await world.finish(me.call(explainTask, { task: taskKeys.get("S-019")! }))).out;
     assert.deepEqual(s019.roots.map(r => idOf.get(r.key as TaskKey)!).sort(), ["S-017", "S-018"]);
