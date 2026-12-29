@@ -192,8 +192,8 @@ await it.all(async () => {
     say("what the command says on a private note with an old comment", await it.said());
     await it.shot("private-old");
     ok("the old comment on the private note is within reach", await hand.run(shows, ".orbit-dialog", "pay is private"), await it.said());
-    if (await hand.run(() => !!document.querySelector(".orbit-dialog .orbit-item-link"))) {
-      await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-item-link"));
+    if (await hand.run(() => !document.querySelector(".orbit-dialog [data-entry]") && !!(document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link")))) {
+      await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link"));
       await hand.until("its entries", () => document.querySelector(".orbit-dialog [data-entry]"));
     }
     if (await hand.run(box => !!document.querySelector(box), box)) {

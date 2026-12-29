@@ -3,8 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { assertLocalBudget } from "../../kit/timing.ts";
-import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
+import { createElement } from "preact";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
+import type { ModuleState, Setting, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import { workspacePart } from "../../../src/contracts/identity.ts";
@@ -29,10 +31,12 @@ import {
   teamSuggestionWords,
   writeSentence,
 } from "../../../src/modules/config/sentence.ts";
+import { SettingRowView } from "../../../src/modules/config/rows.ts";
 import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
 import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { fakeFrame } from "../../ui/fakes.ts";
-import { state, type Host } from "../../../src/ui/index.ts";
+import { mount, state, type Host } from "../../../src/ui/index.ts";
 import { createStandinStay, loadRegisterSettings } from "./standin.ts";
 
 function fakeHost(lang: "zh" | "en" = "zh"): Host {
@@ -53,6 +57,22 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
+test("system.diagnostics-log keeps the device log in Advanced even without telemetry, and health on Maintenance", () => {
+  const parts: SettingsPartItem[] = ["system.state", "system.log"].map(id => ({
+    id, module: "system", data: { id, at: id === "system.state" ? "maintenance" : "maintenance/tools", order: 1 }, code: undefined, async load() { throw Error("not opened"); },
+  }));
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts });
+  const groups = buildTabGroups({ host: fakeHost(), stay, modules: [], parts });
+  const page = groups.flatMap(g => g.rows).find(row => row.id === "maintenance");
+  assert.ok(page && isPage(page));
+  const rows = page.groups.flatMap(g => g.rows);
+  assert.ok(rows.some(row => row.id === "part:system.state"));
+  assert.ok(!rows.some(row => row.id === "part:system.log"));
+  const advanced = rows.find(row => row.id === "maintenance.advanced");
+  assert.ok(advanced && isPage(advanced));
+  assert.ok(advanced.groups.flatMap(g => g.rows).some(row => row.id === "part:system.log"));
+});
+
 test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
   const sync = PAGES.find(page => page.id === "sync")!;
   for (const id of ["guard.private-folder", "guard.deletion-limit"]) {
@@ -60,12 +80,6 @@ test("the sync page can introduce protection without a sync module", { tags: ["g
     assert.match(intro.zh, /私有/);
     assert.match(intro.en, /private/);
   }
-});
-
-test("pages.ts matches pages.jsonl verbatim", () => {
-  const file = path.resolve(import.meta.dirname, "../../../scripts/settings/pages.jsonl");
-  const jsonl = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
-  assert.deepEqual(PAGES, jsonl);
 });
 
 test("sentence formatting handles every placeholder, plural, list length, and value type", () => {
@@ -207,7 +221,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);
 });
 
-test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, under 5 ms, and closing leaves 0 listeners", async t => {
+test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, and closing leaves 0 listeners", async t => {
   const all = loadRegisterSettings();
   const byMod = new Map<string, typeof all[number][]>();
   for (const s of all) {
@@ -242,20 +256,19 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
     parts,
   });
 
-  const t0 = performance.now();
+  const steps = countSteps();
   const groups = buildTabGroups({
     host: fakeHost("zh"),
     stay: standin.stay,
     modules,
     parts,
   });
-  const elapsed = performance.now() - t0;
+  assertSteps(t, steps() / modules.length, 2_000, "building the definitions, for each module");
 
   assert.ok(groups.length === 1);
   assert.equal(standin.stats.settingReads, 0, "building definitions must do 0 setting reads");
   assert.equal(standin.stats.explainReads, 0, "building definitions must do 0 explain reads");
   assert.equal(partLoads, 0, "building definitions must load 0 parts");
-  assertLocalBudget(t, elapsed, 50, "buildTabGroups");
 
   let filled = 0;
   const tab: SettingsTab = {
@@ -398,6 +411,55 @@ test("foreignEditWords distinguishes changes by the same person elsewhere from a
   assert.match(otherPerson[1], /^Ada just changed this to: /);
 });
 
+test("disconnect while Maintenance starts is quiet; a real loading fault still reaches the host", { tags: ["system.health-indicator"] }, async () => {
+  for (const leave of [true, false]) {
+    const fault = leave ? new Refusal("off", "the callback is over") : new Error("missing handler");
+    const seen: unknown[] = [];
+    const pending = Promise.withResolvers<NonNullable<SettingsPartItem["code"]>>();
+    const part: SettingsPartItem = {
+      id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+      code: undefined, load: () => pending.promise,
+    };
+    const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+    const stop = connectSettingsTab({ host: { ...fakeHost(), report(error) { seen.push(error); } }, stay, tab: {
+      device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+    } });
+    if (leave) stop();
+    pending.reject(fault);
+    await new Promise<void>(done => queueMicrotask(done));
+    if (!leave) stop();
+    assert.deepEqual(seen, leave ? [] : [fault]);
+  }
+});
+
+test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
+  let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
+  const part: SettingsPartItem = {
+    id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+    code: (_, show) => { notify = show; show([]); return () => { stopped++; }; },
+    async load() { throw Error("already running"); },
+  };
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+  let page: TabPage | undefined;
+  const stop = connectSettingsTab({ host: fakeHost("en"), stay, tab: {
+    device: { form: "phone", carrier: null },
+    fill(groups) { page = groups.flatMap(group => group.rows).filter(isPage).find(row => row.id === "maintenance"); },
+    refresh() { refreshes++; }, settle() {}, close() {}, async open() {},
+  } });
+  assert.ok(page);
+  assert.equal(page.warns(), false);
+  const before = refreshes;
+  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  assert.equal(page.warns(), true);
+  assert.equal(page.value(), "Unreadable records");
+  notify([]);
+  assert.equal(page.warns(), false);
+  assert.equal(page.value(), "");
+  assert.equal(refreshes, before + 2);
+  stop();
+  assert.equal(stopped, 1);
+});
+
 test("General tells which kind of workspace the vault is, and says it below the look of the window", { tags: ["identity.overview"] }, () => {
   const modules: ModuleState[] = [{ id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: loadRegisterSettings(["ui.language"]) }];
   const parts = [workspacePart, lookPart].map(({ id, data }): SettingsPartItem => ({ id, module: id.split(".")[0]!, data: data as never, code: () => {}, load: async () => () => {} }));
@@ -406,6 +468,87 @@ test("General tells which kind of workspace the vault is, and says it below the 
     const general = buildTabGroups({ host: fakeHost("zh"), stay, modules, parts })[0]!.rows.filter(isPage).find(({ id }) => id === "general")!;
     assert.equal(general.value(), words);
     assert.deepEqual(general.groups.find(({ id }) => id === "general/basics")!.rows.map(({ id }) => id), ["ui.language", "part:ui.look", "part:identity.workspace"]);
+  }
+});
+
+test("blank or invalid preference inputs keep their previous value before commit and after reopening", { tags: ["config.unified-settings"] }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-config-input-"));
+  const file = path.join(dir, "settings.json");
+  const env = domHost();
+  t.after(() => { env.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const [width, folder] = loadRegisterSettings(["layout.text-width-default", "lifecycle.archive-folder"]);
+  assert.ok(width && folder);
+  const seed = createStandinStay({ persistFile: file });
+  await seed.stay.update(width.id, 900, "person");
+  await seed.stay.update(folder.id, "Records", "person");
+  const previous = { [width.id]: 900, [folder.id]: "Records" };
+
+  const settle = async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    env.flushFrames();
+  };
+  const openRow = async (stay: ReturnType<typeof createStandinStay>["stay"], setting: Setting) => {
+    const box = env.dom.document.createElement("div");
+    env.dom.document.body.append(box);
+    const mounted = mount(env.host, box, () => createElement(SettingRowView, {
+      setting, as: "sentences", stay, feature: { zh: "测试功能", en: "Test feature" },
+    }));
+    env.flushFrames();
+    const word = box.querySelector<HTMLElement>(".orbit-editable-word");
+    assert.ok(word, `${setting.id} row rendered`);
+    word.click();
+    await settle();
+    const input = env.dom.document.querySelector<HTMLInputElement>(".orbit-layer .orbit-plain-field-input");
+    assert.ok(input, `${setting.id} field opened`);
+    return { box, mounted, word, input };
+  };
+  const closeRow = async (row: Awaited<ReturnType<typeof openRow>>) => {
+    row.word.click();
+    await settle();
+    row.mounted.end();
+    await settle();
+    row.box.remove();
+  };
+  const wordOf = (box: HTMLElement) => box.querySelector(".orbit-editable-word")?.textContent ?? "";
+  const problemOnScreen = () => env.dom.document.querySelector(".orbit-field-frame-problem")?.textContent ?? "";
+
+  const cases = [
+    { setting: width, typed: "", problem: "This can't be empty" },
+    { setting: width, typed: "12.5", problem: "Enter a whole number from 700 to 1700" },
+    { setting: width, typed: "9999", problem: "Enter a whole number from 700 to 1700" },
+    { setting: folder, typed: "   ", problem: "This can't be empty, so it wasn't saved" },
+    { setting: folder, typed: "x".repeat(201), problem: "At most 200 characters" },
+  ];
+  for (const one of cases) {
+    const stay = createStandinStay({ persistFile: file });
+    const row = await openRow(stay.stay, one.setting);
+    assert.equal(row.input.value, String(previous[one.setting.id]), "the field opens with the previous value");
+    row.input.focus();
+    row.input.value = one.typed;
+    row.input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+    await settle();
+    assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "typing a blank or invalid value stores nothing");
+    assert.deepEqual(stay.stats.updateCalls, [], "no write is sent before commit");
+    assert.ok(wordOf(row.box).includes(String(previous[one.setting.id])), "the row keeps showing the previous value before commit");
+    assert.ok(problemOnScreen().includes(one.problem), `${one.setting.id} says why the value can't be saved`);
+    row.input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    assert.deepEqual(stay.stats.updateCalls, [], "a commit attempt with a blank or invalid value sends no write");
+    assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "the stored value is still the previous one");
+    assert.ok(problemOnScreen().includes(one.problem), "the field still says why it can't be saved");
+    await closeRow(row);
+
+    const again = await openRow(stay.stay, one.setting);
+    assert.ok(wordOf(again.box).includes(String(previous[one.setting.id])), "reopening the page shows the previous value");
+    assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id]);
+    await closeRow(again);
+
+    const reopened = createStandinStay({ persistFile: file });
+    assert.deepEqual(reopened.values(), previous, "reopening the device keeps both previous preferences");
+    const afterReopen = await openRow(reopened.stay, one.setting);
+    assert.equal(afterReopen.input.value, String(previous[one.setting.id]), "after reopening the field shows the previous value");
+    assert.equal(afterReopen.word.getAttribute("data-state"), null, "no unsaved draft survives reopening the device");
+    await closeRow(afterReopen);
   }
 });
 

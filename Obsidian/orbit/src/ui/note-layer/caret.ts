@@ -46,7 +46,13 @@ const caretField = StateField.define<CaretState>({
     if (USER_EVENTS.some(event => tr.isUserEvent(event))) {
       return { at: tr.state.selection.main.head, stamp: nextCaretStamp(), file: nextFile };
     }
-    if (!switched && !tr.docChanged && tr.selection !== null && tr.annotation(Transaction.addToHistory) !== false) {
+    if (
+      !switched
+      && !tr.docChanged
+      && tr.selection !== null
+      && tr.annotation(Transaction.addToHistory) !== false
+      && (cur.at !== null || !tr.state.selection.main.empty || tr.state.selection.main.head > 0)
+    ) {
       return { at: tr.state.selection.main.head, stamp: nextCaretStamp(), file: nextFile };
     }
     if (tr.docChanged && cur.at !== null) {
@@ -123,6 +129,11 @@ export function caretOf(pane: unknown): CaretInfo | null {
   if (found.at === null) return { at: null, stamp: found.stamp };
   const bom = state!.doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
   return { at: Math.max(0, found.at - bom), stamp: found.stamp };
+}
+
+export function setCaretIn(pane: unknown, at: number): void {
+  const view = pane as { dispatch?(spec: { readonly effects: unknown }): void } | null | undefined;
+  view?.dispatch?.({ effects: touchCaret.of(at) });
 }
 
 export const caretLayer: Extension = [caretField, caretActivity];

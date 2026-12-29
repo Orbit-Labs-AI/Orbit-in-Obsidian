@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentModule, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
+import { commentModule, comments, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
 import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, updateDays, type Counted } from "../../../src/contracts/metrics.ts";
 import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
@@ -69,6 +69,17 @@ test("an answer of one's agent counts as the agent's and as a request to oneself
   assert.deepEqual(short(await countedComments.read(eye(orbit))), [], "a deleted thread is hidden from counted metrics");
   await me(restoreThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
   assert.equal(short(await countedComments.read(eye(orbit))).filter(one => one.startsWith("comment.resolved")).length, 1);
+});
+
+test("the first comment follows the order shown in the thread even when two devices use the same counter", { tags: ["metrics.comment-count"] }, async () => {
+  const made = (act: string, person: string) => ({ act, n: 5, at: "2026-12-29T03:00:00.000Z", by: { person } });
+  const lines = [
+    { comment: "comment:a", thread: "thread:1", said: { names: [] }, $: { made: made("b.5", "second") } },
+    { comment: "comment:z", thread: "thread:1", said: { names: [] }, $: { made: made("a.5", "first") } },
+  ];
+  const look = { all: (of: unknown) => of === comments ? lines : [{ thread: "thread:1", covered: {} }] } as unknown as Eye;
+  const replies = (await countedComments.read(look)).filter(one => one.bond === "reply");
+  assert.deepEqual(replies.map(one => [one.by?.person, one.to]), [["second", ["first"]]]);
 });
 
 test("a decision counts when it is written down and when it is made", { tags: ["metrics.decisions"] }, async () => {

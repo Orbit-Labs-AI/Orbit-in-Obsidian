@@ -2,13 +2,31 @@
   .orbit-filter-chip {
     gap: 6px;
     min-inline-size: 24px;
-    padding-inline: 8px;
+    max-inline-size: 100%;
+    padding: 4px 8px;
     font-size: var(--orbit-text);
     text-align: start;
+    overflow-wrap: anywhere;
+    outline-offset: 0;
   }
 
-  .orbit-filter-chip:first-child {
+  .orbit-filter-chip:first-child:not([data-removable]) {
     margin-inline-start: -8px;
+  }
+
+  .orbit-filter-chip-count {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) and (forced-colors: none) {
+    .orbit-filter-chip:is([data-on], [data-removable]):hover {
+      background: color-mix(in oklab, var(--orbit-here) 17%, var(--orbit-ground));
+    }
+
+    .orbit-filter-chip[data-removable]:hover > .orbit-icon {
+      color: var(--orbit-ink);
+    }
   }
 
   @media (hover: none) {

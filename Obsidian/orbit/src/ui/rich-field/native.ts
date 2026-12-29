@@ -212,6 +212,7 @@ function classOf(Base: ObsidianEditorClass) {
       );
       if (line) found.push(oneLine);
       found.push(options.hint);
+      if (options.pasting) found.push(options.pasting);
       return found;
     }
 

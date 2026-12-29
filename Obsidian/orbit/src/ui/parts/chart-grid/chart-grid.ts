@@ -1,307 +1,253 @@
 import { createElement, createRef } from "preact";
 import { toCsv } from "../../charts.ts";
-import { component, state, type Child, type State } from "../../component.ts";
-import { drag } from "../../drag.ts";
-import { composing } from "../../layers.ts";
+import { component, derived, state, type Child, type Ground, type State } from "../../component.ts";
+import { drag, type Drag } from "../../drag.ts";
+import { Icon } from "../../icon.ts";
+import type { End, Win } from "../../life.ts";
 import { s } from "../../schema.ts";
-import { inLanguage, type Words } from "../../words.ts";
-import { Segmented, type Option } from "../segmented/segmented.ts";
+import { fill, type Words } from "../../words.ts";
+import { EmptyState } from "../empty-state/empty-state.ts";
+import { menu } from "../menu/menu.ts";
+import { PlainField } from "../plain-field/plain-field.ts";
+import { popover } from "../popover/popover.ts";
+import { toast } from "../toast/toast.ts";
+import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { arrangementOf, inOrder, isShown, moved, untouched, wideOf, widened, type Arrangement, type Wide } from "./arrangement.ts";
 
+type Rows = readonly (readonly (string | number | null)[])[];
 export type ChartTile = {
   readonly id: string;
   readonly title: Words;
-  readonly span?: 1 | 2;
-  readonly teamOnly?: boolean;
-  readonly draw: (period: string) => Child;
+  /** What it shows and how that is counted, a paragraph on each line: behind the info mark. The first one also stands where somebody adds it. */
+  readonly about: Words;
+  /** What stands there instead of the title, such as a sentence with a word to change; false where the drawing brings its own heading and its own info mark. */
+  readonly heading?: Child;
+  /** How many columns of six it takes on a wide page. A single number takes one, and two of them stand side by side on a phone. */
+  readonly wide?: Wide;
+  /** Nobody sees it until he adds it, also if he has an arrangement of his own. */
+  readonly starts?: "hidden";
+  /** The words under which it is offered then. */
+  readonly group?: Words;
+  /** Its head and its rows, for Copy as CSV. What was not measured is null. */
+  readonly rows?: () => Rows;
+  readonly draw: () => Child;
 };
-
-type SavedLayout = {
-  readonly order?: readonly string[];
-  readonly hidden?: readonly string[];
-  readonly spans?: Readonly<Record<string, 1 | 2>>;
-};
-
-const DEFAULT_PERIODS: readonly Option[] = [
-  { id: "7d", label: ["7 天", "7d"] },
-  { id: "30d", label: ["30 天", "30d"] },
-  { id: "90d", label: ["90 天", "90d"] },
-  { id: "all", label: ["全部", "All"] },
-];
 
 const WORDS = {
-  period: ["统计范围", "Time period"],
-  customize: ["自定义布局", "Customize widgets"],
-  done: ["完成自定义", "Done customizing"],
-  copyCsv: ["复制为 CSV", "Copy as CSV"],
-  copied: ["已复制 CSV", "Copied CSV"],
-  reset: ["重置布局", "Reset layout"],
-  moveEarlier: ["前移", "Move earlier"],
-  moveLater: ["后移", "Move later"],
-  wide: ["占两列", "2 cols"],
-  narrow: ["占一列", "1 col"],
-  hide: ["隐藏", "Hide"],
-  show: ["恢复显示", "Show"],
-  hiddenTitle: ["已隐藏的小组件", "Hidden widgets"],
-  empty: ["继续撰写笔记与完成任务后，统计数据会在这里逐步呈现。", "Statistics will appear here as notes and tasks are worked on."],
+  about: ["说明", "What this shows"], more: ["更多", "More"], arrange: ["布置“{title}”", "Arrange “{title}”"],
+  drag: ["拖动可以移动", "Drag to move it"], earlier: ["前移", "Move earlier"], later: ["后移", "Move later"], first: ["已经在最前面", "It stands first already"], last: ["已经在最后面", "It stands last already"],
+  narrower: ["变窄", "Narrower"], wider: ["变宽", "Wider"], least: ["不能再窄了", "It can’t get narrower"], most: ["不能再宽了", "It can’t get wider"],
+  hide: ["隐藏", "Hide"], hidden: ["已隐藏“{title}”。", "“{title}” is hidden."], undo: ["撤销", "Undo"],
+  offered: ["可以添加", "To add"], every: ["全部都已显示。", "Everything is shown."], reset: ["恢复默认布局", "Restore the first layout"], isReset: ["已恢复默认布局。", "The first layout is back."],
+  place: ["“{title}”现在是第 {n} 个，共 {count} 个", "“{title}” is now {n} of {count}"], none: ["这里没有显示任何内容。", "Nothing is shown here."],
+  copy: ["复制为 CSV", "Copy as CSV"], copied: ["已复制，可以粘贴到表格里。", "Copied. It can be pasted into a spreadsheet."],
+  uncopied: ["没能写入剪贴板。点按下面的文字，全选后自己复制。", "The clipboard could not be written. Click the text below, select all of it and copy it yourself."], csv: ["CSV 文字", "The CSV text"],
 } as const satisfies Record<string, Words>;
 
-function isSavedLayout(value: unknown): value is SavedLayout {
-  return typeof value === "object" && value !== null;
+const safe = (cell: string | number | null) => String(cell ?? "").replace(/[&<>]/g, sign => `&#${sign.charCodeAt(0)};`);
+export async function copyChartRows(ground: Ground, key: string, rows: Rows) {
+  const csv = toCsv(rows);
+  try {
+    await copy(ground.win.peek() as Win & typeof globalThis, rows, csv);
+  } catch {
+    return state(csv);
+  }
+  toast(ground, { key, text: WORDS.copied });
+  return null;
 }
 
-const TileBody = component({
-  id: "chart-grid-tile-body",
-  name: ["小组件内容", "Widget body"],
-  purpose: ["单独隔离每个统计小组件的绘制错误。", "Isolates render errors per widget tile."],
+export const uncopiedRows = (value: State<string>) => createElement(PlainField, { label: WORDS.csv, note: WORDS.uncopied, value, kind: "code" });
+
+/** As text for an editor and as a table for a spreadsheet, which would put a pasted CSV into a single column. */
+async function copy(win: Win & typeof globalThis, rows: Rows, csv: string) {
+  const { clipboard } = win.navigator, { ClipboardItem: Item, Blob: Part } = win;
+  if (typeof Item !== "function") return clipboard.writeText(csv);
+  const table = `<table>${rows.map(row => `<tr>${row.map(cell => `<td>${safe(cell)}</td>`).join("")}</tr>`).join("")}</table>`;
+  return clipboard.write([new Item({ "text/plain": new Part([csv], { type: "text/plain" }), "text/html": new Part([table], { type: "text/html" }) })]);
+}
+
+const Body = component({
+  id: "chart-grid-body", name: ["一块的内容", "What a tile holds"], purpose: ["一块画不出来时，其余照常。", "One that cannot be drawn leaves the others alone."],
+  props: { draw: s.own<() => Child>() }, words: {}, role: "none", keys: [], states: {},
+}, () => ({ draw }) => draw());
+
+type Doing = { acts(tile: ChartTile): readonly ToolbarAction[]; copy(tile: ChartTile): Promise<void>; carry(id: string): Drag };
+
+const Tile = component({
+  id: "chart-grid-tile", name: ["一块", "A tile"], purpose: ["一个数字、一张图或一张表，带标题、说明和菜单。", "A number, a chart or a table, with its heading, what it shows and its menu."],
   props: {
-    draw: s.own<(period: string) => Child>(),
-    period: s.text(),
+    tile: s.own<ChartTile>(), wide: s.own<Wide>(), arranging: s.flag(), drop: s.optional(s.choice("before", "after")), uncopied: s.optional(s.own<State<string>>()), doing: s.own<Doing>(),
   },
-  words: {},
-  role: "none",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, () => ({ draw, period }) => draw(period));
+  words: {}, role: "region", keys: [], states: {},
+}, ui => {
+  const grip = createRef<HTMLElement>(), now = () => ui.props.value;
+  let held: HTMLElement | null = null, letGo: End | null = null;
+  ui.drawn(() => {
+    if (grip.current === held) return;
+    letGo?.();
+    held = grip.current;
+    letGo = held && drag(ui.ground, ui.life, held, () => { const { tile, doing } = ui.props.peek(); return doing.carry(tile.id); });
+  });
+  const about = popover({ title: WORDS.about, head: "heard", draw: () => ui.say(now().tile.about).split("\n").map(words => createElement("p", { ...ui.at("about"), key: words }, words)) });
+  const more = menu(() => {
+    const { tile, doing } = now();
+    return [
+      ...tile.rows ? [{ id: "copy", icon: "copy", label: WORDS.copy, section: "share" as const, onPress: () => doing.copy(tile) }] : [],
+      ...doing.acts(tile).map(act => ({ ...act, section: "change" as const })),
+    ];
+  }, { label: WORDS.more });
+  return ({ tile, wide, arranging, drop, uncopied, doing }) => {
+    const { heading, title } = tile, bare = heading === false;
+    return createElement("article", { ...ui.at(undefined, { wide, arranging, drop, bare }), "data-tile": tile.id, role: "region", tabIndex: -1, "aria-labelledby": ui.id("title") },
+      bare
+        ? createElement("span", { class: "orbit", id: ui.id("title"), hidden: true }, ui.say(title))
+        : createElement("header", ui.at("head"),
+            createElement("h3", { ...ui.at("title"), id: ui.id("title") }, heading ?? ui.say(title)),
+            createElement(UnfoldingAction, { icon: "info", label: WORDS.about, words: "icon", onPress: about }),
+            !arranging && createElement("span", ui.at("more"), createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: more }))),
+      arranging && createElement("div", ui.at("tools"),
+        createElement("span", { ...ui.at("grip"), ref: grip, title: ui.say(WORDS.drag), "aria-hidden": "true" }, createElement(Icon, { name: "grip-vertical" })),
+        createElement("div", ui.at("acts"), createElement(Toolbar, { label: fill(WORDS.arrange, { title }), actions: doing.acts(tile), edge: "start" }))),
+      uncopied && createElement("div", { ...ui.at("uncopied"), role: "alert" }, uncopiedRows(uncopied)),
+      createElement("div", ui.at("body"), createElement(Body, { draw: tile.draw })));
+  };
+});
 
 export const ChartGrid = component({
   id: "chart-grid",
   name: ["统计图网格", "Chart grid"],
-  purpose: ["用统一时间段筛选协调指标、趋势图、柱形图和热力图，支持自定义排序、列宽与复制 CSV。", "Coordinates Metrics, Trend, Bar, and Heatmap widgets under one period filter with optional reorder, span, hide, and CSV copy."],
+  purpose: ["把数字、图和表排在共同的列上。每人在自己的设备上决定显示哪些、按什么顺序、多宽；每一块都能说明自己统计了什么。", "Sets numbers, charts and tables on shared columns. On his device everybody decides which of them stand there, in what order and how wide; each can say what it counts."],
   props: {
-    title: s.optional(s.words()),
-    place: s.optional(s.text()),
-    period: s.optional(s.bound(s.text())),
-    periods: s.optional(s.list(s.own<Option>())),
-    workspace: s.preset(s.choice("team", "personal"), "team"),
-    tiles: s.list(s.own<ChartTile>()),
-    coverage: s.optional(s.words()),
-    customizable: s.preset(s.flag(), true),
-    initialCustomize: s.preset(s.flag(), false),
-    csvRows: s.optional(s.own<(period: string) => readonly (readonly (string | number | null | undefined)[])[]>()),
-    onCopyCsv: s.optional(s.act<[csv: string]>()),
-    empty: s.optional(s.words()),
+    /** What the tiles are about; read aloud, not shown. */
+    label: s.words(),
+    /** The name under which this device remembers the arrangement. */
+    place: s.text(),
+    tiles: s.own<readonly ChartTile[]>(),
+    /** Whether they are being arranged now. Whoever shows the grid has the button for it, beside his other tools. */
+    arranging: s.bound(s.flag()),
+    /** Which tiles stand there, in their order: told at the beginning and at each change, so that nothing is worked out for the others. */
+    onShown: s.optional(s.act<[ids: readonly string[]]>()),
   },
   words: WORDS,
   role: "group",
   keys: [
-    { press: "Alt+ArrowLeft", does: ["自定义模式下前移小组件", "Move widget earlier in customize mode"] },
-    { press: "Alt+ArrowRight", does: ["自定义模式下后移小组件", "Move widget later in customize mode"] },
+    { press: "Alt+ArrowLeft", does: ["布置时：把这一块往前移", "While arranging: moves the tile earlier"] },
+    { press: "Alt+ArrowRight", does: ["布置时：把这一块往后移", "While arranging: moves the tile later"] },
   ],
   states: {
-    rest: ["团队统计网格", "Team statistics grid"],
-    personal: ["个人空间与覆盖说明", "Personal workspace with coverage note"],
-    customize: ["自定义排序与列宽", "Customize mode"],
-    empty: ["空白状态", "Empty state"],
+    rest: ["数字、图和表", "Numbers, charts and tables"],
+    arranging: ["正在布置，下面是还能添加的", "Being arranged, with what can be added"],
+    empty: ["全部隐藏了", "Everything is hidden"],
   },
 }, ui => {
-  const { place, initialCustomize } = ui.props.peek();
-  const storageKey = place ? `ui.chartGrid.${place}` : null;
-  const saved = storageKey ? ui.host.keep.read(storageKey) : null;
-  const init = isSavedLayout(saved) ? saved : {};
-
-  const localPeriod = state("30d");
-  const customizing = state(Boolean(initialCustomize));
-  const order = state<readonly string[]>(Array.isArray(init.order) ? init.order.filter((x): x is string => typeof x === "string") : []);
-  const hidden = state<readonly string[]>(Array.isArray(init.hidden) ? init.hidden.filter((x): x is string => typeof x === "string") : []);
-  const spans = state<Readonly<Record<string, 1 | 2>>>(init.spans && typeof init.spans === "object" ? init.spans : {});
-  const notice = state<Words | null>(null);
-  const gridRef = createRef<HTMLElement>();
-  const boundHandles = new Map<HTMLElement, () => void>();
-
-  const persist = () => {
-    if (!storageKey) return;
-    ui.host.keep.write(storageKey, { order: order.peek(), hidden: hidden.peek(), spans: spans.peek() });
-  };
-
-  const orderedIds = (tiles: readonly ChartTile[]): string[] => {
-    const known = new Set(tiles.map(t => t.id));
-    const head = order.peek().filter(id => known.has(id));
-    const seen = new Set(head);
-    const tail = tiles.map(t => t.id).filter(id => !seen.has(id));
-    return [...head, ...tail];
-  };
-
-  const moveTile = (id: string, delta: -1 | 1, tiles: readonly ChartTile[]) => {
-    const list = orderedIds(tiles).filter(item => !hidden.peek().includes(item));
-    const from = list.indexOf(id);
-    const to = from + delta;
-    if (from < 0 || to < 0 || to >= list.length) return;
-    const all = orderedIds(tiles);
-    const a = all.indexOf(list[from]!), b = all.indexOf(list[to]!);
-    const next = [...all];
-    [next[a], next[b]] = [next[b]!, next[a]!];
-    order.value = next;
-    persist();
-  };
-
-  const toggleSpan = (id: string, current: 1 | 2) => {
-    spans.value = { ...spans.peek(), [id]: current === 2 ? 1 : 2 };
-    persist();
-  };
-
-  const hideTile = (id: string) => {
-    if (!hidden.peek().includes(id)) {
-      hidden.value = [...hidden.peek(), id];
-      persist();
-    }
-  };
-
-  const showTile = (id: string) => {
-    hidden.value = hidden.peek().filter(item => item !== id);
-    persist();
-  };
-
-  const resetLayout = () => {
-    order.value = [];
-    hidden.value = [];
-    spans.value = {};
-    persist();
-  };
-
-  ui.life.own(() => {
-    for (const stop of boundHandles.values()) stop();
-    boundHandles.clear();
+  const key = `chart-grid:${ui.props.peek().place}`, root = createRef<HTMLElement>();
+  const own = state<Arrangement>(arrangementOf(ui.host.keep.read(key))), over = state<{ readonly id: string; readonly after: boolean } | null>(null);
+  const told = state<Words | null>(null), uncopied = state<{ readonly id: string; readonly csv: State<string> } | null>(null);
+  const standing = derived(() => {
+    const all = inOrder(ui.props.value.tiles, own.value);
+    return { shown: all.filter(tile => isShown(tile, own.value)), away: ui.props.value.tiles.filter(tile => !isShown(tile, own.value)) };
   });
-
-  ui.drawn(() => {
-    const grid = gridRef.current;
-    const active = new Set<HTMLElement>();
-    if (grid && customizing.peek()) {
-      for (const handle of grid.querySelectorAll<HTMLElement>("[data-drag-tile]")) {
-        active.add(handle);
-        if (boundHandles.has(handle)) continue;
-        const tileId = handle.dataset.dragTile!;
-        const stop = drag(ui.ground, ui.life, handle, () => {
-          const allTiles = ui.props.peek().tiles.filter(t => ui.props.peek().workspace === "team" || !t.teamOnly);
-          const beforeOrder = [...order.peek()];
-          let lastTarget = tileId;
-          return {
-            move(_dx, _dy, event) {
-              const hit = handle.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-tile-id]");
-              const targetId = hit?.dataset.tileId;
-              if (!targetId || targetId === lastTarget) return;
-              const all = orderedIds(allTiles);
-              const from = all.indexOf(tileId), to = all.indexOf(targetId);
-              if (from < 0 || to < 0) return;
-              const next = [...all];
-              next.splice(from, 1);
-              next.splice(to, 0, tileId);
-              order.value = next;
-              lastTarget = targetId;
-            },
-            drop() { persist(); },
-            cancel() { order.value = beforeOrder; },
-          };
-        }, { hold: true });
-        boundHandles.set(handle, stop);
-      }
-    }
-    for (const [el, stop] of [...boundHandles.entries()]) {
-      if (!active.has(el)) { stop(); boundHandles.delete(el); }
-    }
-  });
-
-  return ({ title, period, periods, workspace, tiles, coverage, customizable, csvRows, onCopyCsv, empty }) => {
-    const lang = ui.host.language.value;
-    const activePeriod: State<string> = period ?? localPeriod;
-    const periodOptions = periods && periods.length > 0 ? periods : DEFAULT_PERIODS;
-    const scoped = tiles.filter(tile => workspace === "team" || !tile.teamOnly);
-    const byId = new Map(scoped.map(t => [t.id, t]));
-    const fullOrder = orderedIds(scoped);
-    const hiddenSet = new Set(hidden.value);
-    const visibleTiles = fullOrder.filter(id => !hiddenSet.has(id)).map(id => byId.get(id)!).filter(Boolean);
-    const hiddenTiles = scoped.filter(tile => hiddenSet.has(tile.id));
-    const hasCustom = order.value.length > 0 || hidden.value.length > 0 || Object.keys(spans.value).length > 0;
-
-    const doCopyCsv = async () => {
-      if (!csvRows) return;
-      const csv = toCsv(csvRows(activePeriod.peek()));
-      if (onCopyCsv) { await onCopyCsv(csv); notice.value = WORDS.copied; return; }
-      const win = ui.ground.win.peek();
-      if (win.navigator.clipboard?.writeText) await win.navigator.clipboard.writeText(csv).catch(() => {});
-      notice.value = WORDS.copied;
-    };
-
-    const onTileKey = (event: KeyboardEvent, tileId: string) => {
-      if (composing(event) || !customizing.peek() || !event.altKey) return;
-      if (event.key === "ArrowLeft" || event.key === "ArrowUp") { event.preventDefault(); moveTile(tileId, -1, scoped); }
-      else if (event.key === "ArrowRight" || event.key === "ArrowDown") { event.preventDefault(); moveTile(tileId, 1, scoped); }
-    };
-
-    return createElement("section", {
-      ...ui.at(undefined, { workspace, customizing: customizing.value, empty: scoped.length === 0 }),
-      role: "group",
-      "aria-labelledby": title ? ui.id("title") : undefined,
+  /** An element that is moved loses the focus. It gets it back when it stands in its new place, and whoever hides a tile goes on at the next one. */
+  let focus: HTMLElement | { readonly tile: string } | null = null, before = "";
+  const set = (next: Arrangement, to?: { readonly tile: string }) => {
+    const at = root.current?.ownerDocument.activeElement as HTMLElement | null | undefined;
+    focus = to ?? (at && root.current!.contains(at) ? at : null);
+    own.value = next;
+    ui.host.keep.write(key, next === untouched ? null : next);
+  };
+  const move = (tile: ChartTile, beside: string, after: boolean) => {
+    set(moved(ui.props.peek().tiles, own.peek(), tile.id, beside, after));
+    const { shown } = standing.peek();
+    told.value = fill(WORDS.place, { title: tile.title, n: shown.indexOf(tile) + 1, count: shown.length });
+  };
+  const show = (id: string, on: boolean, to: string | undefined) => { set({ ...own.peek(), shown: { ...own.peek().shown, [id]: on } }, to === undefined ? undefined : { tile: to }); };
+  const hide = (tile: ChartTile) => {
+    const { shown } = standing.peek(), at = shown.indexOf(tile);
+    show(tile.id, false, (shown[at + 1] ?? shown[at - 1])?.id);
+    toast(ui.ground, { key, text: fill(WORDS.hidden, { title: tile.title }), action: { label: WORDS.undo, onPress: () => show(tile.id, true, tile.id) } });
+  };
+  const reset = () => {
+    const was = own.peek();
+    set(untouched);
+    toast(ui.ground, { key, text: WORDS.isReset, action: { label: WORDS.undo, onPress: () => set(was) } });
+  };
+  const step = (tile: ChartTile, by: -1 | 1) => { const { shown } = standing.peek(), beside = shown[shown.indexOf(tile) + by]; if (beside) move(tile, beside.id, by > 0); };
+  const widen = (tile: ChartTile, by: -1 | 1): Pick<ToolbarAction, "onPress" | "blocked"> => {
+    const next = widened(tile, own.value, by);
+    return next === null ? { blocked: by < 0 ? WORDS.least : WORDS.most, onPress: () => {} } : { onPress: () => set({ ...own.peek(), wide: { ...own.peek().wide, [tile.id]: next } }) };
+  };
+  const doing: Doing = {
+    acts(tile) {
+      const { shown } = standing.value, at = shown.indexOf(tile);
+      return [
+        { id: "earlier", icon: "arrow-left", label: WORDS.earlier, onPress: () => step(tile, -1), ...at === 0 && { blocked: WORDS.first } },
+        { id: "later", icon: "arrow-right", label: WORDS.later, onPress: () => step(tile, 1), ...at === shown.length - 1 && { blocked: WORDS.last } },
+        { id: "narrower", icon: "fold-horizontal", label: WORDS.narrower, ...widen(tile, -1) },
+        { id: "wider", icon: "unfold-horizontal", label: WORDS.wider, ...widen(tile, 1) },
+        { id: "hide", icon: "eye-off", label: WORDS.hide, onPress: () => hide(tile) },
+      ];
     },
-      createElement("header", ui.at("bar"),
-        title && createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-        scoped.length > 0 && createElement("div", ui.at("controls"),
-          createElement(Segmented, { label: WORDS.period, value: activePeriod, options: periodOptions }),
-          createElement("div", ui.at("actions"),
-            csvRows && createElement(UnfoldingAction, { icon: "copy", label: WORDS.copyCsv, onPress: doCopyCsv }),
-            customizable && createElement(UnfoldingAction, {
-              icon: "settings-2",
-              label: customizing.value ? WORDS.done : WORDS.customize,
-              pressed: customizing.value,
-              onPress: () => { customizing.value = !customizing.value; },
-            }),
-            customizing.value && hasCustom && createElement(UnfoldingAction, {
-              icon: "undo-2",
-              label: WORDS.reset,
-              onPress: resetLayout,
-            })),
-          notice.value && createElement("span", { ...ui.at("notice"), role: "status" }, ui.say(notice.value)))),
-      coverage && createElement("p", { ...ui.at("coverage"), role: "note" }, ui.say(coverage)),
-      scoped.length === 0
-        ? createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty))
-        : createElement("div", { ...ui.at("grid"), ref: gridRef },
-            ...visibleTiles.map((tile, idx) => {
-              const span: 1 | 2 = spans.value[tile.id] ?? tile.span ?? 1;
-              return createElement("article", {
-                key: tile.id,
-                ...ui.at("tile", { span, customizing: customizing.value }),
-                "data-tile-id": tile.id,
-                role: "region",
-                "aria-labelledby": ui.id(`tile-${tile.id}`),
-                onKeyDown: (event: KeyboardEvent) => onTileKey(event, tile.id),
-              },
-                createElement("header", ui.at("tile-head"),
-                  createElement("h3", { ...ui.at("tile-title"), id: ui.id(`tile-${tile.id}`) }, inLanguage(tile.title, lang)),
-                  customizing.value && createElement("div", ui.at("tile-tools"),
-                    createElement("button", {
-                      type: "button",
-                      ...ui.at("tile-btn"),
-                      "data-drag-tile": tile.id,
-                      disabled: idx === 0,
-                      onClick: () => moveTile(tile.id, -1, scoped),
-                    }, ui.say("moveEarlier")),
-                    createElement("button", {
-                      type: "button",
-                      ...ui.at("tile-btn"),
-                      disabled: idx === visibleTiles.length - 1,
-                      onClick: () => moveTile(tile.id, 1, scoped),
-                    }, ui.say("moveLater")),
-                    createElement("button", {
-                      type: "button",
-                      ...ui.at("tile-btn"),
-                      onClick: () => toggleSpan(tile.id, span),
-                    }, ui.say(span === 2 ? "narrow" : "wide")),
-                    createElement("button", {
-                      type: "button",
-                      ...ui.at("tile-btn"),
-                      onClick: () => hideTile(tile.id),
-                    }, ui.say("hide")))),
-                createElement("div", ui.at("tile-body"),
-                  createElement(TileBody, { draw: tile.draw, period: activePeriod.value })));
-            })),
-      customizing.value && hiddenTiles.length > 0 && createElement("div", ui.at("hidden"),
-        createElement("span", ui.at("hidden-label"), ui.say("hiddenTitle")),
-        ...hiddenTiles.map(tile => createElement("button", {
-          key: tile.id,
-          type: "button",
-          ...ui.at("restore"),
-          onClick: () => showTile(tile.id),
-        }, `+ ${inLanguage(tile.title, lang)}`))));
+    async copy({ id, rows }) {
+      const csv = await copyChartRows(ui.ground, key, rows!());
+      uncopied.value = csv ? { id, csv } : null;
+    },
+    carry(id) {
+      return {
+        move(_, __, { clientX, clientY }) {
+          const at = root.current!.ownerDocument.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-tile]"), beside = at?.dataset.tile;
+          if (!at || beside === undefined || beside === id || !root.current!.contains(at)) { over.value = null; return; }
+          const { left, top, width, height } = at.getBoundingClientRect(), alone = width > root.current!.clientWidth * 0.9;
+          const after = alone ? clientY > top + height / 2 : clientX > left + width / 2;
+          if (over.peek()?.id !== beside || over.peek()!.after !== after) over.value = { id: beside, after };
+        },
+        drop() {
+          const to = over.peek(), tile = standing.peek().shown.find(one => one.id === id);
+          over.value = null;
+          if (to && tile) move(tile, to.id, to.after);
+        },
+        cancel() { over.value = null; },
+      };
+    },
+  };
+  const byKey = (event: KeyboardEvent) => {
+    const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0, id = (event.target as Element).closest<HTMLElement>("[data-tile]")?.dataset.tile;
+    const tile = by && event.altKey && ui.props.peek().arranging.peek() ? standing.peek().shown.find(one => one.id === id) : undefined;
+    if (!tile) return;
+    event.preventDefault();
+    event.stopPropagation();
+    step(tile, by as -1 | 1);
+  };
+  ui.drawn(() => {
+    const to = focus instanceof ui.ground.win.peek().HTMLElement ? focus : focus && root.current?.querySelector<HTMLElement>(`[data-tile="${CSS.escape((focus as { readonly tile: string }).tile)}"]`), goes = to !== focus;
+    focus = null;
+    if (to?.isConnected && to.ownerDocument.activeElement !== to) to.focus({ preventScroll: true });
+    if (to && goes) to.scrollIntoView({ block: "nearest" });
+    const ids = standing.peek().shown.map(({ id }) => id), now = ids.join("\n");
+    if (now === before) return;
+    before = now;
+    ui.props.peek().onShown?.(ids);
+  });
+  return ({ label, arranging }) => {
+    const { shown, away } = standing.value, changed = own.value !== untouched, groups = [...new Set(away.map(({ group }) => group))].sort((a, b) => Number(!!a) - Number(!!b));
+    return createElement("section", { ...ui.at(undefined, { arranging: arranging.value }), ref: root, role: "group", "aria-labelledby": ui.id("label"), onKeyDown: byKey },
+      createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
+      createElement("span", { class: "orbit", role: "status", "data-unseen": "" }, told.value && ui.say(told.value)),
+      arranging.value && createElement("div", ui.at("offers"),
+        createElement("div", ui.at("line"),
+          createElement("p", { ...ui.at("offered"), id: ui.id("offered") }, ui.say(away.length ? "offered" : "every")),
+          changed && createElement(UnfoldingAction, { icon: "undo-2", label: WORDS.reset, words: "shown", onPress: reset })),
+        groups.map(group => [
+          group && createElement("p", { ...ui.at("group"), key: `${group[1]}:` }, ui.say(group)),
+          createElement("ul", { ...ui.at("away"), key: group?.[1] ?? "", "aria-labelledby": ui.id("offered") }, away.filter(tile => tile.group === group).map(tile => createElement("li", { ...ui.at("offer"), key: tile.id, "data-offer": tile.id },
+            createElement(UnfoldingAction, { icon: "plus", label: tile.title, words: "shown", onPress: () => show(tile.id, true, tile.id) }),
+            createElement("p", ui.at("what"), ui.say(tile.about).split("\n")[0])))),
+        ])),
+      shown.length === 0
+        ? !arranging.value && createElement(EmptyState, { reason: WORDS.none, primary: { label: WORDS.reset, onPress: reset } })
+        : createElement("div", ui.at("tiles"), shown.map(tile => createElement(Tile, {
+            key: tile.id, tile, wide: wideOf(tile, own.value), arranging: arranging.value, doing,
+            drop: over.value?.id === tile.id ? over.value.after ? "after" : "before" : undefined, uncopied: uncopied.value?.id === tile.id ? uncopied.value.csv : undefined,
+          }))));
   };
 });

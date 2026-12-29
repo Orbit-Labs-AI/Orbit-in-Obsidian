@@ -12,6 +12,7 @@ import { floors, type Build, type Message } from "../../../src/shared/usage.ts";
 import { builds, good, today } from "../../shared/usage/examples.ts";
 import { ask, send, signIn, world } from "./http.ts";
 import { all, at, map, newId, newStore } from "./kit.ts";
+import { inTime } from "../../kit/timing.ts";
 
 function shiftDay(iso: string, delta: number): string {
   const date = new Date(iso + "T00:00:00Z");
@@ -334,7 +335,7 @@ test("disconnected sign-in guesses do not queue unbounded scrypt work or stall t
   const res = await ask(port, "POST", "/sign-in", { body: "phrase=" + encodeURIComponent(phraseText) });
   const elapsedMs = performance.now() - began;
   strictEqual(res.status, 303);
-  ok(elapsedMs < 2_000, "Maintainer sign-in stalled for " + Math.round(elapsedMs) + " ms behind disconnected guesses");
+  inTime(elapsedMs, 2_000, "Signing in behind guesses that were given up");
 });
 
 test("a source map with a one-segment generated entry maps to unknown instead of breaking refresh", { tags: ["telemetry.send"] }, async t => {

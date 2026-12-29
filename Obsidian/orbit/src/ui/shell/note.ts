@@ -1,15 +1,16 @@
 import { FileView, MarkdownView, Platform, TFile, type App, type WorkspaceLeaf } from "obsidian";
-import type { EditorView } from "@codemirror/view";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import { state, type Child, type Ground, type Live, type State } from "../component.ts";
 import type { Cursor, Host, Notes, OpenNote, Picked } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
-import { caretOf, nextCaretStamp } from "../note-layer/caret.ts";
+import { caretOf, nextCaretStamp, setCaretIn } from "../note-layer/caret.ts";
+import { pointIn } from "./pointing.ts";
 import type { Sections } from "./reading.ts";
-import { glow, locate, unfoldDrawn, unfoldHeadings, unfoldSource } from "./reveal.ts";
+import { glow, glowSource, locate, unfoldDrawn, unfoldHeadings, unfoldSource } from "../note-layer/reveal.ts";
 
+const paneOf = ({ editor }: MarkdownView) => editor && "cm" in editor ? editor.cm : null;
 const inSource = (view: FileView | null | undefined): boolean => view instanceof MarkdownView && view.getMode() === "source";
 
 /** What is selected in a drawn view. While the focus is elsewhere the page has another selection, so the last one of the note counts: undefined. */
@@ -22,8 +23,8 @@ function drawnIn(view: FileView): Range | null | undefined {
  * The note that the person came from: he may press in the sidebar, in a dialog or in another window and it stays, until something else
  * covers it or it is closed. Obsidian's activeEditor is no help, because a field of ours in a dialog sets it.
  */
-export function openNote({ workspace, vault }: App, { life, tab }: { readonly life: Life; readonly clock?: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections): { now(): Live<OpenNote | null>; readonly notes: Notes } {
-  const now = state<OpenNote | null>(null);
+export function openNote(app: App, { life, tab }: { readonly life: Life; readonly clock?: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections, host: () => Host): { now(): Live<OpenNote | null>; readonly notes: Notes } {
+  const { workspace, vault } = app, now = state<OpenNote | null>(null);
   let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, deaf: End | null = null, mode: string | null = null, drawn: Range | null = null;
   const readingStamp = new WeakMap<WorkspaceLeaf, number>();
   /** Outline and backlinks are views of a file too, but no note. */
@@ -83,16 +84,13 @@ export function openNote({ workspace, vault }: App, { life, tab }: { readonly li
     life.after(16, stop);
   });
   const showSource = async (view: MarkdownView, span: Span) => {
-    const { editor } = view, { cm } = editor as unknown as { readonly cm?: EditorView }, from = editor.offsetToPos(span.from), to = editor.offsetToPos(span.to);
+    const { editor } = view, { cm } = editor as unknown as { readonly cm?: unknown }, from = editor.offsetToPos(span.from), to = editor.offsetToPos(span.to);
     if (cm) unfoldSource(cm, span);
     editor.setSelection(from, to);
+    if (cm) setCaretIn(cm, span.to);
     editor.scrollIntoView({ from, to }, true);
     await frame();
-    if (life.ended || !cm?.dom.isConnected) return;
-    const range = cm.dom.ownerDocument.createRange(), { from: top, to: end } = cm.viewport, first = cm.domAtPos(Math.max(top, Math.min(span.from, end))), last = cm.domAtPos(Math.max(top, Math.min(span.to, end)));
-    range.setStart(first.node, first.offset);
-    range.setEnd(last.node, last.offset);
-    glow(range, life);
+    glowSource(cm, span, life);
   };
   const showDrawn = async (view: MarkdownView, text: string, span: Span) => {
     const line = text.slice(0, span.from).split("\n").length - 1, { contentEl } = view;
@@ -123,7 +121,7 @@ export function openNote({ workspace, vault }: App, { life, tab }: { readonly li
           latestReading = Math.max(latestReading, readingStamp.get(one) ?? 0);
           continue;
         }
-        const cm = (view.editor as unknown as { readonly cm?: unknown } | undefined)?.cm;
+        const cm = paneOf(view);
         const info = cm ? caretOf(cm) : null;
         if (info && info.at !== null && (!best || info.stamp > best.stamp)) best = { at: info.at, stamp: info.stamp };
       }
@@ -162,18 +160,23 @@ export function openNote({ workspace, vault }: App, { life, tab }: { readonly li
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
       return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
     },
+    point(path, owner) {
+      come(active());
+      const at = leaf?.view instanceof MarkdownView && leaf.view.file?.path === path ? leaf : showing(path);
+      return at?.view instanceof MarkdownView ? pointIn(app, host(), at.view, sections, owner) : null;
+    },
     async show(path, rawPlace, rawHow, target) {
-      const { fresh = false, current } = typeof rawHow === "function" ? { current: rawHow } : (rawHow ?? {});
+      const { fresh = false, quiet = false, current } = typeof rawHow === "function" ? { current: rawHow } : (rawHow ?? {});
       const place = rawPlace && "from" in rawPlace && "to" in rawPlace ? { span: rawPlace } : rawPlace;
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return "none";
       const where = target?.beside;
       const at = where && where !== "here" ? workspace.getLeaf(where === "window" && Platform.isMobile ? "tab" : where)
         : target ? showing(path) ?? workspace.getLeaf(false) : tabFor(path, fresh ? "new" : tab());
-      if (target?.page) await at.openFile(file, { eState: { subpath: `#page=${target.page}` } });
-      else if (!(at.view instanceof FileView) || at.view.file !== file) await at.openFile(file);
+      if (target?.page) await at.openFile(file, { active: !quiet, eState: { subpath: `#page=${target.page}` } });
+      else if (!(at.view instanceof FileView) || at.view.file !== file) await at.openFile(file, { active: !quiet });
       await workspace.revealLeaf(at);
-      workspace.setActiveLeaf(at, { focus: true });
+      workspace.setActiveLeaf(at, { focus: !quiet });
       if (!place) return "shown";
       const { view } = at;
       if (!(view instanceof MarkdownView) || view.file?.path !== path || current && !current(view.getViewData())) return "gone";
@@ -215,6 +218,47 @@ export function inNotes(app: App, life: Life, open: (view: MarkdownView, path: L
   life.own(() => { for (const one of heard) app.workspace.offref(one); app.vault.offref(renamed); all.clear(); });
   app.workspace.onLayoutReady(sync);
   sync();
+}
+
+export function dragSelection(app: App, host: Host, label: string, press: (path: string) => void, move: (picked: Picked, path: string, at: number) => Promise<void>): End {
+  const life = host.life.child(), mime = "application/x-orbit-selection";
+  let picked: Picked | null = null;
+  inNotes(app, life, (view, path, own) => {
+    const handle = view.addAction("grip-vertical", label, () => press(path.peek()));
+    handle.draggable = true;
+    own.own(() => handle.remove());
+    own.on(handle, "dragstart", event => {
+      const editor = view.editor;
+      if (!event.dataTransfer || !inSource(view) || !editor.somethingSelected()) { event.preventDefault(); return; }
+      const spans = editor.listSelections().map(({ anchor, head }) => {
+        const a = editor.posToOffset(anchor), b = editor.posToOffset(head);
+        return { from: Math.min(a, b), to: Math.max(a, b) };
+      });
+      picked = { path: path.peek(), text: editor.getValue(), spans };
+      event.dataTransfer.setData(mime, "selection");
+      event.dataTransfer.effectAllowed = "move";
+    });
+    own.on(handle, "dragend", () => { picked = null; });
+    const accepts = (event: DragEvent) => picked && picked.path !== path.peek() && inSource(view) && event.dataTransfer?.types.includes(mime);
+    own.on(view.contentEl, "dragover", event => {
+      if (!accepts(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer!.dropEffect = "move";
+    }, { capture: true });
+    own.on(view.contentEl, "drop", event => {
+      if (!picked || !accepts(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const cm = paneOf(view);
+      if (cm && typeof cm === "object" && "posAtCoords" in cm && typeof cm.posAtCoords === "function") {
+        const at: unknown = cm.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (typeof at === "number" && Number.isSafeInteger(at)) void move(picked, path.peek(), at).catch(error => host.report(error, host.home));
+      }
+      picked = null;
+    }, { capture: true });
+  });
+  return () => life.end();
 }
 
 export type NoteTopSetup = (path: Live<string>, ground: Ground, life: Life) => () => Child;

@@ -16,6 +16,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
+import { asMaintainer } from "./fixture.ts";
 
 for (const phone of [false, true]) test(`publish preview on ${phone ? "phone" : "desktop"} names the enterprise host, reveals converted links and confirms replacement`, async t => {
   const dom = domHost();
@@ -168,7 +169,7 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
       services: [offer(net, fake.controller.service), offer(secrets, sec), offer(files, vault)],
     }));
     await world.finish(device.orbit.caughtUp());
-    if (first) await world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] }));
+    if (first) await asMaintainer(device.orbit, () => world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] })));
   }
   await open(true);
   t.after(() => device.close());
@@ -185,7 +186,7 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
 }
 
-test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts"] }, async t => {
+test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts", "access.card-publish"] }, async t => {
   const { fake, world, vault, device, me, press, account } = await desk(t, "team");
   vault.put("Private/secret.md", "# Secret");
   vault.put("guide.md", "---\norbit_review_status: waiting\n---\n# Guide\nBody");

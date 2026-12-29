@@ -103,7 +103,7 @@ test("every run consults the collection's own guard; before start and after swit
 });
 
 test("a private setting is hidden from shared runs and counts as a private read in an owner's chat", { tags: ["ops.check-access"] }, async () => {
-  const note = kernel.setting({ id: "personal.note", feature: "personal.note", name: words("Note"), what: words("Note"), for: "person", private: true, level: "main", type: kernel.text(100), normal: "" });
+  const note = kernel.setting({ id: "personal.note", feature: "personal.note", agent: "may", name: words("Note"), what: words("Note"), for: "person", private: true, level: "main", type: kernel.text(100), normal: "" });
   const part = contract({ id: "personal", settings: [note] });
   const { run, entry, orbit, me, world } = await setup([drive(part, () => ({}))], allow, ownChat);
   await world.finish(me.call(kernel.updateSettings, { for: "person", set: { [note.id]: "My note" } }));
@@ -316,6 +316,33 @@ test("a module can compose its silent writes, not a look or a write with a wider
   const result = await world.finish(own.call(pair, { id: "one" }));
   assert.equal(result.act, undefined);
   assert.deepEqual([...me.all(rows)].map(row => row.note).sort(), ["one", "one-second"]);
+});
+
+test("a nested write consumes only its own inspection once and never sees a different input", { tags: ["ops.check-access"] }, async () => {
+  const write = (verb: string, ...steps: kernel.Operation[]) => operation({ ...base(verb), id: "batch." + verb, agent: "may", does: "write", says: () => verb, writes: [], input: given, with: steps });
+  const inner = write("inner"), outer = write("outer", inner), absent = write("absent");
+  const of = contract({ id: "batch", operations: { inner, outer, absent } });
+  const seen: string[] = [];
+  const group = {
+    prepare: (input: { id: string }) => ({ operation: inner, input }),
+    async look() {},
+    do(tx: kernel.Tx, input: { id: string }) {
+      tx.do(inner, input.id === "changed" ? { id: "other" } : input);
+      if (input.id === "twice") tx.do(inner, input);
+    },
+  };
+  const { me, world } = await setup([drive(of, () => ({ operations: {
+    inner: {
+      async look({ id }: { id: string }) { return "checked " + id; },
+      do(_: kernel.Tx, _input: unknown, check: string) { seen.push(check); },
+    },
+    outer: group, absent: group,
+  } }))]);
+  await assert.rejects(world.finish(me.call(absent, { id: "missing" })), { code: "failed" });
+  await assert.rejects(world.finish(me.call(outer, { id: "changed" })), { code: "failed" });
+  await assert.rejects(world.finish(me.call(outer, { id: "twice" })), { code: "failed" });
+  await world.finish(me.call(outer, { id: "once" }));
+  assert.deepEqual(seen, ["checked twice", "checked once"]);
 });
 
 test("the module's voice cannot pass a private record on through a silent transaction or a job", { tags: ["ops.check-access"] }, async () => {

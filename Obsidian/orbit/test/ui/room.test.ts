@@ -11,7 +11,7 @@ installObsidianStub();
 const { Platform } = await import("obsidian");
 const { obsidianHost } = await import("../../src/ui/obsidian.ts");
 const layersMod = await import("../../src/ui/layers.ts");
-const { openLayer } = layersMod;
+const { closeDialogs, openLayer } = layersMod;
 const { Life } = await import("../../src/ui/life.ts");
 const { fakeClock, fakeKeep, fakeFrame } = await import("./fakes.ts");
 import type { Ground } from "../../src/ui/component.ts";
@@ -50,6 +50,21 @@ function setupDom() {
   const dispose = () => { life.end(); dom.dispose?.(); };
   return { dom, win, ground, host, life, clock, errors, dispose };
 }
+
+test("when a view opens, the dialogs in front of it close newest first and a message stays", () => {
+  const env = setupDom();
+  try {
+    const order: string[] = [];
+    const first = openLayer(env.ground, env.life, { kind: "dialog", draw: () => "first", onClose: () => { order.push("first"); } })!;
+    const second = openLayer(env.ground, env.life, { kind: "dialog", draw: () => "second", onClose: () => { order.push("second"); } })!;
+    const message = openLayer(env.ground, env.life, { kind: "message", draw: () => "stays" })!;
+    closeDialogs(env.ground);
+    assert.deepEqual([first.open, second.open, message.open], [false, false, true]);
+    assert.deepEqual(order, ["second", "first"]);
+  } finally {
+    env.dispose();
+  }
+});
 
 test("covering layers carry data-covers-native-chrome='true' until the last closes, while hints and messages do not", () => {
   const env = setupDom();

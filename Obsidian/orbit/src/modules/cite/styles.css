@@ -1,6 +1,6 @@
 @layer orbit.parts {
-  .orbit-cite-unconfirmed {
-    text-decoration: underline dotted var(--text-muted);
-    text-underline-offset: 0.2em;
+  .orbit-note-mark.orbit-cite-unconfirmed {
+    background: none;
+    text-decoration: underline dotted 2px var(--text-warning);
   }
 }

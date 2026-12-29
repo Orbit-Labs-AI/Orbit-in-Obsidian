@@ -1,10 +1,12 @@
 import { requests, type RequestRow } from "../../contracts/agent.ts";
 import {
-  crewCannot, crewLimits, OWN_MODEL, probes, programKinds, programPaths, programs, type connectProgram, type ProgramBound, type ProgramKind, type ProgramModel, type ProgramRow, type ProgramSummary, type SignIn,
+  crewCannot, crewLimits, OWN_MODEL, probes, programKinds, programPaths, programs, type connectProgram, type PiProfile, type PiSelection, type ProgramBound, type ProgramKind, type ProgramModel, type ProgramRow, type ProgramSummary, type SignIn,
 } from "../../contracts/crew.ts";
 import { processes, type Processes } from "../../contracts/services.ts";
 import { outside, type Outside } from "../../contracts/tool.ts";
 import { digest, Refusal, type Context, type Eye, type Item, type Look, type Of, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
+import { folderFor, piAccount, piOwner, planAt, profileName, selectPi, signedIn } from "./pi-profile.ts";
 
 interface Program {
   readonly provider: string | null;
@@ -45,7 +47,6 @@ export const PROGRAMS = {
 export const offered = Object.keys(PROGRAMS) as readonly ProgramKind[];
 
 const PATIENCE = 15_000;
-const keyOf = (kind: ProgramKind): ProgramRow["program"] => `program:${kind}`;
 const NAMES: readonly (readonly [RegExp, ProgramKind])[] = [[/^claude(?:-code)?$/i, "claude"], [/^codex$/i, "codex"], [/^(?:agy|antigravity)$/i, "agy"], [/^pi$/i, "pi"]];
 const kindOf = (name: string): ProgramKind | undefined => NAMES.find(([is]) => is.test(name))?.[1];
 
@@ -62,20 +63,20 @@ export function placesOf(entries: readonly string[]): Readonly<Partial<Record<Pr
 }
 
 /** What the models of Pi are called, which of them think, and nothing about their price. */
-function modelsOf(told: string, levels: readonly string[]): readonly ProgramModel[] {
+function modelsOf(told: string, levels: readonly string[], selected?: string): readonly ProgramModel[] {
   return told.split("\n").flatMap(line => {
     const [, provider, id, thinks] = /^([^\s-]\S*) +([^\s-]\S*) +\S+ +\S+ +(yes|no) +(?:yes|no)\s*$/.exec(line) ?? [];
-    return provider && id ? [{ model: `${provider}/${id}`.slice(0, 200), name: `${id} (${provider})`.slice(0, 120), levels: thinks === "yes" ? [...levels] : ["off"], blocked: null }] : [];
+    return provider && id && (!selected || selected === provider) ? [{ model: `${provider}/${id}`.slice(0, 200), name: `${id} (${provider})`.slice(0, 120), levels: thinks === "yes" ? [...levels] : ["off"], blocked: null }] : [];
   }).slice(0, crewLimits.maxModels);
 }
 
-function noticeOf(kind: ProgramKind, bounds: ProgramBound, isTeam: boolean): ProgramSummary["notice"] {
-  const { receives } = PROGRAMS[kind], name = programKinds[kind].en, waits = isTeam && bounds === "unbounded-own", reaches: Words = bounds === "read-only" ? NOTHING : PROGRAMS[kind].reaches;
+function noticeOf(kind: ProgramKind, bounds: ProgramBound, isTeam: boolean, profile?: PiProfile, owner?: string, checked?: string): ProgramSummary["notice"] {
+  const { receives } = PROGRAMS[kind], name = profile ? profileName(profile) : programKinds[kind].en, waits = isTeam && bounds === "unbounded-own", reaches: Words = bounds === "read-only" ? NOTHING : PROGRAMS[kind].reaches;
   const says = {
     zh: `你的问题，以及 Orbit 为它读到的笔记，会由这台电脑上的 ${name} 发给 ${receives.zh}。它使用你在 ${name} 中的登录，用量算在那个账号上。它在一个空文件夹里运行。${reaches.zh}${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
     en: `Your questions, and the notes that Orbit reads for them, go to ${receives.en} through ${name} on this computer. It uses your sign-in in ${name}, and that account pays. It runs in an empty folder. ${reaches.en}${waits ? " An answer for a place that others can read waits for you first." : ""}`,
   };
-  return { id: digest(JSON.stringify([kind, says])), says };
+  return { id: digest(JSON.stringify(profile ? [kind, says, owner, profile.slot, planAt(profile), profile.slot ? checked : null] : [kind, says])), says };
 }
 
 function standing({ kind, status, connected, signIn, version }: Pick<ProgramSummary, "kind" | "status" | "connected" | "signIn" | "version">, isRenewed: boolean): Words {
@@ -97,15 +98,19 @@ function standing({ kind, status, connected, signIn, version }: Pick<ProgramSumm
   }
 }
 
-type Checked = Pick<ProgramRow, "status" | "executable" | "version" | "why" | "place"> & { readonly kind: ProgramKind; readonly models: readonly ProgramModel[] | null };
+type Checked = Pick<ProgramRow, "status" | "executable" | "version" | "why" | "place"> & { readonly kind: ProgramKind; readonly models: readonly ProgramModel[] | null; readonly pi?: PiProfile; readonly previous?: string | null };
 type Seen = Pick<Look, "get" | "all">;
 
 /** The agent programs of this computer: whether each is there, and whether the person has connected it. A program is started here only for his own press on Check. */
 export class Programs {
   readonly #context: Context;
+  readonly #owner: string;
+  readonly #mine: ReturnType<typeof belongsTo>;
   #doors: readonly Item<Record<never, never>, Outside>[] = [];
   constructor(context: Context) {
     this.#context = context;
+    this.#owner = piOwner(context);
+    this.#mine = belongsTo(context);
     context.items(outside, all => { this.#doors = all; });
   }
 
@@ -119,46 +124,111 @@ export class Programs {
   get canRunHere(): boolean { return this.#context.has(processes); }
   #places(): ReturnType<typeof placesOf> { return placesOf(this.#context.setting(programPaths)); }
 
-  #signIn(kind: ProgramKind, seen: Seen): SignIn {
+  #key(kind: ProgramKind): ProgramRow["program"] { return `program:${kind}-${this.#owner}`; }
+  #owned(row: ProgramRow | undefined, staged = false): row is ProgramRow { return !!row && (row.$ ? this.#mine(row) : staged); }
+  #legacy(kind: ProgramKind, seen: Seen): ProgramRow | undefined {
+    if (kind === "pi") return undefined;
+    const row = seen.get(programs, `program:${kind}`);
+    return this.#owned(row) ? row : undefined;
+  }
+  #row(kind: ProgramKind, seen: Seen, staged = false): ProgramRow | undefined {
+    const own = seen.get(programs, this.#key(kind));
+    return this.#owned(own, staged) ? own : this.#legacy(kind, seen);
+  }
+  models(kind: ProgramKind, seen: Seen = this.#context): readonly ProgramModel[] | undefined { return this.#row(kind, seen)?.models; }
+
+  piDetails(seen: Seen = this.#context) {
+    const profile = this.#row("pi", seen)?.pi;
+    return profile ? { profile, folder: folderFor(this.#owner, profile) } : undefined;
+  }
+
+  async preparePi(executable: string, signal: AbortSignal): Promise<string | null> {
+    const details = this.piDetails();
+    if (!details) return null;
+    const { folder, profile } = details, provider = planAt(profile);
+    const late = new AbortController(), timer = `login:${++this.#attempt}`, life = AbortSignal.any([signal, late.signal]);
+    this.#context.work.after(PATIENCE, timer, () => late.abort());
+    try {
+      if (provider) return await signedIn(this.#context.use(processes), executable, folder, provider, life) ? folder : null;
+      const { code } = await this.#context.use(processes).run({ program: executable, args: ["--agent-dir", folder, ...probes.models] }, life);
+      return code === 0 ? folder : null;
+    } catch (error) {
+      if (signal.aborted || !(error instanceof Refusal)) throw error;
+      return null;
+    } finally { this.#context.work.forget(timer); }
+  }
+
+  #attempt = 0;
+  #signIn(kind: ProgramKind, seen: Seen, account?: string): SignIn {
     let last: RequestRow | undefined;
     for (const row of seen.all(requests)) {
+      if (!row.$ || !this.#mine(row)) continue;
+      if (account && row.terms?.account !== account) continue;
       if (row.agent === kind && (row.state === "answered" || row.why === "signed-out") && (!last || row.$.made.n > last.$.made.n)) last = row;
     }
     return !last ? "unknown" : last.state === "answered" ? "in" : "out";
   }
 
   /** A check holds for the place that it looked at. After another one is entered, the program counts as not checked. */
-  about(kind: ProgramKind, seen: Seen = this.#context): ProgramSummary {
-    const { provider, levels } = PROGRAMS[kind], bounds = this.#boundsOf(kind), row = seen.get(programs, keyOf(kind)), notice = noticeOf(kind, bounds, this.#context.workspace.kind === "team");
+  about(kind: ProgramKind, seen: Seen = this.#context): ProgramSummary { return this.#about(kind, seen, false); }
+  #about(kind: ProgramKind, seen: Seen, staged: boolean): ProgramSummary {
+    const { provider, levels } = PROGRAMS[kind], bounds = this.#boundsOf(kind), row = this.#row(kind, seen, staged);
+    const profile = kind === "pi" ? row?.pi ?? undefined : undefined, plan = profile && planAt(profile);
+    const notice = noticeOf(kind, bounds, this.#context.workspace.kind === "team", profile, this.#owner, row?.checkedAt);
     const now = row && (row.place ?? null) === (this.#places()[kind] ?? null) ? row : undefined, status = now?.status ?? "unchecked", isReady = status === "ready";
-    const connected = isReady && row?.agreed === notice.id, signIn = this.#signIn(kind, seen), version = now?.version ?? null;
+    const last = this.#signIn(kind, seen, kind === "pi" ? piAccount(notice.id) : undefined);
+    const usable = isReady && (kind !== "pi" || !!profile?.ready && (!plan || last !== "out")), connected = usable && row?.agreed === notice.id;
+    const signIn = plan ? usable ? "in" : "out" : last, version = now?.version ?? null;
     return {
       kind, agent: kind, name: programKinds[kind].en, provider, status, connected, signIn, bounds, notice, version,
-      says: standing({ kind, status, connected, signIn, version }, isReady && !connected && !!row?.agreed),
-      act: !isReady ? "check" : connected ? null : "choose",
+      says: kind === "pi" && isReady && !usable
+        ? plan
+          ? { zh: "请在 Pi 中登录所选账号，然后重新检查。", en: "Sign in to the selected profile in Pi, then check again." }
+          : { zh: "请先在终端初始化所选 Pi 配置目录，然后重新检查。", en: "Set up the selected Pi profile folder in a terminal, then check again." }
+        : standing({ kind, status, connected, signIn, version }, usable && !connected && !!row?.agreed),
+      act: !usable ? "check" : connected ? null : "choose",
       executable: now?.executable ?? null, why: now?.why ?? null, checkedAt: now?.checkedAt ?? null,
-      models: isReady ? [{ model: OWN_MODEL, name: OWN_MODEL, levels: [...levels.length ? levels : now!.models[0]?.levels ?? []], blocked: null }, ...now!.models] : [],
+      models: !usable ? [] : plan ? now!.models : [{ model: OWN_MODEL, name: OWN_MODEL, levels: [...levels.length ? levels : now!.models[0]?.levels ?? []], blocked: null }, ...now!.models],
     };
   }
   list(seen: Seen): readonly ProgramSummary[] { return this.canRunHere ? offered.map(kind => this.about(kind, seen)) : []; }
 
-  async check(kinds: readonly ProgramKind[] | null | undefined, eye: Eye): Promise<readonly Checked[]> {
-    const service = this.#context.use(processes, eye), places = this.#places(), wanted = kinds ?? offered;
-    return Promise.all(wanted.map(kind => this.#ask(kind, places[kind] ?? null, service, eye.signal)));
+  async check(kinds: readonly ProgramKind[] | null | undefined, eye: Eye, select?: PiSelection | null): Promise<readonly Checked[]> {
+    const service = this.#context.use(processes, eye), places = this.#places(), wanted: readonly ProgramKind[] = select ? ["pi"] : kinds ?? offered;
+    return Promise.all(wanted.map(kind => this.#ask(kind, places[kind] ?? null, service, eye, select)));
   }
 
-  async #ask(kind: ProgramKind, place: string | null, service: Processes, signal: AbortSignal): Promise<Checked> {
-    const { levels, models, version: form }: Program = PROGRAMS[kind], nothing = { kind, place, executable: null, version: null, models: models && [], why: null };
-    const late = new AbortController(), timer = `check:${kind}`, life = AbortSignal.any([signal, late.signal]);
+  async #ask(kind: ProgramKind, place: string | null, service: Processes, eye: Eye, select?: PiSelection | null): Promise<Checked> {
+    const { signal } = eye, { levels, models, version: form }: Program = PROGRAMS[kind];
+    const prior = kind === "pi" ? this.#row(kind, eye) : undefined;
+    const pi = kind === "pi" ? selectPi(prior?.pi, select) : undefined;
+    const nothing = { kind, place, executable: null, version: null, models: models && [], why: null, ...pi && { pi, previous: prior?.$.revision ?? null } };
+    const late = new AbortController(), timer = `check:${kind}:${++this.#attempt}`, life = AbortSignal.any([signal, late.signal]);
     this.#context.work.after(PATIENCE, timer, () => { late.abort(); });
     try {
       const told = await service.run({ program: place ?? kind, args: probes.version }, life);
       const said = (out: Uint8Array): string => new TextDecoder().decode(out).replaceAll("\r", "");
       const version = told.code === 0 ? form.exec(said(told.out))?.[1] : undefined;
       if (!version || !told.program) return { ...nothing, status: "failed" };
-      const named = kind === "pi"
-        ? modelsOf(said((await service.run({ program: told.program, args: probes.models }, life)).out), levels)
-        : models && models.map(model => ({ model, name: model, levels: [...levels], blocked: null }));
+      if (pi) {
+        const [major, minor] = version.split(".").map(Number);
+        if (!(major! > 1 || major === 1 && minor! >= 12)) return { ...nothing, status: "failed" };
+        const folder = folderFor(this.#owner, pi), plan = planAt(pi);
+        let ready = !plan || await signedIn(service, told.program, folder, plan, life);
+        let list: Awaited<ReturnType<Processes["run"]>> | null = null;
+        if (ready) {
+          try {
+            list = await service.run({ program: told.program, args: ["--agent-dir", folder, ...probes.models] }, life);
+          } catch (error) {
+            if (signal.aborted || !(error instanceof Refusal) || error.code !== "forbidden") throw error;
+            ready = false;
+          }
+        }
+        if (list && list.code !== 0) return { ...nothing, status: "failed" };
+        const named = list ? modelsOf(said(list.out), levels, plan) : [];
+        return { ...nothing, pi: { ...pi, ready }, status: "ready", executable: told.program, version: version.slice(0, 80), models: named };
+      }
+      const named = models && models.map(model => ({ model, name: model, levels: [...levels], blocked: null }));
       return { ...nothing, status: "ready", executable: told.program, version: version.slice(0, 80), models: named };
     } catch (error) {
       if (signal.aborted || !(error instanceof Refusal)) throw error;
@@ -167,32 +237,42 @@ export class Programs {
   }
 
   keep(tx: Tx, found: readonly Checked[]): readonly ProgramSummary[] {
-    for (const { kind, models, ...now } of found) {
-      const program = keyOf(kind), had = tx.get(programs, program);
-      const same = !!had && had.executable === now.executable && (had.place ?? null) === (now.place ?? null);
+    for (const { kind, models, previous, ...now } of found) {
+      const program = this.#key(kind), own = tx.get(programs, program), legacy = this.#legacy(kind, tx);
+      const had = this.#owned(own, true) ? own : legacy;
+      if (kind === "pi" && previous !== (had?.$.revision ?? null)) throw crewCannot("notice-changed");
+      const same = !!had && had.executable === now.executable && (had.place ?? null) === (now.place ?? null)
+        && (!now.pi || now.pi.ready && now.pi.slot === 0 && had.pi?.slot === 0);
       const row = {
         ...now, checkedAt: tx.now,
         models: [...models ?? (same ? had.models : [])],
-        ...!same && had?.agreed ? { agreed: null } : {},
+        ...own
+          ? !same && own.agreed ? { agreed: null } : {}
+          : same && legacy?.agreed ? { agreed: legacy.agreed } : {},
       };
-      if (had) tx.change(programs, program, row);
+      if (own) tx.change(programs, program, row);
       else tx.create(programs, row, { key: program });
+      if (legacy?.agreed) tx.change(programs, legacy.program, { agreed: null });
     }
-    return found.map(({ kind }) => this.about(kind, tx));
+    return found.map(({ kind }) => this.#about(kind, tx, true));
   }
 
   connect(tx: Tx, { kind, notice }: Of<typeof connectProgram.input>): void {
-    const now = this.about(kind, tx);
-    if (now.status !== "ready") throw crewCannot("not-connected");
+    const row = this.#row(kind, tx), now = this.about(kind, tx);
+    if (!row || now.status !== "ready" || now.act === "check") throw crewCannot("not-connected");
     if (now.notice.id !== notice) throw crewCannot("notice-changed");
-    tx.change(programs, keyOf(kind), { agreed: notice });
+    tx.change(programs, row.program, { agreed: notice });
   }
 
   note(tx: Tx, kind: ProgramKind, models: readonly ProgramModel[]): void {
-    if (tx.get(programs, keyOf(kind))) tx.change(programs, keyOf(kind), { models: [...models] });
+    const row = kind === "pi" ? undefined : this.#row(kind, tx);
+    if (row) tx.change(programs, row.program, { models: [...models] });
   }
 
   disconnect(tx: Tx, kind: ProgramKind): void {
-    if (tx.get(programs, keyOf(kind))?.agreed) tx.change(programs, keyOf(kind), { agreed: null });
+    const own = tx.get(programs, this.#key(kind));
+    if (this.#owned(own) && own.agreed) tx.change(programs, own.program, { agreed: null });
+    const legacy = this.#legacy(kind, tx);
+    if (legacy?.agreed) tx.change(programs, legacy.program, { agreed: null });
   }
 }

@@ -395,7 +395,7 @@ export async function runCommentWireAppCheck() {
     await openNoteAndRunCommand(session, NOTE_PATH);
     await waitDialog(session, "reopened note dialog lists persisted thread", snap => snap.open && snap.text.includes("fee"));
     const linkPoint = await session.host.eval(() => {
-      const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-item-link');
+      const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-list-line[data-kind="row"]');
       if (!el) return null;
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };

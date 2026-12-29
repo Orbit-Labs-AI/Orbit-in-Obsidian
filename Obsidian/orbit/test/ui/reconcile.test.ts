@@ -59,7 +59,7 @@ test("closing a dialog with a pending refused save surfaces one toast offering t
 
   const env2 = domHost();
   try {
-    const tell = refusals(() => null, presses(() => undefined));
+    const tell = refusals(() => null, presses(() => undefined), async () => {});
     const refusal = new Refusal("conflict", { zh: "已被修改", en: "Already changed" });
     tell(refusal, env2.ground);
     tell(refusal, env2.ground);

@@ -1,6 +1,7 @@
 import type { AccountKey } from "../../contracts/auth.ts";
 import type { Secrets } from "../../contracts/services.ts";
 import { digest } from "../../kernel/index.ts";
+import { loginMaterial } from "./providers.ts";
 
 export type Kept = { readonly is: "key"; readonly key: string } | { readonly is: "none" | "another" };
 
@@ -12,7 +13,7 @@ function opened(text: string, account: AccountKey, revision: number): string | u
   try { parts = JSON.parse(text); } catch { return undefined; }
   if (!Array.isArray(parts)) return undefined;
   const [seal, key] = parts as readonly unknown[];
-  return typeof key === "string" && seal === sealOf(account, revision, key) ? key : undefined;
+  return typeof key === "string" && !loginMaterial(key) && seal === sealOf(account, revision, key) ? key : undefined;
 }
 
 export const keychain = (secrets: () => Secrets) => ({

@@ -1,8 +1,9 @@
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { isJsonValue } from "@earendil-works/chord/json";
+import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type JsonObject, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { bool, map, obj, str, unknown } from "@earendil-works/pi-schema";
-import { isOperation, isStreamReply, operationOf, type Operation, type Reply, type Route, type RouteFailureReason, type Send } from "./protocol.ts";
+import { isOperation, isStreamReply, operationOf, type Operation, type Reply, type Route, type RouteFailureReason, type Send, type ToolSpec } from "./protocol.ts";
 import { resolveRouteModel } from "./providers.ts";
 import { createRoutedStream, type Received } from "./stream.ts";
 import { noUsage } from "./usage.ts";
@@ -24,8 +25,12 @@ interface Pending {
   fail?(reason: RouteFailureReason): void;
 }
 
+const objectOf = (args: unknown): JsonObject =>
+  isJsonValue(args) && args !== null && typeof args === "object" && !Array.isArray(args) ? args : {};
+
 export class Exchange {
   readonly send: Send;
+  readonly #registry = createRegistry();
   call: Route | undefined;
   cancelling = false;
   failureReason: RouteFailureReason | undefined;
@@ -33,6 +38,7 @@ export class Exchange {
 
   constructor(send: Send) {
     this.send = send;
+    this.installTools();
   }
 
   models(): Models {
@@ -51,27 +57,36 @@ export class Exchange {
   }
 
   registry() {
-    const registry = createRegistry();
-    registry.install(defineExtension({
+    return this.#registry;
+  }
+
+  installTools(tools?: readonly ToolSpec[]): void {
+    this.#registry.install(defineExtension({
       name: "orbit",
-      tools: [defineTool({
-        name: "invoke", description: "Request a declared Orbit operation",
-        parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
-        replay: "unsafe",
-        execute: (args, { taskId }, context) => this.operate(taskId, operationOf(args), context.abortSignal),
-      })],
-      hooks: [hook(ToolTask, {
-        beforeTool: async (call, api, context) => {
-          if (!isOperation(call.arguments)) return { block: "Invalid operation" };
-          const decision = await api.readSignal(approval, call.id, context);
-          if (!decision) return { sleep: { signals: [approval.key(call.id)] } };
-          if (decision.kind !== "value" || !decision.value.allow || decision.value.binding !== JSON.stringify(call.arguments)) {
-            return { block: "Operation not approved" };
-          }
-        },
-      })],
+      tools: tools !== undefined
+        ? tools.map(({ name, description, parameters }) => defineTool({
+          name, description, parameters, replay: "unsafe",
+          execute: (args, { taskId }, { abortSignal }) => this.operate(taskId, { operation: name, input: objectOf(args) }, abortSignal),
+        }))
+        : [defineTool({
+          name: "invoke", description: "Request a declared Orbit operation",
+          parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
+          replay: "unsafe",
+          execute: (args, { taskId }, { abortSignal }) => this.operate(taskId, operationOf(args), abortSignal),
+        })],
+      ...(tools === undefined && {
+        hooks: [hook(ToolTask, {
+          beforeTool: async (call, api, context) => {
+            if (!isOperation(call.arguments)) return { block: "Invalid operation" };
+            const decision = await api.readSignal(approval, call.id, context);
+            if (!decision) return { sleep: { signals: [approval.key(call.id)] } };
+            if (decision.kind !== "value" || !decision.value.allow || decision.value.binding !== JSON.stringify(call.arguments)) {
+              return { block: "Operation not approved" };
+            }
+          },
+        })],
+      }),
     }));
-    return registry;
   }
 
   receive(reply: Reply): Received {
