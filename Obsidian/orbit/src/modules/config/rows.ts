@@ -138,14 +138,16 @@ async function attempt(ground: Ground, run: () => unknown): Promise<boolean> {
 }
 
 type Typed = { readonly values: { readonly value?: string } };
-const waiting = new WeakMap<SettingsStay, Map<string, State<Typed | null>>>();
+/** What is stored in a setting, what was typed into it and isn't saved, and the new entry of a list. */
+type Written = { readonly stored: State<string>; readonly typed: State<Typed | null>; readonly entry: State<string> };
+const waiting = new WeakMap<SettingsStay, Map<string, Written>>();
 
-/** What was typed into a setting and isn't saved. It outlives the slip and the page. */
-function waitingFor(stay: SettingsStay, id: string): State<Typed | null> {
+/** It outlives the slip and the page, so that a page opened again finds the save that is still on its way. */
+function waitingFor(stay: SettingsStay, id: string): Written {
   let all = waiting.get(stay);
   if (!all) waiting.set(stay, all = new Map());
   let one = all.get(id);
-  if (!one) all.set(id, one = state<Typed | null>(null));
+  if (!one) all.set(id, one = { stored: state(""), typed: state<Typed | null>(null), entry: state("") });
   return one;
 }
 
@@ -171,8 +173,8 @@ export const SettingRowView = component({
   const initialExp = readExplain(initialProps.stay, initialProps.setting);
   rememberRunningValue(initialProps.stay, initialProps.setting, initialExp.value);
   const current = state<SettingExplain>(initialExp);
-  const stored = state(String(initialExp.value ?? ""));
-  const typed = waitingFor(initialProps.stay, initialProps.setting.id);
+  const { stored, typed, entry } = waitingFor(initialProps.stay, initialProps.setting.id);
+  stored.value = String(initialExp.value ?? "");
   const typing = state(false);
   const keep: Keep = {
     read: () => typed.peek(),
@@ -209,7 +211,8 @@ export const SettingRowView = component({
     else if (!equalValue(latest.value, prev.value)) foreign.value = latest;
   }));
 
-  const commit = async (next: Json, isReset = false): Promise<boolean> => {
+  /** What was typed is said to be refused by its field, which still has it. */
+  const commit = async (next: Json, isReset = false, isTyped = false): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
     const target = targetScopeOf(setting, stay.workspace);
@@ -236,8 +239,12 @@ export const SettingRowView = component({
       const authoritative = readExplain(stay, setting);
       show(authoritative);
       foreign.value = !authoritative.locked && !equalValue(authoritative.value, prev.value) ? authoritative : null;
-      tellFailure(ui.ground, error, SAVE_FAILED);
       onChanged?.();
+      if (isTyped) {
+        if (!(error as { readonly says?: Name } | null)?.says) ui.ground.report(error);
+        throw error;
+      }
+      tellFailure(ui.ground, error, SAVE_FAILED);
       return false;
     } finally {
       committing = false;
@@ -340,7 +347,7 @@ export const SettingRowView = component({
           stored,
           keep,
           ...(who ? { changedBy: [who.name ?? who.id, who.name ?? who.id] } : {}),
-          onSave: next => commit(next),
+          onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
           onOpen: open => { typing.value = open; },
         });
@@ -348,10 +355,12 @@ export const SettingRowView = component({
       const { max, length } = entriesOf(setting);
       return h(SettingListEditor, {
         label: toWords(setting.name),
+        entry,
+        keep,
         items: Array.isArray(exp.value) ? exp.value as readonly string[] : [],
         max,
         length,
-        onAdd: entry => commit([...entries(), entry]),
+        onAdd: entry => commit([...entries(), entry], false, true),
         onRemove: removeEntry,
       });
     };

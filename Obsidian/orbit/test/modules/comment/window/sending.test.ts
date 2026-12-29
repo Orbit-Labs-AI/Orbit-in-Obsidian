@@ -11,7 +11,7 @@ let privacy: "shared" | "private" | "unknown" = "shared";
 const comment = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => privacy }) }) };
 const editor = { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") };
 const HARBOUR = "file:k7m2q9xd4p" as Key, TIDE = "file:t1d3tab1es" as Key;
-const sending = (key: string, picks: readonly PickedItem[] = []): Sending => ({ key, picks, base: undefined, action: "send", question: "none" });
+const sending = (key: string, picks: readonly PickedItem[] = [], lapsed: readonly PickedItem[] = []): Sending => ({ key, picks, lapsed, base: undefined, action: "send", question: "none" });
 const open = async (world: World, device: Device) => { await device.open(); await world.finish(device.orbit.part("comment").start()); };
 const opened = async (seed: number) => { privacy = "shared"; const world = new World(seed), device = new Device(world, [editor, comment]); await open(world, device); return { world, device }; };
 
