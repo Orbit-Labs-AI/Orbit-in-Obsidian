@@ -58,7 +58,7 @@ test("comments stand under the words that were written and what they are about; 
   assert.deepEqual([told([line!]), line!.under, line!.item, line!.part, line!.concerns], [["alphaino | A comment was written | Which harbour is meant?"], "Order the labels", thread, comment, true]);
   await me(resolveThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
   assert.deepEqual(told((await list({ record: thread })).lines), ["ada | A thread was resolved | Order the labels", "alphaino | A comment was written | Which harbour is meant?"]);
-  await me(deleteComment, { comment }, { expect: orbit.me.get(comments, comment)!.$.revision });
+  await me(deleteComment, { comment }, { expect: [orbit.me.get(comments, comment)!.$.revision, orbit.me.get(threads, thread)!.$.revision] });
   assert.equal(JSON.stringify(await list({ each: true })).includes("harbour is meant"), false);
 });
 

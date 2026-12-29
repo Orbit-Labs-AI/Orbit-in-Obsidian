@@ -17,6 +17,6 @@ To let a module take part, give a `HappenedSource`. `read` answers from a given 
 
 What somebody did to one item on one day is one line, named after what says the most and still holds. Five and more items to which he did the same in one go are one line as well. Such a line opens to each of them. An agent that calls `activity.list` gets the same lines, or every single one with `each`, and nothing that is private.
 
-New is what has come to this device since the last visit, also if it was made earlier. The marks go when the person leaves after the page was in sight for five seconds with nothing filtered out, or at once with **Mark everything as seen**.
+New is what has come to this device since the last visit, also if it was made earlier. The marks go when the person leaves after the page was in sight for five seconds with nothing filtered out, or at once with “Mark everything as seen”.
 
 Keys in the list: arrows move, Enter opens, Right and Left open and fold a line that stands for several, / searches.
