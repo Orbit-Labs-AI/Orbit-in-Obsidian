@@ -188,6 +188,12 @@ export interface Leaving {
   readonly until: Moment;
 }
 
+/** Which Orbit runs on this device. */
+export const release: Service<{ readonly version: string }> = service<{ readonly version: string }>("release", {
+  en: "The version of Orbit isn’t known here.",
+  zh: "这里无法得知 Orbit 的版本。",
+});
+
 export interface ClipboardData {
   readonly text: string;
   readonly html?: string;

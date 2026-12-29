@@ -124,8 +124,10 @@ export function readThreads(look: CommentRead): (id: ThreadKey) => ReturnType<ty
 /** For one thread. In a loop it would go through all comments again each time. */
 export const readThread = (look: CommentRead, id: ThreadKey) => readThreads(look)(id);
 
-function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
-  const covered = new Set(Object.values(row.covered).flat());
+export function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
+  const lists = Object.values(row.covered);
+  if (!lists.length) return false;
+  const covered = new Set(lists.flat());
   if (!covered.size) return false;
   for (const one of live) if (one.thread === row.thread && !covered.has(one.comment)) return false;
   return true;

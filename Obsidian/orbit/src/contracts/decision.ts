@@ -639,6 +639,8 @@ export const decisionList = view({ id: "decision.list", feature: "decision.brows
 const metrics: readonly Metric[] = [
   { id: "decision.started", name: { zh: "提出的决策", en: "Decisions started" }, unit: units.decisions, how: { zh: "记下的待决定问题，算在记下的那一天和记下它的人名下。删除的不算。", en: "Questions that were written down, on that day and for whoever wrote them. Deleted ones don’t count." } },
   { id: "decision.decided", name: { zh: "作出的决定", en: "Decisions made" }, unit: units.decisions, how: { zh: "现在有结果的决策，算在作出决定的那一天。重新决定的，只算最后一次。", en: "Decisions that have an outcome now, on the day it was settled. One that was decided again counts once, on the last day." } },
+  { id: "decision.voted", name: { zh: "投出的票", en: "Votes cast" }, unit: units.votes, when: "team",
+    how: { zh: "只计算当前有效的选票。改投后按最后一次投票的日期计一票，撤回的不算。", en: "Only valid ballots count. A changed vote counts once on its latest date. Withdrawn ballots don’t count." } },
   { id: "decision.open", name: { zh: "待决定的问题", en: "Open decisions" }, unit: units.decisions, now: true, how: { zh: "现在还没有结果的问题，归档的和已被取代的不算。", en: "Questions without an outcome now, except archived and replaced ones." } },
 ];
 
