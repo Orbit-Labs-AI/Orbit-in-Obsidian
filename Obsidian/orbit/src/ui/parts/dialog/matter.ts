@@ -62,8 +62,8 @@ const words = {
   failedOnly: ["没有保存成功。{where}", "Could not be saved. {where}"],
   kept: ["输入的内容还留着。", "What you typed is kept."],
   keptButSecret: ["输入的内容还留着，只有密钥没有留下。", "What you typed is kept, except the secret."],
-  unkept: ["这台设备存不下输入的内容，关闭程序后它就没有了。请先保存或复制。", "This device has no room for what you typed; it is gone when the program closes. Save it or copy it first."],
-  elsewhere: ["窗口关掉时“{title}”还没有保存。输入的内容还留着，再打开它就能接着写。", "{title} was not saved when its window closed. What you typed is kept; open it again to go on."],
+  unkept: ["这台设备存不下输入的内容，关闭应用后就会丢失。请先保存或复制。", "This device has no room to store what you typed; it will be lost when the app closes. Save or copy it first."],
+  elsewhere: ["窗口关闭时“{title}”尚未保存。输入的内容已保留，重新打开即可继续编辑。", "{title} was not saved when its window closed. Your draft was kept; reopen it to continue."],
   newer: ["已保存；之后输入的内容还没有保存。", "Saved; what you typed since is not saved yet."],
   restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
   both: ["别人也改了你写的这一处。", "Somebody has also changed what you wrote here."],
@@ -83,7 +83,7 @@ const words = {
   again: ["重新打开", "Open again"],
   discard: ["放弃这些内容", "Discard it"],
   cancel: ["取消", "Cancel"],
-  given: ["放弃了刚才输入的内容。", "What you typed was given up."],
+  given: ["已放弃刚才输入的内容。", "Your unsent text was discarded."],
   undo: ["撤销", "Undo"],
 } satisfies Record<string, Words>;
 
@@ -102,12 +102,12 @@ function shown(value: Plain): Words {
 const REASONS: Readonly<Record<string, Words>> = {
   forbidden: ["你在这里没有这样做的权限", "you are not allowed to do this here"],
   "not-allowed": ["你在这里没有这样做的权限", "you are not allowed to do this here"],
-  "read-only": ["这里只能读", "this can only be read"],
+  "read-only": ["这里为只读", "this is read-only"],
   invalid: ["有一项内容不符合要求", "something in it is not valid"],
   "too-large": ["内容太长", "it is too long"],
   "too-long": ["内容太长", "it is too long"],
-  missing: ["它已经不在了", "it is not there any more"],
-  deleted: ["它已经不在了", "it is not there any more"],
+  missing: ["它已不存在", "it no longer exists"],
+  deleted: ["它已不存在", "it no longer exists"],
   conflict: ["别人刚刚也改了它", "somebody else has just changed it"],
   stale: ["别人刚刚也改了它", "somebody else has just changed it"],
 };

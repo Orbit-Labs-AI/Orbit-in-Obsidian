@@ -19,7 +19,7 @@ const words = {
   monthDay: ["每月几日", "Day of month"], last: ["最后一天", "Last day"], from: ["从哪天算", "Count from"],
   adjust: ["中国非工作日", "Non-working days in China"], end: ["结束", "Ends"], until: ["截至", "Through"], count: ["含本次", "Including this one"],
   apply: ["应用", "Apply"], remove: ["不再重复", "Stop repeating"], presets: ["常用规则", "Presets"],
-  dates: ["接下来：{days}", "Next: {days}"], none: ["按此规则没有下一次。", "No further date under this rule."],
+  dates: ["接下来：{days}", "Next: {days}"], none: ["按当前规则没有下一次。", "No further date under this rule."],
   noDue: ["没有截止日期，按完成日计算。", "No due date yet. Counting from completion."],
   invalid: ["请检查间隔、日期和次数。", "Check the interval, dates and count."], pickDay: ["请至少选择一天。", "Choose at least one weekday."],
 } satisfies Record<string, Words>;
