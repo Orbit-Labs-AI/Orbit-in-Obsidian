@@ -20,6 +20,7 @@
 | `workers` | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 4） | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 2） | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
 | `clipboard` | 支持（Electron 剪贴板并回退至 Web Clipboard） | 支持（WebView 支持时使用 Web Clipboard） | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | 支持（通过 `borrowed` 调用 Electron 保存对话框并原子写入） | 仅在 WebView 提供保存文件选择器时支持，否则缺失 | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
+| `propertyHost`（位于 `src/contracts/property.ts`） | 支持（已打开笔记的 Obsidian 属性区） | 支持（相同） | Properties cannot be read here. / 当前无法读取笔记属性。 |
 | `printing` | 支持（隐藏 Electron 窗口渲染 PDF，仅桌面端） | 不支持 | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
 | `privateFiles` | 支持（与私密日志同位，原子写入 `.bin`，读取校验 SHA-256） | 支持（经 Obsidian `DataAdapter` 二进制写入或按用户隔离的本机存储） | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
@@ -47,6 +48,7 @@
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
 - `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 3 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
+- `propertyHost`：`draw` 在一项属性的行里放入一个元素；Obsidian 每次重画这一行后，都会把同一个元素放回去。其间 Obsidian 自己的输入框不显示；绘制结束、出错或不再接管这个值时，它就恢复。`drawTitle` 只在笔记没有显示这项属性、且标题栏有空间时，才出现在标题栏末尾。`follow` 在笔记保存之前就能得知修改；`values` 和 `changed` 说的是已保存的笔记。`kinds` 需要 Obsidian 1.16；更早的版本由 Obsidian 自己选择输入框。
 - 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。接口缺失或调用时抛错都只影响对应功能。如果读取字号偏好失败，就从窗口样式获取字号。
 
 ## 统一的桌面进程运行器

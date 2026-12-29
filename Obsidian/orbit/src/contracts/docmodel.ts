@@ -385,8 +385,8 @@ export const managedNotes = point<Record<never, never>, (notes: ManagedNotes) =>
 });
 
 export interface NoteRegion { readonly from: number; readonly to: number }
-/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. */
-export const noteRegions = point<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>({
+/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. `sealed`: nobody else may make one either, because it says what only this module may say. */
+export const noteRegions = point<{ readonly use: string; readonly sealed?: true }, (text: string) => Iterable<NoteRegion>>({
   id: "docmodel.region",
   feature: "docmodel.managed-regions",
   name: { en: "Part of a note that a module keeps", zh: "由模块维护的笔记区域" },

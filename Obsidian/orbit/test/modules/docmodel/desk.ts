@@ -25,7 +25,7 @@ export class Desk extends Device {
   readonly #bridge: ReturnType<typeof createSignalBridge>
   constructor(world: World, notes = new MemoryPages(), hasPages = true, more: readonly Module[] = []) {
     const bridge = createSignalBridge()
-    super(world, [...modules, bridge.module, ...more], "ada")
+    super(world, [...modules.filter(({ of }) => !more.some(one => one.of.id === of.id)), bridge.module, ...more], "ada")
     this.pages = notes
     this.hasPages = hasPages
     this.#bridge = bridge
