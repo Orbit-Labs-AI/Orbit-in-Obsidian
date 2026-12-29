@@ -1,5 +1,5 @@
 import { drivers, type DriverData } from "../../contracts/agent.ts";
-import { getBlocks, patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
+import { getBlocks, keepIntent, patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
 import { riskOf } from "../../shared/rewrite.ts";
 import {
   allowSteps, change, limits, plans, runSteps, type Became, type Change, type Plan, type Proposal, type Reason, type Step, type Steps,
@@ -165,7 +165,7 @@ export class Changes implements Steps {
     const { run } = proposal, shared = this.#context.look(proposal.run).sharedAnswer;
     return this.#context.work.run({ lane: "now", signal }, async from => this.#context.use(agentEntry).open({
       from, signal, agent: run.by.agent!, ...!shared && { answer: { at: "own-chat" as const } },
-      bounds: ({ operation, input }) => operation === allowSteps ? { yes: true } : run.may(operation, input),
+      bounds: ({ operation, input }) => operation === allowSteps ? { yes: true } : operation === keepIntent ? run.may(patchNote) : run.may(operation, input),
     }));
   }
 
@@ -446,7 +446,7 @@ export class Changes implements Steps {
     try {
       const result = await this.#context.work.run({ lane: "now" }, async from => {
         const caller = this.#context.use(agentEntry).open({ from, agent: { id, ...model && { model }, ...session && { session } },
-          signal: stop.signal, bounds: ({ operation }) => operation.id === step.operation ? { yes: true } : { yes: false, code: "not-allowed", says: denied().says } });
+          signal: stop.signal, bounds: ({ operation }) => operation.id === step.operation || (step.operation === patchNote.id && operation === keepIntent) ? { yes: true } : { yes: false, code: "not-allowed", says: denied().says } });
         const operation = this.#operation(step.operation), key = keyOf(plan, n);
         const known = await caller.became(operation, key);
         if (operation !== patchNote || known.is === "done") return known;

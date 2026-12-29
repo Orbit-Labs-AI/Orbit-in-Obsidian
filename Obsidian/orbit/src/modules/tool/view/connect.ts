@@ -5,9 +5,9 @@ import type { Context, Draw, Gesture, Key, ModuleState, Of, Stay } from "../../.
 import {
   ActionRow, AlertBar, Button, derived, EmptyState, fill, h, LoadingState, mount, Native,
   screens, Segmented, state, TextField, toast,
-  type Child, type From, type Live, type Option, type Surface, type Words,
+  type Child, type From, type KernelScreen, type Live, type Option, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { errorWords, labelRegion } from "./list.ts";
+import { drawTextEl, errorWords, labelRegion } from "./list.ts";
 import { commandForProgram, type Access } from "./programs.ts";
 
 type AccessView = Of<typeof viewAccess.output>;
@@ -67,7 +67,7 @@ export interface ConnectDialogOptions {
 }
 
 export function renderConnectDialog(
-  surface: Surface<any, Stay>,
+  surface: Surface<KernelScreen, Stay>,
   options: ConnectDialogOptions,
 ): () => Child {
   const { stay, screen, life, ground } = surface;
@@ -362,29 +362,8 @@ export function renderConnectDialog(
     if (!shown) {
       if (needsReveal.value && canView.value) {
         return [
-          h(Native, {
-            key: `reveal-headline-${key}`,
-            mount: (element, own) => {
-              const heading = element.ownerDocument.createElement("h2");
-              heading.className = "orbit orbit-tool-headline";
-              element.append(heading);
-              own.effect(() => {
-                const text = revealHeadline.value;
-                heading.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-              });
-            },
-          }),
-          h(Native, {
-            key: `reveal-note-${key}`,
-            mount: (element, own) => {
-              const p = element.ownerDocument.createElement("p");
-              p.className = "orbit orbit-tool-key-note";
-              element.append(p);
-              own.effect(() => {
-                p.textContent = ground.host.language.value === "zh" ? copy.revealNote[0] : copy.revealNote[1];
-              });
-            },
-          }),
+          drawTextEl(`reveal-headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => revealHeadline.value),
+          drawTextEl(`reveal-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => copy.revealNote),
           trouble.value && h(AlertBar, { key: "reveal-error", tone: "warn", text: trouble.value }),
           h(ActionRow, { key: "reveal-actions", label: copy.actions }, [
             h(Button, { key: "reveal", tone: "main", icon: "terminal", label: copy.revealAction, onPress: onReveal }),
@@ -403,18 +382,7 @@ export function renderConnectDialog(
     }
 
     return [
-      h(Native, {
-        key: `headline-${key}`,
-        mount: (element, own) => {
-          const heading = element.ownerDocument.createElement("h2");
-          heading.className = "orbit orbit-tool-headline";
-          element.append(heading);
-          own.effect(() => {
-            const text = commandHeadline.value;
-            heading.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
+      drawTextEl(`headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => commandHeadline.value),
       h(Native, {
         key: `command-${key}`,
         mount: (element, own) => {
@@ -447,32 +415,8 @@ export function renderConnectDialog(
           onPress: () => screen.close(),
         }),
       ]),
-      h(Native, {
-        key: `key-note-${key}`,
-        mount: (element, own) => {
-          const p = element.ownerDocument.createElement("p");
-          p.className = "orbit orbit-tool-key-note";
-          element.append(p);
-          own.effect(() => {
-            const text = keyNote.value;
-            p.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
-      sawFirstCall.value && h(Native, {
-        key: `first-call-${key}`,
-        mount: (element, own) => {
-          const p = element.ownerDocument.createElement("p");
-          p.className = "orbit orbit-tool-connected-note";
-          p.setAttribute("role", "status");
-          p.setAttribute("aria-live", "polite");
-          element.append(p);
-          own.effect(() => {
-            const text = calledNote.value;
-            p.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
+      drawTextEl(`key-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => keyNote.value),
+      sawFirstCall.value && drawTextEl(`first-call-${key}`, "p", "orbit orbit-tool-connected-note", ground, () => calledNote.value, { role: "status", "aria-live": "polite" }),
     ];
   };
 }

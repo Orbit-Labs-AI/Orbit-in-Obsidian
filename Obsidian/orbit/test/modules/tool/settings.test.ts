@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { saveAs, secrets, type SaveAs, type Secrets } from "../../../src/contracts/services.ts";
 import {
   accesses, approvals, approvalsPart, connectDialog, createAccess, createApproval, deleteAccess,
-  deleteApproval, localDoor, markAccess, programsPart, saveSkill, skillTexts, toolModule, viewAccess,
+  deleteApproval, localDoor, programsPart, saveSkill, skillTexts, toolModule, viewAccess,
+  type LocalDoor,
 } from "../../../src/contracts/tool.ts";
 import {
   agentEntry, contract, dialogs, implement, offer, Orbit, Refusal, settingsParts,
@@ -78,13 +79,14 @@ async function openSettingsDesk(options: StandInOptions = {}) {
     },
   };
 
-  let outsideContext!: Context;
-  const outsideContract = contract({
-    id: "tool-outside-standin",
-    name: kw("stand-in outside"),
-    collections: [accesses],
-    operations: { createAccess, viewAccess, deleteAccess, markAccess },
-  });
+  let doorTake: Parameters<LocalDoor["listen"]>[1] | null = null;
+  const fakeDoor: LocalDoor = {
+    async listen(port, take, signal) {
+      doorTake = take;
+      signal.addEventListener("abort", () => { if (doorTake === take) doorTake = null; }, { once: true });
+      return { port: port ?? 41871 };
+    },
+  };
 
   const mod = <C extends Parameters<typeof implement>[0]>(of: C, code: Parameters<typeof implement<C>>[1]): Module => ({
     of,
@@ -101,47 +103,12 @@ async function openSettingsDesk(options: StandInOptions = {}) {
     deskModule,
     mod(testAgent, () => ({})),
     toolMod,
-    ...(withOutside ? [mod(outsideContract, ctx => {
-      outsideContext = ctx;
-      let seq = 0;
-      const keys = new Map<string, string>();
-      return {
-        operations: {
-          createAccess: (tx, { agent, name }) => {
-            for (const existing of tx.all(accesses)) {
-              if (existing.agent === agent || existing.name === name) {
-                throw new Refusal("taken", createAccess.refuses.taken);
-              }
-            }
-            seq += 1;
-            const secret = `sec-token-${seq}`;
-            const access = tx.create(accesses, { agent, name, proof: `sha:${seq}`, port: 41870 + seq });
-            keys.set(access, secret);
-            return { access };
-          },
-          viewAccess: ({ access }, eye) => {
-            const row = eye.get(accesses, access);
-            if (!row) throw new Refusal("missing", { zh: "这个程序已经断开", en: "This program is no longer connected" });
-            const secret = keys.get(access) ?? "sec-fallback";
-            return { url: `http://127.0.0.1:${row.port}/mcp`, secret, line: null };
-          },
-          deleteAccess: (tx, { access }) => {
-            if (tx.get(accesses, access)) {
-              tx.delete(accesses, access);
-              keys.delete(access);
-            }
-          },
-          markAccess: (tx, { access, at }) => {
-            tx.change(accesses, access, { used: at });
-          },
-        },
-      };
-    })] : []),
   ];
 
   const services: (readonly [any, unknown])[] = [
     offer(screens, { for: () => fakeScreens }),
     offer(secrets, { for: () => fakeSecrets }),
+    ...(withOutside ? [offer(localDoor, { for: () => fakeDoor })] : []),
     ...(withSaveAs ? [offer(saveAs, { for: () => withSaveAs })] : []),
     ...(withSkillTexts ? [offer(skillTexts, { for: () => withSkillTexts })] : []),
   ];
@@ -190,6 +157,17 @@ async function openSettingsDesk(options: StandInOptions = {}) {
     dom.dispose();
   };
 
+  const pingAccess = async (access: Key<"access">) => {
+    const shown = await world.finish(orbit.me.call(viewAccess, { access }, { press: orbit.press() }));
+    assert.ok(doorTake, "localDoor must be listening");
+    const reply = await world.finish(doorTake({
+      headers: { authorization: `Bearer ${shown.out.secret}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    }, new AbortController().signal));
+    assert.equal(reply.status, 200);
+    await world.finish(orbit.still());
+  };
+
   return {
     world,
     orbit,
@@ -199,7 +177,7 @@ async function openSettingsDesk(options: StandInOptions = {}) {
     copied,
     getPart,
     getDialog,
-    outsideContext: () => outsideContext,
+    pingAccess,
     close,
   };
 }
@@ -342,11 +320,7 @@ test("tool.programs lists connected programs, updates last-used live, refuses st
     const staleDisconnect = beforeUse.acts!.find(act => "by" in act && act.by.id === deleteAccess.id)!;
     assert.ok("by" in staleDisconnect && staleDisconnect.expect);
 
-    await desk.world.finish(desk.outsideContext().own.call(markAccess, {
-      access: created.access,
-      at: "2026-12-29T14:25:00.000Z",
-    }));
-    await desk.world.finish(desk.orbit.still());
+    await desk.pingAccess(created.access);
 
     const afterUse = lines.find((line): line is Extract<Line, { kind: "item" }> => line.kind === "item");
     assert.ok(afterUse);
@@ -440,7 +414,7 @@ test("connectDialog creates a program, copies the exact command, and announces f
 
     const commandEl = box.querySelector<HTMLElement>(".orbit-tool-command");
     assert.ok(commandEl);
-    assert.match(commandEl.textContent ?? "", new RegExp('^pi mcp add orbit --url http://127\\.0\\.0\\.1:\\d+/mcp --header "Authorization=Bearer sec-token-1"$'));
+    assert.match(commandEl.textContent ?? "", new RegExp('^pi mcp add orbit --url http://127\\.0\\.0\\.1:\\d+/mcp --header "Authorization=Bearer [A-Za-z0-9_-]+"$'));
     assert.match(box.querySelector(".orbit-tool-key-note")?.textContent ?? "", /It holds a key/);
     assert.equal(box.querySelector(".orbit-tool-connected-note"), null);
 
@@ -454,11 +428,7 @@ test("connectDialog creates a program, copies the exact command, and announces f
 
     const [createdAccess] = [...desk.orbit.me.all(accesses)];
     assert.ok(createdAccess);
-    await desk.world.finish(desk.outsideContext().own.call(markAccess, {
-      access: createdAccess.access,
-      at: "2026-12-29T14:30:00.000Z",
-    }));
-    await desk.world.finish(desk.orbit.still());
+    await desk.pingAccess(createdAccess.access);
 
     const liveNote = box.querySelector(".orbit-tool-connected-note");
     assert.ok(liveNote);
@@ -509,7 +479,7 @@ test("connectDialog supports Codex, custom programs, duplicate refusal, Chinese 
     await desk.world.finish(desk.orbit.still());
     desk.dom.flushFrames();
 
-    assert.match(codexDlg.box.querySelector(".orbit-tool-command")?.textContent ?? "", new RegExp('export ORBIT_MCP_TOKEN="sec-token-1" && codex mcp add orbit --url http://127\\.0\\.0\\.1:\\d+/mcp --bearer-token-env-var ORBIT_MCP_TOKEN'));
+    assert.match(codexDlg.box.querySelector(".orbit-tool-command")?.textContent ?? "", new RegExp('export ORBIT_MCP_TOKEN="[A-Za-z0-9_-]+" && codex mcp add orbit --url http://127\\.0\\.0\\.1:\\d+/mcp --bearer-token-env-var ORBIT_MCP_TOKEN'));
     assert.match(codexDlg.box.querySelector(".orbit-tool-key-note")?.textContent ?? "", /ORBIT_MCP_TOKEN/);
     codexDlg.stop();
 
@@ -541,7 +511,7 @@ test("connectDialog supports Codex, custom programs, duplicate refusal, Chinese 
     desk.dom.flushFrames();
 
     const customCmd = customDlg.box.querySelector(".orbit-tool-command")?.textContent ?? "";
-    assert.match(customCmd, new RegExp('^URL: http://127\\.0\\.0\\.1:\\d+/mcp\\nAuthorization: Bearer sec-token-2$'));
+    assert.match(customCmd, new RegExp('^URL: http://127\\.0\\.0\\.1:\\d+/mcp\\nAuthorization: Bearer [A-Za-z0-9_-]+$'));
 
     const customRow = [...desk.orbit.me.all(accesses)].find(row => row.name === "Cursor IDE");
     assert.ok(customRow);

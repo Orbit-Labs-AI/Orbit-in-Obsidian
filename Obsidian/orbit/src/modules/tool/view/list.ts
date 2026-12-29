@@ -6,14 +6,13 @@ import {
   type Approval, type Plan, type Step,
 } from "../../../contracts/tool.ts";
 import {
-  Refusal, type AnyOperation, type Context, type Draw, type Gesture, type Key, type ModuleState, type Of, type Stay,
+  Refusal, type AnyOperation, type Context, type Draw, type Gesture, type Key, type ModuleState, type Stay,
 } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, Checkbox, derived, Diff, Disclosure, fill, h, ItemLink, mount, Native, PropertyList,
   screens, sentence, state, StateMark, toast, UnfoldingAction,
-  type Child, type From, type Opened, type Property, type State, type Surface, type Words,
+  type Child, type From, type KernelScreen, type Live, type Opened, type Property, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { renderQuestionCard } from "./question.ts";
 import {
   both, collectReasons, countChangesTitle, directDependencies, fieldsOfStep, planStateWords,
   reasonsLine, rewriteMark, stayedReasonWords, stepStateWords, targetOfStep, words,
@@ -21,7 +20,36 @@ import {
 
 export type StayedKey = `${Plan["plan"]}:${number}`;
 export type StayedReason = keyof typeof staysBecause;
-export type UndoResult = Of<typeof undoSteps.output>;
+export interface CardDrawerOptions {
+  readonly plan: Live<Plan | undefined>;
+  readonly approvals: Live<readonly Approval[]>;
+  readonly operations: Live<ReadonlyMap<string, AnyOperation>>;
+  readonly inline?: boolean;
+}
+export type CardDrawer = (surface: Surface<KernelScreen, Stay>, options: CardDrawerOptions) => () => Child;
+
+export function drawTextEl(
+  key: string,
+  tag: "h2" | "p",
+  className: string,
+  ground: Surface<KernelScreen, Stay>["ground"],
+  read: () => Words | null | undefined,
+  attrs?: Readonly<Record<string, string>>,
+): Child {
+  return h(Native, {
+    key,
+    mount: (element, own) => {
+      const node = element.ownerDocument.createElement(tag);
+      node.className = className;
+      if (attrs) for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+      element.append(node);
+      own.effect(() => {
+        const text = read();
+        node.textContent = text ? (ground.host.language.value === "zh" ? text[0] : text[1]) : "";
+      });
+    },
+  });
+}
 
 export function operationsMap(parts: readonly ModuleState[]): ReadonlyMap<string, AnyOperation> {
   const map = new Map<string, AnyOperation>();
@@ -55,16 +83,14 @@ export function openTarget(
   void Promise.resolve(run).catch(onError);
 }
 
-let regionSeq = 0;
-
 export function labelRegion(
   el: HTMLElement,
-  life: Surface<any, Stay>["life"],
-  ground: Surface<any, Stay>["ground"],
+  life: Surface<KernelScreen, Stay>["life"],
+  ground: Surface<KernelScreen, Stay>["ground"],
   label: Words,
   active?: () => boolean,
 ): void {
-  const id = `orbit-tool-region-${++regionSeq}`;
+  const id = `orbit-tool-region-${crypto.randomUUID().slice(0, 8)}`;
   const hiddenLabel = el.ownerDocument.createElement("span");
   hiddenLabel.className = "orbit";
   hiddenLabel.id = id;
@@ -275,7 +301,7 @@ export function drawReportSteps({
 }
 
 export function drawUndoControls(
-  surface: Surface<any, Stay>,
+  surface: Surface<KernelScreen, Stay>,
   rows: readonly Plan[],
   target: { readonly request: Plan["on"] & string } | { readonly plan: Plan["plan"] },
   stayed: State<ReadonlyMap<StayedKey, StayedReason>>,
@@ -400,6 +426,7 @@ export function drawWorkingPlan(
 
 export function drawBelowAnswer(
   context: Context,
+  renderCard: CardDrawer,
   initialOperations?: () => ReadonlyMap<string, AnyOperation>,
 ): Draw {
   return (screen, stay) => {
@@ -440,7 +467,7 @@ export function drawBelowAnswer(
         let draw = questionCards.get(planKey);
         if (!draw) {
           const livePlan = derived(() => myPlans.value.find(row => row.plan === planKey));
-          draw = renderQuestionCard(surface, {
+          draw = renderCard(surface, {
             plan: livePlan,
             approvals: myApprovals,
             operations: ops,
@@ -517,7 +544,7 @@ export function drawBelowAnswer(
 }
 
 export function drawPlanReportBody(
-  surface: Surface<any, Stay>,
+  surface: Surface<KernelScreen, Stay>,
   plan: Plan,
   operations: ReadonlyMap<string, AnyOperation>,
   rules: readonly Approval[],
@@ -543,18 +570,7 @@ export function drawPlanReportBody(
   };
   const reasons = reasonsLine(collectReasons(plan.steps));
   return [
-    h(Native, {
-      key: `report-headline-${plan.plan}`,
-      mount: (element, own) => {
-        const p = element.ownerDocument.createElement("p");
-        p.className = "orbit orbit-tool-headline";
-        element.append(p);
-        own.effect(() => {
-          const text = planStateWords(plan.state);
-          p.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-        });
-      },
-    }),
+    drawTextEl(`report-headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => planStateWords(plan.state)),
     Boolean(plan.said) && sentence(fill(words.declinedWithNote, { said: [plan.said!, plan.said!] }), {}, "side"),
     undoSummary.value && sentence(["{summary}", "{summary}"], { summary: undoSummary.value }, "side"),
     plan.state === "over" && reasons && sentence(["{reason}", "{reason}"], { reason: reasons }, "side"),

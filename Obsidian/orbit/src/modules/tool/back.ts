@@ -1,5 +1,5 @@
 import { patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
-import { plans, staysBecause, undoSteps, type Plan, type Step } from "../../contracts/tool.ts";
+import { change, plans, staysBecause, undoSteps, type Plan, type Step } from "../../contracts/tool.ts";
 import { Refusal, undo, type Context, type Json, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import type { PlanKey, Plans } from "./plans.ts";
 
@@ -121,12 +121,12 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
                 { file, edits: [...noteOut.back], since: noteOut.version, key: patchKey },
                 { key: patchKey, signal: speaker.signal },
               );
-              const nextOut: Json = {
+              const nextOut: Json = change.fields.input.check({
                 version: out.version,
-                back: out.back as unknown as Json,
+                back: out.back,
                 already: out.already,
                 round: nextRound,
-              };
+              }, "out");
               steps[index] = { ...step, state: again ? "done" : "taken-back", out: nextOut };
               mutated = true;
               back++;

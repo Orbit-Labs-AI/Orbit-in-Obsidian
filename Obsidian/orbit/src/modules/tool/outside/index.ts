@@ -1,5 +1,6 @@
+import { keepIntent } from "../../../contracts/docmodel.ts";
 import {
-  accesses, getHelp, getSteps, localDoor, runSteps, skillTexts,
+  accesses, change, getHelp, getSteps, localDoor, runSteps, skillTexts,
   type Outside, type OutsideReply, type OutsideRequest, type Outsider,
 } from "../../../contracts/tool.ts";
 import {
@@ -308,6 +309,7 @@ export class OutsideHub implements Outside {
         from,
         signal: combined,
         bounds: ({ operation: op }) => {
+          if (op === keepIntent) return { yes: true };
           if (op.agent === "never" || ("silent" in op && op.silent)) {
             return { yes: false, code: "not-allowed", says: { zh: "外部程序不能调用此操作", en: "External callers cannot run this operation" } };
           }
@@ -338,7 +340,7 @@ export class OutsideHub implements Outside {
           ...(request.expect ? { expect: request.expect as never } : {}),
           signal: combined,
         });
-        return { ok: true, result: { out: (out ?? null) as Json, plan: (plan ?? null) as unknown as Json } };
+        return { ok: true, result: change.fields.input.check({ out: out ?? null, plan: plan ?? null }, "out") };
       }
 
       if (operation === runSteps) {
@@ -355,7 +357,7 @@ export class OutsideHub implements Outside {
           },
           combined,
         );
-        return { ok: true, result: became as unknown as Json };
+        return { ok: true, result: change.fields.input.check(became, "out") };
       }
 
       const key = request.key ?? `outside:${who.way}:${crypto.randomUUID()}`;
@@ -376,7 +378,7 @@ export class OutsideHub implements Outside {
       if (became.state === "done" && became.steps[0]?.state === "done") {
         return { ok: true, result: (became.steps[0].out ?? null) as Json };
       }
-      return { ok: true, result: became as unknown as Json };
+      return { ok: true, result: change.fields.input.check(became, "out") };
     } catch (error) {
       if (error instanceof Refusal) {
         return {

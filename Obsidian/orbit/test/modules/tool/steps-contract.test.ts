@@ -146,9 +146,9 @@ test("Stop at any moment leaves a record that says what really happened, with th
   const kinds = new Set<string>();
   for (let quarter = 0; quarter < 160; quarter++) {
     const at = await table(false, 3);
-    at.device.disk.slow = at.device.local.slow = 2;
+    at.device.disk.slow = at.device.local.slow = 4;
     at.propose([create("one"), create("two"), create("three")]).catch(() => undefined);
-    at.world.later(quarter / 4, () => at.stop.abort());
+    at.world.later(quarter / 2, () => at.stop.abort());
     await at.world.run();
     const row = at.rows()[0], made = at.titles();
     for (const [n, title] of ["one", "two", "three"].entries()) {

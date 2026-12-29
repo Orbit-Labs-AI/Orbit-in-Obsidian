@@ -96,6 +96,7 @@ export async function handleMcpBody(
     const work = bridge.call(name, args, signal);
     let reply: OutsideReply;
     if (name === "change") {
+      void work.catch(() => undefined);
       const waitStop = new AbortController();
       const timeout = bridge.wait(waitMs, AbortSignal.any([signal, waitStop.signal])).then((): OutsideReply => ({
         ok: true,

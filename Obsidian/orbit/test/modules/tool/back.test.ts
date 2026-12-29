@@ -74,13 +74,14 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, redoes
 
   const longLines = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}: ${"harbour-note-".repeat(6)}`).join("\n\n");
   const { one, run } = await deskWithRuns({ [DELTA]: longLines }, [part]);
-  const { speaker, stop } = run("alphaino", [getBlocks, patchNote, keepIntent]);
+  const { speaker, stop } = run("alphaino", [getBlocks, patchNote]);
   try {
     const found = Promise.withResolvers<Steps>();
     const off = one.orbit.me.items(steps, ([item]) => { if (item) found.resolve(item.load()); });
     const entry = await one.world.finish(found.promise);
     off();
 
+    assert.equal(speaker.may(keepIntent).yes, false, "internal docmodel.set-intent is not exposed to the agent");
     const view = await one.read({ file: DELTA });
     const edits = view.blocks.slice(0, 8).map(b => ({ do: "remove" as const, at: b.at }));
 

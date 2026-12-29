@@ -6,25 +6,20 @@ import {
   agree, type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount, Native, PlainField,
+  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount, PlainField,
   screens, sentence, state, toast, UnfoldingAction,
-  type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
+  type Child, type From, type KernelScreen, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, type StayedKey, type StayedReason } from "./list.ts";
+import { drawAskSteps, drawPlanReportBody, drawTextEl, drawWorkingPlan, errorWords, labelRegion, operationsMap, type CardDrawerOptions, type StayedKey, type StayedReason } from "./list.ts";
 import {
   agentLabel, both, canAllowNow, collectReasons, countChangesTitle, GUARD_MS,
   hasAlwaysAskReason, hasDestructiveReason, questionFingerprint, reasonsLine,
   summarizeSteps, toggleSelection, words,
 } from "./words.ts";
 
-export interface QuestionCardOptions {
-  readonly plan: Live<Plan | undefined>;
-  readonly approvals: Live<readonly Approval[]>;
-  readonly operations: Live<ReadonlyMap<string, AnyOperation>>;
-  readonly inline?: boolean;
-}
+export type QuestionCardOptions = CardDrawerOptions;
 
-export function renderQuestionCard(surface: Surface<any, Stay>, options: QuestionCardOptions): () => Child {
+export function renderQuestionCard(surface: Surface<KernelScreen, Stay>, options: QuestionCardOptions): () => Child {
   const { stay, screen, life, ground } = surface;
   const { clock } = ground.host;
 
@@ -302,30 +297,8 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
     const allowTone = hasDestructiveReason(activeSteps) ? "danger" : "main";
 
     return [
-      h(Native, {
-        key: `headline-${plan.plan}`,
-        mount: (element, own) => {
-          const p = element.ownerDocument.createElement("p");
-          p.className = "orbit orbit-tool-headline";
-          element.append(p);
-          own.effect(() => {
-            const text = headline.value;
-            p.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
-      reasonText.value && h(Native, {
-        key: `reason-${plan.plan}`,
-        mount: (element, own) => {
-          const p = element.ownerDocument.createElement("p");
-          p.className = "orbit orbit-tool-reason";
-          element.append(p);
-          own.effect(() => {
-            const text = reasonText.value;
-            p.textContent = text ? (ground.host.language.value === "zh" ? text[0] : text[1]) : "";
-          });
-        },
-      }),
+      drawTextEl(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
+      reasonText.value && drawTextEl(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonText.value),
       showWhy.value && Boolean(plan.why) && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
       trouble.value && h(AlertBar, {
         key: "question-trouble",
