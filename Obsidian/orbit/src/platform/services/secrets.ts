@@ -80,7 +80,7 @@ export function oldGitHubKey(backend: Pick<SecretBackend, "getSecret">) {
   };
 }
 
-export function createObsidianSecrets(app: App, borrowed: BorrowedReport): { service: Secrets; old: ReturnType<typeof oldGitHubKey> } | undefined {
+export function createObsidianSecrets(app: App, borrowed: BorrowedReport): { service: ReturnType<typeof createSecrets>; old: ReturnType<typeof oldGitHubKey> } | undefined {
   let storage: Partial<SecretBackend> | undefined;
   try {
     storage = app.secretStorage;

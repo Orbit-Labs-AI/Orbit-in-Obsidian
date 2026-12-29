@@ -12,6 +12,7 @@ import type {
   DeviceRow,
   ElsewhereEntry,
   FirstCard,
+  FormerDevice,
   KeyText,
   LocalAgent,
   OldName,
@@ -168,7 +169,12 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
   let { conflict } = own, agents = agentsOf(own);
   for (const speaker of speakers) {
     const heads = found.get(speaker), row = list.get(speaker);
-    if (!heads || !row || (!row.self && (row.answer !== "yes" || isGone(list, me, speaker)))) continue;
+    if (!heads || !row) continue;
+    if (!row.self && row.answer === "words" && !row.card && !isGone(list, me, speaker)) {
+      next.set(speaker, { ...row, card: heads.card });
+      continue;
+    }
+    if (!row.self && (row.answer !== "yes" || isGone(list, me, speaker))) continue;
     if (speaker === me.key) {
       if (heads.acknowledgedBy(own.card!)) continue;
       const before = agents, others = heads.versions.filter(one => !isSame(one, own.card));
@@ -261,20 +267,39 @@ export function claim(list: List, me: Me, source: Source, found: Proven | undefi
 }
 
 /** The list of a key that has none yet. A hand that started anew as the same person carries everything over; otherwise only names stay, never a right. */
-export function begin(me: Me, first: FirstCard, before: List = new Map(), previous?: KeyText, autoName = false): Map<Source, Row> {
+export function begin(
+  me: Me,
+  first: FirstCard,
+  before: List = new Map(),
+  previous?: KeyText,
+  former?: readonly FormerDevice[],
+  found?: Found,
+  autoName = false,
+): Map<Source, Row> {
   const rows = [...before.values()], was = rows.find(row => row.self && (!previous || row.source === previous));
   const whole = !!previous && !!was?.gone && was.answer === "yes" && !was.conflict;
   const card: Card = {
     n: 0, key: me.key, device: me.device, person: me.person, name: was?.card?.name ?? first.name, form: first.form,
     called: was?.card?.called ?? first.called, agents: [], knows: [], gone: [],
   };
-  return new Map([
+  const seeded = new Map<Source, Row>([
     ...rows.filter(row => whole || isOld(row.source)).map(row => [row.source, row] as const),
     [me.key, {
       ...blank(me.key, card), self: true, autoName: was ? Boolean(was.autoName) : autoName, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
       agents: (was ? agentsOf(was) : DEFAULT_AGENTS).map(one => ({ ...one, answers: false })),
     }],
   ]);
+  if (former?.length) {
+    for (const item of former) {
+      if (!item.key || item.key === me.key || seeded.has(item.key)) continue;
+      seeded.set(item.key, {
+        ...blank(item.key, found?.get(item.key)?.card ?? null),
+        answer: "words",
+        whose: me.person,
+      });
+    }
+  }
+  return seeded;
 }
 
 export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null): Card {
@@ -296,8 +321,10 @@ export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null): 
   return { n: Math.max(now?.n ?? 0, heads?.card.n ?? 0) + 1, ...says, ...(heads && { settles: heads.signatures }) };
 }
 
-export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean): Row =>
-  before === "me" ? { ...own, gone: true, answer: "yes", whose: me.person, conflict: lost } : { ...own, answer: "no", whose: null, conflict: false };
+export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean, targetPerson?: PersonId): Row =>
+  before === "me"
+    ? { ...own, gone: true, answer: "yes", whose: me.person, conflict: lost }
+    : { ...own, answer: "no", whose: targetPerson ?? null, conflict: false };
 
 const writerOf = (list: List, device: DeviceId | null): Row | undefined => {
   if (device === null) return undefined;
@@ -403,6 +430,7 @@ export function byline(
   wrote: Wrote,
   claimOf: (device: DeviceId, person: PersonId) => Card | undefined,
   language: "zh" | "en" = "en",
+  former?: readonly FormerDevice[],
 ): Byline {
   const { by, device, old } = wrote;
   if (!by) return { you: false, name: "", person: null, agent: null, sure: old ? "as-written" : "open" };
@@ -437,6 +465,19 @@ export function byline(
       agent: named,
       sure: row.answer === "yes" ? "known" : "named",
     };
+  }
+  const formerMatch = device !== null
+    ? former?.find(item => {
+        if (item.id !== device || (item.person && item.person !== by.person)) return false;
+        const entry = list.get(item.key);
+        return entry ? entry.answer === "words" && entry.whose === me.person : !list.has(me.key);
+      })
+    : undefined;
+  if (formerMatch) {
+    const named = by.agent
+      ? { name: agentDisplayName(by.agent.id, selfCard.agents), model: by.agent.model ?? null, mine: true }
+      : null;
+    return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "named" };
   }
   const claimed = device === null ? undefined : claimOf(device, by.person);
   const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, claimed?.agents ?? []), by.agent, false) : null;
@@ -585,9 +626,12 @@ export function rows(
   first: FirstCard,
   found: Iterable<Proven>,
   seenAt?: (key: KeyText) => string | null,
+  former?: readonly FormerDevice[],
 ): readonly DeviceRow[] {
   const cards = new Map<KeyText, Card>();
   for (const one of found) cards.set(one.card.key, one.card);
+  const formerByKey = new Map<KeyText, FormerDevice>();
+  for (const one of former ?? []) formerByKey.set(one.key, one);
   const knownSources: Source[] = [];
   if (!list.has(me.key)) knownSources.push(me.key);
   for (const row of list.values()) {
@@ -634,7 +678,7 @@ export function rows(
       knowsMe: !isSelf && !!card?.knows.includes(me.key),
       removedMe: !isSelf && heardOf(list, me, me.key).includes(source),
       removedBefore: status === "waiting" && [...cards.values()].some(one => one.key !== me.key && one.person === me.person && one.gone.includes(source)),
-      former: !isSelf && card?.person === me.person,
+      former: !isSelf && (card?.person === me.person || Boolean(formerByKey.has(source) && (formerByKey.get(source)!.retired || !card))),
       person: card?.person ?? null,
       elsewhere: isSelf ? [] : elsewhereFor(list, me, source, cards),
       lastSeen: seenAt?.(source) ?? null,

@@ -4,10 +4,11 @@ import { test } from "node:test";
 import { boardLink, boardMain, listBoard } from "../../../src/contracts/board.ts";
 import { itemLink } from "../../../src/contracts/detail.ts";
 import { assignTask, createTask } from "../../../src/contracts/task.ts";
-import { contract, files, flag, implement, json, maybe, offer, operation, Orbit, shape, switchModule, text, way, type Json, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, flag, give, implement, json, maybe, offer, operation, Orbit, shape, switchModule, text, way, type Json, type Module } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { VaultFiles } from "../../modules/document/harness.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
+import { outside, type Outside } from "../../../src/contracts/tool.ts";
 import { linkAddress, readLink, registerLinks } from "../../../src/ui/shell/links.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -331,4 +332,33 @@ test("one handler waits for startup, checks the live module, accepts its old add
   assert.equal(opened.length, 3);
   assert.equal(told.length, 8);
   assert.equal(new Set(told.map(it => JSON.stringify(it))).size, 1);
+});
+
+test("an external operation arrives only at the tool in the named vault, without an author or press supplied by the link", { tags: ["host.uri-open"] }, async () => {
+  const seen: unknown[] = [], told: string[] = [];
+  const door: Outside = { async open() { return assert.fail("A link cannot open the local agent socket"); }, async take(who, request) {
+    seen.push([who.way, who.agent, request]);
+    return { ok: true, result: null };
+  } };
+  const tool = contract({ id: "tool", name, points: [outside], gives: [give(outside, { id: "tool.outside-here", feature: "tool.programs", data: {} })] });
+  const part: Module = { of: tool, load: async () => ({ default: implement(tool, () => ({ gives: { "tool.outside-here": door } })) }) };
+  const world = new World(12), device = new Device(world, [part]);
+  const orbit = await world.finish(Orbit.open(device.host(), [part], { ...device.setup(), workspace: { kind: "solo", name: "Book" } }));
+  const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>();
+  registerLinks({ registerObsidianProtocolHandler(action, handler) { handlers.set(action, params => handler({ action, ...params })); } }, [], () => orbit, msg => told.push(msg[1]));
+  const open = (params: Record<string, string>) => world.finish(handlers.get("orbit")!(params));
+  const operation = "task.create", input = { title: "Book a room" }, link = { vault: "Book", operation, input: JSON.stringify(input) };
+  try {
+    for (const extra of [{ vault: "Other" }, { vault: "" }, { press: "true" }, { open: "board" }, { via: "window" }, { seal: "yes" }, { input: "bad" }]) {
+      await open({ ...link, ...extra });
+    }
+    await open({ operation, input: link.input });
+    assert.deepEqual(seen, []);
+    await open(link);
+    assert.deepEqual(seen, [["link", "orbit-link", { operation, input }]]);
+    await world.finish(orbit.me.call(switchModule, { module: "tool", for: "person", on: false }, { press: orbit.press() }));
+    await open(link);
+    assert.equal(seen.length, 1);
+    assert.match(told.at(-1)!, /tool/i);
+  } finally { await world.finish(orbit.close()); }
 });

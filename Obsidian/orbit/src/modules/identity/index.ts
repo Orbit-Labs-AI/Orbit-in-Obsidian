@@ -10,7 +10,6 @@ import {
   page,
   people,
   removeDevice,
-  personChangeUnavailable,
   renewDevice,
   setDevice,
   thisDevice,
@@ -177,7 +176,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       let list = listOf(tx);
       const own = list.get(me.key);
       if (!own) {
-        list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous, generatedName);
+        list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, found, generatedName);
         if (list.get(me.key)!.conflict) tx.say(context.say(listLost));
       } else {
         let next = own;
@@ -244,7 +243,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         context.emit(identityChanged, null, caller);
         if (provided) {
           if (own.conflict && context.has(screens)) context.use(screens).host.report(new Refusal("incomplete", listLost));
-          return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? "person" : "removed"));
+          return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? (own.whose ? { person: own.whose } : "person") : "removed"));
         }
         return;
       }
@@ -253,9 +252,15 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       context.emit(identityChanged, null, caller);
     });
 
+    const effective = (): List => {
+      const list = now();
+      if (list.has(me.key) || over()) return list;
+      return rules.begin(me, first, listOf(context, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, claims, generatedName);
+    };
+
     const reads: IdentityReads = {
       here() {
-        const list = now(), own = list.get(me.key) ?? rules.begin(me, first, new Map(), undefined, generatedName).get(me.key)!;
+        const list = effective(), own = list.get(me.key) ?? rules.begin(me, first, new Map(), undefined, undefined, undefined, generatedName).get(me.key)!;
         const stoppedKeys = [...rules.stops(list, me, me.key)];
         return {
           device: me.device,
@@ -272,12 +277,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           stoppedKeys,
           restoredConflict: own.conflict,
           waiting: rules.waitingCount(list, me, claims.keys()),
+          others: [...(host.others ?? [])],
         };
       },
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key),
       byline: wrote => {
-        const line = rules.byline(now(), me, first, wrote, claimOf, language());
+        const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former);
         return team ? inTeam(line, wrote, me, roster.of, claiming) : line;
       },
       who: (id, written) => rules.who(now(), me, id, written),
@@ -296,7 +302,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     const unanswered = () => {
-      const list = now();
+      const list = effective();
       return [...claims.values()].map(({ card }) => card).filter(({ key }) => {
         const row = list.get(key);
         return key !== me.key && !rules.isGone(list, me, key) && (!row || (!row.self && row.answer === null));
@@ -326,8 +332,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         listAgents: (_, eye) => [...rules.places(listOf(eye), me)],
         listDevices: async (_, eye) => {
           await read(_, eye);
+          const found = foundIn(eye);
+          const existing = listOf(eye);
+          const list = existing.has(me.key)
+            ? existing
+            : rules.begin(me, first, listOf(eye, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, found);
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
-          return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
+          return [...rules.rows(list, me, first, found.values(), seenAt, host.former)];
         },
         keepFolders: { async run(_, turn) { await places?.run(turn); } },
         planFolder: planned,
@@ -354,11 +365,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         removeDevice: byHand<Of<typeof removeDevice.input>>((list, { key }, found) =>
           rules.remove(list, me, key, found.get(key)),
         ),
-        renewDevice: byHand<Of<typeof renewDevice.input>>((list, { before }, _, tx) => {
-          if (before !== "me") throw new Refusal("forbidden", personChangeUnavailable);
-          const lost = !!tx.get(devices, me.key)?.$.open.some(one => one.is === "incomplete");
+        renewDevice: byHand<Of<typeof renewDevice.input>>((list, { before, person }, _, tx) => {
+          if (before === "other" && person !== undefined && !host.others?.some(one => one.id === person)) {
+            throw new Refusal("unknown", renewDevice.refuses.unknown);
+          }
+          const lost = before === "me" && !!tx.get(devices, me.key)?.$.open.some(one => one.is === "incomplete");
           if (lost) tx.say(context.say(listLost));
-          return rules.renew(list.get(me.key)!, me, before, lost);
+          return rules.renew(list.get(me.key)!, me, before, lost, before === "other" ? person : undefined);
         }),
         setDevice: {
           async look(_, eye) {

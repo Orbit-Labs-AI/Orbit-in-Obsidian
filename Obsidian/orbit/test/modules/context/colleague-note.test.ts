@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import type { ContextPacket, Handle, Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { type FileKey, getFile } from "../../../src/contracts/document.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { updateSettings, type Key } from "../../../src/kernel/index.ts";
 import { makeAsk, openHarness } from "./harness.ts";
@@ -56,6 +57,7 @@ for (const [scope, folder] of [["private", "Plans"], ["unknown", null]] as const
     const lab = await team(t, () => "shared");
     const packet = await lab.read();
     match(body(packet), /west jetty/);
+    if (folder === null) await unconfirmedList(lab.world, lab.orbit);
     await lab.folder(folder);
     equal(lab.isCurrent(packet), false);
     doesNotMatch(JSON.stringify(await lab.read()), /Berth|west jetty/);

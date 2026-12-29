@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Refusal, type Gesture } from "../../../src/kernel/index.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { createNetController } from "../../../src/platform/services/net.ts";
 import { createWeb } from "../../../src/platform/net/channel.ts";
 import type { DesktopWeb, Hop, Reply, WebPorts } from "../../../src/platform/net/channel.ts";
-import { Device, World } from "../../kit/world/world.ts";
+import { World } from "../../kit/world/world.ts";
 
 const signal = new AbortController().signal;
 const url = "https://public.example/";
@@ -183,15 +183,7 @@ test("phone requestUrl reports what it cannot check and never imports desktop so
   } });
   await assert.rejects(get("https://127.0.0.1"), refused("blocked-address"));
   assert.equal(service.needsPress, true);
-  for (const host of ["public.example", "api.github.com", "publish.x.com", "cdn.syndication.twimg.com"]) {
-    await assert.rejects(get("https://" + host), refused("person-only"));
-  }
-  const world = new World();
-  const orbit = await new Device(world, []).open();
-  const pressed = { ...request, press: orbit.press() };
-  const reply = await service.fetch(pressed, signal);
-  await assert.rejects(service.fetch(pressed, signal), refused("person-only"));
-  await assert.rejects(service.fetch({ ...request, press: {} as Gesture }, signal), refused("person-only"));
+  const reply = await service.fetch(request, signal);
   assert.equal(calls, 1);
   assert.deepEqual(reply.route, ["phone"]);
   assert.match(reply.unchecked!.en, /redirect/i);
@@ -220,12 +212,11 @@ test("phone cancellation suppresses late results without lending a live request'
   const pending = Promise.withResolvers<{ status: number; headers: Record<string, string>; arrayBuffer: ArrayBuffer }>();
   const { service, world } = fixture({ requestUrl: async () => { calls++; return pending.promise; } }, 1);
   const stop = new AbortController();
-  const orbit = await new Device(world, []).open();
-  const first = assert.rejects(service.fetch({ ...request, press: orbit.press() }, stop.signal), refused("stopped"));
+  const first = assert.rejects(service.fetch(request, stop.signal), refused("stopped"));
   await world.run(world.now);
   stop.abort();
   await first;
-  const next = service.fetch({ ...request, press: orbit.press() }, signal);
+  const next = service.fetch(request, signal);
   await world.run(world.now);
   assert.equal(calls, 1);
   pending.resolve({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(2) });
