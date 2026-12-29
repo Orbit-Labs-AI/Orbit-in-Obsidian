@@ -297,8 +297,8 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-setting-row-control > .orbit-button,
-  .orbit-setting-state-acts > .orbit-button {
+  /* With an edge of its own a quiet button stands on the line of the page, not beside it. */
+  :is(.orbit-setting-row-control, .orbit-setting-state-acts) > .orbit-button[data-tone] {
     margin: 0;
   }
 
