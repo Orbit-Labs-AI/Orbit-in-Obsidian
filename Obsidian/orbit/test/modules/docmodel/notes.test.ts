@@ -106,6 +106,17 @@ test("a note that comes back to an old text: who reads it now can write, and who
   assert.ok((await notes.patch({ path: PATH, since: now.version, edits, by: AGENT })).ok)
 })
 
+test("an editor that puts the very same words there again has changed nothing: what was read before is still written, and still taken back", { tags: ["docmodel.patch"] }, async () => {
+  const { notes, open: [pane], at, version } = await desk(1), again = () => pane!.dispatch({ changes: { from: 0, to: 1, insert: "#" } })
+  again()
+  const done = await notes.patch({ path: PATH, since: version, edits: [words(at("The first"), "coast", "shore")], by: AGENT, key: "k" })
+  assert.ok(done.ok, JSON.stringify(done))
+  again()
+  const back = await notes.patch({ path: PATH, since: done.version, edits: done.back, by: AGENT, key: "back" })
+  assert.ok(back.ok, JSON.stringify(back))
+  assert.equal(pane!.text, TEXT)
+})
+
 for (const how of ["does nothing", "types elsewhere", "puts one of two equal blocks behind the other"]) test(`a write is stopped while a person ${how}: ${how.startsWith("puts") ? "what was read before is asked about again" : "for what was read before it has never been"}`, { tags: ["docmodel.patch"] }, async () => {
   const { pages, notes, open: [pane], version } = await desk(1, "Same.\n\nSame.\n\nOther.\n"), { tree } = await reading(notes), at = placeOf(tree, FILE, spotOf([tree.roots[0]!])), stop = new AbortController(), length = "Same.\n\n".length
   pages.meanwhile = moment => {

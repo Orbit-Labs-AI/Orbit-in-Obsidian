@@ -30,7 +30,7 @@ const module: Module = { of, load: async () => ({ default: implement(of, () => (
 let denied: string[] = [];
 const guard = contract({ id: "guard", guards: true });
 const guardModule: Module = { of: guard, load: async () => ({ default: implement(guard, () => ({ guard: {
-  may: ({ operation, input }) => denied.includes(operation.id) || (input as { secret?: boolean } | undefined)?.secret ? { yes: false, code: "not-allowed", says: words("The guard says no") } : { yes: true }, sees: () => true,
+  may: ({ operation, input }) => denied.includes(operation.id) || (operation === touch && denied.includes((input as { path?: string })?.path ?? "no-note")) || (input as { secret?: boolean } | undefined)?.secret ? { yes: false, code: "not-allowed", says: words("The guard says no") } : { yes: true }, sees: () => true,
 } })) }) };
 const run = (found: ReturnType<typeof ask>) => { assert.ok(!(found instanceof Refusal)); return found(undefined); };
 
@@ -152,9 +152,13 @@ test("a command that lacks only an open note stays with Obsidian, which does not
   ways.show([needs]);
   const kept = commands.get("t.plain")!;
   assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [false, true, ["t.plain"]]);
+  denied = ["no-note", "B.md"];
   note = "A.md";
   ways.show([needs]);
   assert.deepEqual([commands.get("t.plain") === kept, kept.checkCallback(true)], [true, true]);
+  note = "B.md";
+  ways.show([needs]);
+  assert.equal(commands.size, 0);
   denied = ["t.touch"];
   for (note of ["A.md", null]) {
     ways.show([needs]);
@@ -172,6 +176,9 @@ test("an entry that was withdrawn is refused without a name, before its operatio
 
 test("a command begins with the hotkey of the person, else with its own, and with none while an old command still has it", async () => {
   const { named } = await open(), way = named("t.plain"), at = { ...way, data: { ...way.data, hotkey: "Mod+Shift+M", replaces: ["team/orbit-old/command/say"] } } as AnyWay, nine = { modifiers: ["Mod" as const], key: "9" };
+  const defaults = { "editor:toggle": [{ modifiers: ["Shift" as const, "Mod" as const], key: "m" }] };
+  assert.deepEqual(hotkeysOf(at, {}, {}, defaults), []);
+  assert.deepEqual(hotkeysOf(at, {}, { "editor:toggle": [] }, defaults), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
   assert.deepEqual(hotkeysOf(at, {}), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
   assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [nine] }), [nine]);
   assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [] }), []);

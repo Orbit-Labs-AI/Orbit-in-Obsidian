@@ -19,8 +19,8 @@ import {
   chooseScenarios, createInterruptHandler, exitCodeOf, loadScenarios, parseArguments, argumentProblems, pruneResults,
   runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf, LaunchFailure, pluginFailures, startProblems,
 } from "../e2e/runner.mjs";
-import { Cdp, cpuSecondsOf, createProcessSampler, mainProcessOf, ownsProcess, parseProcessTable, prepareAttachedTarget, recorderProblems } from "../e2e/host.mjs";
-import { createEnv, destroyEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
+import { Cdp, cpuSecondsOf, createProcessSampler, launchArgs, mainProcessOf, ownsProcess, parseProcessTable, parseWindowsProcessTable, prepareAttachedTarget, recorderProblems, stopProcess, taskkillArgs, WINDOWS_PS_ARGS } from "../e2e/host.mjs";
+import { createEnv, destroyEnv, gitEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
 import { startMockGitHub, sampleState, matchesEtag, LOOPBACK_HOST } from "../e2e/mock-github.mjs";
 import { comparePerf, createPerfRecorder, perfTable, summarize } from "../e2e/perf.mjs";
 import { PROBE_SCRIPT, devStartupDurations, interactionPaint, orbitLongFrames, pluginOfScript, startupMetrics, totalBlockingTime } from "../e2e/probe.mjs";
@@ -358,6 +358,53 @@ describe("e2e hosts", () => {
     assert.equal(rows[1].cpuSeconds, 62.25);
     assert.equal(cpuSecondsOf("1-00:00:01"), 86401);
     assert.equal(mainProcessOf(rows, userdata, binary).pid, 101);
+  });
+
+  it("reads Windows process JSON, matches quoted case-insensitive paths, and separates launch flags and stop signals by platform", async () => {
+    const userdata = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\orbit app\\userdata";
+    const binary = "D:\\a\\_temp\\obsidian\\Obsidian.exe";
+    assert.equal(ownsProcess(`"${binary}" "--user-data-dir=${userdata}" --remote-debugging-port=9350`, userdata, "win32"), true);
+    assert.equal(ownsProcess(`"${binary}" --user-data-dir="${userdata}" --type=gpu-process`, userdata, "win32"), true);
+    assert.equal(ownsProcess(`${binary} --user-data-dir=c:/users/runneradmin/appdata/local/temp/orbit app/userdata`, userdata, "win32"), true);
+    assert.equal(ownsProcess(`"${binary}" "--user-data-dir=${userdata}-old"`, userdata, "win32"), false);
+    assert.equal(ownsProcess(`"${binary}" --user-data-dir="${userdata}\\sub"`, userdata, "win32"), false);
+
+    const rows = parseWindowsProcessTable(JSON.stringify([
+      { pid: 401, ppid: 100, cpuSeconds: 1.25, rssBytes: 52428800, command: `"d:\\a\\_temp\\obsidian\\obsidian.exe" "--user-data-dir=${userdata}" --remote-debugging-port=9350` },
+      { pid: 402, ppid: 401, cpuSeconds: 2.5, rssBytes: 83886080, command: `"D:\\a\\_temp\\obsidian\\Obsidian.exe" --type=renderer "--user-data-dir=${userdata}"` },
+      { pid: 0, ppid: 0, cpuSeconds: 0, rssBytes: 0, command: "invalid" },
+    ]));
+    assert.equal(rows.length, 2);
+    assert.equal(mainProcessOf(rows, userdata, binary, "win32")?.pid, 401);
+    assert.equal(parseWindowsProcessTable(JSON.stringify({ pid: 9, ppid: 1, cpuSeconds: 0.5, rssBytes: 1024, command: "Obsidian.exe" })).length, 1);
+    assert.deepEqual(parseWindowsProcessTable("   "), []);
+    assert.equal(WINDOWS_PS_ARGS[2], "-EncodedCommand");
+    const decodedPs = Buffer.from(WINDOWS_PS_ARGS[3], "base64").toString("utf16le");
+    assert.ok(decodedPs.includes("[pscustomobject]@{\n"));
+    assert.ok(!decodedPs.includes("@{;"));
+
+    const winArgs = launchArgs({ userdata, port: 9350, platform: "win32" });
+    assert.ok(!winArgs.includes("-ApplePersistence"));
+    assert.ok(!winArgs.includes("--use-mock-keychain"));
+    assert.ok(winArgs.includes(`--user-data-dir=${userdata}`));
+    const macArgs = launchArgs({ userdata: "/tmp/u", port: 9350, platform: "darwin" });
+    assert.ok(macArgs.includes("-ApplePersistence"));
+    assert.ok(macArgs.includes("--use-mock-keychain"));
+
+    assert.deepEqual(taskkillArgs(401, { force: false, tree: true }), ["/PID", "401", "/T"]);
+    assert.deepEqual(taskkillArgs(401, { force: true, tree: true }), ["/PID", "401", "/T", "/F"]);
+    const calls = [];
+    await stopProcess(401, { force: false, tree: true, platform: "win32", exec: async (cmd, args) => { calls.push([cmd, args]); } });
+    await stopProcess(401, { force: true, tree: true, platform: "win32", exec: async (cmd, args) => { calls.push([cmd, args]); } });
+    await stopProcess(401, { force: false, platform: "linux", kill: (pid, sig) => { calls.push([pid, sig]); } });
+    await stopProcess(401, { force: true, platform: "darwin", kill: (pid, sig) => { calls.push([pid, sig]); } });
+    assert.deepEqual(calls, [
+      ["taskkill.exe", ["/PID", "401", "/T"]],
+      ["taskkill.exe", ["/PID", "401", "/T", "/F"]],
+      [401, "SIGTERM"],
+      [401, "SIGKILL"],
+    ]);
+    assert.equal(gitEnv("C:\\temp\\home").USERPROFILE, "C:\\temp\\home");
   });
 
   it("one process listing serves every host that asks at the same time", async () => {

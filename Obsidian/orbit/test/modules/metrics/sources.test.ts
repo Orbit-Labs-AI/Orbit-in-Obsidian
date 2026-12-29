@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentModule, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { commentModule, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
 import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, type Counted } from "../../../src/contracts/metrics.ts";
 import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
@@ -22,7 +22,7 @@ const short = (all: readonly Counted[]) => all.map(({ metric, by, to }) => [metr
 test("a finished task counts for whoever finished it, also when it is archived, but not once it is reopened or deleted", { tags: ["metrics.completed", "metrics.team-facts"] }, async () => {
   const { all: [alice, bob], meet } = await people("gh-alice", "gh-bob");
   const make = async (title: string, set = {}) => (await alice!.me(createTask, { title, ...set })).out.tasks[0];
-  const printed = await make("Print the maps", { assignees: [{ to: "person", person: "gh-bob" }] }), put = await make("Put away"), again = await make("Once more"), gone = await make("Never mind");
+  const printed = await make("Print the maps", { assignees: [{ to: "person", person: "gh-bob" }] }), put = await make("Put away"), again = await make("Once more", { due: null }), gone = await make("Never mind");
   await meet();
   await bob!.finish([printed]);
   await meet();
@@ -64,6 +64,10 @@ test("an answer of one's agent counts as the agent's and as a request to oneself
   await me(replyTo, { thread, text: "Then turn it." });
   assert.deepEqual(short(await countedComments.read(eye(orbit))), [`comment.written ${who}`, `comment.written ${who}`, `comment.written ${who} alphaino ${who}`].sort());
   await me(resolveThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
+  assert.equal(short(await countedComments.read(eye(orbit))).filter(one => one.startsWith("comment.resolved")).length, 1);
+  await me(deleteThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
+  assert.deepEqual(short(await countedComments.read(eye(orbit))), [], "a deleted thread is hidden from counted metrics");
+  await me(restoreThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
   assert.equal(short(await countedComments.read(eye(orbit))).filter(one => one.startsWith("comment.resolved")).length, 1);
 });
 
