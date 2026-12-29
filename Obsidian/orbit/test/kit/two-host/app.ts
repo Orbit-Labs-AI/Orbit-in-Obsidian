@@ -1184,7 +1184,7 @@ export class OrbitAdapter implements PeerAdapter {
     | { available: true; threads: number; threadIds: string[]; comments: Comment[]; shownComments: VisibleComment[] }
     | { available: false; error: string }
   > {
-    const data = await this.activeHost().eval((rel: string, viewer: string) => {
+    const data = await this.activeHost().eval(async (rel: string, viewer: string) => {
       type CommentRow = {
         comment: string;
         thread: string | null;
@@ -1197,7 +1197,10 @@ export class OrbitAdapter implements PeerAdapter {
         host?: { person?: { id?: string; name?: string } };
         orbit?: {
           part: (id: string) => { of?: { collections?: Array<{ id: string }> } };
-          store?: { lookUp?: { all: (col: unknown) => Iterable<unknown> } };
+          store?: {
+            load?: (col: unknown) => Promise<void>;
+            lookUp?: { all: (col: unknown) => Iterable<unknown> };
+          };
           nameOf?: (person: string) => string;
         };
       };
@@ -1218,8 +1221,16 @@ export class OrbitAdapter implements PeerAdapter {
       if (!threadsCol || !commentsCol) {
         return { available: false as const, error: "orbit comment collections unavailable" };
       }
-      const allThreads = [...orbit.store.lookUp.all(threadsCol)] as ThreadRow[];
-      const allComments = [...orbit.store.lookUp.all(commentsCol)] as CommentRow[];
+      let allThreads: ThreadRow[] = [];
+      let allComments: CommentRow[] = [];
+      try {
+        await orbit.store.load?.(threadsCol);
+        await orbit.store.load?.(commentsCol);
+        allThreads = [...orbit.store.lookUp.all(threadsCol)] as ThreadRow[];
+        allComments = [...orbit.store.lookUp.all(commentsCol)] as CommentRow[];
+      } catch (error) {
+        return { available: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
       const myId = running?.host?.person?.id ?? "";
       const myName = running?.host?.person?.name || viewer;
       const authorOf = (personId?: string): string => {
