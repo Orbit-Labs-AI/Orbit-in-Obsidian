@@ -117,6 +117,28 @@ export class Hand {
     for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers, ...type === "keyDown" ? text : {} });
   }
   async type(text: string) { await this.#send("Input.insertText", { text }); }
+  async failure(expected: string, error: unknown) {
+    const at = error instanceof Error ? error.stack?.split("\n").find(line =>
+      line.includes("/test/") && !line.includes("/e2e/hand.ts:") && !line.includes("/package/kit.ts:"))?.trim() : undefined;
+    const message = String(error instanceof Error ? error.message : error).slice(0, 1200);
+    const name = "wrong-" + expected.replace(/[^a-zA-Z0-9-]+/g, "-").slice(0, 75);
+    const [seen, picture] = await Promise.allSettled([
+      this.run(() => {
+        const place = [...document.querySelectorAll<HTMLElement>("[role=dialog], .modal, .orbit-page, .orbit-dialog")]
+          .filter(node => node.getClientRects().length).at(-1) ?? document.body;
+        const buttons = [...place.querySelectorAll<HTMLElement>("button, [role=button], [role=tab]")]
+          .filter(node => node.getClientRects().length)
+          .map(node => node.getAttribute("aria-label") || node.innerText).filter(Boolean);
+        const view = document.querySelector(".workspace-leaf.mod-active [data-type]")?.getAttribute("data-type");
+        return { view, text: place.innerText.replace(/\s+/g, " ").slice(0, 800), buttons: buttons.slice(0, 40) };
+      }),
+      this.picture(name),
+    ]);
+    const actual = seen.status === "fulfilled" ? seen.value : { unavailable: String(seen.reason) };
+    console.log("ORBIT_RED " + JSON.stringify({ expected, message, at, actual, name }));
+    if (picture.status === "rejected") console.error("Picture failed:", String(picture.reason));
+  }
+
   async picture(name: string) {
     if (!this.#shots) return;
     const file = `${this.#shots}${name}.png`;
@@ -158,10 +180,14 @@ export async function walk(session: WalkSession, hand: Hand, name: string, ready
     await ready();
     await pastFirstPage(hand);
     console.log(`${name}: Obsidian stands after ${Date.now() - start} ms`);
-    for (const [name, work] of steps) {
+    for (const [index, [name, work]] of steps.entries()) {
       const began = Date.now();
       try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === (session.failureLimit ?? 3)) break; }
+      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.failure(name, error);
+        if (failed === (session.failureLimit ?? 3)) {
+          for (const [later] of steps.slice(index + 1)) console.log("SKIP " + later + ": earlier failures");
+          break;
+        } }
     }
     const errors = session.host.consoleErrors.filter((one: string) => !expected?.test(one));
     if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }

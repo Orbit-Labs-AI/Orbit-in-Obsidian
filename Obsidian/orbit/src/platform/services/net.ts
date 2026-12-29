@@ -72,7 +72,7 @@ const endlessRefusal = () => new Refusal("too-long", {
 export const elsewhereRefusal = () => new Refusal("failed", {
   en: "This address leads to another address. Orbit sends this request only to the address that was named.",
   zh: "此网址会跳转到另一个网址。Orbit 只把此请求发给指定的网址。",
-});
+}, { redirect: true });
 
 export const unsent = <E extends Error>(error: E): E & { readonly sent: false } => Object.assign(error, { sent: false as const });
 

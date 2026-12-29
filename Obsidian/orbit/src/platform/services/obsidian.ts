@@ -13,6 +13,7 @@ import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
 import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-copy.ts";
 import {
+  banners,
   clipboard,
   net,
   web,
@@ -288,6 +289,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
+  if (desktop) {
+    const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
+    if (service) entries.push(offer(banners, service));
+  }
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
