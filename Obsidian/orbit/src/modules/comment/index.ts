@@ -3,6 +3,7 @@ import {
   reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads,
   type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
+import { readableTasks } from "./readable.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, namesFit, readThread, sameSending, unsettled, visibleThread, type CommentIdentity, type DeleteRefusal } from "./rules.ts";
 
@@ -239,6 +240,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
+      "comment.task-copy": readableTasks(context, options.privacy),
       "comment.window": (screen, stay) => {
         if (!options.draw) throw new Refusal("off", windowUnavailable);
         return options.draw(screen, stay);

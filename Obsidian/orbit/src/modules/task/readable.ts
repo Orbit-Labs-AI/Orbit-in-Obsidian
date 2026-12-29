@@ -3,7 +3,7 @@ import { statuses, tasks, type Task, type TaskKey } from "../../contracts/task.t
 import { digest, Refusal, type Eye, type Words } from "../../kernel/index.ts";
 import { writtenAt } from "../../shared/author.ts";
 import { daysBetween, localDay } from "../../shared/day.ts";
-import { parse } from "../../shared/markdown/parser.ts";
+import { closeFence } from "../../shared/markdown/close.ts";
 import type { Change } from "../../shared/markdown/tree.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 
@@ -21,7 +21,7 @@ export function marked(raw: string) {
 
 function inside(body: string, eol: string) {
   if (marked(body).length) throw new Refusal("reserved", reserved);
-  const text = body.replace(/\r\n?/g, "\n").replaceAll("\n", eol);
+  const text = body.replace(/\r\n?/g, "\n").replaceAll("\n", eol) + eol;
   return eol + "<!-- " + digest(text.replaceAll("\r\n", "\n")) + " -->" + eol + text + eol;
 }
 
@@ -36,12 +36,6 @@ export function pageChange(raw: string, body: string, reviewed?: string): Change
   const found = /^(\r?\n)<!-- ([a-z0-9]+) -->\1([\s\S]*)\1$/.exec(was);
   if (reviewed !== undefined ? reviewed !== digest(was) : !found || digest(found[3]!.replaceAll("\r\n", "\n")) !== found[2]) throw new Refusal("edited", edited, { review: digest(was) });
   return { from, to, insert: inside(body, line) };
-}
-
-function finished(text: string) {
-  const tree = parse(text);
-  const fence = tree.issues.findLast(issue => issue.kind === "unclosed-fence")?.block;
-  return fence?.kind === "code" ? text + (text.endsWith("\n") ? "" : "\n") + tree.prefix(fence) + fence.fence : text;
 }
 
 interface Reading {
@@ -79,7 +73,7 @@ export async function readable({ rows, eye, today, say, comments }: Reading) {
     }
     groupRows.push("- **" + title + "** · " + details.join(" · "));
     for (const section of [descriptions.get(key)?.slice(0, 2_000).toWellFormed(), remarks.get(key)]) {
-      if (section) groupRows.push(finished(section).split(/\r?\n/).map(line => "  " + line).join("\n"));
+      if (section) groupRows.push(closeFence(section).split(/\r?\n/).map(line => "  " + line).join("\n"));
     }
   }
   const parts = ["# " + say({ en: "Tasks", zh: "任务" })];

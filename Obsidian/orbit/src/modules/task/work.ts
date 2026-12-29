@@ -16,7 +16,11 @@ export class Work {
   constructor(context: Context) {
     this.context = context;
     this.sources = new TieSources(context);
-    context.items(beside, items => { this.#beside = items; this.onBeside?.(); });
+    context.items(beside, items => {
+      if (items.length === this.#beside.length && items.every((item, n) => item.code === this.#beside[n]?.code && item.id === this.#beside[n]?.id)) return;
+      this.#beside = items;
+      this.onBeside?.();
+    });
   }
 
   get beside() { return this.#beside.flatMap(item => item.code ?? []); }
