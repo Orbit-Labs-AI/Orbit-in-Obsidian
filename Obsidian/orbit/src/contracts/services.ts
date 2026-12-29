@@ -1,4 +1,4 @@
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export interface NetRequest {
   readonly url: string;
@@ -144,6 +144,16 @@ export const surroundings: Service<Surroundings> = service<Surroundings>("surrou
 
 export const surroundingsChanged: Signal<Surroundings> = signal<Surroundings>("host.surroundingsChanged");
 
+/** The text of a note once it rests, and who changed it. `before` is null where the text before isn't known. */
+export interface PageChange {
+  readonly path: string;
+  readonly origin: Origin;
+  readonly before: string | null;
+  readonly after: string;
+  readonly saved: boolean;
+}
+
+export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
 export const themeFiles = ["theme.css", "manifest.json"] as const;
 export type ThemeFile = typeof themeFiles[number];
 

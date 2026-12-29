@@ -7,6 +7,7 @@ import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
+import { bytesEqual, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import type { JoinFn } from "./join.ts";
 import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
 
@@ -21,6 +22,7 @@ export interface ObsidianPagesController {
   readonly note: PagesEngine["note"];
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
+  recover(): Promise<RecoveryReport>;
   flush(): void;
   close(): Promise<void>;
   dispose(): void;
@@ -169,6 +171,7 @@ export function createObsidianPages(options: {
   readonly signal: AbortSignal;
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
+  readonly journal?: WriteJournal;
   readonly protection: Pick<Protection, "excluded" | "check" | "keep">;
   readonly keptAside: (path: string, others: readonly string[]) => void;
   readonly outlived: (path: string) => void;
@@ -298,10 +301,18 @@ export function createObsidianPages(options: {
     return isVaultFile(found) ? found : null;
   };
 
+  const stamp = async (path: string): Promise<FileStamp | undefined> => {
+    const info = await app.vault.adapter.stat?.(path);
+    if (info && Number.isFinite(info.ctime) && Number.isFinite(info.mtime)) return { ctime: info.ctime, mtime: info.mtime };
+    return undefined;
+  };
+
   const engine = new PagesEngine({
+    stamp,
     clock,
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
+    ...(options.journal ? { journal: options.journal } : {}),
     protection: options.protection,
     requiresLanding: !options.mobile,
     ...(options.join ? { join: options.join } : {}),
@@ -324,6 +335,57 @@ export function createObsidianPages(options: {
         if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
         await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
       }
+    },
+    restoreText: async (path, was, wanted, expected, seen) => {
+      options.protection.check(path);
+      const file = findFile(path);
+      if (file) {
+        let restored = false;
+        await app.vault.process(file, found => {
+          options.protection.check(path);
+          if (file.path !== path || expected && !sameStamp(expected, file.stat)
+            || seen !== undefined && seen !== found || !isTruncatedText(found, was, wanted)) return found;
+          restored = true;
+          return was;
+        });
+        return restored;
+      }
+      const { adapter } = app.vault;
+      if (await adapter.exists(path)) {
+        const diskBytes = new Uint8Array(await adapter.readBinary(path));
+        if (expected && !sameStamp(expected, await stamp(path)) || seen !== undefined && !bytesEqual(diskBytes, encodeUtf8(seen))
+          || !isTruncatedBytes(diskBytes, encodeUtf8(was), encodeUtf8(wanted))) return false;
+        options.protection.check(path);
+        await adapter.writeBinary(path, new Uint8Array(encodeUtf8(was)).buffer);
+        return true;
+      }
+      if (expected || seen !== undefined || !was.length) return false;
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
+      options.protection.check(path);
+      if (await adapter.exists(path)) return false;
+      if (typeof app.vault.create === "function") await app.vault.create(path, was);
+      else await adapter.writeBinary(path, new Uint8Array(encodeUtf8(was)).buffer);
+      return true;
+    },
+    restoreBytes: async (path, was, wanted, expected, seen) => {
+      options.protection.check(path);
+      const { adapter } = app.vault;
+      if (await adapter.exists(path)) {
+        const diskBytes = new Uint8Array(await adapter.readBinary(path));
+        if (expected && !sameStamp(expected, await stamp(path)) || seen && !bytesEqual(diskBytes, seen)
+          || !isTruncatedBytes(diskBytes, was, wanted)) return false;
+        options.protection.check(path);
+        await adapter.writeBinary(path, new Uint8Array(was).buffer);
+        return true;
+      }
+      if (expected || seen !== undefined || !was.byteLength) return false;
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
+      options.protection.check(path);
+      if (await adapter.exists(path)) return false;
+      await adapter.writeBinary(path, new Uint8Array(was).buffer);
+      return true;
     },
     process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
@@ -651,6 +713,7 @@ export function createObsidianPages(options: {
     note: engine.note.bind(engine),
     extension,
     internals,
+    recover: () => engine.recover(),
     flush: () => engine.flushChanges(),
     async close() {
       stopping.abort();
