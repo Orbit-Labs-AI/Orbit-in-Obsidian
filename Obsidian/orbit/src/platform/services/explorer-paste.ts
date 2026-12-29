@@ -33,10 +33,10 @@ export function acceptClipboard(app: App, view: List, area: HTMLElement, pane: s
       if (!input || typeof input !== "object" || !("paths" in input) || !Array.isArray(input.paths) ||
         !input.paths.length || !input.paths.every(path => typeof path === "string" && !!path) ||
         !("operation" in input) || input.operation !== "cut" && input.operation !== "copy") throw new Error("Invalid Obsidian file selection");
-      const cut = input.operation === "cut", selected = new Map(view.itemsBeingCut?.map(item => [item.file.path, item.file]));
+      const cut = input.operation === "cut", cutItems = view.itemsBeingCut;
       const folder = target(view.tree.focusedItem?.file) ?? act.folder(pane);
       const paths = await act.paste(input.paths, folder === "/" ? "" : folder, cut,
-        path => !selected.has(path) || selected.get(path) === app.vault.getAbstractFileByPath(path));
+        path => !cut || !cutItems || cutItems.some(item => item.file.path === path && item.file === app.vault.getAbstractFileByPath(path)));
       if (!paths.length) return;
       for (const item of view.itemsBeingCut ?? []) item.selfEl?.classList.remove("is-cut");
       view.itemsBeingCut = [];

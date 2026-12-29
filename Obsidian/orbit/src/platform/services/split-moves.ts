@@ -1,7 +1,7 @@
 import type { App, TFile } from "obsidian";
 import { hearClipboard } from "./explorer-paste.ts";
 import type { ChangedLinks, LinkHost, LostLink, MoveHost, NoteLinks } from "../../contracts/split-moves.ts";
-import { applyLinkUpdates, rememberLinks, updateLinks, type LinkUpdate, type RememberedNote, type UpdateLinksResult } from "./link-guard.ts";
+import { applyLinkUpdates, linkMatchesTarget, rememberLinks, revertRepairedText, updateLinks, type LinkUpdate, type RememberedNote, type UpdateLinksResult } from "./link-guard.ts";
 
 const note = (app: App, path: string): TFile | null => {
   const entry = app.vault.getAbstractFileByPath(path);
@@ -59,6 +59,9 @@ export function createLinkHost(app: App): LinkHost {
       }
       return saved;
     },
+    repaired(remembered, moved, path, text) {
+      return revertRepairedText(app, moved, remembered, path, text);
+    },
     async settle(remembered, moved, restore, signal) {
       const changed: ChangedLinks[] = [], lost: LostLink[] = [];
       const collect = (result: UpdateLinksResult) => {
@@ -70,20 +73,27 @@ export function createLinkHost(app: App): LinkHost {
         for (const item of result.unrepaired) lost.push({ note: item.path, raw: item.original, leads: "" });
         for (const item of result.failed) if (!lost.some(l => l.note === item.path)) lost.push({ note: item.path, raw: "", leads: "" });
       };
+      const mapPath = (p: string) => {
+        const from = moved.find(m => p === m.from || m.folder && p.startsWith(m.from + "/"));
+        return from ? from.to + p.slice(from.from.length) : p;
+      };
       const reverse = new Map(restore.map(r => [r.note, r.links]));
       const exact = new Map<string, LinkUpdate[]>(), follow: RememberedNote[] = [];
       for (const entry of remembered) {
         const prior = reverse.get(entry.path);
         if (!prior?.length) { follow.push(entry); continue; }
-        const from = moved.find(m => entry.path === m.from || m.folder && entry.path.startsWith(m.from + "/"));
-        const path = from ? from.to + entry.path.slice(from.from.length) : entry.path;
+        const path = mapPath(entry.path), noteMoved = path !== entry.path;
         const remaining = [...prior], edits: LinkUpdate[] = [];
         const links = entry.links.filter(link => {
+          const nextTarget = mapPath(link.target), targetMoved = nextTarget !== link.target;
+          if (!noteMoved && !targetMoved) return false;
           const key = "key" in link.reference ? link.reference.key : undefined;
           const i = remaining.findIndex(l => l.card === link.card && l.key === key && l.after === link.reference.original);
           if (i < 0) return true;
-          const [saved] = remaining.splice(i, 1);
-          edits.push({ ...link, change: saved!.before });
+          const saved = remaining[i]!;
+          if (!linkMatchesTarget(app, path, saved.before, nextTarget, Boolean(link.fileCard))) return true;
+          remaining.splice(i, 1);
+          edits.push({ ...link, change: saved.before });
           return false;
         });
         if (edits.length) exact.set(path, edits);

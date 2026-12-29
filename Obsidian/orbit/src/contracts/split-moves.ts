@@ -45,6 +45,7 @@ const moveFields = {
   into: vaultPath, steps: list(moveStep, MOST), rest: list(moveStep, MOST),
   links: list(changedLinks, MOST), lost: list(lostLink, MOST),
   remembered: maybe(list(noteLinks, MOST)),
+  leave: maybe(flag()),
   section: maybe(shape({ to: fileSection, choice: text(200) })),
   undoes: maybe(key("split-move")),
 };
@@ -69,6 +70,7 @@ export interface MoveHost {
 export interface LinkHost {
   linkers(paths: readonly string[]): readonly string[];
   remember(paths: readonly string[]): Promise<readonly NoteLinks[]>;
+  repaired?(remembered: readonly NoteLinks[], moved: readonly { from: string; to: string; folder: boolean }[], path: string, text: string): { readonly text: string; readonly links: readonly ChangedLinks["links"][number][] } | null;
   settle(remembered: readonly NoteLinks[], moved: readonly { from: string; to: string; folder: boolean }[], restore: readonly ChangedLinks[], signal: AbortSignal): Promise<{ changed: readonly ChangedLinks[]; lost: readonly LostLink[] }>;
 }
 export const moveHost = service<MoveHost>("split.move-host", {

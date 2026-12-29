@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { basename } from "node:path/posix";
+import { describe, it, type TestContext } from "node:test";
+import type { App, TAbstractFile } from "obsidian";
+import { splitHost } from "../../../src/contracts/split.ts";
+import { continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove } from "../../../src/contracts/split-moves.ts";
+import { files, offer, Orbit } from "../../../src/kernel/index.ts";
+import { acceptClipboard } from "../../../src/platform/services/explorer-paste.ts";
+import { createLinkHost, createMoveHost } from "../../../src/platform/services/split-moves.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { makeHost, memoryFiles, splitMod } from "./kit.ts";
+
+const { parseNote } = await import(new URL("../../../../orbit-testkit/obsidian/notes.mjs", import.meta.url).href);
+const { createMetadataCache } = await import(new URL("../../../../orbit-testkit/obsidian/metadata.mjs", import.meta.url).href);
+
+const one = "Desk/one.md", two = "Desk/two.md", index = "Index.md";
+const first = "Port/one.md", second = "Port/two.md";
+const pair = { [one]: "one", [two]: "two" };
+type Cut = { world: World; disk: Device["disk"]; local: Device["local"]; notes: Record<string, string> };
+
+async function open(t: TestContext, notes: Record<string, string>, previous?: Cut, team = false) {
+  const world = previous?.world ?? new World(824);
+  const device = new Device(world, [splitMod], "alice");
+  if (previous) {
+    device.disk = previous.disk.after("killed", device.fuse);
+    device.local = previous.local.after("killed", device.fuse);
+  }
+  const { map, service } = memoryFiles(notes, ["Desk", "Port", "Port/New"]);
+  const file = (path: string) => ({ path, name: basename(path), extension: "md" });
+  const written = { after: (_path: string) => {} };
+  const vault = {
+    classes: { Events: class {}, TFile: Object },
+    getFiles: () => [...map.keys()].map(file),
+    getAbstractFileByPath: (path: string) => map.has(path) ? file(path) : null,
+    read: async ({ path }: { path: string }) => map.get(path)!,
+    async process({ path }: { path: string }, update: (text: string) => string) {
+      const before = map.get(path)!;
+      const after = update(before);
+      if (after !== before) {
+        map.set(path, after);
+        written.after(path);
+      }
+      return after;
+    },
+  };
+  const cache = createMetadataCache(vault);
+  const metadataCache = {
+    getFirstLinkpathDest: cache.getFirstLinkpathDest.bind(cache),
+    getLinkpathDest: cache.getLinkpathDest.bind(cache),
+    getFileCache: ({ path }: { path: string }) => parseNote(map.get(path)),
+    get resolvedLinks() {
+      const result: Record<string, Record<string, number>> = {};
+      for (const [path, text] of map) {
+        for (const ref of parseNote(text).links ?? []) {
+          const to = cache.getFirstLinkpathDest(ref.link, path);
+          if (to) (result[path] ??= {})[to.path] = 1;
+        }
+      }
+      return result;
+    },
+  };
+  const app = { vault, metadataCache, workspace: { iterateAllLeaves() {}, getLeavesOfType: () => [] } } as unknown as App;
+  const errors: unknown[] = [];
+  const ui = {
+    stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+    host: { report: (error: unknown) => errors.push(error) },
+  } as unknown as Screens;
+  const orbit: Orbit = await world.finish(Orbit.open(device.host(), [splitMod], {
+    ...device.setup(),
+    workspace: team ? { kind: "team", name: "Team" } : { kind: "solo", name: "Solo" },
+    services: [offer(files, service), offer(splitHost, makeHost()), offer(moveHost, createMoveHost(app)),
+      offer(linkHost, createLinkHost(app)), offer(screens, ui)],
+  }));
+  t.after(async () => { await world.finish(orbit.close()); });
+  await world.finish(orbit.part("split").start());
+  await world.finish(orbit.settled);
+  await world.finish(orbit.still());
+  return {
+    app, world, orbit, map, written, errors,
+    cut: (): Cut => ({
+      world, notes: Object.fromEntries(map),
+      disk: device.disk.after("killed", device.fuse), local: device.local.after("killed", device.fuse),
+    }),
+    async stopAfterOne(leave = false) {
+      const move = service.move.bind(service);
+      const busy = t.mock.method(service, "move", async (...args: Parameters<typeof move>) =>
+        args[0] === two ? false : move(...args));
+      const result = (await world.finish(orbit.me.call(moveFiles, {
+        paths: [one, two], into: "Port", ...(leave && { links: "leave" as const }),
+      }))).out;
+      busy.mock.restore();
+      assert.ok(result.move);
+      assert.deepEqual(result.moved, [{ from: one, to: first }]);
+      assert.equal(orbit.me.get(moves, result.move)?.state, "stopped");
+      return result.move;
+    },
+  };
+}
+
+describe("split moves across an interruption or a reused name", { tags: ["split.drag-drop", "split.section-history", "split.paste-and-import"] }, () => {
+  it("partial Undo never redirects an incoming link to a new occupant of a blocked return path", async t => {
+    const d = await open(t, { ...pair, [index]: "[one](Desk/one.md) [two](Desk/two.md)" });
+    const { move } = (await d.world.finish(d.orbit.me.call(moveFiles, { paths: [one, two], into: "Port" }))).out;
+    assert.ok(move);
+    assert.equal(d.map.get(index), "[one](Port/one.md) [two](Port/two.md)");
+    d.map.set(two, "new occupant");
+    const back = (await d.world.finish(d.orbit.me.call(undoMove, { move }))).out;
+    assert.deepEqual(back.moved, [{ from: first, to: one }]);
+    assert.equal(d.map.get(two), "new occupant");
+    assert.equal(d.map.get(second), "two");
+    assert.equal(d.map.get(index), "[one](Desk/one.md) [two](Port/two.md)");
+  });
+
+  it("restart between outgoing and incoming repairs recognizes the rewritten note and finishes its links once", async t => {
+    const original = "[book](../Books/page.md)", deep = "Port/New/one.md";
+    const d = await open(t, { [one]: original, "Books/page.md": "book", [index]: "[one](Desk/one.md)" });
+    let crash: Cut | undefined;
+    d.written.after = path => { if (path === deep) crash = d.cut(); };
+    const { move } = (await d.world.finish(d.orbit.me.call(moveFiles, { paths: [one], into: "Port/New" }))).out;
+    assert.ok(move && crash);
+    assert.equal(crash.notes[deep], "[book](../../Books/page.md)");
+    assert.equal(crash.notes[index], "[one](Desk/one.md)");
+    const again = await open(t, crash.notes, crash);
+    assert.equal(again.map.get(index), "[one](Port/New/one.md)");
+    assert.equal(again.orbit.me.get(moves, move)?.state, "done");
+    await again.world.finish(again.orbit.me.call(undoMove, { move }));
+    assert.equal(again.map.get(one), original);
+    assert.equal(again.map.get(index), "[one](Desk/one.md)");
+  });
+
+  it("Move the rest accepts the link repair that the first half made inside the waiting note", async t => {
+    const d = await open(t, { [one]: "[two](./two.md)", [two]: "[one](./one.md)" });
+    const move = await d.stopAfterOne();
+    assert.equal(d.map.get(two), "[one](../Port/one.md)");
+    const rest = (await d.world.finish(d.orbit.me.call(continueMove, { move, how: "rest" }))).out;
+    assert.deepEqual(rest.left, []);
+    assert.deepEqual(rest.moved, [{ from: two, to: second }]);
+    assert.equal(d.map.has(two), false);
+    assert.equal(d.orbit.me.get(moves, move)?.state, "done");
+  });
+
+  it("Move the rest keeps the explicit leave instruction for notes outside the move", async t => {
+    const before = "[one](Desk/one.md) [two](Desk/two.md)";
+    const d = await open(t, { ...pair, [index]: before });
+    const move = await d.stopAfterOne(true);
+    assert.equal(d.map.get(index), before);
+    const rest = (await d.world.finish(d.orbit.me.call(continueMove, { move, how: "rest" }))).out;
+    assert.deepEqual(rest.moved, [{ from: two, to: second }]);
+    assert.equal(d.map.get(index), before);
+  });
+
+  it("paste after the cut item was renamed never moves the new note now at its old path", async t => {
+    const d = await open(t, { [one]: "replacement", "Desk/renamed.md": "original" });
+    const area = new EventTarget() as HTMLElement;
+    const folder = { path: "Port", children: [] } as unknown as TAbstractFile;
+    const view = {
+      tree: { focusedItem: { file: folder } }, fileItems: {}, revealInFolder() {},
+      itemsBeingCut: [{ file: d.app.vault.getAbstractFileByPath("Desk/renamed.md")! }],
+    };
+    t.after(acceptClipboard(d.app, view, area, "left"));
+    const data = JSON.stringify({ operation: "cut", paths: [one] });
+    const event = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: { getData: () => data } });
+    area.dispatchEvent(event);
+    await d.world.finish(d.orbit.still());
+    assert.ok(event.defaultPrevented);
+    assert.equal(d.map.get(one), "replacement");
+    assert.equal(d.map.has(first), false);
+    assert.equal(d.map.get("Desk/renamed.md"), "original");
+    assert.equal(d.errors.length, 1);
+  });
+
+  it("a team awaiting access and guard refuses both operations without changing either file", async t => {
+    const d = await open(t, pair, undefined, true);
+    const input = { paths: [one, two], into: "Port" };
+    await assert.rejects(d.world.finish(d.orbit.me.call(moveFiles, input)), { reason: "rights-unknown" });
+    await assert.rejects(d.world.finish(d.orbit.me.call(copyFiles, input)), { reason: "rights-unknown" });
+    assert.deepEqual(Object.fromEntries(d.map), pair);
+  });
+});
