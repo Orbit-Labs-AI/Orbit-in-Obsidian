@@ -76,4 +76,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  .orbit-native:has(> .orbit-chat-file-input) {
+    display: none;
+  }
+
+  .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: 100%;
+  }
 }

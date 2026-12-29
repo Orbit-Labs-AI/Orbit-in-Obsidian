@@ -472,6 +472,217 @@ test("passage standing uses anchor labels when unchanged, changed, gone or missi
   assert.deepEqual(standingOfHandle(handle, "unknown", null), { says: [anchorModule.labels.unknown.zh, anchorModule.labels.unknown.en], lost: true });
 });
 
+test("deleting a working chat refuses with at-work toast and Stop button, then succeeds once stopped", { tags: ["alphaino.chat-list"] }, async t => {
+  const env = await openShelfEnv(t);
+  const { me, context, ui, host, win, stoppedRequests, wait } = env;
+  const { chat, turn } = (await me.call(createQuestion, { words: "Active harbour query" })).out;
+  await me.call(makeRequest, { request: "request:busy1", on: [turn], state: "working" });
+
+  const box = win.document.createElement("div");
+  win.document.body.append(box);
+  const stay = orbitStay(env, t);
+  const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
+    const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
+    return drawList(around, () => {}).draw;
+  });
+  t.after(() => mounted.end());
+  await wait();
+
+  const moreBtn = box.querySelector<HTMLButtonElement>(".orbit-list-actions button");
+  assert.ok(moreBtn);
+  moreBtn.click();
+  await wait();
+  const deleteItem = [...win.document.querySelectorAll<HTMLElement>("[role=menuitem], button")].find(el => /Delete chat/i.test(el.textContent ?? ""));
+  assert.ok(deleteItem);
+  deleteItem.click();
+  await wait(40);
+
+  assert.ok(me.get(chats, chat), "working chat is not deleted while at work");
+  const stopBtn = [...win.document.querySelectorAll<HTMLButtonElement>("button")].find(el => /^Stop$/i.test(el.textContent?.trim() ?? ""));
+  assert.ok(stopBtn, "at-work refusal toast offers Stop");
+  stopBtn.click();
+  await wait(40);
+  assert.deepEqual(stoppedRequests, ["request:busy1"]);
+
+  const moreBtn2 = box.querySelector<HTMLButtonElement>(".orbit-list-actions button");
+  assert.ok(moreBtn2);
+  moreBtn2.click();
+  await wait();
+  const deleteItem2 = [...win.document.querySelectorAll<HTMLElement>("[role=menuitem], button")].find(el => /Delete chat/i.test(el.textContent ?? ""));
+  assert.ok(deleteItem2);
+  deleteItem2.click();
+  await wait(40);
+  assert.equal(me.get(chats, chat), undefined, "chat deletes cleanly once active request is stopped");
+});
+
+test("renaming a chat from the list row menu updates the title and search index", { tags: ["alphaino.chat-list"] }, async t => {
+  const env = await openShelfEnv(t);
+  const { me, context, ui, host, win, wait } = env;
+  const { chat } = (await me.call(createQuestion, { words: "Original chat title" })).out;
+
+  const box = win.document.createElement("div");
+  win.document.body.append(box);
+  const stay = orbitStay(env, t);
+  let findState!: { value: { value: string } };
+  const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
+    const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
+    const listed = drawList(around, () => {});
+    findState = listed.find;
+    return listed.draw;
+  });
+  t.after(() => mounted.end());
+  await wait();
+
+  const moreBtn = box.querySelector<HTMLButtonElement>(".orbit-list-actions button");
+  assert.ok(moreBtn);
+  moreBtn.click();
+  await wait();
+  const renameItem = [...win.document.querySelectorAll<HTMLElement>("[role=menuitem], button")].find(el => /^Rename$/i.test(el.textContent?.trim() ?? ""));
+  assert.ok(renameItem, "Rename action stands in row menu");
+  renameItem.click();
+  await wait(40);
+
+  const dialog = win.document.querySelector<HTMLElement>("[role=dialog]");
+  assert.ok(dialog, "rename dialog opens");
+  const input = dialog.querySelector<HTMLInputElement>("input");
+  assert.ok(input);
+  input.value = "潮汐记录";
+  input.dispatchEvent(new win.Event("input", { bubbles: true }));
+  await wait();
+  const saveBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(el => /^Rename$/i.test(el.textContent?.trim() ?? ""));
+  assert.ok(saveBtn);
+  saveBtn.click();
+  await wait(40);
+
+  assert.equal(me.get(chats, chat)?.title, "潮汐记录");
+  findState.value.value = "cxjl";
+  await wait();
+  assert.match(box.textContent!, /潮汐记录/, "renamed title is immediately searchable by Pinyin initials");
+});
+
+test("vault attachment probe filters unreadable handles out of sendable and shows warnings before Send", { tags: ["alphaino.attach"] }, async t => {
+  const env = await openShelfEnv(t, { withPrivateFiles: true });
+  const { me, context, ui, host, win, wait } = env;
+  const verdicts: Record<string, "ok" | "no-text" | "locked" | "too-large"> = {
+    "file:scan": "no-text",
+    "file:locked": "locked",
+    "file:huge": "too-large",
+    "file:good": "ok",
+  };
+  const paths: Record<string, string> = {
+    "file:scan": "Docs/scan.pdf",
+    "file:locked": "Docs/secret.pdf",
+    "file:huge": "Docs/archive.pdf",
+    "file:good": "Docs/report.pdf",
+  };
+  const handles: Handle[] = (Object.keys(verdicts) as (`file:${string}`)[]).map(file => ({
+    on: { to: "file", file }, seen: null, words: null, why: "chosen",
+  }));
+  await me.call(setNext, { chat: NEW, about: handles, files: [], model: null, thinking: null });
+
+  const chatSig = state<ChatKey | null>(null);
+  const modelSig = state<string | null>("anthropic/opus");
+  const box = win.document.createElement("div");
+  win.document.body.append(box);
+  const stay = orbitStay(env, t);
+  const baseSubjects = subjectsOf(context, () => ui);
+  const subjects = {
+    ...baseSubjects,
+    pathOf: (handle: Handle) => handle.on.to === "file" ? paths[handle.on.file] ?? null : null,
+    nameOf: (handle: Handle) => {
+      const p = handle.on.to === "file" ? paths[handle.on.file] : null;
+      const name = p ? p.slice(p.lastIndexOf("/") + 1) : "file";
+      return [`“${name}”`, `“${name}”`] as const;
+    },
+  };
+  const probe: FileCheck = async file => verdicts[file] ?? "unavailable";
+
+  let alongHandle!: ReturnType<typeof drawAlong>;
+  const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
+    const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects, probe };
+    alongHandle = drawAlong(around, chatSig, modelSig);
+    return () => alongHandle.chips([]);
+  });
+  t.after(() => mounted.end());
+  await wait(40);
+
+  assert.deepEqual(alongHandle.sendable.peek().about.map(h => h.on.to === "file" ? h.on.file : ""), ["file:good"]);
+  assert.match(box.textContent!, /scan.pdf.*scan/i);
+  assert.match(box.textContent!, /secret.pdf.*locked with a password/i);
+  assert.match(box.textContent!, /archive.pdf.*too large/i);
+});
+
+test("exceeding limits.along attachments shows attachLimit warning and rejects excess files", { tags: ["alphaino.attach"] }, async t => {
+  const env = await openShelfEnv(t, { withPrivateFiles: true });
+  const { context, ui, host, win, wait } = env;
+  const chatSig = state<ChatKey | null>(null);
+  const modelSig = state<string | null>("anthropic/opus");
+  const box = win.document.createElement("div");
+  const composer = win.document.createElement("div");
+  win.document.body.append(box, composer);
+  const stay = orbitStay(env, t);
+
+  let alongHandle!: ReturnType<typeof drawAlong>;
+  const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
+    const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
+    alongHandle = drawAlong(around, chatSig, modelSig);
+    alongHandle.hear(composer, surface.life);
+    return () => alongHandle.chips([]);
+  });
+  t.after(() => mounted.end());
+  await wait();
+
+  const files = Array.from({ length: limits.along + 2 }, (_, idx) => {
+    const data = new Uint8Array([0x89, 0x50, 0x4e, 0x47, idx + 1]);
+    return { name: `pic-${idx + 1}.png`, type: "image/png", size: data.length, arrayBuffer: async () => data.buffer };
+  });
+  const ev = new win.Event("drop", { bubbles: true, cancelable: true }) as Event & { dataTransfer?: unknown };
+  ev.dataTransfer = { files };
+  composer.dispatchEvent(ev);
+  await wait(60);
+
+  assert.equal(alongHandle.now.peek().files.length, limits.along);
+  assert.match(box.textContent!, new RegExp(`At most ${limits.along} files can go along at once`));
+});
+
+test("concurrent button, drop and paste ingestions serialize without dropping earlier pictures", { tags: ["alphaino.attach"] }, async t => {
+  const env = await openShelfEnv(t, { withPrivateFiles: true });
+  const { context, ui, host, win, wait } = env;
+  const chatSig = state<ChatKey | null>(null);
+  const modelSig = state<string | null>("anthropic/opus");
+  const box = win.document.createElement("div");
+  const composer = win.document.createElement("div");
+  win.document.body.append(box, composer);
+  const stay = orbitStay(env, t);
+
+  let alongHandle!: ReturnType<typeof drawAlong>;
+  const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
+    const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
+    alongHandle = drawAlong(around, chatSig, modelSig);
+    alongHandle.hear(composer, surface.life);
+    return () => alongHandle.chips([]);
+  });
+  t.after(() => mounted.end());
+  await wait();
+
+  const mk = (name: string, b: number) => {
+    const data = new Uint8Array([0x89, 0x50, 0x4e, 0x47, b]);
+    return { name, type: "image/png", size: data.length, arrayBuffer: async () => data.buffer };
+  };
+  const input = box.querySelector<HTMLInputElement>("input[type=file]")!;
+  Object.defineProperty(input, "files", { value: [mk("one.png", 1)], configurable: true });
+  input.dispatchEvent(new win.Event("change", { bubbles: true }));
+  const drop = new win.Event("drop", { bubbles: true, cancelable: true }) as Event & { dataTransfer?: unknown };
+  drop.dataTransfer = { files: [mk("two.png", 2)] };
+  composer.dispatchEvent(drop);
+  const paste = new win.Event("paste", { bubbles: true, cancelable: true }) as Event & { clipboardData?: unknown };
+  paste.clipboardData = { files: [mk("three.png", 3)] };
+  composer.dispatchEvent(paste);
+  await wait(80);
+
+  assert.deepEqual(alongHandle.now.peek().files.map(f => f.title), ["one.png", "two.png", "three.png"]);
+});
+
 test("every sentence in alphaino words is bilingual and non-empty", { tags: ["alphaino.chat-list", "alphaino.attach"] }, () => {
   for (const [k, [zh, en]] of Object.entries(words)) {
     assert.ok(zh.trim().length > 0 && en.trim().length > 0, `words.${k} must be non-empty`);

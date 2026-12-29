@@ -1,4 +1,4 @@
-import { limits, NEW, nextOf, nexts, saveNext, type Brought } from "../../../contracts/alphaino.ts";
+import { limits, NEW, nextOf, nexts, saveNext, type Brought, type ChatKey } from "../../../contracts/alphaino.ts";
 import type { Handle } from "../../../contracts/mention.ts";
 import { listModels } from "../../../contracts/model.ts";
 import { privateFiles } from "../../../contracts/services.ts";
@@ -62,7 +62,10 @@ export function inspectAttachment(title: string, type: string, bytes: Uint8Array
   return "no-reader";
 }
 
-export function reasonWords(why: Exclude<FileCheckResult, "ok">): Words {
+type RejectionReason = Exclude<FileCheckResult, "ok"> | "limit";
+
+export function reasonWords(why: RejectionReason): Words {
+  if (why === "limit") return fill(words.attachLimit, { n: String(limits.along) });
   switch (why) {
     case "too-large": return words.fileTooLarge;
     case "locked": return words.fileLocked;
@@ -78,7 +81,7 @@ export function reasonWords(why: Exclude<FileCheckResult, "ok">): Words {
 interface Rejected {
   readonly id: string;
   readonly title: string;
-  readonly why: Exclude<FileCheckResult, "ok">;
+  readonly why: RejectionReason;
 }
 
 interface FileLike {
@@ -184,76 +187,94 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
     return { about, files };
   });
 
-  const persist = (about: readonly Handle[], files: readonly Brought[]) => {
-    const row = kept.peek()[0];
-    return saveNext(stay, { chat: chat.peek() ?? NEW, about, files, model: row?.model ?? null, thinking: row?.thinking ?? null });
+  let writeQueue: Promise<void> = Promise.resolve();
+  const serialize = (work: () => Promise<void>): Promise<void> => {
+    const run = writeQueue.then(work, work);
+    writeQueue = run;
+    return run;
   };
 
-  const leaveOut = (handle: Handle) => {
-    const { about, files } = now.peek();
-    return persist(about.filter(one => !isSame(one, handle)), files);
+  const currentFor = (chatKey: ChatKey | typeof NEW): { readonly about: readonly Handle[]; readonly files: readonly Brought[]; readonly model: string | null; readonly thinking: string | null } => {
+    const row = stay.get(nexts, nextOf(chatKey));
+    return row
+      ? { about: row.about, files: row.files, model: row.model ?? null, thinking: row.thinking ?? null }
+      : { about: [], files: [], model: null, thinking: null };
   };
 
-  const removeFile = (name: string) => {
-    const { about, files } = now.peek();
-    return persist(about, files.filter(one => one.name !== name));
-  };
+  const leaveOut = (handle: Handle) => serialize(async () => {
+    if (life.ended) return;
+    const chatKey = chat.peek() ?? NEW;
+    const cur = currentFor(chatKey);
+    await saveNext(stay, { chat: chatKey, about: cur.about.filter(one => !isSame(one, handle)), files: cur.files, model: cur.model, thinking: cur.thinking });
+  });
+
+  const removeFile = (name: string) => serialize(async () => {
+    if (life.ended) return;
+    const chatKey = chat.peek() ?? NEW;
+    const cur = currentFor(chatKey);
+    await saveNext(stay, { chat: chatKey, about: cur.about, files: cur.files.filter(one => one.name !== name), model: cur.model, thinking: cur.thinking });
+  });
 
   const dismissRejected = (id: string) => {
     rejected.value = rejected.peek().filter(one => one.id !== id);
   };
 
-  const pushRejected = (title: string, why: Exclude<FileCheckResult, "ok">) => {
+  const pushRejected = (title: string, why: RejectionReason) => {
     rejected.value = [...rejected.peek(), { id: `rej:${++rejectedSeq}`, title, why }];
   };
 
-  const ingest = async (incoming: readonly FileLike[]): Promise<void> => {
-    if (!incoming.length) return;
-    const added: Brought[] = [];
-    const existing = now.peek().files;
-    let count = existing.length;
-    for (const file of incoming) {
-      const title = (file.name || "attachment").slice(0, 200);
-      const type = (file.type || "application/octet-stream").slice(0, 100);
-      if (count + added.length >= limits.along) {
-        pushRejected(title, "too-large");
-        continue;
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        pushRejected(title, "too-large");
-        continue;
-      }
-      let bytes: Uint8Array;
-      try {
-        bytes = new Uint8Array(await file.arrayBuffer());
-      } catch {
-        pushRejected(title, "damaged");
-        continue;
-      }
-      const verdict = inspectAttachment(title, type, bytes, Math.max(file.size, bytes.byteLength));
-      if (verdict !== "ok") {
-        pushRejected(title, verdict);
-        continue;
-      }
-      const picture = isPicture(type, title);
-      if (!context.has(privateFiles) || (!picture && !probe)) {
-        pushRejected(title, "unavailable");
-        continue;
-      }
-      try {
-        const name = await context.use(privateFiles).put(bytes);
-        if (!existing.some(one => one.name === name) && !added.some(one => one.name === name)) {
-          added.push({ name, title, type });
+  const ingest = (incoming: readonly FileLike[]): Promise<void> => {
+    if (!incoming.length) return Promise.resolve();
+    const targetChat = chat.peek() ?? NEW;
+    return serialize(async () => {
+      if (life.ended) return;
+      const cur = currentFor(targetChat);
+      const added: Brought[] = [];
+      const existing = cur.files;
+      for (const file of incoming) {
+        const title = (file.name || "attachment").slice(0, 200);
+        const type = (file.type || "application/octet-stream").slice(0, 100);
+        if (existing.length + added.length >= limits.along) {
+          pushRejected(title, "limit");
+          continue;
         }
-      } catch (error) {
-        ground.host.report(error, ground);
-        pushRejected(title, "unavailable");
+        if (file.size > MAX_FILE_BYTES) {
+          pushRejected(title, "too-large");
+          continue;
+        }
+        let bytes: Uint8Array;
+        try {
+          bytes = new Uint8Array(await file.arrayBuffer());
+        } catch {
+          pushRejected(title, "damaged");
+          continue;
+        }
+        const verdict = inspectAttachment(title, type, bytes, Math.max(file.size, bytes.byteLength));
+        if (verdict !== "ok") {
+          pushRejected(title, verdict);
+          continue;
+        }
+        const picture = isPicture(type, title);
+        if (!context.has(privateFiles) || (!picture && !probe)) {
+          pushRejected(title, "unavailable");
+          continue;
+        }
+        try {
+          const name = await context.use(privateFiles).put(bytes);
+          if (!existing.some(one => one.name === name) && !added.some(one => one.name === name)) {
+            added.push({ name, title, type });
+          }
+        } catch (error) {
+          ground.host.report(error, ground);
+          pushRejected(title, "unavailable");
+        }
       }
-    }
-    if (added.length && !life.ended) {
-      const current = now.peek();
-      await persist(current.about, [...current.files, ...added].slice(0, limits.along));
-    }
+      if (added.length && !life.ended) {
+        const latest = currentFor(targetChat);
+        const merged = [...latest.files, ...added.filter(one => !latest.files.some(old => old.name === one.name))].slice(0, limits.along);
+        await saveNext(stay, { chat: targetChat, about: latest.about, files: merged, model: latest.model, thinking: latest.thinking });
+      }
+    });
   };
 
   const hear = (composer: HTMLElement, end: Life = life): void => {
@@ -295,6 +316,13 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
       const files = now.value.files;
       const refused = rejected.value;
       const warnings: Child[] = [];
+      const seenWarnings = new Set<string>();
+      const warnOnce = (text: Words) => {
+        const key = `${text[0]}\0${text[1]}`;
+        if (seenWarnings.has(key)) return;
+        seenWarnings.add(key);
+        warnings.push(sentence(text, {}, "side"));
+      };
 
       const items: Child[] = [
         ...handles.map(({ handle, stays }) => {
@@ -303,33 +331,34 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
           const vaultStatus = checkVaultHandle(handle);
           if (vaultStatus && vaultStatus !== "ok") {
             const whyText = reasonWords(vaultStatus);
-            warnings.push(sentence([`${what[0]}：${whyText[0]}`, `${what[1]}: ${whyText[1]}`], {}, "side"));
+            warnOnce([`${what[0]}：${whyText[0]}`, `${what[1]}: ${whyText[1]}`]);
           }
           const body = standing.lost
             ? h(Chip, { label: what })
             : h(Button, { label: what, onPress: () => subjects.show(handle, stay) });
-          return [
-            sentence(words.about, { what: body }, "side"),
-            standing.says && h(Chip, { label: standing.says }),
-            !stays && h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => leaveOut(handle) }),
-          ];
+          return sentence(["{about}{standing}{take}", "{about}{standing}{take}"], {
+            about: sentence(words.about, { what: body }, "side"),
+            standing: standing.says ? h(Chip, { label: standing.says }) : null,
+            take: !stays ? h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => leaveOut(handle) }) : null,
+          }, "side");
         }),
         ...files.map(file => {
           const what = asWritten(file.title);
           const warn = fileWarning(file);
-          if (warn) warnings.push(sentence(warn, {}, "side"));
-          return [
-            h(Chip, { icon: isPicture(file.type, file.title) ? "image" : "file-text", label: what }),
-            h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => removeFile(file.name) }),
-          ];
+          if (warn) warnOnce(warn);
+          return sentence(["{chip}{take}", "{chip}{take}"], {
+            chip: h(Chip, { icon: isPicture(file.type, file.title) ? "image" : "file-text", label: what }),
+            take: h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => removeFile(file.name) }),
+          }, "side");
         }),
         ...refused.map(item => {
           const what = asWritten(item.title);
-          warnings.push(sentence(reasonWords(item.why), {}, "side"));
-          return [
-            h(Chip, { icon: "file-warning", label: what }),
-            h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => dismissRejected(item.id) }),
-          ];
+          const whyText = reasonWords(item.why);
+          warnOnce(item.why === "limit" ? whyText : [`${item.title}：${whyText[0]}`, `${item.title}: ${whyText[1]}`]);
+          return sentence(["{chip}{take}", "{chip}{take}"], {
+            chip: h(Chip, { icon: "file-warning", label: what }),
+            take: h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => dismissRejected(item.id) }),
+          }, "side");
         }),
         h(UnfoldingAction, { icon: "paperclip", words: "unfold", label: words.attach, onPress: openPicker }),
         h(Native, {
