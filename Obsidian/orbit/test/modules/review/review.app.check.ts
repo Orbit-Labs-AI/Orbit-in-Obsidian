@@ -171,9 +171,18 @@ const alone: [string, () => Promise<void>][] = [
   }],
   ["two panes with the same note say the same", async () => {
     await open("Notes/Rollout.md", false, true);
-    await hand.until("both have the line", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-top-slot > orbit-root:not(:empty)")].filter(one => one.getClientRects().length).length === 2);
-    const texts = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-top-slot > orbit-root:not(:empty)")].map(one => one.innerText));
-    assert.equal(texts[0], texts[1]);
+    const lines = ".orbit-note-top-slot > orbit-root:not(:empty)";
+    await hand.until("both panes offer the comparison", at => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].filter(one => one.getClientRects().length).length === 2, lines);
+    const panes = await hand.run(at => [...document.querySelectorAll<HTMLElement>(at)].filter(one => one.getClientRects().length).map(one => ({
+      state: one.querySelector<HTMLElement>(".orbit-sentence-pattern")!.innerText.trim(),
+      action: one.querySelector<HTMLElement>(".orbit-button")!.innerText.trim(),
+      narrow: one.closest(".orbit-note-top")!.hasAttribute("data-orbit-narrow"),
+    })), lines);
+    assert.equal(panes.length, 2);
+    for (const pane of panes) {
+      assert.equal(pane.state, say("你通过之后，笔记有修改。", "Approved by you, changed since."));
+      assert.equal(pane.action, pane.narrow ? say("变化", "Changes") : say("有什么变化", "What changed"));
+    }
     await hand.run(() => { (window as any).app.workspace.activeLeaf.detach(); });
   }],
   ["the line that dev.23 keeps in a note is hidden where ours stands, in both modes, never taken out, and somebody's own words in it stay", async () => {
