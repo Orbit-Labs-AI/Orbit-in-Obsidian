@@ -34,7 +34,7 @@ function repairLabel(repair: Repair, here: Here): string {
     if (one.to === null) return say(here, "Remove this line", "删掉这一行");
     if (!one.to.includes("\n")) return say(here, `Use “${one.to}”`, `改成“${one.to}”`);
   }
-  return say(here, "Apply fix", "按建议改好");
+  return say(here, "Apply fix", "应用建议修改");
 }
 
 function renderLine(doc: Document, raw: string, spot: Finding | undefined): HTMLElement {
@@ -57,8 +57,8 @@ export function drawWrong({ source, findings, here, onRepair }: WrongProps): Chi
   const wrong = findings.filter(one => one.level === "wrong");
   const lineNumbers = [...new Set(wrong.map(one => one.line).filter(n => n > 0))];
   const heading = lineNumbers.length
-    ? say(here, `Not drawn yet: line ${lineNumbers.join(", ")} needs a change.`, `还没画出来，第 ${lineNumbers.join("、")} 行要改一下。`)
-    : say(here, "Not drawn yet: this block needs a change.", "还没画出来，这一块要改一下。");
+    ? say(here, `Not rendered yet: line ${lineNumbers.join(", ")} needs a change.`, `暂未显示：第 ${lineNumbers.join("、")} 行需要修改。`)
+    : say(here, "Not rendered yet: this block needs a change.", "暂未显示：这个块需要修改。");
 
   const byLine = new Map<number, Finding[]>();
   for (const item of findings) {
@@ -154,8 +154,8 @@ export function drawSkipped(
 export function drawOffModule(off: OffKind, stay: Stay, screen: Screen): Child {
   const modName = off.module.of.name ?? off.module.of.words ?? bilingual(off.module.of.id, off.module.of.id);
   const reason: Words = pair(
-    `“${off.kind.words.zh}”现在关着（模块“${modName.zh}”未开启）。`,
-    `“${off.kind.words.en}” is switched off (module “${modName.en}” is off).`,
+    `“${off.kind.words.zh}”当前不可用（模块“${modName.zh}”未启用）。`,
+    `“${off.kind.words.en}” is unavailable because module “${modName.en}” is disabled.`,
   );
   const canSwitch = stay.may(switchModule, { module: off.module.of.id, on: true, for: "device" }).yes;
   return h(ActionRow, { key: `off:${off.module.of.id}`, label: reason }, [

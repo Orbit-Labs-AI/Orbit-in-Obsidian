@@ -7,8 +7,18 @@ import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { fileIssue } from "./folder.ts";
 import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
+import { catalogue } from "../git-backup/catalogue.ts";
+import { createDesk, type DeskHost } from "../git-backup/desk.ts";
+import { setup } from "../git-backup/setup.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
+
+export { createVaultHistory } from "../git/vault-history.ts";
+export { createInstallPreflightHost } from "../install-preflight.ts";
+
+export function backupDesk(host: DeskHost) {
+  return createDesk(host, setup, catalogue);
+}
 
 interface Place {
   readonly app: App;
