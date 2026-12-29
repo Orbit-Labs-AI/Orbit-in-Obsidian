@@ -186,6 +186,98 @@ Shows where files and folders go, which linked records can go along, what stays 
 }
 ```
 
+### Import from an older store: Archivings and deletions (`lifecycle.import-moves`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Archivings and deletions (`lifecycle.import-moves-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import from an older store: What became of an archiving or deletion (`lifecycle.import-outcomes`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: What became of an archiving or deletion (`lifecycle.import-outcomes-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
 ### List what is out of order (`lifecycle.list-finds`)
 
 Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.

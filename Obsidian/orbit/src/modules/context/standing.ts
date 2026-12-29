@@ -3,6 +3,7 @@ import { commentModule, comments, threads, type CommentKey, type ThreadKey } fro
 import type { SourceCheck, SourceStanding } from "../../contracts/context.ts";
 import { getBlocks, type NoteMoments } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { entries, getEntry, memoryModule, type MemoryKey } from "../../contracts/memory.ts";
 import { getProject, projectModule, projects, type ProjectKey } from "../../contracts/project.ts";
 import { getTask, taskModule, tasks, type TaskKey } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Eye, type Fate, type Key } from "../../kernel/index.ts";
@@ -127,6 +128,16 @@ export async function checkStanding(
     return { title: opened.title, state: "changed" };
   }
 
+  async function checkMemory(entry: MemoryKey, revision: string): Promise<SourceStanding> {
+    if (!context.isOn(memoryModule) || !eye.may(getEntry).yes) return { title: null, state: "not-allowed" };
+    const row = eye.get(entries, entry);
+    if (!row) return missing(eye.fate(entries, entry));
+    const hidden = row.$.private || await classify(entry);
+    if (hidden && !eye.readPrivate()) return { title: null, state: "not-allowed" };
+    const same = !row.$.open.length && (revision === row.$.revision || revision === digest(row.$.revision));
+    return { title: row.text, state: same ? "same" : "changed" };
+  }
+
   async function checkTask(task: TaskKey, revision: string): Promise<SourceStanding> {
     if (!context.isOn(taskModule)) return { title: null, state: "not-allowed" };
     if (!eye.may(getTask).yes) return { title: null, state: "not-allowed" };
@@ -176,6 +187,7 @@ export async function checkStanding(
     eye.signal.throwIfAborted();
     if (address.startsWith("file:")) results.push(await checkFile(address, revision));
     else if (address.startsWith("anchor:")) results.push(await checkAnchor(address as AnchorKey));
+    else if (address.startsWith("memory:")) results.push(await checkMemory(address as MemoryKey, revision));
     else if (address.startsWith("task:")) results.push(await checkTask(address as TaskKey, revision));
     else if (address.startsWith("project:")) results.push(await checkProject(address as ProjectKey, revision));
     else if (address.startsWith("thread:") || address.startsWith("comment:")) {
