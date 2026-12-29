@@ -16,6 +16,7 @@ const touch = isTouch ? new Touch(session) : null;
 const hand: Hand = touch ?? new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario === "desk" ? "obsidian-" : scenario + "-"));
 
 const TASK_DIALOG = ".orbit-dialog:not(:has(.orbit-setting-sheet))";
+const PHONE_LANDSCAPE_KEYBOARD = 200;
 const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:task.new"] && (window as any).app.commands.commands["orbit:config.open"]);
 const call = (name: string, input: unknown) => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
 const dialog = () => document.querySelector(".orbit-dialog:not(:has(.orbit-setting-sheet))"), none = () => !document.querySelector(".orbit-dialog:not(:has(.orbit-setting-sheet))");
@@ -361,9 +362,10 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
         return Boolean(pop && input && getComputedStyle(pop).visibility === "visible" && (pop.contains(document.activeElement) || document.activeElement?.contains(pop)));
       });
       await hand.run(() => { const input = document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input')!; input.focus(); input.select(); });
-      await finger.keyboard(336);
+      await finger.keyboard(form === "phone" ? PHONE_LANDSCAPE_KEYBOARD : 336);
       await hand.type("7");
       await new Promise(done => setTimeout(done, 40));
+      assert.equal(await hand.run(() => document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input:focus')?.value), "7", "the estimate stays focused above the landscape keyboard between keystrokes");
       await hand.type("7");
       const typed = performance.now();
       await finger.killAndReturn(typed, ages.estimate);
@@ -490,6 +492,7 @@ const phone: typeof steps = [
     await hand.type("。");
     await hand.picture("phone-zh-title-kb");
     await finger.turn();
+    await finger.keyboard(PHONE_LANDSCAPE_KEYBOARD);
     assert.deepEqual(await overflow(), []);
     await hand.picture("phone-zh-landscape");
     await finger.turn();

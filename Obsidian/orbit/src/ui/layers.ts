@@ -149,6 +149,11 @@ function keyboardPx(win: Win): number {
   return insetPx(win, "--keyboard-height", "marginBottom", false);
 }
 
+function keyboardRaised(win: Win): boolean {
+  const view = win.visualViewport;
+  return keyboardPx(win) > 0 || Boolean(view && view.offsetTop + view.height < win.innerHeight - 2);
+}
+
 /** What can be seen of a window: safe areas on all four sides, the keyboard, and Obsidian's mobile toolbar. */
 export function roomOf(win: Win): Box {
   const winW = win.innerWidth, winH = win.innerHeight;
@@ -451,11 +456,8 @@ class Stack {
     this.#keepFocus(target);
     const holder = [...this.layers].reverse().find(layer => coversChrome(layer.kind) && layer.element.contains(target));
     if (!holder || !target.matches?.(FIELD)) return;
+    if (!keyboardRaised(this.win) && !this.win.document.querySelector(".mobile-toolbar")) return;
     const room = roomOf(this.win);
-    const kb = keyboardPx(this.win);
-    const vv = this.win.visualViewport;
-    const reduced = kb > 0 || Boolean(vv && vv.offsetTop + vv.height < this.win.innerHeight - 2) || Boolean(this.win.document.querySelector(".mobile-toolbar"));
-    if (!reduced) return;
     if (!this.#saved.has(holder)) {
       const scroller = primaryScrollerOf(this.win, holder, target);
       if (scroller) {
@@ -636,7 +638,16 @@ export class Layer {
     const sizes = this.life.sizes(() => this.lay());
     sizes.add(this.element);
     sizes.add(this.anchor);
-    this.life.seen(this.anchor, seen => { if (!seen) this.close("anchor"); });
+    let untilBlur: End | undefined;
+    this.life.seen(this.anchor, seen => {
+      untilBlur?.();
+      if (seen) return;
+      const active = this.element.ownerDocument.activeElement;
+      if (!active?.matches(FIELD) || !this.element.contains(active) || !this.anchor || !visible(this.anchor) || !keyboardRaised(this.#stack.win)) return this.close("anchor");
+      untilBlur = this.life.on(this.element, "focusout", event => {
+        if (!this.element.contains(event.relatedTarget as Node | null)) this.close("anchor");
+      });
+    });
     this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
     if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
