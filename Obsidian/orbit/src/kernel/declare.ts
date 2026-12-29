@@ -168,9 +168,16 @@ export interface ViewData extends Surface {
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
+/** What a window with this choice looks like: colors by their names in Obsidian. `now` is the window as it stands. */
+export type Picture = "now" | Readonly<Record<`--${string}`, string>>;
 export type LineWord =
   | { readonly words: Words; readonly act?: Press }
-  | { readonly now: string; readonly name: Words; readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press }[] };
+  | {
+      readonly now: string; readonly name: Words;
+      /** Marked beforehand on the first page, and done by the button that ends it. Until then nothing has changed. */
+      readonly offer?: string;
+      readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press; readonly picture?: Picture }[];
+    };
 export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
