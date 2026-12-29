@@ -23,6 +23,7 @@ export interface Speaker {
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
 export interface AgentEntry {
+  get<C extends AnyCollection>(run: Speaker, of: C, key: KeyOf<C>): Rec<C> | undefined;
   drew(run: Speaker): boolean;
   open(run: {
     readonly agent: NonNullable<By["agent"]>;
@@ -686,6 +687,13 @@ export class Orbit {
         if (from && this.#callers.get(from)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
+          get: (speaker, of, key) => {
+            const caller = this.#callers.get(speaker);
+            if (signal.aborted || !caller?.run || caller.signal.aborted || caller.run.signal.aborted) return undefined;
+            this.#gate.outside();
+            if (!this.store.has(of) || this.store.table(of).of !== of) return undefined;
+            return this.#gate.look(caller.by, caller.signal, this.#gate.moduleReads(() => [caller])).get(of, key);
+          },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
             return !caller?.run || caller.signal.aborted || caller.run.signal.aborted || caller.run.reads.signal.aborted;
