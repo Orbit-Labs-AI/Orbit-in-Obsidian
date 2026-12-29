@@ -20,44 +20,152 @@ const NON_CALL_BEFORE = new Set([
 const FORBIDDEN_TAG = /[\s&|!()*]/;
 const RESERVED_TAGS = new Set(["and", "or", "not"]);
 
+const OTHER = 0, STRING = 1, WORD = 2, BLANK = 3;
+let scanned = OTHER;
+
+const asciiSpace = (c: number) => c === 32 || (c >= 9 && c <= 13);
+const asciiWordStart = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 36 || c === 95 || c === 35;
+const asciiWordChar = (c: number) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+const asciiWordPart = (c: number) => c === 36 || asciiWordChar(c);
+const unicodeSpace = (c: number) => c === 0xa0 || c === 0xfeff || (c >= 0x1680 && c <= 0x3000);
+
+function scanByPattern(source: string, at: number): number {
+  TOKEN.lastIndex = at;
+  const found = TOKEN.exec(source)!;
+  const { blank, string, word } = found.groups ?? {};
+  scanned = blank !== undefined ? BLANK : string !== undefined ? STRING : word !== undefined ? WORD : OTHER;
+  return at + found[0].length;
+}
+
+/** Scans one token of TOKEN and leaves its group in `scanned`; only plain ASCII is read by hand, every other code point goes through the pattern. */
+function scan(source: string, at: number): number {
+  const length = source.length;
+  const first = source.charCodeAt(at);
+  if (first > 0x7f) return scanByPattern(source, at);
+  if (first === 34 || first === 39) {
+    for (let i = at + 1; i < length;) {
+      const c = source.charCodeAt(i);
+      if (c === first) {
+        scanned = STRING;
+        return i + 1;
+      }
+      if (c === 92) i += 2;
+      else if (c === 10) break;
+      else i++;
+    }
+    scanned = OTHER;
+    return at + 1;
+  }
+  if (asciiWordStart(first)) {
+    let i = at + 1;
+    while (i < length && asciiWordPart(source.charCodeAt(i))) i++;
+    if (i < length && source.charCodeAt(i) > 0x7f) return scanByPattern(source, at);
+    scanned = WORD;
+    return i;
+  }
+  if (first >= 48 && first <= 57) {
+    let i = at + 1;
+    while (i < length && (asciiWordChar(source.charCodeAt(i)) || source.charCodeAt(i) === 46)) i++;
+    scanned = OTHER;
+    return i;
+  }
+  if (asciiSpace(first) || first === 47) {
+    let i = at;
+    for (;;) {
+      const c = source.charCodeAt(i);
+      if (asciiSpace(c)) {
+        i++;
+        continue;
+      }
+      if (c > 0x7f) {
+        if (unicodeSpace(c)) return scanByPattern(source, at);
+        break;
+      }
+      if (c !== 47) break;
+      const next = source.charCodeAt(i + 1);
+      if (next === 47) {
+        i += 2;
+        while (i < length && source.charCodeAt(i) !== 10) i++;
+        continue;
+      }
+      if (next === 42) {
+        const close = source.indexOf("*/", i + 2);
+        if (close < 0) break;
+        i = close + 2;
+        continue;
+      }
+      break;
+    }
+    if (i > at) {
+      scanned = BLANK;
+      return i;
+    }
+  }
+  scanned = OTHER;
+  return at + 1;
+}
+
 function lineOf(source: string, at: number | undefined): number {
   return source.slice(0, at ?? source.length).split("\n").length;
 }
 
-function tokensOf(source: string): Token[] {
+function tokensOf(source: string): { tokens: Token[]; closerOf: number[]; callables: number[] } {
   const tokens: Token[] = [];
+  const closerOf: number[] = [];
+  const callables: number[] = [];
+  const openers: number[] = [];
   const braces: boolean[] = [];
   let at = 0;
   let template = false;
-  const take = (pattern: RegExp): RegExpExecArray | null => {
-    pattern.lastIndex = at;
-    return pattern.exec(source);
-  };
   while (at < source.length) {
-    const afterOperator = OPERATOR.test(tokens.at(-1)?.text ?? "");
-    const found: RegExpExecArray | null = template ? take(TEMPLATE) : (afterOperator ? take(REGEXP) : null) ?? take(TOKEN);
-    if (!found) throw new Error(`line ${lineOf(source, at)}: a template never ends`);
-    const text: string = found[0];
-    const { blank, string, word } = found.groups ?? {};
+    let text: string;
+    if (template) {
+      TEMPLATE.lastIndex = at;
+      const found = TEMPLATE.exec(source);
+      if (!found) throw new Error(`line ${lineOf(source, at)}: a template never ends`);
+      text = found[0];
+      scanned = OTHER;
+    } else if (source.charCodeAt(at) === 47 && OPERATOR.test(tokens.length ? tokens[tokens.length - 1]!.text : "")) {
+      REGEXP.lastIndex = at;
+      const found = REGEXP.exec(source);
+      if (found) {
+        text = found[0];
+        scanned = OTHER;
+      } else {
+        text = source.slice(at, scan(source, at));
+      }
+    } else {
+      text = source.slice(at, scan(source, at));
+    }
     const opensTemplate: boolean = template && text.endsWith("${");
     const resumes: boolean = !template && text === "}" && braces.pop() === true;
-    if (!blank) {
+    if (scanned !== BLANK) {
       const type: Token["type"] = opensTemplate
         ? "template-open"
         : resumes
           ? "template-close"
-          : string
+          : scanned === STRING
             ? "string"
-            : word
+            : scanned === WORD
               ? "word"
               : "other";
       tokens.push({ text: resumes ? "" : text, type, at });
+      const index = tokens.length - 1;
+      closerOf.push(-1);
+      if (type === "word") {
+        if (CALLABLES.has(text)) callables.push(index);
+      } else if (type === "template-open" || text === "(" || text === "[" || text === "{") {
+        openers.push(index);
+      } else if (type === "template-close" || text === ")" || text === "]" || text === "}") {
+        const open = openers.pop();
+        if (open !== undefined) closerOf[open] = index;
+      }
     }
     at += text.length;
     if (opensTemplate || (!template && text === "{")) braces.push(template);
     template = resumes || (!template && text === "`");
   }
-  return tokens;
+  return { tokens, closerOf, callables };
 }
 
 export interface TaggedCase {
@@ -68,7 +176,7 @@ export interface TaggedCase {
 }
 
 export function taggedFeatures(source: string, visit?: (entry: TaggedCase) => void): FeatureId[] {
-  const tokens = tokensOf(source);
+  const { tokens, closerOf, callables } = tokensOf(source);
   const ids = new Set<string>();
   const is = (index: number, ...texts: string[]): boolean => texts.includes(tokens[index]?.text ?? "");
 
@@ -93,9 +201,8 @@ export function taggedFeatures(source: string, visit?: (entry: TaggedCase) => vo
     }
   };
 
-  for (let start = 0; start < tokens.length; start++) {
+  for (const start of callables) {
     const token = tokens[start]!;
-    if (token.type !== "word" || !CALLABLES.has(token.text)) continue;
 
     let head = start;
     let optional = false;
@@ -125,8 +232,10 @@ export function taggedFeatures(source: string, visit?: (entry: TaggedCase) => vo
     let held = is(index - 1, "skip", "todo");
     const tagPositions: number[] = [];
     let end = tokens.length;
+    const matched = closerOf[index]!;
     for (let depth = 0, argument = 0, options = false; index < tokens.length; index++) {
       const current = tokens[index]!;
+      const text = current.text;
       if (argument < 2 && depth === 2 && options && is(index - 1, "{", ",")) {
         if (is(index, "skip", '"skip"', "'skip'", "todo", '"todo"', "'todo'")) {
           if (!is(index + 1, ":") || !is(index + 2, "false")) held = true;
@@ -141,15 +250,18 @@ export function taggedFeatures(source: string, visit?: (entry: TaggedCase) => vo
           tagPositions.push(index);
         }
       }
-      if (current.type === "template-open" || is(index, "(", "[", "{")) {
-        if (++depth === 2) options = current.type === "other" && current.text === "{" && is(index - 1, "(", ",");
-      } else if (current.type === "template-close" || is(index, ")", "]", "}")) {
+      if (current.type === "template-open" || text === "(" || text === "[" || text === "{") {
+        if (++depth === 2) options = current.type === "other" && text === "{" && is(index - 1, "(", ",");
+      } else if (current.type === "template-close" || text === ")" || text === "]" || text === "}") {
         if (--depth === 0) {
           end = index;
           break;
         }
-      } else if (is(index, ",") && depth === 1) {
-        argument++;
+      } else if (text === "," && depth === 1) {
+        if (++argument === 2 && matched >= 0) {
+          end = matched;
+          break;
+        }
       }
     }
 
