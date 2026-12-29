@@ -2,8 +2,30 @@ import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { builtinModules } from "node:module";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { build, type Metafile } from "esbuild";
+import { runInNewContext } from "node:vm";
+import { build, transform, type Metafile, type Plugin } from "esbuild";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
+
+const stripFeatureFields: Plugin = {
+  name: "strip-feature-fields",
+  setup(b) {
+    b.onLoad({ filter: /[/\\]src[/\\]modules[/\\][^/\\]+[/\\]features\.ts$/ }, async ({ path }) => {
+      const { code } = await transform(readFileSync(path, "utf8"), { loader: "ts", format: "cjs", target: "es2022" });
+      const mod: { exports: Record<string, unknown> } = { exports: {} };
+      runInNewContext(code, { exports: mod.exports, module: mod });
+      const exported = mod.exports;
+      if (!Array.isArray(exported["features"]) || Object.keys(exported).some(k => k !== "features")) {
+        throw new Error(`${path}: expected features.ts to export only a features array`);
+      }
+      const stripped = exported["features"].map(row => {
+        if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+        const { what: _what, platforms: _platforms, ...rest } = row as Record<string, unknown>;
+        return rest;
+      });
+      return { contents: `export const features = ${JSON.stringify(stripped)};\n`, loader: "js" };
+    });
+  },
+};
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 4_000_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
@@ -71,6 +93,7 @@ export async function buildPlugin(dir = root) {
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
+    plugins: [stripFeatureFields],
     define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
     ...(banner ? { banner } : {}),
   });

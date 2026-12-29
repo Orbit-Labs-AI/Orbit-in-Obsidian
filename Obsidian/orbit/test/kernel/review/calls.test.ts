@@ -86,6 +86,65 @@ test("two views share a read, react to the record it used and keep the agent tha
   for (const end of stop) end();
 });
 
+test("a failed answer keeps old and new observations until a success replaces them", { tags: ["ops.dispatch"] }, async () => {
+  const read = operation({ id: "watch.title", name: words("watch"), what: words("title"), agent: "may", feature: "watch.title", does: "read", input: shape({}), output: text(100) });
+  const of = contract({ id: "watch", reads: [notes], operations: { read } });
+  let calls = 0, first = "", second = "";
+  const { world, me, make } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    read(_, eye) {
+      calls++;
+      if (calls === 3) throw new Error("before reading");
+      const title = eye.get(notes, calls === 1 ? first : second)!.title;
+      if (calls === 2) throw new Error("after reading");
+      return title;
+    },
+  } })) }) }]);
+  first = await make("first");
+  second = await make("second");
+  const seen: string[] = [];
+  const stop = me.answer(read, {}, value => seen.push(value), () => seen.push("failed"));
+  await world.run();
+  for (const id of [first, second, first, first, second]) {
+    await world.finish(me.call(rename, { id, title: "title " + calls }, { expect: me.get(notes, id)!.$.revision }));
+    await world.run();
+  }
+  stop();
+  assert.deepEqual(seen, ["first", "failed", "failed", "title 2", "title 4"]);
+});
+
+test("a second subscriber retries a failed first observation without polling or replaying the failure", { tags: ["ops.dispatch"] }, async () => {
+  const read = operation({ id: "watch.title", name: words("watch"), what: words("title"), agent: "may", feature: "watch.title", does: "read", input: shape({}), output: text(100) });
+  const of = contract({ id: "watch", operations: { read } });
+  let calls = 0;
+  const { world, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    read() { if (!calls++) throw new Error("no source yet"); return "ok"; },
+  } })) }) }]);
+  const seen: string[] = [], watch = () => me.answer(read, {}, value => seen.push(value), () => seen.push("failed"));
+  const first = watch();
+  await world.run();
+  assert.equal(calls, 1);
+  const second = watch(), third = watch();
+  await world.run();
+  assert.equal(calls, 2);
+  assert.deepEqual(seen, ["failed", "ok", "ok", "ok"]);
+  first(); second(); third();
+});
+
+test("switching off while alarms start is quiet, but a real alarm failure is reported", { tags: ["jobs.contain-failures"] }, async () => {
+  const of = contract({ id: "alarm", alarms: true });
+  let attempt = 0;
+  const { world, orbit, device } = await start([drive(of, () => ({ alarms() {
+    if (!attempt++) throw new Error("broken alarm");
+    return new Promise(() => {});
+  } }))]);
+  device.wake();
+  await world.run(world.now + 10);
+  await world.finish(orbit.me.call(switchModule, { module: of.id, on: false, for: "person" }, { press: orbit.press() }));
+  await world.run();
+  assert.equal(attempt, 2);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), ["Error: broken alarm"]);
+});
+
 test("the alarm part starts after records are ready and rearms on wake but rejects an invalid moment", { tags: ["store.collection-readiness"] }, async () => {
   const of = contract({ id: "clock", alarms: true });
   let calls = 0;

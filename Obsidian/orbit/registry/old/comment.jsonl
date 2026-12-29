@@ -33,7 +33,7 @@
 {"old":"discuss/comment.provider","why":"One plugin has no such link; the module simply runs."}
 {"old":"discuss/comment.purge-receipt","to":"comment.delete","why":"“Permanently” was a receipt that hid the words too; now one way of deleting says what it does. Erasing for good is an item of its own."}
 {"old":"discuss/comment.quote","to":"comment.long-text","why":"One way of expanding for both."}
-{"old":"discuss/comment.react","to":"comment.react","why":"A reaction belongs to its person, so two devices can't contradict each other."}
+{"old":"discuss/comment.react","to":"comment.react","why":"Each person has one reaction; conflicting changes by that person's devices still require a choice."}
 {"old":"discuss/comment.read-deleted","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
 {"old":"discuss/comment.read-redaction","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
 {"old":"discuss/comment.reading-boundaries","to":"comment.exact-selection","why":"Both are the step from a selection to a passage."}
@@ -53,7 +53,7 @@
 {"old":"discuss/comment.source-capture","to":"comment.exact-selection","why":"Both are the step from a selection to a passage."}
 {"old":"discuss/comment.source-selection","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
 {"old":"discuss/comment.structure-select","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
-{"old":"discuss/comment.task-projection","to":"comment.task-copy"}
+{"old":"discuss/comment.task-projection","to":"task.comments-copy","why":"The task module owns the readable page; comment supplies the visible discussion."}
 {"old":"discuss/comment.thread-read","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
 {"old":"discuss/comment.underline","to":"comment.marks","why":"The author's colour moves from the mark to his name, because several people can write in one thread."}
 {"old":"discuss/comment.whole-document","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
@@ -62,14 +62,14 @@
 {"old":"identity/comment.author-draft","to":"comment.drafts","why":"One draft for each thread in every place, instead of handing it from view to view."}
 {"old":"identity/comment.close-responsible","to":"comment.resolve","why":"Closing a whole discussion is resolving several threads, without a closing post of its own."}
 {"old":"identity/comment.move-credit","to":"comment.passage-state"}
-{"old":"identity/comment.reaction-owner","to":"comment.react","why":"A reaction belongs to its person, so two devices can't contradict each other."}
+{"old":"identity/comment.reaction-owner","to":"comment.react","why":"Each person has one reaction; conflicting changes by that person's devices still require a choice."}
 {"old":"identity/comment.solo-reply-id","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
 {"old":"identity/comment.solo-ui-author","to":"comment.authorship","why":"The author is that of the act and no field that a caller fills in."}
 {"old":"identity/comment.topic-right","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
 {"old":"identity/identity.agent-filter","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
 {"old":"identity/mention.discussion","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
 {"old":"kernel/comment.bridge-attributed","to":"comment.agent-write","why":"One operation behind button, tool and command line; every refusal has a code and words in both languages."}
-{"old":"kernel/comment.bridge-reactions","to":"comment.react","why":"A reaction belongs to its person, so two devices can't contradict each other."}
+{"old":"kernel/comment.bridge-reactions","to":"comment.react","why":"Each person has one reaction; conflicting changes by that person's devices still require a choice."}
 {"old":"kernel/comment.bridge-receipt","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
 {"old":"kernel/comment.bridge-threads","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
 {"old":"kernel/comment.bridge-ui-contract","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}

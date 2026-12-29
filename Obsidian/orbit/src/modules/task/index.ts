@@ -4,13 +4,14 @@ import { notes } from "./notes.ts";
 import { marked } from "./readable.ts";
 import { page } from "./page.ts";
 import { reads } from "./read.ts";
+import { waitingTasks } from "./waiting.ts";
 import { Work } from "./work.ts";
 import { writes } from "./write.ts";
 
 export default implement(taskModule, context => {
-  const work = new Work(context), notebook = notes(work);
+  const work = new Work(context), notebook = notes(work), item = page(work);
   return {
-    gives: { "task.item": page(work), "task.notes": notebook.receive, "task.readable": marked },
+    gives: { "task.item": item, "task.notes": notebook.receive, "task.readable": marked, "task.waiting": waitingTasks(work, item) },
     operations: { ...reads(work), ...writes(work), ...notebook.operations },
   };
 });

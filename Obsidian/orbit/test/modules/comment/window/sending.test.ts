@@ -27,7 +27,7 @@ test("a sending makes one thread on its note, and pressed again or sent again af
   const { me } = device.orbit, rows = [...me.all(comments)];
   strictEqual(new Set(begun).size, 1);
   deepStrictEqual(rows.map(row => [row.thread, row.said.text]), [[begun[0], text]]);
-  deepStrictEqual([...me.all(threads)].map(row => [row.on, row.anchor, row.resolved]), [[HARBOUR, null, null]]);
+  deepStrictEqual([...me.all(threads)].map(row => [row.on, row.anchors.length, row.resolved]), [[HARBOUR, 0, null]]);
 });
 
 test("the same sending with other words or about another note says so and keeps what was said first", async () => {
@@ -76,7 +76,7 @@ test("a draft begun under an earlier key of the note is found again and goes out
   const keep = async (...parts: readonly string[]) => { await world.finish(me.call(setDraft, { draft: JSON.stringify(parts), module: parts[0]!, parts: [...parts], preview: "40", text: "40 crowns", sending: "k1" })); };
   await keep(...draftOf(me.me, { on: TIDE }));
   await keep(...draftOf("somebody-else", { on: EARLIER }));
-  await keep(...draftOf(me.me, { new: EARLIER }));
+  await keep(...draftOf(me.me, { new: "selection:1" }));
   strictEqual(draftedOn(me, HARBOUR, same), HARBOUR);
   await keep(...draftOf(me.me, { on: EARLIER }));
   strictEqual(draftedOn(me, HARBOUR, same), EARLIER);
