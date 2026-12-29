@@ -95,8 +95,7 @@ test("an untracked blocker has an exclusive visible copy beside the incoming fil
   assert.deepEqual(await beside(again), [copy]);
   assert.equal(await again.read(copy), local);
   assert.equal(await there(path), incoming.trimEnd());
-  const listed = await again.carrier.copies();
-  assert.ok(listed.some(entry => entry.path === copy), "Sync should still name the preserved file");
+  assert.equal(new Map(again.carrier.held()).get(copy), "kept-copy", "Sync should still name the preserved file");
 });
 
 test("a refused safeguard leaves the untracked original in place and never sends it to the bare repository", {

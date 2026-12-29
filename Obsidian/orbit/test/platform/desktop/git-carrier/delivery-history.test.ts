@@ -9,6 +9,7 @@ async function firstStart(t: TestContext) {
   const server = join(home, "empty.git"), root = join(home, "First");
   await at(home, "init", "-q", "--bare", "-b", "main", server);
   await at(home, "clone", "-q", server, root);
+  await at(root, "symbolic-ref", "HEAD", "refs/heads/main");
   await mkdir(join(home, "First device"));
   await at(root, "config", "user.name", "First");
   await at(root, "config", "user.email", "first@example.invalid");
