@@ -7,7 +7,7 @@ import { digest, Refusal, undo, type ActId, type Day, type Revision, type Stay }
 import { isDay, localDay } from "../../../shared/day.ts";
 import {
   asWritten, confirm, DateField, fill, h, openDialog, pair, sentence, TextField, toast,
-  type ConfirmSpec, type From, type Screens, type ToolbarAction, type Words,
+  WritingField, type ConfirmSpec, type From, type Screens, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { canForget, type teamEntries } from "../team.ts";
 import { batches } from "./presentation.ts";
@@ -117,7 +117,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
       key: `memory.replace:${row.key}`, title: ["情况变了", "It has changed"], start: { text: "", day: String(localDay(now())) },
       draw: ({ fields }) => [
         sentence(["之前：{text}", "Previously: {text}"], { text: asWritten(row.text) }),
-        h(TextField, { label: ["现在的情况", "What holds now"], value: fields.text, first: true }),
+        h(WritingField, { label: ["现在的情况", "What holds now"], value: fields.text, first: true }),
         h(DateField, { label: ["从哪天起", "Since"], value: fields.day, clearable: false }),
       ],
       save: {
@@ -135,7 +135,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     if (!first || rows.length < 2 || rows.some(row => row.$.private !== first.$.private)) throw new Refusal("not-several", memoryRefusals["not-several"]);
     openDialog(ui.here, ui.host.life, {
       key: `memory.merge:${digest(JSON.stringify(selected))}`, title: ["合成一条记忆", "Merge memories"], start: { text: first.text },
-      draw: ({ fields }) => [h(TextField, { label: ["合并后的内容", "Merged text"], value: fields.text, first: true }), ...rows.map(row => sentence(["{text}", "{text}"], { text: asWritten(row.text) }, "side"))],
+      draw: ({ fields }) => [h(WritingField, { label: ["合并后的内容", "Merged text"], value: fields.text, first: true }), ...rows.map(row => sentence(["{text}", "{text}"], { text: asWritten(row.text) }, "side"))],
       save: { label: ["合并", "Merge"], run: async ({ text }) => {
         const { act } = await stay.call(mergeEntries, { entries: rows.map(row => row.key), text }, { expect: selected.map(row => row.revision) });
         done(["已合成一条记忆", "Memories merged"], act);

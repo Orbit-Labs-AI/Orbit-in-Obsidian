@@ -55,6 +55,7 @@
   .orbit-page-title > button.orbit-button {
     flex: 0 1 auto;
     flex-direction: row-reverse;
+    align-items: baseline;
     gap: 4px;
     min-inline-size: 0;
     min-block-size: 0;
@@ -67,12 +68,14 @@
 
   .orbit-page-title > button > .orbit-icon {
     flex: none;
+    align-self: center;
     inline-size: 16px;
     block-size: 16px;
   }
 
   .orbit-page-beside {
     flex: none;
+    margin-inline-start: 4px;
     font-weight: 400;
   }
 
@@ -82,6 +85,12 @@
     min-block-size: var(--orbit-bar);
     margin-inline-end: -8px;
     white-space: nowrap;
+  }
+
+  /* A hidden search word is no child before the first count: the first count keeps the outset of the row. */
+  .orbit-page-top[data-fold="0"] .orbit-page-counts > .orbit-page-searched + .orbit-filter-chip:not([data-removable]),
+  .orbit-page-top[data-finding] .orbit-page-counts > .orbit-page-searched + .orbit-filter-chip:not([data-removable]) {
+    margin-inline-start: -8px;
   }
 
   .orbit-page-actions {
@@ -172,31 +181,16 @@
     pointer-events: none;
   }
 
-  /* With room for it the word of a tool stands beside its sign, else it unfolds when one points at it. */
-  .orbit-page-top:is([data-fold="0"], [data-fold="1"]) .orbit-page-tool > .orbit-unfolding-action {
-    padding-inline-end: 10px;
-    color: var(--orbit-here);
-  }
-
   .orbit-page-top .orbit-page-tool[data-counted] > .orbit-unfolding-action {
     padding-inline-end: calc(10px + var(--orbit-digits) * 1ch);
-  }
-
-  .orbit-page-top:is([data-fold="0"], [data-fold="1"]) .orbit-page-tool > .orbit-unfolding-action > .orbit-unfolding-action-words {
-    position: static;
-    padding: 0;
-    background: none;
-    translate: none;
-    clip-path: none;
-    transition: none;
   }
 
   .orbit-page-seek,
   .orbit-page-find > .orbit-unfolding-action,
   .orbit-page-more[data-folded],
   .orbit-page-top[data-fold="0"] :is(.orbit-page-searched, .orbit-page-second[data-bare]),
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .orbit-page-find,
-  .orbit-page-top:is([data-fold="3"], [data-fold="4"], [data-fold="5"]) .orbit-page-tool,
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-find,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-tool,
   .orbit-page-top[data-finding] .orbit-page-searched,
   .orbit-page-top[data-finding] .orbit-page-second[data-bare],
   .orbit-page-top:is([data-turn="1"], [data-turn="2"]) .orbit-page-views .orbit-icon,
@@ -229,7 +223,7 @@
 
   /* A word that has no room is still there for whoever doesn't see it. */
   .orbit-page-top[data-turn="3"] .orbit-page-views .orbit-segmented-words,
-  .orbit-page-top:is([data-fold="4"], [data-fold="5"]) .orbit-page-actions > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
+  .orbit-page-top:is([data-fold="3"], [data-fold="4"]) .orbit-page-actions > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -240,6 +234,7 @@
 
   @media (hover: none) {
     .orbit-page-title > button.orbit-button {
+      align-items: center;
       min-block-size: 44px;
       padding-inline-end: 0;
       margin-block: calc((1lh - 44px) / 2);
@@ -259,21 +254,21 @@
       padding-inline-start: 0;
     }
 
-    .orbit-page-top[data-fold="5"] .orbit-page-actions > .orbit-button {
+    .orbit-page-top[data-fold="4"] .orbit-page-actions > .orbit-button {
       margin-inline-start: 0;
     }
 
-    .orbit-page-top[data-fold="5"] .orbit-page-title > button.orbit-button {
+    .orbit-page-top[data-fold="4"] .orbit-page-title > button.orbit-button {
       gap: 0;
     }
 
     .orbit-page-seek > .orbit-unfolding-action,
-    .orbit-page-top:not([data-fold="0"], [data-fold="1"]) .orbit-page-tool > .orbit-unfolding-action {
+    .orbit-page-tool > .orbit-unfolding-action {
       padding-inline: var(--orbit-inset);
     }
 
     .orbit-page-seek .orbit-unfolding-action-words,
-    .orbit-page-top:not([data-fold="0"], [data-fold="1"]) .orbit-page-tool .orbit-unfolding-action-words {
+    .orbit-page-tool .orbit-unfolding-action-words {
       position: absolute;
       inline-size: 1px;
       block-size: 1px;

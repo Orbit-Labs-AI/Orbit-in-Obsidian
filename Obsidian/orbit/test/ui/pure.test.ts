@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { signs } from "../../src/ui/brand.ts";
 import { fit, place, stretch, type Box, type Want } from "../../src/ui/place.ts";
 import { Heights, seen } from "../../src/ui/rows.ts";
 import { flatten, landing, type Item } from "../../src/ui/tree.ts";
@@ -7,6 +9,16 @@ import { asWritten, fill, inLanguage } from "../../src/ui/words.ts";
 
 const room: Box = { left: 0, top: 0, width: 1000, height: 800 };
 const want: Want = { anchor: { left: 100, top: 100, width: 80, height: 30 }, size: { width: 200, height: 300 }, room, side: "below", align: "start", gap: 4, edge: 8 };
+
+test("the mark of Orbit is the round O of the brand, drawn into the box of a sign", () => {
+  const svg = readFileSync(new URL("../../../../docs/assets/readme/orbit-o-icon.svg", import.meta.url), "utf8"), mark = signs["orbit-mark"], pathOf = (text: string) => / d="([^"]+)"/.exec(text)![1]!;
+  assert.equal(pathOf(mark), pathOf(svg));
+  const [, x, y, scale] = /translate\((\S+) (\S+)\) scale\((\S+)\)/.exec(mark)!.map(Number), numbers = pathOf(mark).match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  const across = numbers.filter((_, index) => index % 2 === 0).map(one => x! + one * scale!), along = numbers.filter((_, index) => index % 2 === 1).map(one => y! + one * scale!);
+  const wide = Math.max(...across) - Math.min(...across), high = Math.max(...along) - Math.min(...along);
+  assert.ok(Math.min(...across, ...along) >= 0 && Math.max(...across, ...along) <= 24, "nothing is cut off");
+  assert.ok(Math.abs(wide / high - 1) < 0.03, `it is round: ${wide} by ${high}`);
+});
 
 test("words are filled in both languages at once, and a missing value is an error", () => {
   const words = fill(["删除“{title}”", "Delete “{title}”"], { title: asWritten("计划 A") });

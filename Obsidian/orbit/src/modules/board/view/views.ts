@@ -14,8 +14,8 @@ import type { Back } from "./opened.ts"
 const NAME = 100, KEY = "board.view"
 const words = {
   views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], onlyMeShort: ["仅自己", "Only for me"], shared: ["团队共享", "Shared"], sharedShort: ["已共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
-  asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
-  keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], copyLink: ["复制链接", "Copy link"], rename: ["重命名…", "Rename…"], delete: ["删除视图", "Delete view"],
+  keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
+  saveAs: ["另存为…", "Save as…"], saveCopy: ["另存视图…", "Save view as…"], saveView: ["保存视图…", "Save view…"], copyLink: ["复制视图链接", "Copy link to view"], rename: ["重命名视图…", "Rename view…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
   name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请输入视图名称", "Enter a view name"], long: ["最多 {n} 个字", "At most {n} characters"],
   share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
@@ -100,16 +100,21 @@ const naming = (board: Board, view: BoardView, row?: Saved) => ({ ground, life }
   key: row ? `${KEY}:${row.view}` : KEY, title: row ? words.renameTitle : words.saveTitle, width: "small", start: {}, draw: ({ layer }) => h(NameForm, { board, view, layer: layer.element, close: () => layer.close("done"), ...row && { row } }),
 })
 
+/** Which view the board shows: its own, those one has saved, and the projects to which it can be narrowed. */
 export const viewsLines = (board: Board): Line[] => {
-  const { opened } = board, today = opened.today.value, { own, shared } = opened.all.value, row = today ? undefined : opened.saved.value, changed = opened.changed.value, mine = opened.mine.value, lines: Line[] = []
-  const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length + 1, ...more }) }
-  const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && !(start === "all" && Object.keys(board.at.value).length) && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
-  for (const { start, name } of builtins(board.stay.workspace.kind)) open(start, pair(name), "open")
-  for (const one of own) open(one.view, asWritten(one.name), "change", board.alone ? undefined : words.onlyMe)
-  for (const one of shared) open(one.view, asWritten(one.name), "talk", words.shared)
-  if (row && changed && mine && !opened.clash.value) add("keep", words.keep, "share", { icon: "save", onPress: keep(board, row) })
-  if (row && changed) add("reset", words.reset, "share", { icon: "rotate-ccw", onPress: () => opened.reset() })
-  if (!today) add("save-as", row ? words.saveAs : words.saveView, "share", { icon: "bookmark-plus", onPress: naming(board, board.view.peek()) })
+  const { opened } = board, chosen = opened.today.value ? "today" : opened.start.value, narrowed = Object.keys(board.at.value).length > 0, { own, shared } = opened.all.value
+  const line = (start: string, label: Words, icon: string, note?: Words): Omit<Line, "order"> => ({ id: `board.view.${start}`, label, icon, section: "open", current: chosen === start && !(start === "all" && narrowed), ...note && { note }, onPress: () => opened.select(start) })
+  return [...[
+    ...builtins(board.stay.workspace.kind).map(({ start, name, icon }) => line(start, pair(name), icon)),
+    ...own.map(one => line(one.view, asWritten(one.name), "bookmark", board.alone ? undefined : words.onlyMe)),
+    ...shared.map(one => line(one.view, asWritten(one.name), "bookmark", words.shared)),
+  ].map((one, order) => ({ ...one, order })), ...belongsLines(board)]
+}
+
+/** What one does with the view that is open. A change that has not been kept is offered below the title, not here. */
+export const viewActs = (board: Board): Line[] => {
+  const { opened } = board, today = opened.today.value, row = today ? undefined : opened.saved.value, lines: Line[] = []
+  const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length - 10, ...more }) }
   const linkInput = (() => {
     if (today) return { start: "today" }
     const clean = stripSearch(board.view.peek())
@@ -129,32 +134,21 @@ export const viewsLines = (board: Board): Line[] => {
       })
     },
   })
-  if (row && mine) {
+  if (!today) add("save-as", row ? words.saveCopy : words.saveView, "other", { icon: "bookmark-plus", onPress: naming(board, board.view.peek()) })
+  if (row && opened.mine.value) {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
     add("delete", words.delete, "danger", { icon: "trash-2", onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) })
   }
-  return [...lines, ...belongsLines(board)]
+  return lines
 }
 
 export const viewBeside = (board: Board): Words | undefined => {
   const { opened } = board
-  if (opened.today.value || opened.changed.value) return undefined
+  if (opened.today.value) return undefined
   const row = opened.saved.value
-  if (!row) return undefined
-  return board.alone ? words.asSaved : "shared" in row && row.shared ? words.sharedShort : words.onlyMeShort
-}
-
-export const phoneInboxLine = (board: Board): Line | null => {
-  const waiting = board.inboxWaiting.value
-  if (!board.phone.value || waiting <= 0) return null
-  return {
-    id: "board.inbox",
-    icon: "inbox",
-    section: "open",
-    order: 0,
-    label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }),
-    onPress: () => board.openInbox(),
-  }
+  if (!row || board.alone) return undefined
+  if (opened.changed.value) for (const path of changedBetween(viewOf(row), board.view.value)) if (path !== "search") return undefined
+  return "shared" in row && row.shared ? words.sharedShort : words.onlyMeShort
 }
 
 export const ViewNews = component({

@@ -1070,8 +1070,20 @@ function collectPlatformExceptions(data: LoadedData, missingZh: string[]): Platf
         const rawBuilderText = note.replace(/^(?:another way|no):\s*/, "").trim();
         const expanded: Platform[] = key === "mobile" ? ["tablet", "phone"] : [key as Platform];
         const bilingual = contractFeatureNotes?.[key];
+        const featureZh = f.platformsZh?.[key];
         if (bilingual?.en && bilingual?.zh) {
           const safe = pairProse(bilingual.en, bilingual.zh);
+          rows.push({
+            featureId: f.id,
+            featureName: pairProse(f.en, f.zh),
+            module: modId,
+            platformKeys: expanded,
+            support,
+            sentenceEn: safe.en,
+            sentenceZh: safe.zh,
+          });
+        } else if (featureZh) {
+          const safe = pairProse(rawBuilderText, featureZh);
           rows.push({
             featureId: f.id,
             featureName: pairProse(f.en, f.zh),
@@ -1175,8 +1187,8 @@ function renderReadme(data: LoadedData): Words {
 
 function renderPlatforms(data: LoadedData, exceptions: readonly PlatformExceptionRow[]): Words {
   const { en, zh } = pageHeader("What works where", "各平台支持情况", "platforms", true);
-  en.push("Generated from the `platforms` field in `src/modules/*/features.ts` and bilingual platform sentences in contracts. Features whose row omits `platforms` are counted as not stated and are never claimed to work.", "");
-  zh.push("由 `src/modules/*/features.ts` 中的 `platforms` 字段与模块契约中的双语平台说明生成。未填写 `platforms` 的功能按未声明计数，不宣称其可用。", "");
+  en.push("Generated from the `platforms` and `platformsZh` fields in `src/modules/*/features.ts` and bilingual platform sentences in contracts. Features whose row omits `platforms` are counted as not stated and are never claimed to work.", "");
+  zh.push("由 `src/modules/*/features.ts` 中的 `platforms`、`platformsZh` 字段与模块契约中的双语平台说明生成。未填写 `platforms` 的功能按未声明计数，不宣称其可用。", "");
 
   en.push("## Summary by module", "", "| Module | Features | All platforms | Differences | Not stated |", "| --- | ---: | ---: | ---: | ---: |");
   zh.push("## 各模块平台覆盖概览", "", "| 模块 | 功能总数 | 全平台 | 有差异 | 未声明 |", "| --- | ---: | ---: | ---: | ---: |");

@@ -136,6 +136,17 @@
     cursor: pointer;
   }
 
+  /* A row at rest is its sign and its name; what chooses it comes with the pointer or the focus, and stays while anything is chosen. */
+  @media (hover: hover) {
+    .orbit-stem-pick {
+      transition: opacity var(--orbit-quick);
+    }
+
+    .orbit-stems:not([data-picked]) .orbit-stem:not(:hover, :focus-within) .orbit-stem-pick {
+      opacity: 0;
+    }
+  }
+
   [aria-selected="true"] .orbit-stem-pick {
     border-color: var(--orbit-here);
     background: var(--orbit-here);
