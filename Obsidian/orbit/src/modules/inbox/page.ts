@@ -25,15 +25,15 @@ const words = {
   since: ["等待时间", "Waiting since"], where: ["在哪里", "Where"],
 } as const satisfies Record<string, Words>;
 
-/** What is asked, and who asks it where that is somebody else. A task that is due says so by its date. */
-const asks: Record<Exclude<Kind, "due">, readonly [alone: Words, by: Words]> = {
+/** What is asked, who asks it where that is somebody else, and the place where words are the question themselves. A task that is due says so by its date. */
+const asks: Record<Exclude<Kind, "due">, readonly [alone: Words, by: Words, at?: Words]> = {
   settle: [["等你选定", "Waits for your choice"], ["{who} 请你选定", "{who} asks you to choose"]],
-  accept: [["等你验收", "Waits for you to accept it"], ["{who} 请你验收", "{who} asks you to accept it"]],
+  accept: [["等你验收", "Waits for you to accept it"], ["{who} 请你验收", "{who} handed it in"]],
   review: [["等你审阅", "Waits for your review"], ["{who} 请你审阅", "{who} asks for your review"]],
   revise: [["等你修改", "Waits for your changes"], ["{who} 请你修改", "{who} asks for changes"]],
   decide: [["等你决定", "Waits for your decision"], ["{who} 请你决定", "{who} asks you to decide"]],
-  mention: [["提到了你", "Mentions you"], ["{who} 提到了你", "{who} mentions you"]],
-  answer: [["等你回复", "Waits for your reply"], ["{who} 等你回复", "{who} waits for your reply"]],
+  mention: [["提到了你", "Mentions you"], ["{who} 提到了你", "{who} mentions you"], ["{who} 提到了你，{where}", "{who} mentions you in {where}"]],
+  answer: [["等你回复", "Waits for your reply"], ["{who} 等你回复", "{who} waits for your reply"], ["{who}，{where}", "{who} in {where}"]],
   message: [["留言", "A message"], ["{who} 的留言", "A message from {who}"]],
   assigned: [["交给你的任务", "Given to you"], ["{who} 交给你的任务", "{who} gave it to you"]],
   update: [["有更新", "Something new"], ["{who} 更新了它", "{who} changed it"]],
@@ -165,11 +165,11 @@ export const page = (context: Context): Draw => (screen, stay) => {
       if (one.until) return fill(words.until, { time: time(one.until) });
       if (one.kind === "due") return null;
       if (one.kind === "decide" && one.line) return asWritten(one.line);
-      const who = whoOf(one), [alone, by] = asks[one.kind];
-      return who ? fill(by, { who }) : alone;
+      const who = whoOf(one), [alone, by, at] = asks[one.kind];
+      return !who ? alone : at && one.where ? fill(at, { who, where: asWritten(one.where) }) : fill(by, { who });
     };
     const facts: readonly Fact<Listed>[] = [
-      { id: "where", name: words.where, width: 200, draw: one => one.kind !== "due" && one.where && asWritten(one.where) },
+      { id: "where", name: words.where, width: 200, draw: one => one.kind !== "due" && !(one.from && asks[one.kind][2]) && one.where && asWritten(one.where) },
       { id: "when", name: words.since, width: 104, end: true, draw: one => one.until ? null : one.kind === "due" && one.due ? h(Time, { at: one.due, as: "left" }) : one.since ? h(Time, { at: one.since }) : one.due && h(Time, { at: one.due, as: "left" }) },
     ];
     const options = derived(() => {

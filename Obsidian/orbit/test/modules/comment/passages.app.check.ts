@@ -225,7 +225,7 @@ async function run(): Promise<void> {
     await send(session);
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
-    await press(session, ["回到这篇笔记的全部讨论", "All threads on this note"]);
+    await press(session, ["全部讨论", "All threads"]);
     await press(session, ["These two belong together"]);
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");

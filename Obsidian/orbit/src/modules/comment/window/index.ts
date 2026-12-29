@@ -5,7 +5,7 @@ import {
 } from "../../../contracts/comment.ts";
 import { drafts } from "../../../contracts/editor.ts";
 import { Refusal, type Draw, type Key, type Look, type Rec, type Stay } from "../../../kernel/index.ts";
-import { AlertBar, asWritten, derived, fill, h, mount, state, type Child, type Surface, type Words } from "../../../ui/index.ts";
+import { AlertBar, asWritten, derived, h, mount, state, type Child, type Surface, type Words } from "../../../ui/index.ts";
 import { createNoteDrawer } from "../note/index.ts";
 import { both, createCommentEnv, writeKey, type Around, type Meant } from "../thread/ground.ts";
 import type { TrashReads } from "../thread/part.ts";
@@ -96,7 +96,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
 
   const passageSet = createPassages(env, picked, pointed, writing);
 
-  const backLabel = (): Words | null => on.value && (all.value.length > 1 ? fill(words.counted, { name: words.back, n: all.value.length }) : words.back);
+  const backLabel = (): Words | null => on.value && words.back;
 
   const threadDrawer = createThreadDrawer({
     env,

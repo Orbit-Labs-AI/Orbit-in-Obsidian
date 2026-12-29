@@ -196,19 +196,6 @@
     font-weight: 600;
   }
 
-  @media (hover: none) {
-    .orbit-thread-entry-head:has(.orbit-thread-entry-actions) {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .orbit-thread-entry-actions {
-      grid-column: 2;
-      grid-row: 1 / 3;
-      flex-wrap: nowrap;
-    }
-  }
-
   .orbit-thread-entry[data-author="status"] {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -223,7 +210,7 @@
   .orbit-thread-entry-actions {
     align-self: center;
     margin-inline-start: auto;
-    margin-block: -6px;
+    margin-block: calc((1.6em - var(--orbit-target)) / 2);
     gap: 2px;
   }
 
