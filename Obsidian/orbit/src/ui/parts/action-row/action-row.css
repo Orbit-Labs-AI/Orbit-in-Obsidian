@@ -7,6 +7,12 @@
     gap: 4px 12px;
   }
 
+  /* A sentence gives way, so that what one can do about it stays at its end. */
+  .orbit-action-row > .orbit-sentence-pattern {
+    flex: 1 1 11em;
+    min-inline-size: 0;
+  }
+
   .orbit-action-row-end {
     display: flex;
     align-items: center;

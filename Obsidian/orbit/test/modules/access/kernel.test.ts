@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
   resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -256,4 +256,15 @@ test("only access guards, and each shared collection is accounted for by its own
     "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
     "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
+});
+
+test("every operation that can write files says which, or is named here with the reason why it changes none", () => {
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
+  const reads = "reads the text of a note and writes only records";
+  const none: Record<string, string> = {
+    "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
+    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+  };
+  const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
+  assert.deepEqual(silent.sort(), Object.keys(none).sort());
 });

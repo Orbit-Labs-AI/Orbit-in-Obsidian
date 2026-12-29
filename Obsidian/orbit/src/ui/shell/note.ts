@@ -105,14 +105,14 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
       return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
     },
-    async show(path, span, current) {
+    async show(path, span, current, quiet = false) {
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return;
       const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty";
       const place = showing(path) ?? workspace.getLeaf(empty ? false : "tab");
-      if (!(place.view instanceof FileView) || place.view.file !== file) await place.openFile(file);
+      if (!(place.view instanceof FileView) || place.view.file !== file) await place.openFile(file, { active: !quiet });
       await workspace.revealLeaf(place);
-      workspace.setActiveLeaf(place, { focus: true });
+      workspace.setActiveLeaf(place, { focus: !quiet });
       const { view } = place;
       if (!span || !(view instanceof MarkdownView) || view.file?.path !== path || current && !current(view.getViewData())) return;
       if (inSource(view)) {

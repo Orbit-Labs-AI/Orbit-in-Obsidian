@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { waiting } from "./inbox.ts";
@@ -653,6 +654,7 @@ export const decisionModule = contract({
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
+    give(itemRules, { id: "decision.talk", feature: "comment.in-item", data: { kind: "decision" } }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
   ],

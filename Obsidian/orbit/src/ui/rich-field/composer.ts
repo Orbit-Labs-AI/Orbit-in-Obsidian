@@ -259,8 +259,10 @@ export class OrbitComposer extends Writer implements Composer {
   }
 
   protected sent(): void {
-    const win = this.el.ownerDocument.defaultView;
-    if (win) this.el.dispatchEvent(new win.Event("orbit-sent", { bubbles: true }));
+    const { ownerDocument: doc } = this.el, win = doc.defaultView;
+    if (!win) return;
+    this.el.dispatchEvent(new win.Event("orbit-sent", { bubbles: true }));
+    if (!win.matchMedia("(hover: none)").matches) this.life.after(0, () => { if (doc.activeElement === doc.body) this.field.view.focus(); });
   }
 
   override onunload(): void {

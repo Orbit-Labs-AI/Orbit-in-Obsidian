@@ -7,26 +7,42 @@
     overflow-wrap: anywhere;
   }
 
+  /* What it is about stays in sight while one reads on. */
   .orbit-thread-head {
+    position: sticky;
+    inset-block-start: -2px;
+    z-index: 1;
     flex: none;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    align-items: start;
     justify-content: space-between;
-    gap: 6px 10px;
-    padding-block-end: 8px;
-    border-bottom: 1px solid var(--orbit-line);
+    gap: 6px 12px;
+    margin-block-end: 6px;
+    padding-block-end: 6px;
+    background: var(--orbit-ground);
+    box-shadow: 0 -4px 0 var(--orbit-ground);
+  }
+
+  .orbit-thread-head-tools {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .orbit-thread-about {
+    flex: 1 1 200px;
+    align-self: center;
+    min-inline-size: 0;
   }
 
   .orbit-thread-passages {
-    flex: 1 1 200px;
     display: flex;
     flex-direction: column;
     gap: 4px;
     min-inline-size: 0;
     max-block-size: 40vh;
-    overflow-y: auto;
-    padding: 0 0 0 6px;
+    overflow: hidden auto;
+    margin: -3px -6px;
+    padding: 3px 6px;
     list-style: none;
   }
 
@@ -58,7 +74,7 @@
   .orbit-thread-passage-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
     overflow: hidden;
     text-align: start;
     white-space: pre-line;
@@ -67,6 +83,19 @@
   .orbit-thread-passage-says {
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
+  }
+
+  .orbit-thread-who-btn {
+    min-block-size: var(--orbit-target);
+    margin-block: calc((1.6em - var(--orbit-target)) / 2);
+    margin-inline: -4px;
+    padding-inline: 4px;
+    border-radius: var(--orbit-round);
+    cursor: pointer;
+  }
+
+  .orbit-thread-who-btn:hover {
+    background: var(--orbit-near);
   }
 
   .orbit-thread-passage-btn[data-still] {
@@ -115,7 +144,11 @@
   .orbit-thread-item {
     display: grid;
     gap: 8px;
-    padding-block: 7px;
+    padding-block: 10px;
+  }
+
+  .orbit-thread-item:first-of-type {
+    padding-block-start: 2px;
   }
 
   .orbit-thread-unread {
@@ -135,31 +168,52 @@
   }
 
   .orbit-thread-entry {
+    position: relative;
     display: grid;
-    gap: 6px;
-    padding: 4px 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
     outline: none;
+  }
+
+  .orbit-thread-entry:focus-visible::before {
+    content: "";
+    position: absolute;
+    inset: -5px -8px;
+    border-radius: var(--orbit-round);
+    box-shadow: 0 0 0 2px var(--orbit-focus);
+    pointer-events: none;
+  }
+
+  /* Who says it hangs beside the words, so that all words share one edge. */
+  @container orbit (inline-size >= 440px) {
+    .orbit-thread-entry:not([data-author="status"]) {
+      padding-inline-start: 38px;
+    }
+
+    .orbit-thread-who > .orbit-person-mark > :is(.orbit-person-mark-seal, .orbit-person-mark-orbit) {
+      position: absolute;
+      inset-block-start: 1px;
+      inset-inline-start: 0;
+      inline-size: 26px;
+      block-size: 26px;
+      margin: 0;
+    }
+
+    .orbit-thread-who > .orbit-person-mark > .orbit-person-mark-orbit {
+      padding: 2px;
+    }
   }
 
   .orbit-thread-entry-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
+    align-items: baseline;
+    gap: 0 10px;
     font-size: var(--orbit-side);
   }
 
-  @media (hover: none) {
-    .orbit-thread-entry-head:has(.orbit-thread-entry-actions) {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .orbit-thread-entry-actions {
-      grid-column: 2;
-      grid-row: 1 / 3;
-      flex-wrap: nowrap;
-    }
+  .orbit-thread-who {
+    font-weight: 600;
   }
 
   .orbit-thread-entry[data-author="status"] {
@@ -176,7 +230,7 @@
   .orbit-thread-entry-actions {
     align-self: center;
     margin-inline-start: auto;
-    margin-block: -6px;
+    margin-block: calc((1.6em - var(--orbit-target)) / 2);
     gap: 2px;
   }
 
@@ -344,19 +398,54 @@
     --orbit-thread-inset: 0px;
     inset-block-end: calc(-1 * var(--orbit-thread-inset));
     margin-block-end: calc(-1 * var(--orbit-thread-inset));
-    padding-block-end: var(--orbit-thread-inset);
+    padding-block: 8px var(--orbit-thread-inset);
     z-index: 1;
     background: var(--orbit-ground);
     display: grid;
-    gap: 6px;
-    padding-block-start: 8px;
-    border-block-start: 1px solid var(--orbit-line);
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .orbit-thread-composer {
+    grid-area: 2 / 1;
     display: flex;
     flex-direction: column;
     min-block-size: 0;
+  }
+
+  /* What can be done with the whole discussion stands in the last line of the composer, across from the press that sends. */
+  .orbit-thread-foot-extra[data-inside] {
+    grid-area: 2 / 1;
+    align-self: end;
+    justify-self: start;
+    max-inline-size: calc(100% - 8em);
+    padding: 0 0 7px 7px;
+  }
+
+  /* Beside the press that sends there is no room for words in a sidebar, and in a narrow one none for the actions either. */
+  @container orbit (inline-size < 17em) {
+    .orbit-thread-head {
+      flex-wrap: wrap;
+    }
+
+    .orbit-thread-foot-extra[data-inside] {
+      grid-area: 3 / 1;
+      max-inline-size: none;
+      padding: 4px 0 0;
+    }
+  }
+
+  @container orbit (17em <= inline-size < 23em) {
+    .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action {
+      padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 
   .orbit-thread-resolved {
