@@ -238,6 +238,8 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
         parent.appendChild(box);
       },
     }) as never,
+    asker: signal(null),
+    fileOf: async () => NOTE,
     about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on] }),
     same: (a, b) => a === b,
   };
@@ -319,7 +321,7 @@ test("solo two-kernel unsigned: another device's comment reads Me, on another de
 
   const secondRow = a.orbit.me.get(comments, second)!;
   assert.equal(a.identity.author(secondRow.$.made), null);
-  assert.equal(checkDeleteRight(secondRow, a.orbit.me.by, creditFor(a.orbit.me.by, a.host.id, a.identity)), "not-yours");
+  assert.equal(checkDeleteRight(secondRow, a.orbit.me.by, creditFor(a.host.id, a.identity)), "not-yours");
 });
 
 test("solo two-kernel signed: another device shows its device name before trust, updates to Me after trust, and rights stay gated by trust", async t => {
