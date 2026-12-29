@@ -228,8 +228,29 @@
     }
   }
 
+  /* A heading adds no step: it begins where the names of the list do, whatever else its rows carry. */
   .orbit-list-line[data-kind="group"] > .orbit-list-name {
-    padding-inline-start: var(--orbit-from);
+    padding-inline-start: calc(var(--orbit-from) - var(--orbit-pick));
+  }
+
+  /* What folds and what chooses hangs in the margin of the page, so that headings and signs begin at its edge. */
+  @media (hover: hover) {
+    :is(.orbit-dialog-body, .orbit-page-body) .orbit-list[data-folds] {
+      padding-inline-start: 0;
+    }
+
+    @container orbit (inline-size >= 860px) {
+      .orbit-page-body .orbit-list[data-picks] {
+        --orbit-pick: 0px;
+      }
+
+      .orbit-page-body .orbit-list .orbit-stem-pick {
+        inset-inline-start: -32px;
+        inline-size: 14px;
+        block-size: 14px;
+        inset-block-start: calc(var(--orbit-stem) + (var(--orbit-lead) - 14px) / 2);
+      }
+    }
   }
 
   .orbit-list-counts > .orbit-button {
