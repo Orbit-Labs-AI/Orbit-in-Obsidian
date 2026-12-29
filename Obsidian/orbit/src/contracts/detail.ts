@@ -345,7 +345,7 @@ export const detailModule = contract({
   collections: [blanks],
   operations: { dropBlank, keepBlank, listChanges, openItem, openNew },
   signals: [showing],
-  gives: [itemLink, history],
+  gives: [history, itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {
