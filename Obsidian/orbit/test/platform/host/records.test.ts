@@ -68,7 +68,7 @@ test("Start now releases a stalled download; Wait offers no more questions and r
 
 test("aborting startup never grants permission to open a new store", { tags: ["obsidian-sync.first-start-wait"] }, async () => {
   const clock = createFakeClock();
-  const f = createFakeObsidianSyncApp({ initial: true });
+  const f = createFakeObsidianSyncApp({ initial: true, allowTypes: ["unsupported"] });
   const sync = createObsidianSyncAdapter({ app: f.app, clock });
   const life = new AbortController();
   const start = beforeFirstStore(sync, life.signal, async () => assert.fail("no prompt after abort"));

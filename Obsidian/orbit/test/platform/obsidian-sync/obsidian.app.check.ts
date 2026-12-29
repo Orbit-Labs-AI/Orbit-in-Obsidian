@@ -318,13 +318,14 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           if (!alone) return orbit.me.workspace.kind;
           const item = (await orbit.me.call(orbit.named("document.ensure-key"), { path: "Note.md" })).out.file;
           await orbit.me.call(orbit.named("comment.create"), { on: { item }, text: "An ordinary discussion" });
-          await app.vault.createFolder("Collaboration/log");
+          if (!app.vault.getAbstractFileByPath("Collaboration")) await app.vault.createFolder("Collaboration");
+          await app.vault.create("Collaboration/store.json", "{}");
           return orbit.me.workspace.kind;
         }, answer, mode === "default");
         assert.equal(checked, mode === "default" ? "solo" : "team");
         if (mode === "default") {
           await hand.until("a new team sign still wins", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
-          await hand.run(async () => { const v = (window as any).app.vault; await v.delete(v.getAbstractFileByPath("Collaboration/log")); });
+          await hand.run(async () => { const v = (window as any).app.vault; await v.delete(v.getAbstractFileByPath("Collaboration/store.json")); });
         }
         console.log(lang, mode, "sharing answer preserved", checked);
       }
@@ -349,7 +350,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           const local = await host.local.keys("private/log/");
           const saved = [...(await host.local.read(local)).values()].join("\n");
           if (!saved.includes(path) || !refused && !saved.includes(text)) throw new Error("Missing private record on the device");
-          const marker = await vault.createFolder("Collaboration/log");
+          const marker = await vault.create("Collaboration/store.json", "{}");
           const client = app.internalPlugins.plugins.sync.instance;
           client.newServerFiles.length = 0;
           client.trigger("status-change");

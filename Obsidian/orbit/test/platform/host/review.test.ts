@@ -585,6 +585,21 @@ test("a device can choose to check for team signs instead of assuming a team whi
     await orbit.ready;
     assert.equal(orbit.running!.orbit.me.workspace.kind, "solo");
     assert.equal(choices.size, 0);
+    const saved = orbit.ready, moving = Promise.withResolvers<void>();
+    const getStatus = f.instance.getStatus.bind(f.instance);
+    f.instance.getStatus = () => {
+      if (f.instance.syncing) moving.resolve();
+      return getStatus();
+    };
+    f.instance.setSyncType("unsupported", true);
+    const reopened = orbit.ready;
+    assert.ok(reopened !== saved);
+    f.instance.syncing = true;
+    await moving.promise;
+    f.instance.syncing = false;
+    f.emit("status-change");
+    await reopened;
+    assert.ok(orbit.ready === reopened, "only one restart after Sync settles");
   } finally { await orbit.close(); }
 });
 

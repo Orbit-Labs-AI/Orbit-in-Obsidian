@@ -159,8 +159,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const answered = answer === "solo" || answer === "team";
     let provisional = false;
     if (!saved.has("device") || saved.has(pending)) {
-      provisional = answered ? sync.inspect().phase !== "settled"
-        : !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      provisional = !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      if (answered && sync.inspect().phase === "not-set-up") provisional = true;
       if (provisional && !saved.has(pending)) await memory.local.write(new Map([[pending, true]]));
       if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
     }

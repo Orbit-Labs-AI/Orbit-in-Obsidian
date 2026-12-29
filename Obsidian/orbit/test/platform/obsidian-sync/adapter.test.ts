@@ -205,7 +205,7 @@ test("only download progress resets the idle minute, not repeated log messages",
 });
 
 test("an interrupted host startup disposes the shared subscriptions and the pending first download", first, async () => {
-  const c = new AbortController(), clock = createFakeClock(), f = createFakeObsidianSyncApp({ initial: true });
+  const c = new AbortController(), clock = createFakeClock(), f = createFakeObsidianSyncApp({ initial: true, allowTypes: ["unsupported"] });
   const sync = createObsidianSyncAdapter({ clock, app: f.app, signal: c.signal });
   sync.watch(() => assert.fail("late event"));
   const wait = sync.waitForFirstDownload();
