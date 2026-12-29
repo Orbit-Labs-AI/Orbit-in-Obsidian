@@ -10,7 +10,14 @@ const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const OPEN_HEADERS = new Set(["accept", "accept-language", "content-type"]);
 export const REDIRECT_CODES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-export type NetTransport = (request: NetRequest, signal: AbortSignal, follow: boolean, model?: true) => Promise<NetAnswer>;
+type NetTransportRequest = NetOpening & Pick<NetRequest, "redirect">;
+
+export type NetTransport = (request: NetTransportRequest, signal: AbortSignal, follow: boolean, model?: true) => Promise<NetAnswer>;
+
+export function requestNow({ body, ...request }: NetOpening): NetRequest {
+  const value = typeof body === "function" ? body() : body;
+  return value === undefined ? request : { ...request, body: value };
+}
 
 export interface NetStats {
   starts: number;
@@ -149,7 +156,7 @@ export function createNetController(options: {
     if (next) next();
   };
 
-  const start = async ({ body: given, ...request }: NetOpening, stop: AbortSignal, follow: boolean, model?: true): Promise<NetAnswer & { readonly bare: boolean }> => {
+  const start = async ({ body: given, ...request }: NetTransportRequest, stop: AbortSignal, follow: boolean, model?: true): Promise<NetAnswer & { readonly bare: boolean }> => {
     const off = AbortSignal.any([options.signal, switchStop.signal]);
     const limit = new AbortController();
     const scope = AbortSignal.any([off, stop, limit.signal]);
@@ -183,15 +190,21 @@ export function createNetController(options: {
       await acquire(scope);
       entered = true;
       scope.throwIfAborted();
-      const body = typeof given === "function" ? given() : given;
-      scope.throwIfAborted();
+      const begin = <T extends NetRequest["body"]>(value: T): T => {
+        scope.throwIfAborted();
+        begun = true;
+        stats.starts++;
+        if (typeof value === "string") stats.bytesOut += new TextEncoder().encode(value).byteLength;
+        else if (value instanceof Uint8Array) stats.bytesOut += value.byteLength;
+        return value;
+      };
+      const body = typeof given === "function" ? () => {
+        scope.throwIfAborted();
+        return begin(given());
+      } : begin(given);
       scope.addEventListener("abort", end, { once: true });
-      stats.starts++;
-      if (typeof body === "string") stats.bytesOut += new TextEncoder().encode(body).byteLength;
-      else if (body instanceof Uint8Array) stats.bytesOut += body.byteLength;
       whole = setTimeout(() => limit.abort(endlessRefusal()), WHOLE_MS);
       listen();
-      begun = true;
       const { status, headers, out } = await options.transport({ ...request, ...(body !== undefined && { body }), most }, scope, follow, model);
       scope.throwIfAborted();
       const declared = Number(headers["content-length"] || NaN);
@@ -269,7 +282,7 @@ export function createNetController(options: {
   };
 }
 
-const phoneTransport: NetTransport = async (request, signal, follow) => {
+const phoneTransport: NetTransport = async (opening, signal, follow) => {
   if (typeof fetch !== "function" || typeof Request !== "function" || !("signal" in Request.prototype)
     || typeof Response !== "function" || !("body" in Response.prototype) || typeof ReadableStream !== "function") {
     throw unsent(new Refusal("off", {
@@ -277,6 +290,7 @@ const phoneTransport: NetTransport = async (request, signal, follow) => {
       zh: "这台手机不支持在下载过程中停止传输或检查响应大小。",
     }));
   }
+  const request = requestNow(opening);
   const sent = { ...request.headers };
   const guarded = !follow || Object.keys(openHeaders(sent)).length < Object.keys(sent).length;
   const response = await fetch(request.url, {

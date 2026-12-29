@@ -18,27 +18,27 @@ export function notePath(asked: string): string {
   return /\.md$/i.test(path) ? path : path + ".md";
 }
 const place = (says: Words) => text(PLACE, says);
-const version = (says: Words = { en: "Which text of the note this answer was made from; pass it on as `since`", zh: "这次回答依据的笔记版本，写入时作为 since 传回" }) => text(40, says);
+const version = (says: Words = { en: "Which text of the note this answer was made from; pass it on as `since`", zh: "这次回答依据的笔记版本，写入时作为 `since` 传回" }) => text(40, says);
 
 export const noteEdit = shape({
   do: one({
     pin: { en: "Only when requested: give this block the unique ID in text, without the caret", zh: "仅按要求为这个块写入唯一 ID，text 填 ID，不带脱字符" },
     unpin: { en: "Remove only the matching block ID in text", zh: "只移除和 text 一致的块 ID" },
-    replace: { en: "Put `text` in place of the whole block", zh: "用 text 换掉整个块" },
+    replace: { en: "Put `text` in place of the whole block", zh: "用 `text` 换掉整个块" },
     remove: { en: "Take the block out", zh: "删去这个块" },
-    words: { en: "Change only the words `find` inside the block into `text`; an empty `text` deletes them", zh: "只把块中的 find 改成 text；text 为空就是删去这些字" },
-    insert: { en: "Put `text` beside the block; without `at` at the end of the note", zh: "在块旁边加入 text；不写 at 就加在笔记末尾" },
-    move: { en: "Move the block beside the block `to`", zh: "把这个块移到 to 旁边" },
+    words: { en: "Change only the words `find` inside the block into `text`; an empty `text` deletes them", zh: "只把块中的 `find` 改成 `text`；`text` 为空就是删去这些字" },
+    insert: { en: "Put `text` beside the block; without `at` at the end of the note", zh: "在块旁边加入 `text`；不写 `at` 就加在笔记末尾" },
+    move: { en: "Move the block beside the block `to`", zh: "把这个块移到 `to` 旁边" },
   }, { en: "What happens", zh: "做什么" }),
   at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. To replace or remove a section, use section from a complete read", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；替换或删除整节时，用完整读取后返回的 section" })),
-  text: maybe(text(TEXT, { en: "Markdown as if the block stood alone: no `> ` of a quote around it, no indent of a list around it", zh: "按这个块单独存在来写 Markdown，不带外层引用的 > 和外层列表的缩进" })),
-  find: maybe(text(TEXT, { en: "For `words`: exact text that appears in the block once", zh: "用于 words：在块中恰好出现一次的原文" })),
-  to: maybe(place({ en: "For `move`: the block beside which it goes", zh: "用于 move：移到哪个块旁边" })),
+  text: maybe(text(TEXT, { en: "Markdown as if the block stood alone: no `> ` of a quote around it, no indent of a list around it", zh: "按这个块单独存在来写 Markdown，不带外层引用的 `> `和外层列表的缩进" })),
+  find: maybe(text(TEXT, { en: "For `words`: exact text that appears in the block once", zh: "用于 `words`：在块中恰好出现一次的原文" })),
+  to: maybe(place({ en: "For `move`: the block beside which it goes", zh: "用于 `move`：移到哪个块旁边" })),
   where: maybe(one({
     before: { en: "Before the block", zh: "块之前" },
     after: { en: "After the block", zh: "块之后" },
     end: { en: "Inside, as the last part: of a section, a list, an item, a quote, a table or the note", zh: "放进去，成为最后一部分：章节、列表、列表项、引用、表格或整篇笔记" },
-  }, { en: "For `insert` and `move`; `after` unless said otherwise", zh: "用于 insert 和 move；不写就是 after" })),
+  }, { en: "For `insert` and `move`; `after` unless said otherwise", zh: "用于 `insert` 和 `move`；不写就是 `after`" })),
 }, { en: "One change", zh: "一处修改" });
 export type NoteEdit = Of<typeof noteEdit>;
 
@@ -114,15 +114,15 @@ export const getBlocks = operation({
   name: { en: "Read blocks of a note", zh: "按块读取笔记" },
   what: {
     en: "Gives the blocks of a note or of one section, each with the place by which docmodel.patch changes it. What is open in the editor counts, also when it is not saved yet. If more is left, call again with `next` as `after`.",
-    zh: "读取整篇笔记或一个章节的块，每个块都带有位置，供 docmodel.patch 修改时使用。编辑器中尚未保存的文字也算在内。没有读完时，把 next 作为 after 再次调用。",
+    zh: "读取整篇笔记或一个章节的块，每个块都带有位置，供 docmodel.patch 修改时使用。编辑器中尚未保存的文字也算在内。没有读完时，把 `next` 作为 `after` 再次调用。",
   },
   input: shape({
     file: noteAt,
     at: maybe(place({ en: "Only this section or block; left out: the whole note", zh: "只读这个章节或块；不写就是整篇笔记" })),
-    since: maybe(version({ en: "The version in which `at` was named", zh: "给出 at 时的版本" })),
+    since: maybe(version({ en: "The version in which `at` was named", zh: "给出 `at` 时的版本" })),
     words: maybe(text(1_000, { en: "Only blocks in which these letters stand", zh: "只要含有这些文字的块" })),
     budget: maybe(whole(200, 200_000, { en: "Characters in one answer, 12,000 unless said otherwise", zh: "一次最多返回的字数，默认 12000" })),
-    after: maybe(text(PLACE + 80, { en: "`next` of the answer before", zh: "上一次回答中的 next" })),
+    after: maybe(text(PLACE + 80, { en: "`next` of the answer before", zh: "上一次回答中的 `next`" })),
   }),
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
@@ -130,7 +130,7 @@ export const getBlocks = operation({
     section: maybe(place({ en: "Use this place for the whole section. Only given when all of it was shown.", zh: "修改整个章节时用这个位置。只在完整显示该章节时提供。" })),
     blocks: list(shape({
       at: place({ en: "The place of the block in this version", zh: "块在这个版本中的位置" }),
-      kind: text(40, { en: "Kind of block, such as `paragraph`, `item`, `table`", zh: "块的类型，如 paragraph、item、table" }),
+      kind: text(40, { en: "Kind of block, such as `paragraph`, `item`, `table`", zh: "块的类型，如 `paragraph`、`item`、`table`" }),
       text: text(TEXT, { en: "Its Markdown, as if it stood alone", zh: "块的 Markdown，按单独存在来写" }),
       cut: maybe(whole(1, 100_000_000, { en: "Characters that did not fit", zh: "没有放下的字数" })),
     }), 100_000, { en: "The blocks in order", zh: "按顺序排列的块" }),
@@ -138,7 +138,7 @@ export const getBlocks = operation({
       blocks: whole(0, 1_000_000, { en: "Blocks not given yet", zh: "还没返回的块数" }),
       characters: whole(0, 100_000_000, { en: "Characters not given yet", zh: "还没返回的字数" }),
     }),
-    next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
+    next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 `after` 传入以继续读取；读完时为 null" })),
   }),
   refuses: {
     "no-note": absentNote,
@@ -187,22 +187,22 @@ export const patchNote = operation({
   name: { en: "Change blocks of a note", zh: "修改笔记中的块" },
   what: {
     en: "Changes, adds, removes or moves only the blocks that are named, all of them or none, as one step of undo. Read the note with docmodel.get first, and pass its `version` as `since` and the places it gave as `at`. If a block may be another one than was read, nothing is written, and the refusal says what stands there now and what to pass next.",
-    zh: "只修改、加入、删除或移动指定的块，要么全部写入，要么都不写，撤销一次即可全部撤回。先用 docmodel.get 读笔记，把得到的 version 作为 since，把块的位置作为 at。无法确定目标仍是读到的那个块时不会写入，并会说明现在的内容和接下来应传入的值。",
+    zh: "只修改、加入、删除或移动指定的块，要么全部写入，要么都不写，撤销一次即可全部撤回。先用 docmodel.get 读笔记，把得到的 `version` 作为 `since`，把块的位置作为 `at`。无法确定目标仍是读到的那个块时不会写入，并会说明现在的内容和接下来应传入的值。",
   },
   input: shape({
     file: noteAt,
-    since: maybe(version({ en: "`version` of the reading from which the places come. Only blocks with an author's ^id can do without it", zh: "给出这些位置的那次读取的 version；只有作者写了 ^id 的块可以不带" })),
+    since: maybe(version({ en: "`version` of the reading from which the places come. Only blocks with an author's ^id can do without it", zh: "给出这些位置的那次读取的 `version`；只有作者写了 ^id 的块可以不带" })),
     edits: list(noteEdit, 200, { en: "The changes; all places count from the note as it was read", zh: "各处修改，位置都以读到的笔记为准" }),
     key: maybe(text(200, { en: "A name for this piece of work, if it may be asked twice: the same call with the same key never writes twice", zh: "这次写入的名称；同一次调用用同一名称再次请求，也只写一次" })),
-    dryRun: maybe(flag({ en: "Check everything and write nothing. With a `key` it also tells what became of the write that had this key", zh: "只检查，不写入。带 key 时还会说明使用这个 key 的那次写入结果如何" })),
+    dryRun: maybe(flag({ en: "Check everything and write nothing. With a `key` it also tells what became of the write that had this key", zh: "只检查，不写入。带 `key` 时还会说明使用这个 key 的那次写入结果如何" })),
   }),
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
-    version: version({ en: "The note as it is now; pass it as `since` of the next change", zh: "写入后的版本，下次修改时作为 since" }),
+    version: version({ en: "The note as it is now; pass it as `since` of the next change", zh: "写入后的版本，下次修改时作为 `since`" }),
     back: list(noteEdit, 1_000, { en: "The edits that take this change back; new blocks are named here. Empty if the note was changed after an earlier write", zh: "撤回这次修改所需的 edits，新块的位置也在其中；如果先前写入之后笔记又有修改，则为空" }),
     saved: flag({ en: "Whether it got into the file; false: it stands in the open note and is saved with it", zh: "是否已写入文件；false 表示已在打开的笔记中，随笔记一起保存" }),
     already: flag({ en: "Whether it was written before this call. It was written once; somebody may have changed or undone it since", zh: "调用之前是否已经写入。只写入过一次，之后可能有人修改或撤销" }),
-    wrote: maybe(version({ en: "With `already`: the version right after that write. Another one than `version` means that the note has changed since", zh: "与 already 一起给出：那次写入后的版本；与 version 不同，说明之后笔记又有修改" })),
+    wrote: maybe(version({ en: "With `already`: the version right after that write. Another one than `version` means that the note has changed since", zh: "与 `already` 一起给出：那次写入后的版本；与 `version` 不同，说明之后笔记又有修改" })),
     kept: maybe(receipt),
   }),
   says: ({ file, edits }, language, nameOf) => {
@@ -458,6 +458,6 @@ export const docmodelModule = contract({
   ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
-    zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小幅修改优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",
+    zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，`since` 填读到的 version，`at` 照抄得到的位置，不要自己编造。小幅修改优先用 `words`。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",
   },
 });

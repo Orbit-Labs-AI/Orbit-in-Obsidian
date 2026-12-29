@@ -169,7 +169,7 @@ test("pressing a card opens the full thread in place; new comments open as a car
   assert.match(openBox.textContent ?? "", /Open in place/);
 });
 
-test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin menu lines, and jump to unlocated threads", { tags: ["comment.margin"] }, async t => {
+test("head shows open count, resolved filter in More, Everywhere, comment.margin menu lines, and jump to unlocated threads", { tags: ["comment.margin"] }, async t => {
   const h = await withMargin(t);
   const file = await h.keyOf(A);
   const openThreadId = await h.sayOn(A, "40 crowns", "Open question");
@@ -192,7 +192,9 @@ test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin m
   const footBox = h.renderPart(content.foot!);
   await h.settle();
   assert.match(headBox.textContent ?? "", /2 open/);
-  assert.match(headBox.textContent ?? "", /Unresolved/);
+  assert.doesNotMatch(headBox.textContent ?? "", /Unresolved/);
+  assert.equal(headBox.querySelectorAll(".orbit-action-row").length, 2);
+  assert.equal(headBox.querySelectorAll('.orbit-action-row-end [data-words="icon"]').length, 3);
   assert.match(headBox.textContent ?? "", /1 passage not found/);
   assert.match(footBox.textContent ?? "", /Where did the eels go?/);
 
@@ -201,16 +203,21 @@ test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin m
   await h.settle();
   assert.deepEqual(h.scrolled, ["foot:"], "jump button scrolls to the unlocated foot");
 
-  const filterBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.trim() === "Unresolved")!;
-  filterBtn.click();
-  await h.settle();
-  assert.equal(h.me.setting(showResolved), true);
-  assert.equal(h.content()!.cards.some(c => c.id === resolvedId), true);
-
   const moreBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.includes("More"))!;
   moreBtn.click();
   await h.settle();
   assert.match(h.dom.win.document.body.textContent ?? "", /Note history/);
+  const filter = [...h.dom.win.document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(b => b.textContent?.includes("Show resolved threads too"));
+  assert.ok(filter);
+  filter.click();
+  await h.settle();
+  assert.equal(h.me.setting(showResolved), true);
+  assert.equal(h.content()!.cards.some(c => c.id === resolvedId), true);
+  const chip = headBox.querySelector<HTMLButtonElement>(".orbit-filter-chip[data-removable]");
+  assert.ok(chip);
+  chip.click();
+  await h.settle();
+  assert.equal(h.me.setting(showResolved), false);
 
   const lostRow = footBox.querySelector<HTMLElement>(`[data-id="${lostThread}"]`)!;
   lostRow.click();
