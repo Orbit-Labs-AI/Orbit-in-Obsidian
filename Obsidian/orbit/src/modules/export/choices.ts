@@ -1,6 +1,7 @@
 import { pdfCustomCss, replaceBuiltinPdf } from "../../contracts/export.ts";
 import { deviceSettings, personSettings, settings, updateSettings, type Json, type Stay, type Stop } from "../../kernel/index.ts";
 import type { ExportChoices, ExportHostAdapter } from "../../platform/export-adapter.ts";
+import { samePerson } from "../../shared/author.ts";
 
 const module = "export";
 
@@ -10,7 +11,7 @@ function decided(stay: Stay, of: typeof replaceBuiltinPdf | typeof pdfCustomCss)
   if (of.for === "device") return written(deviceSettings, module) !== null;
   const solo = stay.workspace.kind === "solo";
   return written(settings, personSettings(module, solo, stay.me)) !== null
-    || !solo && written(settings, personSettings(module, true, stay.me))?.by.person === stay.me;
+    || !solo && samePerson(written(settings, personSettings(module, true, stay.me)), stay.me);
 }
 
 export function followChoices(stay: Stay, show: (choices: ExportChoices) => void): Stop {
