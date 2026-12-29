@@ -154,12 +154,12 @@ function gitFind(rootDir: string, args: readonly string[]): string | null {
   }
 }
 
-function countMappedOriginsInCommit(
+function mappedOriginsIn(
   rootDir: string,
   commit: string,
   origins: ReadonlySet<string>,
-  cache: Map<string, number>,
-): number {
+  cache: Map<string, ReadonlySet<string>>,
+): ReadonlySet<string> {
   const listed = gitText(rootDir, [
     "ls-tree",
     "-r",
@@ -168,7 +168,7 @@ function countMappedOriginsInCommit(
     "Obsidian/orbit/registry/old.jsonl",
     "Obsidian/orbit/registry/old",
   ]);
-  if (!listed) return 0;
+  if (!listed) return new Set();
   const entries = listed
     .split(/\r?\n/)
     .map(line => line.split("	"))
@@ -177,7 +177,7 @@ function countMappedOriginsInCommit(
       if (!oid || !path) return false;
       return path === "Obsidian/orbit/registry/old.jsonl" || (path.startsWith("Obsidian/orbit/registry/old/") && path.endsWith(".jsonl"));
     });
-  if (!entries.length) return 0;
+  if (!entries.length) return new Set();
   const signature = entries.map(([oid, path]) => `${oid}:${path}`).join("\n");
   const cached = cache.get(signature);
   if (cached !== undefined) return cached;
@@ -212,13 +212,13 @@ function countMappedOriginsInCommit(
       }
     }
   }
-  cache.set(signature, seen.size);
-  return seen.size;
+  cache.set(signature, seen);
+  return seen;
 }
 
 function checkOldOriginGrowth(
   rootDir: string,
-  ownedOrigins: number,
+  mapped: ReadonlySet<string>,
   origins: ReadonlySet<string>,
   errors: string[],
 ): void {
@@ -236,27 +236,14 @@ function checkOldOriginGrowth(
 
   const parentsLine = gitText(rootDir, ["rev-list", "--parents", "-n", "1", "HEAD"]);
   const parentShas = parentsLine.split(" ").slice(1);
-  if (parentShas.length > 1) {
-    for (let i = 0; i < parentShas.length; i++) {
-      const sha = parentShas[i]!;
-      if (!baselines.has(sha)) baselines.set(sha, `HEAD^${i + 1}`);
-    }
-  }
+  for (const [i, sha] of parentShas.entries()) if (!baselines.has(sha)) baselines.set(sha, `HEAD^${i + 1}`);
 
-  const cache = new Map<string, number>();
-  let highest = ownedOrigins;
-  let highestLabel = "";
+  const cache = new Map<string, ReadonlySet<string>>();
   for (const [commit, label] of baselines) {
-    const count = countMappedOriginsInCommit(rootDir, commit, origins, cache);
-    if (count > highest) {
-      highest = count;
-      highestLabel = label;
-    }
-  }
-  if (highest > ownedOrigins) {
-    errors.push(
-      `registry/old: mapped origins shrank from ${highest} (at ${highestLabel}) to ${ownedOrigins}; old origin mappings may only grow`,
-    );
+    const lost = [...mappedOriginsIn(rootDir, commit, origins, cache)].filter(origin => !mapped.has(origin)).sort();
+    if (!lost.length) continue;
+    errors.push(`registry/old: ${lost.length} old functions that have a place at ${label} have none here: ${lost.slice(0, 5).join(", ")}${lost.length > 5 ? " ..." : ""}`);
+    return;
   }
 }
 
@@ -515,8 +502,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     partial,
   };
 
-  const ownedOrigins = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)).size;
-  checkOldOriginGrowth(rootDir, ownedOrigins, origins, errors);
+  const mapped = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)), ownedOrigins = mapped.size;
+  checkOldOriginGrowth(rootDir, mapped, origins, errors);
 
   const result = check(input, Boolean(options.release));
   const allErrors = [...errors, ...result.errors];

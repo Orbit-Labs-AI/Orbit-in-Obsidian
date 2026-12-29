@@ -61,14 +61,14 @@ export type Entries<T> = {
   readonly more?: ((row: T) => Cell) | undefined;
   /** In the order in which they are read. Where room gets short the first ones give way first, so the most important comes last. */
   readonly facts: readonly Fact<T>[];
-  /** What the row is a part of. A part whose whole is not here is kept and says so with `belongs`. */
+  /** What the row is a part of. A part whose whole is not above it is `apart`, and `belongs` says what that is; it is asked for every row, since one may belong elsewhere than its whole. */
   readonly parent?: ((row: T) => string | null) | undefined;
-  readonly belongs?: ((row: T) => Cell) | undefined;
+  readonly belongs?: ((row: T, apart: boolean) => Cell) | undefined;
   /** Under which heading the row stands; parts stand with their whole. */
   readonly group?: ((row: T) => string | null) | undefined;
   readonly groups?: readonly Group[] | undefined;
-  /** Finished rows are quiet, and more than two of a level collapse into one line. */
-  readonly done?: ((row: T) => boolean) | undefined;
+  /** Closed rows are quiet, and more than two of a level collapse into one line. What was closed without being finished gives the words of a line of its own, with {count}. */
+  readonly done?: ((row: T) => boolean | Words) | undefined;
   readonly unread?: ((row: T) => boolean) | undefined;
   /** A click, a tap or Enter; with the command key or the middle button it opens beside what is there. */
   readonly onOpen?: ((row: T, beside: boolean) => unknown) | undefined;
