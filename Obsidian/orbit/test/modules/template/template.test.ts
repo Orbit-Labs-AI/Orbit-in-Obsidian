@@ -179,6 +179,66 @@ test("template.list, template.get, template.create and template.folder discover,
   await dev.close();
 });
 
+test("private template includes never enter shared notes or tasks, including through a nested include", {
+  tags: ["template.note", "template.insert", "template.tasks"],
+}, async t => {
+  const dev = await openTemplatesEnv({
+    "Templates/Outer.md": "Intro ".repeat(100) + "\n<% tp.file.include('[[Inner]]') %>",
+    "Templates/Inner.md": "<% tp.file.include('[[Private/Diary]]') %>",
+    "Private/Diary.md": "Confidential\n- [ ] {{task}} Private follow-up",
+    "Notes/Target.md": "Before",
+  });
+  t.after(() => dev.close());
+  const { out } = await dev.world.finish(dev.orbit.me.call(getOutline, { file: "Notes/Target.md" }));
+  const refused = (err: unknown) => err instanceof Refusal && err.code === "private";
+  await assert.rejects(() => dev.world.finish(dev.orbit.me.call(createNote, { template: "Outer", title: "Copy", folder: "Notes" })), refused);
+  await assert.rejects(() => dev.world.finish(dev.orbit.me.call(insertTemplate, { template: "Inner", file: "Notes/Target.md", since: out.version })), refused);
+  await assert.rejects(() => dev.world.finish(dev.orbit.me.call(createNote, { template: "Outer", title: "Copy", folder: "Private" })), refused);
+  assert.ok(!dev.pages.files.has("Notes/Copy.md") && !dev.pages.files.has("Private/Copy.md"));
+  assert.equal(dev.pages.files.get("Notes/Target.md"), "Before");
+  assert.equal([...dev.orbit.me.all(tasks)].length, 0);
+  assert.equal([...dev.orbit.me.all(templateRuns)].length, 0);
+  await dev.world.finish(dev.orbit.me.call(createNote, { template: "Outer", title: "Copy", folder: "Private", tasks: [] }));
+  assert.ok(dev.pages.files.get("Private/Copy.md")?.includes("Confidential"));
+});
+
+test("a shared include can be written and an include in a fenced code example is not a dependency", {
+  tags: ["template.templater", "template.note"],
+}, async t => {
+  const dev = await openTemplatesEnv({
+    "Templates/Example.md": "<% tp.file.include('[[Header]]') %>\n\n~~~text\n<% tp.file.include('[[Private/Diary]]') %>\n~~~",
+    "Templates/Header.md": "Public title",
+    "Private/Diary.md": "Confidential",
+  }, { kind: "solo", name: "Notebook" });
+  t.after(() => dev.close());
+  const { out } = await dev.world.finish(dev.orbit.me.call(createNote, { template: "Example", title: "Copy" }));
+  const written = dev.pages.files.get(out.path)!;
+  assert.ok(written.startsWith("Public title"));
+  assert.ok(written.includes("Private/Diary") && !written.includes("Confidential"));
+});
+
+test("oversized template answers are refused before create or insert and can be corrected at the limit", {
+  tags: ["template.note", "template.insert"],
+}, async t => {
+  const raw = "a".repeat(499_998) + "\n{{Answer}}";
+  const dev = await openTemplatesEnv({ "Templates/Long.md": raw, "Notes/Target.md": "Before" });
+  t.after(() => dev.close());
+  const { out } = await dev.world.finish(dev.orbit.me.call(getOutline, { file: "Notes/Target.md" }));
+  const input = { template: "Long", answers: { Answer: "AB" } };
+  const refused = (err: unknown) => err instanceof Refusal && err.code === "too-large";
+  await assert.rejects(() => dev.world.finish(dev.orbit.me.call(createNote, { ...input, title: "Copy" })), refused);
+  await assert.rejects(() => dev.world.finish(dev.orbit.me.call(insertTemplate, { ...input, file: "Notes/Target.md", since: out.version })), refused);
+  assert.equal(dev.pages.files.has("Copy.md"), false);
+  assert.equal(dev.pages.files.get("Notes/Target.md"), "Before");
+  assert.equal([...dev.orbit.me.all(templateRuns)].length, 0);
+  const preview = (await dev.world.finish(dev.orbit.me.call(getTemplate, input))).out;
+  assert.equal(preview.text === undefined, true);
+  assert.equal(preview.blanks[0]?.name, "Answer");
+  await dev.world.finish(dev.orbit.me.call(createNote, { template: "Long", title: "Copy", answers: { Answer: "A" } }));
+  assert.equal(dev.pages.files.get("Copy.md")?.length, 500_000);
+  assert.ok(dev.pages.files.get("Copy.md")?.endsWith("\nA"));
+});
+
 test("template.create-note creates note + tasks idempotently and template.undo reverses or keeps modified notes", {
   tags: ["template.note", "template.tasks", "template.undo"],
 }, async () => {
