@@ -1,8 +1,9 @@
 import { act, detailModule, parts as detailParts, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { noteMarks } from "./editor.ts";
+import { exportNotes } from "./export.ts";
 import { lintRules } from "./lint.ts";
-import { command, contract, flag, give, list, maybe, one, operation, orNull, point, shape, text, whole } from "../kernel/index.ts";
+import { command, contract, dialog, flag, give, list, maybe, one, operation, orNull, point, shape, text, whole } from "../kernel/index.ts";
 import type { Key, Name, Of, Stay, Stop, Words } from "../kernel/index.ts";
 
 export { act };
@@ -130,6 +131,10 @@ export const openPicker = operation({
   name: { zh: "插入任务、决策或讨论…", en: "Insert a task, decision or thread…" },
   what: { zh: "在光标处选一个条目，写成链接。", en: "Chooses an item at the cursor and writes it as a link." },
   input: shape({ path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })) }),
+  refuses: {
+    "no-cursor": { zh: "请先在可编辑的笔记里点出光标位置。", en: "Place the cursor in an open editable note first." },
+    "no-item": { zh: "这个条目现在不能插入这篇笔记。", en: "This item cannot be inserted into this note." },
+  },
 });
 export const openHere = operation({
   id: "embed.open-here", feature: "embed.act", does: "read", agent: "may",
@@ -149,6 +154,17 @@ export const embedRules = [
   },
 ] as const;
 
+export const pickerDialog = dialog({
+  id: "embed.picker",
+  feature: "embed.insert",
+  name: { zh: "插入条目", en: "Insert an item" },
+  icon: "list-plus",
+  size: "small",
+  input: openPicker.input,
+});
+
+export const paper = give(exportNotes, { id: "embed.paper", feature: "embed.paper", data: null });
+
 export const embedModule = contract({
   id: "embed",
   name: { zh: "嵌入条目", en: "Embedded items" },
@@ -161,6 +177,8 @@ export const embedModule = contract({
     give(managedNotes, { id: "embed.notes", feature: "embed.read", data: {} }),
     command(openHere, { needs: "note", icon: "square-arrow-out-up-right" }),
     command(openPicker, { needs: "note", icon: "list-plus" }),
+    paper,
+    pickerDialog,
     give(lintRules, { id: "embed.rules", feature: "embed.titles", data: { rules: embedRules } }),
     give(detailParts, {
       id: "embed.where",
