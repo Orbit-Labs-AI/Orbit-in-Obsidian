@@ -1,11 +1,12 @@
-import type { conclude, Decision } from "../../contracts/decision.ts";
+import { decisionFields, type conclude, type Decision } from "../../contracts/decision.ts";
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
-import type { Of, Stay } from "../../kernel/index.ts";
+import type { Day, Of, Stay } from "../../kernel/index.ts";
 import { closed } from "../../shared/tasks.ts";
 import {
-  ActionRow, asWritten, EditableWord, fill, h, menu, PlainField, sentence, state, UnfoldingAction,
-  type Child, type Keep, type Life, type Line, type Words,
+  ActionRow, asWritten, dateSlip, EditableWord, fill, formatDay, h, menu, PlainField, sentence, state, UnfoldingAction,
+  type Child, type Keep, type Life, type Line, type State, type Words,
 } from "../../ui/index.ts";
+import { pair } from "./list.ts";
 import type { People } from "./people.ts";
 
 type Steps = NonNullable<Of<typeof conclude.input>["apply"]>;
@@ -68,9 +69,12 @@ export function effects(stay: Stay, life: Life, people: People, current: () => D
     input,
     /** The person has chosen that something happens to a task. */
     get changes() { void [steps.value, given.value, made.value, open.value]; return input() !== undefined; },
-    draw(row: Decision): Child {
-      const value = says(row);
-      return value && sentence(["{what}。", "{what}."], { what: h(EditableWord, { name: ["后续任务", "What follows"], value, change: { slip: () => slip(row) } }) });
+    /** One sentence says before the press what comes with it, and each of its words can be changed there. */
+    draw(row: Decision, again: State<string> | null): Child {
+      const value = says(row), day = again?.value, looks: Words = day ? [`${formatDay(day as Day, "zh")}复盘`, `look again on ${formatDay(day as Day, "en")}`] : ["不设复盘日期", "no day to look again"];
+      const what = value && h(EditableWord, { name: ["后续任务", "What follows"], value, change: { slip: () => slip(row) } });
+      const word = again && h(EditableWord, { name: pair(decisionFields.again), value: what ? looks : [looks[0], upper(looks[1])], change: { slip: (close: () => void) => dateSlip({ label: pair(decisionFields.again), value: day ?? "", onCommit: to => { again.value = to; close(); }, onClose: reason => { if (reason !== "done") close(); } }) } });
+      return what && word ? sentence(["{what}，{again}。", "{what}; {again}."], { what, again: word }) : what ? sentence(["{what}。", "{what}."], { what }) : word && sentence(["{again}。", "{again}."], { again: word });
     },
     clear() { steps.value = new Map(); given.value = new Map(); made.value = []; },
   };

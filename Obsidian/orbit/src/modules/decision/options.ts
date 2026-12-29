@@ -3,7 +3,7 @@ import {
 } from "../../contracts/decision.ts";
 import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { digest, undo, type ActId, type Context, type Draw, type Of } from "../../kernel/index.ts";
+import { digest, undo, type ActId, type Context, type Day, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, PlainField, pressIn, state, toast, UnfoldingAction,
   type Answer, type Child, type From, type Keep, type Life, type State, type Words,
@@ -18,8 +18,8 @@ const words = {
   other: ["写下别的答案", "Something else"], edit: ["编辑选项和优缺点", "Edit options and points"], ready: ["编辑完了", "Done editing"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
   undo: ["撤销", "Undo"], partly: ["有些改动无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
   decided: ["已决定。", "Decided."], done: ["已决定，后续改动也已完成。", "Decided, and what follows is done."], carried: ["后续改动已完成。", "What follows is done."],
-  carry: ["落实结果", "Carry it out"], own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
-} satisfies Record<string, Words>;
+  carry: ["落实结果", "Carry it out"], why: { zh: "为什么这样决定？可以不写", en: "Why? You can leave it out" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
+} satisfies Record<string, Words | Name>;
 /** An answer that somebody wrote himself stands in the list like the others. */
 const OTHER = "other", OWN = "own:";
 type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
@@ -28,7 +28,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface, team = stay.workspace.kind === "team";
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
-    const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state("");
+    const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
     const keep = (id: string): Keep => ({
       read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
@@ -130,15 +130,15 @@ export const options = (context: Context, people: People): Draw => (screen, stay
         const begin = (base?: { text: string; revision: string }) => {
           if (active.ended) return;
           context.use(fields)(active).composer(element, {
-            label, hint: label, shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: () => { choice.value = []; follows.clear(); },
+            label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: () => { choice.value = []; follows.clear(); },
             send: async reason => {
               const event = pressed(), answer = latest.given(), { row } = latest, apply = follows.input();
               if (!answer) return refused(words.own);
               try {
-                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...apply && { apply } }, expect: [row.$.revision] }, event);
+                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...!row.again && again.peek() && { again: again.peek() as Day }, ...apply && { apply } }, expect: [row.$.revision] }, event);
                 if (act) done(act, latest.carries ? words.carried : apply ? words.done : words.decided);
                 choice.value = [];
-                ownWords.value = "";
+                ownWords.value = again.value = "";
                 follows.clear();
                 return { done: true };
               } catch (failure) { return failed(failure); }
@@ -194,7 +194,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
           }).field.focus();
         } }),
         settling && chosen[0] === OTHER && h(PlainField, { key: "words", kind: "words", value: ownWords, label: words.other, keep: keep("own") }),
-        (settling || carries) && follows.draw(row),
+        (settling || carries) && follows.draw(row, settling && !row.again ? again : null),
         (settling || carries && follows.changes) && settle(),
         writes && !settling && [
           editing.value && row.options.map(one => [change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against")]),
