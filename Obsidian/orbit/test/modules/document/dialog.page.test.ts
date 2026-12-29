@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { openChrome } from "../../ui/kit/chrome.ts";
+import { serve } from "../../ui/kit/serve.ts";
+
+test("new note previews an existing folder, flags reserved names and offers authors only in a team", { tags: ["document.create-attributed"] }, async t => {
+  const server = await serve();
+  t.after(() => server.close());
+  const chrome = await openChrome();
+  t.after(() => chrome.close());
+  for (const [lang, theme, width, team] of [["en", "light", 1100, false], ["zh", "dark", 390, true], ["en", "dark", 390, false], ["zh", "light", 1100, true]] as const) {
+    const page = await chrome.page(server.url + "/test/modules/document/page/index.html?lang=" + lang + "&theme=orbit-" + theme + (team ? "&team" : ""));
+    try {
+      await page.size(width, width === 390 ? 844 : 800, width === 390);
+      const until = async (what: string) => {
+        for (let step = 0; step < 120; step++) {
+          if (await page.run((word: string) => document.body.innerText.includes(word), what)) return;
+          await page.rest(40);
+        }
+        assert.fail(what + ": " + await page.run(() => document.body.innerText) + chrome.logs.slice(-4).join("\n"));
+      };
+      await until(lang === "en" ? "Title" : "标题");
+      await page.click(await page.at(".orbit-dialog input[type=text]"));
+      await page.type("CON");
+      await until("Windows");
+      await page.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input[type=text]")!.select());
+      await page.type(lang === "en" ? "Plan" : "计划");
+      await until(lang === "en" ? "Harbour/Plan.md" : "港口/计划.md");
+      assert.equal(await page.run(() => /合著|co-author/i.test(document.body.innerText)), team);
+      const overflow = await page.run(() => {
+        const box = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
+        const content = document.querySelector(".orbit-dialog-body")!;
+        return Math.max(-box.left, box.right - innerWidth, document.documentElement.scrollWidth - innerWidth, content.scrollWidth - content.clientWidth);
+      });
+      const shots = process.env["ORBIT_DOCUMENT_SHOTS"];
+      if (shots) await writeFile(join(shots, [lang, theme, width].join("-") + ".png"), await page.picture());
+      assert.ok(overflow <= 1, lang + " " + width + ": " + overflow + "px overflow");
+    } finally { await page.close(); }
+  }
+});
