@@ -64,9 +64,11 @@ const saved = async (path: string, wanted: string) => {
   assert.equal(await file(path), wanted, path + " on disk");
 };
 
+type FindingsLeaf = { readonly view: { readonly contentEl: HTMLElement } };
+
 const hoverRowAction = async (says: string, index: number) => {
   const point = () => hand.run((says: string, index: number) => {
-    const leaves = (window as any).app.workspace.getLeavesOfType("orbit-lint.findings");
+    const leaves: readonly FindingsLeaf[] = (window as any).app.workspace.getLeavesOfType("orbit-lint.findings");
     for (const leaf of leaves) {
       const rows = [...leaf.view.contentEl.querySelectorAll<HTMLElement>('[role="row"][data-id]')];
       const row = rows.find(r => r.textContent?.includes(says) && r.querySelector(".orbit-list-actions"));
@@ -88,7 +90,7 @@ const hoverRowAction = async (says: string, index: number) => {
   await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: second.bx, y: second.by });
   await rest(80);
   await hand.reach("row action " + index + " for " + says, (says: string, index: number) => {
-    const leaves = (window as any).app.workspace.getLeavesOfType("orbit-lint.findings");
+    const leaves: readonly FindingsLeaf[] = (window as any).app.workspace.getLeavesOfType("orbit-lint.findings");
     for (const leaf of leaves) {
       const rows = [...leaf.view.contentEl.querySelectorAll<HTMLElement>('[role="row"][data-id]')];
       const row = rows.find(r => r.textContent?.includes(says) && r.querySelector(".orbit-list-actions"));
@@ -145,7 +147,7 @@ await walk(session, hand, "lint-app-check", async () => {
       for (const leaf of app.workspace.getLeavesOfType("orbit-lint.findings")) app.workspace.revealLeaf(leaf);
     });
     await hand.until("finding row in lint panel with its line number", (says: string, line: number) => {
-      const leaves = (window as any).app.workspace.getLeavesOfType("orbit-lint.findings");
+      const leaves: readonly FindingsLeaf[] = (window as any).app.workspace.getLeavesOfType("orbit-lint.findings");
       for (const leaf of leaves) {
         const rows = [...leaf.view.contentEl.querySelectorAll<HTMLElement>('[role="row"][data-id]')];
         const row = rows.find(r => r.textContent?.includes(says) && r.querySelector("button"));
