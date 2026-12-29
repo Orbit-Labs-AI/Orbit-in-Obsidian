@@ -366,6 +366,7 @@ export function createObsidianFiles(options: {
   readonly coalesceMs?: number;
   readonly maxBatchMs?: number;
   readonly desktop?: boolean;
+  readonly downloaded?: (path: string, content: string) => boolean;
 }): ObsidianFilesController {
   const { app, clock, emit, signal } = options;
   const index = new Map<string, FileInfo>();
@@ -427,7 +428,13 @@ export function createObsidianFiles(options: {
       if (!info) return;
       index.set(info.path, info);
       const origin = origins.consume(info.path, "created");
-      batcher.push({ kind: "created", path: info.path, folder: info.folder, bytes: info.bytes, changed: info.changed, origin });
+      const change = { kind: "created" as const, path: info.path, folder: info.folder, bytes: info.bytes, changed: info.changed, origin };
+      batcher.push(change);
+      if (!info.folder && origin.is === "other" && options.downloaded && isVaultFile(file)) {
+        void app.vault.read(file).then(saved => {
+          if (options.downloaded!(info.path, saved)) change.origin = { is: "carrier" };
+        }, () => {});
+      }
     }));
     refs.push(app.vault.on("modify", file => {
       const info = toFileInfo(file);
@@ -441,6 +448,10 @@ export function createObsidianFiles(options: {
         void app.vault.read(file).then(saved => {
           if (saved === edit.toString()) change.origin = { is: "typed" };
         }, () => { change.origin = { is: "other" }; });
+      } else if (origin.is === "other" && options.downloaded && isVaultFile(file)) {
+        void app.vault.read(file).then(saved => {
+          if (options.downloaded!(info.path, saved)) change.origin = { is: "carrier" };
+        }, () => {});
       }
       batcher.push(change);
     }));
