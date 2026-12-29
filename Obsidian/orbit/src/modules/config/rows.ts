@@ -228,14 +228,18 @@ export const SettingRowView = component({
     if (prev.locked || !target.writable) return false;
     if (!isReset && equalValue(next, prev.value)) return true;
     rememberRunningValue(stay, setting, prev.value);
-    const scope: "team" | "person" | "device" = isReset && prev.from !== "normal"
-      ? prev.from
-      : target.scope;
+    const scope: "team" | "person" | "device" = isReset && prev.reset
+      ? prev.reset.for
+      : isReset && prev.from !== "normal"
+        ? prev.from
+        : target.scope;
     const kind = settingKind(setting);
     if (kind !== "whole" && kind !== "text") show(isReset
-      ? (prev.team !== undefined && setting.for !== "team"
-          ? { value: prev.team, from: "team", locked: false, wrote: null }
-          : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
+      ? (prev.reset
+          ? { value: prev.reset.to, from: prev.reset.from, locked: false, wrote: null }
+          : prev.team !== undefined && setting.for !== "team"
+            ? { value: prev.team, from: "team", locked: false, wrote: null }
+            : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
       : { ...prev, value: next, from: scope });
     committing = true;
     try {

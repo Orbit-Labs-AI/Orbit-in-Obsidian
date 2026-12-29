@@ -383,7 +383,8 @@ export function verify(ref, io = {}) {
     const result = (io.checkProvenance ?? checkProvenance)();
     if (!result.ok) throw new Error(`Provenance check failed:\n${result.errors.join("\n")}`);
   }
-  const job = plan(files, changed, read, { baseline });
+  const hostedRound = phase === "fast" && push;
+  const job = plan(files, changed, read, { baseline, hostedRound });
   log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
   if (job.docs) log("Documentation: npm run check:docs");
   if (job.registry) log("Registry: npm run check:registry");
@@ -403,7 +404,6 @@ export function verify(ref, io = {}) {
     execRun(execPath, job.oldBuild, "--check");
     execReproduce(out => execRun(execPath, job.oldBuild, "--out", out));
   }
-  const hostedRound = phase === "fast" && push;
   let testGroups = hostedRound ? LINUX_PARTS : [];
   let testMode = hostedRound ? "full" : "inline";
   if (job.scripts || job.docs || job.registry) {

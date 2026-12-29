@@ -39,6 +39,15 @@ export interface SettingsTabController extends SettingsTab {
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
+function containingPage(groups: readonly TabGroup[], target: string, path: readonly string[] = []): readonly string[] | undefined {
+  for (const group of groups) for (const item of group.rows) {
+    if (item.id === target) return path;
+    if (!isPage(item)) continue;
+    const found = containingPage(item.groups, target, [...path, item.id]);
+    if (found) return found;
+  }
+}
+
 export function createObsidianSettingsTab(
   app: App,
   plugin: Plugin,
@@ -263,8 +272,9 @@ export function createObsidianSettingsTab(
       if (!setting) return;
       setting.open();
       const tabId = (tab as unknown as { id?: string }).id ?? plugin.manifest.id;
-      if (path.length > 0 && setting.openPagePath) {
-        setting.openPagePath(tabId, [...path], true);
+      const pages = row ? containingPage(currentGroups, row) ?? path : path;
+      if (pages.length > 0 && setting.openPagePath) {
+        setting.openPagePath(tabId, [...pages], true);
       } else {
         setting.openTabById(tabId);
       }

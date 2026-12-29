@@ -5,6 +5,8 @@ import {
 } from "../../contracts/sync.ts";
 import { implement, Refusal, type Line, type Lines, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { comparisons } from "./conflict/index.ts";
+import { questions } from "./conflict/waiting.ts";
 import { page } from "./page.ts";
 import { meant, said, together, turns, type Mark, type Status } from "./said.ts";
 import { statusItem } from "./status-item.ts";
@@ -31,23 +33,27 @@ export default implement(syncModule, context => {
     const { phase, waiting, says } = now.state;
     return { phase, waiting, says, held: [...now.held()].filter(([, why]) => !meant(why)).length };
   };
-  const readStatus = (file?: string): Status => {
+  const review = comparisons(context, tell, () => guard ?? undefined);
+  context.items(transferGuard, items => {
+    guard = items.find(({ module }) => module === "guard")?.code ?? null;
+    if (context.has(transport)) carrier();
+  });
+  const readGitStateStatus = (): Status => {
     const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
-    const found = file === undefined ? null : now?.place(file) ?? null;
-    if (file !== undefined && !found) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
     const decisions = held.filter(([, why]) => turns[why] === "you" && !together(why)).length;
     return {
       by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
       phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
-      file: found && { at: found.at, says: found.why && heldReasons[found.why] },
+      file: null,
       ownCommits: state.ownCommits ?? null,
-      held: held.filter(([, why]) => !meant(why)).length, asks: decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
+      held: held.filter(([, why]) => !meant(why)).length, conflicts: 0,
+      asks: decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
     };
   };
   const drawGitState: Lines = (stay, show) => {
     const lines = (): readonly Line[] => {
       if (!context.has(transport) || !stay.setting(gitCarries)) return [];
-      const status = readStatus(), info = said(status);
+      const status = readGitStateStatus(), info = said(status);
       const open = { by: openSync, input: {}, name: openSync.name };
       const run = { by: syncNow, input: {}, name: syncNow.name };
       return [{
@@ -71,10 +77,10 @@ export default implement(syncModule, context => {
     context.hear(policyChanged, () => carrier().nudge());
     context.hear(deletionDecided, (_, caller) => carrier().now(caller.signal));
     context.settings([gitCarries], () => { carrier(); tell(); });
-    context.items(transferGuard, items => { guard = items.find(({ module }) => module === "guard")?.code ?? null; carrier(); });
   }
   return {
     operations: {
+      ...review.operations,
       async openSync(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(syncPage);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -99,10 +105,22 @@ export default implement(syncModule, context => {
         await now.now(turn.signal);
         return look(now);
       } },
-      syncStatus({ file }) {
-        return readStatus(file);
+      async syncStatus({ file }, eye) {
+        const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
+        const place = file === undefined ? null : now?.place(file) ?? null;
+        if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
+        const entries = await questions(review.ledger, eye, false);
+        const total = entries.length, offered = new Set(entries.map(entry => entry.path));
+        const decisions = held.filter(([path, why]) => turns[why] === "you" && !together(why) && (why !== "clash" || !offered.has(path))).length;
+        return {
+          by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
+          phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
+          file: place && { at: place.at, says: place.why && heldReasons[place.why] },
+          ownCommits: state.ownCommits ?? null,
+          held: held.filter(([, why]) => !meant(why)).length, conflicts: total, asks: total + decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
+        };
       },
     },
-    gives: { "sync.page": page, "sync.state": drawGitState, "sync.status-item": statusItem },
+    gives: { ...review.gives, "sync.page": page, "sync.state": drawGitState, "sync.status-item": statusItem },
   };
 });

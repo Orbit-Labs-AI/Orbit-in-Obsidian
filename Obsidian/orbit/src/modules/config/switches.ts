@@ -1,13 +1,12 @@
-import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
-import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
-import { Button, component, h, mount, s, SettingIntro, SettingRow, SettingSheet, state, Switch, type Host, type Language } from "../../ui/index.ts";
+import { switchModule } from "../../kernel/index.ts";
+import type { ModuleState, Name, SettingsStay, TabRow } from "../../contracts/config.ts";
+import { component, h, mount, s, SettingRow, state, Switch, toast, type Host, type Language, type Words } from "../../ui/index.ts";
 import { aliasesOf, sayName, toWords } from "./sentence.ts";
 
 const off: Name = { zh: "已停用，笔记和记录都还在。", en: "Switched off; its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
-const nameOf = (all: readonly ModuleState[], id: string) => all.find(one => one.id === id)?.name ?? { zh: id, en: id };
-/** What stops along with it. */
+const UNDO: Words = ["撤销", "Undo"];
 const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filter(({ id, fixed, state }) => takes.includes(id) && !fixed && state !== "off");
-/** The feature that has to come first: this one, or the one it needs that is off. */
+
 function first(all: readonly ModuleState[], one: ModuleState): ModuleState {
   const need = all.find(({ id, state }) => state === "off" && one.needs?.includes(id));
   return need ? first(all, need) : one;
@@ -26,6 +25,18 @@ export const listed = (all: readonly ModuleState[]) => switchable(all)
   .filter(one => rankOf(one) < NAMED.length || one.state === "failed" || one.state === "off" && first(all, one) === one)
   .sort((a, b) => rankOf(a) - rankOf(b));
 
+export function switchOffNotice(one: ModuleState, stopped: readonly ModuleState[]): Words {
+  if (!stopped.length) {
+    return [`已停用“${one.name.zh}”。笔记和记录都会留着。`, `Switched off ${one.name.en}. Notes and records stay.`];
+  }
+  const zhMore = stopped.map(({ name }) => name.zh).join("、");
+  const enMore = stopped.map(({ name }) => name.en).join(", ");
+  return [
+    `已停用“${one.name.zh}”（${zhMore} 也已停用）。笔记和记录都会留着。`,
+    `Switched off ${one.name.en} (and ${enMore}). Notes and records stay.`,
+  ];
+}
+
 export const switchable = (all: readonly ModuleState[]) => all.filter(({ fixed }) => !fixed);
 
 const FeatureRow = component({
@@ -42,11 +53,18 @@ const FeatureRow = component({
   ui.life.own(stay.modules(next => { all.value = next; on.value = next.find(one => one.id === id)?.state !== "off"; }));
   const turn = async (next: boolean) => {
     const one = all.peek().find(one => one.id === id)!, from = { event: press() };
+    const stopped = next ? [] : along(all.peek(), one);
     try {
-      if (!next && along(all.peek(), one).length) {
-        await stay.invoke?.({ opens: switchOff, input: { module: id } }, from);
-        on.value = true;
-      } else await stay.invoke?.({ by: switchModule, input: { module: next ? first(all.peek(), one).id : id, on: next, for: "device" } }, from);
+      await stay.invoke?.({ by: switchModule, input: { module: next ? first(all.peek(), one).id : id, on: next, for: "device" } }, from);
+      if (!next) {
+        toast(ui.ground, {
+          text: switchOffNotice(one, stopped),
+          action: {
+            label: UNDO,
+            onPress: () => stay.invoke?.({ by: switchModule, input: { module: id, on: true, for: "device" } }, { event: press() }),
+          },
+        });
+      }
     } catch (error) {
       on.value = all.peek().find(item => item.id === id)?.state !== "off";
       ui.host.report(error, ui.ground);
@@ -81,30 +99,3 @@ export const featureRows = (all: readonly ModuleState[], host: Host, stay: Setti
   id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: aliasesOf({ name, what }), searchable: true, shown: () => true,
   draw: kept(`feature:${id}`, () => drawFeature(host, stay, id)),
 }));
-
-const SwitchOff = component({
-  id: "config-switch-off",
-  name: ["停用功能", "Switch off a feature"],
-  purpose: ["停用一项功能之前，说清会一起停用什么。", "Names what stops along with a feature before it is switched off."],
-  props: { screen: s.own<Screen>(), stay: s.own<Stay>(), settings: s.own<SettingsStay>() },
-  words: {},
-  role: "group",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => {
-  const { screen, stay, settings } = ui.props.peek(), { module } = screen.input as { module: string }, all = state<readonly ModuleState[]>([]);
-  ui.life.own(settings.modules(next => { all.value = next; }));
-  return () => {
-    const one = all.value.find(({ id }) => id === module);
-    if (!one) return null;
-    const { zh, en } = nameOf(all.value, module), names = along(all.value, one).map(({ name }) => name), more = { zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") };
-    return h(SettingSheet, {
-      act: h(Button, { label: ["停用", "Switch off"], tone: "main", onPress: async from => {
-        await stay.call(switchModule, { module, on: false, for: "device" }, { press: screen.pressed(from.event) });
-        screen.close();
-      } }),
-    }, h(SettingIntro, { text: [`“${zh}”停用后，${more.zh} 也会一起停用。笔记和记录都会留着。`, `Without ${en}, these stop too: ${more.en}. Notes and records stay.`] }));
-  };
-});
-
-export const drawSwitchOff = (settings: SettingsStay) => (screen: Screen, stay: Stay) => { mount(screen, stay, () => h(SwitchOff, { screen, stay, settings })); };
