@@ -5,9 +5,9 @@ import {
 import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
 import { contextLimits } from "./context.ts";
-import { noteMarks } from "./editor.ts";
+import { drafts, noteMarks } from "./editor.ts";
 import { asked, type RequestKey } from "./mention.ts";
-import { workers } from "./services.ts";
+import { privateFiles, workers } from "./services.ts";
 
 export type ChatKey = Key<"chat">;
 export type TurnKey = Key<"turn">;
@@ -271,9 +271,9 @@ export interface AskedPassage { readonly path: string; readonly place: string; r
 /** Marks passages in every open pane of their notes, in every window, until the function that comes back is called. What can't be found for certain is not marked. */
 export interface AskedPassages { mark(passages: readonly AskedPassage[]): () => void }
 
+/** Without an input: Obsidian writes that into the layout of the vault, and which private chat stands there is nobody else's business. The device remembers it. */
 export const chatView = view({
   id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit", place: "side", rank: 20,
-  input: shape({ chat: maybe(key("chat")), turn: maybe(key("turn")), fresh: maybe(flag()) }),
 });
 
 export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });
@@ -286,14 +286,18 @@ export const alphainoModule = contract({
     en: "The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model.",
   },
   collections: [chats, nexts, readings, turns],
-  reads: [requests, answers],
-  operations: { sendQuestion, addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, setNext, updateChat },
+  reads: [answers, drafts, requests],
+  uses: [privateFiles],
+  operations: { openChat, openNew, sendQuestion, addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, setNext, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
   },
-  settings: [answerLength, instructions],
-  gives: [driverGift],
+  settings: [answerLength, enterSends, instructions],
+  gives: [
+    driverGift, chatView, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }),
+    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
+  ],
 });
 
 /**
@@ -301,13 +305,6 @@ export const alphainoModule = contract({
  * alphainoModule and adds its handler to modules/alphaino/index.ts; the last one removes this.
  */
 export const toBuild = {
-  page: {
-    operations: { openChat, openNew }, settings: [enterSends],
-    gives: [
-      chatView, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }),
-      way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
-    ],
-  },
   below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },
   passage: { gives: [give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } })] },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;
