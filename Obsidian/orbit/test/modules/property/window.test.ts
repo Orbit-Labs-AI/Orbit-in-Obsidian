@@ -93,3 +93,26 @@ test("the window groups repeated changes and reasons, pages the paths and keeps 
   await press("2 notes");
   assert.deepEqual(await paths(), ["Field/1.md", "Field/2.md"]);
 }));
+
+for (const changedLook of [true, false]) {
+  test(changedLook ? "a different preview starts each open fold on page one" : "a shrinking fold cannot stay past its last page", { tags: ["property.normalize-all", "property.tidy-choices"] }, t => on(t, "lang=en", async ({ screen, until, press }) => {
+    const rows = Array.from({ length: 21 }, (_, i) => ({
+      path: "Field/" + i + ".md", changes: [{ what: "set" as const, name: "updated" }], kept: [], missing: [], refused: null,
+    }));
+    const preview: Look = {
+      choice: { look: "first", notes: rows.length, removeTags: [], removeProperties: [] },
+      notes: rows.length, rows, tags: [], properties: [{ name: "project", notes: 1, examples: [] }], next: null,
+    };
+    const size = changedLook ? 12 : 2;
+    const changed: Look = { ...preview, rows: rows.slice(0, size), choice: { ...preview.choice, look: changedLook ? "second" : "first", notes: size, removeProperties: ["project"] } };
+    await screen.run((preview, changed) => property.tidy(preview, undefined, changed), preview, changed);
+    await press("Update updated");
+    await press("Next page");
+    await until("second page", () => document.body.innerText.includes("Field/10.md"));
+    await press("Custom properties:");
+    await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-checkbox input")!.click());
+    await until("new preview", size => document.body.innerText.includes("Tidy " + size + " notes"), size);
+    const shown = await screen.run(() => [...document.querySelectorAll(".orbit-disclosure-body .orbit-setting-item")].map(row => row.textContent!.match(/Field\/\d+\.md/)?.[0]));
+    assert.deepEqual(shown, changed.rows.slice(0, 10).map(row => row.path));
+  }));
+}

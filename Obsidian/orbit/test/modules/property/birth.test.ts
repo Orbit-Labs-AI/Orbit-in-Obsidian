@@ -69,6 +69,29 @@ for (const kind of ["team", "solo"] as const) {
     assert.equal(desk.text(path), "Later");
   });
 
+  test(kind + " births preserve supplied and unclear fields and add a public agent just once", { tags: ["property.edit-credit", "document.auto-attribution"] }, async t => {
+    const { desk, values } = await open(t, kind);
+    const supplied = "added: 2025-10-01\nupdated: 2025-10-03\nTypes: [Design, Guide, Research] # keep\nAgent: [Codex]";
+    const unclear = "added: yesterday\nupdated: unknown\nTypes: [Poem] # keep\nAgent: [123]";
+    for (const [who, caller] of [["Person", desk.orbit.me], ["Agent", desk.agent]] as const) {
+      const make = async (name: string, head: string) => {
+        const { path } = await desk.finish(caller.call(createNote, { title: who + name, text: "---\n" + head + "\n---\nWater" }));
+        assert.ok(desk.text(path).endsWith("---\nWater"));
+        if (kind === "team") assert.equal(values(path)["Owner"], "ada");
+        return path;
+      };
+      const given = await make("Supplied", supplied);
+      assert.equal(values(given)["added"], "2025-10-01");
+      assert.equal(values(given)["updated"], "2025-10-03");
+      assert.ok(desk.text(given).includes("Types: [Design, Guide, Research] # keep"));
+      assert.deepEqual(values(given)["Agent"], who === "Agent" ? ["Codex", "Claude Code"] : ["Codex"]);
+      const odd = await make("Unclear", unclear);
+      for (const line of unclear.split("\n")) assert.ok(desk.text(odd).includes(line), line);
+      const named = await make("Named", "Agent: [Codex, claude-code] # keep");
+      assert.ok(desk.text(named).includes("Agent: [Codex, claude-code] # keep"));
+    }
+  });
+
   test(kind + " agent creation records the public name, never the agent ID, session or model", { tags: ["property.edit-credit", "document.auto-attribution"] }, async t => {
     const { desk, values, dates } = await open(t, kind);
     const agent = desk.orbit.as({ person: "ada", agent: { id: "internal-identifier", session: "private-session", model: "private-model" } }, "tool");
@@ -83,6 +106,16 @@ test("an agent with no public byline cannot substitute its private identifier", 
   state.publicName = "";
   const { path } = await desk.finish(desk.agent.call(createNote, { title: "Water", text: "No public name" }));
   assert.equal(desk.text(path), "No public name");
+});
+
+test("only empty dates, lists and reviewers are filled by a certified birth", { tags: ["property.edit-credit"] }, async t => {
+  const path = "Given.md";
+  const { desk, dates, values } = await open(t, "team", { module: "document", birth: () => ({ text: desk.text(path), valid: () => true }) });
+  for (const [given, expected] of [["[]", ["ada"]], ["[bo]", ["bo"]], ["[123]", [123]]] as const) {
+    desk.pages.files.set(path, "---\nadded:\nupdated: ''\nTypes:\nAgent:\nReviewer: " + given + "\n---\nWater");
+    await desk.finish(desk.orbit.me.call(creditNote, { path }));
+    assert.deepEqual(values(path), { ...dates, Agent: [], Author: ["ada"], Owner: "ada", Reviewer: expected });
+  }
 });
 
 test("an unrelated contribution cannot certify a birth", { tags: ["property.edit-credit"] }, async t => {

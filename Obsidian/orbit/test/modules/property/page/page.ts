@@ -70,12 +70,12 @@ export function start() {
   };
   const bench = {
     app, host, calls, kinds, problems, settings, errors: around.errors, speak: around.speak, wear, textOf, change, fields: () => fields(desk), end: () => ends.abort(),
-    tidy(preview: Look, result: Tidied) {
+    tidy(preview: Look, result?: Tidied, changed?: Look) {
       const screen = { host: around.host, el: document.body.appendChild(document.createElement("div")), signal: ends.signal, input: {}, title() {}, close() {}, pressed: () => undefined };
       const caller = {
         ...stay, by: { person: stay.me }, leaving() {},
-        call(op: Operation) {
-          const out = op.id === listRuns.id ? { runs: [] } : op.id === listChanges.id ? preview : op.id === tidyAll.id ? result : null;
+        call(op: Operation, input: { removeProperties?: string[] }) {
+          const out = op.id === listRuns.id ? { runs: [] } : op.id === listChanges.id ? (input.removeProperties ? changed : preview) : op.id === tidyAll.id ? result : null;
           if (!out) throw new Error(op.id);
           return Object.assign(Promise.resolve({ out }), { async *[Symbol.asyncIterator]() {} });
         },

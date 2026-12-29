@@ -40,9 +40,17 @@ function takeBack(head: string, current: YamlMap, applied: Applied, me: string):
   return result.ok ? result.text : head;
 }
 
-function initial(scheme: Scheme, updated: Day, who: string, agent?: string): SetValues {
-  const fields = { added: updated, updated, Agent: agent ? [agent] : [], Types: [] };
-  return scheme === "seven" ? { ...fields, Author: [agent ? agentAuthor : who], Owner: who, Reviewer: [who] } : fields;
+function initial(current: About, today: Day, who: string, agent?: string): SetValues {
+  const { agents, people, unclear } = current;
+  const addAgent = agent && !agents?.includes(agent);
+  return {
+    ...current.added === null && !unclear.includes("added") && { added: today },
+    ...current.updated === null && !unclear.includes("updated") && { updated: today },
+    ...current.types === null && !unclear.includes("Types") && { Types: [] },
+    ...!unclear.includes("Agent") && (agents === null || addAgent) && { Agent: agent ? [...(agents ?? []), agent] : [] },
+    ...people && { Author: [agent ? agentAuthor : who], Owner: who },
+    ...people && !people.reviewers?.length && !unclear.includes("Reviewer") && !unclear.includes("orbit_reviewers") && { Reviewer: [who] },
+  };
 }
 
 function contribution(desk: Desk, note: NoteAt, episode: Episode, head: string, current: YamlMap, about: About): string {
@@ -54,7 +62,7 @@ function contribution(desk: Desk, note: NoteAt, episode: Episode, head: string, 
   if (note.scheme === "seven" && context.workspace.kind === "team") {
     const authors = about.people?.authors ?? [];
     if (episode.fresh && !head) {
-      values = initial(note.scheme, updated, me);
+      values = initial(about, updated, me);
     } else if (!authors.includes(me) && !Object.hasOwn(current, "author") && !Object.hasOwn(current, "authors")) {
       const owner = about.people?.owner;
       const inherited = owner && Object.hasOwn(current, "orbit_author") && !Object.hasOwn(current, "Owner") && !Object.hasOwn(current, "orbit_owner");
@@ -133,7 +141,7 @@ export const credit: CreditPart = desk => {
         if (read.keys.some(key => grantsRights(key)) || current.unclear.some(key => grantsRights(key))) return [];
         const name = turn.by.agent && agentLabel(identity?.byline({ by: turn.by, device: context.device }).agent?.name);
         if (name === null || cert.valid() !== true) return [];
-        const values = initial(note.scheme, localDay(context.now()) as Day, turn.by.person, name);
+        const values = initial(current, localDay(context.now()) as Day, turn.by.person, name);
         const plan = desk.rules.set(note, values);
         if (plan.refused || plan.before === plan.after) return [];
         const after = editYaml(plan.after, []);

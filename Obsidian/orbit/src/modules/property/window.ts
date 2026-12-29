@@ -58,11 +58,11 @@ const Pages = component({
 }, () => {
   const from = state(0), size = 10;
   return ({ total, row }) => {
-    const at = from.value, end = Math.min(at + size, total);
+    const at = from.value < total ? from.value : 0, end = Math.min(at + size, total);
     return [
       ...Array.from({ length: end - at }, (_, i) => row(at + i)),
-      at > 0 && action(back, () => { from.value -= size; }),
-      end < total && action(more, () => { from.value += size; }),
+      at > 0 && action(back, () => { from.value = at - size; }),
+      end < total && action(more, () => { from.value = at + size; }),
     ];
   };
 });
@@ -111,7 +111,8 @@ const Sheet = component({
   const note = (path: string) => h(SettingItemRow, { key: path, name: asWritten(path), notes: [] },
     h(UnfoldingAction, { icon: "file-text", toward: "start", label: ["打开笔记", "Open note"], onPress: async () => { await ui.notes.show(path); screen.close(); } }));
   const offset = page.offset;
-  const grouped = (rows: Look["rows"] | Tidied["rows"], next: number | null, place: string, label: Words) => {
+  const grouped = (page: Look | Tidied, place: string, label: Words) => {
+    const { rows, next } = page, source = "choice" in page ? page.choice.look : page.run;
     const groups = new Map<string, { lines: Words[]; paths: string[] }>();
     for (const row of rows) {
       const lines = "why" in row ? [pair(reasons[row.why])] : details(row);
@@ -128,7 +129,7 @@ const Sheet = component({
       };
     });
     return [
-      folds.length > 0 && h(Disclosure, { key: place + offset.value, label, place, folds }),
+      folds.length > 0 && h(Disclosure, { key: `${place}:${source}:${offset.value}`, label, place, folds }),
       offset.value > 0 && action(back, () => readPage(offset.value - MOST)),
       next !== null && action(more, () => readPage(next)),
     ];
@@ -147,7 +148,7 @@ const Sheet = component({
       } }));
   };
   const preview = (found: Look) => {
-    const { choice, rows, next } = found, n = choice.notes, folder = choice.folder ?? "";
+    const { choice } = found, n = choice.notes, folder = choice.folder ?? "";
     const changed = page.folder.value.trim() !== folder;
     const act = changed ? action(["预览所选范围", "Preview selection"], look, true)
       : n ? h(Button, { label: fill(["整理 {n}", "Tidy {n}"], { n: notes(n) }), tone: "main", onPress: () => page.tidy(),
@@ -157,7 +158,7 @@ const Sheet = component({
       : fill(["已检查 {all}，没有要整理的属性。", "No properties to tidy in {all} checked."], { all: notes(found.notes) });
     return h(SettingSheet, { act }, intro(folder ? fill(["{folder}：{status}", "{folder}: {status}"], { folder, status }) : status),
       choices(page, found),
-      grouped(rows, next, "property.changes", ["会修改的笔记", "Notes that change"]),
+      grouped(found, "property.changes", ["会修改的笔记", "Notes that change"]),
       advanced());
   };
   async function readPage(after: number) {
@@ -166,13 +167,13 @@ const Sheet = component({
     else await page.next(after);
   }
   const result = (out: Tidied) => {
-    const { rows, next } = out, paused = interrupted(out);
+    const paused = interrupted(out);
     const act = paused ? action(["继续", "Go on"], () => page.resume(), true)
       : out.state === "undone" && !out.left ? action(["完成", "Done"], close, true)
       : action(out.state === "undone" ? ["重新尝试撤销", "Retry undo"] : undo, () => page.undo(), true);
     return h(SettingSheet, { act }, intro(fill(["{name}：{status}", "{name}: {status}"], { name: out.name, status: outcome(out) })),
       out.state === "writing" && action(undo, () => page.undo()),
-      grouped(rows, next, "property.unchanged", ["保持原样的笔记", "Notes left unchanged"]),
+      grouped(out, "property.unchanged", ["保持原样的笔记", "Notes left unchanged"]),
       !paused && advanced());
   };
   return () => {
