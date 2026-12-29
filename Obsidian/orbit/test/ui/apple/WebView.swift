@@ -27,7 +27,10 @@ struct WebView {
         if (window.appleErrors.length) return {errors: window.appleErrors};
         const test = import(location.origin + '/test/ui/apple/inspect.js').then(m => m.check(row, page));
         const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 6000));
-        return await Promise.race([test, timeout]).catch(e => ({errors: [String(e), String(e.stack), ...window.appleErrors]}));
+        return await Promise.race([test, timeout]).catch(e => {
+          window.appleErrors.push(String(e), String(e.stack));
+          return {errors: window.appleErrors};
+        });
         """
         let rows = try JSONSerialization.jsonObject(with: Data(args[3].utf8)) as! [[String: Any]]
         let config = WKWebViewConfiguration()

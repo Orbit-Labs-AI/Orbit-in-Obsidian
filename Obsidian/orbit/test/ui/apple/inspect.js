@@ -13,13 +13,16 @@ async function until(condition, label) {
 }
 
 async function prepare(page) {
-  for (const sheet of document.styleSheets) {
-    for (const rule of sheet.cssRules) {
-      if (!(rule instanceof CSSMediaRule)) continue;
-      if (rule.conditionText === "(hover: none)") rule.media.mediaText = "all";
-      if (rule.conditionText === "(hover: hover)") rule.media.mediaText = "not all";
+  const applyTouch = rules => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule) {
+        if (rule.conditionText === "(hover: none)") rule.media.mediaText = "all";
+        if (rule.conditionText === "(hover: hover)") rule.media.mediaText = "not all";
+      }
+      if (rule.cssRules) applyTouch(rule.cssRules);
     }
-  }
+  };
+  for (const sheet of document.styleSheets) applyTouch(sheet.cssRules);
   const global = { parts: "orbit", config: "orbit", board: "board", views: "board", detail: "detail", decision: "votes", graph: "graphPage", identity: "identity", export: "bench" }[page];
   if (global) await until(() => window[global], global);
   if (page === "parts") {
@@ -36,8 +39,6 @@ async function prepare(page) {
   if (page === "decision") {
     const { PAPER } = await import("../../modules/decision/page/paper.ts");
     const key = await votes.make(PAPER);
-    await votes.cast("p-marta", key, [0]);
-    await votes.cast("p-shen", key, [1]);
     await votes.open(key);
   }
   if (page === "config") {
@@ -54,7 +55,7 @@ async function prepare(page) {
     box.style.cssText = "max-width:680px;margin:0 auto;padding:16px";
     document.body.append(box);
     harness.renderTabPageInto(box, groups[0].rows.find(item => item.id === "notify"));
-    const toggle = '[data-row-id="notify.mentions"] .orbit-checkbox';
+    const toggle = '[data-row-id="notify.mentions"] .orbit-checkbox input';
     await until(() => document.querySelector(toggle), "mention setting");
     document.querySelector(toggle).click();
     await until(() => standin.values()["notify.mentions"] === false, "mention setting toggled");
@@ -81,9 +82,10 @@ export async function check(row, page) {
     input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", isComposing: true, keyCode: 229 }));
     input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "计划" }));
     if (!input.isConnected) errors.push("The input method's Escape closed the dialog");
-    input.value = row.theme === "light" ? "计划" : "计划表";
-    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: input.value }));
-    await until(() => document.body.innerText.includes(input.value + ".md"), "file preview");
+    input.select();
+    const title = "计划" + row.width + (row.theme === "light" ? "甲" : "乙");
+    if (!document.execCommand("insertText", false, title)) throw Error("Unable to insert a title");
+    await until(() => document.body.innerText.includes(title + ".md"), "file preview");
   }
   const root = document.querySelector(".orbit-dialog") ?? document.body;
   const controls = [...root.querySelectorAll("button, input, textarea, [role=button], select")].filter(el => el.getClientRects().length);
