@@ -234,7 +234,7 @@ export const pulls = collection({
 });
 /** Named by the gift to `activity.happened`: the news stand in Activity either way, and this says whether a notice tells them. */
 export const tellNews = setting({
-  id: "forge.pull-news", feature: "forge.alerts", type: flag(), normal: true, for: "person", level: "main", at: "notify/kinds", order: 60,
+  id: "forge.pull-news", agent: "may", feature: "forge.alerts", type: flag(), normal: true, for: "person", level: "main", at: "notify/kinds", order: 60,
   name: { zh: "GitHub 上的拉取请求有结果", en: "News of my pull requests on GitHub" }, what: { zh: "我的拉取请求已合并、已通过、被要求修改或检查失败。", en: "My pull request was merged or approved, changes were requested, or checks failed." },
   says: { on: { zh: "我的拉取请求有结果时，{通知我}。", en: "When something happens to my pull requests, {tell me}." }, off: { zh: "我的拉取请求有结果时，{不通知我}。", en: "When something happens to my pull requests, {don’t tell me}." } },
   words: [{ zh: "GitHub 拉取请求 合并 通过 检查失败 通知", en: "github pull request merged approved checks failed notice" }],
@@ -247,7 +247,7 @@ export const checkRequests = operation({
   writes: [writes(requests, { create: true, delete: true, fields: ["title", "author", "at"] }), writes(news, { create: true, delete: true }), writes(pulls, { create: true, delete: true, fields: ["state", "decision", "checks", "head", "looked"] })],
 });
 export const watchByItself = setting({
-  id: "forge.watch-by-itself", feature: "forge.alerts", type: flag(), normal: true, for: "device", level: "advanced",
+  id: "forge.watch-by-itself", agent: "may", feature: "forge.alerts", type: flag(), normal: true, for: "device", level: "advanced",
   name: { zh: "自动查看 GitHub 上待处理的事", en: "Look for what waits on GitHub" },
   what: { zh: "使用 Orbit 时最多每五分钟查询一次；关闭后只在打开 GitHub 或收件箱时查询。", en: "While you use Orbit, at most every five minutes. When off, only when you open GitHub or the inbox." },
   says: { on: { zh: "使用 Orbit 时，{自动查看} GitHub 上待处理的事。", en: "While I use Orbit, it {looks by itself} for what waits on GitHub." }, off: { zh: "GitHub 上待处理的事，{打开时才查看}。", en: "Orbit looks for what waits on GitHub {only when I open it}." } },
@@ -264,7 +264,7 @@ export const getAccount = operation({
 });
 /** `auto` takes the saved token, then gh, then Git. The two programs exist on a computer only; a phone connects with a token. */
 export const signInWith = setting({
-  id: "forge.auth-source", feature: "forge.settings",
+  id: "forge.auth-source", agent: "asks", feature: "forge.settings",
   type: one({ auto: { zh: "自动识别", en: "Auto-detect" }, token: { zh: "保存的访问令牌", en: "Saved access token" }, gh: { zh: "GitHub 命令行 (gh)", en: "GitHub CLI (gh)" }, git: { zh: "Git 钥匙串", en: "Git keychain" } }),
   normal: "auto", for: "device", level: "advanced", when: { device: "computer" },
   name: { zh: "GitHub 连接方式", en: "GitHub connection source" }, short: { zh: "连接方式", en: "Connects by" },
@@ -281,7 +281,7 @@ export const signInWith = setting({
 });
 /** A token belongs to the host it was typed for and is never sent to another one, whoever changes this setting. */
 export const hostAddress = setting({
-  id: "forge.api-address", feature: "forge.settings",
+  id: "forge.api-address", agent: "asks", feature: "forge.settings",
   type: { ...text(200), placeholder: { zh: "https://api.github.com", en: "https://api.github.com" } }, normal: "https://api.github.com", for: "device", level: "advanced",
   name: { zh: "GitHub API 地址", en: "GitHub API address" }, short: { zh: "地址", en: "Address" },
   what: { zh: "只有自建或企业版 GitHub 才需要改。", en: "Only for GitHub Enterprise or a server of your own." },

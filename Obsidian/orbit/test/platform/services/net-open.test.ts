@@ -101,7 +101,7 @@ for (const desktop of [true, false]) {
     assert.equal(reached, 0);
   });
 
-  test(`an answer that breaks off is never taken for a whole one and counts as sent ${where}`, async t => {
+  test(`an answer that breaks off is never taken for a whole one and counts as sent ${where}`, { tags: ["host.unknown-outcome"] }, async t => {
     const url = await serve(t, (req, res) => { if (req.url === "/mute") return void req.socket.destroy(); res.write("half"); setTimeout(() => res.destroy(), 20); });
     const { made, open } = await service(desktop);
     assert.partialDeepStrictEqual(await refused(open(url + "mute")), { code: "failed", sent: undefined });
@@ -280,7 +280,7 @@ test("a function is asked neither for an address that is refused nor after a sto
   assert.partialDeepStrictEqual(await refused(open(NOWHERE, stop.signal, { method: "POST", body })), { code: "stopped", sent: false });
 });
 
-test("only a request that found no connection says that nothing was sent", async t => {
+test("only a request that found no connection says that nothing was sent", { tags: ["host.unknown-outcome"] }, async t => {
   const { made, open } = await service(true);
   const closed = tcp.createServer().listen(0, "127.0.0.1");
   await once(closed, "listening");
@@ -298,7 +298,7 @@ test("only a request that found no connection says that nothing was sent", async
   assert.equal(made.stats.active, 0);
 });
 
-test("a second request on a connection that is already open counts as sent when it breaks", async t => {
+test("a second request on a connection that is already open counts as sent when it breaks", { tags: ["host.unknown-outcome"] }, async t => {
   let asked = 0;
   const url = await serve(t, (req, res) => { if (++asked === 1) res.end("first"); else req.socket.destroy(); });
   const { open } = await service(true);
@@ -307,7 +307,7 @@ test("a second request on a connection that is already open counts as sent when 
   assert.equal(asked, 2);
 });
 
-test("on a phone, where nobody learns whether a connection came about, a failure counts as sent", async () => {
+test("on a phone, where nobody learns whether a connection came about, a failure counts as sent", { tags: ["host.unknown-outcome"] }, async () => {
   const { open } = await service(false);
   assert.partialDeepStrictEqual(await refused(open(NOWHERE)), { code: "failed", sent: undefined });
 });

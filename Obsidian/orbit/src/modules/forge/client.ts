@@ -117,7 +117,6 @@ export class GitHub {
     this.#net = net;
     this.#wire = new Wire(ctx, net, token);
     this.#rejected = rejected;
-    ctx.signal.addEventListener("abort", this.#stop, { once: true });
   }
 
   get copies(): Snapshots {
@@ -151,10 +150,8 @@ export class GitHub {
     }
   }
 
-  #stop = () => this.end();
   end() {
     this.#closed = true;
-    this.#ctx.signal.removeEventListener("abort", this.#stop);
     this.clear();
   }
   clear() {
@@ -166,9 +163,9 @@ export class GitHub {
   }
 
   async verify(): Promise<{ login: string } | { problem: Problem }> {
-    if (this.#closed) return { problem: "signed-out" };
+    if (this.#closed || this.#ctx.signal.aborted) return { problem: "signed-out" };
     try {
-      const { data } = await this.#ctx.work.run({ signal: this.#life.signal }, caller => this.#ask(api + "/user", caller.signal));
+      const { data } = await this.#ctx.work.run({ signal: AbortSignal.any([this.#ctx.signal, this.#life.signal]) }, caller => this.#ask(api + "/user", caller.signal));
       const login = string(object(data).login, 100);
       if (!login || this.#closed) throw new Failure();
       return { login };
@@ -176,6 +173,7 @@ export class GitHub {
   }
 
   find(repo: string, number: number): Item | undefined {
+    if (this.#ctx.signal.aborted) return;
     const prefix = repo.toLowerCase() + "#";
     const detail = this.#copies.get(prefix + number), list = this.#copies.get(prefix + 0);
     const latest = list?.byNumber.get(number);
@@ -227,7 +225,7 @@ export class GitHub {
     const active = this.#running.get(key);
     if (active) return active.reading;
     const stop = new AbortController(), withdrawn = new Set<number>();
-    const signal = AbortSignal.any([this.#life.signal, stop.signal]), order = ++this.#serial;
+    const signal = AbortSignal.any([this.#ctx.signal, this.#life.signal, stop.signal]), order = ++this.#serial;
     const reading = this.#ctx.work.run({ signal }, caller => this.#load(repo, number, caller.signal, order, saved))
       .then((copy): Reading => {
         if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");

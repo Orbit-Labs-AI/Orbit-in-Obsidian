@@ -827,7 +827,7 @@ export class PageView extends View {
         });
         this.#stepComposer = composer;
         life.own(() => { if (this.#stepComposer === composer) this.#stepComposer = null; if (this.#restoredStep.peek() === step.id) this.#restoredStep.value = null; });
-        life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+        life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; }, text: () => composer.field.text }));
         composer.field.focus();
       } }),
       this.#restoredStep.value === step.id && this.hasDraft(slot) && sentence(words.draftStepActs, {
