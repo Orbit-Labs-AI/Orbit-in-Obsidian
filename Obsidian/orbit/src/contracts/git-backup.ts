@@ -81,8 +81,8 @@ export const gitTeamDestination = setting({
     some: { en: "The team backup repository fingerprint is {<text>}.", zh: "团队备份仓库的指纹是 {<text>}。" },
   },
   what: {
-    en: "Review Git setup to approve the team repository. Only its fingerprint is shared; an empty value stops team backup.",
-    zh: "请在 Git 设置中核对并批准团队仓库。只共享仓库指纹；清空后暂停团队备份。",
+    en: "Approving the repository in Git setup shares only its fingerprint; clearing it stops team backups.",
+    zh: "在 Git 设置中批准团队仓库后只会共享仓库指纹，清空指纹将暂停团队备份。",
   },
 });
 
