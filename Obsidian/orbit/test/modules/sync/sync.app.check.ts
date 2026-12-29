@@ -90,12 +90,12 @@ async function deletions() {
   const both = ["names.csv", "table.csv"];
   await Promise.all(both.map(name => rm(join(session.vault, name))));
   await hand.press("sync now", say("立即同步", "Sync now"));
-  await pageSays(say("这里删除的文件", "Files deleted here"));
+  await pageSays(say("这里删除或退回旧版的文件", "Files deleted or set back here"));
   await barSays(say("1 项等你决定", "1 for you to decide"));
   assert.equal(await hand.run(words => document.querySelector<HTMLElement>(".orbit-page")!.innerText.split(words).length - 1, "names.csv"), 0, "what is decided together isn't listed a second time");
   await pictures("deletions");
   await hand.press("restore", say("恢复文件", "Restore the files"));
-  await hand.until("the question is settled", words => !document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes(words), say("这里删除的文件", "Files deleted here"));
+  await hand.until("the question is settled", words => !document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes(words), say("这里删除或退回旧版的文件", "Files deleted or set back here"));
   for (const end = Date.now() + 5_000; both.some(name => !existsSync(join(session.vault, name))); await new Promise(done => setTimeout(done, 100))) assert.ok(Date.now() < end, "the files came back");
   assert.equal(await git(server, "ls-tree", "--name-only", "main"), ["Plan.md", ...both].join("\n"));
 }
