@@ -19,9 +19,10 @@ const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no no
 
 const thingOf = (key: Key): Handle["on"] => key.startsWith("file:") ? { to: "file", file: key as Key<"file"> } : { to: "item", item: key };
 const handle = (on: Handle["on"]): Handle => ({ on, seen: null, words: null, why: "here" });
-const hereOf = (comment: CommentKey, on: Key | null): readonly [Handle, ...Handle[]] => [handle({ to: "item", item: comment }), ...on ? [handle(thingOf(on))] : []];
+const hereOf = (comment: CommentKey, on: readonly (Key | null)[]): readonly [Handle, ...Handle[]] =>
+  [handle({ to: "item", item: comment }), ...on.flatMap(key => key === null ? [] : [handle(thingOf(key))])];
 
-const carry = (stay: Stay, on: () => Key | null, asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
+const carry = (stay: Stay, on: () => readonly (Key | null)[], asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
   const { asker, fileOf } = asks, comment = commentOf(key), press = asks.press(), at = new Date(asks.now()).toISOString();
   let left = false;
   const go = async (): Promise<Words | null> => {
@@ -29,7 +30,7 @@ const carry = (stay: Stay, on: () => Key | null, asks: Asks, write: (said: Said,
     if (asker) {
       const { to, dropped } = recipients(picks, parse(text), null, lapsed);
       const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(hereOf(comment, on()), names), answer: "reply", source: comment, at, signal: stay.signal, press, leave });
-      if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out.dropped);
+      if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out);
     }
     if (!left) await leave();
     return null;
@@ -48,10 +49,10 @@ export function draftedOn(stay: Pick<Stay, "all" | "me">, on: Key, same: (one: K
 
 export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => void, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { on }),
-  send: carry(stay, () => on, asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [on], asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
 });
 
 export const replyIn = (stay: Stay, thread: ThreadKey, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { reply: thread }),
-  send: carry(stay, () => stay.get(threads, thread)?.on ?? null, asks, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
+  send: carry(stay, () => [thread, stay.get(threads, thread)?.on ?? null], asks, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
 });

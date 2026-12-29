@@ -42,8 +42,8 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 ## For the program that does the work
 
-Give one item to the point `agent.drivers` with `agent: "alphaino"`. Without exactly one, the agent is unavailable.
+Give one item to the point `agent.drivers` with `agent: "alphaino"`. Without exactly one, the agent is unavailable. A program that reaches a model names the operation for it as `sends`, so that `as.may` answers by the rules of the agent; the person's own call starts it.
 
-1. `terms(request, as)` reads what is known on this device and calls no provider. `as` is the agent as a caller: it may only read, and it ends with the preview. It is asked for the offer and again at the click. `cannot("limit")` and the like refuse in words.
+1. `terms(request, as)` reads what is known on this device and calls no provider. `as` is the agent as a caller: it may only read, and it ends with the preview. It is asked for the offer and again at the click. `cannot("limit")` and the like refuse in words; with a sentence of its own, `cannot(code, says)`, the person reads that one.
 2. `handoff.as` is the same for the run and ends with it. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after 15 minutes, including across sleep; the deadline is checked again before the program starts and before a write is admitted.
 3. `handoff.publish(write)` is the only way to an answer, once for each run. `write` is called when the store has noted that the answer is being written, so a stop before that prevents it and a later one is refused. `write` ends when its outcome is certain, or refuses with `uncertain`. The end of `run` closes the handoff: a write already admitted keeps its 60-second grace, a later one is refused.

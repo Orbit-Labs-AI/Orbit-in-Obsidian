@@ -181,7 +181,13 @@ export class Asking implements Asker {
     let stop: Stopped | null = null;
     for (const [i, ask] of open.entries()) {
       const offered = offers[i]!, why = "cannot" in offered ? offered.cannot : around.shares(ask) ? null : "not-shared" as const;
-      if (why || "cannot" in offered) { stop ??= { stopped: why!, to: ask.to }; if (first) return stop; skipped.push({ ask, why: why! }); continue; }
+      if (why || "cannot" in offered) {
+        const says = "cannot" in offered && offered.says ? { says: offered.says } : {};
+        stop ??= { stopped: why!, to: ask.to, ...says };
+        if (first) return stop;
+        skipped.push({ ask, why: why!, ...says });
+        continue;
+      }
       const { person, agent } = ask.to, { device, pays, stays, starts, change } = offered.offer, tools = toolsOf(ask, around);
       can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, tools });
       targets.push({ kind: "agent", ownerId: person, agentId: agent }, ...tools.map(({ tool }) => ({ kind: "external-tool", toolId: tool }) as const));

@@ -69,7 +69,7 @@ export interface Offer {
   readonly starts: "at-once" | "after-his-yes" | { readonly at: string };
   readonly change: string;
 }
-export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk };
+export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk; readonly says?: Words };
 
 export type Known = "here" | "never" | "unsure";
 
@@ -266,8 +266,9 @@ export interface Stopped {
   readonly stopped: "leaving" | "sent" | "unsure" | "not-sent" | "dropped" | "no" | "closed" | "changed" | "other-person" | "not-shared" | "unusable" | CannotAsk;
   readonly to?: Ask["to"];
   readonly dropped?: Chosen["dropped"];
+  readonly says?: Words | undefined;
 }
-export interface Unasked { readonly ask: Ask; readonly why: string; readonly cause?: unknown }
+export interface Unasked { readonly ask: Ask; readonly why: string; readonly says?: Words | undefined; readonly cause?: unknown }
 export interface Outcome { readonly asked: readonly RequestKey[]; readonly open: readonly Unasked[] }
 export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[] }
 
@@ -288,7 +289,7 @@ export const stops = {
   unsure: { zh: "还在确认之前的发送结果，请稍后再试", en: "Orbit is still checking what was sent before; try again in a moment" },
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
   dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
-  changed: { zh: "原文已有变化，没有发送", en: "The passage changed; nothing was sent" },
+  changed: { zh: "原文或讨论已有变化，没有发送", en: "The passage or its discussion changed; nothing was sent" },
   "other-person": { zh: "这属于另一个人，没有发送", en: "This belongs to another person; nothing was sent" },
   "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发送", en: "This agent may not read the passage; nothing was sent" },
   unusable: { zh: "无法请求这个 Agent，没有发送", en: "This agent can’t be asked; nothing was sent" },

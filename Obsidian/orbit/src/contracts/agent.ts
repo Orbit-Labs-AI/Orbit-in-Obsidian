@@ -1,6 +1,6 @@
 import {
   agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
-  type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments } from "./comment.ts";
@@ -37,7 +37,8 @@ const other = {
   closed: { zh: "窗口已关闭，没有发送", en: "The window was closed; nothing was sent" },
 };
 
-export function whyNot(why: string, dropped: readonly { readonly text: string }[] = []): Words {
+export function whyNot(why: string, { dropped = [], says }: Pick<Stopped, "dropped" | "says"> = {}): Words {
+  if (says) return says;
   const said = { ...stops, ...refusals, ...other }[why as Stopped["stopped"] & keyof typeof stops] ?? stops.unusable, names = [...new Set(dropped.map(({ text }) => text))];
   return { zh: said.zh.replace("{names}", names.join("、")), en: said.en.replace("{names}", names.join(", ")) };
 }
@@ -63,7 +64,8 @@ export const reasons = {
   model: { zh: "模型服务出错，或连接中断", en: "The model provider reported an error, or the connection broke" },
   steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
   time: { zh: "超过时间上限", en: "It took longer than one run may take" },
-  changed: { zh: "提问之后，条件或 Agent 要读的内容有变化，没有发出任何内容", en: "The terms or what the agent was to read have changed since the question; nothing was sent" },
+  changed: { zh: "提问之后，条件或 Agent 可以读到的内容有变化，此后没有再发出任何内容", en: "The terms or what the agent may read have changed since the question; nothing was sent after that" },
+  rule: { zh: "有规则不允许把这个问题发给模型，此后没有再发出任何内容", en: "A rule doesn’t allow this question to go to a model; nothing was sent after that" },
   cut: { zh: "回答到了长度上限，没有写完", en: "The answer reached its longest length before it was finished" },
   "no-answer": { zh: "Agent 结束了，但没有给出回答", en: "The agent ended without an answer" },
   "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
@@ -167,7 +169,9 @@ export interface Driver {
   terms(request: NewRequest, as: Speaker): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
-export const drivers = point<{ readonly agent: string }, Driver>({
+/** `sends`: the operation by which the driver reaches a model. The rules of the agent are asked about it as well as those of the person, who starts it. */
+export interface DriverData { readonly agent: string; readonly sends?: AnyOperation }
+export const drivers = point<DriverData, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
@@ -233,8 +237,8 @@ const ofKernel: Readonly<Record<string, CannotAsk | "plan-changed">> = {
   "plan-changed": "plan-changed", off: "off", unknown: "unavailable", failed: "unavailable", "too-long": "unavailable",
 };
 const isBusy = (error: unknown): boolean => error instanceof Refusal && error.code === "stale";
-const codeOf = (error: unknown): CannotAsk | "plan-changed" | null =>
-  error instanceof Refusal ? (error.detail as { readonly cannot?: CannotAsk } | null)?.cannot ?? ofKernel[error.code] ?? null : null;
+const isOwn = (error: unknown): error is Refusal & { readonly detail: { readonly cannot: CannotAsk } } => error instanceof Refusal && !!(error.detail as { readonly cannot?: CannotAsk } | null)?.cannot;
+const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => isOwn(error) ? error.detail.cannot : error instanceof Refusal ? ofKernel[error.code] ?? null : null;
 
 export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: () => Gesture | undefined): Requests {
   stay.live(requests, {}, () => undefined);
@@ -247,7 +251,11 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: (
   };
   const offer: Requests["offer"] = async request => {
     try { const { out, plan } = await stay.call(createRequest, request, { dry: true }); return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" }; }
-    catch (error) { const code = codeOf(error); if (!code || code === "plan-changed") throw error; return { cannot: code }; }
+    catch (error) {
+      const code = codeOf(error), known = refusals[code as keyof typeof refusals] as Words | undefined;
+      if (!code || code === "plan-changed") throw error;
+      return { cannot: code, ...(isOwn(error) && error.says !== known && { says: error.says }) };
+    }
   };
   return {
     offer,

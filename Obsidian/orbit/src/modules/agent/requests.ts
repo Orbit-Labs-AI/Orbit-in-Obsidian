@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
@@ -34,7 +34,7 @@ export class Runs {
   readonly #begun = new Set<string>();
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
-  #drivers: readonly Item<{ readonly agent: string }, Driver>[] = [];
+  #drivers: readonly Item<DriverData, Driver>[] = [];
   #live: Run | undefined;
 
   constructor(context: Context, session: string) { this.#context = context; this.session = session; }
@@ -69,17 +69,20 @@ export class Runs {
     const driver = await this.#only().load();
     const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal)));
     keepsWish(request, terms);
-    this.#context.work.after(LONGEST, "sent", () => this.#sent.clear());
+    this.#forgetLater();
     return terms;
   }
+  /** Apart from `terms`, whose scope would keep the question in memory for as long as this waits. */
+  #forgetLater(): void { this.#context.work.after(LONGEST, "sent", () => this.#sent.clear()); }
 
   #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal): Speaker {
+    const { sends } = this.#only().data;
     return this.#context.use(agentEntry).open({
-      agent, from, signal, bounds: ({ operation }) => operation.does === "read" ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
+      agent, from, signal, bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
   }
 
-  #only(): Item<{ readonly agent: string }, Driver> {
+  #only(): Item<DriverData, Driver> {
     const [one, more] = this.#drivers;
     if (!one || more) throw cannot("unavailable");
     return one;

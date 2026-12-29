@@ -199,10 +199,10 @@ export class Waiting {
         key, asker: me, words: said, names, to: recipients(picks, tree, null, []).to, dropped: [], about: aboutOf([here], names), answer: "below", source: null, at, signal, press,
         leave: async () => undefined,
       });
-      if ("stopped" in out) return all(whyNot(out.stopped));
+      if ("stopped" in out) return all(whyNot(out.stopped, out));
       if (!out.open.length) return new Map();
       const left = await asker.discard(key);
-      return new Map(out.open.map(({ ask, why }) => [addressKey(ask.to), { says: whyNot(left ? "unsure" : why === "unsure" ? "unavailable" : why), isSure: !left }]));
+      return new Map(out.open.map(({ ask, why, says }) => [addressKey(ask.to), { says: left ? whyNot("unsure") : whyNot(why === "unsure" ? "unavailable" : why, { says }), isSure: !left }]));
     } catch (error) {
       if (!(error instanceof Refusal)) this.#ground.report(error);
       const left = await asker.discard(key).catch(() => ({ stopped: "unsure" as const }));
