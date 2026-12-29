@@ -117,6 +117,8 @@ export interface Matter {
   readonly group: string;
   /** A mention or something given to him always gets a banner of its own. */
   readonly single: boolean;
+  readonly agent?: string;
+  readonly report?: boolean;
   /** Without an item, a press opens the inbox. */
   readonly item: Key | null;
   readonly title: string;
@@ -250,7 +252,6 @@ export const toBuild = {
       "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
     ] })],
   },
-  pace: { settings: [groupMinutes, quietHours] },
 } as const;
 
 export const notifyModule = contract({
@@ -259,7 +260,7 @@ export const notifyModule = contract({
   alarms: true, uses: [banners],
   collections: [here, told],
   operations: { rememberTold, withdrawTold },
-  settings: [agents, comments, decisions, edits, mentions, reviews, systemBanners, tasks],
+  settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
   gives: [mobileBanners],
   skill: {
     zh: "使用者没有收到横幅时，先请他查看收件箱和设备上的横幅设置。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",

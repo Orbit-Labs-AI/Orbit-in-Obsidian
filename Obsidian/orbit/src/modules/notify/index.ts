@@ -2,12 +2,13 @@ import { reminded } from "../../contracts/calendar.ts";
 import { showing } from "../../contracts/detail.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { edits, groupMinutes, here, limits, notifyModule, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
+import { groupMinutes, here, limits, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
+import { pace, restUntil } from "./pace.ts";
 import { messages, refusal, tell } from "./tell.ts";
 
 export default implement(notifyModule, context => {
@@ -19,6 +20,8 @@ export default implement(notifyModule, context => {
   let ready = false, blocked: string | undefined;
   const schedule = () => context.work.once("tell", "soon", deliver, context.own);
   const news = followNews(context, schedule);
+  let resting: string | null = null;
+  context.settings([groupMinutes, quietHours, systemBanners], schedule);
   context.items(identityReads, items => { identity = items[0]?.code; });
   context.items(waiting, items => { sources = items; });
   context.hear(showing, ({ item, open: shown }) => { if (shown) open.add(item); else open.delete(item); });
@@ -63,29 +66,25 @@ export default implement(notifyModule, context => {
     }
     if (daily) consider(daily, false);
     if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
-    const activity = news(), now = context.now();
-    const inInbox = new Set(entries.map(row => digest(row.item)));
-    if (activity.matters.length) {
-      const since = now - context.setting(groupMinutes) * 60_000;
+    const activity = news(), now = context.now(), minutes = context.setting(groupMinutes);
+    const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();
+    if (fresh.length || activity.matters.length) {
+      const since = now - minutes * 60_000;
       for (const receipt of context.own.all(told)) {
-        if (receipt.inboxItem && receipt.at && Date.parse(receipt.at) >= since) inInbox.add(receipt.inboxItem);
+        if (!receipt.at || Date.parse(receipt.at) > now) continue;
+        if (receipt.inboxItem && Date.parse(receipt.at) >= since) inInbox.add(receipt.inboxItem);
+        if ((recent.get(receipt.group) ?? "") < receipt.at) recent.set(receipt.group, receipt.at);
       }
     }
-    let pause = Infinity;
-    for (const one of activity.matters) {
-      if (context.own.get(told, one.matter)) continue;
-      const skip = !known.has(one.source) || !!one.item && inInbox.has(digest(one.item));
-      if (!skip && one.kind === edits) {
-        const at = Date.parse(one.from) + limits.gatherSeconds * 1000;
-        if (at > now && at <= now + limits.gatherSeconds * 1000) {
-          pause = Math.min(pause, at);
-          continue;
-        }
-      }
-      consider(one, skip);
-    }
-    if (pause !== Infinity) context.work.after(pause - now, "edits", schedule, context.own);
-    else context.work.forget("edits");
+    for (const one of activity.matters) consider(one, !known.has(one.source) || !!one.item && inInbox.has(digest(one.item)));
+    const rest = restUntil(context.setting(quietHours), new Date(now));
+    const plan = pace(fresh, key => recent.get(key), new Date(now).toISOString(), {
+      minutes, rest: rest ?? (resting && Date.parse(resting) <= now ? resting : null),
+    });
+    resting = rest;
+    if (plan.next) context.work.after(Date.parse(plan.next) - now, "next", schedule, context.own);
+    else context.work.forget("next");
+    quiet.push(...plan.quiet);
     for (const source of activity.sources) known.add(source);
     const added = known.size !== (state?.sources?.length ?? 0) || ready && !state?.sources;
     for (let i = 0; i < quiet.length; i += limits.atOnce) await caller.call(rememberTold, {
@@ -93,22 +92,26 @@ export default implement(notifyModule, context => {
     });
     if (added) await caller.call(rememberTold, { told: [], sources: [...known] });
     if (!front && blocked && blocked === system?.state) return;
-    if (fresh.length && state?.refused && !front) {
+    if (plan.banners.length && state?.refused && !front) {
       blocked = undefined;
       await caller.call(rememberTold, { told: [], refused: false });
     }
-    for (const one of fresh) {
-      const { matter, group } = one;
-      const entry = byMatter.get(matter);
-      await caller.call(rememberTold, { told: [{ matter, group, ...(entry && { inboxItem: digest(entry.item) }) }] });
+    for (const batch of plan.banners) {
+      const entry = batch.length === 1 ? byMatter.get(batch[0]!.matter) : undefined;
+      const receipts = batch.map(({ matter, group }) => {
+        const waiting = byMatter.get(matter);
+        return { matter, group, ...(waiting && { inboxItem: digest(waiting.item) }) };
+      });
+      await caller.call(rememberTold, { told: receipts });
       if (context.signal.aborted) return;
       const source = entry && sources.find(item => item.id === entry.source);
-      if (await tell(track, context, ui, front ? undefined : system, mode === "text", [one], async () => {
+      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, async () => {
         if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
       })) continue;
       if (context.signal.aborted) return;
       blocked = system?.state;
-      await caller.call(withdrawTold, { back: [matter] }, { expect: context.own.get(told, matter)!.$.revision });
+      const back = receipts.map(one => one.matter);
+      await caller.call(withdrawTold, { back }, { expect: back.map(key => context.own.get(told, key)!.$.revision) });
       await caller.call(rememberTold, { told: [], refused: true });
       refusal(track, ui);
       break;

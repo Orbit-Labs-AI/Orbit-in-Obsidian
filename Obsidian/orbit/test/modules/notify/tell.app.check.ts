@@ -29,8 +29,13 @@ const call = (id: string, input: object, agent = false) => hand.run(async (id, i
 const front = (value: boolean) => hand.run(value => { (window as any).inFront = value; }, value);
 const notices = () => hand.run(() => (window as any).notes.map((note: any) => [note.title, note.options.body]));
 const answer = async (item: string, text: string) => {
+  await hand.run(() => { const w = window as any; w.previous = w.notes.length; });
   const result = await call("comment.create", { on: { item }, text }, true);
   assert.deepEqual(await settle(), []);
+  await hand.until("the answer was processed", () => {
+    const w = window as any, orbit = w.app.plugins.plugins.orbit.running.orbit;
+    return orbit.problems.length || w.inFront || w.Notification.permission !== "granted" || w.notes.length > w.previous;
+  });
   return result;
 };
 await walk(session, hand, "notify", ready, [["Inbox, foreground toast, background submissions, click and restart", async () => {
@@ -83,6 +88,7 @@ await walk(session, hand, "notify", ready, [["Inbox, foreground toast, backgroun
   await hand.run(() => { (window as any).Notification.permission = "denied"; });
   await answer(file, "Try again later");
   assert.equal((await notices()).length, 2);
+  await hand.until("the reason for refusal", () => document.body.innerText.includes("showed no banner"));
   await hand.picture("denied");
   await hand.run(() => { (window as any).Notification.permission = "granted"; });
   await restart();

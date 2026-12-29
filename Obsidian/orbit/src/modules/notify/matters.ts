@@ -18,6 +18,7 @@ export function waitingMatter(context: Context, one: Listed, identity?: Identity
     matter: `matter:${digest(JSON.stringify([source, entry, round, until]))}`, source,
     kind: context.workspace.kind === "solo" ? rule.alone : rule.team,
     group: digest(JSON.stringify([item, from?.person, from?.agent])),
+    ...(from?.agent && { agent: digest(JSON.stringify([from.person, from.agent])), report: one.kind === "accept" || one.kind === "message" }),
     single: one.kind === "mention" || one.kind === "assigned", item,
     title: rule.title === "name" ? one.title : where,
     says: context.say(rule.says, { who, where, title: one.title }),
