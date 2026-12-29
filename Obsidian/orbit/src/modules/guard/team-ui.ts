@@ -27,14 +27,14 @@ const teamLines: Lines = (stay, show) => {
     stop = stay.answer(teamGuardStatus, {}, s => {
       const lines: Line[] = [];
       if (!s.verified) lines.push({ kind: "todo", id: "unverified", says: handOverMaintainers.refuses.unverified });
-      if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to review them." } });
+      if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
       const people = s.maintainers.join(", ");
       lines.push({ kind: "item", id: "maintainers", name: roster, ...people && { beside: { zh: people, en: people } },
         acts: admin(s, stay) ? [{ opens: handOverDialog, name: handOverDialog.name, icon: handOverDialog.icon }] : [] });
       const n = s.protection.paths.length;
       lines.push({ kind: "item", id: "paths", name: protectedPathsDialog.name,
         beside: s.fallbackActive ? fallback : s.protection.topLevel
-          ? { zh: `${n} 条路径及一级文件夹`, en: `${n} paths and top-level folders` } : { zh: `${n} 条路径`, en: `Paths: ${n}` },
+          ? { zh: `${n} 条路径及一级文件夹`, en: `${n === 1 ? "1 path" : `${n} paths`} and top-level folders` } : { zh: `${n} 条路径`, en: `Paths: ${n}` },
         acts: verified(s) ? [{ opens: protectedPathsDialog, name: { zh: "编辑规则", en: "Edit rules" }, icon: "pencil" }] : [] });
       const available = git(stay);
       lines.push({ kind: "item", id: "signatures", name: signersDialog.name,
@@ -61,7 +61,7 @@ const handOver: Draw = (screen, stay) => {
     const save = async ({ event }: From) => {
       const { out: now } = await stay.call(teamGuardStatus, {});
       if (!admin(now, stay) || !initial || JSON.stringify(now.maintainers) !== JSON.stringify(initial.maintainers))
-        throw new Refusal("changed", { zh: "维护者名单已更改，请重新打开核对。", en: "The roster changed. Reopen it to review the current list." });
+        throw new Refusal("changed", { zh: "维护者名单已修改，请重新打开核对。", en: "The roster changed. Reopen it to check the current list." });
       const next = chosen.peek();
       await stay.call(handOverMaintainers, {
         add: next.filter(id => !now.maintainers.includes(id)), remove: now.maintainers.filter(id => !next.includes(id)),
@@ -144,7 +144,7 @@ const paths: Draw = (screen, stay) => {
       return h(Page, { title },
         s.fallbackActive && h(AlertBar, { tone: "warn", text: pair(fallback) }),
         error.value && h(AlertBar, { tone: "crit", text: error.value }),
-        h(Switch, { label: ["仅维护者可更改一级文件夹", "Restrict top-level folders to maintainers"], on: state(p.topLevel), onChange: topLevel => save({ topLevel }) }),
+        h(Switch, { label: ["仅维护者可修改一级文件夹", "Restrict top-level folders to maintainers"], on: state(p.topLevel), onChange: topLevel => save({ topLevel }) }),
         git(stay) && h(Switch, { label: ["在 Git 提交前检查保护规则", "Check protection before Git commits"], on: state(p.gitHook), onChange: gitHook => save({ gitHook }) }),
         edit("paths", ["仅维护者可修改的路径", "Paths only maintainers can edit"], p.paths),
         edit("allow", ["例外路径（支持 {login} 和 {person}）", "Exceptions (supports {login} and {person})"], p.allow));
@@ -160,7 +160,7 @@ const signers: Draw = (screen, stay) => {
       const label: Words = [pinSignersOp.says(input, "zh", String), pinSignersOp.says(input, "en", String)];
       return { id: input.action, label, icon: "key-round", onPress: confirm({
         title: label, items, says: input.action === "clear"
-          ? ["此设备将不再固定当前的密钥指纹。", "This device will stop pinning these fingerprints."]
+          ? ["这台设备将不再固定当前的密钥指纹。", "This device will stop pinning these fingerprints."]
           : ["请先通过其他渠道向维护者核对完整指纹。", "Verify the full fingerprints with a maintainer through another channel first."],
         act: { label, onPress: async ({ event }) => {
           await stay.call(pinSignersOp, input, { press: screen.pressed(event) });
@@ -175,7 +175,7 @@ const signers: Draw = (screen, stay) => {
       const rows = s.candidates.flatMap(c => c.fingerprints.map(fingerprint => ({ c, fingerprint })));
       return h(Page, { title },
         h(SettingIntro, { text: pair(signerStates[s.state]), lead: true }),
-        s.signing.unavailable && h(AlertBar, { tone: "warn", text: ["此设备暂时无法签名。", "Signing is unavailable on this device."] }),
+        s.signing.unavailable && h(AlertBar, { tone: "warn", text: ["这台设备暂时无法签名。", "Signing is unavailable on this device."] }),
         !!s.pinned?.fingerprints.length && h(SettingIntro, { text: asWritten(s.pinned.fingerprints.join(" · ")) }),
         rows.length > 0 && list({
           label: ["候选签名密钥", "Candidate signing keys"], place: "guard.candidates", rows,
