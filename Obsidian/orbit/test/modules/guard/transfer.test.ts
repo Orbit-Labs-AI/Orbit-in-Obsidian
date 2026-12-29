@@ -19,7 +19,7 @@ import { modules } from "../../../src/modules/index.ts";
 import { DeviceFolder } from "../../kit/transfer/delivery.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { stubIdentityModule, verifiedGit } from "./team-fixtures.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 
 const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>

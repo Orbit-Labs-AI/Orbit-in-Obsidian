@@ -15,7 +15,7 @@ import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { Device } from "../../kit/world/world.ts";
 import { fakeGuardGit, stubIdentityModule } from "./team-fixtures.ts";
 

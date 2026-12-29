@@ -1001,6 +1001,11 @@ export function closeDialogs(ground: Ground, reason: Reason = "closed"): void {
   for (const layer of [...stack.layers].reverse()) if (layer.kind === "dialog" && layer.open) layer.close(reason);
 }
 
+/** Tells whoever watches what stands in front of the views in this window that something of ours came, went or changed beside the layers, such as an open card beside a note. */
+export function frontsChanged(ground: Ground): void {
+  stacks.get(ground.host)?.get(ground.win.peek())?.notify();
+}
+
 /** Calls `onChange` whenever a layer joins or leaves this window. */
 export function watchLayers(ground: Ground, owner: Life, onChange: () => void): End {
   if (owner.ended) return () => {};
