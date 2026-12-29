@@ -55,7 +55,7 @@ The human contributor who opens the pull request answers for every line: review 
 ## Review and merge
 
 1. Open a pull request against `next` using the [pull request template](.github/pull_request_template.md).
-2. Confirm the `Verify` check passes. Maintainers can add the `ci: cross-platform` label when Windows and macOS verification is needed.
+2. Confirm the `Verify` check passes. For a non-draft pull request, maintainers can add `state: ready` and then `ci: cross-platform` when Windows and macOS verification is needed.
 3. Wait for review. Our target is an initial triage or review response within 7 days, though changes touching storage, migrations, sync, deletion, permissions, privacy, outbound requests, or dependencies take longer and require closer inspection.
 4. Keep commits clean without force-pushing after review begins. Maintainers merge with a merge commit once checks and review are complete, and you may delete your topic branch afterward.
 

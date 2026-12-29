@@ -44,17 +44,17 @@
 
 ## 持续集成
 
-向 `next` 提交拉取请求会触发 `.github/workflows/verify.yml`：
+发布流程每半小时最多将 `ci/next` 分支推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上尚未结束的旧运行；若检出时该提交已与 `next` 不符，则跳过这次过期的运行。每次运行将插件包测试分为四组；`Verify` 核对四份 `round.json` 报告是否对应同一提交，如有文件遗漏或重复则检查失败。首次运行还会覆盖现有旧版插件套件的完整基线，此后根据自上次 `ci/next` 提交以来的全部改动选择旧版测试。
 
-- `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，执行提交范围检查、拉取请求标题检查、文档、注册表、边界、体积预算与可复现构建，并输出 `test_groups`、`test_mode` 和 `windows_checks`。
-- `Tests (<group>)` 在 `test_mode` 为 `full` 或 `changed` 时依据 `test_groups` 并行运行所选插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）。
-- 当 `windows_checks` 为 `true` 或添加 `ci: cross-platform` 标签时，`windows` 在 `windows-latest` 上运行定向 Windows 检查。
-- 维护者添加 `ci: cross-platform` 标签后，`cross-platform` 在 `macos-latest` 上运行。
-- `Verify` 汇总所有必选任务结果。新的推送会自动取消过时的运行。
+- `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，检查提交范围、文档、注册表、边界、体积预算与可复现构建，并写入 `test_groups`、`test_mode` 和 `windows_checks` 输出。
+- 当 `test_mode` 为 `full` 时，`Tests (<group>)` 依据 `test_groups` 并行运行四个 Linux 测试部分（`1`、`2`、`3`、`4`）。
+- `Verify` 汇总所有必选任务结果。
+
+每个检查通过的安装包只会推进一次 `ci/package` 分支，用于构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml` 运行 Windows 版 Obsidian 应用检查。
+
+对于面向 `next` 的非草稿拉取请求，请先添加 `state: ready`，再添加 `ci: cross-platform` 以触发 `Verify`：`Fast checks`、所选插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）、在 `windows-latest` 上运行的 `windows`，以及在 `macos-latest` 上运行的 `cross-platform`。向主题分支推送普通提交、修改标题或正文、切换草稿状态或添加其他标签都不会触发这些检查；若在 `state: ready` 之前先添加 `ci: cross-platform`，也不会触发检查。改动后如需重新检查，请先移除再重新添加 `ci: cross-platform`。
 
 在拉取最新 `next` 后的干净主题分支上，可用 `node scripts/ci.mjs origin/next` 在本地预览相同检查。设置环境变量 `PR_TITLE` 可校验拟用标题。
-
-另一条工作流（`.github/workflows/windows-app.yml`）在手动触发或改动对应工作流与测试文件时，于 Windows 版 Obsidian 中验证插件。
 
 截至 2026-12-29，免费组织在 [GitHub Actions 共享额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions) 下每月有 12 美元。标准 Linux、Windows 和 macOS 运行器每分钟分别消耗 0.006、0.010 和 0.062 美元。按单任务 6 分钟上限计算，200 次 Linux 任务消耗 7.20 美元，5 对额外的 Windows 与 macOS 任务消耗 2.16 美元，剩余 2.64 美元。请将付费 Actions 预算保持为 0 并禁止超额支出，仅在涉及跨平台行为时添加 `ci: cross-platform` 标签。
 

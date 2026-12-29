@@ -4,7 +4,7 @@ import { hash } from "node:crypto";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
 import { checkRange, checkTitle } from "./repo-check.mjs";
 import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
@@ -13,9 +13,32 @@ const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
 
+export function testAnnotations(output) {
+  const annotations = new Set();
+  const lines = stripVTControlCharacters(output).replaceAll("\\", "/");
+  for (const [, path, line, col] of lines.matchAll(/^test at ((?:test|Obsidian|scripts)\/[\w./ -]+):([1-9]\d*):([1-9]\d*)\r?$/gm)) {
+    if (path.split("/").includes("..")) continue;
+    const file = path.startsWith("test/") ? "Obsidian/orbit/" + path : path;
+    annotations.add(`::error file=${file},line=${line},col=${col}::Test failed at ${file}:${line}`);
+  }
+  return [...annotations];
+}
+
 function run(program, ...args) {
   console.log(">", program, ...args);
-  execFileSync(program, args, { stdio: "inherit", timeout: 300000 });
+  const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "test:changed", "--test"].includes(arg));
+  const options = { timeout: 300000, stdio: "inherit" };
+  if (!hostedTest) return execFileSync(program, args, options);
+  try {
+    const output = execFileSync(program, args, { ...options, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 });
+    process.stdout.write(output);
+  } catch (error) {
+    if (error.stdout) {
+      process.stdout.write(error.stdout);
+      for (const annotation of testAnnotations(error.stdout.toString())) console.error(annotation);
+    }
+    throw error;
+  }
 }
 
 function npm(...args) {
@@ -171,6 +194,12 @@ export function verify(ref, io = {}) {
   const log = io.log ?? console.log;
   const execPath = io.execPath ?? process.execPath;
   const selectAffected = io.selectPackageTests ?? (base => discoverAffectedPackageTests(base, execPath));
+  const push = env.GITHUB_EVENT_NAME === "push";
+  const baseline = push && /^0{40}$/.test(ref);
+  const changeBase = () => {
+    if (!push) return execGit("merge-base", ref, "HEAD").trim();
+    return baseline ? "HEAD^1" : ref;
+  };
   const phase = io.phase ?? "all";
   const group = io.group ?? null;
   const mode = io.mode ?? "full";
@@ -180,6 +209,15 @@ export function verify(ref, io = {}) {
 
   if (!["all", "fast", "changed", "windows", "daily", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
+  }
+
+  if (push && phase === "fast" && env.GITHUB_REF === "refs/heads/ci/next") {
+    const newest = execGit("rev-parse", "--verify", "refs/remotes/origin/next").trim();
+    if (newest !== execGit("rev-parse", "HEAD").trim()) {
+      log("A newer next has superseded this marker; no checks started.");
+      writeOutput("stale", "true");
+      return;
+    }
   }
 
   if (phase === "group") {
@@ -192,7 +230,7 @@ export function verify(ref, io = {}) {
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
     let pool;
     if (mode === "changed") {
-      const base = execGit("merge-base", ref, "HEAD").trim();
+      const base = changeBase();
       const files = names(execGit("ls-files", "-z"));
       const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
       const job = plan(files, changed, read);
@@ -229,7 +267,7 @@ export function verify(ref, io = {}) {
     return;
   }
 
-  const base = execGit("merge-base", ref, "HEAD").trim();
+  const base = changeBase();
   const files = names(execGit("ls-files", "-z"));
   const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
 
@@ -283,13 +321,17 @@ export function verify(ref, io = {}) {
     return;
   }
 
-  const headRef = env.PR_HEAD || "HEAD";
-  const rangeBase = headRef === "HEAD" ? base : execGit("merge-base", ref, headRef).trim();
-  verifyTitle(env.PR_TITLE ?? execGit("log", "-1", "--no-merges", "--format=%s").trim());
-  verifyRange(rangeBase, headRef);
+  if (push) {
+    verifyRange(base, "HEAD");
+  } else {
+    const headRef = env.PR_HEAD || "HEAD";
+    const rangeBase = headRef === "HEAD" ? base : execGit("merge-base", ref, headRef).trim();
+    verifyTitle(env.PR_TITLE ?? execGit("log", "-1", "--no-merges", "--format=%s").trim());
+    verifyRange(rangeBase, headRef);
+  }
   const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
   verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
-  const job = plan(files, changed, read);
+  const job = plan(files, changed, read, { baseline });
   log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
   if (job.docs) log("Documentation: npm run check:docs");
   if (job.registry) log("Registry: npm run check:registry");
@@ -355,7 +397,7 @@ export function verify(ref, io = {}) {
   if (phase === "fast") {
     writeOutput("test_groups", JSON.stringify(testGroups));
     writeOutput("test_mode", testMode);
-    writeOutput("windows_checks", job.windowsChecks ? "true" : "false");
+    writeOutput("windows_checks", !push && job.windowsChecks ? "true" : "false");
   }
 }
 

@@ -128,7 +128,7 @@ function createImportFinder(files, changed, tests, reads) {
   };
 }
 
-export function plan(files, changed, reads = () => "") {
+export function plan(files, changed, reads = () => "", { baseline = false } = {}) {
   const fileSet = new Set(files);
   const root = fileSet.has("package.json");
   const runner = files.find(file => legacySuite.test(file));
@@ -142,7 +142,7 @@ export function plan(files, changed, reads = () => "") {
   const tsRoots = files.filter(file => file.endsWith("/tsconfig.json")).map(file => file.slice(0, file.lastIndexOf("/") + 1));
   const unified = file => root && tsRoots.some(dir => file.startsWith(dir));
   const tests = files.filter(file => testFile.test(file) && !unified(file));
-  const selected = new Set(changed.filter(file => tests.includes(file)));
+  const selected = new Set(baseline ? tests : changed.filter(file => tests.includes(file)));
   const reasons = [];
   const select = (reason, match) => {
     const found = tests.filter(file => match(file));
@@ -153,10 +153,10 @@ export function plan(files, changed, reads = () => "") {
   const importers = createImportFinder(files, changed, tests, reads);
   const policy = changed.some(file => infra.test(file));
   const documents = changed.some(file => docs.test(file));
-  const self = changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
+  const self = baseline || changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
   const unifiedControl = file =>
     fullTestTrigger.test(file) || tsRoots.some(dir => file.startsWith(dir + "scripts/") || file === dir + "package.json");
-  const fullTests = root && changed.some(unifiedControl);
+  const fullTests = root && (baseline || changed.some(unifiedControl));
   const product = changed.filter(file => !docs.test(file) && !infra.test(file) && file !== "LICENSE");
   if (policy) select("repository automation", file => file.startsWith("scripts/"));
   const checkDocs = documents || self || product.length > 0;

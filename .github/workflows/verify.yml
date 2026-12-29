@@ -1,19 +1,29 @@
-name: Pull request checks
+name: Integration checks
 
 on:
+  push:
+    branches: [ci/next]
   pull_request:
     branches: [next]
-    types: [opened, reopened, synchronize, edited, ready_for_review, labeled]
+    types: [labeled]
 
 permissions:
   contents: read
 
+env:
+  PR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
+  PR_TITLE: ${{ github.event.pull_request.title }}
+
 concurrency:
   group: >-
-    verify-${{ github.event.pull_request.number }}-${{
-      ((github.event.action == 'labeled' && github.event.label.name != 'ci: cross-platform')
-        || (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base))
-      && format('noop-{0}', github.run_id) || 'pr'
+    verify-${{
+      ((github.event_name == 'push' && !github.event.deleted && !github.event.forced)
+      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
+          && github.event.label.name == 'ci: cross-platform'
+          && !github.event.pull_request.draft
+          && contains(github.event.pull_request.labels.*.name, 'state: ready')))
+      && github.ref || format('noop-{0}', github.run_id)
     }}
   cancel-in-progress: true
 
@@ -21,14 +31,18 @@ jobs:
   fast:
     name: Fast checks
     if: >-
-      (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
-      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
+      (github.event_name == 'push' && !github.event.deleted && !github.event.forced)
+      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
+          && github.event.label.name == 'ci: cross-platform'
+          && !github.event.pull_request.draft
+          && contains(github.event.pull_request.labels.*.name, 'state: ready'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
       test_groups: ${{ steps.check.outputs.test_groups }}
       test_mode: ${{ steps.check.outputs.test_mode }}
       windows_checks: ${{ steps.check.outputs.windows_checks }}
+      stale: ${{ steps.check.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,10 +54,6 @@ jobs:
           package-manager-cache: false
       - id: check
         name: Check this change
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs --phase fast
 
   package-tests:
@@ -67,7 +77,6 @@ jobs:
           package-manager-cache: false
       - name: Run package test group
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           CI_TEST_GROUP: ${{ matrix.group }}
           CI_TEST_MODE: ${{ needs.fast.outputs.test_mode }}
         run: node scripts/ci.mjs --phase group
@@ -76,11 +85,7 @@ jobs:
     name: Windows
     needs: [fast]
     if: >-
-      needs.fast.outputs.windows_checks == 'true'
-      || (github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
-      || (github.event.action != 'labeled'
-        && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
-        && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform'))
+      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -93,20 +98,13 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       - name: Run targeted Windows checks
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs --phase windows
 
   cross-platform:
     name: macos-latest
     needs: [fast]
     if: >-
-      (github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
-      || (github.event.action != 'labeled'
-        && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
-        && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform'))
+      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
     runs-on: macos-latest
     timeout-minutes: 6
     steps:
@@ -119,19 +117,13 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       - name: Check this change
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs
 
   verify:
-    name: ${{ needs.fast.result != 'skipped' && 'Verify' || 'Verify (no-op)' }}
+    name: ${{ needs.fast.result != 'skipped' && needs.fast.outputs.stale != 'true' && 'Verify' || 'Verify (no-op)' }}
     needs: [fast, package-tests, windows, cross-platform]
     if: >-
-      always() && !cancelled()
-      && (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
-      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
+      always() && !cancelled() && needs.fast.result != 'skipped' && needs.fast.outputs.stale != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -145,12 +137,7 @@ jobs:
           WINDOWS_CHECKS: ${{ needs.fast.outputs.windows_checks }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
           CROSS_PLATFORM_REQUESTED: >-
-            ${{
-              ((github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
-                || (github.event.action != 'labeled'
-                  && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform')))
-              && 'true' || 'false'
-            }}
+            ${{ github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform' }}
         run: |
           if [ "$FAST_RESULT" != "success" ]; then
             echo "Fast checks did not succeed: $FAST_RESULT" >&2

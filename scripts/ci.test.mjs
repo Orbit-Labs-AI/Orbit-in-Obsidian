@@ -23,6 +23,7 @@ import {
   packageTestArgs,
   parseCli,
   reproduce,
+  testAnnotations,
   verify
 } from "./ci.mjs";
 import { stageNextPackage } from "./stage-next-package.mjs";
@@ -471,7 +472,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     const steps = [];
     const outputs = [];
     const env = options.env ?? { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): keep check order" };
-    verify("origin/next", {
+    verify(env.PR_BASE ?? "origin/next", {
       env,
       phase: options.phase,
       group: options.group,
@@ -482,6 +483,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       selectPackageTests: options.selectPackageTests ?? (() => []),
       writeOutput: (key, value) => outputs.push(`${key}=${value}`),
       git: (...args) => {
+        if (args[0] === "rev-parse") return args.at(-1) === "HEAD" ? "current" : options.newest ?? "current";
         if (args[0] === "merge-base") return (args[2] === "prhead99" ? "forkbase77" : "base123") + "\n";
         if (args[0] === "ls-files") return repoFiles.join("\0") + "\0";
         if (args[0] === "diff") return changed.join("\0") + "\0";
@@ -554,6 +556,21 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       outputs: ["test_groups=[]", "test_mode=inline", "windows_checks=false"]
     }
   );
+
+  const pushed = runRecorded(["scripts/ci.mjs"], {
+    phase: "fast",
+    env: { GITHUB_EVENT_NAME: "push", PR_TITLE: "", PR_HEAD: "", PR_BASE: "before99" }
+  });
+  assert.equal(pushed.steps[0], "checkRange:before99..HEAD");
+  assert.ok(!pushed.steps.some(step => step.startsWith("checkTitle:")));
+  assert.ok(pushed.outputs.includes("test_mode=full") && pushed.outputs.includes("windows_checks=false"));
+  const marker = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: "0".repeat(40) };
+  const bootstrap = runRecorded(["README.md"], { phase: "fast", env: marker });
+  assert.equal(bootstrap.steps[0], "checkRange:HEAD^1..HEAD");
+  assert.ok(bootstrap.outputs.includes("test_mode=full"));
+  assert.ok(bootstrap.steps.some(step => step.includes("kit/beta/test/display.test.mjs")));
+  const stale = runRecorded(["scripts/ci.mjs"], { phase: "fast", env: marker, newest: "other" });
+  assert.deepEqual(stale, { steps: [], outputs: ["stale=true"] });
 
   const affectedUiSet = [
     "test/modules/b.test.ts",
@@ -942,6 +959,8 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   });
 
   assert.notEqual(forkBase, nextHead);
+  const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
+  assert.deepEqual(pushCalls, localCalls, "a push has no PR title and checks the merged commits since the previous tip");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
@@ -957,7 +976,7 @@ test("CLI failures print a clean message without a stack trace", () => {
   const ciScript = fileURLToPath(new URL("./ci.mjs", import.meta.url));
   for (const args of [["HEAD"], ["--phase", "bogus"], ["--phase", "group:bogus"], ["--phase", "group:ui-1", "--mode", "bogus"]]) {
     const result = spawnSync(process.execPath, [ciScript, ...args], {
-      env: { ...process.env, PR_TITLE: "bad title" },
+      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", PR_TITLE: "bad title" },
       encoding: "utf8"
     });
     assert.equal(result.status, 1, args.join(" "));
@@ -978,6 +997,24 @@ test("unlocked, unlicensed and unapproved dependencies need explicit review, inc
   for (const license of [undefined, "AGPL-3.0-only"]) {
     assert.throws(() => checkLicenses(manifests, { packages: { ...packages, "node_modules/tool/node_modules/extra": { license } } }), /Review license/);
   }
+});
+
+test("hosted failures report only repository file and line, including Windows and package test paths", () => {
+  const log = [
+    "test at test\\ui\\page-actions.test.ts:18:3",
+    "test at scripts/ci.test.mjs:421:1",
+    "test at scripts/ci.test.mjs:421:1",
+    "\x1b[31mtest at Obsidian/orbit-core/test/install-lib.test.mjs:12:4\x1b[0m",
+    "test at ../private.test.ts:88:1",
+    "test at test/../../outside.test.ts:9:1",
+    "test at scripts/x,property=invalid:9:1",
+    "an assertion with private values"
+  ].join("\r\n");
+  assert.deepEqual(testAnnotations(log), [
+    "::error file=Obsidian/orbit/test/ui/page-actions.test.ts,line=18,col=3::Test failed at Obsidian/orbit/test/ui/page-actions.test.ts:18",
+    "::error file=scripts/ci.test.mjs,line=421,col=1::Test failed at scripts/ci.test.mjs:421",
+    "::error file=Obsidian/orbit-core/test/install-lib.test.mjs,line=12,col=4::Test failed at Obsidian/orbit-core/test/install-lib.test.mjs:12"
+  ]);
 });
 
 test("two fresh builds must produce identical non-empty files and clean up even after a mismatch", () => {
@@ -1127,6 +1164,7 @@ test("stageNextPackage builds a clean, deterministic staging folder and rejects 
 
 test("workflows enforce read-only permissions, pinned actions, full-history checkouts, safe run steps, Windows/daily/artifact jobs, no-op names and Verify gate", () => {
   const workflow = readFileSync(new URL("../.github/workflows/verify.yml", import.meta.url), "utf8");
+  const appWorkflow = readFileSync(new URL("../.github/workflows/windows-app.yml", import.meta.url), "utf8");
   const dailyWorkflow = readFileSync(new URL("../.github/workflows/next-daily.yml", import.meta.url), "utf8");
   const packageWorkflow = readFileSync(new URL("../.github/workflows/next-package.yml", import.meta.url), "utf8");
   const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/next.json", import.meta.url), "utf8"));
@@ -1177,7 +1215,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
       [...jobsSection.matchAll(/^  ([a-z-]+):\n([\s\S]*?)(?=^  [a-z-]+:\n|(?![\s\S]))/gm)].map(match => [match[1], match[2]])
     );
     const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
-    assert.equal(timeouts.length, Object.keys(jobBlocks).length, name);
+    const runners = Object.values(jobBlocks).filter(job => !/^    uses: /m.test(job));
+    assert.equal(timeouts.length, runners.length, name);
     for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= maxTimeout, `${name} timeout ${minutes} exceeds ${maxTimeout} min`);
     return { actions, jobBlocks };
   }
@@ -1190,9 +1229,13 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.deepEqual(cancellations, ["true"]);
   assert.match(workflow, /format\('noop-\{0\}', github\.run_id\)/);
 
-  assert.match(jobBlocks.fast, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/);
-  assert.match(jobBlocks.fast, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(workflow, /push:\n\s+branches:\s*\[ci\/next\]/);
+  assert.match(workflow, /pull_request:\n\s+branches:\s*\[next\]\n\s+types: \[labeled\]/);
+  assert.match(workflow, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha \|\| github\.event\.before\s*\}\}/);
+  assert.match(workflow, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(workflow, /PR_TITLE:\s*\$\{\{\s*github\.event\.pull_request\.title\s*\}\}/);
   assert.match(jobBlocks.fast, /fetch-depth:\s*0/);
+  assert.match(jobBlocks.fast, /stale:\s*\$\{\{\s*steps\.check\.outputs\.stale\s*\}\}/);
   assert.match(jobBlocks.fast, /run:\s*node scripts\/ci\.mjs --phase fast/);
   assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
   assert.match(jobBlocks.fast, /test_groups:\s*\$\{\{\s*steps\.check\.outputs\.test_groups\s*\}\}/);
@@ -1204,7 +1247,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks["package-tests"], /fail-fast:\s*false/);
   assert.match(jobBlocks["package-tests"], /group:\s*\$\{\{\s*fromJSON\(needs\.fast\.outputs\.test_groups\)\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /runs-on:\s*ubuntu-latest/);
-  assert.match(jobBlocks["package-tests"], /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /CI_TEST_GROUP:\s*\$\{\{\s*matrix\.group\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /CI_TEST_MODE:\s*\$\{\{\s*needs\.fast\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
@@ -1216,9 +1258,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
 
   assert.match(jobBlocks["cross-platform"], /needs:\s*\[fast\]/);
   assert.match(jobBlocks["cross-platform"], /runs-on:\s*macos-latest/);
-  assert.match(jobBlocks["cross-platform"], /github\.event\.action == 'labeled' && github\.event\.label\.name == 'ci: cross-platform'/);
-  assert.match(jobBlocks["cross-platform"], /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
-  assert.match(jobBlocks["cross-platform"], /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(jobBlocks["cross-platform"], /github\.event\.label\.name == 'ci: cross-platform'/);
 
   assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, windows, cross-platform\]/);
   assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
@@ -1234,19 +1274,23 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
 
   const daily = auditWorkflow("next-daily.yml", dailyWorkflow, 2, 2, 10);
   assert.deepEqual(Object.keys(daily.jobBlocks), ["checks", "package-tests"]);
-  assert.match(dailyWorkflow, /schedule:\n\s+- cron:\s*'[^']+'/);
-  assert.match(dailyWorkflow, /workflow_dispatch:/);
-  assert.match(dailyWorkflow, /ref:\s*\$\{\{\s*github\.event_name == 'schedule' && 'next' \|\| ''\s*\}\}/);
+  assert.match(dailyWorkflow, /on:\n  workflow_dispatch:/);
+  assert.doesNotMatch(dailyWorkflow, /schedule:|push:|pull_request:/);
   assert.match(daily.jobBlocks.checks, /os:\s*\[ubuntu-latest, windows-latest\]/);
   assert.match(daily.jobBlocks.checks, /run:\s*node scripts\/ci\.mjs --phase daily/);
   assert.match(daily.jobBlocks["package-tests"], /os:\s*\[ubuntu-latest, windows-latest\]/);
   assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
+  assert.match(appWorkflow, /^on:\n  workflow_call:\n\n/m);
+  assert.doesNotMatch(appWorkflow, /^  (?:workflow_dispatch|push|schedule|pull_request):/m);
   const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1);
-  assert.deepEqual(Object.keys(pkg.jobBlocks), ["package"]);
-  assert.match(packageWorkflow, /push:\n\s+branches:\s*\[next\]/);
-  assert.match(packageWorkflow, /workflow_dispatch:/);
+  assert.deepEqual(Object.keys(pkg.jobBlocks), ["package", "app"]);
+  assert.match(packageWorkflow, /push:\n\s+branches:\s*\[ci\/package\]/);
+  assert.doesNotMatch(packageWorkflow, /workflow_dispatch:|schedule:|pull_request:/);
+  assert.match(packageWorkflow, /group: next-package-\$\{\{ github\.sha \}\}/);
+  assert.match(pkg.jobBlocks.app, /needs: \[package\]\n    uses: \.\/\.github\/workflows\/windows-app\.yml/);
+  assert.match(pkg.jobBlocks.package, /!github\.event\.deleted && !github\.event\.forced/);
   assert.match(packageWorkflow, /npm ci --ignore-scripts --no-audit --no-fund/);
   assert.match(packageWorkflow, /npm run build/);
   assert.match(packageWorkflow, /npm run check:budgets/);
@@ -1406,9 +1450,14 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   const allGroupsJson = JSON.stringify(PACKAGE_TEST_GROUPS);
   const changedGroupsJson = JSON.stringify(["modules", "ui-1", "ui-2", "ui-3"]);
   const simulateWorkflow = ({
+    eventName = "pull_request",
+    draft = false,
+    deleted = false,
+    forced = false,
+    stale = false,
     action,
     label = undefined,
-    labels = [],
+    labels = ["state: ready"],
     changes = {},
     testGroups = "[]",
     testMode = "inline",
@@ -1420,12 +1469,16 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     cancelled = false
   }) => {
     const github = {
+      event_name: eventName,
+      ref: eventName === "push" ? "refs/heads/ci/next" : "refs/pull/42/merge",
       run_id: "9001",
       event: {
+        deleted,
+        forced,
         action,
         label: label ? { name: label } : undefined,
         changes,
-        pull_request: { number: 42, labels: labels.map(name => ({ name })) }
+        pull_request: eventName === "push" ? undefined : { number: 42, draft, labels: labels.map(name => ({ name })) }
       }
     };
     const group = evalTemplate(concurrencyGroupExpr, { github, cancelled });
@@ -1436,7 +1489,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
         outputs: {
           test_groups: fastResult === "success" ? testGroups : "",
           test_mode: fastResult === "success" ? testMode : "",
-          windows_checks: fastResult === "success" ? windowsChecks : ""
+          windows_checks: fastResult === "success" ? windowsChecks : "",
+          stale: stale ? "true" : ""
         }
       }
       : { result: "skipped", outputs: { test_groups: "", test_mode: "", windows_checks: "" } };
@@ -1449,12 +1503,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     const needs = { fast, "package-tests": packageTests, windows, "cross-platform": crossPlatform };
     const verifyName = evalTemplate(verifyNameExpr, { github, needs, cancelled });
     const verifyRuns = evalJobIf(verifyIf, { github, needs, cancelled });
-    const crossPlatformRequested = evalTemplate(crossPlatformRequestedExpr, { github, needs, cancelled });
+    const crossPlatformRequested = verifyRuns ? evalTemplate(crossPlatformRequestedExpr, { github, needs, cancelled }) : "false";
     return { group, fastRuns, packageTestsRuns, windowsRuns, crossPlatformRuns, verifyName, verifyRuns, crossPlatformRequested };
   };
 
-  assert.deepEqual(simulateWorkflow({ action: "labeled", label: "bug", labels: ["bug"] }), {
-    group: "verify-42-noop-9001",
+  const skipped = {
+    group: "verify-noop-9001",
     fastRuns: false,
     packageTestsRuns: false,
     windowsRuns: false,
@@ -1462,52 +1516,9 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyName: "Verify (no-op)",
     verifyRuns: false,
     crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "labeled", label: "bug", labels: ["bug", "ci: cross-platform"] }), {
-    group: "verify-42-noop-9001",
-    fastRuns: false,
-    packageTestsRuns: false,
-    windowsRuns: false,
-    crossPlatformRuns: false,
-    verifyName: "Verify (no-op)",
-    verifyRuns: false,
-    crossPlatformRequested: "false"
-  });
-  assert.deepEqual(
-    simulateWorkflow({ action: "labeled", label: "ci: cross-platform", labels: ["ci: cross-platform"], testGroups: allGroupsJson, testMode: "full" }),
-    {
-      group: "verify-42-pr",
-      fastRuns: true,
-      packageTestsRuns: true,
-      windowsRuns: true,
-      crossPlatformRuns: true,
-      verifyName: "Verify",
-      verifyRuns: true,
-      crossPlatformRequested: "true"
-    }
-  );
-  assert.deepEqual(simulateWorkflow({ action: "labeled", label: "ci: cross-platform", labels: ["ci: cross-platform"] }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: false,
-    windowsRuns: true,
-    crossPlatformRuns: true,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "true"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "edited", changes: { body: { from: "old" } }, labels: ["ci: cross-platform"] }), {
-    group: "verify-42-noop-9001",
-    fastRuns: false,
-    packageTestsRuns: false,
-    windowsRuns: false,
-    crossPlatformRuns: false,
-    verifyName: "Verify (no-op)",
-    verifyRuns: false,
-    crossPlatformRequested: "true"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "edited", changes: { title: { from: "old" } }, labels: [] }), {
-    group: "verify-42-pr",
+  };
+  const real = {
+    group: "verify-refs/heads/ci/next",
     fastRuns: true,
     packageTestsRuns: false,
     windowsRuns: false,
@@ -1515,81 +1526,41 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "edited", changes: { base: { ref: { from: "main" } } }, labels: ["ci: cross-platform"] }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: false,
-    windowsRuns: true,
-    crossPlatformRuns: true,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "true"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], windowsChecks: "false" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: false,
-    windowsRuns: false,
-    crossPlatformRuns: false,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], windowsChecks: "true" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: false,
-    windowsRuns: true,
-    crossPlatformRuns: false,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], testGroups: changedGroupsJson, testMode: "changed" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: true,
-    windowsRuns: false,
-    crossPlatformRuns: false,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], testGroups: allGroupsJson, testMode: "full", windowsChecks: "true" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: true,
-    windowsRuns: true,
-    crossPlatformRuns: false,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fastResult: "failure", windowsChecks: "true" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: false,
-    windowsRuns: false,
-    crossPlatformRuns: false,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "false"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"], testGroups: allGroupsJson, testMode: "full", windowsChecks: "true", crossPlatformResult: "failure" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: true,
-    windowsRuns: true,
-    crossPlatformRuns: true,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "true"
-  });
-  assert.equal(
-    simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"], cancelled: true }).verifyRuns,
-    false
-  );
+  };
+  const cross = {
+    ...real, group: "verify-refs/pull/42/merge", windowsRuns: true, crossPlatformRuns: true, crossPlatformRequested: "true"
+  };
+  const both = ["state: ready", "ci: cross-platform"];
+  const request = { action: "labeled", label: "ci: cross-platform", labels: both };
+  const full = { testGroups: allGroupsJson, testMode: "full" };
+  const affected = { testGroups: changedGroupsJson, testMode: "changed" };
+  for (const event of [
+    { ...request, draft: true },
+    { ...request, labels: ["state: review", "ci: cross-platform"] },
+    { ...request, labels: ["ci: cross-platform"] },
+    { action: "labeled", label: "state: ready", labels: both },
+    { action: "labeled", label: "bug", labels: ["bug"] },
+    { action: "labeled", label: "bug", labels: [...both, "bug"] },
+    { action: "edited", changes: { body: { from: "old" } }, labels: both },
+    { action: "edited", changes: { title: { from: "old" } }, labels: both },
+    { action: "edited", changes: { base: { ref: { from: "main" } } }, labels: both },
+    ...["opened", "reopened", "ready_for_review", "synchronize"].map(action => ({ action, labels: both })),
+    { eventName: "push", deleted: true },
+    { eventName: "push", forced: true }
+  ]) {
+    assert.deepEqual(simulateWorkflow(event), skipped, JSON.stringify(event));
+  }
+  assert.deepEqual(simulateWorkflow(request), cross);
+  assert.deepEqual(simulateWorkflow({ ...request, ...full }), { ...cross, packageTestsRuns: true });
+  assert.deepEqual(simulateWorkflow({ ...request, ...affected, windowsChecks: "true", crossPlatformResult: "failure" }),
+    { ...cross, packageTestsRuns: true });
+  assert.equal(simulateWorkflow({ ...request, cancelled: true }).verifyRuns, false);
+  assert.deepEqual(simulateWorkflow({ eventName: "push" }), real);
+  assert.deepEqual(simulateWorkflow({ eventName: "push", stale: true }), { ...skipped, group: real.group, fastRuns: true });
+  for (const mode of [full, affected]) {
+    assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...real, packageTestsRuns: true });
+  }
+  assert.deepEqual(simulateWorkflow({ eventName: "push", fastResult: "failure" }), real);
 
   const verifyScript = readYamlField(jobBlocks.verify, "run", 8);
   const shBin = process.platform === "win32"
