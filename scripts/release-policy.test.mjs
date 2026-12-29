@@ -35,6 +35,54 @@ test('release notes need a dated, nonempty exact heading', () => {
   assert.throws(() => releaseNotes('## 0.2.1\nChange', '0.2.1'));
   assert.throws(() => releaseNotes('## 0.2.1 — 2026-10-09\n\n## Older', '0.2.1'));
 });
+test('release notes preserve links, reference definitions and subsections up to the next release heading', () => {
+  const text = [
+    '## 0.2.1 — 2026-10-09',
+    '',
+    '### Added',
+    '- Sync keeps [internal links](notes/Design.md#architecture) and [PR #42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/42).',
+    '- Docs keep a [parenthesized link](https://en.wikipedia.org/wiki/Orbit_(disambiguation)) and [the guide][guide].',
+    '',
+    '### Fixed',
+    '- Crash on reopen; see [guide].',
+    '',
+    '[guide]: https://example.com/docs/guide?from=0.2.0#install',
+    '',
+    '## 0.2.0 — 2026-10-01',
+    '',
+    '- Older link [changelog](https://example.com/older).',
+  ].join('\n');
+  assert.equal(releaseNotes(text, '0.2.1'), [
+    '### Added',
+    '- Sync keeps [internal links](notes/Design.md#architecture) and [PR #42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/42).',
+    '- Docs keep a [parenthesized link](https://en.wikipedia.org/wiki/Orbit_(disambiguation)) and [the guide][guide].',
+    '',
+    '### Fixed',
+    '- Crash on reopen; see [guide].',
+    '',
+    '[guide]: https://example.com/docs/guide?from=0.2.0#install',
+  ].join('\n'));
+});
+test('release notes keep items and links after a fenced code sample up to the next release heading', () => {
+  const text = [
+    '## 0.2.1 — 2026-10-09',
+    '',
+    'Upgrade notes:',
+    '',
+    '~~~md',
+    '## Example heading inside a code sample',
+    '~~~',
+    '',
+    '- Keep this item and [guide](https://example.com/guide).',
+    '',
+    '## 0.2.0 — 2026-10-01',
+    'Old',
+  ].join('\n');
+  const notes = releaseNotes(text, '0.2.1');
+  assert.ok(notes.includes('## Example heading inside a code sample'));
+  assert.ok(notes.includes('[guide](https://example.com/guide)'));
+  assert.ok(!notes.includes('Old'));
+});
 
 function fixture(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-release-test-'));
@@ -255,6 +303,47 @@ test('a release needs dated notes in both changelogs', t => {
   f.tool('orbit-personal', '0.0.1');
   fs.unlinkSync(path.join(f.cwd, 'Obsidian/orbit-personal/CHANGELOG.zh-CN.md')); f.commit();
   assert.throws(() => f.check(), /CHANGELOG.zh-CN/);
+});
+test('bilingual release validation refuses mismatched Chinese sections and keeps linked sections intact', t => {
+  const f = fixture(t);
+  f.tool('orbit-personal', '0.0.1');
+  const dir = 'Obsidian/orbit-personal';
+  const zhPath = `${dir}/CHANGELOG.zh-CN.md`;
+  const enText = [
+    '## 0.0.1 — 2026-10-09',
+    '',
+    '### Added',
+    '- New sync mode, see [guide](docs/guide.md#sync).',
+    '',
+    '## 0.0.0 — 2026-10-01',
+    '',
+    '- Baseline [notes](https://example.com/0.0.0).',
+  ].join('\n');
+  const zhBody = ['### 新增', '- 新同步模式，见[指南](docs/guide.zh-CN.md#sync)。'].join('\n');
+  const zhValid = ['## 0.0.1 — 2026-10-09', '', zhBody, '', '## 0.0.0 — 2026-10-01', '', '- 基线。'].join('\n');
+  f.write(`${dir}/CHANGELOG.md`, enText);
+  f.write(zhPath, zhValid);
+  f.commit();
+  assert.equal(f.check().version, '0.0.1');
+  assert.equal(releaseNotes(zhValid, '0.0.1'), zhBody);
+
+  for (const [mismatched, message] of [
+    [['## 0.0.10 — 2026-10-09', '', '- 误配到相邻版本。'].join('\n'), 'Missing dated changelog heading for 0.0.1'],
+    [['## [0.0.1] — 2026-10-09', '', '- 标题格式不一致。'].join('\n'), 'Missing dated changelog heading for 0.0.1'],
+    [['## 0.0.1 — 2026-10-09', '', '## 0.0.0 — 2026-10-01', '', '- 只有旧版本内容。'].join('\n'), 'Empty release notes for 0.0.1'],
+  ]) {
+    f.write(zhPath, mismatched);
+    f.commit();
+    assert.throws(() => f.check(), { message });
+  }
+});
+test('bilingual release validation refuses an English and Chinese release date mismatch', t => {
+  const f = fixture(t);
+  f.tool('orbit-personal', '0.0.1');
+  f.write('Obsidian/orbit-personal/CHANGELOG.md', '## 0.0.1 — 2026-10-09\n\n- English release notes.\n');
+  f.write('Obsidian/orbit-personal/CHANGELOG.zh-CN.md', '## 0.0.1 — 2026-10-08\n\n- 中文发布说明。\n');
+  f.commit();
+  assert.throws(() => f.check(), /CHANGELOG\.zh-CN\.md date 2026-10-08 must match CHANGELOG\.md date 2026-10-09/);
 });
 test('repeat patch releases retain changelog and version checks', t => {
   const f = fixture(t); f.tool('orbit-personal', '0.0.1'); const released = f.commit();
