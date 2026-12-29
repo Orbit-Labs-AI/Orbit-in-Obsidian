@@ -159,7 +159,7 @@ export const ViewNews = component({
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (opened.today.value) {
     if (board.phone.value) return null
-    const waiting = board.inboxWaiting.value, above = ui.ground.places?.value.some(({ count }) => count !== undefined)
+    const waiting = board.inboxWaiting.value, above = Boolean(ui.ground.places?.value.length)
     if (waiting <= 0 || above) return null
     return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", icon: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
   }
