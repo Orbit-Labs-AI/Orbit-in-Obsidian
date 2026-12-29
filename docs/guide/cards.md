@@ -14,7 +14,7 @@ Orbit draws cards for X posts (with text, up to four uncropped photos, inline vi
 
 ## Change its size, or make it a link again
 
-On a computer, move the pointer over a card for its menu (open, copy link, switch back to a link, renew, or width controls) or drag a side handle to resize it; width is saved in the link text (such as `[Field guide|440](...)`). On a phone or tablet, press and hold a card or tap its menu button to change width or switch back to a link.
+On a computer, move the pointer over a card for its menu (open, copy link, switch back to a link, renew, or width controls) or drag a side handle to resize it; width is saved in the link text (such as `[Field guide|440](https://example.org/)`). On a phone or tablet, press and hold a card or tap its menu button to change width or switch back to a link.
 
 ## Choose how cards look
 
