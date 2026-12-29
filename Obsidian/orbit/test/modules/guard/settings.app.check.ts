@@ -43,9 +43,13 @@ try {
       await session.relaunch();
     }
     await pastFirstPage(hand);
+    await hand.until("the guard runs", () => (window as any).app.plugins.plugins.orbit.running.orbit.parts()
+      .some((part: { id: string; state: string }) => part.id === "guard" && part.state === "running"));
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.still();
       orbit.setRole("maintainer");
+      await orbit.still();
       app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
     });
