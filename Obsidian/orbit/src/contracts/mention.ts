@@ -336,8 +336,8 @@ export const stops = {
   sent: { zh: "这段内容已经发出，没有再次请求 Agent", en: "This was already sent; no agent was asked again" },
   unsure: { zh: "还在确认之前的发送结果，请稍后再试", en: "Orbit is still checking what was sent before; try again in a moment" },
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
-  dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
-  changed: { zh: "原文或讨论已有变化，没有发给 Agent", en: "The passage or its discussion changed; nothing was sent to the agent" },
+  dropped: { zh: "没有发送：{names} 不会收到请求，因为名字位于代码、引用或 HTML 中，或已被修改。请重新选择，或删去这个名字", en: "Not sent: {names} won’t be asked because the name is inside code, a quotation, or HTML, or was changed. Pick it again or remove the name" },
+  changed: { zh: "原文或讨论已有变化，没有发给 Agent", en: "The passage or its thread changed; nothing was sent to the agent" },
   "other-person": { zh: "这属于另一个人，没有发给 Agent", en: "This belongs to another person; nothing was sent to the agent" },
   "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发给它", en: "This agent may not read the passage; nothing was sent to it" },
   unusable: { zh: "无法请求这个 Agent，没有发给它", en: "This agent can’t be asked; nothing was sent to it" },
@@ -579,7 +579,7 @@ export const askAgents = operation({
   does: "reach",
   agent: "asks",
   name: { zh: "向 Agent 发起请求", en: "Ask an agent" },
-  what: { zh: "针对笔记段落、评论、任务或留言向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
+  what: { zh: "针对笔记段落、评论、任务或消息向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
   input: either(
     shape({
       sending: sendingKey,
@@ -607,7 +607,7 @@ export const openAskBox = operation({
   does: "read",
   agent: "may",
   name: { zh: "就此处向 Agent 提问", en: "Ask an agent here" },
-  what: { zh: "不改动笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place or as a comment." },
+  what: { zh: "不修改笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place, or as a comment." },
   input: shape({
     path: maybe(text(1_100)),
     at: maybe(text(4_000)),
@@ -683,7 +683,7 @@ export const deleteSending = operation({
   does: "write",
   agent: "never",
   name: { zh: "放弃尚未发出的请求", en: "Discard a request that wasn’t sent" },
-  what: { zh: "停止仍未开始的请求并清除本地记录；不会改动已发出的文字。", en: "Stops any missing requests so none begins later and removes the device record without changing sent words." },
+  what: { zh: "停止仍未开始的请求并清除这台设备的记录；不会修改已发出的文字。", en: "Stops any pending requests so none start later and removes this device’s record without changing sent words." },
   input: shape({ key: sendingKey }),
   writes: [writes(sendings, { delete: true })],
   refuses: { open: refusals.open, unsure: refusals.unsure, "other-person": refusals["other-person"] },

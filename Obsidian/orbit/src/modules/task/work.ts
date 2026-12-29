@@ -4,7 +4,7 @@ import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
 
 export const missing = () => new Refusal("missing", { zh: "找不到任务", en: "Task not found" });
-export const changed = () => new Refusal("changed", { zh: "任务已改变，请重新查看", en: "The task changed. Review it again." });
+export const changed = () => new Refusal("changed", { zh: "任务已改变，请重新查看", en: "The task changed. Check it again." });
 
 export class Work {
   readonly context: Context;
