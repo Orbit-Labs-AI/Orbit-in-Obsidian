@@ -85,7 +85,7 @@ export interface NoteExportWays {
   readonly maxEmbedDepth?: number;
   readonly strictLineBreaks?: boolean;
   readonly note?: (
-    ref: NoteEmbedTarget,
+    ref: NoteEmbedTarget, from: string,
   ) => ResolvedNoteEmbed | null | undefined | Promise<ResolvedNoteEmbed | null | undefined>;
   readonly picture?: (ref: {
     readonly target: string;
@@ -97,6 +97,8 @@ export interface NoteExportWays {
   /** Gives a block that stands for a drawing which is made only once somebody sees it. */
   readonly later?: (draw: () => Promise<Still>) => Still;
   readonly orbit?: (spec: {
+    readonly file: string;
+    readonly at: string;
     readonly info: string;
     readonly source: string;
   }) => readonly Still[] | Still | null | undefined | Promise<readonly Still[] | Still | null | undefined>;
@@ -114,7 +116,7 @@ export interface ConverterState {
   readonly maxEmbedDepth: number;
   readonly footnotes: StillFootnote[];
   readonly emittedFootnoteIds: Set<string>;
-  readonly referencedFootnotes: { index: number; id: string; block: Extract<Block, { kind: "footnote" }>; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
+  readonly referencedFootnotes: { index: number; id: string; block: Extract<Block, { kind: "footnote" }>; file: string; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
   inlineFootnoteSerial: number;
   headingSerial: number;
   embedSerial: number;
@@ -140,6 +142,7 @@ export function recordBlockMarks(tree: MarkdownTree, block: Block, state: Conver
 }
 
 export interface DocContext {
+  readonly file: string;
   readonly tree: MarkdownTree;
   readonly linkDefs: Map<string, LinkDef>;
   readonly footnoteDefs: Map<string, Extract<Block, { kind: "footnote" }>>;
@@ -157,6 +160,7 @@ export function buildDocContext(
   fnPrefix: string,
   depth: number,
   ancestors: ReadonlySet<string>,
+  file: string,
 ): DocContext {
   const linkDefs = collectLinkDefinitions(tree);
   const footnoteDefs = collectFootnoteDefinitions(tree);
@@ -194,7 +198,7 @@ export function buildDocContext(
     }
   }
 
-  return { tree, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
+  return { tree, file, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
 }
 
 export function noteUnusedFootnotes(ctx: DocContext, state: ConverterState): void {
@@ -462,7 +466,7 @@ export async function renderInlineRange(
         index,
         id,
         block: def,
-        tree: ctx.tree,
+        file: ctx.file, tree: ctx.tree,
         linkDefs: ctx.linkDefs,
         anchors: ctx.anchors,
         fnPrefix: ctx.fnPrefix,
