@@ -85,7 +85,7 @@ export const handback = operation({
   id: "transfer.handback", feature: "transfer.handoff-journal",
   does: "reach", agent: "never", uses: [transferHost],
   name: { zh: "切回旧版插件", en: "Switch back to legacy plugins" },
-  what: { zh: "还原这台设备原来的插件列表并重新加载 Obsidian。", en: "Restore this device’s plugin list and reload Obsidian." },
+  what: { zh: "恢复这台设备原来的插件列表并重新加载 Obsidian。", en: "Restore this device’s plugin list and reload Obsidian." },
   input: shape({}), output: shape({}),
   says: (_, language) => language === "zh" ? "切回旧版插件" : "Switch back to legacy plugins",
 });
@@ -295,7 +295,7 @@ export const orbitDevices = collection({
 });
 export const personalDevices = collection({
   id: "transfer.personal-devices", feature: "transfer.personal-device-id", place: "device",
-  name: { zh: "本机运行的 Orbit 版本与旧编号", en: "Local Orbit version and previous device IDs" },
+  name: { zh: "这台设备的 Orbit 版本与旧编号", en: "Local Orbit version and previous device IDs" },
   key: { device }, fields: reportFields, quiet: fields,
 });
 
@@ -303,12 +303,12 @@ export const setDevice = operation({
   id: "transfer.set-device", feature: "transfer.announce-build", does: "write", agent: "may", uses: [transferHost],
   name: { zh: "记下这台设备的版本", en: "Record this device’s version" },
   what: {
-    zh: "记录本机的 Orbit 版本、支持的决策格式和旧版编号。没有变化时不写。",
+    zh: "记录这台设备的 Orbit 版本、支持的决策格式和旧版编号。没有变化时不写。",
     en: "Records the installed Orbit build, supported decision format and previous device ID. Writes only when these change.",
   },
   input: shape({}),
   writes: [writes(orbitDevices, { create: true, fields }), writes(personalDevices, { create: true, fields })],
-  says: (_, language) => language === "zh" ? "记录本机版本" : "Record this device’s version",
+  says: (_, language) => language === "zh" ? "记录这台设备的版本" : "Record this device’s version",
 });
 
 export const devicePlaces = {
@@ -330,7 +330,7 @@ export const listDevices = operation({
   replaces: ["team/orbit-identity/operation/team.get"],
   name: { zh: "检查设备版本与迁移条件", en: "Check device versions and migration readiness" },
   what: {
-    zh: "查看每台设备的版本和兼容性、尚未迁移的成员及团队决策设置。个人仓库只检查本机。",
+    zh: "查看每台设备的版本和兼容性、尚未迁移的成员及团队决策设置。个人仓库只检查这台设备。",
     en: "Shows versions and compatibility, who has not moved yet, and team decision settings. Personal vaults check only this device.",
   },
   input: shape({}),
