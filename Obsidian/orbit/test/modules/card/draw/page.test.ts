@@ -115,6 +115,7 @@ describe("link cards rendered on a showcase page in Chrome", () => {
                 if (!href.startsWith("https://") || a.target !== "_blank" || !a.rel.includes("noopener")) {
                   badLinks.push(`${id}: ${href}`);
                 }
+                if (getComputedStyle(a).textDecorationLine !== "none") badLinks.push(`${id}: underlined at rest, ${a.className}`);
               }
             }
 

@@ -143,13 +143,19 @@
     pointer-events: none;
   }
 
-  .orbit-card a {
-    color: inherit;
-    text-decoration: none;
+  /* Obsidian's rules for links stand outside every layer and win over ours, so its own variables say how a link looks in here: calm at rest, a line when one points at it. */
+  .orbit-card {
+    --link-color: currentColor;
+    --link-color-hover: currentColor;
+    --link-external-color: currentColor;
+    --link-external-color-hover: currentColor;
+    --link-decoration: none;
+    --link-decoration-hover: underline;
+    --link-external-decoration: none;
+    --link-external-decoration-hover: underline;
   }
 
-  .orbit-card a:hover {
-    text-decoration: underline;
+  .orbit-card a {
     text-underline-offset: 0.2em;
   }
 
@@ -441,7 +447,10 @@
 
   .orbit-card-entity,
   .orbit-card-more {
-    color: var(--orbit-card-link);
+    --link-color: var(--orbit-card-link);
+    --link-color-hover: var(--orbit-card-link);
+    --link-external-color: var(--orbit-card-link);
+    --link-external-color-hover: var(--orbit-card-link);
   }
 
   .orbit-card-more {
