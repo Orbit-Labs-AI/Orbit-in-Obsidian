@@ -179,7 +179,7 @@ step("Settings General omits the missing search box, Settings Home rings each ex
   await hand.until("Settings General", () => !!document.querySelector(".modal.mod-settings .orbit-setting-fold"));
   const general = await waitCard("the Settings General coach card");
   assert.equal(general.counter, "1 / 1", "General omits search, Features and Sync steps because they are absent on General");
-  assert.equal(general.title, "Advanced options", "General never speaks of the missing search box");
+  assert.equal(general.title, "Advanced settings", "General never speaks of the missing search box");
   assert.equal(general.target?.where, "settings");
   assert.equal(general.target?.visible, true);
   assert.equal(general.target?.isFold, true, "General rings the real Advanced fold: " + JSON.stringify(general.target));

@@ -45,6 +45,7 @@ interface Active {
   target: HTMLElement | null;
   stepLife: Life | null;
   at: number;
+  reanchors: number;
 }
 
 export class ModuleCoach {
@@ -124,7 +125,7 @@ export class ModuleCoach {
     this.#skipToast?.close();
     this.#skipToast = null;
     const life = this.#life.child();
-    const active: Active = { def, surface, steps, life, card: null, target: null, stepLife: null, at: 0 };
+    const active: Active = { def, surface, steps, life, card: null, target: null, stepLife: null, at: 0, reanchors: 0 };
     life.own(() => {
       this.#detachTarget(active);
       active.stepLife?.end();
@@ -273,6 +274,7 @@ export class ModuleCoach {
       this.#finish(active);
       return;
     }
+    if (active.at !== index) active.reanchors = 0;
     active.at = index;
     const solo = this.#deps.workspace() !== "team";
     const usePhone = this.#phone() && step.phone !== undefined;
@@ -316,8 +318,11 @@ export class ModuleCoach {
           active.life.frame(() => {
             if (!stands()) return;
             const fresh = this.#targetOf(step, active.surface);
-            if (fresh && fresh !== target) this.#show(active, index);
-            else if (!fresh) this.#advance(active);
+            if (!fresh) { this.#advance(active); return; }
+            if (fresh !== target) { active.reanchors = 0; this.#show(active, index); return; }
+            const win = this.#deps.ground.win.peek(), rect = fresh.getBoundingClientRect();
+            const inView = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < win.innerHeight && rect.right > 0 && rect.left < win.innerWidth;
+            if (inView && active.reanchors < 3) { active.reanchors += 1; this.#show(active, index); }
             else this.stop();
           });
         } else if (reason === "closed" || reason === "escape" || reason === "back") {
@@ -362,7 +367,7 @@ export class ModuleCoach {
     const doc = this.#deps.ground.win.peek().document;
     if (doc.querySelector(SHEET_SELECTOR)) return true;
     if ([...doc.querySelectorAll<HTMLElement>(STANDING_SELECTOR)].some(one => this.#shown(one))) return true;
-    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]):is([data-lasting], [data-tone='warn'], [data-tone='crit'])")].some(one => this.#shown(one))) return true;
+    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]):is([data-lasting], [data-tone='crit'], [data-tone='warn']:has(.orbit-toast-actions .orbit-button))")].some(one => this.#shown(one))) return true;
     const focused = doc.activeElement as HTMLElement | null;
     if (focused && focused.matches?.(WRITING_SELECTOR)) {
       const emptySettingsFind = kind === "settings" && focused.matches(".orbit-setting-find input") && (focused as HTMLInputElement).value === "";

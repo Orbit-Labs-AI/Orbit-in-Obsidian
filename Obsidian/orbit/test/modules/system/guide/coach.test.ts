@@ -258,15 +258,15 @@ test("it stays quiet while auto-guides are off, suppressed, or blocked by a dial
   assert.equal(card(doc), null, "a lasting or warning notice waiting for an answer holds the workspace");
   lastingToast.remove();
 
-  const transientToast = doc.createElement("div");
-  transientToast.className = "orbit-toast-card";
-  transientToast.setAttribute("data-tone", "ink");
-  doc.body.appendChild(transientToast);
+  const passiveWarn = doc.createElement("div");
+  passiveWarn.className = "orbit-toast-card";
+  passiveWarn.setAttribute("data-tone", "warn");
+  doc.body.appendChild(passiveWarn);
   openView(held.coach);
   await settle(env);
-  assert.ok(card(doc), "a transient ink notice does not block the first-entry guide (toast avoids popover via corner.ts)");
+  assert.ok(card(doc), "a passive informational notice without an answer button does not block the first-entry guide");
   held.coach.stop();
-  transientToast.remove();
+  passiveWarn.remove();
   held.seen.clear();
 
   const writer = doc.createElement("input");
@@ -597,7 +597,7 @@ test("Settings General omits the missing search step and rings only the real Adv
   await settle(env);
   assert.ok(card(doc), "the settings guide opens on General for the control that is actually present");
   assert.equal(aside(doc), "1 / 1", "missing search, Features and Sync steps are omitted on General");
-  assert.equal(heading(doc), "Advanced options");
+  assert.equal(heading(doc), "Advanced settings");
   assert.ok(fold.classList.contains("orbit-guide-pointed"), "the ring stands on the Advanced fold");
   assert.ok(!intro.classList.contains("orbit-guide-pointed"), "the ring never falls onto the page description");
   assert.ok(settings.contains(card(doc)!), "the popover mounts inside .modal.mod-settings");
