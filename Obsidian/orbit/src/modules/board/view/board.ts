@@ -1,23 +1,31 @@
-import { looks, refusals, taskKind, updateLook, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { items as itemPages, type Act, type ItemCode } from "../../../contracts/detail.ts"
-import { act, amongOf, openItem, openNew, sends, showing, type Send } from "../../../contracts/detail.ts"
+import {
+  copyViewLink, createView, deleteView, layouts, looks, ownViews, refusals, taskKind, updateLook, updateView, views,
+  type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type OwnSavedView, type RowSource, type SavedView, type Tally, type TodayPart, type ViewKey,
+} from "../../../contracts/board.ts"
+import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type Send } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
-import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
-import { localDay } from "../../../shared/day.ts"
-import { askedOf, countedIn, fieldsOf, layoutOf, lookOf } from "../looks.ts"
+import { asWritten, derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
+import { askedOf, countedIn, definedView, fieldsOf, layoutOf, lookOf } from "../looks.ts"
 import { asAct, dropOf, type Drop } from "../moves.ts"
+import { localDay } from "../../../shared/day.ts"
 import { planDrop } from "../rows/drop.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sourceOf, Tasks, valueOf, type Item } from "../tasks.ts"
+import {
+  builtinViews, canEditRecord, findVisibleView, patchBetween, sameView, teamFirstView, unsupportedIn, viewOfRecord, visibleSaved,
+  type BuiltinView, type UnsupportedFeature,
+} from "../views.ts"
 
 export type Row = ItemRow<Item>
 export type Verdict = Words | { readonly refused: Words }
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
+export type ActiveSaved = { readonly kind: "own"; readonly row: OwnSavedView } | { readonly kind: "space"; readonly row: SavedView }
 
 const SAVE_MS = 250, CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
+const AVAILABLE_LAYOUTS = new Set<string>(Object.keys(layouts))
 export const pair = (name: Name): Words => [name.zh, name.en]
 const words = {
   undo: ["撤销", "Undo"], undone: ["已撤销", "Undone"], notBack: ["没有撤销：{why}", "Nothing taken back: {why}"], some: ["有些内容", "Some of it"],
@@ -27,6 +35,14 @@ const words = {
   archived: ["“{title}”已归档", "{title} is archived"], back: ["“{title}”已从归档取回", "{title} is out of the archive"],
   deleted: ["“{title}”已移到回收站", "{title} is in the trash"], restored: ["“{title}”已恢复", "{title} is back"], restoredWith: ["“{title}”已恢复，连同 {n} 个子任务", "{title} is back, with {n} of its subtasks"],
   to: ["移到“{state}”", "Move to {state}"], along: ["移到“{state}”，连同 {n} 项未完成的子任务", "Move to {state}, together with {n} open subtasks"],
+  viewSaved: ["已保存视图“{name}”", "Saved view “{name}”"],
+  viewUpdated: ["已更新视图“{name}”", "Updated view “{name}”"],
+  viewRenamed: ["已重命名为“{name}”", "Renamed to “{name}”"],
+  viewDeleted: ["已删除视图“{name}”", "Deleted view “{name}”"],
+  viewFirstSet: ["已将“{name}”设为团队首选视图", "Set “{name}” as the team’s first view"],
+  viewFirstUnset: ["已取消“{name}”的团队首选", "Removed “{name}” as the team’s first view"],
+  linkCopied: ["已复制视图链接", "Copied view link"],
+  all: ["全部任务", "All tasks"],
 } as const satisfies Record<string, Words>
 
 const untilMidnight = (now: number) => {
@@ -44,7 +60,10 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export class Board {
   readonly surface: Surface<Screen, Stay>
   readonly stay: Stay
+  readonly device: string
+  readonly start: State<string>
   readonly view: State<BoardView>
+  readonly missingView = state(false)
   readonly today: State<string>
   readonly rows = state<readonly Task[] | null>(null)
   readonly code = state<ItemCode | undefined>(undefined)
@@ -58,26 +77,126 @@ export class Board {
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
   readonly widths: State<Widths>
+  readonly savedViews: Live<{ readonly own: readonly (SavedView | OwnSavedView)[]; readonly shared: readonly SavedView[]; readonly first: ViewKey | undefined }>
+  readonly activeSaved: Live<ActiveSaved | undefined>
+  readonly activeName: Live<Words>
+  readonly activeShared: Live<boolean>
+  readonly activeFirst: Live<boolean>
+  readonly canEditView: Live<boolean>
+  readonly dirty: Live<boolean>
+  readonly unsupported: Live<readonly UnsupportedFeature[]>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly trash = state(0)
   readonly inTrash = state<{ readonly tasks: readonly InTrash[]; readonly more: string | null } | null>(null)
   readonly #projects = state<readonly Project[] | null>(null)
+  readonly #spaceViews = state<readonly SavedView[]>([])
+  readonly #ownViews = state<readonly OwnSavedView[]>([])
   readonly #rights = state(0)
   readonly #call: Send
   readonly #moving = new Map<string, Promise<unknown>>()
   #editable = new WeakMap<Item, boolean>()
   #cameFromToday = false
+  #visit = false
   #last: ActId | null = null
 
   constructor(surface: Surface<Screen, Stay>, device: string) {
     this.surface = surface
+    this.device = device
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const place = `${stay.me}/all`, input = screen.input as { readonly view?: BoardView } | undefined, sizes = `board/${place}/columns`, sized = host.keep.read(sizes)
-    this.view = state<BoardView>(input?.view ?? lookOf(stay.get(looks, place)?.changed))
-    this.widths = state<Widths>(isWidths(sized) ? sized : {})
-    life.effect(() => { if (this.widths.value !== sized) host.keep.write(sizes, this.widths.value) })
+    const ctx = { workspace: stay.workspace.kind, me: stay.me, device }
+    const input = screen.input as { readonly of?: string; readonly start?: string; readonly view?: BoardView; readonly item?: string } | undefined
+
+    let initialStart = "today"
+    let initialView: BoardView = {}
+    let missing = false
+
+    const resolveStart = (id: string): { readonly start: string; readonly view: BoardView } | null => {
+      const built = builtinViews(stay.workspace.kind).find(one => one.start === id)
+      if (built) return { start: built.start, view: built.view }
+      if (id.startsWith("view:")) {
+        const found = findVisibleView(stay, ctx, id as ViewKey, "task")
+        if (found) return { start: found.row.view, view: viewOfRecord(found.row) }
+      }
+      return null
+    }
+
+    if (input?.start || input?.view) {
+      this.#visit = true
+      if (input.start) {
+        const found = resolveStart(input.start)
+        if (found) {
+          initialStart = found.start
+          initialView = input.view ? { ...definedView(found.view), ...definedView(input.view) } : found.view
+        } else {
+          initialStart = "all"
+          initialView = input.view ?? { layout: "list" }
+          missing = true
+        }
+      } else if (input.view) {
+        initialStart = input.view.layout === "today" ? "today" : "all"
+        initialView = input.view
+      }
+    } else {
+      const opened = stay.get(looks, stay.me)?.opened ?? null
+      const legacy = stay.get(looks, `${stay.me}/all`)?.changed
+      if (opened) {
+        const found = resolveStart(opened)
+        if (found) {
+          initialStart = found.start
+          const savedChanged = stay.get(looks, `${stay.me}/${found.start}`)?.changed
+          initialView = savedChanged ? lookOf(savedChanged) : found.view
+        } else {
+          const teamFirst = teamFirstView(stay, ctx, "task")
+          initialStart = teamFirst ? teamFirst.view : "all"
+          initialView = teamFirst ? viewOfRecord(teamFirst) : { layout: "list" }
+          missing = true
+        }
+      } else if (legacy) {
+        const read = lookOf(legacy)
+        initialStart = read.layout === "today" ? "today" : "all"
+        initialView = read
+      } else {
+        const teamFirst = teamFirstView(stay, ctx, "task")
+        if (teamFirst) {
+          initialStart = teamFirst.view
+          initialView = viewOfRecord(teamFirst)
+        } else {
+          initialStart = "today"
+          initialView = {}
+        }
+      }
+    }
+
+    this.start = state(initialStart)
+    this.view = state<BoardView>(initialView)
+    this.missingView.value = missing
+
+    const readWidths = (key: string): Widths => {
+      const sized = host.keep.read(key) ?? host.keep.read("board.widths")
+      return isWidths(sized) ? sized : {}
+    }
+    this.layout = derived(() => layoutOf(this.view.value))
+    let activeWidthKey = `board/${stay.me}/${initialStart}/${layoutOf(initialView)}`
+    let lastWidths = readWidths(activeWidthKey)
+    this.widths = state<Widths>(lastWidths)
+    life.effect(() => {
+      const key = `board/${stay.me}/${this.start.value}/${this.layout.value}`
+      if (key !== activeWidthKey) {
+        activeWidthKey = key
+        lastWidths = readWidths(key)
+        this.widths.value = lastWidths
+      }
+    })
+    life.effect(() => {
+      const now = this.widths.value
+      if (now !== lastWidths) {
+        lastWidths = now
+        host.keep.write(activeWidthKey, now)
+      }
+    })
+
     this.today = state(localDay(clock.now()))
 
     let seen = true
@@ -91,6 +210,8 @@ export class Board {
     })
     life.own(stay.live(taskRecords, {}, rows => show(this.rows, rows)))
     life.own(stay.live(projectRecords, {}, rows => show(this.#projects, rows)))
+    life.own(stay.live(views, {}, rows => show(this.#spaceViews, rows)))
+    life.own(stay.live(ownViews, {}, rows => show(this.#ownViews, rows)))
     life.own(stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) })))
     life.effect(() => {
       const limit = this.trash.value
@@ -104,6 +225,87 @@ export class Board {
     const alarm = () => { day(); life.after(untilMidnight(clock.now()), alarm) }
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
+
+    this.savedViews = derived(() => {
+      this.#spaceViews.value
+      this.#ownViews.value
+      const { own, shared } = visibleSaved(stay, ctx, "task")
+      const first = teamFirstView(stay, ctx, "task")?.view
+      return { own, shared, first }
+    })
+    this.activeSaved = derived((): ActiveSaved | undefined => {
+      this.#spaceViews.value
+      this.#ownViews.value
+      const id = this.start.value
+      if (!id.startsWith("view:")) return undefined
+      return findVisibleView(stay, ctx, id as ViewKey, "task")
+    })
+    this.activeShared = derived(() => {
+      if (this.alone) return false
+      const active = this.activeSaved.value
+      return active?.kind === "space" && active.row.shared
+    })
+    this.activeFirst = derived(() => {
+      if (this.alone) return false
+      const active = this.activeSaved.value
+      return active !== undefined && active.row.view === this.savedViews.value.first
+    })
+    this.canEditView = derived(() => {
+      const active = this.activeSaved.value
+      return active !== undefined && canEditRecord(active.row, stay.by, ctx)
+    })
+    this.dirty = derived(() => {
+      const active = this.activeSaved.value
+      if (!active) return false
+      return !sameView(viewOfRecord(active.row), this.view.value)
+    })
+    this.unsupported = derived(() => unsupportedIn(this.view.value, AVAILABLE_LAYOUTS))
+    this.activeName = derived((): Words => {
+      const active = this.activeSaved.value
+      if (active) return asWritten(active.row.name)
+      const currentLayout = this.layout.value
+      if (currentLayout === "today") return pair(layouts.today)
+      const built = builtinViews(stay.workspace.kind).find(one => one.start === this.start.value)
+      if (built && built.start !== "today") return pair(built.name)
+      return words.all
+    })
+
+    life.effect(() => {
+      const label = this.activeName.value
+      screen.title(label[host.language.value === "zh" ? 0 : 1])
+    })
+
+    const initialActive = this.activeSaved.peek()
+    let lastSyncedSavedKey: string | null = initialStart.startsWith("view:") ? initialStart : null
+    let lastSyncedSavedRev: string | null = initialActive?.row.$.revision ?? null
+    let lastSyncedSavedView: BoardView | null = initialActive ? viewOfRecord(initialActive.row) : null
+    life.effect(() => {
+      const id = this.start.value
+      const active = this.activeSaved.value
+      if (!id.startsWith("view:")) {
+        lastSyncedSavedKey = null
+        lastSyncedSavedRev = null
+        lastSyncedSavedView = null
+        return
+      }
+      if (!active) {
+        if (lastSyncedSavedKey === id) {
+          this.missingView.value = true
+          this.start.value = "all"
+          lastSyncedSavedKey = null
+          lastSyncedSavedRev = null
+          lastSyncedSavedView = null
+        }
+        return
+      }
+      const nextSavedView = viewOfRecord(active.row)
+      if (lastSyncedSavedKey === id && lastSyncedSavedRev && lastSyncedSavedRev !== active.row.$.revision) {
+        if (lastSyncedSavedView && sameView(lastSyncedSavedView, this.view.peek())) this.view.value = nextSavedView
+      }
+      lastSyncedSavedKey = id
+      lastSyncedSavedRev = active.row.$.revision
+      lastSyncedSavedView = nextSavedView
+    })
 
     let before: Tasks | undefined
     this.tasks = derived(() => {
@@ -120,7 +322,6 @@ export class Board {
       const language = host.language.value
       return sourceOf({ say: name => name[language], person: one => this.person(one), personOf: id => this.personOf(id), fileOf: key => this.fileName(key), items: this.tasks.value?.items ?? [], projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
     })
-    this.layout = derived(() => layoutOf(this.view.value))
     this.asked = derived(() => askedOf(this.view.value))
     this.fields = derived(() => fieldsOf(this.view.value, stay.workspace.kind, this.people))
     let drawn: BoardRows<Item> | undefined
@@ -135,11 +336,20 @@ export class Board {
       if (row) screen.el.querySelector<HTMLElement>(`[data-id="${ground.win.peek().CSS.escape(row.key)}"]`)?.focus({ preventScroll: true })
     })
 
-    const save = () => { void stay.call(updateLook, { place, changed: this.view.peek() }) }
+    const save = () => {
+      if (this.#visit) return
+      const currentStart = this.start.peek()
+      const currentView = this.view.peek()
+      const active = this.activeSaved.peek()
+      const changed = active && sameView(viewOfRecord(active.row), currentView) ? null : currentView
+      void stay.call(updateLook, { place: stay.me, opened: currentStart })
+      void stay.call(updateLook, { place: `${stay.me}/${currentStart}`, changed })
+    }
     let waits: (() => void) | null = null, first = true
     life.effect(() => {
       this.view.value
-      if (first || input?.view) { first = false; return }
+      this.start.value
+      if (first || this.#visit) { first = false; return }
       waits?.()
       waits = life.after(SAVE_MS, () => { waits = null; save() })
     })
@@ -148,10 +358,145 @@ export class Board {
 
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }
+  builtins(): readonly BuiltinView[] { return builtinViews(this.stay.workspace.kind) }
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
   person(one: Assignee) { return this.code.value?.nameOf("assignees", one, this.stay) ?? valueOf(one) }
   personOf(id: string) { return this.code.value?.nameOf("person", id, this.stay) ?? id }
   fileName(key: string) { const name = this.stay.nameOf(key as Key); return name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name }
+
+  selectView(nextStart: string) {
+    this.#visit = false
+    this.#cameFromToday = false
+    this.missingView.value = false
+    const ctx = { workspace: this.stay.workspace.kind, me: this.stay.me, device: this.device }
+    const built = builtinViews(this.stay.workspace.kind).find(one => one.start === nextStart)
+    if (built) {
+      this.start.value = built.start
+      this.view.value = built.view
+      void this.stay.call(updateLook, { place: this.stay.me, opened: built.start })
+      return
+    }
+    if (nextStart.startsWith("view:")) {
+      const found = findVisibleView(this.stay, ctx, nextStart as ViewKey, "task")
+      if (found) {
+        this.start.value = found.row.view
+        const remembered = this.stay.get(looks, `${this.stay.me}/${found.row.view}`)?.changed
+        this.view.value = remembered ? lookOf(remembered) : viewOfRecord(found.row)
+        void this.stay.call(updateLook, { place: this.stay.me, opened: found.row.view })
+        return
+      }
+    }
+    this.missingView.value = true
+    this.start.value = "all"
+    this.view.value = { ...taskKind.views.list }
+  }
+
+  resetView() {
+    const active = this.activeSaved.peek()
+    if (!active) return
+    this.view.value = viewOfRecord(active.row)
+    void this.stay.call(updateLook, { place: `${this.stay.me}/${active.row.view}`, changed: null })
+  }
+
+  async createSavedView(name: string, shared: boolean, event?: Event) {
+    const press = this.surface.screen.pressed(event)
+    const current = this.view.peek()
+    const snapshot: BoardView = current.layout ? current : { ...current, layout: this.layout.peek() }
+    const { out: { view: key } } = await this.stay.call(
+      createView,
+      { name, view: snapshot, ...(!this.alone && { shared }) },
+      press ? { press } : {},
+    )
+    this.#visit = false
+    this.missingView.value = false
+    this.start.value = key
+    this.view.value = snapshot
+    void this.stay.call(updateLook, { place: this.stay.me, opened: key })
+    void this.stay.call(updateLook, { place: `${this.stay.me}/${key}`, changed: null })
+    toast(this.surface.ground, { key: "board.view", text: fill(words.viewSaved, { name: name.trim() }) })
+  }
+
+  async saveViewChanges(event?: Event) {
+    const active = this.activeSaved.peek()
+    if (!active) return
+    const press = this.surface.screen.pressed(event)
+    const diff = patchBetween(viewOfRecord(active.row), this.view.peek())
+    if (!diff.set && !diff.clear && !diff.drop) return
+    try {
+      const { act } = await this.stay.call(updateView, { view: active.row.view, ...diff }, press ? { press } : {})
+      void this.stay.call(updateLook, { place: `${this.stay.me}/${active.row.view}`, changed: null })
+      if (act) this.#last = act
+      toast(this.surface.ground, {
+        key: "board.view",
+        text: fill(words.viewUpdated, { name: active.row.name }),
+        ...(act && { action: { label: words.undo, onPress: (from: From) => this.undo(act, from.event) } }),
+      })
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      toast(this.surface.ground, { key: "board.view", text: pair(error.says), tone: "warn" })
+    }
+  }
+
+  async renameActiveView(name: string, event?: Event) {
+    const active = this.activeSaved.peek()
+    if (!active) return
+    const press = this.surface.screen.pressed(event)
+    const { act } = await this.stay.call(updateView, { view: active.row.view, name }, press ? { press } : {})
+    if (act) this.#last = act
+    toast(this.surface.ground, {
+      key: "board.view",
+      text: fill(words.viewRenamed, { name: name.trim() }),
+      ...(act && { action: { label: words.undo, onPress: (from: From) => this.undo(act, from.event) } }),
+    })
+  }
+
+  async toggleFirstView(event?: Event) {
+    const active = this.activeSaved.peek()
+    if (!active || active.kind !== "space" || !active.row.shared || this.alone) return
+    const next = !this.activeFirst.peek()
+    const press = this.surface.screen.pressed(event)
+    try {
+      const { act } = await this.stay.call(updateView, { view: active.row.view, first: next }, press ? { press } : {})
+      if (act) this.#last = act
+      toast(this.surface.ground, {
+        key: "board.view",
+        text: fill(next ? words.viewFirstSet : words.viewFirstUnset, { name: active.row.name }),
+        ...(act && { action: { label: words.undo, onPress: (from: From) => this.undo(act, from.event) } }),
+      })
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      toast(this.surface.ground, { key: "board.view", text: pair(error.says), tone: "warn" })
+    }
+  }
+
+  async deleteActiveView(event?: Event) {
+    const active = this.activeSaved.peek()
+    if (!active) return
+    const press = this.surface.screen.pressed(event)
+    const name = active.row.name, key = active.row.view
+    await this.stay.call(deleteView, { view: key }, { expect: [active.row.$.revision], ...(press && { press }) })
+    const ctx = { workspace: this.stay.workspace.kind, me: this.stay.me, device: this.device }
+    const nextFirst = teamFirstView(this.stay, ctx, "task")
+    this.start.value = nextFirst ? nextFirst.view : "all"
+    this.view.value = nextFirst ? viewOfRecord(nextFirst) : { ...taskKind.views.list }
+    void this.stay.call(updateLook, { place: this.stay.me, opened: this.start.peek() })
+    void this.stay.call(updateLook, { place: `${this.stay.me}/${key}`, changed: null })
+    toast(this.surface.ground, { key: "board.view", text: fill(words.viewDeleted, { name }) })
+  }
+
+  async copyCurrentViewLink(event?: Event) {
+    const press = this.surface.screen.pressed(event)
+    const currentStart = this.start.peek()
+    const active = this.activeSaved.peek()
+    const includeView = !active || this.dirty.peek()
+    try {
+      await this.stay.call(copyViewLink, { start: currentStart, ...(includeView && { view: this.view.peek() }) }, press ? { press } : {})
+      toast(this.surface.ground, { key: "board.view", text: words.linkCopied })
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      toast(this.surface.ground, { key: "board.view", text: pair(error.says), tone: "warn" })
+    }
+  }
 
   set(change: { readonly [K in keyof BoardView]?: BoardView[K] | undefined }) {
     this.view.value = Object.fromEntries(Object.entries({ ...this.view.peek(), ...change }).filter(([, value]) => value !== undefined)) as BoardView
@@ -186,7 +531,7 @@ export class Board {
   mayEdit(item: Item) {
     this.#rights.value
     let may = this.#editable.get(item)
-    if (may === undefined) this.#editable.set(item, may = item.status !== "archived" && item.status !== "done" && item.status !== "canceled" && this.stay.may(updateTask, { tasks: [item.key], set: { priority: item.row.priority } }).yes)
+    if (may === undefined) this.#editable.set(item, may = item.status !== "archived" && item.status !== "done" && item.status !== "canceled" && this.stay.may(updateTask, { tasks: [item.key], set: { priority: item.row.priority === "low" ? "medium" : "low" } }).yes)
     return may
   }
 

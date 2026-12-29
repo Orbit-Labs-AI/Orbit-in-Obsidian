@@ -62,7 +62,7 @@ test("a card that is archived goes nowhere until it is out of the archive, and n
 })
 
 test("a look that this version can't read whole keeps what it can read, and an unknown layout is the list", () => {
-  deepEqual(lookOf({ layout: "canvas", search: "ink", swimlane: "project", filters: { status: ["todo"] } }), { layout: "list", search: "ink", filters: { status: ["todo"] } })
+  deepEqual(lookOf({ layout: "canvas", search: "ink", unknownProp: 9, filters: { status: ["todo"] } }), { layout: "list", search: "ink", filters: { status: ["todo"] } })
   deepEqual(lookOf({ layout: "table", fields: ["due", "status"], group: null, order: [{ field: "title", direction: "desc" }], levels: false }), { layout: "table", fields: ["due", "status"], group: null, order: [{ field: "title", direction: "desc" }], levels: false })
   deepEqual(lookOf({ layout: "columns", done: "some", levels: false }), { layout: "columns", levels: false })
   for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})

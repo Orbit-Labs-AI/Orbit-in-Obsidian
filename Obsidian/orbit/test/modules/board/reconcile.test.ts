@@ -49,7 +49,7 @@ test("board updates today at midnight and on window focus so overdue recalculate
       clock: { now: () => now },
       win: state(win),
     },
-    screen: { el: {}, input: undefined, pressed: () => undefined },
+    screen: { el: {}, input: undefined, pressed: () => undefined, title() {} },
   } as unknown as Surface<Screen, Stay>
 
   const board = new Board(surface, "dev-1")

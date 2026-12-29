@@ -1,9 +1,10 @@
-import { boardModule, type BoardView } from "../../../../src/contracts/board.ts"
+import { boardModule, createView, listViews, updateLook, type BoardView } from "../../../../src/contracts/board.ts"
 import { detailModule } from "../../../../src/contracts/detail.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
 import { createTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
+import { clipboard } from "../../../../src/contracts/services.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import type { Host } from "../../../../src/ui/index.ts"
 import { pageHost } from "../../../ui/gallery/host.ts"
@@ -48,9 +49,13 @@ export async function start() {
   const asked = new URLSearchParams(location.search), around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), host: Host = around.host, team = asked.has("team"), me = team ? "林澈" : "me"
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16")
   let orbit!: Orbit
-  const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = []
-  let shown: AbortController | undefined
-  const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined
+  const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = [], copied: string[] = []
+  let shown: AbortController | undefined, pressCount = 0
+  const pressed = (event: unknown) => {
+    if (!(event as Event | undefined)?.isTrusted) return undefined
+    pressCount += 1
+    return orbit.press()
+  }
   const show = async (input: unknown = {}) => {
     shown?.abort()
     const { signal } = shown = new AbortController()
@@ -65,15 +70,23 @@ export async function start() {
     services: [
       offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed, lines: () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
       offer(fields, standIn as unknown as FieldsService),
+      offer(clipboard, { async write(item: { readonly text: string }) { copied.push(item.text) } }),
     ],
   })
   await orbit.caughtUp()
   const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
   const keys = data ? await fill(orbit, data, me) : new Map<string, TaskKey>()
-  const view = asked.get("view")
-  await show(view ? { view: JSON.parse(view) as BoardView } : {})
+  const view = asked.get("view"), startParam = asked.get("start")
+  const initialInput: Record<string, unknown> = {}
+  if (startParam) initialInput.start = startParam
+  if (view) initialInput.view = JSON.parse(view) as BoardView
+  await show(initialInput)
   Object.assign(window, { board: {
-    orbit, show, keys, opened, errors: around.errors, waiting: around.waiting, speak: around.speak, wear,
+    orbit, show, keys, opened, copied, errors: around.errors, waiting: around.waiting, speak: around.speak, wear,
+    pressCount: () => pressCount,
+    listViews: () => orbit.me.call(listViews, {}).then(res => res.out.views),
+    seedView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(createView, input as never).then(res => res.out.view),
+    clearLook: () => orbit.me.call(updateLook, { place: me, opened: null, changed: null, at: null }),
     get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),
