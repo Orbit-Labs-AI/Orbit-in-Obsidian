@@ -2,7 +2,7 @@ import { agentModule, drivers, requests as rows, requestsBy, requestsView, type 
 import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { getIdentity, identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
 import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
@@ -62,7 +62,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     return new Names([
       ...[...owners].map(([person, owner]) => ({ address: { to: "person" as const, person }, names: [owner] })),
       ...agents.value.map(({ agent, name }) => ({ address: agent, names: [name, agent.agent] })),
-    ], team);
+    ], team, { vault: context.workspace.name, person: context.me });
   });
 
   const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
@@ -190,6 +190,13 @@ export function wireMention(context: Context): { readonly around: Around; readon
   return { around, front: {
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,
+    async openName(target) {
+      if (target.person !== context.me || target.to === "person" && !team) return false;
+      const { out: here } = await stay.call(getIdentity, {});
+      if (target.to === "agent" && !here.agents.some(agent => agent.id === target.agent)) return false;
+      await stay.call(openIdentity, {});
+      return true;
+    },
     by: asker => waiting.by(asker),
     line(asks, place) {
       offers.renew();
