@@ -184,18 +184,27 @@ export class Log {
       const from = writer.stored + 1, batch: Act[] = [], raw: string[] = [];
       let size = 0;
       try {
-        for (const { draft, signal } of writer.queue) {
-          if (signal?.aborted) break;
+        for (let i = 0; i < writer.queue.length; i++) {
+          const item = writer.queue[i]!;
+          if (item.signal?.aborted) break;
           const number = from + batch.length;
-          const { v, ...rest } = draft;
+          const { v, ...rest } = item.draft;
           const act = { v, act: writer.name + "." + number, ...rest, ...(!writer.stored && !batch.length && writer.mine && { after: writer.mine }) };
-          const line = JSON.stringify(act) + "\n";
-          size += bytes(line);
-          if (batch.length && size > Math.min(FULL, limit)) break;
-          if (typeof readLine(line) === "string") throw new Refusal("invalid", "this act could not be read again");
+          let line: string;
+          try { line = JSON.stringify(act) + "\n"; }
+          catch { writer.queue.splice(i--, 1); item.fail(new Refusal("invalid", "this act could not be read again")); continue; }
+          if (typeof readLine(line) === "string") {
+            writer.queue.splice(i--, 1);
+            item.fail(new Refusal("invalid", "this act could not be read again"));
+            continue;
+          }
+          const next = size + bytes(line);
+          if (batch.length && next > Math.min(FULL, limit)) break;
+          size = next;
           batch.push(act);
           raw.push(line);
         }
+        if (!batch.length) continue;
         const { keys, local } = this.#host;
         let sum: string, text: string, length: number;
         for (;;) {
