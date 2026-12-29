@@ -7,7 +7,7 @@ import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask
 import { Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
-import { clearItemDrafts, draftId } from "../../../src/modules/detail/drafts.ts";
+import { clearItemDrafts, draftId, FieldDrafts } from "../../../src/modules/detail/drafts.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import { Page, reasonOf, type Rival } from "../../../src/modules/detail/page.ts";
 import { arrange, controlOf } from "../../../src/modules/detail/rules.ts";
@@ -1320,6 +1320,30 @@ test("W1: J3 crash between making a project and clearing its draft does not dupl
   strictEqual(rView.restoredDraft("add:project"), undefined);
   strictEqual(third.me.get(drafts, draftId(rView.drafts.keyOf("add:project"))), undefined);
   await device.close();
+});
+
+test("W1: Escape clears the committed replacement before the live draft text catches up", async () => {
+  const here = await alone(), { world, me } = here, [key] = await here.make({ title: "Estimate", estimate: 42 });
+  const base = { text: "42", revision: me.get(tasks, key!)!.$.revision };
+  const report = (error: unknown) => { throw error; }, life = new Life({ report } as never);
+  const refresh = Promise.withResolvers<void>();
+  let delay = false;
+  const fields = new FieldDrafts({ ...me, texts: async (...args) => {
+    if (delay) await refresh.promise;
+    return me.texts(...args);
+  } }, key!, life, report);
+  const first = fields.save("estimate", "99999", base);
+  await world.run();
+  ok(first?.revision);
+  delay = true;
+  const latest = fields.save("estimate", "60", base, first);
+  await world.run();
+  ok(latest?.revision);
+  fields.clear("estimate", latest);
+  refresh.resolve();
+  await world.run();
+  strictEqual(me.get(drafts, draftId(fields.keyOf("estimate"))), undefined);
+  life.end();
 });
 
 test("W1: Escape on a pending replacement discards the whole edit, not just its last keystroke", async () => {

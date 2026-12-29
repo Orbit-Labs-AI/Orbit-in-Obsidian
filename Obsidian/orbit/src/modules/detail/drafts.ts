@@ -235,7 +235,7 @@ export class FieldDrafts {
     } else {
       if (!disk && !row) return;
       if (row && effective.revision && row.$.revision !== effective.revision) return;
-      if (disk && !matchesTarget(disk, effective)) return;
+      if (!effective.revision && disk && !matchesTarget(disk, effective)) return;
     }
     const entry = existing ?? this.#slot(slot);
     entry.desired = null;
