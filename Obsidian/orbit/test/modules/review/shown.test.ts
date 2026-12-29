@@ -158,6 +158,23 @@ test("the byte budget applies across the whole note and the next part past 500 i
   assert.equal(a.vault.counts.reads - before, 501);
 });
 
+test("list refresh does not read an unchanged attachment again when another part changes", { tags: ["review.shown", "review.list"] }, async t => {
+  const { a } = await desk();
+  t.after(() => a.device.close());
+  a.vault.seed(path, "![[plan.png]]\n![[terms.pdf]]", 1000);
+  a.vault.seed(logo, "old", 1000);
+  a.vault.seed("Notes/terms.pdf", "terms", 1000);
+  await approve(a);
+  assert.equal((await listed(a)).state, "approved");
+  const before = a.vault.counts.bytes;
+  a.vault.edit(logo, "new", { is: "other" }, 2000);
+  assert.equal((await listed(a)).state, "changed");
+  assert.equal(a.vault.counts.bytes - before, 1);
+  const out = await check(a);
+  assert.deepEqual(out.changedParts, ["plan.png"]);
+  assert.equal(a.vault.counts.bytes - before, 3);
+});
+
 test("a shared logo is read once per change for 2,000 referring notes, with no wake-up for an unrelated note", { tags: ["review.shown", "review.list"] }, async t => {
   const { a, world } = await desk();
   t.after(() => a.device.close());
