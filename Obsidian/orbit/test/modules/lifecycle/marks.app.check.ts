@@ -123,7 +123,24 @@ try {
   await call(session, "document.ensure-key", { path: "Plans/Old.md" });
   await call(session, "document.ensure-key", { path: "Plans/Gone.md" });
   const archivePreview = await call(session, "lifecycle.impact", { path: "Plans/Old.md", action: "archive" });
-  await call(session, "lifecycle.archive", { path: "Plans/Old.md", stamp: archivePreview.stamp });
+  const archiveMove = await call(session, "lifecycle.archive", { path: "Plans/Old.md", stamp: archivePreview.stamp }) as { tickets: readonly string[] };
+  await until(
+    "archived note and sync hold settled before delete",
+    () => session.host.eval(async (ticket: string) => {
+      const { app } = window as any;
+      const { orbit } = app.plugins.plugins.orbit.running;
+      const outcome = (await orbit.me.call(orbit.named("lifecycle.result"), { ticket })).out as { state: string };
+      const sync = (await orbit.me.call(orbit.named("sync.settle"), {})).out as { settled: boolean };
+      return {
+        archivedExists: Boolean(app.vault.getFileByPath("Archive/Plans/Old.md")),
+        oldGone: !app.vault.getFileByPath("Plans/Old.md"),
+        state: outcome.state,
+        settled: sync.settled,
+      };
+    }, archiveMove.tickets[0]!),
+    v => v.archivedExists && v.oldGone && v.state === "applied" && v.settled,
+    10_000,
+  );
   const delPreview = await call(session, "lifecycle.impact", { path: "Plans/Gone.md", action: "delete" });
   await call(session, "lifecycle.delete", { path: "Plans/Gone.md", stamp: delPreview.stamp });
 
