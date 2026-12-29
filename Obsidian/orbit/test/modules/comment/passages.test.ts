@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moveAnchor, passages } from "../../../src/contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentOf, comments, createComment, replyTo, resolveThread, selections, setSelection, threads,
+  addPassage, commentModule, commentOf, comments, createComment, deleteComment, deleteThread, replyTo, restoreThread, resolveThread, selections, setSelection, threads,
   type NotePassage, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { watchPassages } from "../../../src/modules/comment/passages.ts";
 import { collection, contract, implement, key, maybe, flag, operation, shape, text, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -184,4 +185,40 @@ test("the read for marks names every passage of a note once, follows threads and
   await one.call(createComment, { on: { passages: [place(3)] }, text: "Later" });
   await world.run();
   assert.equal(times, before);
+});
+
+test("a hidden thread stops marking its passages and cannot acquire a new one until restored", { tags: ["comment.delete", "comment.marks"] }, async () => {
+  const { one, world } = await start();
+  const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "Look" })).out;
+  const anchor = one.thread(thread).anchors[0]!;
+  let marks: readonly NotePassage[] = [];
+  const stop = watchPassages(one.device.orbit.me, engine, one.same, NOTE, rows => { marks = rows; });
+  const point = () => { for (const show of watched.get(NOTE) ?? []) show(new Map([[anchor, shownFor("words 1")]])); };
+  await world.run();
+  point();
+  assert.equal(marks.length, 1);
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread).$.revision });
+  await world.run();
+  assert.equal(marks.length, 0);
+  await assert.rejects(one.call(addPassage, { thread, on: { passages: [place(9)] } }), refused("missing"));
+  await one.call(restoreThread, { thread }, { expect: one.thread(thread).$.revision });
+  await world.run();
+  point();
+  assert.equal(marks.length, 1);
+  stop();
+});
+
+test("a deleted comment or thread never supplies words to the inbox", { tags: ["comment.delete", "inbox.comment-relevance"] }, async () => {
+  const { one } = await start();
+  const me = one.device.orbit.me, inbox = waitingThreads(me);
+  const titles = async () => (await inbox.read(me)).entries.map(row => row.title);
+  const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "Question" })).out;
+  const { comment } = (await one.asAgent(replyTo, { thread, text: "Private after removal" })).out;
+  assert.deepEqual(await titles(), ["Private after removal"]);
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread).$.revision });
+  assert.deepEqual(await titles(), []);
+  await one.call(restoreThread, { thread }, { expect: one.thread(thread).$.revision });
+  assert.deepEqual(await titles(), ["Private after removal"]);
+  await one.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, one.thread(thread).$.revision] });
+  assert.deepEqual(await titles(), []);
 });
