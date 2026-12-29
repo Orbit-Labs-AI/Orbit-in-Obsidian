@@ -21,20 +21,21 @@ export class GitError extends Error {
   }
 }
 
+const secrets = /\b(?:gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|Bearer\s+\S+)\b/gi;
+
 function safeWords(text: string): string {
-  const line = text.split(/\r?\n/).map(part => part.trim()).find(Boolean) ?? "";
-  return line.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bgit@\S+/gi, "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return text.replace(secrets, " ").replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\b[\w.-]+@[^\s:]+:\S+|\S*[\\/]\S*/gi, " ")
+    .replace(/[\\/"'`@]+/g, " ").replace(/[^A-Za-z0-9 .,_=:()+-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
 function describe(error: unknown): string {
   if (error instanceof GitError) return safeWords(error.detail || error.kind);
   if (error instanceof Error) {
     const code = (error as { code?: unknown }).code;
-    const says = (error as { says?: { en?: unknown } }).says?.en;
     const detail = (error as { detail?: unknown }).detail;
-    return safeWords([typeof code === "string" ? code : "", typeof detail === "string" ? detail : "", typeof says === "string" ? says : error.message].filter(Boolean).join(": "));
+    return safeWords([typeof code === "string" ? code : "", typeof detail === "string" ? detail : ""].filter(Boolean).join(" "));
   }
-  return safeWords(String(error));
+  return "";
 }
 
 export function failure(message: string, args: string[] = [], code?: number | null) {
@@ -55,9 +56,7 @@ export function failure(message: string, args: string[] = [], code?: number | nu
     : /operation timed out|early EOF|TLS connect error|SSL_|gnutls|schannel|unexpected disconnect|remote end hung up|could not read from remote repository|returned error: (?:5\d\d|429)|expected flush after ref listing|could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
     : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object|[a-f0-9]{40,64})|inflate:|unable to unpack|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
-  const words = kind === "failed" ? safeWords(message) : "";
-  const where = code === undefined ? "" : (command ?? "git") + ", exit " + (code ?? "signal");
-  const detail = [where, words].filter(Boolean).join(", ");
+  const detail = code === undefined ? "" : (command ?? "git") + ", exit " + (code ?? "signal");
   return new GitError(kind, detail ? " (" + detail + ")" : "");
 }
 
@@ -244,7 +243,7 @@ export class GitProcess {
       this.#release();
       this.check(signal);
       const why = describe(error);
-      throw error instanceof GitError ? error : new GitError("failed", why ? " (" + why + ")" : "");
+      throw error instanceof GitError ? new GitError(error.kind, safeWords(error.detail) ? " (" + safeWords(error.detail.replace(/^\s*\(|\)\s*$/g, "")) + ")" : "") : new GitError("failed", why ? " (" + why + ")" : "");
     }
     this.stats.starts++;
     const pid = child.pid;
@@ -291,7 +290,7 @@ export class GitProcess {
         if (pid) {
           if (!await finishGroup(pid, Boolean(error))) {
             const why = groupFailure(pid);
-            error = new GitError("failed", why ? " (" + why + ")" : " (process group did not end)");
+            error ??= new GitError("failed", why ? " (" + safeWords(why) + ")" : " (process group did not end)");
           }
           untrackGroup(pid);
         }

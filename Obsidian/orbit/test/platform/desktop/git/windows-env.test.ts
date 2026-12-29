@@ -34,3 +34,23 @@ test("a failed helper names its step and a failed Git call carries kind and word
   assert.equal(helperPhase, "failed");
   assert.match(helperSays.en, /error 2/);
 });
+
+test("failure words never carry private paths, file names, SCP remotes or tokens into the sync status", { tags: ["git.program"] }, () => {
+  const unlink = failure("error: unable to unlink 'Notes/SecretDiary.md': Permission denied", ["add"], 128);
+  assert.ok(!unlink.message.includes("SecretDiary"));
+  assert.ok(!explained(unlink)[1].en.includes("SecretDiary"));
+  const pathspec = failure("fatal: pathspec 'Personal/SecretDiary.md' did not match any files", ["add"], 128);
+  assert.ok(!explained(pathspec)[1].en.includes("SecretDiary"));
+  const token = failure("fatal: unable to access 'https://ghp_abc123secret@github.com/x/y.git'", ["fetch"], 128);
+  assert.ok(!JSON.stringify(explained(token)).includes("ghp_"));
+  const scp = failure("fatal: could not read from remote repository alice@host.example:priv/repo.git", ["fetch"], 128);
+  assert.ok(!JSON.stringify(explained(scp)).includes("host.example"));
+  const raw = explained(new Error("ENOENT: no such file or directory, open 'C:\\Users\\Alice\\SecretVault\\Diary.md'"));
+  assert.ok(!raw[1].en.includes("Alice"));
+  assert.ok(!raw[1].en.includes("Diary.md"));
+  const custom = explained(new GitError("failed", " (github_pat_11ABCDEF_secret Bearer abc.def Notes/Private.md C:\\Users\\Bob\\Vault)"));
+  assert.ok(!custom[1].en.includes("github_pat_"));
+  assert.ok(!custom[1].en.includes("Bearer"));
+  assert.ok(!custom[1].en.includes("Private"));
+  assert.ok(!custom[1].en.includes("Bob"));
+});

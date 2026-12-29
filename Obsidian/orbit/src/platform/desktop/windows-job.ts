@@ -19,8 +19,9 @@ export function jobFailureReason(code: number): string | null {
 }
 
 function brief(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bgit@\S+/gi, "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  const code = (error as { code?: unknown; killed?: unknown }).code;
+  if ((error as { killed?: unknown }).killed) return "csc timed out";
+  return typeof code === "number" ? "csc exit " + code : typeof code === "string" ? "csc " + code : "csc did not run";
 }
 
 const source = String.raw`using System;
@@ -82,6 +83,13 @@ class OrbitJob {
   }
 
   static int Main(string[] args) {
+    if (args.Length == 1 && args[0] == "--probe") {
+      IntPtr probe = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+      byte[] limits = new byte[IntPtr.Size == 8 ? 144 : 112];
+      BitConverter.GetBytes(0x2000).CopyTo(limits, 16);
+      return probe != IntPtr.Zero && SetInformationJobObject(probe, 9, limits, limits.Length)
+        && AssignProcessToJobObject(probe, GetCurrentProcess()) ? 0 : 1;
+    }
     if (args.Length == 1 && (args[0] == "--owner" || args[0] == "--index" || args[0] == "--files")) {
       try { return Inspect(args[0]); } catch { return 1; }
     }
@@ -147,6 +155,22 @@ class JobImage {
 }
 
 const executable = new JobImage();
+let probe: Promise<boolean> | undefined;
+
+export function jobsAvailable(): Promise<boolean> {
+  return probe ??= (async () => {
+    try {
+      const image = await executable.get();
+      const folder = await mkdtemp(join(tmpdir(), "orbit-job-"));
+      try {
+        const file = join(folder, "job.exe");
+        await writeFile(file, image, { flag: "wx" });
+        await promisify(execFile)(file, ["--probe"], { timeout: 5000, windowsHide: true, env: { SystemRoot: process.env.SystemRoot } });
+        return true;
+      } finally { await remove(folder); }
+    } catch { return false; }
+  })();
+}
 
 export async function windowsJob() {
   const image = await executable.get();

@@ -58,9 +58,16 @@ export class Trouble extends Error {
 }
 
 function words(error: unknown): string {
-  const raw = error instanceof GitError ? [error.kind, error.detail.trim()].filter(Boolean).join(" ")
-    : error instanceof Error ? error.message : "";
-  const text = raw.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bgit@\S+/gi, "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  let raw = "";
+  if (error instanceof GitError) raw = [error.kind, error.detail.trim()].filter(Boolean).join(" ");
+  else if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    raw = typeof code === "string" ? code : "";
+  }
+  const text = raw
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|Bearer\s+\S+)\b/gi, " ")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\b[\w.-]+@[^\s:]+:\S+|\S*[\\/]\S*/gi, " ")
+    .replace(/[\\/"'`@]+/g, " ").replace(/[^A-Za-z0-9 .,_=:()+-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
   return text ? " (" + text + ")" : "";
 }
 
