@@ -771,7 +771,6 @@ export const guardTeamToBuild = {
     teamGuardStatus,
     updateProtectedPaths,
     approvePluginBuild,
-    runInstallPreflight,
   },
   gives: [
     teamProtectionPart,
