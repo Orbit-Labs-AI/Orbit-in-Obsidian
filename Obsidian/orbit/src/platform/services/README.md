@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-The service tokens and their types are declared in [`src/contracts/services.ts`](../../contracts/services.ts); `files`, `filesChanged` and `leaving` come from the kernel. A module names each service it needs in the `uses` of an operation and then gets it through `context.use(service)`; `context.has(service)` says whether it is there. Except for `files`, a service that the module does not name in any `uses` is refused with `off`. The handle lives as long as whoever asked for it: the module, or with `context.use(service, turn)` that one operation. Switching the module off ends the requests, processes, workers and prints it started; a kept handle then answers `off`, also inside a contribution that another module holds. The kernel does this for the real services and for the replacements in the test kit alike. Modules subscribe to host signals (`filesChanged`, `surroundingsChanged`, `leaving`) through `context.hear(signal, handler)` or `stay.on(signal, handler)`. Every Node or Electron dependency lives under [`src/platform/desktop/`](../desktop/) and is loaded only on desktop through a literal dynamic `import()`.
+The service tokens and their types are declared in [`src/contracts/services.ts`](../../contracts/services.ts); `files`, `filesChanged` and `leaving` come from the kernel. A module names each service it needs in the `uses` of its contract or an operation and then gets it through `context.use(service)`; `context.has(service)` says whether it is there. Except for `files`, a service that the module does not name in any `uses` is refused with `off`. The handle lives as long as whoever asked for it: the module, or with `context.use(service, turn)` that one operation. Switching the module off ends the requests, processes, workers and prints it started; a kept handle then answers `off`, also inside a contribution that another module holds. The kernel does this for the real services and for the replacements in the test kit alike. Modules subscribe to host signals (`filesChanged`, `surroundingsChanged`, `leaving`) through `context.hear(signal, handler)` or `stay.on(signal, handler)`. Every Node or Electron dependency lives under [`src/platform/desktop/`](../desktop/) and is loaded only on desktop through a literal dynamic `import()`.
 
 ## Availability and missing messages
 
@@ -21,6 +21,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 | `clipboard` | Yes (Electron clipboard + Web Clipboard fallback) | Yes (Web Clipboard when supported by WebView) | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | Yes (Electron save dialog via `borrowed`, atomic write) | Only when the WebView exposes a save file picker; otherwise absent | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
 | `printing` | Yes (hidden Electron PDF render, desktop only) | No | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `privateFiles` | Yes (same location as the private log, atomic `.bin` writes, SHA-256 verified) | Yes (over Obsidian `DataAdapter` binary writes or per-person local storage) | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## Signals and guarantees
 
@@ -39,7 +40,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 - `net.open` follows no redirect. It rejects with `sent: false` only if no connection came about; without that mark, the server may have received the request. A phone cannot tell once it has started, so its failures carry no mark.
 - `fetch` and `open` end with `too-long` after 5 minutes without a byte from the server while somebody waits for one, and after 30 minutes in total. An answer that nobody begins to read is left after the same 5 minutes.
 - `surroundingsChanged`: observes `css-change`, body class/style mutations, `prefers-reduced-motion`, `online`/`offline`, `languagechange`, `clock.woke`, and every popout window (`window-open`/`window-close`) without polling.
-- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 2-second deadline. A hanging listener does not delay the start of another save.
+- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 3-second deadline. A hanging listener does not delay the start of another save.
 - `secrets`: maps every key name through a SHA-256 ID (`orbit-` + 56 hex characters) and never includes secret values or raw backend error text in errors or logs.
 - Undocumented Obsidian internals live in one table in [`src/platform/borrowed.ts`](../borrowed.ts), checked once at startup (including `app.customCss` for switching themes). If a member is missing or throws when called, only its feature is affected. The window supplies the font size if the preference fails.
 

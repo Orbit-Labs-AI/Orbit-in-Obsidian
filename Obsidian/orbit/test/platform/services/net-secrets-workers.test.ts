@@ -37,7 +37,7 @@ test("a phone keeps the only slot until an oversized streaming response is cance
   assert.equal(phone.stats.active, 0);
 });
 
-test("net enforces global concurrency, response size limit, abort and the off switch", async () => {
+test("net enforces global concurrency, response size limit, abort and the off switch", { tags: ["host.offline-default"] }, async () => {
   const life = new AbortController();
   const blockers: (() => void)[] = [];
   const fake = createFakeNet({
