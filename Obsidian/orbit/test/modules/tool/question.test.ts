@@ -364,7 +364,8 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
     await desk.pass();
     desk.dom.flushFrames();
 
-    const headline = view.el.querySelector(".orbit-tool-headline")?.textContent ?? "";
+    const headline = view.getTitle();
+    assert.equal(view.el.querySelector(".orbit-tool-headline"), null, "what is asked is the title of the window and stands there once");
     assert.match(headline, /AlphainO wants to/i);
     assert.ok(findButton(view.el, "Allow"), "Allow button present");
     assert.ok(findButton(view.el, "Don’t"), "Don’t button present");
@@ -378,7 +379,7 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
 
     (desk.dom.host.language as { value: "zh" | "en" }).value = "zh";
     await settle(desk.dom.flushFrames);
-    assert.match(view.el.querySelector(".orbit-tool-headline")?.textContent ?? "", /AlphainO想要/);
+    assert.match(view.getTitle(), /AlphainO想要/);
     assert.ok(findButton(view.el, "允许"), "Chinese Allow button");
     (desk.dom.host.language as { value: "zh" | "en" }).value = "en";
     await settle(desk.dom.flushFrames);
@@ -586,10 +587,14 @@ test("50 waiting changes and a long note diff render cleanly with every tick lab
     await desk.pass();
     desk.dom.flushFrames();
 
-    assert.match(view.el.querySelector(".orbit-tool-headline")?.textContent ?? "", /50/);
+    assert.match(view.getTitle(), /50/);
     const toggle = [...view.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-expanded") === "false" && b.textContent?.includes("50 changes"));
     assert.ok(toggle);
     toggle.click();
+    desk.dom.flushFrames();
+    const reason = view.el.querySelector(".orbit-tool-reason")?.textContent ?? "";
+    assert.ok(reason, "the reason stands above the changes");
+    assert.equal(view.el.textContent!.split(reason).length - 1, 1, "a reason that all changes share is said once");
     await settle(desk.dom.flushFrames);
 
     const boxes = [...view.el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];

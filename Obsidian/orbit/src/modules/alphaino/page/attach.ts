@@ -325,6 +325,7 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
       };
 
       const items: Child[] = [
+        h(UnfoldingAction, { icon: "paperclip", words: "unfold", label: words.attach, onPress: openPicker }),
         ...handles.map(({ handle, stays }) => {
           const what: Words = subjects.nameOf(handle, stay);
           const standing = subjects.standing(handle);
@@ -360,7 +361,6 @@ export const drawAlong: DrawAlong = ({ context, surface, subjects, probe }, chat
             take: h(UnfoldingAction, { icon: "x", words: "icon", label: fill(words.take, { what }), onPress: () => dismissRejected(item.id) }),
           }, "side");
         }),
-        h(UnfoldingAction, { icon: "paperclip", words: "unfold", label: words.attach, onPress: openPicker }),
         h(Native, {
           key: "picker",
           mount(el: HTMLElement, own: Life) {

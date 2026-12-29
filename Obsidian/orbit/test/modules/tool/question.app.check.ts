@@ -199,15 +199,15 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       row?.focus();
     });
     await hand.key("Enter", "Enter", 13);
-    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog .orbit-tool-headline"));
-    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog .orbit-tool-headline")?.textContent?.includes("AlphainO wants to"));
+    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog-title"));
+    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO wants to"));
 
     const counts = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
       const visibleButtons = [...card.querySelectorAll<HTMLElement>("button")].filter(el => el.getClientRects().length > 0);
       const accentButtons = visibleButtons.filter(el => el.getAttribute("data-tone") === "main" || el.getAttribute("data-tone") === "danger");
       const quietButtons = visibleButtons.filter(el => el.classList.contains("orbit-button") && el.getAttribute("data-tone") === "quiet");
-      const headlineColor = getComputedStyle(card.querySelector(".orbit-tool-headline")!).color;
+      const headlineColor = getComputedStyle(document.querySelector(".orbit-dialog-title")!).color;
       const quietDetails = quietButtons.map(el => ({ text: el.innerText.trim(), color: getComputedStyle(el).color }));
       const quietSameInk = quietButtons.length > 0 && quietDetails.every(item => item.color === headlineColor);
       const framedInside = [...card.querySelectorAll<HTMLElement>("*")].filter(el => {
@@ -237,7 +237,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await hand.picture("1-rest-1100-en-light");
 
     await setView(1100, 800, "zh", true);
-    await hand.until("zh headline", () => document.querySelector(".orbit-dialog .orbit-tool-headline")?.textContent?.includes("AlphainO想要"));
+    await hand.until("zh headline", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO想要"));
     await checkDialogOverflow("rest-1100-zh-dark");
 
     await setView(620, 800, "en", false);
@@ -331,7 +331,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-headline"));
+    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog-title"));
     const openState = await hand.run(() => ({
       expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded"),
       boxes: document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length,
@@ -473,7 +473,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("50 changes dialog open", () => document.querySelector(".orbit-dialog .orbit-tool-headline")?.textContent?.includes("49"));
+    await hand.until("50 changes dialog open", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("49"));
     await hand.press("unfold 50 changes", "50 changes");
     await hand.until("50 checkboxes rendered", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 50);
 
