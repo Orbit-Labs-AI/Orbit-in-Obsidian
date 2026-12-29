@@ -82,6 +82,29 @@ test("a background save waiting for a record goes before later clicks on the sam
   assert.deepEqual(seen, ["idle", "soon", "now", "now"]);
 });
 
+test("jobs queued while another job begins still take turns on a shared key", async () => {
+  const work = new Work(new Time(), (_, error) => { throw error; });
+  const gate = Promise.withResolvers<void>();
+  let active = 0, overlap = 0;
+  const queued: Promise<void>[] = [];
+  await work.do(["outer"], "now", async () => {
+    queued.push(work.do(["shared"], "now", async () => {
+      active++;
+      overlap = Math.max(overlap, active);
+      await gate.promise;
+      active--;
+    }));
+    queued.push(work.do(["shared"], "now", async () => {
+      active++;
+      overlap = Math.max(overlap, active);
+      active--;
+    }));
+  });
+  gate.resolve();
+  await Promise.all(queued);
+  assert.equal(overlap, 1);
+});
+
 test("a job cannot queue itself for the key it owns", async () => {
   const work = new Work(new Time(), (_, error) => { throw error; });
   let failed = false;

@@ -65,7 +65,8 @@ export async function decodeLog(
     for (let j = begin; j < i; j++) {
       const entry = decoded[j]!;
       if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-      const denied = await accept?.(entry, seal, foreign, group, damaged);
+      const checked = accept?.(entry, seal, foreign, group, damaged);
+      const denied = typeof checked === "object" && checked !== null ? await checked : checked;
       if (denied) { foreign = denied; continue; }
       acts.push(entry);
     }
@@ -285,17 +286,24 @@ export class Log {
   }
   async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed): Promise<Content> {
     const writer = this.#writer(name), fileDevice = NAME.exec(name)?.[1];
-    return decodeLog(name, raw, text => this.#host.hash(text), async (entry, seal, previous, group, damaged) => {
+    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged) => {
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
-      if (!damaged && writer === this.shared && seal.seal && seal.sig && entry.device === fileDevice &&
-        (entry.erase || entry.redacted || verify === true || verify && (ATTEST_OPS.has(entry.op) || entry.do.some(c => c.made && verify.has(targetKey(c))))) &&
-        await this.#host.keys?.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, vouches)) signed.add(entry);
-      if (learn && seal.sum && this.#markers.has(seal.sum)) {
-        if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
-        this.origins.add(...splitId(entry.act));
-        this.captured.add(seal.sum);
+      const finish = (): undefined => {
+        if (learn && seal.sum && this.#markers.has(seal.sum)) {
+          if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
+          this.origins.add(...splitId(entry.act));
+          this.captured.add(seal.sum);
+        }
+        return undefined;
+      };
+      if (!damaged && writer === this.shared && seal.seal && seal.sig && entry.device === fileDevice && this.#host.keys &&
+        (entry.erase || entry.redacted || verify === true || verify && (ATTEST_OPS.has(entry.op) || entry.do.some(c => c.made && verify.has(targetKey(c)))))) {
+        return this.#host.keys.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, vouches).then(ok => {
+          if (ok) signed.add(entry);
+          return finish();
+        });
       }
-      return undefined;
+      return finish();
     });
   }
 
@@ -393,8 +401,10 @@ export class Log {
   async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
     for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);
-      if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
-      else {
+      if (typeof content === "string") {
+        if (this.files.has(name)) this.unread.set(name, content);
+        failed?.();
+      } else {
         if (!content.warning) this.unread.delete(name);
         yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
       }
