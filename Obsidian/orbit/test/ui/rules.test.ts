@@ -150,7 +150,7 @@ export function styleOffences(file: string, css: string): string[] {
   return found;
 }
 
-test("styles stay in our layers, on their own component, with the colours of the theme, for the oldest phone we name", () => {
+test("styles stay in our layers, on their own component, with the colours of the theme, for the oldest phone we name", { tags: ["ui.components"] }, () => {
   assert.deepEqual(list("src/ui/**/*.css").flatMap(file => styleOffences(file, read(file))), []);
   assert.deepEqual(styleOffences("src/ui/parts/dialog/x.css", "@layer orbit.parts { .orbit-dialog { color: #333; .orbit-dialog-x { top: 0 } } .orbit-icon { top: 0 } @media (max-width: 600px) { .orbit-dialog { anchor-name: --x } } } .orbit-dialog { top: 0 }").map(line => line.split(": ").at(-1)),
     ["nested", "a colour that no theme can change", "styles another component", "asks for the width of the window", "newer than the oldest phone", "outside of our layers"]);
@@ -178,7 +178,7 @@ test("the stylesheet keeps its budget in bytes and in rules", () => {
   assert.ok(rules <= 2_000, `${rules} rules`);
 });
 
-test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {
+test("every component is in the stock, speaks both languages, and shows each of its states in an example", { tags: ["ui.components"] }, () => {
   assert.deepEqual(stock.map(({ declaration }) => declaration.id).sort(), readdirSync(join(orbit, "src/ui/parts")).sort());
   for (const { declaration, examples } of stock) {
     const shown = new Set(examples.flatMap(example => example.shows)), states = Object.keys(declaration.states);
