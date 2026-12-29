@@ -59,6 +59,8 @@ import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "./parts/popover/popover.ts";
 import { examples as propertyList } from "./parts/property-list/examples.ts";
 import { PropertyList } from "./parts/property-list/property-list.ts";
+import { examples as schedule } from "./parts/schedule/examples.ts";
+import { Schedule } from "./parts/schedule/schedule.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "./parts/segmented/segmented.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
@@ -130,6 +132,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
+  { group: "lists", declaration: Schedule.declaration, examples: schedule },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },

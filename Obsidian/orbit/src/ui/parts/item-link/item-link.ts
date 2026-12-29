@@ -20,7 +20,7 @@ export const ItemLink = component({
     /** In a list: the lines of a long name hang under its first word, not under the sign. */
     hang: s.preset(s.flag(), false),
     /** With the command key or the middle button it opens beside what is there. */
-    onOpen: s.act<[beside: boolean]>(),
+    onOpen: s.act<[beside: boolean, event: Event]>(),
     /** Why it leads nowhere any more. */
     missing: s.optional(s.words()),
   },
@@ -35,7 +35,7 @@ export const ItemLink = component({
   },
 }, ui => {
   const link = createRef<HTMLElement>();
-  const open = (beside: boolean) => { const { onOpen, missing } = ui.props.peek(); if (!missing) onOpen(beside); };
+  const open = (beside: boolean, event: Event) => { const { onOpen, missing } = ui.props.peek(); if (!missing) onOpen(beside, event); };
   let told = false;
   ui.drawn(() => {
     if (told || !link.current) return;
@@ -44,8 +44,8 @@ export const ItemLink = component({
   });
   return ({ title, to, number, sign, hang, missing }) => createElement("span", {
     ...ui.at(undefined, { to, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-labelledby": `${ui.id("kind")} ${ui.id("text")} ${ui.id("sign")}`, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
-    onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true); },
-    onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); open(event.metaKey || event.ctrlKey); } },
+    onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey, event), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true, event); },
+    onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); open(event.metaKey || event.ctrlKey, event); } },
   },
   createElement("span", { class: "orbit", id: ui.id("kind"), hidden: true }, `${ui.say(to)}${ui.say(["：", ":"])}`),
   createElement("span", { ...ui.at("sign"), id: ui.id("sign") }, sign ?? createElement(Icon, { name: SIGNS[to] })),

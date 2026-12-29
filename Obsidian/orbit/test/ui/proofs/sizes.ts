@@ -6,7 +6,7 @@ declare const orbit: Bench & { wear(theme: string, size: string): void };
 /** The sessions of the layers and of the data views bring their own parts here. */
 const LATER = ["text-field", "dialog", "tree-table"];
 /** What scrolls sideways on purpose and shows a cut cell in full; its own proofs say how far. */
-const ASIDE = ".orbit-table-view, .orbit-columns-tabs";
+const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-schedule-axis";
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** Everything stands in the page once; theme, language and size of text change while it stands there. */

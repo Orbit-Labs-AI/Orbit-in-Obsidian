@@ -1,0 +1,1487 @@
+import { createElement, createRef } from "preact";
+import { component, derived, state, type Child, type State } from "../../component.ts";
+import { drag } from "../../drag.ts";
+import { hint, isCut } from "../../hint.ts";
+import { Icon } from "../../icon.ts";
+import { claimKeys, composing, openLayer, type Layer } from "../../layers.ts";
+import type { End } from "../../life.ts";
+import { s } from "../../schema.ts";
+import { asWritten, fill, inLanguage, type Language, type Words } from "../../words.ts";
+import { Button } from "../button/button.ts";
+import { dateSlip } from "../date-field/date-field.ts";
+import { Disclosure } from "../disclosure/disclosure.ts";
+import { FilterChip } from "../filter-chip/filter-chip.ts";
+import { FootLine } from "../foot-line/foot-line.ts";
+import { ItemLink } from "../item-link/item-link.ts";
+import type { Line } from "../menu/lines.ts";
+import { menu } from "../menu/menu.ts";
+import { PersonMark } from "../person-mark/person-mark.ts";
+import { Popover } from "../popover/popover.ts";
+import { Segmented, type Option } from "../segmented/segmented.ts";
+import { StateMark } from "../state-mark/state-mark.ts";
+import { Time } from "../time/time.ts";
+import { toast } from "../toast/toast.ts";
+import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import {
+  addDays, buildMonthWeeks, buildTimelineDays, buildTimelineRows, buildWeekDays, clampDay,
+  daysBetween, formatDay, formatRangeTitle, formatShortDay, formatSpokenDay, indexSchedule, inRange,
+  isDay, isWeekend, moveVerb, normalizeWeekStart, parseIsoParts, planMove, stepAnchor, timelineConnectors,
+  todayDay, weekdayHeader, weekdayOf, weekdayOrder,
+  type Day, type DayMark, type MoveRequest, type ScheduleCanMove, type ScheduleEntry, type ScheduleGroup,
+  type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineRow,
+  type TimelineScale, type Weekday,
+} from "./model.ts";
+
+export type {
+  Day, DayMark, ScheduleCanMove, ScheduleEntry, ScheduleGroup, ScheduleItem, ScheduleMode,
+  ScheduleMove, ScheduleMoveOutcome, TimelineScale, Weekday,
+};
+
+export type ScheduleFilter = {
+  readonly id: string;
+  readonly label: Words;
+  readonly count?: number | undefined;
+  readonly on: State<boolean>;
+  readonly tone?: "ink" | "crit" | "warn" | "ai" | undefined;
+};
+
+type Kept = {
+  readonly mode?: ScheduleMode;
+  readonly scale?: TimelineScale;
+  readonly left?: number;
+  readonly folded?: readonly string[];
+};
+
+type DragPreview = {
+  readonly id: string;
+  readonly kind: "move" | "resize-start" | "resize-end";
+  readonly fromStart: Day | null;
+  readonly fromEnd: Day | null;
+  readonly targetDay: Day | null;
+  readonly change: ScheduleMove | null;
+  readonly refused: Words | null;
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly keyboard: boolean;
+};
+
+const NARROW_PX = 520;
+const MONTH_CAP = 3;
+const WEEK_CAP = 12;
+const OVERDUE_INLINE = 3;
+const LEFT_MIN = 160;
+const LEFT_MAX = 420;
+const LEFT_DEFAULT = 216;
+const DAY_COL_PX = 42;
+const WEEK_COL_PX = 28;
+const TIMELINE_ROW_PX = 36;
+const TIMELINE_HEAD_PX = 40;
+const SWIPE_PX = 52;
+const HOLD_MENU_MS = 450;
+const HOLD_SLOP_PX = 8;
+
+const DEFAULT_MODES: readonly ScheduleMode[] = ["month", "week", "timeline"];
+
+const WORDS = {
+  prev: ["上一周期", "Previous period"],
+  next: ["下一周期", "Next period"],
+  today: ["今天", "Today"],
+  modeLabel: ["排期视图", "Schedule view"],
+  month: ["月", "Month"],
+  week: ["周", "Week"],
+  timeline: ["时间轴", "Timeline"],
+  scaleLabel: ["时间轴缩放", "Timeline zoom"],
+  scaleDay: ["按天", "Days"],
+  scaleWeek: ["按周", "Weeks"],
+  overdueTitle: ["已逾期", "Overdue"],
+  overdueCount: ["{count} 项已逾期", "{count} overdue"],
+  showAll: ["展开全部 {count} 项", "Show all {count}"],
+  showLess: ["收起", "Show less"],
+  undatedTitle: ["没有日期", "No date"],
+  countItems: ["{count} 项", "{count} items"],
+  moreItems: ["+{count} 项", "+{count} more"],
+  dayItemsTitle: ["{day}（{count} 项）", "{day} ({count})"],
+  addOnDay: ["在 {day} 新建", "Add on {day}"],
+  emptyRange: ["当前时间段没有日程，点击任意一天即可新建。", "No items in this range — click any day to add."],
+  emptyDay: ["这一天还没有日程。", "No items on this day."],
+  openItem: ["打开", "Open"],
+  reschedule: ["改期…", "Reschedule…"],
+  schedule: ["排期…", "Schedule…"],
+  itemActions: ["更多操作", "More actions"],
+  holiday: ["休", "Off"],
+  workday: ["班", "Work"],
+  holidaySpoken: ["节假日", "Holiday"],
+  workdaySpoken: ["调休上班", "Adjusted workday"],
+  summary: ["共 {count} 项", "{count} items"],
+  summaryLate: ["共 {count} 项，其中 {late} 项已逾期", "{count} items, {late} overdue"],
+  lift: ["拿起“{title}”。方向键选择日期，回车放下，Esc 取消。", "Picked up “{title}”. Use arrows to choose a day, Enter to drop, Escape to cancel."],
+  canceled: ["已取消移动", "Move canceled"],
+  changedOutside: ["内容已变更，没有移动", "Changed outside; not moved"],
+  resizeLeft: ["调整左侧列宽", "Resize hierarchy column"],
+  resizeStart: ["拖动调整开始日期", "Drag to change start date"],
+  resizeEnd: ["拖动调整截止日期", "Drag to change due date"],
+  fold: ["折叠或展开", "Collapse or expand"],
+  continuesBefore: ["延续自更早日期", "Continues from earlier"],
+  continuesAfter: ["延续至更晚日期", "Continues later"],
+} as const satisfies Record<string, Words>;
+
+function isWordsPair(value: unknown): value is Words {
+  return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string";
+}
+
+function readKept(raw: unknown): Kept {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw as Record<string, unknown>;
+  const mode = obj.mode === "month" || obj.mode === "week" || obj.mode === "timeline" ? obj.mode : undefined;
+  const scale = obj.scale === "day" || obj.scale === "week" ? obj.scale : undefined;
+  const left = typeof obj.left === "number" && Number.isFinite(obj.left) ? Math.max(LEFT_MIN, Math.min(LEFT_MAX, Math.round(obj.left))) : undefined;
+  const folded = Array.isArray(obj.folded) && obj.folded.every(x => typeof x === "string") ? obj.folded as string[] : undefined;
+  return { ...(mode ? { mode } : {}), ...(scale ? { scale } : {}), ...(left ? { left } : {}), ...(folded ? { folded } : {}) };
+}
+
+function itemLinkKind(kind: ScheduleItem["kind"]): "task" | "decision" | "note" | "message" {
+  if (kind === "decision") return "decision";
+  if (kind === "note") return "note";
+  if (kind === "reminder") return "message";
+  return "task";
+}
+
+function formatItemSpan(entry: ScheduleEntry, lang: Language, today: Day): string {
+  if (!entry.start || !entry.end) return "";
+  if (entry.start === entry.end) {
+    const d = formatDay(entry.end, lang, { relative: false, base: today });
+    return entry.item.time ? `${d} ${entry.item.time}` : d;
+  }
+  const s = formatDay(entry.start, lang, { relative: false, base: today });
+  const e = formatDay(entry.end, lang, { relative: false, base: today });
+  return `${s} – ${e}`;
+}
+
+function entrySign(entry: ScheduleEntry): Child {
+  if (entry.overdue) return createElement(StateMark, { state: "overdue", words: "none" });
+  if (entry.item.icon) return createElement(Icon, { name: entry.item.icon });
+  if (entry.item.state) return createElement(StateMark, { state: entry.item.state, share: entry.item.share, words: "none" });
+  if (entry.item.kind === "reminder") return createElement(Icon, { name: "bell" });
+  if (entry.item.kind === "milestone") return createElement(Icon, { name: "target" });
+  if (entry.item.kind === "decision") return createElement(Icon, { name: "check-check" });
+  if (entry.item.kind === "note") return createElement(Icon, { name: "file-text" });
+  return createElement(StateMark, { state: entry.done ? "done" : "todo", words: "none" });
+}
+
+export const Schedule = component({
+  id: "schedule",
+  name: ["日程排期", "Schedule"],
+  purpose: ["按月、周或时间轴查看与调整排期，支持中国节假日、逾期置顶、无日期折叠与键盘拖拽改期。", "Month, week, and timeline schedule with holiday/workday marks, overdue-first ordering, collapsible undated items, and keyboard/pointer rescheduling."],
+  props: {
+    label: s.words(),
+    place: s.text(),
+    items: s.own<readonly ScheduleItem[]>(),
+    groups: s.optional(s.own<readonly ScheduleGroup[]>()),
+    today: s.optional(s.text()),
+    modes: s.preset(s.own<readonly ScheduleMode[]>(), DEFAULT_MODES),
+    mode: s.optional(s.bound(s.choice("month", "week", "timeline"))),
+    initialMode: s.preset(s.choice("month", "week", "timeline"), "month"),
+    anchor: s.optional(s.bound(s.text())),
+    weekStart: s.preset(s.number({ min: 1, max: 7 }), 1),
+    mark: s.optional(s.own<(day: Day) => DayMark | undefined>()),
+    solo: s.preset(s.flag(), false),
+    filters: s.optional(s.own<readonly ScheduleFilter[]>()),
+    empty: s.optional(s.own<Words | Child>()),
+    canMove: s.optional(s.own<(item: ScheduleItem, change: ScheduleMove) => ScheduleCanMove>()),
+    onMove: s.optional(s.act<[item: ScheduleItem, change: ScheduleMove, event: Event]>()),
+    onOpen: s.optional(s.act<[item: ScheduleItem, event: Event, beside: boolean]>()),
+    onAdd: s.optional(s.act<[day: Day, event: Event]>()),
+    onRange: s.optional(s.act<[from: Day, to: Day]>()),
+    actions: s.optional(s.own<(item: ScheduleItem) => readonly Line[]>()),
+    foot: s.optional(s.slot()),
+  },
+  words: WORDS,
+  role: "region",
+  keys: [
+    { press: "ArrowRight", does: ["移到下一天", "Moves to the next day"] },
+    { press: "ArrowLeft", does: ["移到上一天", "Moves to the previous day"] },
+    { press: "ArrowDown", does: ["移到下一周或下一行", "Moves to the next week or row"] },
+    { press: "ArrowUp", does: ["移到上一周或上一行", "Moves to the previous week or row"] },
+    { press: "t", does: ["跳回今天", "Jumps to Today"] },
+    { press: "PageUp", does: ["上一周期", "Previous period"] },
+    { press: "PageDown", does: ["下一周期", "Next period"] },
+    { press: "Enter", does: ["打开日程或在空白日新建", "Opens the focused item or adds on an empty day"] },
+    { press: "Alt+ArrowRight", does: ["延后一天", "Shifts the focused item one day later"] },
+    { press: "Alt+ArrowLeft", does: ["提前一天", "Shifts the focused item one day earlier"] },
+    { press: " ", does: ["拿起或放下以键盘改期", "Picks up or drops an item by keyboard"] },
+  ],
+  states: {
+    month: ["月视图：节假日、逾期置顶、跨月与 +N 项浮卡", "Month grid with holidays, overdue first, spans, and +N more popover"],
+    week: ["周视图：七日详情与时间", "Week grid with daily detail and times"],
+    timeline: ["时间轴：可调左栏、时长条、手柄与前置连线", "Timeline with resizable hierarchy, duration bars, handles, and prerequisite connectors"],
+    conflict: ["逾期与前置日期冲突", "Overdue and prerequisite date conflict cues"],
+    narrow: ["窄屏 360px：顶部七日条与按日列表", "Narrow 360 px compact 7-day strip and day agenda list"],
+    locked: ["无权移动与只读状态", "Locked items with visible refusal reasons"],
+    empty: ["空时间段：网格仍可点击新建", "Empty range keeping the calendar grid interactive"],
+  },
+}, ui => {
+  const init = ui.props.peek();
+  const keepKey = `schedule:${init.place}`;
+  const kept = readKept(ui.host.keep.read(keepKey));
+  const initialToday = init.today && isDay(init.today) ? init.today : todayDay();
+  const allowedModes = (list: readonly ScheduleMode[]) => (list.length ? list : DEFAULT_MODES);
+  const pickInitialMode = (): ScheduleMode => {
+    const list = allowedModes(init.modes);
+    if (kept.mode && list.includes(kept.mode)) return kept.mode;
+    if (list.includes(init.initialMode)) return init.initialMode;
+    return list[0]!;
+  };
+
+  const ownMode = state<ScheduleMode>(pickInitialMode());
+  const ownAnchor = state<Day>(initialToday);
+  const scale = state<TimelineScale>(kept.scale ?? "day");
+  const leftWidth = state<number>(kept.left ?? LEFT_DEFAULT);
+  const folded = state<ReadonlySet<string>>(new Set(kept.folded ?? []));
+  const overdueExpanded = state(false);
+  const width = state(0);
+  const dragging = state<DragPreview | null>(null);
+  const said = state<string>("");
+
+  const rootRef = createRef<HTMLElement>();
+  const bodyRef = createRef<HTMLElement>();
+  const axisRef = createRef<HTMLElement>();
+  const splitterRef = createRef<HTMLElement>();
+
+  let stopKeyboardLift: (() => void) | null = null;
+  let stopPointerDrag: (() => void) | null = null;
+  let dragEndedExternally = false;
+  let lastRangeKey = "";
+  let watched = false;
+  let dayPopover: Layer | null = null;
+  let dayPopoverAnchor: HTMLElement | null = null;
+
+  const saveKept = () => {
+    const p = ui.props.peek();
+    const curMode = p.mode ? p.mode.peek() : ownMode.peek();
+    ui.host.keep.write(keepKey, {
+      mode: curMode,
+      scale: scale.peek(),
+      left: leftWidth.peek(),
+      folded: [...folded.peek()].slice(-200),
+    });
+  };
+
+  const activeMode = derived<ScheduleMode>(() => {
+    const p = ui.props.value;
+    const list = allowedModes(p.modes);
+    const chosen = p.mode ? p.mode.value : ownMode.value;
+    return list.includes(chosen) ? chosen : list[0]!;
+  });
+
+  const resolvedToday = derived<Day>(() => {
+    const t = ui.props.value.today;
+    return t && isDay(t) ? t : todayDay();
+  });
+
+  const activeAnchor = derived<Day>(() => {
+    const p = ui.props.value;
+    const raw = p.anchor ? p.anchor.value : ownAnchor.value;
+    return isDay(raw) ? clampDay(raw) : resolvedToday.value;
+  });
+
+  const setAnchor = (day: Day) => {
+    const next = clampDay(day);
+    const p = ui.props.peek();
+    if (p.anchor) p.anchor.value = next;
+    else ownAnchor.value = next;
+  };
+
+  const setMode = (next: ScheduleMode) => {
+    const p = ui.props.peek();
+    if (p.mode) p.mode.value = next;
+    else ownMode.value = next;
+    saveKept();
+  };
+
+  const narrow = derived(() => width.value > 0 && width.value < NARROW_PX);
+
+  const visibleRange = derived(() => {
+    const m = activeMode.value;
+    const a = activeAnchor.value;
+    const ws = normalizeWeekStart(ui.props.value.weekStart);
+    if (narrow.value || m === "week") {
+      const days = buildWeekDays(a, ws);
+      return { from: days[0]!, to: days[6]!, days, weeks: [days] as readonly (readonly Day[])[] };
+    }
+    if (m === "month") {
+      const weeks = buildMonthWeeks(a, ws);
+      const flat = weeks.flat();
+      return { from: flat[0]!, to: flat.at(-1)!, days: flat, weeks };
+    }
+    const count = scale.value === "day" ? 14 : 28;
+    const days = buildTimelineDays(a, count, ws);
+    return { from: days[0]!, to: days.at(-1)!, days, weeks: [days] as readonly (readonly Day[])[] };
+  });
+
+  const indexed = derived(() => {
+    const { items } = ui.props.value;
+    const { from, to } = visibleRange.value;
+    return indexSchedule(items, resolvedToday.value, from, to);
+  });
+
+  const timelineRows = derived<readonly TimelineRow[]>(() => {
+    if (activeMode.value !== "timeline" || narrow.value) return [];
+    return buildTimelineRows(indexed.value, ui.props.value.groups, folded.value);
+  });
+
+  ui.life.effect(() => {
+    const { from, to } = visibleRange.value;
+    const key = `${from}..${to}`;
+    if (key === lastRangeKey) return;
+    lastRangeKey = key;
+    ui.props.peek().onRange?.(from, to);
+  });
+
+  ui.life.effect(() => {
+    const active = dragging.value;
+    if (!active) return;
+    const current = indexed.value.byId.get(active.id);
+    if (
+      !current ||
+      current.item.locked ||
+      current.start !== active.fromStart ||
+      current.end !== active.fromEnd
+    ) {
+      dragEndedExternally = true;
+      stopKeyboardLift?.();
+      stopPointerDrag?.();
+      dragging.value = null;
+      said.value = ui.say("changedOutside");
+      dragEndedExternally = false;
+    }
+  });
+
+  const runMove = (item: ScheduleItem, change: ScheduleMove, event: Event) => {
+    const p = ui.props.peek();
+    const cur = indexed.peek().byId.get(item.id);
+    if (!cur || !p.onMove) return;
+    if (cur.item.locked) {
+      said.value = ui.say(cur.item.locked);
+      return;
+    }
+    if (p.canMove) {
+      const check = p.canMove(cur.item, change);
+      if (check !== true) {
+        said.value = ui.say(check);
+        return;
+      }
+    }
+    const lang = ui.host.language.peek();
+    said.value = moveVerb(change, lang, resolvedToday.peek());
+    void Promise.resolve(p.onMove(cur.item, change, event)).then(
+      (outcome: unknown) => {
+        if (ui.life.ended) return;
+        const result = outcome as ScheduleMoveOutcome;
+        if (isWordsPair(result)) {
+          said.value = ui.say(result);
+        } else if (result && typeof result === "object") {
+          if (result.ok) {
+            if (result.message || result.undo) {
+              toast(ui.ground, {
+                message: result.message ?? [moveVerb(change, "zh", resolvedToday.peek()), moveVerb(change, "en", resolvedToday.peek())],
+                ...(result.undo ? { action: { label: ["撤销", "Undo"], onPress: () => result.undo!() } } : {}),
+              });
+            }
+          } else if (result.reason) {
+            said.value = ui.say(result.reason);
+          }
+        }
+      },
+      (error: unknown) => {
+        ui.ground.report(error);
+      },
+    );
+  };
+
+  const shiftItemByKeys = (entry: ScheduleEntry, kind: "move" | "resize-end", deltaDays: number, event: KeyboardEvent) => {
+    const p = ui.props.peek();
+    if (!p.onMove) return;
+    const plan = planMove(entry.item, { kind, deltaDays }, p.canMove);
+    if ("refused" in plan) {
+      said.value = ui.say(plan.refused);
+      return;
+    }
+    runMove(entry.item, plan.change, event);
+  };
+
+  const openRescheduleSlip = (entry: ScheduleEntry, anchorEl: HTMLElement) => {
+    const safeAnchor = anchorEl.isConnected && !anchorEl.closest(".orbit-layer") ? anchorEl : (dayPopoverAnchor ?? rootRef.current ?? anchorEl);
+    const p = ui.props.peek();
+    if (!p.onMove) return;
+    if (entry.item.locked) {
+      said.value = ui.say(entry.item.locked);
+      return;
+    }
+    const baseToday = resolvedToday.peek();
+    const curVal = entry.end ?? entry.start ?? "";
+    const lang = ui.host.language.peek();
+    const cues = (entry.item.dependsOn ?? [])
+      .map(id => indexed.peek().byId.get(id))
+      .filter((e): e is ScheduleEntry => Boolean(e?.end))
+      .map(e => ({ day: e.end!, label: asWritten(e.item.title), kind: "prerequisite" as const }));
+
+    openLayer(ui.ground, ui.life, {
+      kind: "popover",
+      anchor: safeAnchor,
+      draw: layer => dateSlip({
+        label: entry.start ? ui.words("reschedule") : ui.words("schedule"),
+        value: curVal,
+        today: baseToday,
+        clearable: false,
+        chineseHolidays: false,
+        mark: p.mark,
+        weekStart: normalizeWeekStart(p.weekStart),
+        cues,
+        onCommit: (day, commitEvent) => {
+          if (!day || !isDay(day)) return;
+          const live = indexed.peek().byId.get(entry.item.id);
+          if (!live) return;
+          const req: MoveRequest = live.end
+            ? { kind: "move", deltaDays: daysBetween(live.end, day) }
+            : { kind: "schedule", targetDay: day };
+          const plan = planMove(live.item, req, ui.props.peek().canMove);
+          if ("refused" in plan) {
+            said.value = ui.say(plan.refused);
+            return;
+          }
+          const ev = commitEvent ?? new (ui.ground.win.peek().Event)("click");
+          if (dayPopover?.open) dayPopover.close("done");
+          said.value = moveVerb(plan.change, lang, baseToday);
+          runMove(live.item, plan.change, ev);
+        },
+        onClose: reason => layer.close(reason ?? "closed"),
+      }),
+    });
+  };
+
+  const itemMenuLines = (entry: ScheduleEntry, anchorEl: HTMLElement): readonly Line[] => {
+    const p = ui.props.peek();
+    const lines: Line[] = [];
+    if (p.onOpen) {
+      lines.push({
+        id: "open",
+        section: "main",
+        icon: "external-link",
+        label: ui.words("openItem"),
+        onPress: from => {
+          if (dayPopover?.open) dayPopover.close("done");
+          ui.props.peek().onOpen?.(entry.item, from.event, false);
+        },
+      });
+    }
+    if (p.onMove) {
+      lines.push({
+        id: "reschedule",
+        section: "main",
+        icon: "calendar",
+        label: entry.start ? ui.words("reschedule") : ui.words("schedule"),
+        blocked: entry.item.locked,
+        onPress: () => openRescheduleSlip(entry, anchorEl),
+      });
+    }
+    const extra = p.actions?.(entry.item) ?? [];
+    return [...lines, ...extra];
+  };
+
+  const openItemMenu = (entry: ScheduleEntry, anchorEl: HTMLElement, event: Event, spot?: { readonly x: number; readonly y: number }) => {
+    const lines = itemMenuLines(entry, anchorEl);
+    if (!lines.length) return;
+    menu(lines, asWritten(entry.item.title))({ at: anchorEl, ground: ui.ground, life: ui.life, event, spot });
+  };
+
+  const startKeyboardLift = (entry: ScheduleEntry, originEl: HTMLElement) => {
+    const p = ui.props.peek();
+    if (!p.onMove || stopKeyboardLift || !entry.end) return;
+    if (entry.item.locked) {
+      said.value = ui.say(entry.item.locked);
+      return;
+    }
+    const one = ui.life.child();
+    stopKeyboardLift = () => one.end();
+    one.own(() => {
+      stopKeyboardLift = null;
+      dragging.value = null;
+    });
+    const box = rootRef.current?.getBoundingClientRect();
+    const rect = originEl.getBoundingClientRect();
+    let delta = 0;
+    const baseToday = resolvedToday.peek();
+    const updatePreview = () => {
+      const live = indexed.peek().byId.get(entry.item.id);
+      if (!live || !live.end) { one.end(); return; }
+      const plan = planMove(live.item, { kind: "move", deltaDays: delta }, ui.props.peek().canMove);
+      const lang = ui.host.language.peek();
+      const targetDay = "change" in plan ? plan.change.to : addDays(live.end, delta);
+      const text = "refused" in plan ? inLanguage(plan.refused, lang) : moveVerb(plan.change, lang, baseToday);
+      const cell = rootRef.current?.querySelector<HTMLElement>(`[data-day="${targetDay}"]`)?.getBoundingClientRect();
+      dragging.value = {
+        id: live.item.id,
+        kind: "move",
+        fromStart: live.start,
+        fromEnd: live.end,
+        targetDay,
+        change: "change" in plan ? plan.change : null,
+        refused: "refused" in plan ? plan.refused : null,
+        text,
+        x: (cell ? cell.left : rect.left) - (box?.left ?? 0) + 8,
+        y: (cell ? cell.top : rect.top) - (box?.top ?? 0) + 8,
+        keyboard: true,
+      };
+      said.value = text;
+    };
+    dragging.value = {
+      id: entry.item.id,
+      kind: "move",
+      fromStart: entry.start,
+      fromEnd: entry.end,
+      targetDay: entry.end,
+      change: null,
+      refused: null,
+      text: inLanguage(fill(WORDS.lift, { title: entry.item.title }), ui.host.language.peek()),
+      x: rect.left - (box?.left ?? 0) + 8,
+      y: rect.top - (box?.top ?? 0) + 8,
+      keyboard: true,
+    };
+    said.value = dragging.peek()!.text;
+    one.on(ui.ground.win.peek(), "pointerdown", () => one.end(), { capture: true });
+    claimKeys(ui.ground, one, event => {
+      if (composing(event)) return true;
+      if (event.key === "ArrowLeft") { delta -= 1; updatePreview(); return true; }
+      if (event.key === "ArrowRight") { delta += 1; updatePreview(); return true; }
+      if (event.key === "ArrowUp") { delta -= 7; updatePreview(); return true; }
+      if (event.key === "ArrowDown") { delta += 7; updatePreview(); return true; }
+      if (event.key === "Escape" || event.key === "Tab") {
+        one.end();
+        said.value = ui.say("canceled");
+        return true;
+      }
+      if (event.key === "Enter" || event.key === " ") {
+        const snap = dragging.peek();
+        one.end();
+        if (snap?.change && snap.change.deltaDays !== 0) {
+          const live = indexed.peek().byId.get(snap.id);
+          if (live) runMove(live.item, snap.change, event);
+        } else if (snap?.refused) {
+          said.value = ui.say(snap.refused);
+        } else {
+          said.value = ui.say("canceled");
+        }
+        return true;
+      }
+      return true;
+    });
+  };
+
+  const openDayPopover = (day: Day, anchorEl: HTMLElement) => {
+    const lang = ui.host.language.peek();
+    const list = indexed.peek().byDay.get(day) ?? [];
+    const title = fill(WORDS.dayItemsTitle, { day: formatDay(day, lang, { relative: false, base: resolvedToday.peek() }), count: list.length });
+    dayPopoverAnchor = anchorEl;
+    const opened = openLayer(ui.ground, ui.life, {
+      kind: "popover",
+      anchor: anchorEl,
+      onClose: () => { if (dayPopover === opened) { dayPopover = null; dayPopoverAnchor = null; } },
+      draw: layer => createElement(Popover, { title, layer }, (() => {
+        const curList = indexed.value.byDay.get(day) ?? [];
+        const p = ui.props.value;
+        const curLang = ui.host.language.value;
+        const today = resolvedToday.value;
+        return createElement("div", ui.at("day-pop"),
+          curList.length === 0
+            ? createElement("p", ui.at("empty-line"), ui.say("emptyDay"))
+            : createElement("ul", ui.at("agenda-list"),
+              curList.map(entry => renderAgendaRow(entry, curLang, today, p.solo, true))),
+          p.onAdd && createElement("div", ui.at("day-pop-foot"),
+            createElement(Button, {
+              label: fill(WORDS.addOnDay, { day: formatShortDay(day, curLang) }),
+              icon: "plus",
+              onPress: from => {
+                layer.close("done");
+                ui.props.peek().onAdd?.(day, from.event);
+              },
+            })));
+      })()),
+    });
+    if (opened) dayPopover = opened;
+  };
+
+  const focusDayCell = (day: Day) => {
+    const clamped = clampDay(day);
+    setAnchor(clamped);
+    ui.life.frame(() => {
+      rootRef.current?.querySelector<HTMLElement>(`[data-day-focus="${clamped}"]`)?.focus();
+    });
+  };
+
+  const stepPeriod = (delta: number) => {
+    const m = narrow.peek() ? "week" : activeMode.peek();
+    setAnchor(stepAnchor(activeAnchor.peek(), m, delta));
+  };
+
+  const toggleFold = (key: string) => {
+    const next = new Set(folded.peek());
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    folded.value = next;
+    saveKept();
+  };
+
+  const onGridKey = (event: KeyboardEvent) => {
+    if (composing(event)) return;
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    if (target.matches("input, textarea, select, [contenteditable]")) return;
+
+    const itemEl = target.closest<HTMLElement>("[data-schedule-item]");
+    const itemId = itemEl?.dataset.scheduleItem;
+    const entry = itemId ? indexed.peek().byId.get(itemId) : undefined;
+
+    if (entry) {
+      if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault();
+        const delta = event.key === "ArrowRight" ? 1 : -1;
+        const kind = event.shiftKey && activeMode.peek() === "timeline" ? "resize-end" : "move";
+        shiftItemByKeys(entry, kind, delta, event);
+        return;
+      }
+      if (event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (ui.props.peek().onMove && entry.end) {
+          event.preventDefault();
+          startKeyboardLift(entry, itemEl!);
+          return;
+        }
+      }
+      if ((event.key === "F10" && event.shiftKey) || event.key === "m") {
+        event.preventDefault();
+        openItemMenu(entry, itemEl!, event);
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey);
+        return;
+      }
+    }
+
+    if (event.key === "t" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      focusDayCell(resolvedToday.peek());
+      return;
+    }
+    if (event.key === "PageUp") {
+      event.preventDefault();
+      stepPeriod(event.shiftKey ? -12 : -1);
+      return;
+    }
+    if (event.key === "PageDown") {
+      event.preventDefault();
+      stepPeriod(event.shiftKey ? 12 : 1);
+      return;
+    }
+
+    const cellEl = target.closest<HTMLElement>("[data-day]");
+    const curDay = cellEl?.dataset.day;
+    if (!curDay || !isDay(curDay)) return;
+    const ws = normalizeWeekStart(ui.props.peek().weekStart);
+    const offset = (weekdayOf(curDay) - ws + 7) % 7;
+
+    let next: Day | null = null;
+    if (event.key === "ArrowLeft") next = addDays(curDay, -1);
+    else if (event.key === "ArrowRight") next = addDays(curDay, 1);
+    else if (event.key === "ArrowUp") next = addDays(curDay, -7);
+    else if (event.key === "ArrowDown") next = addDays(curDay, 7);
+    else if (event.key === "Home") next = addDays(curDay, -offset);
+    else if (event.key === "End") next = addDays(curDay, 6 - offset);
+    else if (event.key === "Enter" && !itemEl) {
+      event.preventDefault();
+      ui.props.peek().onAdd?.(curDay, event);
+      return;
+    }
+    if (next && inRange(next)) {
+      event.preventDefault();
+      focusDayCell(next);
+    }
+  };
+
+  ui.drawn(() => {
+    if (watched || !rootRef.current) return;
+    watched = true;
+    const rootEl = rootRef.current;
+    width.value = rootEl.clientWidth;
+    ui.life.resize(rootEl, box => { width.value = box.width; });
+
+    hint(ui.ground, ui.life, rootEl, {
+      at: target => target.closest<HTMLElement>("[data-schedule-tip]"),
+      text: part => {
+        const id = part.dataset.scheduleItem;
+        const entry = id ? indexed.peek().byId.get(id) : undefined;
+        const lang = ui.host.language.peek();
+        if (entry) {
+          const titleEl = part.querySelector<HTMLElement>(".orbit-schedule-chip-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
+          const parts: string[] = [];
+          if (!titleEl || isCut(titleEl) || entry.span || entry.conflict || entry.item.locked) parts.push(entry.item.title);
+          const spanText = formatItemSpan(entry, lang, resolvedToday.peek());
+          if (spanText) parts.push(spanText);
+          if (entry.conflict) parts.push(inLanguage(entry.conflict, lang));
+          if (entry.item.locked) parts.push(inLanguage(entry.item.locked, lang));
+          return parts.length ? parts.join(" · ") : null;
+        }
+        return part.dataset.scheduleTip || null;
+      },
+    });
+
+    drag(ui.ground, ui.life, rootEl, (down, dragLife) => {
+      const p = ui.props.peek();
+      const target = down.target as Element | null;
+      if (!target) return null;
+
+      const splitter = target.closest<HTMLElement>(".orbit-schedule-splitter");
+      if (splitter) {
+        const startW = leftWidth.peek();
+        return {
+          move(dx) {
+            leftWidth.value = Math.max(LEFT_MIN, Math.min(LEFT_MAX, Math.round(startW + dx)));
+          },
+          drop() { saveKept(); },
+          cancel() { leftWidth.value = startW; },
+        };
+      }
+
+      if (!p.onMove) return null;
+      const resizeHandle = target.closest<HTMLElement>("[data-resize]");
+      const itemEl = target.closest<HTMLElement>("[data-schedule-item]");
+      const itemId = itemEl?.dataset.scheduleItem;
+      if (!itemId) return null;
+      const startEntry = indexed.peek().byId.get(itemId);
+      if (!startEntry || !startEntry.end) return null;
+      if (startEntry.item.locked) {
+        said.value = ui.say(startEntry.item.locked);
+        return null;
+      }
+
+      const kind: "move" | "resize-start" | "resize-end" = resizeHandle?.dataset.resize === "start"
+        ? "resize-start"
+        : resizeHandle?.dataset.resize === "end"
+          ? "resize-end"
+          : "move";
+
+      const originDay = itemEl?.closest<HTMLElement>("[data-day]")?.dataset.day;
+      const colPx = scale.peek() === "day" ? DAY_COL_PX : WEEK_COL_PX;
+      const baseToday = resolvedToday.peek();
+      const isTimeline = activeMode.peek() === "timeline" && !narrow.peek();
+
+      const resolveDelta = (dx: number, event: PointerEvent): { delta: number; targetDay: Day | null } => {
+        if (isTimeline) {
+          const delta = Math.round(dx / colPx);
+          const refDay = kind === "resize-start" ? (startEntry.start ?? startEntry.end!) : startEntry.end!;
+          return { delta, targetDay: addDays(refDay, delta) };
+        }
+        const doc = rootEl.ownerDocument;
+        const under = doc.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-day]");
+        const hoverDay = under?.dataset.day;
+        if (hoverDay && isDay(hoverDay)) {
+          const from = originDay && isDay(originDay) ? originDay : startEntry.end!;
+          return { delta: daysBetween(from, hoverDay), targetDay: hoverDay };
+        }
+        return { delta: 0, targetDay: null };
+      };
+
+      const updateAt = (dx: number, event: PointerEvent) => {
+        const live = indexed.peek().byId.get(itemId);
+        if (!live || live.start !== startEntry.start || live.end !== startEntry.end || live.item.locked) {
+          dragEndedExternally = true;
+          dragLife.end();
+          said.value = ui.say("changedOutside");
+          dragEndedExternally = false;
+          return;
+        }
+        const { delta, targetDay } = resolveDelta(dx, event);
+        const box = rootEl.getBoundingClientRect();
+        const lang = ui.host.language.peek();
+        if (!targetDay) {
+          dragging.value = {
+            id: itemId, kind, fromStart: startEntry.start, fromEnd: startEntry.end,
+            targetDay: null, change: null, refused: null, text: startEntry.item.title,
+            x: event.clientX - box.left + 12, y: event.clientY - box.top + 12, keyboard: false,
+          };
+          return;
+        }
+        const plan = planMove(live.item, { kind, deltaDays: delta }, ui.props.peek().canMove);
+        dragging.value = {
+          id: itemId,
+          kind,
+          fromStart: startEntry.start,
+          fromEnd: startEntry.end,
+          targetDay: "change" in plan ? plan.change.to : targetDay,
+          change: "change" in plan ? plan.change : null,
+          refused: "refused" in plan ? plan.refused : null,
+          text: "refused" in plan ? inLanguage(plan.refused, lang) : moveVerb(plan.change, lang, baseToday),
+          x: event.clientX - box.left + 12,
+          y: event.clientY - box.top + 12,
+          keyboard: false,
+        };
+      };
+
+      const endThis = () => dragLife.end();
+      stopPointerDrag = endThis;
+      dragLife.own(() => { if (stopPointerDrag === endThis) stopPointerDrag = null; });
+      updateAt(0, down);
+      return {
+        move(dx, _dy, event) { updateAt(dx, event); },
+        drop(event) {
+          const snap = dragging.peek();
+          dragging.value = null;
+          if (!snap) return;
+          const live = indexed.peek().byId.get(itemId);
+          if (!live || live.start !== startEntry.start || live.end !== startEntry.end || live.item.locked) {
+            said.value = ui.say("changedOutside");
+            return;
+          }
+          if (snap.refused) {
+            said.value = ui.say(snap.refused);
+            return;
+          }
+          if (snap.change && snap.change.deltaDays !== 0) {
+            runMove(live.item, snap.change, event);
+          }
+        },
+        cancel() {
+          dragging.value = null;
+          if (!dragEndedExternally) said.value = ui.say("canceled");
+        },
+      };
+    }, { hold: true });
+
+    let touchHold: End | null = null;
+    let touchStart: { id: number; x: number; y: number; target: HTMLElement | null } | null = null;
+    const clearTouch = () => { touchHold?.(); touchHold = null; touchStart = null; };
+    ui.life.on(rootEl, "pointerdown", event => {
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      clearTouch();
+      const itemEl = (event.target as Element | null)?.closest<HTMLElement>("[data-schedule-item]") ?? null;
+      touchStart = { id: event.pointerId, x: event.clientX, y: event.clientY, target: itemEl };
+      if (itemEl?.dataset.scheduleItem) {
+        const itemId = itemEl.dataset.scheduleItem;
+        touchHold = ui.life.after(HOLD_MENU_MS, () => {
+          touchHold = null;
+          if (dragging.peek()) return;
+          const entry = indexed.peek().byId.get(itemId);
+          if (entry && itemEl.isConnected) {
+            openItemMenu(entry, itemEl, event, { x: event.clientX, y: event.clientY });
+          }
+        });
+      }
+    });
+    ui.life.on(rootEl, "pointermove", event => {
+      if (!touchStart || event.pointerId !== touchStart.id) return;
+      if (Math.hypot(event.clientX - touchStart.x, event.clientY - touchStart.y) > HOLD_SLOP_PX) {
+        touchHold?.();
+        touchHold = null;
+      }
+    });
+    ui.life.on(rootEl, "pointerup", event => {
+      if (!touchStart || event.pointerId !== touchStart.id) return;
+      const dx = event.clientX - touchStart.x;
+      const dy = event.clientY - touchStart.y;
+      clearTouch();
+      if (!dragging.peek() && Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        stepPeriod(dx < 0 ? 1 : -1);
+      }
+    });
+    ui.life.on(rootEl, "pointercancel", clearTouch);
+  });
+
+  const renderOwner = (item: ScheduleItem, solo: boolean): Child => {
+    if (!item.owner) return null;
+    if (solo && item.owner.kind !== "me" && item.owner.kind !== "agent") return null;
+    return createElement(PersonMark, {
+      name: item.owner.name,
+      kind: item.owner.kind ?? "person",
+      behalf: solo ? undefined : item.owner.behalf,
+      model: item.owner.model,
+    });
+  };
+
+  const renderAgendaRow = (entry: ScheduleEntry, lang: Language, today: Day, solo: boolean, inPopover = false) => {
+    const p = ui.props.peek();
+    const canAct = Boolean(p.onMove || p.actions);
+    return createElement("li", {
+      ...ui.at("agenda-item", { done: entry.done, overdue: entry.overdue, conflict: Boolean(entry.conflict), locked: Boolean(entry.item.locked) }),
+      key: entry.item.id,
+      "data-schedule-item": entry.item.id,
+      "data-schedule-tip": "",
+      tabIndex: 0,
+      onKeyDown: (event: KeyboardEvent) => {
+        if (composing(event)) return;
+        if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+          event.preventDefault();
+          event.stopPropagation();
+          shiftItemByKeys(entry, "move", event.key === "ArrowRight" ? 1 : -1, event);
+        }
+      },
+      onContextMenu: (event: MouseEvent) => {
+        if (!canAct && !p.onOpen) return;
+        event.preventDefault();
+        openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
+      },
+    },
+    createElement("div", ui.at("agenda-main"),
+      createElement(ItemLink, {
+        title: entry.item.title,
+        to: itemLinkKind(entry.item.kind),
+        number: entry.item.number,
+        sign: entrySign(entry),
+        hang: true,
+        onOpen: (beside, event) => {
+          if (inPopover && dayPopover?.open) dayPopover.close("done");
+          ui.props.peek().onOpen?.(entry.item, event, beside);
+        },
+      }),
+      createElement("div", ui.at("agenda-meta"),
+        entry.item.under && createElement("span", ui.at("under"), entry.item.under),
+        entry.item.time && createElement("span", ui.at("time-text"), entry.item.time),
+        entry.end && createElement(Time, { at: entry.end, as: "due", closed: entry.done }),
+        entry.item.recurring && createElement(Icon, { name: "repeat" }),
+        renderOwner(entry.item, solo),
+        entry.item.meta && createElement("span", ui.at("under"), ui.say(entry.item.meta)),
+        entry.conflict && createElement("span", ui.at("conflict-text"),
+          createElement(StateMark, { state: "waiting", label: entry.conflict })),
+        entry.item.locked && createElement("span", ui.at("lock-text"),
+          createElement(StateMark, { state: "locked", label: entry.item.locked })))),
+    canAct && createElement(UnfoldingAction, {
+      icon: "ellipsis",
+      label: ui.words("itemActions"),
+      words: "icon",
+      toward: "start",
+      onPress: from => openItemMenu(entry, from.at, from.event),
+    }));
+  };
+
+  const renderCellEntry = (entry: ScheduleEntry, day: Day, lang: Language, today: Day, detailed: boolean, solo: boolean) => {
+    const isDragged = dragging.value?.id === entry.item.id;
+    const startsBefore = entry.span && entry.roleOnDay !== "start" && entry.roleOnDay !== "single";
+    const endsAfter = entry.span && entry.roleOnDay !== "end" && entry.roleOnDay !== "single";
+    const spokenParts = [
+      entry.item.title,
+      entry.overdue ? ui.say("overdueTitle") : "",
+      formatItemSpan(entry, lang, today),
+      entry.conflict ? inLanguage(entry.conflict, lang) : "",
+      entry.item.locked ? inLanguage(entry.item.locked, lang) : "",
+    ].filter(Boolean).join(" · ");
+
+    return createElement("button", {
+      ...ui.at("chip", {
+        done: entry.done,
+        overdue: entry.overdue,
+        conflict: Boolean(entry.conflict),
+        span: entry.span,
+        locked: Boolean(entry.item.locked),
+        dragged: isDragged,
+        detailed,
+      }),
+      key: `${day}-${entry.item.id}`,
+      type: "button",
+      "data-schedule-item": entry.item.id,
+      "data-schedule-tip": "",
+      onClick: (event: MouseEvent) => {
+        event.stopPropagation();
+        ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey);
+      },
+      onAuxClick: (event: MouseEvent) => {
+        if (event.button === 1) {
+          event.stopPropagation();
+          ui.props.peek().onOpen?.(entry.item, event, true);
+        }
+      },
+      onContextMenu: (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
+      },
+    },
+    createElement("span", { class: "orbit", "data-unseen": "" }, spokenParts),
+    createElement("span", { ...ui.at("chip-head"), "aria-hidden": "true" },
+      startsBefore && createElement("span", ui.at("cont"), "←"),
+      createElement("span", ui.at("chip-sign"), entrySign(entry)),
+      entry.item.time && createElement("span", ui.at("chip-time"), entry.item.time),
+      createElement("span", ui.at("chip-title"), entry.item.title),
+      entry.conflict && createElement("span", ui.at("chip-warn"), createElement(Icon, { name: "circle-alert" })),
+      entry.item.locked && createElement("span", ui.at("chip-lock"), createElement(Icon, { name: "lock" })),
+      endsAfter && createElement("span", ui.at("cont"), "→")),
+    detailed && (entry.item.under || (!solo && entry.item.owner) || (solo && entry.item.owner?.kind === "agent")) && createElement("span", { ...ui.at("chip-sub"), "aria-hidden": "true" },
+      entry.item.under && createElement("span", ui.at("under"), entry.item.under),
+      renderOwner(entry.item, solo)));
+  };
+
+  const renderMonthOrWeek = (
+    mode: "month" | "week",
+    weeks: readonly (readonly Day[])[],
+    anchor: Day,
+    today: Day,
+    ws: Weekday,
+    lang: Language,
+    idx: ReturnType<typeof indexSchedule>,
+    mark: ((day: Day) => DayMark | undefined) | undefined,
+    solo: boolean,
+  ) => {
+    const anchorParts = parseIsoParts(anchor)!;
+    const cap = mode === "month" ? MONTH_CAP : WEEK_CAP;
+    const headers = weekdayOrder(ws);
+    const activeDrag = dragging.value;
+
+    return createElement("div", {
+      ...ui.at("grid", { week: mode === "week" }),
+      role: "grid",
+      "aria-labelledby": ui.id("range-title"),
+    },
+    createElement("div", { ...ui.at("wd-row"), role: "row" },
+      headers.map(wd => createElement("span", {
+        ...ui.at("wd", { weekend: wd === 6 || wd === 7 }),
+        key: wd,
+        role: "columnheader",
+      }, weekdayHeader(wd, lang)))),
+    weeks.map((week, wi) => createElement("div", { ...ui.at("week-row"), key: `w-${wi}`, role: "row" },
+      week.map(day => {
+        const dp = parseIsoParts(day)!;
+        const outside = mode === "month" && dp.month !== anchorParts.month;
+        const isToday = day === today;
+        const isFocused = day === anchor;
+        const dm = mark?.(day);
+        const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
+        const entries = idx.byDay.get(day) ?? [];
+        const shown = entries.slice(0, cap);
+        const overflow = entries.length - shown.length;
+        const dropState = activeDrag && activeDrag.targetDay === day
+          ? (activeDrag.refused ? "no" : "yes")
+          : undefined;
+        const dayText = dp.day === 1 || (mode === "week" && dp.day === parseIsoParts(week[0]!)!.day)
+          ? formatShortDay(day, lang)
+          : String(dp.day);
+        const spokenDay = [
+          formatSpokenDay(day, lang),
+          dm ? ui.say(dm.name ?? (dm.kind === "holiday" ? "holidaySpoken" : "workdaySpoken")) : "",
+          entries.length ? ui.say(fill(WORDS.countItems, { count: entries.length })) : "",
+        ].filter(Boolean).join(" · ");
+
+        return createElement("div", {
+          ...ui.at("cell", {
+            outside,
+            today: isToday,
+            weekend,
+            holiday: dm?.kind === "holiday",
+            workday: dm?.kind === "workday",
+            drop: dropState,
+          }),
+          key: day,
+          role: "gridcell",
+          "data-day": day,
+          "aria-current": isToday ? "date" : undefined,
+          onClick: (event: MouseEvent) => {
+            if ((event.target as Element).closest("button")) return;
+            ui.props.peek().onAdd?.(day, event);
+          },
+        },
+        createElement("div", ui.at("cell-head"),
+          createElement("button", {
+            ...ui.at("day-btn", { today: isToday }),
+            type: "button",
+            "data-day-focus": day,
+            tabIndex: isFocused ? 0 : -1,
+            onClick: (event: MouseEvent) => {
+              event.stopPropagation();
+              setAnchor(day);
+              ui.props.peek().onAdd?.(day, event);
+            },
+          },
+          createElement("span", { class: "orbit", "data-unseen": "" }, spokenDay),
+          createElement("span", { ...ui.at("day-num"), "aria-hidden": "true" }, dayText)),
+          dm && createElement("span", {
+            ...ui.at("day-mark", { kind: dm.kind }),
+            "data-schedule-tip": dm.name ? inLanguage(dm.name, lang) : ui.say(dm.kind === "holiday" ? "holidaySpoken" : "workdaySpoken"),
+          }, ui.say(dm.kind === "holiday" ? "holiday" : "workday"))),
+        createElement("div", ui.at("cell-items"),
+          shown.map(entry => renderCellEntry(entry, day, lang, today, mode === "week", solo))),
+        overflow > 0 && createElement("button", {
+          ...ui.at("more-btn"),
+          type: "button",
+          onClick: (event: MouseEvent) => {
+            event.stopPropagation();
+            openDayPopover(day, event.currentTarget as HTMLElement);
+          },
+        }, ui.say(fill(WORDS.moreItems, { count: overflow }))));
+      }))));
+  };
+
+  const renderNarrow = (
+    days: readonly Day[],
+    anchor: Day,
+    today: Day,
+    ws: Weekday,
+    lang: Language,
+    idx: ReturnType<typeof indexSchedule>,
+    mark: ((day: Day) => DayMark | undefined) | undefined,
+    solo: boolean,
+  ) => {
+    const headers = weekdayOrder(ws);
+    const selectedEntries = idx.byDay.get(anchor) ?? [];
+    const selectedMark = mark?.(anchor);
+    return createElement("div", ui.at("narrow"),
+      createElement("div", { ...ui.at("strip"), role: "grid", "aria-labelledby": ui.id("range-title") },
+        createElement("div", { ...ui.at("strip-row"), role: "row" },
+          headers.map(wd => createElement("span", { ...ui.at("wd"), key: wd, role: "columnheader" }, weekdayHeader(wd, lang)))),
+        createElement("div", { ...ui.at("strip-row"), role: "row" },
+          days.map(day => {
+            const dp = parseIsoParts(day)!;
+            const entries = idx.byDay.get(day) ?? [];
+            const hasLate = entries.some(e => e.overdue);
+            const dm = mark?.(day);
+            const isToday = day === today;
+            const isSelected = day === anchor;
+            const spoken = [
+              formatSpokenDay(day, lang),
+              dm ? ui.say(dm.name ?? (dm.kind === "holiday" ? "holidaySpoken" : "workdaySpoken")) : "",
+              entries.length ? ui.say(fill(WORDS.countItems, { count: entries.length })) : "",
+            ].filter(Boolean).join(" · ");
+            return createElement("button", {
+              ...ui.at("strip-day", { today: isToday, selected: isSelected, holiday: dm?.kind === "holiday", workday: dm?.kind === "workday" }),
+              key: day,
+              type: "button",
+              role: "gridcell",
+              "data-day": day,
+              "data-day-focus": day,
+              tabIndex: isSelected ? 0 : -1,
+              "aria-selected": isSelected,
+              "aria-current": isToday ? "date" : undefined,
+              onClick: () => setAnchor(day),
+            },
+            createElement("span", { class: "orbit", "data-unseen": "" }, spoken),
+            createElement("span", { ...ui.at("strip-num"), "aria-hidden": "true" }, dp.day),
+            dm && createElement("span", { ...ui.at("strip-mark", { kind: dm.kind }), "aria-hidden": "true" }, ui.say(dm.kind === "holiday" ? "holiday" : "workday")),
+            entries.length > 0 && createElement("span", { ...ui.at("strip-dot", { overdue: hasLate }), "aria-hidden": "true" }));
+          }))),
+      createElement("section", ui.at("agenda"),
+        createElement("div", ui.at("agenda-head"),
+          createElement("h3", ui.at("agenda-day"),
+            formatDay(anchor, lang, { relative: false, base: today }),
+            selectedMark?.name && createElement("span", ui.at("agenda-mark"), " · ", ui.say(selectedMark.name))),
+          ui.props.value.onAdd && createElement(UnfoldingAction, {
+            icon: "plus",
+            label: fill(WORDS.addOnDay, { day: formatShortDay(anchor, lang) }),
+            words: "shown",
+            onPress: from => ui.props.peek().onAdd?.(anchor, from.event),
+          })),
+        selectedEntries.length === 0
+          ? createElement("p", ui.at("empty-line"), ui.say("emptyDay"))
+          : createElement("ul", ui.at("agenda-list"),
+            selectedEntries.map(entry => renderAgendaRow(entry, lang, today, solo)))));
+  };
+
+  const renderTimeline = (
+    days: readonly Day[],
+    today: Day,
+    lang: Language,
+    rows: readonly TimelineRow[],
+    mark: ((day: Day) => DayMark | undefined) | undefined,
+  ) => {
+    const colPx = scale.value === "day" ? DAY_COL_PX : WEEK_COL_PX;
+    const trackWidth = days.length * colPx;
+    const rangeStart = days[0]!;
+    const rangeEnd = days.at(-1)!;
+    const todayIndex = days.indexOf(today);
+    const connectors = timelineConnectors(rows, rangeStart, days.length);
+    const bodyHeight = Math.max(TIMELINE_ROW_PX, rows.length * TIMELINE_ROW_PX);
+    const leftW = leftWidth.value;
+    const activeDrag = dragging.value;
+    const canEdit = Boolean(ui.props.value.onMove);
+
+    const dayIndexClamped = (d: Day) => Math.max(0, Math.min(days.length - 1, daysBetween(rangeStart, d)));
+
+    return createElement("div", { ...ui.at("timeline"), style: { gridTemplateColumns: `${leftW}px 8px minmax(0, 1fr)` } },
+      createElement("div", ui.at("tree"),
+        createElement("div", { ...ui.at("tree-head"), style: { blockSize: `${TIMELINE_HEAD_PX}px` } }, ui.say(ui.props.value.label)),
+        rows.map(row => {
+          if (row.kind === "group") {
+            const key = `group:${row.id}`;
+            return createElement("div", { ...ui.at("tree-row", { group: true }), key, style: { blockSize: `${TIMELINE_ROW_PX}px` } },
+              createElement("button", {
+                ...ui.at("fold-btn"),
+                type: "button",
+                "aria-expanded": !row.folded,
+                onClick: () => toggleFold(key),
+              },
+              createElement(Icon, { name: row.folded ? "chevron-right" : "chevron-down" }),
+              createElement("span", ui.at("tree-group-name"), ui.say(row.name)),
+              createElement("span", ui.at("count"), row.count)));
+          }
+          const { entry, depth, hasChildren, folded: isFolded } = row;
+          const key = `item:${entry.item.id}`;
+          return createElement("div", {
+            ...ui.at("tree-row", { done: entry.done }),
+            key,
+            style: { blockSize: `${TIMELINE_ROW_PX}px`, paddingInlineStart: `${8 + Math.min(depth, 4) * 16}px` },
+            "data-schedule-item": entry.item.id,
+            "data-schedule-tip": "",
+          },
+          hasChildren
+            ? createElement("button", {
+              ...ui.at("fold-icon"),
+              type: "button",
+              "aria-expanded": !isFolded,
+              onClick: () => toggleFold(key),
+            },
+            createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("fold")),
+            createElement(Icon, { name: isFolded ? "chevron-right" : "chevron-down" }))
+            : createElement("span", ui.at("fold-gap")),
+          createElement("span", ui.at("chip-sign"), entrySign(entry)),
+          createElement("button", {
+            ...ui.at("tree-title"),
+            type: "button",
+            onClick: (event: MouseEvent) => ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey),
+          }, createElement("span", ui.at("tree-text"), entry.item.title)));
+        })),
+      createElement("div", {
+        ...ui.at("splitter"),
+        ref: splitterRef,
+        role: "separator",
+        "aria-orientation": "vertical",
+        "aria-valuenow": leftW,
+        "aria-valuemin": LEFT_MIN,
+        "aria-valuemax": LEFT_MAX,
+        tabIndex: 0,
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            leftWidth.value = Math.max(LEFT_MIN, Math.min(LEFT_MAX, leftWidth.peek() + (event.key === "ArrowRight" ? 16 : -16)));
+            saveKept();
+          }
+        },
+      },
+      createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("resizeLeft")),
+      createElement("span", { ...ui.at("splitter-line"), "aria-hidden": "true" })),
+      createElement("div", { ...ui.at("axis"), ref: axisRef },
+        createElement("div", { ...ui.at("axis-inner"), style: { inlineSize: `${trackWidth}px` } },
+          createElement("div", { ...ui.at("axis-head"), style: { blockSize: `${TIMELINE_HEAD_PX}px`, gridTemplateColumns: `repeat(${days.length}, ${colPx}px)` } },
+            days.map(day => {
+              const dp = parseIsoParts(day)!;
+              const dm = mark?.(day);
+              const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
+              const isToday = day === today;
+              return createElement("div", {
+                ...ui.at("axis-day", { today: isToday, weekend, holiday: dm?.kind === "holiday", workday: dm?.kind === "workday" }),
+                key: day,
+                "data-day": day,
+              },
+              createElement("span", ui.at("axis-wd"), weekdayHeader(weekdayOf(day), lang)),
+              createElement("span", ui.at("axis-num"), dp.day === 1 ? formatShortDay(day, lang) : String(dp.day)));
+            })),
+          createElement("div", { ...ui.at("axis-body"), style: { blockSize: `${bodyHeight}px` } },
+            createElement("div", { ...ui.at("axis-cols"), style: { gridTemplateColumns: `repeat(${days.length}, ${colPx}px)` }, "aria-hidden": "true" },
+              days.map(day => {
+                const dm = mark?.(day);
+                const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
+                return createElement("span", { ...ui.at("axis-col", { weekend }), key: day });
+              })),
+            todayIndex >= 0 && createElement("span", {
+              ...ui.at("today-line"),
+              "aria-hidden": "true",
+              style: { insetInlineStart: `${todayIndex * colPx + Math.floor(colPx / 2)}px` },
+            }),
+            connectors.length > 0 && createElement("svg", {
+              class: "orbit orbit-schedule-links",
+              width: String(trackWidth),
+              height: String(bodyHeight),
+              viewBox: `0 0 ${trackWidth} ${bodyHeight}`,
+              "aria-hidden": "true",
+            },
+            connectors.map(edge => {
+              const x1 = (dayIndexClamped(edge.fromDay) + 1) * colPx - 4;
+              const y1 = edge.fromRow * TIMELINE_ROW_PX + TIMELINE_ROW_PX / 2;
+              const x2 = dayIndexClamped(edge.toDay) * colPx + 4;
+              const y2 = edge.toRow * TIMELINE_ROW_PX + TIMELINE_ROW_PX / 2;
+              const midX = x1 + 10;
+              const d = x2 >= x1 + 8
+                ? `M ${x1} ${y1} H ${(x1 + x2) / 2} V ${y2} H ${x2}`
+                : `M ${x1} ${y1} H ${midX} V ${(y1 + y2) / 2} H ${x2 - 10} V ${y2} H ${x2}`;
+              return createElement("path", {
+                key: `${edge.fromId}->${edge.toId}`,
+                class: edge.conflict ? "orbit orbit-schedule-link-warn" : "orbit orbit-schedule-link",
+                d,
+              });
+            })),
+            rows.map((row, rowIdx) => {
+              if (row.kind === "group") {
+                return createElement("div", {
+                  ...ui.at("axis-row", { group: true }),
+                  key: `gr-${row.id}`,
+                  style: { blockSize: `${TIMELINE_ROW_PX}px`, insetBlockStart: `${rowIdx * TIMELINE_ROW_PX}px` },
+                });
+              }
+              const { entry } = row;
+              if (!entry.start || !entry.end) return null;
+              const isDragged = activeDrag?.id === entry.item.id;
+              const previewStart = isDragged && activeDrag?.change?.start ? activeDrag.change.start : isDragged && activeDrag?.change?.to && !entry.span ? activeDrag.change.to : entry.start;
+              const previewEnd = isDragged && activeDrag?.change?.due ? activeDrag.change.due : isDragged && activeDrag?.change?.to && !entry.span ? activeDrag.change.to : entry.end;
+              const visible = previewEnd >= rangeStart && previewStart <= rangeEnd;
+              const clampedStart = previewStart < rangeStart ? rangeStart : previewStart;
+              const clampedEnd = previewEnd > rangeEnd ? rangeEnd : previewEnd;
+              const colStart = daysBetween(rangeStart, clampedStart);
+              const colSpan = Math.max(1, daysBetween(clampedStart, clampedEnd) + 1);
+              const leftPx = colStart * colPx + 2;
+              const barWidth = Math.max(colPx - 4, colSpan * colPx - 4);
+              const contBefore = previewStart < rangeStart;
+              const contAfter = previewEnd > rangeEnd;
+
+              return createElement("div", {
+                ...ui.at("axis-row"),
+                key: `tr-${entry.item.id}`,
+                style: { blockSize: `${TIMELINE_ROW_PX}px`, insetBlockStart: `${rowIdx * TIMELINE_ROW_PX}px` },
+              },
+              visible && createElement("div", {
+                ...ui.at("bar", {
+                  done: entry.done,
+                  overdue: entry.overdue,
+                  conflict: Boolean(entry.conflict),
+                  point: !entry.span,
+                  locked: Boolean(entry.item.locked),
+                  dragged: isDragged,
+                }),
+                style: { insetInlineStart: `${leftPx}px`, inlineSize: `${barWidth}px` },
+                "data-schedule-item": entry.item.id,
+                "data-schedule-tip": "",
+                role: "button",
+                tabIndex: 0,
+                onClick: (event: MouseEvent) => ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey),
+                onContextMenu: (event: MouseEvent) => {
+                  event.preventDefault();
+                  openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
+                },
+              },
+              createElement("span", { class: "orbit", "data-unseen": "" }, `${entry.item.title} · ${formatItemSpan(entry, lang, today)}`),
+              canEdit && !entry.item.locked && createElement("span", { ...ui.at("handle", { side: "start" }), "data-resize": "start", "aria-hidden": "true" }),
+              contBefore && createElement("span", { ...ui.at("cont"), "aria-hidden": "true" }, "←"),
+              createElement("span", { ...ui.at("bar-title"), "aria-hidden": "true" }, entry.item.title),
+              contAfter && createElement("span", { ...ui.at("cont"), "aria-hidden": "true" }, "→"),
+              canEdit && !entry.item.locked && createElement("span", { ...ui.at("handle", { side: "end" }), "data-resize": "end", "aria-hidden": "true" })));
+            })))));
+  };
+
+  return props => {
+    const lang = ui.host.language.value;
+    const m = activeMode.value;
+    const isNarrow = narrow.value;
+    const a = activeAnchor.value;
+    const today = resolvedToday.value;
+    const ws = normalizeWeekStart(props.weekStart);
+    const range = visibleRange.value;
+    const idx = indexed.value;
+    const modesList = allowedModes(props.modes);
+    const modeOptions: readonly Option[] = modesList.map(id => ({ id, label: WORDS[id] }));
+    const modeBinding: State<string> = {
+      get value() { return activeMode.value; },
+      set value(next: string) {
+        if (next === "month" || next === "week" || next === "timeline") setMode(next);
+      },
+      peek() { return activeMode.peek(); },
+    };
+    const scaleBinding: State<string> = {
+      get value() { return scale.value; },
+      set value(next: string) {
+        if (next === "day" || next === "week") {
+          scale.value = next;
+          saveKept();
+        }
+      },
+      peek() { return scale.peek(); },
+    };
+
+    const rangeTitle = formatRangeTitle(isNarrow ? "week" : m, m === "month" && !isNarrow ? monthStart(a) : range.from, range.to, lang);
+    const hasVisibleItems = range.days.some(d => (idx.byDay.get(d)?.length ?? 0) > 0);
+    const overdueShown = overdueExpanded.value ? idx.overdue : idx.overdue.slice(0, OVERDUE_INLINE);
+    const activeDrag = dragging.value;
+    const summaryText = idx.overdue.length > 0
+      ? fill(WORDS.summaryLate, { count: props.items.length, late: idx.overdue.length })
+      : fill(WORDS.summary, { count: props.items.length });
+
+    return createElement("section", {
+      ...ui.at(undefined, { mode: isNarrow ? "narrow" : m, narrow: isNarrow, dragging: Boolean(activeDrag) }),
+      ref: rootRef,
+      "aria-labelledby": ui.id("label"),
+      onKeyDown: onGridKey,
+    },
+    createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(props.label)),
+    createElement("div", { ...ui.at("said"), "aria-live": "polite", "data-unseen": "" }, said.value),
+
+    createElement("header", ui.at("toolbar"),
+      createElement("div", ui.at("nav"),
+        createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prev"), words: "icon", toward: "end", onPress: () => stepPeriod(-1) }),
+        createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
+        createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("next"), words: "icon", toward: "start", onPress: () => stepPeriod(1) }),
+        createElement("h2", { ...ui.at("range"), id: ui.id("range-title") }, rangeTitle)),
+      createElement("div", ui.at("controls"),
+        !isNarrow && m === "timeline" && createElement(Segmented, {
+          label: ui.words("scaleLabel"),
+          options: [{ id: "day", label: WORDS.scaleDay }, { id: "week", label: WORDS.scaleWeek }],
+          value: scaleBinding,
+        }),
+        !isNarrow && modesList.length > 1 && createElement(Segmented, {
+          label: ui.words("modeLabel"),
+          options: modeOptions,
+          value: modeBinding,
+        }))),
+
+    props.filters && props.filters.length > 0 && createElement("div", ui.at("filters"),
+      props.filters.map(f => createElement(FilterChip, {
+        key: f.id,
+        label: f.label,
+        count: f.count,
+        on: f.on,
+        tone: f.tone,
+      }))),
+
+    idx.overdue.length > 0 && createElement("section", { ...ui.at("overdue"), "aria-labelledby": ui.id("overdue-head") },
+      createElement("div", ui.at("overdue-head"),
+        createElement("span", { class: "orbit", id: ui.id("overdue-head") },
+          createElement(StateMark, { state: "overdue", label: fill(WORDS.overdueCount, { count: idx.overdue.length }) })),
+        idx.overdue.length > OVERDUE_INLINE && createElement("button", {
+          ...ui.at("more-btn"),
+          type: "button",
+          "aria-expanded": overdueExpanded.value,
+          onClick: () => { overdueExpanded.value = !overdueExpanded.peek(); },
+        }, ui.say(overdueExpanded.value ? WORDS.showLess : fill(WORDS.showAll, { count: idx.overdue.length })))),
+      createElement("ul", ui.at("agenda-list"),
+        overdueShown.map(entry => renderAgendaRow(entry, lang, today, props.solo)))),
+
+    !hasVisibleItems && createElement("p", ui.at("empty-banner"),
+      props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
+
+    createElement("div", { ...ui.at("body"), ref: bodyRef },
+      isNarrow
+        ? renderNarrow(range.days, a, today, ws, lang, idx, props.mark, props.solo)
+        : m === "timeline"
+          ? renderTimeline(range.days, today, lang, timelineRows.value, props.mark)
+          : renderMonthOrWeek(m, range.weeks, a, today, ws, lang, idx, props.mark, props.solo)),
+
+    idx.undated.length > 0 && createElement("div", ui.at("undated"),
+      createElement(Disclosure, {
+        title: ui.words("undatedTitle"),
+        summary: fill(WORDS.countItems, { count: idx.undated.length }),
+        place: `schedule-undated:${props.place}`,
+      },
+      createElement("ul", ui.at("agenda-list"),
+        idx.undated.map(entry => renderAgendaRow(entry, lang, today, props.solo))))),
+
+    activeDrag && createElement("div", {
+      ...ui.at("ghost", { refused: Boolean(activeDrag.refused) }),
+      style: { insetInlineStart: `${activeDrag.x}px`, insetBlockStart: `${activeDrag.y}px` },
+      "aria-hidden": "true",
+    }, activeDrag.text),
+
+    createElement(FootLine, {}, props.foot ?? createElement("span", ui.at("foot-summary"), ui.say(summaryText))));
+  };
+});

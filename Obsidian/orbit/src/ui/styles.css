@@ -40,6 +40,7 @@
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
 @import "./parts/tree-table/tree-table.css";
+@import "./parts/schedule/schedule.css";
 @import "./rich-field/field.css";
 @import "./parts/empty-state/empty-state.css";
 @import "./parts/failed-state/failed-state.css";

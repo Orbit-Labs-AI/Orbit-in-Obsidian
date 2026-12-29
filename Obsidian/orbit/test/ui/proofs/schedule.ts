@@ -1,0 +1,397 @@
+import assert from "node:assert/strict";
+import { remains } from "../checks.ts";
+import type { Bench } from "../gallery/bench.ts";
+import type { Proof } from "../kit/prove.ts";
+import type { Screen } from "../kit/screen.ts";
+import type { Day, ScheduleItem, ScheduleMove, ScheduleMoveOutcome } from "../../../src/ui/index.ts";
+
+declare const orbit: Bench;
+
+type HeldSchedule = {
+  items: { value: readonly ScheduleItem[]; peek(): readonly ScheduleItem[] };
+  today: { value: Day };
+  weekStart: { value: 1 | 7 };
+  showHolidays: { value: boolean };
+  solo: { value: boolean };
+  moves: { id: string; kind: string; to: Day; deltaDays: number; start?: Day; due?: Day; trusted: boolean }[];
+  opens: { id: string; trusted: boolean; beside: boolean }[];
+  adds: { day: Day; trusted: boolean }[];
+  ranges: string[];
+  allowMove: boolean;
+  setItems(next: readonly ScheduleItem[]): void;
+};
+declare const heldSched: HeldSchedule;
+
+const mountSample = (opts: {
+  mode?: "month" | "week" | "timeline";
+  style?: string;
+  weekStart?: 1 | 7;
+  holidays?: boolean;
+  solo?: boolean;
+  useUgly?: boolean;
+  stress?: boolean;
+  allowMove?: boolean;
+} = {}) => {
+  const { mode = "month", style = "width:1060px;padding:16px", weekStart = 1, holidays = true, solo = false, useUgly = false, stress = false, allowMove = true } = opts;
+  let initial: readonly ScheduleItem[];
+  let groups: readonly { readonly id: string; readonly name: readonly [string, string] }[] | undefined;
+  let startToday: Day = "2026-12-29";
+
+  if (useUgly) {
+    const u = orbit.uglySchedule();
+    initial = u.items;
+    groups = u.groups;
+    startToday = u.today;
+  } else if (stress) {
+    const generated: ScheduleItem[] = [];
+    for (let d = 0; d < 31; d += 1) {
+      const day = `2027-01-${String(d + 1).padStart(2, "0")}`;
+      for (let i = 0; i < 40; i += 1) {
+        generated.push({ id: `s-${d}-${i}`, title: `条目 ${d + 1}-${i + 1}`, due: day, state: i % 5 === 0 ? "done" : "todo" });
+      }
+    }
+    generated.push({ id: "span3", title: "跨季度长期调查", start: "2026-11-15", due: "2027-02-20", state: "in-progress" });
+    initial = generated;
+    startToday = "2027-01-15";
+  } else {
+    groups = [{ id: "guide", name: ["候鸟手册", "Guide"] }, { id: "tidelog", name: ["TideLog", "TideLog"] }];
+    initial = [
+      { id: "late1", title: "逾期环志核对", due: "2026-12-26", state: "in-progress", group: "guide", owner: { name: "周牧远", kind: "person" } },
+      { id: "t1", title: "整理观测数据", start: "2026-12-29", due: "2026-12-31", state: "in-progress", group: "guide", owner: { name: "林澈", kind: "me" } },
+      { id: "t2", title: "跨年三季度大项", start: "2026-11-15", due: "2027-02-20", state: "in-progress", group: "guide" },
+      { id: "t3", title: "前置冲突任务", start: "2026-12-30", due: "2027-01-02", dependsOn: ["t1"], state: "todo", group: "tidelog", owner: { name: "AlphainO", kind: "agent" } },
+      { id: "t4", title: "当天任务二", due: "2026-12-29", state: "todo", group: "tidelog" },
+      { id: "t5", title: "当天任务三", due: "2026-12-29", state: "todo", group: "tidelog" },
+      { id: "t6", title: "当天任务四（折叠在更多里）", due: "2026-12-29", state: "todo", group: "tidelog" },
+      { id: "lock1", title: "已锁定里程碑", due: "2026-12-30", state: "todo", group: "guide", locked: ["无权限修改此日程", "No permission to reschedule"] },
+      { id: "u1", title: "未排期的后续整理", day: null, state: "backlog", group: "guide" },
+    ];
+  }
+
+  const items = orbit.state<readonly ScheduleItem[]>(initial);
+  const today = orbit.state<Day>(startToday);
+  const ws = orbit.state<1 | 7>(weekStart);
+  const showHolidays = orbit.state<boolean>(holidays);
+  const soloState = orbit.state<boolean>(solo);
+  const moves: HeldSchedule["moves"] = [];
+  const opens: HeldSchedule["opens"] = [];
+  const adds: HeldSchedule["adds"] = [];
+  const ranges: string[] = [];
+  const stateObj: HeldSchedule = {
+    items, today, weekStart: ws, showHolidays, solo: soloState, moves, opens, adds, ranges, allowMove,
+    setItems(next) { items.value = next; },
+  };
+
+  orbit.stand("sched", () => orbit.h(orbit.Schedule, {
+    label: ["日程", "Schedule"],
+    place: `proof-${mode}-${Date.now()}`,
+    items: items.value,
+    groups,
+    today: today.value,
+    initialMode: mode,
+    weekStart: ws.value,
+    mark: showHolidays.value ? (day => orbit.CN_HOLIDAYS[day]) : undefined,
+    solo: soloState.value,
+    onRange: (from, to) => { ranges.push(`${from}..${to}`); },
+    onOpen: (item, event, beside) => { opens.push({ id: item.id, trusted: Boolean(event?.isTrusted), beside }); },
+    onAdd: (day, event) => { adds.push({ day, trusted: Boolean(event?.isTrusted) }); },
+    canMove: (item, change) => {
+      if (!stateObj.allowMove) return ["当前处于只读模式", "Read-only mode"];
+      if (item.id === "t4" && change.to === "2026-12-31") return ["除夕封版不可移入", "Frozen day"];
+      return true;
+    },
+    onMove: (item: ScheduleItem, change: ScheduleMove, event: Event): ScheduleMoveOutcome => {
+      moves.push({ id: item.id, kind: change.kind, to: change.to, deltaDays: change.deltaDays, start: change.start, due: change.due, trusted: Boolean(event?.isTrusted) });
+      if (!stateObj.allowMove) return ["后端拒绝改期", "Server refused move"];
+      const prev = items.peek();
+      items.value = prev.map(one => one.id !== item.id ? one : {
+        ...one,
+        ...(change.kind === "schedule" ? { due: change.due, at: change.at, day: undefined } : {}),
+        ...(change.start !== undefined ? { start: change.start } : {}),
+        ...(change.due !== undefined ? { due: change.due, day: undefined } : {}),
+        ...(change.at !== undefined ? { at: change.at } : {}),
+      });
+      return { ok: true, undo: () => { items.value = prev; } };
+    },
+  }), style);
+  Object.assign(window, { heldSched: stateObj });
+};
+
+export const schedule: readonly Proof[] = [
+  {
+    name: "schedule renders ugly.json real tasks with overdue first, undated disclosure, +N more popover movable, and onRange",
+    async run({ screen }) {
+      await screen.run(mountSample, { useUgly: true, mode: "month" });
+      await screen.rest(80);
+      const summary = await screen.run(() => ({
+        hasOverdueFirst: Boolean(document.querySelector(".orbit-schedule-overdue")),
+        overdueBeforeGrid: Boolean(
+          document.querySelector(".orbit-schedule-overdue") &&
+          document.querySelector(".orbit-schedule-grid") &&
+          (document.querySelector(".orbit-schedule-overdue")!.compareDocumentPosition(document.querySelector(".orbit-schedule-grid")!) & Node.DOCUMENT_POSITION_FOLLOWING),
+        ),
+        undatedCollapsed: document.querySelector(".orbit-schedule-undated .orbit-disclosure-title")?.getAttribute("aria-expanded"),
+        ranges: heldSched.ranges.length,
+        hasGrid: document.querySelectorAll(".orbit-schedule-cell").length >= 28,
+      }));
+      assert.equal(summary.hasOverdueFirst, true);
+      assert.equal(summary.overdueBeforeGrid, true);
+      assert.equal(summary.undatedCollapsed, "false");
+      assert.ok(summary.ranges >= 1);
+      assert.equal(summary.hasGrid, true);
+
+      await screen.click(await screen.at(".orbit-schedule-undated .orbit-disclosure-title"));
+      await screen.rest(60);
+      const undatedOpenCount = await screen.run(() => document.querySelectorAll(".orbit-schedule-undated .orbit-schedule-agenda-item").length);
+      assert.ok(undatedOpenCount > 0, "undated disclosure should open and show undated tasks");
+
+      await screen.run(mountSample, { mode: "month" });
+      await screen.rest(60);
+      await screen.click(await screen.at('.orbit-schedule-cell[data-day="2026-12-29"] .orbit-schedule-more-btn'));
+      await screen.rest(60);
+      const popCount = await screen.run(() => document.querySelectorAll(".orbit-layer .orbit-schedule-day-pop .orbit-schedule-agenda-item").length);
+      assert.ok(popCount >= 4, "day popover should show all items on the overflowing day");
+      await screen.click(await screen.at('.orbit-layer .orbit-schedule-day-pop [data-schedule-item="t6"] .orbit-unfolding-action'));
+      await screen.rest(60);
+      await screen.click(await screen.at('.orbit-layer [data-line="reschedule"]'));
+      await screen.rest(80);
+      await screen.click(await screen.at('.orbit-date-field-slip-day[data-day="2027-01-02"]'));
+      await screen.rest(80);
+      assert.equal(await screen.run(() => heldSched.moves.at(-1)?.id), "t6");
+      assert.equal(await screen.run(() => heldSched.moves.at(-1)?.to), "2027-01-02");
+      assert.equal(await screen.run(() => heldSched.moves.at(-1)?.trusted), true);
+    },
+  },
+  {
+    name: "schedule handles 31 days with 40 entries each, 3-month span, midnight rollover, turn of year, Sunday vs Monday, and holidays toggle",
+    async run({ screen }) {
+      await screen.run(mountSample, { stress: true, mode: "month" });
+      await screen.rest(80);
+      const stressState = await screen.run(() => {
+        const jan1 = document.querySelector('.orbit-schedule-cell[data-day="2027-01-01"]')!;
+        const jan31 = document.querySelector('.orbit-schedule-cell[data-day="2027-01-31"]')!;
+        return {
+          jan1Chips: jan1.querySelectorAll(".orbit-schedule-chip").length,
+          jan1More: jan1.querySelector(".orbit-schedule-more-btn")?.textContent,
+          jan31More: jan31.querySelector(".orbit-schedule-more-btn")?.textContent,
+          firstHeaderMon: document.querySelector(".orbit-schedule-wd")?.textContent,
+        };
+      });
+      assert.equal(stressState.jan1Chips, 3);
+      assert.equal(stressState.jan1More, "+38 项");
+      assert.equal(stressState.jan31More, "+38 项");
+      assert.equal(stressState.firstHeaderMon, "一");
+
+      await screen.run(() => { heldSched.weekStart.value = 7; });
+      await screen.rest(50);
+      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-wd")?.textContent), "日");
+
+      await screen.run(() => { heldSched.today.value = "2026-10-05"; });
+      await screen.rest(50);
+      await screen.run(mountSample, { mode: "month", holidays: true });
+      await screen.run(() => { heldSched.today.value = "2026-10-05"; });
+      await screen.rest(50);
+      await screen.click(await screen.at(".orbit-schedule-nav .orbit-button"));
+      await screen.rest(50);
+      const holOn = await screen.run(() => document.querySelector('.orbit-schedule-cell[data-day="2026-10-01"] .orbit-schedule-day-mark')?.textContent);
+      assert.equal(holOn, "休");
+      await screen.run(() => { heldSched.showHolidays.value = false; });
+      await screen.rest(50);
+      const holOff = await screen.run(() => document.querySelector('.orbit-schedule-cell[data-day="2026-10-01"] .orbit-schedule-day-mark')?.textContent ?? null);
+      assert.equal(holOff, null);
+
+      await screen.run(mountSample, { mode: "month" });
+      await screen.rest(50);
+      const beforeMidnight = await screen.run(() => document.querySelector(".orbit-schedule-overdue")?.textContent ?? "");
+      assert.equal(beforeMidnight.includes("当天任务二"), false);
+      await screen.run(() => { heldSched.today.value = "2026-12-30"; });
+      await screen.rest(50);
+      const afterMidnight = await screen.run(() => document.querySelector(".orbit-schedule-overdue")?.textContent ?? "");
+      assert.equal(afterMidnight.includes("当天任务二"), true);
+    },
+  },
+  {
+    name: "schedule pointer drag moves across days, timeline resize lengthens bar, and external change mid-drag cancels cleanly",
+    async run({ screen }) {
+      await screen.run(mountSample, { mode: "month" });
+      await screen.rest(60);
+      const from = await screen.at('.orbit-schedule-cell[data-day="2026-12-29"] [data-schedule-item="t4"]');
+      const to = await screen.at('.orbit-schedule-cell[data-day="2026-12-30"] .orbit-schedule-cell-items');
+      await screen.drag(from, to, { drop: false });
+      await screen.rest(40);
+      const preview = await screen.run(() => document.querySelector(".orbit-schedule-ghost")?.textContent ?? "");
+      assert.match(preview, /12月30日/);
+      await screen.mouse("mouseReleased", to);
+      await screen.rest(80);
+      assert.equal(await screen.run(() => heldSched.moves.length), 1);
+      assert.deepEqual(await screen.run(() => heldSched.moves[0]), {
+        id: "t4", kind: "move", to: "2026-12-30", deltaDays: 1, start: undefined, due: "2026-12-30", trusted: true,
+      });
+
+      const from2 = await screen.at('.orbit-schedule-cell[data-day="2026-12-30"] [data-schedule-item="t4"]');
+      const to2 = await screen.at('.orbit-schedule-cell[data-day="2026-12-31"] .orbit-schedule-cell-items');
+      await screen.drag(from2, to2, { drop: false });
+      await screen.rest(30);
+      await screen.run(() => {
+        heldSched.setItems(heldSched.items.peek().map(one => one.id === "t4" ? { ...one, due: "2027-01-03" } : one));
+      });
+      await screen.rest(50);
+      const afterExt = await screen.run(() => ({
+        ghost: document.querySelector(".orbit-schedule-ghost"),
+        said: document.querySelector(".orbit-schedule-said")?.textContent,
+        moves: heldSched.moves.length,
+      }));
+      await screen.mouse("mouseReleased", to2);
+      await screen.rest(50);
+      assert.equal(afterExt.ghost, null);
+      assert.match(afterExt.said ?? "", /变更|Changed/);
+      assert.equal(await screen.run(() => heldSched.moves.length), 1);
+
+      await screen.run(mountSample, { mode: "timeline" });
+      await screen.rest(80);
+      const endHandle = await screen.at('.orbit-schedule-bar[data-schedule-item="t1"] .orbit-schedule-handle[data-side="end"]');
+      await screen.drag(endHandle, { x: endHandle.x + 84, y: endHandle.y });
+      await screen.rest(80);
+      const resizeMove = await screen.run(() => heldSched.moves.at(-1));
+      assert.equal(resizeMove?.id, "t1");
+      assert.equal(resizeMove?.kind, "resize-end");
+      assert.equal(resizeMove?.trusted, true);
+      assert.ok((resizeMove?.deltaDays ?? 0) >= 1);
+    },
+  },
+  {
+    name: "schedule refuses locked and caller-refused moves, hides colleagues when solo, and switches languages",
+    async run({ screen }) {
+      await screen.run(mountSample, { mode: "week", solo: false });
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.body.textContent!.includes("周牧远")), true);
+      await screen.run(() => { heldSched.solo.value = true; });
+      await screen.rest(50);
+      assert.equal(await screen.run(() => document.body.textContent!.includes("周牧远")), false);
+      assert.equal(await screen.run(() => document.body.textContent!.includes("AlphainO")), true);
+
+      await screen.run(() => {
+        document.querySelector<HTMLElement>('.orbit-schedule-cell[data-day="2026-12-30"] [data-schedule-item="lock1"]')!.focus();
+      });
+      await screen.key("Alt+ArrowRight");
+      await screen.rest(50);
+      assert.equal(await screen.run(() => heldSched.moves.length), 0);
+      assert.match(await screen.run(() => document.querySelector(".orbit-schedule-said")?.textContent ?? ""), /无权限/);
+
+      await screen.run(() => { orbit.speak("en"); });
+      await screen.rest(50);
+      const enText = await screen.run(() => ({
+        range: document.querySelector(".orbit-schedule-range")?.textContent ?? "",
+        todayBtn: document.querySelector(".orbit-schedule-nav .orbit-button")?.textContent ?? "",
+      }));
+      assert.match(enText.range, /Dec|Jan/);
+      assert.equal(enText.todayBtn, "Today");
+    },
+  },
+  {
+    name: "schedule works completely by keyboard with trusted events including Alt+Arrows, Space lift, Enter open/add and DateSlip reschedule",
+    async run({ screen }) {
+      await screen.run(mountSample, { mode: "month" });
+      await screen.rest(60);
+
+      await screen.run(() => {
+        document.querySelector<HTMLElement>('.orbit-schedule-cell[data-day="2026-12-29"] [data-schedule-item="t4"]')!.focus();
+      });
+      await screen.key("Enter");
+      await screen.rest(40);
+      assert.deepEqual(await screen.run(() => heldSched.opens[0]), { id: "t4", trusted: true, beside: false });
+
+      await screen.key("Alt+ArrowRight");
+      await screen.rest(60);
+      assert.equal(await screen.run(() => heldSched.moves[0]?.to), "2026-12-30");
+      assert.equal(await screen.run(() => heldSched.moves[0]?.trusted), true);
+
+      await screen.run(() => {
+        document.querySelector<HTMLElement>('.orbit-schedule-cell[data-day="2026-12-30"] [data-schedule-item="t4"]')!.focus();
+      });
+      await screen.key(" ");
+      await screen.rest(30);
+      await screen.key("ArrowRight");
+      await screen.rest(30);
+      assert.match(await screen.run(() => document.querySelector(".orbit-schedule-ghost")?.textContent ?? ""), /封版/);
+      await screen.key("Escape");
+      await screen.rest(40);
+      assert.equal(await screen.run(() => heldSched.moves.length), 1);
+
+      await screen.run(() => {
+        document.querySelector<HTMLElement>('.orbit-schedule-cell[data-day="2026-12-28"] [data-day-focus="2026-12-28"]')!.focus();
+      });
+      await screen.key("Enter");
+      await screen.rest(40);
+      assert.deepEqual(await screen.run(() => heldSched.adds[0]), { day: "2026-12-28", trusted: true });
+
+      await screen.run(() => {
+        document.querySelector<HTMLElement>('.orbit-schedule-cell[data-day="2026-12-30"] [data-schedule-item="t4"]')!.focus();
+      });
+      await screen.key("m");
+      await screen.rest(60);
+      const rescheduleBtn = await screen.at('.orbit-layer [data-line="reschedule"]');
+      await screen.click(rescheduleBtn);
+      await screen.rest(80);
+      const pickJan2 = await screen.at('.orbit-date-field-slip-day[data-day="2027-01-02"]');
+      await screen.click(pickJan2);
+      await screen.rest(80);
+      assert.equal(await screen.run(() => heldSched.moves.at(-1)?.to), "2027-01-02");
+      assert.equal(await screen.run(() => heldSched.moves.at(-1)?.trusted), true);
+    },
+  },
+  {
+    name: "schedule on a phone at 360 px switches to 7-day strip and day agenda list with zero sideways scroll and 44 px touch targets",
+    async run({ screen }) {
+      await screen.size(360, 820, true);
+      await screen.run(mountSample, { mode: "month", style: "width:320px;margin:0 20px" });
+      await screen.rest(100);
+      const check = await screen.run(() => {
+        const stripDays = [...document.querySelectorAll<HTMLElement>(".orbit-schedule-strip-day")];
+        const minW = Math.min(...stripDays.map(b => b.getBoundingClientRect().width));
+        const minH = Math.min(...stripDays.map(b => b.getBoundingClientRect().height));
+        return {
+          narrowAttr: document.querySelector(".orbit-schedule")?.getAttribute("data-mode"),
+          hasMonthGrid: Boolean(document.querySelector(".orbit-schedule-grid")),
+          stripCount: stripDays.length,
+          minW: Math.round(minW),
+          minH: Math.round(minH),
+          sideways: document.documentElement.scrollWidth > innerWidth,
+          agendaCount: document.querySelectorAll(".orbit-schedule-agenda .orbit-schedule-agenda-item").length,
+        };
+      });
+      assert.equal(check.narrowAttr, "narrow");
+      assert.equal(check.hasMonthGrid, false);
+      assert.equal(check.stripCount, 7);
+      assert.ok(check.minW >= 44, `strip day width ${check.minW} < 44`);
+      assert.ok(check.minH >= 44, `strip day height ${check.minH} < 44`);
+      assert.equal(check.sideways, false);
+      assert.ok(check.agendaCount >= 4);
+    },
+  },
+  {
+    name: "schedule mounts and unmounts fifty times without leaking elements, listeners or observers",
+    async run({ screen }) {
+      await screen.run(() => { orbit.clear(); });
+      await screen.rest(60);
+      const before = await remains(screen);
+      await screen.run(async () => {
+        for (let i = 0; i < 50; i += 1) {
+          const mounted = orbit.stand("leak", () => orbit.h(orbit.Schedule, {
+            label: ["日程", "Schedule"],
+            place: "leak",
+            items: [{ id: "a", title: "任务", due: "2026-12-29", state: "todo" }],
+            today: "2026-12-29",
+            initialMode: i % 3 === 0 ? "month" : i % 3 === 1 ? "week" : "timeline",
+          }), "width:900px");
+          await new Promise(done => requestAnimationFrame(done));
+          mounted.end();
+        }
+        orbit.clear();
+      });
+      await screen.rest(80);
+      const after = await remains(screen);
+      assert.deepEqual(after, before);
+    },
+  },
+];
