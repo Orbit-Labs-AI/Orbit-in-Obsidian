@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fromNote } from "../../../src/modules/export/note.ts";
+import { chartKind, contentsKind, numbersKind } from "../../../src/contracts/genui.ts";
+import { chartCode } from "../../../src/modules/genui/chart.ts";
+import { contentsCode } from "../../../src/modules/genui/contents.ts";
+import { numbersCode } from "../../../src/modules/genui/numbers.ts";
+import { examples } from "../../../src/modules/genui/insert.ts";
+import { read, type Knows } from "../../../src/shared/block/read.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 
 test("identical orbit blocks in Word use their own table and the path of the embedded note", { tags: ["component.frozen"] }, async () => {
@@ -18,4 +24,31 @@ test("identical orbit blocks in Word use their own table and the path of the emb
   assert.match(found[0]!, /^Root\.md\/.+~1$/);
   assert.match(found[1]!, /^Root\.md\/.+~2$/);
   assert.match(found[2]!, /^Folder\/Nested\.md\/.+/);
+});
+
+const knows: Knows = {
+  kinds: [{ ...chartKind.data, ...chartCode }, { ...contentsKind.data, ...contentsCode }, { ...numbersKind.data, ...numbersCode }],
+  workspace: "alone", act: () => null, acts: () => [],
+};
+
+test("the slash menu uses active declarations and only shows the first working example", { tags: ["genui.insert"] }, () => {
+  for (const lang of ["zh", "en"] as const) {
+    assert.deepEqual(examples(knows, lang).map(row => row.kind.name), ["chart", "contents", "numbers"]);
+    assert.equal(examples({ ...knows, kinds: knows.kinds.slice(1) }, lang, "统计图").length, 0);
+    assert.match(examples(knows, lang, "numbers")[0]!.text, /show: rows/);
+  }
+});
+
+test("the reader accepts the examples and quoted line values the skill teaches", { tags: ["genui.skill"] }, () => {
+  for (const kind of knows.kinds) for (const lang of ["zh", "en"] as const) {
+    for (const example of kind.examples) {
+      const block = read(example[lang], knows);
+      assert.deepEqual(block.findings, [], example[lang]);
+    }
+    for (const line of Object.values(kind.lines)) {
+      for (const [, word] of line.takes.says[lang].matchAll(/\x60([^\x60]+)\x60/g)) {
+        assert.ok("value" in line.takes.read(word!), word);
+      }
+    }
+  }
 });
