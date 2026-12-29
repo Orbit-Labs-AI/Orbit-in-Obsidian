@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, cpSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { isPortOpen } from "./app.ts";
+import { installProductionBuild, isPortOpen } from "./app.ts";
 import { Host, onInterrupt } from "../../../orbit-collab-core/e2e/host.mjs";
 
 const vault = "/storage/emulated/0/Documents/OrbitSynthetic";
@@ -62,7 +62,7 @@ export class AndroidSession {
   async launch() {
     mkdirSync(this.#dir);
     const local = join(this.#dir, "OrbitSynthetic");
-    cpSync(required("ORBIT_APP_BUILD"), join(local, ".obsidian/plugins/orbit"), { recursive: true });
+    await installProductionBuild(join(local, ".obsidian/plugins/orbit"), 60000);
     writeFileSync(join(local, "Forms.md"), "# Forms\n");
     writeFileSync(join(local, ".obsidian/app.json"), "{}");
     writeFileSync(join(local, ".obsidian/core-plugins.json"), '["file-explorer","global-search","switcher","command-palette","page-preview"]');
