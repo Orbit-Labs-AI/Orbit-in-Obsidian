@@ -1,4 +1,3 @@
-import { createElement } from "preact";
 import type {
   Json,
   Line,
@@ -354,7 +353,7 @@ const PartControl = component({
 }, ui => {
   const first = ui.props.peek().word, now = state("choose" in first ? first.now : "");
   return ({ word, name, stay }) => {
-    if (!("choose" in word)) return word.act ? h(Button, { label: toWords(word.words), onPress: from => attempt(ui.ground, () => stay.invoke?.(word.act!, from)) }) : createElement("span", ui.at("value"), ui.say(toWords(word.words)));
+    if (!("choose" in word)) return word.act ? h(Button, { label: toWords(word.words), onPress: from => attempt(ui.ground, () => stay.invoke?.(word.act!, from)) }) : sentence(toWords(word.words) as unknown as readonly [`${string}`, `${string}`], {} as never);
     if (now.peek() !== word.now) now.value = word.now;
     const options = word.choose.map(({ id, words }) => ({ id, label: toWords(words) }));
     const pick = (id: string) => { const one = word.choose.find(choice => choice.id === id); if (one && id !== word.now) void attempt(ui.ground, () => stay.invoke?.(one.act)); };

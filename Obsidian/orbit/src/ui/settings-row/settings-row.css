@@ -245,7 +245,7 @@
     min-inline-size: 0;
   }
 
-  .orbit-setting-row-control > :is(.orbit-switch, .orbit-button, .orbit-config-part-control-value) {
+  .orbit-setting-row-control > :is(.orbit-switch, .orbit-button, .orbit-sentence-pattern) {
     justify-self: end;
     text-align: end;
   }
