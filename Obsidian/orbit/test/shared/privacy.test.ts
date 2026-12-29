@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FileKey, FileRegister, FileState } from "../../src/contracts/document.ts";
-import { classifyTarget } from "../../src/shared/privacy.ts";
+import { classifyTarget, readSharedFile } from "../../src/shared/privacy.ts";
 import { Device, World } from "../kit/world/world.ts";
+
+test("shared file reads check the requested and resolved paths and discard content that becomes private", async () => {
+  const seen: string[] = [];
+  const vault = {
+    get(path: string) { seen.push(path); return { path: "Workspace.json", folder: false }; },
+    async read(path: string) { seen.push(path); return "private"; },
+  };
+  assert.equal(await readSharedFile(vault, "alias", () => true), null);
+  assert.deepEqual(seen, []);
+  assert.equal(await readSharedFile(vault, "alias", path => path === "Workspace.json"), null);
+  assert.deepEqual(seen, ["alias"]);
+  assert.equal(await readSharedFile(vault, "alias", () => seen.includes("Workspace.json")), null);
+  assert.deepEqual(seen, ["alias", "alias", "Workspace.json"]);
+});
 
 function fakeRegister(states: Record<string, FileState>, privacy: FileRegister["privacy"]): Pick<FileRegister, "about" | "privacy"> {
   return {

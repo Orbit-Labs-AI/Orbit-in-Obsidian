@@ -33,3 +33,5 @@ Under **Advanced** on a task, set **Permission** to the whole team (**The whole 
 ## Know whom to ask about a project
 
 In a team workspace, a project keeps **Lead** and **Project members** to show whom to ask and who works on it. Creating a project names you as its **Lead**; today, the **Lead** (along with maintainers, and the creator for updates and archiving) holds the rights to edit, archive, change people on, or delete and restore the project.
+
+In a team, only maintainers can link folders or add, remove or reorder GitHub repositories.

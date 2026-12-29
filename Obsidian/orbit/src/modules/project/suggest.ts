@@ -2,6 +2,7 @@ import { act, type PartCode } from "../../contracts/detail.ts";
 import { connectProject, listSuggestions, projectLimits, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { files, Refusal, type Context, type Eye, type Of } from "../../kernel/index.ts";
 import { plain } from "../../shared/old.ts";
+import { readSharedFile } from "../../shared/privacy.ts";
 import { ActionRow, Advanced, AlertBar, asWritten, Button, Chip, h, mount, pair, state, type From, type Words } from "../../ui/index.ts";
 import type { bindings } from "./folders.ts";
 import { canBind, saveBinding } from "./repositories.ts";
@@ -48,8 +49,10 @@ export function suggestions(context: Context, folders: ReturnType<typeof binding
       if (!Object.keys(row.folders).length) add(match, normName(row.name), row);
       for (const repo of row.repositories) add(attached, repo.toLowerCase(), row);
     }
-    const known = context.workspace.kind === "team" && vault.get(workspace) && register?.privacy(workspace, eye) === "shared"
-      ? repositories(await vault.read(workspace)) : undefined;
+    const raw = context.workspace.kind === "team"
+      ? await readSharedFile(vault, workspace, path => folders.register.now?.privacy(path, eye) !== "shared")
+      : null;
+    const known = raw === null ? undefined : repositories(raw);
     const suggestions: Suggestion[] = [];
     if (!match.size && !known?.size) return { suggestions };
     let count = 0;

@@ -410,8 +410,8 @@ export const statisticsMain = view({ id: "metrics.main", feature: "metrics.stati
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
   collections: [days], reads: [settings], settings: [byMember, shareWriting],
-  signals: [recounted], uses: [workers], operations: { listMetrics, listDefinitions, openStatistics, updateDays, runCount }, points: [counted],
-  gives: [give(startsWithOrbit, { id: "metrics.start", feature: "metrics.personal-changes", data: null }), way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
+  signals: [recounted], uses: [workers], operations: { listMetrics, listDefinitions, openStatistics, runCount, updateDays }, points: [counted],
+  gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" }), give(startsWithOrbit, { id: "metrics.start", feature: "metrics.personal-changes", data: null })],
   skill: {
     zh: "使用者问“这周写了多少、完成了什么”时用 metrics.list。引用数字时带上时段；coverage.says 里的说明要一起转达，null 是没有统计到，不是 0。活跃度只反映参与多少，不要拿来评价人。写周报时用 days: 7，任务的具体内容用 task.list 查。",
     en: "Use metrics.list when the person asks how much was written or finished in a time. Quote a number with its period, pass on what coverage.says tells, and never call null zero. The score tells how much somebody took part; don’t judge people by it. For a weekly report ask for 7 days, and take what the tasks were from task.list.",
