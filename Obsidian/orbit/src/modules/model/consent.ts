@@ -21,7 +21,7 @@ const cares: Readonly<Record<string, Words>> = {
   google: { zh: "\n用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: "\nOn the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
 };
 
-function disclosureOf({ work, model: { name, provider }, payer: { label }, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
+function disclosureOf({ work, model: { name, provider }, payer: { label }, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"], local: boolean): Words {
   const place = destination.replace("https://", ""), care = cares[provider];
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
@@ -31,7 +31,7 @@ function disclosureOf({ work, model: { name, provider }, payer: { label }, provi
     ? `Each token is a small piece of text. A million tokens cost about $${price.read} to read and $${price.written} to write${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
     : "This model’s price is unknown, so its cost is not included in the monthly estimate. Once the estimate reaches your limit, Orbit stops sending requests to this model too.";
   if (work !== "answers") {
-    const { what, then } = disclosureFor[work](false);
+    const { what, then } = disclosureFor[work]({ here: false, local });
     return {
       zh: `${what.zh}会发送到 ${providerName} 的 ${name}（${place}）。${then.zh}由“${label}”付费，每 100 万个输入 Token 约 ${price.read} 美元。${care?.zh ?? ""}`,
       en: `${what.en} go to ${providerName} for ${name} (${place}).${then.en} “${label}” pays about $${price.read} per million input tokens.${care?.en ?? ""}`,
@@ -43,12 +43,14 @@ function disclosureOf({ work, model: { name, provider }, payer: { label }, provi
   };
 }
 
-export function termsOf(plan: Plan, month: Terms["month"], choiceRevision?: string): Terms {
-  const { work, model: { name, provider, api, cost, contextWindow: reads }, level, answer, payer, providerName, destination, pictures, bytes } = plan, model = idOf(plan.model);
+/** What a search model stands on: the choice it was chosen by, and the switch to the local model that it works beside. */
+export interface Standing { readonly choice?: string; readonly local?: string }
+export function termsOf(plan: Plan, month: Terms["month"], standing: Standing = {}): Terms {
+  const { work, model: { name, provider, api, cost, contextWindow: reads }, level, answer, payer, providerName, destination, pictures, bytes } = plan, model = idOf(plan.model), local = !!standing.local;
   const price = { read: cost.input, written: cost.output }, dearest = dearestOf(cost);
-  const disclosure = isOwn(provider) ? ownNotice(work, { server: providerName, model: name, destination }) : disclosureOf(plan, price, dearest);
+  const disclosure = isOwn(provider) ? ownNotice(work, { server: providerName, model: name, destination }, local) : disclosureOf(plan, price, dearest, local);
   const server = plan.serverRevision !== undefined && payer.method !== "none" ? [plan.serverRevision] : [];
-  const notice = digest(JSON.stringify([model, api, destination, payer.account, payer.method, payer.revision, cost, disclosure, ...work === "answers" ? [] : [work, choiceRevision], ...server]));
+  const notice = digest(JSON.stringify([model, api, destination, payer.account, payer.method, payer.revision, cost, disclosure, ...work === "answers" ? [] : [work, standing.choice, ...standing.local ? [standing.local] : []], ...server]));
   return {
     work, model, name, level, provider, providerName, account: payer.account, accountLabel: payer.label, destination, here: isOwn(provider) && staysHere(destination, name), window: reads, price, dearest, answer, month, disclosure, notice,
     seal: digest(JSON.stringify([notice, level, answer, pictures, bytes])),

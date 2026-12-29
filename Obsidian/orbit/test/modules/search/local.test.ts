@@ -385,7 +385,7 @@ test("a second member using local search cannot change the first member's server
   equal((await current("vectors")).terms, null);
   await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
   equal((await current("vectors")).terms?.provider, "local");
-  equal((await current("ranking")).blocked?.why, "local-only");
+  equal((await current("ranking")).blocked?.why, "no-choice");
   await s.close();
   s.here.setup = setup;
   s.here.host = host;
@@ -415,6 +415,32 @@ test("switching to local discards the old question vector and suspends even a pr
   await s.look("sea");
   ok(state.prompts.some(text => text.includes("query: whale")));
   deepEqual([s.sent().length, s.server.asks("/rerank").length], before);
+  deepEqual(state.requests, []);
+});
+
+test("a ranker works beside the local model once it is agreed after the switch; an agreement from before the switch does not count", tags, async t => {
+  const { local, state } = fixture();
+  const s = await openSenses(t, { local, notes: { ...notes, "Second.md": "whale at sea" } });
+  const key = await s.add(), ranking = async () => (await s.soon(s.me().call(status, { work: "ranking" }))).out;
+  await s.use("ranking", key);
+  equal((await ranking()).blocked, null);
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.agree("ranking");
+  const agreed = await ranking();
+  equal(agreed.blocked, null);
+  match(agreed.terms!.disclosure.en, /up to 20 finds each time \(found by EmbeddingGemma 2 on this computer\), go to .* for bge-reranker-v2-m3/);
+  await s.pass(31_000);
+  await s.made();
+  await s.look("whale");
+  ok(state.prompts.some(text => text.includes("query: whale")), "the local model made the question vector");
+  equal(s.server.asks("/rerank").length, 1);
+  await s.press(choose, { work: "ranking", model: null });
+  await s.use("ranking", key);
+  equal((await ranking()).blocked, null);
+  await s.look("sea");
+  equal(s.server.asks("/rerank").length, 2);
   deepEqual(state.requests, []);
 });
 
