@@ -8,7 +8,7 @@ import {
 } from "../../../src/contracts/guard-team.ts";
 import {
   createOldGuardSupport, inspectOldGuard,
-  parseLegacyAllowedSigners, parseLegacyPluginManifest, parseLegacyProtectionJson, parseLegacySignersPin, parseLegacySyncJson,
+  parseLegacyAllowedSigners, parseLegacyPluginManifest, parseLegacyProtectionJson, parseLegacySyncJson,
 } from "../../../src/modules/guard/old-turn.ts";
 import {
   GUARD_PROTECTED_KEY, GUARD_SIGNER_PIN_KEY, guardOldKinds, guardOldOperations, guardOldTakeHandlers,
@@ -31,7 +31,6 @@ const SAMPLE_SHA256 = createHash("sha256").update("console.log('ok');\n").digest
 function memReader(map: Record<string, string>) {
   return {
     read: async (path: string) => (Object.hasOwn(map, path) ? map[path]! : null),
-    readGit: async (path: string) => (Object.hasOwn(map, path) ? map[path]! : null),
   };
 }
 
@@ -99,15 +98,26 @@ describe("guard-team G2: kernel-free old-turn.ts (#7006, #7016, #7293)", () => {
 
     const summary = await inspectOldGuard({ workspace: "team", confirmedGitHubLogin: "linwei", files: brokenFiles });
     strictEqual(summary.maintains, null);
-    strictEqual(summary.unread.length, 6);
+    strictEqual(summary.unread.length, 5);
     for (const reason of summary.unread) ok(reason.zh.length > 0 && reason.en.length > 0);
 
     const support = createOldGuardSupport({ workspace: "team", confirmedGitHubLogin: "linwei", files: brokenFiles });
     deepStrictEqual(await support.turn!(), { is: "after", maintainers: [] });
-    strictEqual((await support.unread!()).length, 6);
+    strictEqual((await support.unread!()).length, 5);
   });
 
-  test("parsers handle valid legacy sync, protection, allowed_signers, signers-pin and plugin manifests", { tags: ["guard.protected-paths", "guard.maintainer-signatures", "guard.unapproved-plugins"] }, async () => {
+  test("a damaged or newer signer pin of the old Sync does not stop the switch, because it is not brought over", { tags: ["guard.maintainer-signatures"] }, async () => {
+    for (const pin of ["broken pin", JSON.stringify({ schema: 2, fingerprints: [] })]) {
+      const files = memReader({
+        "Tools/obsidian/sync.json": JSON.stringify({ schema: 1, maintainers: ["linwei"] }),
+        ".git/orbit-sync/signers-pin.json": pin,
+      });
+      const { unread, turn } = await inspectOldGuard({ workspace: "team", confirmedGitHubLogin: "linwei", files });
+      deepStrictEqual({ unread, turn }, { unread: [], turn: { is: "now" } });
+    }
+  });
+
+  test("parsers handle valid legacy sync, protection, allowed_signers and plugin manifests", { tags: ["guard.protected-paths", "guard.maintainer-signatures", "guard.unapproved-plugins"] }, async () => {
     const s = parseLegacySyncJson(JSON.stringify({ schema: 1, maintainers: ["LinWei"] }));
     ok(s.ok && s.value.maintainers[0] === "linwei");
 
@@ -121,11 +131,6 @@ describe("guard-team G2: kernel-free old-turn.ts (#7006, #7016, #7293)", () => {
     strictEqual(sig.value[0]!.principal, "linwei@users.noreply.github.com");
     strictEqual(sig.value[0]!.keyType, "ssh-ed25519");
     strictEqual(sig.value[0]!.fingerprint, SAMPLE_FP);
-
-    const pin = parseLegacySignersPin(JSON.stringify({
-      schema: 1, root: "1".repeat(40), commit: "6".repeat(40), fingerprints: [SAMPLE_FP], how: "pinned", at: 1788220800000,
-    }));
-    ok(pin.ok && pin.value.how === "confirmed" && pin.value.at === new Date(1788220800000).toISOString());
 
     const man = parseLegacyPluginManifest(JSON.stringify({
       plugins: { demo: { assets: { "main.js": SAMPLE_SHA256 } } },

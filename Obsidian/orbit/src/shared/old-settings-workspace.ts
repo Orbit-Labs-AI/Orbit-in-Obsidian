@@ -331,5 +331,12 @@ export const DROPPED_WORKSPACE_SETTINGS: readonly DroppedSettingEntry[] = [
     "key": "signersPin",
     "reason": "record-not-setting",
     "fate": "Not carried over; signers-pin.json stays in .git/orbit-sync."
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-sync",
+    "key": "enabled",
+    "reason": "decided-by-program",
+    "fate": "Old Git sync switch is not carried over; the takeover report says to turn on Git sync in Settings -> Sync."
   }
 ] as const;
