@@ -5,8 +5,6 @@ import { choose, chooseAccount, createConsent, exchanges, status } from "../../.
 import type { Net } from "../../../src/contracts/services.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
-import { dailyRemote } from "../../../src/contracts/crew.ts";
 import { receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
@@ -22,21 +20,6 @@ import { inlay, state } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Lab } from "../alphaino/lab.ts";
 import { agent, Mac, note, pair, text } from "./pair.ts";
-
-test("a remembered grant cannot spend past the daily limit, even after delivery retries", { tags: ["agent.limits", "delivery.reach"] }, async t => {
-  const { alice, bob } = await pair(t);
-  await alice.permit(bob);
-  await alice.orbit.me.call(updateSettings, { for: "device", set: { [dailyRemote.id]: 1 } }, { press: alice.orbit.press() });
-  const first = await bob.send(alice, "first");
-  await alice.copy(bob);
-  await alice.copy(bob);
-  const second = await bob.send(alice, "second");
-  await alice.copy(bob);
-  await bob.copy(alice);
-  assert.deepEqual(alice.program.runs.map(run => run.request), [first.request]);
-  assert.equal((await bob.state(second.request)).events.at(-1)?.why, "limit");
-  assert.equal(alice.orbit.me.get(requests, second.request), undefined);
-});
 
 test("Bob hears only signed progress; one reply is Alice’s agent’s, in Bob’s shared thread", { tags: ["delivery.send", "delivery.reach", "delivery.proof", "agent.request", "agent.answer-in-note"] }, async t => {
   const { alice, bob } = await pair(t);

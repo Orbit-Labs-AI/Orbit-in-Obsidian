@@ -4281,7 +4281,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {

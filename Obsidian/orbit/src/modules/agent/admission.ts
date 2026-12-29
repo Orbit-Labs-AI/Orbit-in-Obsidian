@@ -30,7 +30,7 @@ export function admit(request: NewRequest, me: string, session: string, now: num
     if (permit) throw new Refusal("busy", reasons.busy);
     if (++active > limits.waiting) throw cannot("limit");
   }
-  if (day && received >= dailyLimit) throw cannot("limit");
+  if (day && received >= dailyLimit) throw cannot("day-limit");
 }
 
 /** Which requests have lost their details by this. */
