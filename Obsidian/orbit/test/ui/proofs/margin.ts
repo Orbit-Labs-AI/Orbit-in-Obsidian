@@ -41,7 +41,7 @@ export const margin: readonly Proof[] = [
     await screen.key("Enter");
     await screen.rest(80);
     assert.equal((await now(screen)).open, "c1");
-    await screen.click(await screen.at("#strip .orbit-margin-ground > div > div"));
+    await screen.click(await screen.at("#strip .orbit-margin-ground > div > p"));
     await screen.rest(80);
     assert.equal((await now(screen)).open, undefined, "a press in the text closes it");
   } },

@@ -16,8 +16,8 @@ const board: Module = { of: boardModule, load: () => import("../../../src/module
 const tagged = { tags: ["board.checkboxes"] }
 const box = (file: string, title: string, more: Partial<Box> = {}): Box => ({ file: `file:${file}` as FileKey, at: `at ${title}`, position: 0, flipped: `next ${title}`, title, ticked: false, repeats: false, priority: "none", due: null, names: [], parent: null, ...more })
 
-async function look(texts: Readonly<Record<string, string>>, view: BoardView, registered: readonly string[] = Object.keys(texts)) {
-  const one = await desk(texts, true, [...taskModules, board]), { orbit, world, pages } = one, { me } = orbit, stops: (() => void)[] = []
+async function look(texts: Readonly<Record<string, string>>, view: BoardView, registered: readonly string[] = Object.keys(texts), hasPages = true) {
+  const one = await desk(texts, hasPages, [...taskModules, board]), { orbit, world, pages } = one, { me } = orbit, stops: (() => void)[] = []
   await world.finish(orbit.part("board").start())
   const keys = new Map<string, FileKey>()
   for (const path of registered) keys.set(path, (await one.finish(me.call(ensureFile, { path }))).file)
@@ -149,6 +149,30 @@ test("what was changed elsewhere is read again, and only that", tagged, async ()
   await close()
 })
 
+test("an interrupted scan begins again instead of showing a partial list as complete", tagged, async t => {
+  const texts = Object.fromEntries(Array.from({ length: 25 }, (_, n) => [`Notes/${String(n).padStart(2, "0")}.md`, `- [ ] Box ${n}\n`]))
+  const { world, reading, titles, next, close } = await look(texts, { layout: "list", checkboxes: "all" })
+  t.after(close)
+  await next()
+  strictEqual(reading.more.value, true, "the first page leaves notes to read")
+  deepStrictEqual(reading.far.value, { read: 20, notes: 25 })
+  const first = titles()
+  strictEqual(first.length, 20)
+  reading.begin()
+  await next()
+  deepStrictEqual(titles(), first, "after an interruption the scan starts over from the first page")
+  strictEqual(reading.more.value, true)
+  await next()
+  strictEqual(reading.more.value, false)
+  strictEqual(titles().length, 25)
+})
+test("a refused scan says why and is not an empty list", tagged, async t => {
+  const { reading, next, close } = await look({ "Plan.md": "- [ ] Buy seeds\n" }, { layout: "list", checkboxes: "all" }, ["Plan.md"], false)
+  t.after(close)
+  await next()
+  deepStrictEqual(reading.failed.value, ["当前无法读写笔记。", "Notes cannot be read or written here."], "the refusal is told")
+  deepStrictEqual([reading.rows.value.length, reading.more.value, reading.far.value], [0, true, null], "rows empty with more left and a failure are not a finished empty list")
+})
 test("Refresh reads the notes anew, also one that was changed without a word", { tags: ["board.checkboxes", "board.refresh"] }, async () => {
   const { one, me, pages, reading, titles, next, close } = await look({ "Plan.md": "- [ ] Buy seeds\n" }, { layout: "list", checkboxes: "all" })
   await next()

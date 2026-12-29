@@ -162,7 +162,6 @@
   }
 
   .orbit-unfolding-action[data-tone="danger"]:is([data-words="shown"], :hover, :focus-visible),
-  .orbit-filter-chip[data-tone="crit"],
   .orbit-toast-card > .orbit-icon,
   .orbit-alert-bar[data-tone="crit"] > .orbit-icon,
   .orbit-component-fact[data-tone="late"] {
@@ -195,6 +194,12 @@
   .orbit-trend-chart-legend-val,
   .orbit-bar-chart-row-value {
     flex: none;
+  }
+
+  .orbit-trend-chart-tools > .orbit-unfolding-action,
+  .orbit-bar-chart-tools > .orbit-unfolding-action,
+  .orbit-heatmap-tools > .orbit-unfolding-action {
+    color: var(--orbit-ink);
   }
 
   .orbit-whereabouts-step,

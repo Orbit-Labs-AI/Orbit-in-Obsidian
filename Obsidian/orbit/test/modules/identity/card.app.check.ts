@@ -14,9 +14,22 @@ const says = async (words: string) => {
 };
 const discussion = async () => {
   await hand.run(async (path: string) => { const { app } = window as any; await app.workspace.openLinkText(path, "", false); app.commands.executeCommandById("orbit:comment.open-new"); }, NOTE);
-  await says("White, two coats.");
-  if (!await hand.run(() => !!document.querySelector(".orbit-thread-who-btn"))) await hand.reach("the discussion", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-item-link')].find(one => one.innerText.includes("White, two coats.")));
-  await hand.until("its names stand there", () => document.querySelector(".orbit-thread-who-btn"));
+  await hand.until('"White, two coats." stands there', () => {
+    const marginReady = [...document.querySelectorAll<HTMLElement>('.orbit-margin-card[data-open][data-card="new"]')].some(one => one.getClientRects().length)
+      && [...document.querySelectorAll<HTMLElement>(".orbit-margin-brief")].some(one => one.getClientRects().length && one.innerText.includes("White, two coats."));
+    const dialogReady = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(one => one.getClientRects().length && one.innerText.includes("White, two coats."));
+    return marginReady || dialogReady;
+  });
+  if (!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].some(one => one.getClientRects().length))) {
+    await hand.reach("the discussion", () => {
+      const brief = [...document.querySelectorAll<HTMLElement>(".orbit-margin-brief")].find(one => one.getClientRects().length && one.innerText.includes("White, two coats."));
+      if (brief) return brief;
+      const row = [...document.querySelectorAll<HTMLElement>('[role="dialog"] [role="row"]')].find(one => one.getClientRects().length && one.innerText.includes("White, two coats."));
+      if (row) return row.querySelector<HTMLElement>(".orbit-list-words") ?? row;
+      return [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-item-link')].find(one => one.getClientRects().length && one.innerText.includes("White, two coats.")) ?? null;
+    });
+  }
+  await hand.until("its names stand there", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].some(one => one.getClientRects().length));
 };
 
 await walk(session, hand, "the card behind a name", async () => { await pastFirstPage(hand); await size(1100, 820); }, [
@@ -39,7 +52,7 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
   ["its name in the discussion opens its card, with what is in its hands", async () => {
     await discussion();
     await hand.picture("discussion");
-    await hand.reach("the name", () => document.querySelector(".orbit-thread-who-btn"));
+    await hand.reach("the name", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.getClientRects().length));
     await says("2 open tasks");
     const words = await front();
     console.log(words);
@@ -70,7 +83,7 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
   }],
   ["my own card counts all the open tasks and leads to my identity", async () => {
     await discussion();
-    await hand.reach("my name", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.innerText.trim().endsWith("Me")));
+    await hand.reach("my name", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.getClientRects().length && one.innerText.trim().endsWith("Me")));
     await says("It was written on this device.");
     const words = await front();
     assert.match(words, /3 open tasks/);
@@ -85,11 +98,11 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
     await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await size(390, 844, true);
     await discussion();
-    await hand.reach("the name", () => document.querySelector(".orbit-thread-who-btn"));
+    await hand.reach("the name", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.getClientRects().length));
     await says("2 open tasks");
     const wide = await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(one => one.scrollWidth > one.clientWidth + 1 && one.getClientRects().length).length);
     assert.equal(wide, 0, "a dialog is wider than the phone");
-    const height = await hand.run(() => document.querySelector(".orbit-thread-who-btn")!.getBoundingClientRect().height);
+    const height = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.getClientRects().length)!.getBoundingClientRect().height);
     assert.ok(height >= 44, `the name is ${height} px high`);
     await hand.picture("phone");
   }],
