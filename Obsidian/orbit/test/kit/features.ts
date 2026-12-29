@@ -60,12 +60,19 @@ function tokensOf(source: string): Token[] {
   return tokens;
 }
 
-export function taggedFeatures(source: string): FeatureId[] {
+export interface TaggedCase {
+  readonly id: string;
+  readonly line: number;
+  readonly title: string | undefined;
+  readonly held: boolean;
+}
+
+export function taggedFeatures(source: string, visit?: (entry: TaggedCase) => void): FeatureId[] {
   const tokens = tokensOf(source);
   const ids = new Set<string>();
   const is = (index: number, ...texts: string[]): boolean => texts.includes(tokens[index]?.text ?? "");
 
-  const read = (from: number): void => {
+  const read = (from: number, tags: Set<string>): void => {
     const line = lineOf(source, tokens[from]?.at);
     let index = from + 2;
     let plain = is(from + 1, ":") && is(index, "[");
@@ -79,7 +86,7 @@ export function taggedFeatures(source: string): FeatureId[] {
       if (!raw.length || FORBIDDEN_TAG.test(raw) || RESERVED_TAGS.has(normalized)) {
         throw new Error(`line ${lineOf(source, token?.at)}: invalid test tag ${JSON.stringify(raw)}`);
       }
-      ids.add(normalized);
+      tags.add(normalized);
     }
     if (!plain || !is(index + 1, ",", "}")) {
       throw new Error(`line ${line}: write tags as an array of plain strings`);
@@ -113,12 +120,17 @@ export function taggedFeatures(source: string): FeatureId[] {
     }
     if (!is(index, "(")) continue;
 
+    const name = tokens[index + 1];
+    const title = name?.type === "string" && is(index + 2, ",") ? name.text.slice(1, -1) : undefined;
+    let held = is(index - 1, "skip", "todo");
     const tagPositions: number[] = [];
     let end = tokens.length;
     for (let depth = 0, argument = 0, options = false; index < tokens.length; index++) {
       const current = tokens[index]!;
       if (argument < 2 && depth === 2 && options && is(index - 1, "{", ",")) {
-        if (is(index, "tags", '"tags"', "'tags'")) {
+        if (is(index, "skip", '"skip"', "'skip'", "todo", '"todo"', "'todo'")) {
+          if (!is(index + 1, ":") || !is(index + 2, "false")) held = true;
+        } else if (is(index, "tags", '"tags"', "'tags'")) {
           tagPositions.push(index);
         } else if (is(index, "get", "set", "async") && is(index + 1, "tags", '"tags"', "'tags'")) {
           tagPositions.push(index + 1);
@@ -142,7 +154,13 @@ export function taggedFeatures(source: string): FeatureId[] {
     }
 
     if (tokens[end + 1]?.text === "{") continue;
-    for (const position of tagPositions) read(position);
+    if (!tagPositions.length) continue;
+    const tags = new Set<string>();
+    for (const position of tagPositions) read(position, tags);
+    for (const id of tags) {
+      ids.add(id);
+      visit?.({ id, line: lineOf(source, token.at), title, held });
+    }
   }
 
   return [...ids].sort() as FeatureId[];

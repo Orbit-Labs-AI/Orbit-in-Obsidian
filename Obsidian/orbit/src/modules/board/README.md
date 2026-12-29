@@ -18,6 +18,8 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 - The columns show one group each (by state by default). The foot says how many tasks lie below. The line after a column sizes it: pull it, press Shift with an arrow on the name of the column, or double-click the line to share the room again. Pulled over a column, the line makes it a strip. The widths stay on this device.
 - The title opens saved views and places. The view switch, More and New task share this line. When space runs out the switch moves into More. Search opens over the same line and keeps focus and the words being typed at every width. One sentence below names the search and filters, including selected people, and clears them.
 - One line below the name says who sees a saved view and, once it is changed, offers Keep, Save as and Go back. Undo after Save as removes the new view again. A clash and a draft that nobody has settled are there again after a restart.
+- Each tab keeps its own look through `screen.look` and `screen.keep` (falling back to `board.looks` when headless), so two tabs hold independent layouts and filters across restarts and Back/Forward without ever writing search text into `workspace.json` or kept looks.
+- **Copy link** in the view menu calls `board.copy-link` through `ui-links` (`obsidian://orbit?open=board&…`): saved views are named by their ID only, unsaved views carry layout and filters without search text, and links to a missing, deleted or forbidden view fall back to All tasks with one neutral sentence. `board.copy-link` returns `{ link }` and allows agents without writing to the local clipboard; only person calls write to the clipboard and show a toast. `board.open` also accepts `person` in team workspaces (including legacy `obsidian://orbit-board?member=` links) without changing any kept tab look.
 - An agent is known by its owner and its name: two people may both have an `alphaino`, each with a face and a number of its own.
 - A step happens at once, together with everything that goes along, and is about exactly what the board showed. If somebody changed one of these tasks in the same moment, nothing is written, the line says so, and the next press is about what stands there then. Only Send back asks first, because its reason is the act itself; what was written stays when somebody else was faster.
 - A number counts what its press shows, in headings and at people, agents and values of a filter. The last and the next seven days are seven days, today included, in the time of the person.
@@ -49,11 +51,12 @@ The board decides nothing about rights: it asks `stay.may` and shows the answer.
 ## Tests
 
 ```sh
-node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
+node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts Obsidian/orbit/test/modules/board/links.test.ts
 node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/begun.page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
 node Obsidian/orbit/test/modules/board/views.app.check.ts
+node Obsidian/orbit/test/modules/board/links.app.check.ts <folder for pictures>
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
 ```
 
-The second line needs Chrome, the last three Obsidian Desktop.
+The second line needs Chrome, the last four Obsidian Desktop.

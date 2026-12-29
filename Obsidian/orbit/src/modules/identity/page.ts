@@ -6,6 +6,8 @@ import { deviceLabel, W } from "./words.ts";
 export interface Line {
   readonly row: DeviceRow;
   readonly beside: Words;
+  /** What the person compares with the other screen before he answers. */
+  readonly code: string | null;
   readonly notes: readonly Words[];
 }
 export interface PageSays {
@@ -47,11 +49,13 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     if (!row.knowsMe) return joined(fill(W.stepThere, { name: deviceLabel(row.name), code: info.code }), fill(on.length ? W.thenAsk : W.alsoAllow, { name: deviceLabel(row.name), agent: agents }));
     return places.some(place => place.key === row.source) ? null : fill(W.allowThere, { name: deviceLabel(row.name) });
   };
+  /** One question at a time: the first that waits has its code large and says what to do with it. */
+  const leads = paused || asks ? null : ORDER.flatMap(is => present.filter(row => row.is === is)).find(row => waiting.includes(row))?.source ?? null;
   const besideOf = (row: DeviceRow): Words => {
     const code = row.code ?? "", who = listed(row.stoppedBy.map(nameOf));
     if (row.is === "this") return row.code && rows.length > 1 ? fill(W.thisDeviceCode, { code }) : W.thisDevice;
     if (row.removedBefore) return fill(W.removedBefore, { code });
-    if (row.is === "waiting") return row.stoppedBy.length ? fill(W.removedOn, { who, code }) : fill(row.knowsMe ? W.waitingKnowsMe : W.waitingBeside, { code });
+    if (row.is === "waiting") return row.stoppedBy.length ? fill(W.removedOn, { who, code }) : row.source !== leads ? fill(W.waitingInTurn, { code }) : row.knowsMe ? W.waitingKnowsMe : W.waitingBeside;
     if (row.is === "stopped") return fill(W.removedOn, { who, code });
     if (row.is === "was-mine") return W.wasMineBeside;
     if (row.is === "not-mine") return W.notMineBeside;
@@ -60,7 +64,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
   };
   const notesOf = (row: DeviceRow): readonly Words[] => {
     const next = row.is === "mine" ? after(row) : undefined;
-    const said = next ? fill(W.newCode, { name: deviceLabel(next.name), code: next.code ?? "" }) : row.removedBefore ? W.onlyIfBack : row.is === "waiting" ? fill(W.compareCode, { name: deviceLabel(row.name) }) : row.is === "mine" ? stepOf(row) : null;
+    const said = next ? fill(W.newCode, { name: deviceLabel(next.name), code: next.code ?? "" }) : row.removedBefore ? W.onlyIfBack : row.is === "waiting" ? row.source === leads ? fill(W.compareCode, { name: deviceLabel(row.name) }) : null : row.is === "mine" ? stepOf(row) : null;
     return said ? [said] : [];
   };
   const leftOf = (gone: DeviceRow) => (entry: ElsewhereEntry): Words[] => {
@@ -69,7 +73,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     return entry.state === "unknown" && !gone.former && waiting.some(row => row.source === entry.source) ? [fill(W.notKnown, names)] : [];
   };
 
-  const removed = rows.filter(row => row.is === "gone").map(row => ({ row, beside: row.former ? W.goneFormer : W.goneBeside, notes: row.elsewhere.flatMap(leftOf(row)) }));
+  const removed = rows.filter(row => row.is === "gone").map(row => ({ row, beside: row.former ? W.goneFormer : W.goneBeside, code: null, notes: row.elsewhere.flatMap(leftOf(row)) }));
   const total = mine.length + 1, devices = ORDER.flatMap(is => present.filter(row => row.is === is));
   return {
     lead: rows.length === 1 ? W.onlyYou : joined(
@@ -89,10 +93,10 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
       };
     }),
     elsewhere: places.filter(place => askers.some(row => row.source === place.key)).map(place => ({ place, beside: fill(W.elsewhereBeside, { on: deviceLabel(place.on) }) })),
-    devices: devices.map(row => ({ row, beside: besideOf(row), notes: notesOf(row) })),
+    devices: devices.map(row => ({ row, beside: besideOf(row), code: row.source === leads && row.is === "waiting" && !row.removedBefore && !row.stoppedBy.length ? row.code : null, notes: notesOf(row) })),
     removed: removed.filter(({ row, notes }) => !row.former || notes.length > 0),
-    earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, notes: [], linked: row.is !== "not-mine" })),
+    earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, code: null, notes: [], linked: row.is !== "not-mine" })),
     asks,
-    leads: paused || asks ? null : devices.find(row => waiting.includes(row))?.source ?? null,
+    leads,
   };
 }

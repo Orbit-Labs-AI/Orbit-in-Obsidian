@@ -13,7 +13,7 @@ import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, typ
 const HOUR = 3_600_000;
 const words = {
   title: ["收件箱", "Inbox"], which: ["显示哪些", "What is shown"], waiting: ["等你处理", "Waiting"], away: ["已收起", "Put away"], search: ["搜索收件箱", "Search the inbox"],
-  all: ["全部标为已读（{n} 条未读）", "Mark all {n} as read"], reply: ["回复", "Reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
+  all: ["全部标为已读", "Mark all as read"], unreadCount: ["{n} 条未读", "{n} unread"], reply: ["回复", "Reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
   setDue: ["设置截止日期", "Set due date"], changeDue: ["修改截止日期", "Change due date"],
   read: ["标为已读", "Mark as read"], unread: ["标为未读", "Mark as unread"], put: ["收起", "Put away"], back: ["放回收件箱", "Put back"], later: ["稍后提醒", "Remind me later"],
   hour: ["1 小时后", "In 1 hour"], tomorrow: ["明天这个时候", "Tomorrow at this time"], until: ["推迟到 {time}", "Put off until {time}"], late: ["推迟", "Put off"],
@@ -196,7 +196,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
       const unreadCount = answer && of.value === "waiting" ? answer.counts.unread : 0;
       return h(Page, {
         title: words.title,
-        ...unreadCount > 0 && { more: [{ id: "inbox.read-all", label: fill(words.all, { n: unreadCount }), icon: "check-check", onPress: () => readAll() }] },
+        ...unreadCount > 0 && { more: [{ id: "inbox.read-all", label: words.all, note: fill(words.unreadCount, { n: unreadCount }), icon: "check-check", onPress: () => readAll() }] },
         ...some && { find: { label: words.search, value: search } },
         ...some && (of.value === "away" || answer.counts.away > 0) && { views: { label: words.which, options: options.value, value: of } },
         ...search.value && { narrowed: { text: asWritten(search.value), clear: { label: words.clear, onPress: () => { search.value = ""; } } } },

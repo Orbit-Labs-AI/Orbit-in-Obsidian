@@ -19,6 +19,8 @@ export interface WindowInput {
   readonly selected?: boolean | null;
   readonly thread?: ThreadKey | null;
   readonly comment?: CommentKey | null;
+  /** Somebody followed a link to a comment that he can't find here. */
+  readonly missingComment?: true;
   readonly selection?: SelectionKey | null;
   readonly anchor?: AnchorKey | null;
 }

@@ -225,7 +225,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
-    await hand.until("the line", shows, "AlphainO · stand-in · on the account nobody");
+    await hand.until("the line", shows, "AlphainO answers with stand-in on the account nobody");
     await pictures("line");
   }],
   ["terms that change unseen are shown first: nothing goes out, and the name waits again", async () => {
@@ -233,7 +233,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await enter(COMMAND);
     await hand.until("the reason", shows, "so nothing was sent. Look at them");
-    await hand.until("the new terms", shows, "AlphainO · stand-in · on the account somebody");
+    await hand.until("the new terms", shows, "AlphainO answers with stand-in on the account somebody");
     await waits(1);
     await states();
     assert.equal(await hand.run(() => (window as any).standIn.asked.length), 0);
@@ -242,7 +242,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
   ["the model that is chosen there goes with the request, once", async () => {
     await hand.press("the model", "stand-in", "left", 0);
     await hand.press("a model", "Large");
-    await hand.until("the choice", shows, "AlphainO · Large");
+    await hand.until("the choice", shows, "AlphainO answers with Large");
     await caret(4);
     await enter(COMMAND);
     await states("working");

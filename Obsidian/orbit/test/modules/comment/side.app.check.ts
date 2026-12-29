@@ -105,22 +105,31 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await shows("another note", "Harbour");
     const begun = Date.now();
     await note(C);
-    await shows("all of them", "Question 1", "Question 39", "A long talk");
+    await shows("the first of them", "Question 1", "Question 2");
     console.log("    forty threads after " + (Date.now() - begun) + " ms");
-    same("each has its row", await hand.run(view => document.querySelectorAll(view + " [role=row][data-id]").length, VIEW), 40);
+    const seen = new Set<string>(), turn = (by: number) => hand.run((view, by) => {
+      const rows = () => [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")];
+      let at = rows()[0]!.parentElement!;
+      while (at.scrollHeight <= at.clientHeight + 1 || getComputedStyle(at).overflowY === "visible") at = at.parentElement!;
+      at.scrollTop += by;
+      return new Promise<string[]>(done => { setTimeout(() => done(rows().map(one => one.dataset["id"]!)), 80); });
+    }, VIEW, by);
+    for (let at = 0; at < 14; at += 1) for (const id of await turn(at ? 300 : 0)) seen.add(id);
+    same("each has its row", seen.size, 40);
+    await shows("the last of them", "Question 39", "A long talk");
+    await turn(-1100);
     const first = () => hand.run(view => {
       const rows = [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")], top = document.querySelector(view + " .orbit-page-top")!.getBoundingClientRect().bottom;
       const at = rows.find(one => one.getBoundingClientRect().top >= top)!;
       return { id: at.dataset["id"], top: Math.round(at.getBoundingClientRect().top) };
     }, VIEW);
-    await hand.run(view => { [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")][20]!.scrollIntoView({ block: "center" }); }, VIEW);
     await new Promise(done => setTimeout(done, 300));
     const before = await first();
     await reply(page, "An answer that arrives meanwhile, long enough to take more than one line in the sidebar");
     await new Promise(done => setTimeout(done, 600));
     same("its place", await first(), before);
     await hand.picture("11-forty");
-    await hand.run(view => { document.querySelector<HTMLElement>(view + " [role=row]")!.scrollIntoView({ block: "center" }); }, VIEW);
+    await turn(2000);
     const opened = Date.now();
     await row("A long talk");
     await until("the last answer", view => [...document.querySelectorAll<HTMLElement>(view + " [data-entry]")].some(one => one.innerText.includes("Answer 100 of")), VIEW);
@@ -131,6 +140,15 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
   ["in a narrow sidebar nothing is cut off at the side", async () => {
     await hand.run(() => { (window as any).app.workspace.rightSplit.setSize(220); });
     await note(A);
+    await shows("the thread that was open there", "Is 40 right?", "Half a reply more");
+    await hand.picture("13-narrow-draft");
+    const covered = () => hand.run(view => {
+      const box = document.querySelector<HTMLElement>(view + " .orbit-composer .cm-content")!.getBoundingClientRect(), send = [...document.querySelectorAll<HTMLElement>(view + " .orbit-composer button")].filter(one => one.getClientRects().length).at(-1)!.getBoundingClientRect();
+      return [...document.querySelectorAll<HTMLElement>(view + " .orbit-thread-foot-extra button")].map(one => one.getBoundingClientRect())
+        .some(one => [box, send].some(under => one.left < under.right - 1 && one.right > under.left + 1 && one.top < under.bottom - 1 && one.bottom > under.top + 1));
+    }, VIEW);
+    same("an action lies over the words or the button", await covered(), false);
+    await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "All threads"), VIEW);
     await shows("the list", "Harbour", "Who checks the cargo?");
     const wide = () => hand.run(view => {
       const at = document.querySelector<HTMLElement>(view)!, edge = at.getBoundingClientRect().right + 1;
@@ -143,6 +161,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     const { width, over } = await wide();
     console.log("    the sidebar is " + width + " px wide");
     same("the thread", over, []);
+    same("an action lies over the box or the button", await covered(), false);
     await hand.picture("14-narrow-thread");
   }],
   ["on a tablet the list stands in the right drawer", async () => {
@@ -151,6 +170,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await note(A);
     await command("comment.open-list");
     await shows("the list", "Harbour", "Who checks the cargo?");
+    await until("the drawer rests", view => { const box = document.querySelector(view)!.getBoundingClientRect(); return box.right <= innerWidth && box.left > innerWidth * 0.3; }, VIEW);
     await hand.picture("15-tablet-list");
     await row("Who checks the cargo?");
     await shows("the thread", "Skippers report cargo");
