@@ -149,6 +149,8 @@ export interface Step {
   /** What goes along, always all of it, and its words behind what came of it: "with 12 subtasks". */
   readonly along?: { readonly name: Name; readonly items: readonly Seen[] };
   readonly act: (answer: Answer) => Act;
+  /** What takes it back where the history keeps it and nothing can be undone: a ballot that was withdrawn is cast again. */
+  readonly back?: () => Act;
 }
 const told = ({ words, with: values = {} }: Told, language: "zh" | "en") => words[language].replace(/\{(\w+)\}/g, (place, name: string) => String(values[name] ?? place));
 /** The one line that says a step is done, with everything that went along and what stayed. Nothing is asked before what this line can undo. */

@@ -42,34 +42,24 @@ const refused = async (work: Promise<unknown>) => {
 const rest = async (from: AsyncIterable<Uint8Array>) => { let all = ""; for await (const piece of from) all += words(piece); return all; };
 const until = async (true_: () => boolean, what: string) => { for (let i = 0; !true_(); i++) { assert.ok(i < 400, what); await delay(5); } };
 
-test("on desktop every word of an answer arrives while the server is still writing", async t => {
-  let go = () => {};
-  const url = await serve(t, async (req, res) => {
-    assert.equal(req.method, "POST");
-    for (const word of ["one", "two", "three"]) { res.write(word); await new Promise<void>(next => { go = next; }); }
-    res.end();
-  });
-  const { made, open } = await service(true);
-  assert.equal(made.service.streams, true);
-  const answer = await open(url, never, { method: "POST", body: "{}" }), heard: string[] = [];
-  assert.equal(answer.status, 200);
-  for await (const piece of answer.out) { heard.push(words(piece)); go(); }
-  assert.deepEqual(heard, ["one", "two", "three"]);
-  assert.equal(made.stats.active, 0);
-});
-
-test("on a phone the same call gives the finished answer in one piece and says so beforehand", async t => {
-  const url = await serve(t, async (_, res) => { for (const word of ["one", "two", "three"]) { res.write(word); await delay(10); } res.end(); });
-  const { made, open } = await service(false);
-  assert.equal(made.service.streams, false);
-  const answer = await open(url), heard: string[] = [];
-  assert.equal(made.stats.active, 0);
-  for await (const piece of answer.out) heard.push(words(piece));
-  assert.deepEqual(heard, ["onetwothree"]);
-});
-
 for (const desktop of [true, false]) {
   const where = desktop ? "on desktop" : "on a phone";
+
+  test(`every word of an answer arrives while the server is still writing ${where}`, async t => {
+    let go = () => {};
+    const url = await serve(t, async (req, res) => {
+      assert.equal(req.method, "POST");
+      for (const word of ["one", "two", "three"]) { res.write(word); await new Promise<void>(next => { go = next; }); }
+      res.end();
+    });
+    const { made, open } = await service(desktop);
+    assert.equal(made.service.streams, true);
+    const answer = await open(url, never, { method: "POST", body: "{}" }), heard: string[] = [];
+    assert.equal(answer.status, 200);
+    for await (const piece of answer.out) { heard.push(words(piece)); go(); }
+    assert.deepEqual(heard, ["one", "two", "three"]);
+    assert.equal(made.stats.active, 0);
+  });
 
   test(`an open answer keeps the switch, the size and the number of requests of fetch ${where}`, async t => {
     let arrived = 0;
@@ -196,10 +186,10 @@ for (const desktop of [true, false]) {
   });
 }
 
-test("a growing answer that nobody begins to read is left after the time for silence", async t => {
+for (const desktop of [true, false]) test(`a growing answer that nobody begins to read is left after the time for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   let closed = false;
   const url = await serve(t, (_, res) => { res.on("close", () => { closed = true; }); res.write("x"); });
-  const { made, open } = await service(true);
+  const { made, open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { out } = await open(url);
   t.mock.timers.tick(5 * MINUTE - 1);
@@ -211,15 +201,16 @@ test("a growing answer that nobody begins to read is left after the time for sil
   await until(() => closed, "the connection outlived its time");
 });
 
-test("a reader who takes his time between two pieces is not taken for silence", async t => {
+for (const desktop of [true, false]) test(`a reader who takes his time between two pieces is not taken for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   const url = await serve(t, (_, res) => { res.write("one"); setTimeout(() => res.end("two"), 20); });
-  const { open } = await service(true);
+  const { open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reader = (await open(url)).out[Symbol.asyncIterator]();
   assert.equal(words((await reader.next()).value!), "one");
   t.mock.timers.tick(20 * MINUTE);
   t.mock.timers.reset();
   assert.equal(words((await reader.next()).value!), "two");
+  assert.equal((await reader.next()).done, true);
 });
 
 test("a call that is stopped just as a redirect arrives still ends", async t => {

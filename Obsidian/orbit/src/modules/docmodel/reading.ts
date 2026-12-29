@@ -1,6 +1,6 @@
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import type { Files, Look } from "../../kernel/index.ts"
-import { nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
+import { limitedTo, nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
 import type { Place } from "../../shared/markdown/place.ts"
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { isUnit } from "../../shared/markdown/units.ts"
@@ -78,8 +78,21 @@ export function outlineOf(tree: MarkdownTree): OutlineEntry[] {
   return roots.flatMap((root, i) => {
     if (root.kind !== "heading") return []
     const { from, to } = tree.section(root), next = afterOffset(i + 1, to)
-    return [{ at: placeOf(tree, HERE, spotOf([root], true)), level: root.level, title: root.title, blocks: next - i - 1, characters: to - from }]
+    const place = placeOf(tree, HERE, spotOf([root], true)), blocks = next - i - 1
+    return [{ at: blocks ? limitedTo(place, tree.source(root)) : place, level: root.level, title: root.title, blocks, characters: to - from }]
   })
+}
+
+function rawPrefix(tree: MarkdownTree, block: Block, source: string, end: number) {
+  const { from, to } = tree.locate(block)
+  if (to - from === source.length) return source.slice(0, end)
+  let line = from
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) {
+    const next = tree.text.indexOf("\n", line)
+    if (i >= end) return tree.text.slice(from, next - (i - end))
+    line = next + 1
+  }
+  return tree.text.slice(from, to - (source.length - end))
 }
 
 /** Lists, quotes and tables are read as one block while they fit; a longer one is read by its items or rows. */
@@ -102,7 +115,9 @@ export function readPage(tree: MarkdownTree, { within, only, words, budget = 12_
     const text = tree.source(block), room = budget - used
     if (blocks.length && text.length > room) break
     const end = text.length <= budget ? text.length : budget - Number((text.charCodeAt(budget) & 0xfc00) === 0xdc00)
-    blocks.push({ at: isUnit(tree, block) ? nameOf(tree, block) : placeOf(tree, HERE, spotOf([block])), kind: block.kind, text: text.slice(0, end), cut: text.length - end })
+    const place = isUnit(tree, block) ? nameOf(tree, block) : placeOf(tree, HERE, spotOf([block]))
+    const at = end < text.length ? limitedTo(place, rawPrefix(tree, block, text, end)) : place
+    blocks.push({ at, kind: block.kind, text: text.slice(0, end), cut: text.length - end })
     used += end
   }
   const left = rest.slice(blocks.length)

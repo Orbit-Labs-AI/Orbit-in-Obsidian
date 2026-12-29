@@ -992,9 +992,10 @@ test("quality-38: validateOrbitPackage rejects missing or non-orbit packages and
   }
 });
 
-test("quality-38: run.ts --adapter orbit with missing --package exits 2 with unproven without booking", () => {
+test("quality-38: run.ts --adapter orbit reports a missing package as unproven without gate on PATH", () => {
   const runPath = resolve(import.meta.dirname, "run.ts");
   const res = spawnSync(process.execPath, [runPath, "--adapter", "orbit", "--package", "/nonexistent/orbit-pkg"], {
+    env: { ...process.env, PATH: "" },
     encoding: "utf8",
   });
   assert.equal(res.status, 2, res.stderr);
