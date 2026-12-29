@@ -601,6 +601,54 @@ async function rootFixture(t: TestContext, initial: Record<string, string>) {
   return { adapter, files, notices, open };
 }
 
+test("a team with Sync off never migrates private files without proof from Git", { tags: ["store.locate-folder"] }, async t => {
+  const { path, log } = await previousLog(), source = "Orbit/private/" + path;
+  const { files, notices, open } = await rootFixture(t, {
+    "Collaboration/store.json": "{}", ".gitignore": "/Orbit/private/\n", [source]: log,
+  });
+  await open();
+  assert.equal(files.has("Orbit-Ob/private/" + path), false);
+  assert.equal(files.get(source), log);
+  assert.ok(notices.some(line => line.includes("Orbit/private/") && line.includes("Git")));
+});
+
+test("a truncated Orbit log keeps sealed acts and a warning; an unsealed file is retried after repair", { tags: ["store.locate-folder"] }, async t => {
+  const { path, log } = await previousLog(), partial = log + '{"v":1', other = path.replace("/me/", "/other/");
+  const { files, notices, open } = await rootFixture(t, {
+    ["Orbit/" + path]: partial, ["Orbit/" + other]: log.split("\n")[0]!,
+  });
+  await open();
+  assert.equal(files.get("Orbit-Ob/" + path), partial);
+  assert.equal(files.get("Orbit/" + path), partial);
+  assert.ok(notices.some(line => line.includes(path)));
+  assert.equal(files.has("Orbit-Ob/" + other), false);
+  assert.ok(notices.some(line => line.includes(other)));
+  files.set("Orbit/" + other, log);
+  await open();
+  assert.equal(files.get("Orbit-Ob/" + other), log);
+});
+
+test("a deferred private migration never replays verified guides or task pages after regeneration", { tags: ["store.locate-folder"] }, async () => {
+  const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
+  const { digest } = await import("../../../src/kernel/index.ts");
+  const task = (text: string) => "<!-- orbit-readable:begin -->\n<!-- " + digest(text) + " -->\n" + text + "\n<!-- orbit-readable:end -->";
+  const { path, log } = await previousLog(), local = projection(), notices: string[] = [];
+  const files = new Map([["Orbit/README.md", renderStoreReadme("solo")], ["Orbit/Tasks.md", task("old")], ["Orbit/private/" + path, log]]);
+  const adapter = obsidian(files, new Set(["Orbit", "Orbit/private", "Orbit/private/log", "Orbit/private/log/me"]));
+  const run = (allowed: boolean) => phone(adapter).migrateRoot(local, words => notices.push(words.en), () => {}, () => allowed);
+  await run(false);
+  assert.equal(files.get("Orbit-Ob/README.md"), renderStoreReadme("solo"));
+  assert.equal(files.get("Orbit-Ob/Tasks.md"), task("old"));
+  files.set("Orbit-Ob/README.md", renderStoreReadme("team"));
+  files.set("Orbit-Ob/Tasks.md", task("current"));
+  notices.length = 0;
+  await run(true);
+  assert.equal(files.get("Orbit-Ob/private/" + path), log);
+  assert.equal(files.get("Orbit-Ob/README.md"), renderStoreReadme("team"));
+  assert.equal(files.get("Orbit-Ob/Tasks.md"), task("current"));
+  assert.deepEqual(notices, []);
+});
+
 test("an unrelated Orbit tree, including lookalikes and old Personal sources, stays untouched", { tags: ["store.locate-folder"] }, async t => {
   const notes = {
     "Orbit/README.md": "# Orbit\nMy book", "Orbit/Tasks.md": "<!-- orbit-readable:begin -->my words<!-- orbit-readable:end -->",
