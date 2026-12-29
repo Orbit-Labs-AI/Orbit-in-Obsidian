@@ -138,7 +138,7 @@ export async function register(index: Local, here: Place, devices: readonly stri
     }
     const moved = all.find(item => item.retired?.includes(here.folder));
     if (moved) moved.retired = moved.retired!.filter(path => path !== here.folder);
-    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.find(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const candidate = candidates.find(item => item.image === atPath?.pending) ?? candidates.findLast(samePath) ?? (candidates.length === 1 ? candidates[0] : undefined);
     const from = moved || candidate?.image === atPath?.declined ? undefined : candidate;
     const entry: Location = { ...here, image: random(32), ...(from && { pending: from.image }), ...(atPath?.declined && { declined: atPath.declined }) };
     await save([...all, entry]);
