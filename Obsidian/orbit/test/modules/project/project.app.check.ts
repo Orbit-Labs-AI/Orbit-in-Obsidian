@@ -68,6 +68,7 @@ await walk(session, hand, "project", ready, [
     await titled(name);
     await stands(say("10 项任务完成了 1 项", "1 of 10 tasks done"));
     await stands(say("24 篇笔记", "24 notes"));
+    await hand.until("what is next is in sight, though the task was shorter", () => { const rows = [...document.querySelectorAll(".orbit-dialog-body:not([inert]) [role=row][data-id]")]; return rows.length === 7 && rows.at(-1)!.getBoundingClientRect().bottom < document.querySelector(".orbit-dialog")!.getBoundingClientRect().bottom; });
     await picture("1-project");
   }],
   ["what it is for is written with bold and a list, and stays", async () => {
