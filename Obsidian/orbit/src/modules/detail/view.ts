@@ -202,7 +202,7 @@ abstract class View {
 }
 
 function arrangedOf(page: Page) {
-  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" && page.says[part.name]?.value !== null || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => page.rows[part.name] ? (page.rows[part.name]!.value?.length ?? 0) > 0 : part.data.as === "own" && page.says[part.name]?.value !== null).map(part => part.name));
   return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind, (shownOf(page.now.value)?.path.length ?? 0) > 0);
 }
 
@@ -449,7 +449,7 @@ export class PageView extends View {
   /** What a word of the folded line says about its part. */
   says({ name, data }: Part): Words {
     const all = this.page.rows[name]?.value ?? [], n = all.length, done = all.filter(row => row.over).length;
-    if (data.as !== "rows") return pair(this.page.says[name]?.value ?? data.name);
+    if (!this.page.rows[name]) return pair(this.page.says[name]?.value ?? data.name);
     const said = data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
