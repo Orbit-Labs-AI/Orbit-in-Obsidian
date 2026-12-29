@@ -25,6 +25,7 @@ const vaultReaders: Readonly<Record<string, readonly string[]>> = {
   "src/platform/services/files.ts": ["vault.read", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"],
   "src/platform/services/image-copy.ts": ["vault.readBinary"],
   "src/platform/services/themes.ts": ["vault.adapter.read"],
+  "src/platform/services/split-old.ts": ["vault.adapter.read"],
   "src/platform/services/transfer.ts": ["vault.adapter.read"],
   "src/platform/pages/adapter.ts": ["vault.read", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"],
   "src/platform/host/protection.ts": ["vault.adapter.readBinary"],

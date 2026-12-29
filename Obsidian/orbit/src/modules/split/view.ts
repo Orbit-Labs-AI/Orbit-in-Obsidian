@@ -24,7 +24,7 @@ const W = {
   restore: ["恢复", "Restore"],
   undoDevice: ["撤销本机修改", "Undo device change"],
   emptyHistory: ["暂无本机规则修改或快照记录。", "No device rule changes or snapshots yet."],
-  historyNote: ["恢复快照会替换分栏和规则，不会更改文件、旧版 .split-explorer、设置或历史。", "Restoring replaces panes and rules. Files, .split-explorer, settings and history stay unchanged."],
+  historyNote: ["恢复快照会替换分栏和规则，不会更改文件、旧版分栏规则文件、设置或历史。", "Restoring replaces panes and rules. Files, .split-explorer, settings and history stay unchanged."],
 } as const satisfies Record<string, Words>;
 
 export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: SplitEngine): Child {

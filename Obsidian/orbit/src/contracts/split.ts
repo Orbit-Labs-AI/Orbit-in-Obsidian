@@ -317,7 +317,7 @@ export const inspectPath = operation({
   id: "split.inspect-path", feature: "split.inspect-path", does: "read", agent: "may",
   name: { zh: "检查路径分区归属", en: "Inspect path file section" },
   what: {
-    zh: "按 dev.23 优先级链解释指定路径落入该分区、类别与分栏的原因。",
+    zh: "按旧版优先级链解释指定路径落入该分区、类别与分栏的原因。",
     en: "Explains which store root, property, place record, glob rule, hidden default, or parent decides a path's section and pane.",
   },
   input: shape({ path: pathText }),
@@ -699,7 +699,7 @@ export const settingHiddenExtensions = setting({
     some: { zh: "文件列表{不显示 <first> 等 <n> 种文件}。", en: "The file list {leaves out <first> and <more|other type|other types>}." },
   },
   words: [
-    { zh: "后缀 扩展名 隐藏文件 json canvas", en: "extension file type hide json canvas clutter" },
+    { zh: "后缀 扩展名 隐藏文件 JSON 白板", en: "extension file type hide json canvas clutter" },
     { zh: "文件列表里杂文件太多", en: "too many non-markdown files in explorer" },
   ],
   replaces: fromBoth("hiddenExtensions", old => {
@@ -793,7 +793,7 @@ export const settingShowHidden = setting({
     off: { zh: "这台设备的文件列表{不显示}以点开头的文件和文件夹。", en: "On this device, the file list {hides} files and folders that start with a dot." },
   },
   words: [
-    { zh: "隐藏文件 点文件 dotfiles 看不见", en: "hidden files dotfiles dot folders invisible" },
+    { zh: "隐藏文件 点文件 看不见", en: "hidden files dotfiles dot folders invisible" },
     { zh: "看不到点开头的文件夹", en: "cannot see hidden dot folders" },
   ],
   replaces: fromBoth("showHidden", oldFlag),

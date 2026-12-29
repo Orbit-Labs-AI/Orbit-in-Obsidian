@@ -208,11 +208,11 @@ export const Schedule = component({
     { press: " ", does: ["拿起或放下以键盘改期", "Picks up or drops an item by keyboard"] },
   ],
   states: {
-    month: ["月视图：节假日、逾期置顶、跨月与 +N 项浮卡", "Month grid with holidays, overdue first, spans, and +N more popover"],
+    month: ["月视图：节假日、逾期置顶、跨月与更多项浮卡", "Month grid with holidays, overdue first, spans, and +N more popover"],
     week: ["周视图：七日详情与时间", "Week grid with daily detail and times"],
     timeline: ["时间轴：可调左栏、时长条、手柄与前置连线", "Timeline with resizable hierarchy, duration bars, handles, and prerequisite connectors"],
     conflict: ["逾期与前置日期冲突", "Overdue and prerequisite date conflict cues"],
-    narrow: ["窄屏 360px：顶部七日条与按日列表", "Narrow 360 px compact 7-day strip and day agenda list"],
+    narrow: ["窄屏 360 像素：顶部七日条与按日列表", "Narrow 360 px compact 7-day strip and day agenda list"],
     locked: ["无权移动与只读状态", "Locked items with visible refusal reasons"],
     empty: ["空时间段：网格仍可点击新建", "Empty range keeping the calendar grid interactive"],
   },
