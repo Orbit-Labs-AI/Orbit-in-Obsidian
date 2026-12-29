@@ -112,11 +112,7 @@ test("the same task question in a shared comment and my own chat gives only the 
   const publicTask = (await world.finish(me.call(createTask, { title: "Print the guide" }))).out.tasks[0]!;
   const question = "Which tasks are open?";
   const { out: { thread, comment: asked } } = await world.finish(me.call(createComment, { on: { item: publicTask }, text: question }));
-  const saved = async (title: string) => {
-    const { would, out } = await world.finish(me.call(createTask, { title }, { dry: true }));
-    await world.finish(orbit.store.commit({ by: me.by, via: me.via, op: createTask.id, do: would! }, undefined, undefined, true));
-    return out.tasks[0]!;
-  };
+  const saved = async (title: string) => (await world.finish(me.call(createTask, { title, private: true }))).out.tasks[0]!;
   const mine = await saved("Call the doctor"), gone = await saved("Cancelled appointment");
   await world.finish(me.call(deleteTask, { tasks: [gone] }, { expect: me.get(tasks, gone)!.$.revision, press: orbit.press() }));
   assert.equal(me.get(tasks, mine)?.$.private, true);

@@ -4,7 +4,15 @@ English | [简体中文](README.zh-CN.md)
 
 A checkbox stays in the note until it has work of its own. The [task contract](../../contracts/task.ts) declares the records and who may change them. The [note operations](../../contracts/task-notes.ts) use the [file register](../document/README.md) for identity and the [document model](../docmodel/README.md) for every note edit.
 
+## Private tasks in a team
+
+Pass `private: true` to `task.create` to keep a task in the private log. Privacy is set at creation. Children of a private task, including steps created by `task.split`, are private too. In a team using Obsidian Sync, private tasks stay on the device that created them.
+
+A private task can point to shared work. A shared task cannot name a private task as its parent, prerequisite or related task. A request that would write to both logs at once saves neither.
+
 ## A line or a whole note
+
+While a note contains merge conflicts, Orbit does not create or update its tasks from either version. Resolve the conflict in the note to resume.
 
 Before marking a note or promoting one of its checkboxes, Orbit checks that the note can be shared. A private note or an unconfirmed team folder stays untouched.
 

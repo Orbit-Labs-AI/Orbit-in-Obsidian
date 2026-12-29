@@ -111,7 +111,7 @@ export function writes(work: Work): Writes {
   function append(tx: Tx, parent: Task | undefined, project?: Task["project"]) {
     let tail: readonly Task[] | undefined;
     return (key: TaskKey) => {
-      tail ??= [...tx.visible.all(tasks)].filter(row => row.key !== key &&
+      tail ??= [...tx.visible.all(tasks, tx.private ? undefined : "shared")].filter(row => row.key !== key &&
         (parent ? row.parent === parent.key : !row.parent && row.project === (project ?? null)));
       tx.change(tasks, key, { rank: rankAfter(tail, key) });
       tail = [need(tx, key)];
@@ -128,7 +128,7 @@ export function writes(work: Work): Writes {
   function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
-    if (personal || parent?.$?.private) refuse("off");
+    const mine = !!personal || !!parent && (parent.$?.private ?? tx.private);
     checkRank(rank || null);
     named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
     if (input.repeat) checkRepeat(input.repeat);
@@ -142,7 +142,7 @@ export function writes(work: Work): Writes {
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
-    });
+    }, { private: mine });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
   }

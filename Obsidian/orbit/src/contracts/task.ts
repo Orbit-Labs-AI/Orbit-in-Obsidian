@@ -235,7 +235,6 @@ export type NewTask = Of<typeof newTask>;
 const circle: Name = { zh: "这样任务会等待自己", en: "The task would wait for itself" };
 const deep: Name = { zh: "最多八层", en: "Eight levels at most" };
 const closed: Name = { zh: "任务已结束，先重新打开", en: "The task is closed; reopen it first" };
-const unavailable: Name = { zh: "暂时不能保存私人任务，尚未写入。", en: "Private storage isn't available yet. Nothing was written." };
 
 const openBelow: Name = { zh: "请先查看还有哪些子任务未完成。", en: "Review the open subtasks before finishing." };
 const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" };
@@ -255,7 +254,7 @@ export const createTask = operation({
   }),
   output: createdOutput,
   writes: [writes(tasks, { create: true })],
-  refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson },
+  refuses: { untitled, circle, "too-deep": deep, hidden, closed, waiting: stillWaits, "unknown-person": noPerson },
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
@@ -280,7 +279,7 @@ export const splitTask = operation({
   }),
   output: written,
   writes: [writes(tasks, { create: true }), writes(tasks, { fields: ["description"] })],
-  refuses: { untitled, circle, hidden, "too-deep": deep, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
+  refuses: { untitled, circle, hidden, "too-deep": deep, closed, waiting: stillWaits, "unknown-person": noPerson, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
   says: ({ task: parent, into }, language, nameOf) => says({ zh: "拆分任务", en: "Split the task" })({ tasks: [parent], ...{ into } }, language, nameOf),
 });
 
