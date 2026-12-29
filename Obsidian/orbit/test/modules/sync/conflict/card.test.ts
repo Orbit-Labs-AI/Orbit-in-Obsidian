@@ -73,6 +73,24 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   return { el, draw, model, actions, press, settle, opened, part, refresh: () => change.get(syncChanged)?.() };
 }
 
+test("without authors, only a unique match to the reviewed text identifies this device's version", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t), one = question(), anonymous = { person: null, device: null, at: null };
+  const issue = {
+    ...one.issue, first: { ...one.issue.first, by: anonymous }, second: { ...one.issue.second, by: anonymous },
+  };
+  const buttons = () => [...s.el.querySelectorAll(".orbit-pair-half button")].map(button => button.textContent);
+  s.model.rows = [{ ...one, issue, current: "Edited again" }];
+  await s.draw();
+  assert.deepEqual(buttons(), ["Use this version", "Use this version"]);
+  s.model.rows = [{ ...one, issue, current: issue.second.words }];
+  s.refresh();
+  await s.settle();
+  assert.deepEqual(buttons(), ["Use the other version", "Use mine"]);
+  s.press("Use the other version");
+  await s.settle();
+  assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "first" }]);
+});
+
 test("equal copy contents remain visible alongside both file names", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t), one = question();
   s.model.rows = [{ ...one, issue: { ...one.issue,

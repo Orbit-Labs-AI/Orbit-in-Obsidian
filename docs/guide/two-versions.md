@@ -13,12 +13,11 @@ Orbit compares each copy with their common starting point. It can join changes i
 
 ## Choose between two versions
 
-Run **Show the state of sync** from the command palette. Under **Files for you to decide**, read the path and the reason. The file on this computer is still as you left it.
+Run **Show the state of sync** from the command palette. Choose **Review 1 conflict** to see the file name, why the edits conflict and the two versions. If several conflicts are waiting, choose the file first.
 
-- **Send this version** sends the file from this computer.
-- **Use the other version** brings in the file from the server. Orbit keeps the previous contents on this computer for 30 days.
+When the versions have no names and only one matches the text on this device, Orbit marks it **On this device**. Choose **Use mine** to keep that text or **Use the other version** to replace it. If you want both passages and **Keep both** is available, choose it instead.
 
-The choice is for the whole file. If you need a passage from each copy, save the words you need from this one before you take the other. If the file changes while you decide, look again before choosing.
+Orbit keeps replaced content on this device for 30 days. If the file changes while you decide, compare the versions again.
 
 ## When a picture, PDF or canvas was changed twice
 

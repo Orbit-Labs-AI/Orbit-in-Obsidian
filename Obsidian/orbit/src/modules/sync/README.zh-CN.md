@@ -21,7 +21,7 @@
 - [`said.ts`](said.ts) 把状态变成文字，并说明每个留下的文件该由谁处理：人、Orbit，或者一条规则。
 - `sync.changed` 表示应重新读取 `sync.status` 和 `sync.held`。短时间内的多次变化只通知一次。
 - `sync.status.ownCommits` 为 `null`，或列出本地提交编号 `head`、不能共享的原因 `reason` 和是否已经选择保留分支 `kept`。把该 `head` 传给 `sync.keep-branch` 可停止询问，传给 `sync.follow-again` 可另存分支并重新跟随，不改动文件。选择过期时返回 `accepted: false`。
-- 即使不用 Git，[同步冲突](../../contracts/conflict.ts)也会出现在同步页和收件箱里。[对比窗口](conflict/card.ts)展示两版内容。一次选择只对已核对的段落生效。位置或内容有变时请重新核对。手动修改后，可确认保留笔记现在的内容。离线时的选择不同，就会再次显示这项冲突。
+- 即使不用 Git，[同步冲突](../../contracts/conflict.ts)也会出现在同步页和收件箱里。点击**核对 1 处冲突**，直接打开[对比窗口](conflict/card.ts)。如果两版都没有来源信息，且只有一版与当前文字相符，Orbit 会将它标为**这台设备上的版本**。一次选择只对已核对的段落生效。位置或内容有变时请重新核对。手动修改后，可确认保留笔记现在的内容。离线时的选择不同，就会再次显示这项冲突。
 - [冲突记录](conflict/records.ts)跟随已登记的文件，不会指向后来使用原名的文件。Pages 草稿只留在本机。替换前先保留原版。如果中途退出，[保存流程](conflict/choice.ts)会在完成选择前重新核对文件内容。
 - `sync.choose` 不处理文件冲突，只对显示过的版本生效。返回 `accepted: false` 表示文件又变了，需要再看一次。
 
