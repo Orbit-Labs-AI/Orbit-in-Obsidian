@@ -71,6 +71,72 @@ const shut = async (screen: Screen) => { for (let turn = 0; turn < 3 && await sc
 const tap = async (screen: Screen, point: { x: number; y: number }) => { await screen.touch("touchStart", point); await screen.touch("touchEnd"); await screen.rest(60); };
 
 export const toasts: readonly Proof[] = [
+  { name: "a finger on the count or card never presses the button underneath its edge", async run({ screen }) {
+    await screen.size(360, 740);
+    await screen.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await screen.run(stand);
+    await say(screen, "一", "二");
+    await screen.rest(160);
+    const hits: string[][] = [];
+    for (const selector of [".orbit-toast-waiting", ".orbit-toast-card"]) {
+      const point = await screen.run((selector: string) => {
+        const { left, top, width } = document.querySelector(selector)!.getBoundingClientRect(), x = left + width / 2;
+        const under = document.createElement("button");
+        under.id = "under";
+        under.textContent = "Archive";
+        under.onclick = () => { (window as unknown as Did).did.push("view"); };
+        document.body.append(under);
+        under.style.cssText = `position:fixed;left:${x - 40}px;top:${top - 39}px;width:80px;height:35px;z-index:10`;
+        return { x, y: top + 2 };
+      }, selector);
+      await screen.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, radiusX: 10, radiusY: 10 }] });
+      await screen.touch("touchEnd");
+      await screen.rest(100);
+      hits.push(await did(screen));
+      await tap(screen, { x: point.x, y: point.y - 25 });
+      hits.push(await did(screen));
+      await screen.run(() => document.querySelector("#under")!.remove());
+      await tap(screen, await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    }
+    assert.deepEqual(hits, [[], ["view"], [], ["view"]]);
+  } },
+  { name: "a finger just inside a message presses nothing beside or below it, also where the message has its own buttons near the edge", async run({ screen }) {
+    await screen.size(360, 740);
+    await screen.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await screen.run(stand);
+    await screen.run(() => { const under = document.createElement("button"); under.id = "under"; under.textContent = "Archive"; under.onclick = () => { (window as unknown as Did).did.push("under"); }; document.body.append(under); });
+    for (const edge of ["bottom", "right"]) for (const along of [0.5, 0.66, 0.85]) {
+      await say(screen, "一");
+      await screen.rest(60);
+      const point = await screen.run((edge: string, along: number) => {
+        const { left, top, right, bottom, width, height } = document.querySelector(".orbit-toast-card")!.getBoundingClientRect(), below = edge === "bottom", x = below ? left + width * along : right - 1, y = below ? bottom - 1 : top + height * along;
+        document.querySelector<HTMLElement>("#under")!.style.cssText = `position:fixed;left:${below ? x - 40 : right + 4}px;top:${below ? bottom + 4 : y - 17}px;width:80px;height:35px;z-index:10`;
+        return { x, y };
+      }, edge, along);
+      await screen.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, radiusX: 10, radiusY: 10 }] });
+      await screen.touch("touchEnd");
+      await screen.rest(60);
+      assert.ok(!(await did(screen)).includes("under"), `${edge}, ${along}`);
+      await wait(screen, 11);
+    }
+    await screen.run(() => document.querySelector("#under")!.remove());
+  } },
+  ...[360, 1100].map((width): Proof => ({ name: `a finger on Undo never undoes a different message that arrives before release at ${width} px`, async run({ screen }) {
+    await screen.size(width, 740, true);
+    await screen.run(stand);
+    await say(screen, "一");
+    await screen.rest(100);
+    await screen.touch("touchStart", await screen.at(".orbit-toast-card .orbit-button"));
+    await say(screen, "二");
+    await screen.rest(80);
+    await screen.touch("touchEnd");
+    await screen.rest(100);
+    assert.deepEqual(await did(screen), []);
+    await tap(screen, await screen.at(".orbit-toast-card:last-child .orbit-button"));
+    assert.deepEqual(await did(screen), ["二"]);
+    await tap(screen, await screen.at(".orbit-toast-card .orbit-button"));
+    assert.deepEqual(await did(screen), ["一"]);
+  } })),
   { name: "a click on the button of a dialog that has just opened does that alone, although a message with an Undo stood in this corner", async run({ screen }) {
     await screen.run(stand);
     await screen.run(front);
