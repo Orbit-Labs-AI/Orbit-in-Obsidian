@@ -46,7 +46,7 @@ step("Obsidian is killed in the middle of 300 notes: each is on one of its two s
   await until("the first notes are tidied", async () => await count() > 20);
   await session.crash();
   const half = await count();
-  for (const [path, text] of Object.entries(many)) { const now = await onDisk(path); assert.ok(now === text || isTidied(now), path); }
+  for (const [path, text] of Object.entries(many)) { const now = await onDisk(path); assert.ok(now === text || isTidied(now), `${path} is on neither side: ${now.length} of ${text.length} characters stand there`); }
   assert.ok(half > 20 && half < 300, `${half} of 300 at the end of the app`);
   await session.launch();
   await ready();
