@@ -115,8 +115,7 @@ export class Tx {
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
     if (more.private) throw new Refusal("off", "a private log is not available");
-    const type = Object.values(of.key)[0]!;
-    const id = more.key === undefined ? this.fresh(type) : type.check(more.key, "key");
+    const type = Object.values(of.key)[0]!, id = more.key === undefined ? this.fresh(type) : type.check(more.key, "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
     const edit = this.#edit(of, id);
     edit.made = true;
