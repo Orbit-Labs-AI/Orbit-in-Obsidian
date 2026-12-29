@@ -43,7 +43,7 @@ function guessFontMeta(name: string): { charset: string; family: FontDecl["famil
     return { charset: "00", family: "modern", pitch: "fixed" };
   }
   if (/song|simsun|mincho|serif|georgia|times|cambria|garamond/.test(low)) {
-    const isCjk = /songti|simsun|mincho|cjk/.test(low);
+    const isCjk = /song|simsun|mincho|cjk/.test(low);
     return { charset: isCjk ? "86" : "00", family: "roman", pitch: "variable" };
   }
   if (/kai/.test(low)) {

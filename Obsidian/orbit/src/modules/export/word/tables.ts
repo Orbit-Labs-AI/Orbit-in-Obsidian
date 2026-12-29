@@ -9,26 +9,7 @@ import {
 } from "../../../shared/still.ts";
 import type { StillTheme } from "../../../shared/still-theme.ts";
 import { ptToHalfPt } from "./sanitize.ts";
-
-function visualCharWidth(text: string): number {
-  let w = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (
-      (cp >= 0x2e80 && cp <= 0x9fff) ||
-      (cp >= 0xf900 && cp <= 0xfaff) ||
-      (cp >= 0xfe30 && cp <= 0xfe6f) ||
-      (cp >= 0xff00 && cp <= 0xff60) ||
-      (cp >= 0xffe0 && cp <= 0xffe6) ||
-      (cp >= 0x20000 && cp <= 0x2fa1f)
-    ) {
-      w += 2;
-    } else {
-      w += 1;
-    }
-  }
-  return w;
-}
+import { visualWidth } from "./measure.ts";
 
 function isNumericLike(text: string): boolean {
   const s = text.trim();
@@ -263,14 +244,14 @@ export function estimateMinTableWidthTwip(table: StillTableData): number {
     let maxRowLen = 0;
     const headCell = plan.headCells.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
     if (headCell && headCell.kind === "cell") {
-      maxRowLen = visualCharWidth(stillTextToPlain(headCell.content).trim());
+      maxRowLen = visualWidth(stillTextToPlain(headCell.content).trim(), "columns");
     }
     for (const row of plan.bodyRows) {
       const cell = row.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
       if (!cell || cell.kind !== "cell") continue;
       const txt = stillTextToPlain(cell.content).trim();
       if (txt && !isNumericLike(txt)) sampleNumeric = false;
-      const w = visualCharWidth(txt);
+      const w = visualWidth(txt, "columns");
       if (w > maxRowLen) maxRowLen = w;
     }
     const minChars = sampleNumeric ? Math.min(12, Math.max(4, maxRowLen)) : Math.min(14, Math.max(6, Math.min(maxRowLen, 14)));
@@ -288,7 +269,7 @@ export function shouldUseLandscapeForTable(table: StillTableData, portraitTextWi
 function longestTokenWidth(text: string): number {
   let best = 0;
   for (const part of text.split(/\s+/)) {
-    const w = visualCharWidth(part);
+    const w = visualWidth(part, "columns");
     if (w > best) best = w;
   }
   return best;
@@ -322,7 +303,7 @@ export function computeTableColumnWidths(
   for (let c = 0; c < cols; c++) {
     const headSingle = plan.headCells.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
     const headText = headSingle && headSingle.kind === "cell" ? stillTextToPlain(headSingle.content).trim() : "";
-    const headW = visualCharWidth(headText);
+    const headW = visualWidth(headText, "columns");
     const headTok = longestTokenWidth(headText);
     const rowLens: number[] = [];
     let maxShortCell = headW;
@@ -334,7 +315,7 @@ export function computeTableColumnWidths(
       const cell = row.find((p) => p.kind === "cell" && p.colIdx === c && p.colSpan === 1);
       if (!cell || cell.kind !== "cell") continue;
       const txt = stillTextToPlain(cell.content).trim();
-      const w = visualCharWidth(txt);
+      const w = visualWidth(txt, "columns");
       if (txt) {
         nonEmptyCount++;
         if (isNumericLike(txt)) numericCount++;
@@ -349,7 +330,7 @@ export function computeTableColumnWidths(
       for (const row of plan.bodyRows) {
         const spanCell = row.find((p) => p.kind === "cell" && p.colIdx <= c && c < p.colIdx + p.colSpan && p.colSpan > 1);
         if (spanCell && spanCell.kind === "cell") {
-          const share = Math.ceil(visualCharWidth(stillTextToPlain(spanCell.content).trim()) / spanCell.colSpan);
+          const share = Math.ceil(visualWidth(stillTextToPlain(spanCell.content).trim(), "columns") / spanCell.colSpan);
           rowLens.push(share);
           if (share > maxShortCell) maxShortCell = share;
         }
@@ -407,12 +388,6 @@ function adjustWidthsToExactSum(widths: number[], target: number) {
   }
   sum = widths.reduce((a, b) => a + b, 0);
   widths[widths.length - 1] = Math.max(240, widths[widths.length - 1]! + (target - sum));
-}
-
-function toDocxAlign(docx: typeof DocxModule, align: StillAlign | undefined): (typeof DocxModule.AlignmentType)[keyof typeof DocxModule.AlignmentType] {
-  if (align === "center") return docx.AlignmentType.CENTER;
-  if (align === "right") return docx.AlignmentType.RIGHT;
-  return docx.AlignmentType.LEFT;
 }
 
 export type BuildRunsFn = (
@@ -497,7 +472,7 @@ export function buildTable(
           children: [
             new docx.Paragraph({
               style: "TableHeader",
-              alignment: toDocxAlign(docx, cell.align),
+              alignment: cell.align ?? "left",
               ...(paraBreak ? { pageBreakBefore: true } : {}),
               ...(hasTallInlineRun(cell.content) ? { spacing: { before: 20, after: 20, line: 276, lineRule: docx.LineRuleType.AUTO } } : {}),
               children,
@@ -563,7 +538,7 @@ export function buildTable(
           children: [
             new docx.Paragraph({
               style: "TableCell",
-              alignment: toDocxAlign(docx, cell.align),
+              alignment: cell.align ?? "left",
               ...(indentLeft ? { indent: { left: indentLeft } } : {}),
               ...(paraBreak ? { pageBreakBefore: true } : {}),
               ...(keepRowWithNext ? { keepNext: true } : {}),

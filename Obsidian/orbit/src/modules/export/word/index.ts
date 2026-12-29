@@ -1,11 +1,11 @@
-export {
-  exportWord,
-  type WordExportOptions,
-  type WordExportResult,
-  type WordExportStats,
-  type WordExportWarning,
-  type WordExportWarningCode,
-} from "./export.ts";
+export { exportWord } from "./export.ts";
+export type {
+  WordExportOptions,
+  WordExportResult,
+  WordExportStats,
+  WordExportWarning,
+  WordExportWarningCode,
+} from "./context.ts";
 export {
   academicPaperTheme,
   defaultPaperForLanguage,
