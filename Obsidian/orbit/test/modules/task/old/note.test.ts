@@ -120,7 +120,7 @@ test("an unsupported Orbit property or an ambiguous top-level name withholds the
     "<<: *defaults", '" << ": {Owner: maya}', "unreadable line", "'no end: value", "not a name # comment: text", "extra: x\n- not a name",
     "Owner: maya\n' owner ': bea", "orbit_permission: owner\nORBIT_PERMISSION: team", "Owner:\n  maya", "Owner: maya\n  # keep", "Owner: !!str maya", "Owner: &o maya", "Owner: *o",
     "{Owner: maya, orbit_permission: owner}", "? orbit_permission\n: owner", "orbit_status: {a: b}", "orbit_extra: a: b", "orbit_extra:\n  nested: value",
-    "orbit_permission: owner # keep", 'orbit_title: "fix" # comment', "orbit_labels: [one, *o]", "orbit_labels: [a, {b: c}]", "orbit_labels: [unclosed",
+    "orbit_labels: [one, *o]", "orbit_labels: [a, {b: c}]", "orbit_labels: [unclosed",
     "orbit_labels:\n  - !name maya", "orbit_labels:\n\t- maya", "orbit_labels:\n-\n-bad", "orbit_labels:\n  - \t!!str maya", "Owner:\t!!str maya", "Owner: \t&o maya", "\torbit_permission: owner", "orbit_labels: [a, 'b]", "Owner: 'maya' extra", "Owner: \"maya",
     "orbit_status: todo\norbit_status: done", "orbit_description: Secret\norbit_description: Overwritten", "orbit_kind: task",
     "orbit_title: One\n'orbit_title' : Two", "Owner: maya\n\"Owner\" : bea", "extra: a\nextra: a", "orbit_editors: [bea]\norbit_editors: [yu]",
@@ -145,11 +145,14 @@ test("properties of other plugins leave the same checkbox as dev.23", () => {
   }
 });
 
-test("duplicate foreign names and tab indentation fail in dev.23; comments inside status still need review", () => {
+test("duplicate foreign names and tab indentation still fail while comments on scalar properties are safe", () => {
   for (const [prop, error] of [["tags: a\ntags: b", /Map keys must be unique/], ["tags: a\n' tags ': b\n'tags': c", /Map keys must be unique/], ["tags:\n\t- a", /Tabs are not allowed/], ["status: open # check", null]] as const) {
     const text = front(prop) + `# Plan\n- [ ] Draft ^orbit-${uuid(8)}\n`;
     if (error) assert.throws(() => scanMarkdown(note, text, parseYaml), error);
-    else assert.equal(scanMarkdown(note, text, parseYaml)[0].id, uuid(8));
+    else {
+      assert.equal(readNote(note, text, "team").boxes[0]?.id, uuid(8));
+      continue;
+    }
     withheld(text);
     withheld(text, "personal");
   }
@@ -162,7 +165,8 @@ test("only first-column names set rights, before or after opaque values", () => 
       const [theirs] = scanMarkdown(note, text, parseYaml), page = readNote(note, text, "team");
       assert.deepEqual(page.boxes.map(box => [box.task.given.owner, box.task.given.permission]), [[theirs.values.owner, theirs.values.permission]], text);
     }
-    withheld(front(prop, "orbit_permission: owner # keep") + "- [ ] Draft\n");
+    const commented = front(prop, "orbit_permission: owner # keep", 'orbit_title: "fix" # comment') + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+    assert.equal(readNote(note, commented, "team").boxes[0]?.task.given.permission, "owner");
   }
   for (const name of ["Owner", "Author", "Participants", "type", "status", "excalidraw-plugin", "orbit_future"]) {
     withheld(front("banner: x", '"' + name.toUpperCase() + '" : {a: b}') + "- [ ] Draft\n");

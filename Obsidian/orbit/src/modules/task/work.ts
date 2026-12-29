@@ -1,3 +1,4 @@
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -10,6 +11,7 @@ export class Work {
   readonly context: Context;
   get register() { return this.sources.register; }
   readonly sources: TieSources;
+  #identity: Item<Record<string, never>, IdentityReads> | undefined;
   readonly homes = new Map<FileKey, Set<TaskKey>>();
   #beside: readonly Beside[] = [];
   #offered: readonly Item<{ readonly readable?: true }, Beside>[] = [];
@@ -20,6 +22,7 @@ export class Work {
   constructor(context: Context) {
     this.context = context;
     this.sources = new TieSources(context);
+    if (context.workspace.kind === "solo") context.items(identityReads, items => { this.#identity = items[0]; });
     context.items(beside, items => {
       this.#offered = items.filter(item => item.data.readable);
       this.#listed.resolve();
@@ -31,6 +34,13 @@ export class Work {
   }
 
   get beside() { return this.#beside; }
+
+  async agents() {
+    const entry = this.#identity, identity = entry?.code ?? await entry?.load();
+    const agents = entry === this.#identity ? identity?.localAgents() ?? [] : [];
+    return (names: readonly string[]) => agents.filter(({ id, name }) => names.some(one =>
+      id.toLowerCase() === one || name.toLowerCase() === one)).map(({ id }) => ({ to: "agent" as const, person: this.context.me, agent: id }));
+  }
 
   async discussions() {
     await this.#listed.promise;

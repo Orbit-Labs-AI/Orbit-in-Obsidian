@@ -198,7 +198,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       const patch = turn.may(patchNote);
       if (!patch.yes) throw new Refusal(patch.code, patch.says);
       const parent = box.parent ?? work.noteTask(turn, file)?.key;
-      const people = assignees ?? (solo ? [] : box.names.map(login => ({ to: "person" as const, person: "gh-" + login })));
+      const people = assignees ?? (solo ? (await work.agents())(box.names) : box.names.map(login => ({ to: "person" as const, person: "gh-" + login })));
       if (!parent && !subtasks?.length && !people.length && !(due || box.due) && (priority ?? box.priority) === "none")
         throw new Refusal("plain", { en: "Choose a day, priority, assignee or subtask first.", zh: "请先设置日期、优先级、负责人或子任务。" });
       if ([...byFile.get(file) ?? []].some(key => previous.get(key)?.home?.at === at)) throw different();

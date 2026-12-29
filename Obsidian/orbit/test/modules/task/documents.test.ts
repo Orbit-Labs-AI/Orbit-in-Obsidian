@@ -9,6 +9,7 @@ import { peopleOfNote } from "../../../src/modules/task/notebook.ts";
 import { Desk, deskWithRuns } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
+import { named } from "../identity/named.ts";
 import { taskParts } from "./fixture.ts";
 
 class Team extends Desk {
@@ -64,6 +65,31 @@ async function setup(body: string) {
   const all = () => one.finish(me.call(listTasks, {}));
   return { one, bridge: one.bridge, world, me, file, ensure, taskOf, all };
 }
+
+test("one YAML reader accepts a commented title and nested properties without moving any of them", { tags: ["task.document-task"] }, async t => {
+  const body = "---\n# team note\norbit_title: 'Send: report' # title\nlabels:\n  - name: docs\n    depth: 2\n---\nKeep me\n";
+  const { one, taskOf, me } = await setup(body);
+  t.after(() => one.close());
+  const task = await taskOf();
+  assert.equal(me.get(tasks, task)?.title, "Send: report");
+  assert.equal(one.pages.files.get(path)!.replace("orbit_kind: document-task\n", ""), body);
+});
+
+test("solo checkboxes and whole notes retain only agents this person owns", { tags: ["task.note-assignment", "task.checkbox-signs"] }, async t => {
+  const one = new Desk(new World(), undefined, true, [...taskParts, named(new Map(), "ada", undefined, [{ id: "alphaino", name: "AlphainO", answers: true }])]);
+  t.after(() => one.close());
+  one.pages.files.set(path, "@alphaino @outside\n\n- [ ] Proofread @alphaino @outside\n");
+  await one.open();
+  const me = one.orbit.me, { file } = await one.finish(me.call(ensureFile, { path }));
+  const { rows } = await one.finish(me.call(checkboxes, { file }));
+  assert.deepEqual(rows[0]!.names, ["alphaino"]);
+  const note = await one.finish(me.call(makeNoteTask, { file }));
+  const line = await one.finish(me.call(promoteCheckbox, { file, at: rows[0]!.at }));
+  for (const { task } of [note, line]) {
+    const names = me.get(tasks, task)!.assignees.map(one => one.to === "agent" ? one.agent : one.person);
+    assert.deepEqual(names, ["alphaino"]);
+  }
+});
 
 test("a private note is never marked or copied into a common task, and an unknown team scope is refused", { tags: ["task.document-task", "task.checkbox"] }, async () => {
   const world = new World(), team = new Team(world, undefined, true, taskParts);

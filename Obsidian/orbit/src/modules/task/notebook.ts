@@ -4,7 +4,8 @@ import { pageChanged } from "../../contracts/services.ts";
 import { createTask, tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
 import { makeNoteTask, updateCheckbox, type listCheckboxes } from "../../contracts/task-notes.ts";
 import { filesChanged, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
-import { parse } from "../../shared/markdown/parser.ts";
+import { editYaml } from "../../shared/markdown/yaml.ts";
+import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
 import { boxes, change, different, hasSigns, plain } from "./checkbox.ts";
 import { path as readable } from "./readable.ts";
@@ -48,7 +49,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       const started = generation;
       const page = await (await open()).read({ file }, turn);
       entries = boxes(page.text).filter(box => !box.task).map(({ at, title, ticked, repeats, names, priority, due, parent }) => ({
-        file, at, title, ticked, repeats, names: context.workspace.kind === "solo" ? [] : names, priority, due, parent,
+        file, at, title, ticked, repeats, names, priority, due, parent,
       }));
       if (share && started === generation && entries.length <= 1_000) {
         const cost = size(entries);
@@ -58,9 +59,10 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       }
     }
     const note = work.noteTask(turn, file)?.key ?? null;
-    return entries.filter(entry => !marked || hasSigns(entry)).map(entry => ({
-      ...entry, parent: entry.parent ? turn.get(tasks, entry.parent) ? entry.parent : null : note,
-    }));
+    const agents = context.workspace.kind === "solo" ? await work.agents() : null;
+    return entries.map(entry => ({
+      ...entry, names: agents ? agents(entry.names).map(one => one.agent) : entry.names, parent: entry.parent ? turn.get(tasks, entry.parent) ? entry.parent : null : note,
+    })).filter(entry => !marked || hasSigns(entry));
   }
   return {
     forget,
@@ -69,23 +71,25 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       work.requireShared(file, turn);
       const existing = work.noteTask(turn, file);
       if (existing) return { task: existing.key };
-      const { properties } = parse(page.text), start = properties?.body.from ?? 0;
-      if (page.path === readable || !properties && /^---[ \t]*\n/.test(page.text)) throw different();
-      const given = properties?.keys.some(one => one.key.toLowerCase() === "orbit_kind");
-      const insert = given ? "" : properties ? "orbit_kind: document-task\n" : "---\norbit_kind: document-task\n---\n";
-      const next = page.text.slice(0, start) + insert + page.text.slice(start);
+      const head = editYaml(page.text, []);
+      if (!head.ok || page.path === readable) throw different();
+      const given = head.keys.some(key => key.trim().toLowerCase() === "orbit_kind");
+      const marked = given ? head : editYaml(page.text, [{ kind: "set", key: "orbit_kind", value: "document-task",
+        ...(head.keys[0] && { before: head.keys[0] }) }]);
+      if (!marked.ok) throw different();
+      const next = marked.text;
       const first = peopleOfNote(page.path, next);
       const input = {
         title: first.title, home: { file, as: "note" as const, at: "", words: first.title },
-        ...(context.workspace.kind === "team" && { assignees: first.assignees }),
+        assignees: context.workspace.kind === "team" ? first.assignees : (await work.agents())(first.assignees.map(one => one.person.slice(3))),
       };
       await turn.call(createTask, input, { dry: true });
-      if (insert) await notes.write({
+      if (marked.changed) await notes.write({
         file, key: turn.key, undo: "own step",
         make({ text }) {
           work.requireShared(file, turn);
           if (text !== page.text) throw different();
-          return [{ from: start, to: start, insert }];
+          return [minimalChange(text, next)];
         },
       }, { operation: makeNoteTask, input: { file }, turn });
       work.requireShared(file, turn);
