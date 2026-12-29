@@ -32,6 +32,7 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
+import { DeviceWords } from "./unsent.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
 import { Component, look, MarkdownView, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
@@ -96,6 +97,7 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en", cal
 }
 
 export interface OfferedEditorServices {
+  readonly ready: Promise<void>;
   readonly entries: readonly (readonly [Service, unknown])[];
   readonly fields: FieldsService;
   dispose(): void;
@@ -106,6 +108,7 @@ export function createEditorServices(
   options: EditorServiceOptions = {},
 ): OfferedEditorServices {
   let activeService: FieldsService | undefined;
+  let ready = Promise.resolve();
   let activeDispose: (() => void) | undefined;
   let moduleOf: EditorRuntimePort["moduleOf"] | undefined;
   const report: EditorReport = (where, error, owner) => {
@@ -127,6 +130,8 @@ export function createEditorServices(
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
       const writings = new Writings(runtime.store, runtime.clock);
+      const drafts = new DeviceWords(runtime.store, runtime.clock), detach = drafts.attach(app);
+      ready = drafts.ready.catch(error => report("editor.drafts", error, "editor"));
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
@@ -241,6 +246,7 @@ export function createEditorServices(
       const dispose = () => {
         if (disposed) return;
         disposed = true;
+        detach();
         activeService = undefined;
         activeDispose = undefined;
         for (const owner of [...activeOwners]) {
@@ -270,8 +276,8 @@ export function createEditorServices(
         syncNoteMarks,
         syncNotePanels,
         focusPanel: () => noteHost.focusPanel(),
-        flush: () => writings.flush(),
-        isOpen: key => writings.isOpen(key),
+        flush: async () => { await Promise.all([writings.flush(), drafts.flush()]); },
+        isOpen: key => writings.isOpen(key) || drafts.writing(key),
         status: () => {
           const found = look(app, calls.language);
           return {
@@ -291,6 +297,7 @@ export function createEditorServices(
   };
 
   return {
+    get ready() { return ready; },
     entries: [offer(editorHost, bridge), offer(fields, fieldsProvider)],
     fields: fieldsProvider,
     dispose: () => {

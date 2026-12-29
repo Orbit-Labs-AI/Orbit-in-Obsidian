@@ -1,6 +1,8 @@
 import { createElement } from "preact";
 import { h, state, type Child, type Ground, type Live, type State } from "../../component.ts";
-import { Draft, type Keep, type Plain, type Values } from "../../draft.ts";
+import { Draft, type Plain, type Values } from "../../draft.ts";
+import { keepWords } from "../../unsent.ts";
+import { askBeforeLoss } from "../../word-loss.ts";
 import type { Host } from "../../host.ts";
 import { composing, openLayer, roomOf, type Layer, type Reason } from "../../layers.ts";
 import type { Life } from "../../life.ts";
@@ -63,6 +65,7 @@ const words = {
   kept: ["输入的内容还留着。", "What you typed is kept."],
   keptButSecret: ["输入的内容还留着，只有密钥没有留下。", "What you typed is kept, except the secret."],
   unkept: ["这台设备存不下输入的内容，关闭程序后它就没有了。请先保存或复制。", "This device has no room for what you typed; it is gone when the program closes. Save it or copy it first."],
+  pending: ["草稿仍在写入这台设备。", "The draft is still being written to this device."],
   elsewhere: ["窗口关掉时“{title}”还没有保存。输入的内容还留着，再打开它就能接着写。", "{title} was not saved when its window closed. What you typed is kept; open it again to go on."],
   newer: ["已保存；之后输入的内容还没有保存。", "Saved; what you typed since is not saved yet."],
   restored: ["这是上次没有保存的内容。", "This is what was not saved last time."],
@@ -129,19 +132,6 @@ function notSaved(error: unknown, where: Words): Words {
   return reason === null ? fill(words.failedOnly, { where }) : fill(words.failed, { reason, where });
 }
 
-/** The memory of the device without the fields that it must not know. */
-function without(keep: Keep, secret: readonly string[]): Keep {
-  if (!secret.length) return keep;
-  return {
-    read: key => keep.read(key),
-    write(key, value) {
-      const parts = value as Record<string, Record<string, Plain>> | null;
-      const left = parts && Object.fromEntries(Object.entries(parts).map(([part, fields]) => [part, Object.fromEntries(Object.entries(fields).filter(([name]) => !secret.includes(name)))]));
-      return keep.write(key, left && Object.keys(left.values ?? {}).length ? left : null);
-    },
-  };
-}
-
 /** One matter: its draft and the window that shows it now. It lives as long as one of them, or words that only it still holds, are needed. */
 class Matter<V extends Values> {
   spec: DialogSpec<V>;
@@ -155,6 +145,7 @@ class Matter<V extends Values> {
   #life: Life | null = null;
   /** It was open before and is not settled yet: a write still runs, or the device has no room for its words. */
   #resumed = false;
+  #allowed = false;
   readonly #restored: State<boolean>;
   /** The last write took what was typed before it, and more was typed since. */
   readonly #newer = state(false);
@@ -166,7 +157,7 @@ class Matter<V extends Values> {
     this.spec = spec;
     this.#ground = ground;
     this.#owner = owner;
-    this.draft = new Draft(spec.key, isLive(spec.start) ? spec.start.peek() : spec.start, without(host.keep, spec.secret ?? []), host.clock);
+    this.draft = new Draft(spec.key, isLive(spec.start) ? spec.start.peek() : spec.start, keepWords(host, ["ui", "dialog", spec.key], { dialog: true, legacy: `draft:${spec.key}`, secret: spec.secret ?? [] }), host.clock);
     this.#restored = state(this.draft.restored);
   }
 
@@ -185,6 +176,24 @@ class Matter<V extends Values> {
   }
 
   /** It has left its window. */
+  holds(go: () => void) {
+    if (this.#allowed) { this.#allowed = false; return false; }
+    if (this.spec.holds?.(go)) return true;
+    const { draft } = this, secret = this.spec.secret?.some(key => draft.fields[key]?.edit.peek()) ?? false;
+    if (!draft.changed.peek()) return false;
+    if (draft.receipt?.state.peek() === "waiting") {
+      const current = this.pane;
+      void draft.receipt.wait().then(() => { if (current && this.pane === current) go(); });
+      return true;
+    }
+    if (!secret && !draft.unkept.peek()) return false;
+    askBeforeLoss(this.#ground, this.form.layer.element, secret, () => {
+      this.#allowed = true;
+      go();
+    });
+    return true;
+  }
+
   left(reason: Reason) {
     const { draft } = this, { home } = this.#ground.host, open = draft.changed.peek() && !draft.busy.peek();
     this.pane = this.returns = null;
@@ -234,7 +243,7 @@ class Matter<V extends Values> {
     const { draft, spec: { save } } = this, lines: News[] = [], failure = draft.failure.value, refused = this.#held.value ? save?.refuse?.(draft.values.value) : null, both = draft.overtaken.value;
     if (refused) lines.push({ key: "refused", tone: "danger", answers: true, text: refused });
     if (this.#held.value && both.length) lines.push({ key: "choose", tone: "danger", answers: true, text: words.choose });
-    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: notSaved(failure.error, draft.unkept.value || !Object.keys(draft.fields).length ? ["", ""] : words.kept) });
+    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: notSaved(failure.error, draft.unkept.value || draft.receipt?.state.value === "waiting" || !Object.keys(draft.fields).length ? ["", ""] : words.kept) });
     lines.push(...both.map(name => this.#conflict(name)));
     if (draft.unkept.value) lines.push({ key: "unkept", tone: "danger", text: words.unkept });
     if (this.#newer.value && draft.changed.value) lines.push({ key: "newer", text: words.newer });
@@ -268,6 +277,7 @@ class Matter<V extends Values> {
 
   #where(): Words {
     const { draft, spec: { secret = [] } } = this;
+    if (draft.receipt?.state.peek() === "waiting") return words.pending;
     return draft.unkept.peek() ? words.unkept : Object.keys(draft.changes()).some(name => secret.includes(name)) ? words.keptButSecret : words.kept;
   }
 
@@ -315,7 +325,7 @@ class DialogWindow {
           pages: pages.map(({ spec, form, returns }) => ({ key: spec.key, returns, body: spec.draw(form) })),
         });
       },
-      holds: go => this.#pages.peek().some(({ spec }) => spec.holds?.(go) === true),
+      holds: go => this.#pages.peek().some(page => page.holds(go)),
       onClose: reason => { for (const matter of [...this.#pages.peek()].reverse()) matter.left(reason); },
     });
     const layer = this.layer;
@@ -347,7 +357,7 @@ class DialogWindow {
 
   back() {
     const pages = this.#pages.peek(), top = pages.at(-1);
-    if (top && pages.length > 1 && !top.spec.holds?.(() => { this.leave(top, "closed"); })) this.leave(top, "closed");
+    if (top && pages.length > 1 && !top.holds(() => { if (this.#pages.peek().at(-1) === top) this.back(); })) this.leave(top, "closed");
   }
 
   beside<V extends Values>(spec: DialogSpec<V>) {

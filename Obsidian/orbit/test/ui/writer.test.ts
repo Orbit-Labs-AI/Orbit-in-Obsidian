@@ -25,6 +25,26 @@ function world({ clears = false, after = 0, keep = true } = {}) {
   return { value, clock, log, acts, pending, told, settled, open, answer, type: (writer: Writer, text: string, act?: Event) => { writer.type(text, after, undefined, act); }, onSend: (check: typeof checked) => { checked = check; } };
 }
 
+test("a recovered setting or list entry waits for confirmation through blur and unmount", async () => {
+  for (const clears of [false, true]) {
+    const device = fakeKeep(), clock = fakeClock(), calls: string[] = [];
+    const open = () => Writer.open(signal(clears ? "" : "stored"), { clears, may: () => true, left() {}, save: text => calls.push(text) }, device, clock);
+    const first = open();
+    first.type("输入中", 0, field);
+    const restored = open();
+    assert.equal(restored.words.peek(), "输入中");
+    restored.ask();
+    restored.close(field);
+    await calm();
+    assert.deepEqual(calls, []);
+    const confirmed = open();
+    confirmed.ask(true);
+    await calm();
+    assert.deepEqual(calls, ["输入中"]);
+    assert.equal(device.size, 0);
+  }
+});
+
 test("at most one save is on its way; what is typed meanwhile waits, and only its newest state goes out", async () => {
   const { value, log, pending, open, answer, type } = world(), writer = open();
   type(writer, "one");
@@ -306,6 +326,19 @@ test("a place whose words go elsewhere is empty after each of them, also for wha
   await answer("no");
   assert.deepEqual([log, writer.words.peek(), value.peek()], [["one", "two", "three"], "", ""]);
   writer.close(field);
+});
+
+test("a local signal awaiting the form action is not an acknowledgement, including after re-opening", () => {
+  const keep = fakeKeep(), clock = fakeClock();
+  const open = (value = signal("Original")) => Writer.open(value, { may: () => true, left() {} }, keep, clock);
+  const field = {}, first = open();
+  first.type("Recovered");
+  first.ask(false);
+  first.close(field);
+  const question = signal("Original"), restored = open(question);
+  assert.deepEqual([restored.words.peek(), question.peek(), keep.size], ["Recovered", "Recovered", 1]);
+  restored.close(field);
+  assert.equal(open().words.peek(), "Recovered");
 });
 
 test("without a save every letter is stored at once, and giving up brings back what stood before", () => {

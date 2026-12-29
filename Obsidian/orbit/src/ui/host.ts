@@ -2,7 +2,7 @@ import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
-import type { Frame } from "./frame.ts";
+import type { Frame, Unsent } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Room } from "./parts/margin/layout.ts";
@@ -37,6 +37,7 @@ export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  readonly unsent?: Unsent | undefined;
   notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**

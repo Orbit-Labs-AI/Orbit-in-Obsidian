@@ -6,7 +6,7 @@ import { fields } from "../../contracts/editor.ts";
 import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
-  type Answer, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
@@ -31,10 +31,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
     const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
-    const keep = (id: string): Keep => ({
-      read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
-      write: (key, value) => ground.host.keep.write(`${prefix}:${id}:${key}`, value),
-    });
+    const keep = (id: string): Keep => keepWords(ground.host, ["decision", "option", prefix, id], { legacy: `${prefix}:${id}:draft:plain` });
     const entries = new Map<string, State<string>>(), nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
     const current = () => nearby.value.find(one => one.key === item);
     const write = ballotWriter(stay, send), follows = effects(stay, life, people, current, keep("follow-up"));
