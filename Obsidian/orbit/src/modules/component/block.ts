@@ -4,6 +4,7 @@ import {
 } from "../../contracts/component.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { archivedPath } from "../../contracts/document.ts";
+import { fields, type FieldsService } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Screen, type Stay, type Stop } from "../../kernel/index.ts";
 import { fill } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
@@ -17,6 +18,7 @@ import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import { screens, type Host, type Screens } from "../../ui/host.ts";
 import { confirm, h, mount, state, toast, type Child, type Life, type Words } from "../../ui/index.ts";
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
+import { createFormSession } from "./draw/form.ts";
 import { drawBlock } from "./draw/index.ts";
 import type { Presses } from "./press.ts";
 import {
@@ -141,6 +143,7 @@ const emptyDraft: BlockDraft = { id: null, values: {}, state: "typing" };
 export function mountBlock(options: BlockMountOptions): void {
   const { text, screen, stay, context, registry, questions, presses, watchNear = defaultWatchNear, onDraw, onMount } = options;
   const uiScreens: Screens | null = context.has(screens) ? context.use(screens) : null;
+  const fieldsService: FieldsService | null = context.has(fields) ? context.use(fields) : null;
   const host = screen.host ?? uiScreens?.host;
   if (!host) return;
 
@@ -151,6 +154,8 @@ export function mountBlock(options: BlockMountOptions): void {
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
+    const formSession = createFormSession();
+    life.own(() => formSession.dispose());
     screen.el.classList.add("orbit-block");
     life.own(() => screen.el.classList.remove("orbit-block"));
     if (onMount) life.own(onMount());
@@ -585,6 +590,8 @@ export function mountBlock(options: BlockMountOptions): void {
         placeKey: heightKey,
         ...(currentSnap.path && !archivedNow ? { onRepair } : {}),
         onOutcome: sayToast,
+        fieldsService,
+        formSession,
       });
     };
   });
