@@ -52,6 +52,19 @@ test("a storage that can't be opened once fails that request, and asking again t
   deepStrictEqual(lab.workers.started, ["alphaino", "alphaino"]);
 });
 
+test("a storage that never opens ends the request after a minute, and the worker with it", { tags: ["alphaino.program", "agent.progress"] }, async () => {
+  const lab = await new Lab().open();
+  lab.fault.open = () => new Promise(nothing);
+  const request = await lab.ask();
+  await lab.ends(request, 70_000);
+  deepStrictEqual(lab.state(request), ["failed", "unavailable"]);
+  await idle(lab, 8_000);
+  strictEqual(lab.door.opened[0]!.closed, 1);
+  strictEqual(lab.door.sent.length, 0);
+  lab.fault.open = undefined;
+  await works(lab);
+});
+
 test("another window that has the agent at work is respected", { tags: ["alphaino.program"] }, async () => {
   const lab = await new Lab().open(), has = lab.locks.has.bind(lab.locks);
   lab.locks.has = () => true;
