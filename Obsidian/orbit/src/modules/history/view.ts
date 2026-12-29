@@ -669,37 +669,37 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           }],
         });
 
-        const headerTools = h(ActionRow, { label: WORDS.title },
-          taskKey.value && h(Button, {
-            label: WORDS.taskHistory,
-            icon: "list-checks",
-            onPress: () => void stay.call(openItem, { item: taskKey.value!, at: "history" }),
-          }),
-          h(Button, { label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) }));
-
         const showListOnly = isNarrow && mobileView.value === "list";
         const showDetailOnly = isNarrow && mobileView.value === "detail";
+        const listWithMore = [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null];
 
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
-          tools: headerTools,
-          ...(path && !error.value ? { controls } : {}),
-          ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
+          act: { label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) },
+          ...(taskKey.value ? {
+            more: [{
+              id: "history.task",
+              label: WORDS.taskHistory,
+              icon: "list-checks",
+              onPress: () => void stay.call(openItem, { item: taskKey.value!, at: "history" }),
+            }],
+          } : {}),
         },
         !path
           ? h(EmptyState, { reason: WORDS.noNote })
           : error.value
             ? h(FailedState, { cause: error.value, retry: { label: WORDS.refresh, onPress: () => void loadList(false) } })
             : [
+              ...controls,
               notice.value && h(AlertBar, { key: "notice", tone: "warn", text: notice.value }),
               sourceDisclosure,
               loading.value && !all.length
                 ? h(LoadingState, { key: "initial-loading", label: WORDS.title })
                 : showListOnly
-                  ? [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null]
-                  : showDetailOnly || !isNarrow
+                  ? listWithMore
+                  : showDetailOnly
                     ? renderDetail()
-                    : [versionList],
+                    : [...listWithMore, ...renderDetail()],
             ]);
       };
     });

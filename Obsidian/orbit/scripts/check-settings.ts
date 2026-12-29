@@ -242,8 +242,8 @@ function collectSourceKeys(teamRoot: string, personalRoot?: string): { keys: { e
     const splitCoreKeys = extractObjectKeys(readTeam("orbit-core/split-explorer/settings-core.js"), "settings-core.js", /const CORE_DEFAULTS = Object\.freeze\((\{[\s\S]*?\})\);/, { AGENT: "agent" });
     assertSrcHas(readTeam("orbit-core/split-explorer/constants.js"), "constants.js", "SPLIT_OFF_KEY: 'split-explorer-off'");
     const splitTeamExtra = extractObjectKeys(readTeam("split-explorer/src/collab/policy.js"), "policy.js", /const DEFAULTS = Object\.freeze\((\{[^}]+\})\);/, { CORE_DEFAULTS: {} });
-    add("team", "orbit-split-explorer", [...splitCoreKeys, ...splitTeamExtra, "splitOff"]);
-    add("personal", "orbit-split-explorer", [...splitCoreKeys, "splitOff"]);
+    add("team", "orbit-split-explorer", [...splitCoreKeys, ...splitTeamExtra]);
+    add("personal", "orbit-split-explorer", [...splitCoreKeys]);
 
     add("team", "orbit-projects", extractObjectKeys(readTeam("orbit-projects/src/settings.js"), "orbit-projects/src/settings.js", /const DEFAULT_SETTINGS = Object\.freeze\((\{[\s\S]*?\})\);/, { DEFAULT_BASE: "https://api.github.com" }));
     assertSrcHas(readTeam("orbit-projects/src/bindings.js"), "bindings.js", 'const FILE = "projects.json"');

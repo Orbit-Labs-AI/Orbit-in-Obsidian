@@ -761,7 +761,7 @@ export const settingLayout = setting({
     { zh: "分栏 三栏 双列表 统一视图 文件列表 侧边栏 关闭分栏", en: "split panes two lists unified view file explorer turn off split" },
     { zh: "文件列表变成了三栏 怎么恢复原来的文件列表", en: "file explorer split in three how to get the normal file list back" },
   ],
-  replaces: [...fromBoth("splitOff", old => old === true ? "single" : undefined), ...fromBoth("layout", old => old === "lists" ? "lists" : "panes")],
+  replaces: fromBoth("layout", old => old === "lists" ? "lists" : "panes"),
 });
 
 export const settingSectionProperty = setting({

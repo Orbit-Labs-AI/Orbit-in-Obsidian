@@ -55,7 +55,7 @@ const foldedExcerpt = (line: string): string => {
   return chars.length > EXCERPT_FOLD ? chars.slice(0, EXCERPT_FOLD - 1).join("") + "…" : flat;
 };
 
-const look = shape({ of: one("waiting", "away"), search: text(200) });
+const look = shape({ of: one("waiting", "progress", "away"), search: text(200) });
 
 export const page = (context: Context): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
