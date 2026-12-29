@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkLicenses, plan } from "./ci-plan.mjs";
-import { packageTestArgs, reproduce, verify } from "./ci.mjs";
+import { fileURLToPath } from "node:url";
+import { namedTests } from "../Obsidian/orbit/scripts/test.ts";
+import {
+  checkLicenses,
+  PACKAGE_TEST_GROUPS,
+  packageTestGroupOf,
+  partitionPackageTests,
+  plan
+} from "./ci-plan.mjs";
+import {
+  discoverPackageTests,
+  packageGroupArgs,
+  packageTestArgs,
+  parseCli,
+  reproduce,
+  verify
+} from "./ci.mjs";
 
 const old = [
   "kit/tools/test/run-suites.mjs", "kit/tools/test/startup-budget.test.mjs",
@@ -16,6 +32,7 @@ test("a documentation change need not rebuild; an implementation change exercise
   const docs = plan(old, ["README.md", "README.zh-CN.md"]);
   assert.deepEqual(docs.tests, [old[2]]);
   assert.equal(docs.oldBuild, null);
+  assert.equal(docs.registry, false);
   const code = plan([...old, "kit/alpha/src/input.js", "kit/beta/main.js"], ["kit/alpha/src/input.js", "kit/beta/main.js"]);
   assert.deepEqual(code.tests, [old[3], old[2], old[1]]);
   assert.equal(code.oldBuild, "kit/tools/build.mjs");
@@ -44,9 +61,10 @@ test("package migration and CI changes never silently turn off checks", () => {
   const source = plan(modern, ["src/main.ts"]);
   assert.equal(source.scripts, true);
   assert.equal(source.docs, true);
+  assert.equal(source.registry, true);
   assert.equal(source.oldBuild, null);
   const tooling = plan([...old, "package.json"], [".github/workflows/verify.yml"]);
-  assert.ok(tooling.scripts && tooling.docs && tooling.oldBuild);
+  assert.ok(tooling.scripts && tooling.docs && tooling.registry && tooling.oldBuild);
   assert.ok(!tooling.tests.includes(old[2]));
   assert.ok(tooling.tests.includes(old[5]));
 });
@@ -63,14 +81,14 @@ test("changed TypeScript tests outside the unified package are discovered direct
 test("a TypeScript package beside the old suite runs its own changed tests, not every old plugin", () => {
   const mixed = [...old, "kit/alpha/src/input.js", "package.json", "kit/unified/tsconfig.json", "kit/unified/test/features.test.ts"];
   const unified = plan(mixed, ["kit/unified/src/main.ts", "kit/unified/test/features.test.ts"]);
-  assert.ok(unified.scripts && unified.docs);
+  assert.ok(unified.scripts && unified.docs && unified.registry);
   assert.equal(unified.fullTests, false);
   assert.deepEqual(packageTestArgs(unified, "base123"), ["run", "test:changed", "--", "--base", "base123"]);
   assert.equal(unified.oldBuild, null);
   assert.deepEqual(unified.tests, []);
   const legacy = plan(mixed, ["kit/alpha/src/input.js"]);
   assert.equal(legacy.oldBuild, "kit/tools/build.mjs");
-  assert.ok(legacy.scripts && legacy.docs);
+  assert.ok(legacy.scripts && legacy.docs && legacy.registry);
   assert.equal(legacy.fullTests, false);
   assert.deepEqual(legacy.tests, [old[3], old[1]]);
 });
@@ -191,25 +209,121 @@ test("changing scripts, manifests, lockfiles or TypeScript configs switches unif
   for (const file of triggers) {
     const job = plan(repo, [file]);
     assert.equal(job.scripts, true, file);
+    assert.equal(job.registry, true, file);
     assert.equal(job.fullTests, true, file);
+    assert.equal(job.registryTests, false, file);
     assert.deepEqual(packageTestArgs(job, "base123"), ["test"], file);
   }
   for (const file of ["Obsidian/orbit/src/main.ts", "Obsidian/orbit/test/main.test.ts"]) {
     const job = plan(repo, [file]);
     assert.equal(job.scripts, true, file);
+    assert.equal(job.registry, true, file);
     assert.equal(job.fullTests, false, file);
+    assert.equal(job.registryTests, false, file);
     assert.deepEqual(packageTestArgs(job, "base123"), ["run", "test:changed", "--", "--base", "base123"], file);
   }
   const docsOnly = plan(repo, ["README.md", "README.zh-CN.md"]);
   assert.equal(docsOnly.scripts, false);
   assert.equal(docsOnly.fullTests, false);
   assert.equal(docsOnly.docs, true);
+  assert.equal(docsOnly.registry, true);
+  assert.equal(docsOnly.registryTests, false);
   const withoutRoot = plan(old, ["scripts/ci.mjs"]);
   assert.equal(withoutRoot.scripts, false);
+  assert.equal(withoutRoot.registry, false);
   assert.equal(withoutRoot.fullTests, false);
 });
 
-test("verify executes title, range, license, syntax, build, docs, type, boundary, budget and test checks in order", () => {
+test("registry, contract and module feature changes trigger check:registry and test/registry/*.test.ts", () => {
+  const repo = [
+    ...old,
+    "package.json",
+    "Obsidian/orbit/tsconfig.json",
+    "Obsidian/orbit/registry/words.jsonl",
+    "Obsidian/orbit/registry/old/task.jsonl",
+    "Obsidian/orbit/registry/README.md",
+    "Obsidian/orbit/src/modules/task/features.ts",
+    "Obsidian/orbit/src/contracts/task.ts",
+    "Obsidian/orbit/src/kernel/own.ts",
+    "Obsidian/orbit/test/registry/repo.test.ts"
+  ];
+  for (const file of [
+    "Obsidian/orbit/registry/words.jsonl",
+    "Obsidian/orbit/registry/old/task.jsonl",
+    "Obsidian/orbit/src/modules/task/features.ts",
+    "Obsidian/orbit/src/contracts/task.ts",
+    "Obsidian/orbit/src/kernel/own.ts",
+    "Obsidian/orbit/test/registry/repo.test.ts"
+  ]) {
+    const job = plan(repo, [file]);
+    assert.equal(job.scripts, true, file);
+    assert.equal(job.registry, true, file);
+    assert.equal(job.fullTests, false, file);
+    assert.equal(job.registryTests, true, file);
+  }
+  const readmeOnly = plan(repo, ["Obsidian/orbit/registry/README.md"]);
+  assert.equal(readmeOnly.docs, true);
+  assert.equal(readmeOnly.registry, true);
+  assert.equal(readmeOnly.scripts, false);
+  assert.equal(readmeOnly.registryTests, false);
+});
+
+test("four test groups partition every file discovered by Obsidian/orbit/scripts/test.ts with zero overlap and zero omissions", () => {
+  const orbitDir = fileURLToPath(new URL("../Obsidian/orbit", import.meta.url));
+  const expected = namedTests(orbitDir, []);
+  const discovered = discoverPackageTests(orbitDir);
+  assert.ok(expected.length > 0);
+  assert.deepEqual(discovered, expected);
+
+  const groups = partitionPackageTests(discovered);
+  assert.deepEqual(Object.keys(groups), PACKAGE_TEST_GROUPS);
+  assert.deepEqual(PACKAGE_TEST_GROUPS, ["kernel", "modules", "ui", "rest"]);
+
+  const seen = new Map();
+  for (const name of PACKAGE_TEST_GROUPS) {
+    const files = groups[name];
+    assert.ok(files.length > 0, `expected non-empty group: ${name}`);
+    assert.deepEqual(files, [...files].sort(), `group ${name} must be sorted`);
+    for (const file of files) {
+      assert.ok(!seen.has(file), `duplicate test file ${file} in ${seen.get(file)} and ${name}`);
+      seen.set(file, name);
+      if (name === "rest") {
+        assert.ok(!file.startsWith("test/kernel/") && !file.startsWith("test/modules/") && !file.startsWith("test/ui/"), file);
+      } else {
+        assert.ok(file.startsWith(`test/${name}/`), `expected ${file} under test/${name}/`);
+      }
+    }
+  }
+
+  assert.equal(seen.size, expected.length);
+  assert.deepEqual([...seen.keys()].sort(), expected);
+  assert.equal(seen.get("test/registry/check.test.ts"), "rest");
+  assert.equal(seen.get("test/registry/repo.test.ts"), "rest");
+  assert.equal(seen.get("test/registry/words.test.ts"), "rest");
+
+  assert.equal(packageTestGroupOf("test/root.test.ts"), "rest");
+  assert.equal(packageTestGroupOf("test/future-zone/new.test.ts"), "rest");
+  assert.equal(packageTestGroupOf("test/kernel/nested/a.test.mts"), "kernel");
+  assert.throws(() => packageTestGroupOf("src/main.ts"), /Expected path under test\//);
+  assert.throws(() => packageGroupArgs("unknown", discovered), /Unknown package test group/);
+  assert.equal(packageGroupArgs("ui", ["test/kernel/a.test.ts"]), null);
+});
+
+test("parseCli supports default, fast, changed, group:<name>, and CI_TEST_GROUP and rejects invalid flags", () => {
+  assert.deepEqual(parseCli([], {}), { ref: "origin/next", phase: "all", group: null });
+  assert.deepEqual(parseCli(["HEAD~1"], { PR_BASE: "base1" }), { ref: "HEAD~1", phase: "all", group: null });
+  assert.deepEqual(parseCli([], { PR_BASE: "base1" }), { ref: "base1", phase: "all", group: null });
+  assert.deepEqual(parseCli(["--phase", "fast", "next"], {}), { ref: "next", phase: "fast", group: null });
+  assert.deepEqual(parseCli(["--phase=changed"], { PR_BASE: "base1" }), { ref: "base1", phase: "changed", group: null });
+  assert.deepEqual(parseCli(["--phase", "group:kernel"], {}), { ref: "origin/next", phase: "group", group: "kernel" });
+  assert.deepEqual(parseCli(["--phase", "group"], { CI_TEST_GROUP: "rest" }), { ref: "origin/next", phase: "group", group: "rest" });
+  assert.throws(() => parseCli(["--phase", "unknown"], {}), /Unknown phase/);
+  assert.throws(() => parseCli(["--phase", "group:other"], {}), /Unknown package test group/);
+  assert.throws(() => parseCli(["--phase", "group"], {}), /Unknown package test group/);
+  assert.throws(() => parseCli(["a", "b"], {}), /Usage:/);
+});
+
+test("verify executes title, range, license, syntax, build, docs, registry, type, boundary, budget and test checks in order", () => {
   const repoFiles = [
     ...old,
     "kit/alpha/src/input.js",
@@ -217,20 +331,36 @@ test("verify executes title, range, license, syntax, build, docs, type, boundary
     "package.json",
     "package-lock.json",
     "Obsidian/orbit/tsconfig.json",
+    "Obsidian/orbit/registry/words.jsonl",
     "Obsidian/orbit/src/main.ts",
-    "Obsidian/orbit/test/main.test.ts"
+    "Obsidian/orbit/test/kernel/a.test.ts",
+    "Obsidian/orbit/test/modules/b.test.ts",
+    "Obsidian/orbit/test/ui/c.test.ts",
+    "Obsidian/orbit/test/registry/repo.test.ts"
+  ];
+  const samplePackageTests = [
+    "test/kernel/a.test.ts",
+    "test/modules/b.test.ts",
+    "test/ui/c.test.ts",
+    "test/registry/repo.test.ts"
   ];
   const manifestText = JSON.stringify({ name: "@orbit-labs-ai/orbit-in-obsidian", license: "MIT" });
   const lockText = JSON.stringify({ packages: { "": { license: "MIT" } } });
 
-  function runRecorded(changed, env = { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): keep check order" }) {
+  function runRecorded(changed, options = {}) {
     const steps = [];
+    const outputs = [];
+    const env = options.env ?? { GITHUB_ACTIONS: "true", PR_TITLE: "fix(core): keep check order" };
     verify("origin/next", {
       env,
+      phase: options.phase,
+      group: options.group,
       execPath: "node",
       log: () => {},
+      discoverPackageTests: options.discoverPackageTests ?? (() => samplePackageTests),
+      writeOutput: (key, value) => outputs.push(`${key}=${value}`),
       git: (...args) => {
-        if (args[0] === "merge-base") return "base123\n";
+        if (args[0] === "merge-base") return (args[2] === "prhead99" ? "forkbase77" : "base123") + "\n";
         if (args[0] === "ls-files") return repoFiles.join("\0") + "\0";
         if (args[0] === "diff") return changed.join("\0") + "\0";
         if (args[0] === "log") return "fix(core): fallback subject\n";
@@ -248,10 +378,10 @@ test("verify executes title, range, license, syntax, build, docs, type, boundary
         steps.push("reproduce:end");
       }
     });
-    return steps;
+    return { steps, outputs };
   }
 
-  assert.deepEqual(runRecorded(["kit/alpha/src/input.js"]), [
+  assert.deepEqual(runRecorded(["kit/alpha/src/input.js"]).steps, [
     "checkTitle:fix(core): keep check order",
     "checkRange:base123..HEAD",
     "checkLicenses:package.json",
@@ -262,6 +392,7 @@ test("verify executes title, range, license, syntax, build, docs, type, boundary
     "reproduce:end",
     "npm:ci --ignore-scripts --no-audit --no-fund",
     "npm:run check:docs",
+    "npm:run check:registry",
     "npm:run typecheck",
     "npm:run check:boundaries",
     "reproduce:begin",
@@ -272,25 +403,114 @@ test("verify executes title, range, license, syntax, build, docs, type, boundary
     "run:node --test --test-timeout=60000 --test-concurrency=2 kit/alpha/test/input.test.cjs kit/tools/test/startup-budget.test.mjs"
   ]);
 
-  assert.deepEqual(runRecorded(["scripts/ci.mjs"], { PR_TITLE: "ci(repo): run full suite" }), [
-    "checkTitle:ci(repo): run full suite",
-    "checkRange:base123..HEAD",
-    "checkLicenses:package.json",
-    "run:node --check scripts/ci.mjs",
-    "run:node kit/tools/build.mjs --check",
-    "reproduce:begin",
-    "run:node kit/tools/build.mjs --out TMP",
-    "reproduce:end",
-    "npm:run check:docs",
-    "npm:run typecheck",
-    "npm:run check:boundaries",
-    "reproduce:begin",
-    "npm:run build -- --out TMP",
-    "reproduce:end",
-    "npm:run check:budgets",
-    "npm:test",
-    "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
-  ]);
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/registry/words.jsonl"], {
+      phase: "fast",
+      env: { GITHUB_ACTIONS: "true", PR_HEAD: "prhead99", PR_TITLE: "docs(registry): add term" }
+    }),
+    {
+      steps: [
+        "checkTitle:docs(registry): add term",
+        "checkRange:forkbase77..prhead99",
+        "checkLicenses:package.json",
+        "npm:ci --ignore-scripts --no-audit --no-fund",
+        "npm:run check:docs",
+        "npm:run check:registry",
+        "npm:run typecheck",
+        "npm:run check:boundaries",
+        "reproduce:begin",
+        "npm:run build -- --out TMP",
+        "reproduce:end",
+        "npm:run check:budgets",
+        "npm:run test:changed -- --base base123",
+        "npm:test -- test/registry/"
+      ],
+      outputs: ["full_tests=false"]
+    }
+  );
+
+  assert.deepEqual(
+    runRecorded(["scripts/ci.mjs"], { env: { PR_TITLE: "ci(repo): run full suite" } }).steps,
+    [
+      "checkTitle:ci(repo): run full suite",
+      "checkRange:base123..HEAD",
+      "checkLicenses:package.json",
+      "run:node --check scripts/ci.mjs",
+      "run:node kit/tools/build.mjs --check",
+      "reproduce:begin",
+      "run:node kit/tools/build.mjs --out TMP",
+      "reproduce:end",
+      "npm:run check:docs",
+      "npm:run check:registry",
+      "npm:run typecheck",
+      "npm:run check:boundaries",
+      "reproduce:begin",
+      "npm:run build -- --out TMP",
+      "reproduce:end",
+      "npm:run check:budgets",
+      "npm:test -- test/kernel/a.test.ts",
+      "npm:test -- test/modules/b.test.ts",
+      "npm:test -- test/ui/c.test.ts",
+      "npm:test -- test/registry/repo.test.ts",
+      "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["scripts/ci.mjs"], {
+      phase: "fast",
+      env: { GITHUB_ACTIONS: "true", PR_HEAD: "prhead99", PR_TITLE: "ci(repo): split tests" }
+    }),
+    {
+      steps: [
+        "checkTitle:ci(repo): split tests",
+        "checkRange:forkbase77..prhead99",
+        "checkLicenses:package.json",
+        "run:node --check scripts/ci.mjs",
+        "run:node kit/tools/build.mjs --check",
+        "reproduce:begin",
+        "run:node kit/tools/build.mjs --out TMP",
+        "reproduce:end",
+        "npm:ci --ignore-scripts --no-audit --no-fund",
+        "npm:run check:docs",
+        "npm:run check:registry",
+        "npm:run typecheck",
+        "npm:run check:boundaries",
+        "reproduce:begin",
+        "npm:run build -- --out TMP",
+        "reproduce:end",
+        "npm:run check:budgets",
+        "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
+      ],
+      outputs: ["full_tests=true"]
+    }
+  );
+
+  assert.deepEqual(
+    runRecorded([], { phase: "group", group: "rest", env: { GITHUB_ACTIONS: "true" } }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/registry/repo.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/registry/words.jsonl"], { phase: "changed", env: { GITHUB_ACTIONS: "true" } }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:run test:changed -- --base base123",
+      "npm:test -- test/registry/"
+    ]
+  );
+
+  assert.throws(
+    () => runRecorded(["scripts/ci.mjs"], { discoverPackageTests: () => [] }),
+    /No package tests discovered/
+  );
+  assert.throws(
+    () => runRecorded([], { phase: "group", group: "kernel", discoverPackageTests: () => [] }),
+    /No package tests discovered/
+  );
 
   const baseIo = (manifest, title) => ({
     env: { PR_TITLE: title },
@@ -311,14 +531,68 @@ test("verify executes title, range, license, syntax, build, docs, type, boundary
   assert.throws(() => verify("origin/next", baseIo({ name: "orbit", license: "GPL-3.0" }, "docs(repo): note")), /Check license/);
 });
 
+test("PR_HEAD on a merge commit verifies PR commits against fork base and checks merged tree against base", t => {
+  const dir = mkdtempSync(join(tmpdir(), "orbit-ci-merge-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: join(dir, "empty"), GIT_CONFIG_NOSYSTEM: "1" });
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env, timeout: 20000 }).trim();
+  const commitFile = (name, text, message) => {
+    mkdirSync(join(dir, name, ".."), { recursive: true });
+    writeFileSync(join(dir, name), text);
+    git("add", name);
+    git("commit", "-qm", message);
+  };
+
+  git("init", "-q", "-b", "next");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  commitFile("package.json", JSON.stringify({ name: "orbit", license: "MIT" }) + "\n", "chore(repo): base");
+  const forkBase = git("rev-parse", "HEAD");
+
+  git("switch", "-q", "-c", "topic/early");
+  commitFile("README.md", "# Topic change\n", "docs(repo): update readme on old base");
+  const prHead = git("rev-parse", "HEAD");
+
+  git("switch", "-q", "next");
+  commitFile("scripts/from-next.mjs", "export const onNext = 1;\n", "ci(repo): add ci script on next");
+  const nextHead = git("rev-parse", "HEAD");
+
+  git("checkout", "-q", "--detach", nextHead);
+  git("merge", "--no-ff", "-m", "Merge pull request", prHead);
+
+  const npmCalls = [];
+  const prevCwd = process.cwd();
+  process.chdir(dir);
+  try {
+    verify(nextHead, {
+      phase: "fast",
+      env: { ...env, PR_BASE: nextHead, PR_HEAD: prHead, PR_TITLE: "docs(repo): update readme" },
+      log: () => {},
+      run: () => {},
+      npm: (...args) => npmCalls.push(args.join(" ")),
+      reproduce: () => {},
+      writeOutput: (key, value) => npmCalls.push(`output:${key}=${value}`)
+    });
+  } finally {
+    process.chdir(prevCwd);
+  }
+
+  assert.notEqual(forkBase, nextHead);
+  assert.deepEqual(npmCalls, ["run check:docs", "run check:registry", "output:full_tests=false"]);
+});
+
 test("CLI failures print a clean message without a stack trace", () => {
-  const result = spawnSync(process.execPath, [new URL("./ci.mjs", import.meta.url).pathname, "HEAD"], {
-    env: { ...process.env, PR_TITLE: "bad title" },
-    encoding: "utf8"
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /type\(scope\)/);
-  assert.doesNotMatch(result.stderr, /^\s+at\s+/m);
+  const ciScript = fileURLToPath(new URL("./ci.mjs", import.meta.url));
+  for (const args of [["HEAD"], ["--phase", "bogus"], ["--phase", "group:bogus"]]) {
+    const result = spawnSync(process.execPath, [ciScript, ...args], {
+      env: { ...process.env, PR_TITLE: "bad title" },
+      encoding: "utf8"
+    });
+    assert.equal(result.status, 1, args.join(" "));
+    assert.ok(result.stderr.trim().length > 0, args.join(" "));
+    assert.doesNotMatch(result.stderr, /^\s+at\s+/m, args.join(" "));
+  }
 });
 
 test("unlocked, unlicensed and unapproved dependencies need explicit review, including transitive ones", () => {
@@ -347,14 +621,24 @@ test("two fresh builds must produce identical non-empty files and clean up even 
   assert.ok(dirs.every(dir => !existsSync(dir)));
 });
 
-test("workflows enforce read-only permissions, pinned actions, safe run steps, timeouts, cancellation and Linux-only default", () => {
+test("workflows enforce read-only permissions, pinned actions, safe run steps, timeouts, cancellation, parallel groups, merge checkout and Verify gate", () => {
   const workflow = readFileSync(new URL("../.github/workflows/verify.yml", import.meta.url), "utf8");
-  const actions = workflow.matchAll(/^\s*-\s*uses:\s*(\S+)/gm);
-  const refs = [...actions].map(match => match[1]);
-  assert.ok(refs.length > 0);
-  for (const ref of refs) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/);
+  const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/next.json", import.meta.url), "utf8"));
+  const requiredContexts = ruleset.rules
+    .filter(rule => rule.type === "required_status_checks")
+    .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context));
+  assert.deepEqual(requiredContexts, ["Verify"]);
+
+  const actions = [...workflow.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]);
+  assert.ok(actions.length > 0);
+  for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/);
   assert.doesNotMatch(workflow, /pull_request_target/);
-  assert.match(workflow, /persist-credentials: false/);
+
+  const checkoutCount = actions.filter(ref => ref.startsWith("actions/checkout@")).length;
+  assert.equal(checkoutCount, 3);
+  assert.equal([...workflow.matchAll(/persist-credentials:\s*false/g)].length, checkoutCount);
+  assert.equal([...workflow.matchAll(/fetch-depth:\s*0/g)].length, checkoutCount);
+  assert.doesNotMatch(workflow, /^\s*ref:/m);
 
   const permissionBlocks = [...workflow.matchAll(/^[ \t]*permissions:/gm)];
   assert.equal(permissionBlocks.length, 1);
@@ -365,35 +649,84 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
 
   const lines = workflow.split(/\r?\n/);
   let runSteps = 0;
+  const runBodies = [];
   for (let i = 0; i < lines.length; i++) {
+    assert.ok(lines[i].length <= 120, `verify.yml line ${i + 1} exceeds 120 chars`);
     const match = lines[i].match(/^(\s*)run:\s*(.*)$/);
     if (!match) continue;
     runSteps++;
     const indent = match[1].length;
-    const body = [match[2]];
+    const body = match[2] && !/^[|>][-+]?$/.test(match[2].trim()) ? [match[2]] : [];
     if (!match[2] || /^[|>][-+]?$/.test(match[2].trim())) {
       while (i + 1 < lines.length && (lines[i + 1].trim() === "" || lines[i + 1].search(/\S/) > indent)) {
         body.push(lines[++i]);
       }
     }
-    assert.doesNotMatch(body.join("\n"), /\$\{\{/);
+    const script = body.join("\n");
+    assert.doesNotMatch(script, /\$\{\{/);
+    runBodies.push(script);
   }
-  assert.ok(runSteps > 0);
+  assert.equal(runSteps, 4);
 
-  const timeouts = [...workflow.matchAll(/^\s*timeout-minutes:\s*(.+)$/gm)].map(match => match[1].trim());
-  assert.deepEqual(timeouts, ["6"]);
+  const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);
+  const jobBlocks = Object.fromEntries(
+    [...jobsSection.matchAll(/^  ([a-z-]+):\n([\s\S]*?)(?=^  [a-z-]+:\n|(?![\s\S]))/gm)].map(match => [match[1], match[2]])
+  );
+  assert.deepEqual(Object.keys(jobBlocks), ["fast", "package-tests", "verify", "cross-platform"]);
+
+  const timeouts = [...workflow.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
+  assert.equal(timeouts.length, Object.keys(jobBlocks).length);
+  for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= 6, `timeout ${minutes} exceeds 6 min`);
 
   const cancellations = [...workflow.matchAll(/^\s*cancel-in-progress:\s*(.+)$/gm)].map(match => match[1].trim());
   assert.deepEqual(cancellations, ["true"]);
+  assert.match(workflow, /format\('noop-\{0\}', github\.run_id\)/);
 
-  const osBlock = workflow.match(/^(\s*)os:\s*(?:>-\n([\s\S]*?))(?=^\1\S|^ {0,6}\S|\Z)/m);
-  assert.ok(osBlock);
-  const osExpr = osBlock[2].replace(/\s+/g, " ").trim();
-  assert.equal(
-    osExpr,
-    "$" + '{{ fromJSON(github.event.action == \'labeled\' && \'["windows-latest","macos-latest"]\' || contains(github.event.pull_request.labels.*.name, \'ci: cross-platform\') && \'["ubuntu-latest","windows-latest","macos-latest"]\' || \'["ubuntu-latest"]\') }}'
-  );
-  const withoutOsBlock = workflow.replace(osBlock[0], "");
-  assert.doesNotMatch(withoutOsBlock, /windows-latest|macos-latest/);
-  assert.match(workflow, /github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci: cross-platform'/);
+  assert.match(jobBlocks.fast, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/);
+  assert.match(jobBlocks.fast, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(jobBlocks.fast, /run:\s*node scripts\/ci\.mjs --phase fast/);
+  assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
+  assert.match(jobBlocks.fast, /full_tests:\s*\$\{\{\s*steps\.check\.outputs\.full_tests\s*\}\}/);
+
+  assert.match(jobBlocks["package-tests"], /needs:\s*\[fast\]/);
+  assert.match(jobBlocks["package-tests"], /if:\s*needs\.fast\.outputs\.full_tests == 'true'/);
+  assert.match(jobBlocks["package-tests"], /fail-fast:\s*false/);
+  assert.match(jobBlocks["package-tests"], /group:\s*\[kernel, modules, ui, rest\]/);
+  assert.match(jobBlocks["package-tests"], /runs-on:\s*ubuntu-latest/);
+  assert.match(jobBlocks["package-tests"], /CI_TEST_GROUP:\s*\$\{\{\s*matrix\.group\s*\}\}/);
+  assert.match(jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
+
+  assert.match(jobBlocks.verify, /^    name:\s*Verify$/m);
+  assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests\]/);
+  assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
+  assert.match(jobBlocks.verify, /runs-on:\s*ubuntu-latest/);
+
+  const nonCrossPlatform = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
+  assert.doesNotMatch(nonCrossPlatform, /windows-latest|macos-latest/);
+  assert.match(jobBlocks["cross-platform"], /os:\s*\[windows-latest, macos-latest\]/);
+  assert.match(jobBlocks["cross-platform"], /github\.event\.action == 'labeled' && github\.event\.label\.name == 'ci: cross-platform'/);
+  assert.match(jobBlocks["cross-platform"], /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
+  assert.match(jobBlocks["cross-platform"], /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+
+  const verifyScript = runBodies[2];
+  const checkGate = (FAST_RESULT, FULL_TESTS, TESTS_RESULT) => spawnSync("sh", ["-c", verifyScript], {
+    env: { PATH: process.env.PATH, FAST_RESULT, FULL_TESTS, TESTS_RESULT },
+    encoding: "utf8"
+  }).status;
+  assert.equal(checkGate("success", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "true", "success"), 0);
+  for (const [fast, full, tests] of [
+    ["failure", "false", "skipped"],
+    ["failure", "true", "skipped"],
+    ["cancelled", "false", "skipped"],
+    ["skipped", "false", "skipped"],
+    ["success", "true", "failure"],
+    ["success", "true", "cancelled"],
+    ["success", "true", "skipped"],
+    ["success", "false", "failure"],
+    ["success", "false", "cancelled"],
+    ["success", "", "skipped"]
+  ]) {
+    assert.notEqual(checkGate(fast, full, tests), 0, `expected Verify gate to fail for ${fast}/${full}/${tests}`);
+  }
 });
