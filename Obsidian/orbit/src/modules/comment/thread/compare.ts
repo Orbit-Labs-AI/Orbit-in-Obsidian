@@ -53,6 +53,8 @@ export interface Stories {
   says(anchor: AnchorKey): Words | null;
   /** What can be read about it: then and now, the places or choices that are possible, when it was last there. */
   unfold(anchor: AnchorKey, shown: Shown | undefined, canChoose: boolean): Unfold | undefined;
+  /** Lets every open story go when the thread is left or another one is shown. */
+  close(): void;
 }
 
 export interface StoriesNeed {
@@ -63,19 +65,37 @@ export interface StoriesNeed {
 
 export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
   const { around, stay, life, host, on, whoOf, attempt } = env;
-  const opened = state<ReadonlySet<AnchorKey>>(new Set()), compared = state<ReadonlyMap<AnchorKey, { readonly before: string; readonly after: string }>>(new Map());
+  const opened = state<ReadonlyMap<AnchorKey, string>>(new Map()), compared = state<ReadonlyMap<AnchorKey, { readonly fold: string; readonly basis: string; readonly before: string; readonly after: string }>>(new Map());
   const evidence = (anchor: AnchorKey): Evidence | null => { const one = row(anchor); return one?.chosen ?? one?.read ?? null; };
   const differs = ({ now }: Shown) => now.is === "rewritten" || now.is === "here" && (now.words === "changed" || now.around === "changed");
-  const asked = derived(() => [...opened.value].flatMap(anchor => { const shown = shownOf(anchor), read = evidence(anchor); return shown && read && differs(shown) ? [{ anchor, shown, read }] : []; }));
+  const story = (anchor: AnchorKey, shown: Shown | undefined): string => {
+    const kinds: string[] = [];
+    if (shown && differs(shown)) kinds.push("differs");
+    if (shown?.now.is === "unsure") kinds.push(`unsure:${shown.now.why}:${shown.choices.length > 1 ? "rivals" : "alike"}`);
+    if (shown?.now.is === "gone") kinds.push("gone");
+    const one = row(anchor), chosen = one?.chosen;
+    if (chosen && one?.read && !(shown && shown.choices.length > 1)) kinds.push(`anew:${chosen.version}:${chosen.span?.from ?? ""}:${chosen.span?.to ?? ""}`);
+    return kinds.join(" ");
+  };
+  const basisOf = (shown: Shown): string => shown.now.is === "rewritten" ? `rewritten:${shown.now.version}:${shown.now.text}`
+    : shown.now.is === "here" ? `here:${shown.now.version}:${shown.version}:${shown.span?.from ?? ""}:${shown.span?.to ?? ""}:${shown.now.words}:${shown.now.around}` : "";
+  const unfolded = derived(() => [...opened.value].flatMap(([anchor, fold]) => {
+    const shown = shownOf(anchor);
+    return story(anchor, shown) === fold ? [{ anchor, shown, fold }] : [];
+  }));
+  const asked = derived(() => unfolded.value.flatMap(({ anchor, shown, fold }) => {
+    const read = evidence(anchor);
+    return shown && read && differs(shown) ? [{ anchor, shown, read, fold, basis: basisOf(shown) }] : [];
+  }));
   life.effect(() => {
     const note = on.value, wanted = asked.value;
     if (!note || !wanted.length) return;
     let over = false;
     void around.snapshot(note as FileKey).then(seen => {
       if (over || !seen) return;
-      compared.value = new Map([...compared.peek(), ...wanted.flatMap(({ anchor, shown, read }) => {
+      compared.value = new Map([...compared.peek(), ...wanted.flatMap(({ anchor, shown, read, fold, basis }) => {
         const now = shown.now.is === "rewritten" ? { text: cutAs(read, shown.now.text), cut: [false, false] as const } : shown.span && seen.version === shown.version ? nowAround(seen.text, shown.span, read) : null;
-        return now ? [[anchor, sideBySide(thenAround(read), now)] as const] : [];
+        return now ? [[anchor, { fold, basis, ...sideBySide(thenAround(read), now) }] as const] : [];
       })]);
     }, error => host.report(error));
     return () => { over = true; };
@@ -83,13 +103,25 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
 
   /** When it was last there takes a search through the versions of the note; it begins when somebody looks. */
   const told = state<ReadonlyMap<AnchorKey, PassageNow>>(new Map());
-  const lost = derived(() => [...opened.value].filter(anchor => shownOf(anchor)?.now.is === "gone").sort().join(" "));
+  const lost = derived(() => unfolded.value.flatMap(({ anchor, shown }) => shown?.now.is === "gone" ? [anchor] : []).sort().join(" "));
   life.effect(() => {
     const all = lost.value.split(" ").filter(Boolean) as AnchorKey[];
     return all.length ? stay.answer(getPassage, { anchors: all }, ({ passages: found }) => { told.value = new Map(found.map(({ anchor, now }) => [anchor, now])); }, error => {
       told.value = new Map(all.map(anchor => [anchor, { is: "gone", version: "", history: "unreadable" }]));
       host.report(error);
     }) : undefined;
+  });
+
+  life.effect(() => {
+    const stale = [...opened.value].filter(([anchor, fold]) => {
+      const shown = shownOf(anchor);
+      return shown !== undefined && shown.standing.is !== "looking" && story(anchor, shown) !== fold;
+    }).map(([anchor]) => anchor);
+    if (!stale.length) return;
+    const drop = new Set(stale);
+    opened.value = new Map([...opened.peek()].filter(([anchor]) => !drop.has(anchor)));
+    compared.value = new Map([...compared.peek()].filter(([anchor]) => !drop.has(anchor)));
+    told.value = new Map([...told.peek()].filter(([anchor]) => !drop.has(anchor)));
   });
 
   const point = (anchor: AnchorKey, to: { readonly span: Span; readonly version: string } | null) => attempt(() => {
@@ -146,19 +178,31 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
       return fill(words.chosen, { person: you ? shared.you : person });
     },
     unfold(anchor, shown, canChoose) {
+      const fold = story(anchor, shown);
+      if (!fold) return undefined;
       const draws: (() => Child)[] = [];
       if (shown && differs(shown)) draws.push(() => {
-        const now = compared.value.get(anchor), middle = shown.now.is === "here" && shown.now.words === "changed" && evidence(anchor)?.end;
-        return !now ? sentence(words.looking, {}, "side") : now.before === now.after ? sentence(middle ? words.middle : words.same, {}, "side") : h(Diff, { key: "diff", brief: true, ...now, names: { before: words.then, after: words.now } });
+        const found = compared.value.get(anchor), now = found?.fold === fold && found.basis === basisOf(shown) ? found : undefined;
+        const middle = shown.now.is === "here" && shown.now.words === "changed" && evidence(anchor)?.end;
+        return !now ? sentence(words.looking, {}, "side") : now.before === now.after ? sentence(middle ? words.middle : words.same, {}, "side") : h(Diff, { key: "diff", brief: true, before: now.before, after: now.after, names: { before: words.then, after: words.now } });
       });
       else if (shown?.now.is === "unsure") draws.push(() => shown.choices.length > 1 ? rivals(anchor, shown, canChoose) : alike(anchor, shown, canChoose));
       else if (shown?.now.is === "gone") draws.push(() => gone(anchor));
       if (row(anchor)?.chosen && row(anchor)?.read && !(shown && shown.choices.length > 1)) draws.push(() => anew(anchor, canChoose));
       if (!draws.length) return undefined;
       return {
-        open: opened.value.has(anchor), draw: () => draws.map(draw => draw()),
-        onToggle: () => { const next = new Set(opened.peek()); if (!next.delete(anchor)) next.add(anchor); opened.value = next; },
+        open: opened.value.get(anchor) === fold, draw: () => draws.map(draw => draw()),
+        onToggle: () => {
+          const next = new Map(opened.peek());
+          if (next.get(anchor) === fold) next.delete(anchor); else next.set(anchor, fold);
+          opened.value = next;
+        },
       };
+    },
+    close() {
+      opened.value = new Map();
+      compared.value = new Map();
+      told.value = new Map();
     },
   };
 }
