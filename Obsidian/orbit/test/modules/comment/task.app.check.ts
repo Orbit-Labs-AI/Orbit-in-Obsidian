@@ -20,6 +20,36 @@ const focus = async () => {
   await hand.until("the caret", selector => document.activeElement?.matches(selector), box);
 };
 const entry = (text: string) => hand.until(text, text => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(row => row.innerText.includes(text)), text);
+const size = async (width: number) => {
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
+};
+const frame = () => hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+const visuals = async () => {
+  const reply = await hand.run(() => document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")[1]!.dataset.entry);
+  for (const lang of ["en", "zh"]) {
+    if (lang === "zh") {
+      await hand.run(() => { localStorage.setItem("language", "zh"); });
+      await session.relaunch();
+      await ready();
+      await call("detail.open", { item, at: "comments/" + reply });
+      await entry("All nine in the harbour.");
+      await hand.until("the Chinese reply action", shows, "回复");
+    }
+    for (const width of [1100, 360]) for (const dark of [false, true]) {
+      await size(width);
+      await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
+      await hand.until("the theme", dark => document.body.classList.contains(dark ? "theme-dark" : "theme-light"), dark);
+      await frame();
+      await hand.run(() => document.querySelector(".orbit-thread-composer")!.scrollIntoView({ block: "nearest" }));
+      await frame();
+      const name = [width, lang, dark ? "dark" : "light"].join("-");
+      await hand.picture(name);
+      assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-thread, .orbit-thread *")].filter(el =>
+        el.clientWidth && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "visible"
+      ).map(el => el.className)), [], name);
+    }
+  }
+};
 let item: string;
 const steps: [string, () => Promise<void>][] = [
   ["start a thread on the task and reply without a second dialog", async () => {
@@ -37,7 +67,40 @@ const steps: [string, () => Promise<void>][] = [
     await hand.picture("conversation");
   }],
 ];
-if (scenario === "agent") steps.push(
+if (scenario === "long") steps.push(
+  ["a narrow dialog opens at a comment among 200 without drawing the entire discussion", async () => {
+    await hand.press("close", "Close");
+    await size(360);
+    const target = await hand.run(async (item: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const post = async (name: string, input: unknown) => (await orbit.me.call(orbit.named(name), input)).out;
+      const { thread } = await post("comment.create", { on: { item }, text: "Survey of the harbour" });
+      let target = "";
+      for (let i = 2; i <= 200; i++) {
+        const { comment } = await post("comment.reply", { thread, text: "Boat " + i + " checked in." });
+        if (i === 100) target = comment;
+      }
+      return target;
+    }, item);
+    await call("detail.open", { item, at: "comments/" + target });
+    await entry("Boat 100 checked in.");
+    await frame();
+    const initial = await hand.run(() => document.querySelector(".orbit-thread-composer")!.getBoundingClientRect().bottom);
+    await hand.run(() => document.querySelector(".orbit-thread")!.scrollIntoView({ block: "nearest" }));
+    await frame();
+    const metrics = await hand.run(() => {
+      const stream = document.querySelector<HTMLElement>(".orbit-thread-stream")!;
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const rect = document.querySelector<HTMLElement>(".orbit-thread-composer")!.getBoundingClientRect();
+      return { drawn: stream.querySelectorAll("[data-entry]").length, stream: stream.clientHeight, full: stream.scrollHeight, dialog: dialog.clientHeight, composer: rect.bottom, height: innerHeight };
+    });
+    console.log({ initial, ...metrics });
+    await hand.picture("200");
+    assert.ok(metrics.drawn < 200 && metrics.stream < metrics.full && metrics.composer <= metrics.height);
+  }],
+);
+else if (scenario === "looks") steps.push(["read the same conversation in both languages and themes", visuals]);
+else if (scenario === "agent") steps.push(
   ["ask AlphainO on the task and read the answer in that same thread", async () => {
     await hand.press("back", "All threads");
     await focus();
@@ -57,9 +120,10 @@ if (scenario === "agent") steps.push(
       standIn.say("Nine boats pay the harbour fee.");
       standIn.finish();
     });
-    await entry("Nine boats pay the harbour fee.");
-    await entry("which boats pay?");
-    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-dialog [data-entry]").length), 2);
+    await hand.until("the answer is a second comment, not just a preview", () => {
+      const rows = document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]");
+      return rows.length === 2 && rows[0]?.innerText.includes("which boats pay?") && rows[1]?.innerText.includes("Nine boats pay the harbour fee.");
+    });
     await hand.picture("answer");
   }],
 );
@@ -77,6 +141,21 @@ else steps.push(
     await hand.picture("restored");
     await hand.click(12, 260);
     await hand.until("outside closes", () => !document.querySelector(".orbit-dialog"));
+  }],
+  ["a deleted task still opens at its reply and explains why writing is unavailable", async () => {
+    const comment = await hand.run(async (item: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const [tasks] = orbit.part("task").of.collections;
+      const comments = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.comments");
+      const reply = [...orbit.me.all(comments)].find(one => one.said.text.startsWith("All nine"));
+      await orbit.me.call(orbit.named("task.delete"), { tasks: [item] }, { expect: orbit.me.get(tasks, item).$.revision });
+      return reply.comment;
+    }, item);
+    await call("detail.open", { item, at: "comments/" + comment });
+    await entry("All nine in the harbour.");
+    await hand.until("the reason", shows, "You can still read the discussion.");
+    assert.equal(await hand.run(selector => !!document.querySelector(selector), box), false);
+    await hand.picture("deleted");
   }],
 );
 await walk(session, hand, "task discussion", ready, steps);
