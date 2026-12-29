@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, implement, operation, shape, text, type Module } from "../../src/kernel/index.ts";
+import { contract, implement, operation, Orbit, shape, text, type Module } from "../../src/kernel/index.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { createTask } from "../kit/world/contracts/tasks.ts";
 import { modules } from "../kit/world/modules/index.ts";
@@ -19,6 +19,18 @@ function delivery(run: () => Promise<{ reply: string }>): Module {
 }
 const input = { letter: "One" }, options = { key: "once" };
 const secret = { reply: "only this device" };
+
+test("a cold lookup finds a saved answer before the first log scan has run", { tags: ["ops.dispatch"] }, async () => {
+  const world = new World(), source = new Device(world, modules), other = new Device(world, modules);
+  const first = await world.finish((await source.open()).me.call(createTask, { title: "saved" }, options));
+  for (const file of source.disk.names("log")) other.disk.put(file, source.disk.peek(file)!);
+  const cold = await world.finish(Orbit.open(other.host(), modules, other.setup()));
+  assert.equal(cold.store.ready, false);
+  assert.deepEqual(await world.finish(cold.me.became(createTask, options.key)), { is: "done", out: first.out, act: first.act });
+  assert.equal(cold.part("tasks").state, "idle");
+  await world.finish(cold.close());
+  await source.close();
+});
 
 test("looking up a past call starts nothing, is private to its person and agent, and respects today's rights", async () => {
   const world = new World();
