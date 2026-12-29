@@ -3,8 +3,12 @@
     max-inline-size: 47em;
   }
 
+  .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
+    line-height: max(25px, var(--orbit-lead));
+  }
+
   .orbit-sentence-pattern:has(.orbit-editable-word) {
-    line-height: 1.85;
+    line-height: max(25px, 1.85em);
   }
 
   .orbit-sentence-pattern[data-size="side"] {

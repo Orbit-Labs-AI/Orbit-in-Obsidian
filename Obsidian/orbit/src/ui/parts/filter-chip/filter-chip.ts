@@ -6,7 +6,7 @@ import { s } from "../../schema.ts";
 export const FilterChip = component({
   id: "filter-chip",
   name: ["筛选片", "Filter chip"],
-  purpose: ["一个可以开关的筛选条件，写着它会留下几项；或者一个正在起作用、可以移除的条件。", "A filter that is switched on and off and says how many it leaves; or one that is in effect and can be removed."],
+  purpose: ["一个可以开关的筛选条件，写着它会留下几项，打开时有一层强调色的底；或者一个正在起作用、可以移除的条件。前面没有圆圈，那是任务的标志。", "A filter that is switched on and off and says how many it leaves, on a soft ground of the accent while it is on; or one that is in effect and can be removed. No circle before it: that is the sign of a task."],
   props: {
     label: s.words(),
     /** How many items it leaves. */

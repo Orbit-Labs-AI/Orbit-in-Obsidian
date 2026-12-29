@@ -217,7 +217,7 @@
     }
 
     /* A long name gives way to the signs, so that nothing is covered. */
-    .orbit-list-line:is(:hover, :focus-within, [data-chosen], :has(> .orbit-list-actions[data-asked])) > .orbit-list-name {
+    .orbit-list-line:is(:has(> .orbit-list-actions[data-asked]), :hover, :focus-within, [data-chosen]) > .orbit-list-name {
       padding-inline-end: calc(var(--orbit-acts, 0) * var(--orbit-bar) + 8px);
     }
   }

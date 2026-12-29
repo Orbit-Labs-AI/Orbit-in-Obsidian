@@ -21,7 +21,7 @@
   }
 
   .orbit-unfolding-action:is([data-words="unfold"], [data-words="shown"]):first-child {
-    margin-inline-start: calc(-1 * var(--orbit-inset));
+    margin-inline-start: max(-14px, calc(-1 * var(--orbit-inset)));
   }
 
   .orbit-unfolding-action[data-words="icon"] {

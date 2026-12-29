@@ -81,7 +81,8 @@
   .orbit-date-field-slip-phrase:focus-visible {
     outline: none;
     border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    border-radius: 0;
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-date-field-slip-phrase::placeholder {

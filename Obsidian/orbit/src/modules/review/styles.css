@@ -101,7 +101,7 @@
     padding: 8px 8px 8px 16px;
     border: 1px solid var(--orbit-line);
     border-radius: 18px;
-    background: var(--bases-cards-background, var(--orbit-ground));
+    background: var(--menu-background);
     box-shadow: var(--shadow-s);
   }
 

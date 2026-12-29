@@ -70,7 +70,10 @@
 
   .orbit-step-rows-item[data-chosen] {
     background: var(--orbit-touched);
-    box-shadow: inset 2px 0 0 var(--orbit-here);
+  }
+
+  .orbit-step-rows-item[data-chosen] .orbit-step-rows-title {
+    font-weight: 600;
   }
 
   .orbit-step-rows-item[data-cause] {

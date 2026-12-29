@@ -231,7 +231,7 @@
   .orbit-page-top:is([data-turn="1"], [data-turn="2"]) .orbit-page-views .orbit-icon,
   .orbit-page-top:is([data-turn="2"], [data-turn="3"], [data-turn="4"]) .orbit-page-counts > .orbit-filter-chip:not([data-on], [data-removable]),
   .orbit-page-top[data-turn="4"] .orbit-page-views,
-  .orbit-page-top[data-turn="4"] .orbit-page-second:not(:has(.orbit-page-searched, .orbit-filter-chip:is([data-on], [data-removable]))) {
+  .orbit-page-top[data-turn="4"] .orbit-page-second:not(:has(.orbit-filter-chip:is([data-on], [data-removable]), .orbit-page-searched)) {
     display: none;
   }
 

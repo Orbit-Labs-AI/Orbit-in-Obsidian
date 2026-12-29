@@ -5,11 +5,13 @@
     /* A soft ground and one line below it, which takes the accent while one writes. */
     border: 1px solid transparent;
     border-radius: min(var(--input-radius), var(--radius-m));
-    background: var(--orbit-near, var(--background-modifier-form-field)) padding-box;
-    box-shadow: inset 0 -1px 0 var(--orbit-edge, var(--background-modifier-border-hover));
+    background: linear-gradient(var(--orbit-line-below), var(--orbit-line-below)) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
+    --orbit-line-below: var(--orbit-edge, var(--background-modifier-border-hover));
+    --orbit-line-high: 1px;
   }
   .orbit-field:focus-within {
-    box-shadow: inset 0 -2px 0 var(--orbit-here, var(--background-modifier-border-focus));
+    --orbit-line-below: var(--orbit-here, var(--background-modifier-border-focus));
+    --orbit-line-high: 2px;
   }
   .orbit-field :is(.cm-editor, .cm-editor.cm-focused, .cm-content, .cm-content:focus, textarea, textarea:focus, textarea:focus-visible) {
     border: 0 !important;
