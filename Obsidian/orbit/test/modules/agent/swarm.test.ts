@@ -72,7 +72,7 @@ test("one owner stops a branch including waiting work, then stops the request; d
   await assert.rejects(bench.soon(crew.start(assignment("overflow"), "overflow")), refused("parts-limit"));
   assert.equal(started.length, atOnce.normal);
   assert.match(atOnce.name.en, /Swarm subtasks/);
-  assert.match(atOnce.name.zh, /Swarm 子任务/);
+  assert.match(atOnce.name.zh, /分工子任务/);
   assert.match(atOnce.what.en, /one request at a time/i);
   assert.match(atOnce.what.zh, /每次只处理一个请求/);
   const other = bench.orbit.as({ person: "lin" }, "automatic");
