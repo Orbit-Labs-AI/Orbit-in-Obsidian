@@ -277,7 +277,7 @@ export class Runs {
               rests: is => this.#rests(live, is),
             }, signal);
           } catch (error) {
-            if (error instanceof Refusal && (error.code === "not-allowed" || error.code === "person-only" || error.code === "not-a-change")) {
+            if (error instanceof Refusal && error.code === "not-allowed") {
               return this.proposals.propose({ request, run, agent: ask.to.agent, outer, signal }, input);
             }
             throw error;

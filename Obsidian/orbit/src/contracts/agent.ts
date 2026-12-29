@@ -262,7 +262,7 @@ export const askBack = operation({
   name: { zh: "记下 Agent 的追问", en: "Record a question from an agent" },
   what: { zh: "只由处理请求的运行记录：每个请求同时只能有一个待回答的问题，等待期间不计时。", en: "Recorded only by the active run: at most one live question per request at a time, while the run clock rests." },
   input: shape({ askBack: key("ask-back"), request: key("request"), run: key("run"), question: text(2_000), defaultAnswer: text(2_000), options: list(text(400), 10) }),
-  writes: [writes(askBacks, { create: true })],
+  writes: [writes(askBacks, { create: true, only: { state: ["waiting"] } })],
   refuses: {
     over: refusals.over,
     "already-asking": { zh: "这个请求已经有一个问题在等待回答", en: "This request already has a question waiting for an answer" },
@@ -277,7 +277,7 @@ export const answerAskBack = operation({
   name: { zh: "回答 Agent 的追问", en: "Answer an agent’s question" },
   what: { zh: "由本人回答 Agent 的追问后继续运行；留空时采用 Agent 预选的默认回答。", en: "Answers the waiting question so the run continues; uses the pre-filled default answer when left blank." },
   input: shape({ askBack: key("ask-back"), answer: maybe(text(4_000)) }),
-  writes: [writes(askBacks, { fields: ["state", "answer"] })],
+  writes: [writes(askBacks, { fields: ["answer"], only: { state: ["answered"] } })],
   refuses: {
     "not-trusted": { zh: "只有这台设备的本人可以回答", en: "Only the person on this device can answer" },
     over: refusals.over,
@@ -295,7 +295,7 @@ export const cancelAskBack = operation({
   name: { zh: "结束等待中的追问", en: "End a waiting question" },
   what: { zh: "只由 Orbit 在请求停止或结束时取消尚未回答的追问。", en: "Orbit alone cancels an unanswered question when its run stops or ends." },
   input: shape({ askBack: key("ask-back") }),
-  writes: [writes(askBacks, { fields: ["state"] })],
+  writes: [writes(askBacks, { only: { state: ["cancelled"] } })],
   refuses: { over: refusals.over },
 });
 
@@ -340,7 +340,7 @@ export const recordProposal = operation({
   name: { zh: "记录 Agent 的修改建议", en: "Record changes proposed by an agent" },
   what: { zh: "当 Agent 不能直接执行修改时，由 Orbit 记录建议的修改供接收者一键采纳。", en: "Recorded only by Orbit when an agent cannot apply changes directly, so the recipient can apply them with one click." },
   input: shape({ proposal: key("proposal"), request: maybe(key("request")), run: maybe(key("run")), agent: maybe(text(40)), why: maybe(text(1_000)), steps: maybe(list(proposedStep, 50)), appliedActs: maybe(list(text(200), 50)) }),
-  writes: [writes(proposals, { create: true, fields: ["state", "appliedActs"] })],
+  writes: [writes(proposals, { create: true, fields: ["appliedActs"], only: { state: ["open", "applied"] } })],
   refuses: { over: refusals.over },
 });
 
@@ -370,7 +370,7 @@ export const dismissProposal = operation({
   name: { zh: "忽略建议的修改", en: "Dismiss proposed changes" },
   what: { zh: "不再采纳这条修改建议。", en: "Dismisses this proposed change without applying it." },
   input: shape({ proposal: key("proposal") }),
-  writes: [writes(proposals, { fields: ["state"] })],
+  writes: [writes(proposals, { only: { state: ["dismissed"] } })],
   refuses: {
     "not-trusted": { zh: "只有本人可以忽略修改建议", en: "Only the person can dismiss a proposed change" },
     "already-applied": { zh: "这条修改建议已经处理过", en: "This proposed change was already handled" },

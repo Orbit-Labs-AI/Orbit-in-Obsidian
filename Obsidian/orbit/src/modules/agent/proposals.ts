@@ -64,6 +64,9 @@ export class ProposalManager {
       if (!op || op.does === "read" || op.silent) {
         throw new Refusal("not-a-change", { zh: "这个操作不能作为建议修改", en: "This operation cannot be proposed as a change" });
       }
+      if (op.agent === "never") {
+        throw new Refusal("person-only", { zh: "这个操作只能由本人亲自完成，不能作为修改建议", en: "This operation can only be done directly by the person and cannot be proposed" });
+      }
       const checked = op.input.check(step.input, "input");
       let says: { readonly zh: string; readonly en: string } = op.name;
       try {
@@ -168,7 +171,7 @@ export class ProposalManager {
           try {
             for (const [index, step] of row.steps.entries()) {
               const op = this.#operations.get(step.operation);
-              if (!op || op.does === "read" || op.silent) {
+              if (!op || op.does === "read" || op.silent || op.agent === "never") {
                 throw new Refusal("not-allowed", { zh: "当前无法执行这项建议修改", en: "This proposed change cannot be applied now" });
               }
               const res = await speaker.call(op, step.input, {
@@ -243,8 +246,8 @@ function proposalsView({ screen, stay, live, ground }: Surface<KernelScreen, Sta
         isOpen && h(Button, {
           key: "dismiss",
           label: proposalWords.dismiss,
-          onPress: run(`dismiss:${row.proposal}`, async () => {
-            await stay.call(dismissProposal, { proposal: row.proposal }, { expect: row.$.revision });
+          onPress: run(`dismiss:${row.proposal}`, async press => {
+            await stay.call(dismissProposal, { proposal: row.proposal }, { expect: row.$.revision, press });
             toast(ground, { key: `dismiss ${row.proposal}`, text: proposalWords.dismissed });
           }),
         }),

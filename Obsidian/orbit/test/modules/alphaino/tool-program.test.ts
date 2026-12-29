@@ -27,6 +27,22 @@ const createItem = operation({
   says: ({ title }, lang) => lang === "zh" ? `新建“${title}”` : `Create "${title}"`,
   example: { input: { title: "Check buoys" } },
 });
+const deleteItem = operation({
+  id: "sampletool.delete-item", feature: "sampletool.item", does: "write", agent: "asks",
+  name: { zh: "删除条目", en: "Delete item" }, what: { zh: "删除一条记录。", en: "Deletes an item." },
+  input: shape({ item: key("sample-item") }), output: shape({}),
+  writes: [writes(items, { delete: true })],
+  says: () => "Delete item",
+  example: { input: { item: "sample-item:1" } },
+});
+const guardedWrite = operation({
+  id: "sampletool.guarded-write", feature: "sampletool.item", does: "write", agent: "may",
+  name: { zh: "受限写入", en: "Guarded write" }, what: { zh: "仅本人可直接写入，Agent 只能提议。", en: "Guarded against direct agent writes; agents propose it." },
+  input: shape({ title: text(200) }), output: shape({ item: key("sample-item") }),
+  writes: [writes(items, { create: true })],
+  says: ({ title }, lang) => lang === "zh" ? `写入“${title}”` : `Write "${title}"`,
+  example: { input: { title: "Proposed" } },
+});
 const personOnlySign = operation({
   id: "sampletool.sign", feature: "sampletool.item", does: "write", agent: "never",
   name: { zh: "本人签署", en: "Sign personally" }, what: { zh: "仅本人可执行。", en: "Person only." },
@@ -42,14 +58,22 @@ const readHuge = operation({
   example: { input: {} },
 });
 const sampleToolContract = contract({
-  id: "sampletool", collections: [items], operations: { createItem, personOnlySign, readHuge },
+  id: "sampletool", guards: true, collections: [items], operations: { createItem, deleteItem, guardedWrite, personOnlySign, readHuge },
 });
 const sampleToolPart: Module = {
   of: sampleToolContract,
   load: async () => ({
     default: implement(sampleToolContract, () => ({
+      guard: {
+        may: asked => asked.operation === guardedWrite && asked.by.agent
+          ? { yes: false, code: "not-allowed", says: { zh: "Agent 不能直接执行此写入", en: "Agents may not apply this write directly" } }
+          : { yes: true },
+        sees: () => true,
+      },
       operations: {
         createItem: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
+        deleteItem: (tx: Tx, { item }: { item: Key<"sample-item"> }) => { tx.delete(items, item); return {}; },
+        guardedWrite: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
         personOnlySign: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
         readHuge: () => ({ body: "x".repeat(28_000) }),
       },
@@ -66,7 +90,8 @@ test("truncateToolOutput caps tool results at 20,000 chars with an explicit trun
 });
 
 test("AlphainO uses help, read, and change (including docmodel.patch with internal set-intent), ignores own edit on turn 2, truncates >20k tool output, and supports alphaino.undo-run", { tags: ["alphaino.program", "alphaino.undo-run", "agent.approval"] }, async t => {
-  const notes = new MemoryPages({ [NOTE]: NOTE_TEXT });
+  const notes = new MemoryPages();
+  notes.files.set(NOTE, NOTE_TEXT);
   const lab = new Lab({ notes, more: [toolPart, docPart, dmPart, sampleToolPart] });
   await lab.open();
   t.after(() => lab.device.close());
@@ -127,7 +152,7 @@ test("AlphainO uses help, read, and change (including docmodel.patch with intern
   strictEqual(notes.files.get(NOTE), NOTE_TEXT);
 
   const redone = await lab.soon(lab.orbit.me.call(undoRun, { request: req.ask.request, again: true }, { press: lab.orbit.press() }));
-  strictEqual(redone.out.back, 2);
+  strictEqual(redone.out.back, 2, JSON.stringify(redone.out));
   strictEqual([...lab.orbit.me.all(items)].length, 1);
   match(notes.files.get(NOTE)!, /count the buoys \(tracked\)/);
 });
@@ -170,7 +195,7 @@ test("agent.ask-back suspends the run with resting clock until owner answers, th
   strictEqual(lab.said()[0]?.text, "Using Q4-custom.");
 });
 
-test("agent.proposals returns owner-only changes as proposals that recipient applies once with current rights and Undo, or dismisses", { tags: ["agent.proposals", "alphaino.program"] }, async t => {
+test("agent.proposals returns agent-blocked changes as proposals applied once with current rights and Undo, while keeping human-only operations person-only", { tags: ["agent.proposals", "alphaino.program"] }, async t => {
   const lab = new Lab({ more: [toolPart, sampleToolPart] });
   await lab.open();
   t.after(() => lab.device.close());
@@ -185,14 +210,27 @@ test("agent.proposals returns owner-only changes as proposals that recipient app
         functionCall: {
           name: "change",
           args: {
-            why: "Prepare personal signature",
-            steps: [{ operation: personOnlySign.id, input: { title: "Signed Q4" } }],
+            why: "Try human-only sign",
+            steps: [{ operation: personOnlySign.id, input: { title: "Forbidden sign" } }],
           },
         },
       }]));
       return sent.end();
     }
-    match(sent.event.body, /"state":"proposed"/);
+    if (turn === 2) {
+      match(sent.event.body, /not-a-change|person-only/);
+      sent.bytes(piece([{
+        functionCall: {
+          name: "change",
+          args: {
+            why: "Propose guarded item write",
+            steps: [{ operation: guardedWrite.id, input: { title: "Proposed Q4" } }],
+          },
+        },
+      }]));
+      return sent.end();
+    }
+    match(sent.event.body, /\\"state\\":\\"proposed\\"/);
     sent.say("Prepared proposal for you to apply.");
     sent.end();
   };
@@ -200,14 +238,16 @@ test("agent.proposals returns owner-only changes as proposals that recipient app
   const req = await lab.ask();
   await lab.ends(req, 15_000);
   deepStrictEqual(lab.state(req), ["answered", null]);
-  strictEqual([...lab.orbit.me.all(items)].length, 0, "person-only change was not applied by agent");
-  const [proposal] = [...lab.orbit.me.all(proposals)];
+  strictEqual([...lab.orbit.me.all(items)].length, 0, "agent-blocked change was not applied by agent");
+  const allProposals = [...lab.orbit.me.all(proposals)];
+  strictEqual(allProposals.length, 1, "human-only sign was not turned into a proposal");
+  const [proposal] = allProposals;
   ok(proposal && proposal.state === "open");
 
   const applied = await lab.soon(lab.orbit.me.call(applyProposal, { proposal: proposal.proposal }, { press: lab.orbit.press() }));
   strictEqual(applied.out.applied, 1);
   strictEqual(applied.out.acts.length, 1);
-  strictEqual([...lab.orbit.me.all(items)][0]?.title, "Signed Q4");
+  strictEqual([...lab.orbit.me.all(items)][0]?.title, "Proposed Q4");
   strictEqual(lab.orbit.me.get(proposals, proposal.proposal)?.state, "applied");
 
   await rejects(
@@ -218,7 +258,7 @@ test("agent.proposals returns owner-only changes as proposals that recipient app
   await lab.soon(lab.orbit.me.call(undo, { act: applied.out.acts[0]! }, { key: `back/${applied.out.acts[0]!}`, press: lab.orbit.press() }));
   strictEqual([...lab.orbit.me.all(items)].length, 0, "ordinary Undo reverses applied proposal");
   await rejects(
-    lab.soon(lab.orbit.me.call(dismissProposal, { proposal: proposal.proposal })),
+    lab.soon(lab.orbit.me.call(dismissProposal, { proposal: proposal.proposal }, { press: lab.orbit.press() })),
     (error: unknown) => error instanceof Refusal && error.code === "already-applied",
   );
 });
