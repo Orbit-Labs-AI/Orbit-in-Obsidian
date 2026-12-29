@@ -582,7 +582,8 @@ export const keepPrevious = operation({
   id: "split.keep-previous", feature: "split.section-history", does: "write", agent: "may", silent: true,
   name: { zh: "保存接管的分栏记录", en: "Keep previous pane records" },
   what: { zh: "将旧设备上的一组记录保存在本机。", en: "Stores one part of this device's previous Split View data locally." },
-  input: shape({ part: one(["folders", "snapshots", "moves", "state"]) }), output: emptyInput,
+  input: shape({ part: one(["folders", "snapshots", "moves", "state"]) }),
+  output: shape({ imported: whole(0, 50), omitted: whole(0, 1_000_000) }),
   writes: [
     writes(deviceRules, { create: true, fields: ["paneFolders"] }),
     writes(deviceState, { create: true, fields: ["weights", "collapsed", "scope", "takenOver", "oldHistory"] }),

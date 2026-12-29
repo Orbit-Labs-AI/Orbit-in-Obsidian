@@ -80,7 +80,7 @@ function interrupted(data: PreviousSplit, read: (s: string) => unknown) {
 
 async function plan(source: PreviousSplit, top: string[]) {
   const left: Result["left"][number][] = [];
-  const skipped = (what: string, en: string, zh: string) => { if (left.length < 500) left.push({ what, why: { en, zh } }); };
+  const skipped = (what: string, en: string, zh: string) => { if (left.length < 499) left.push({ what, why: { en, zh } }); };
   const parse = (text: string, what: string): unknown => {
     try { return JSON.parse(text.replace(/^\uFEFF/, "")); }
     catch (error) {
@@ -138,10 +138,10 @@ async function plan(source: PreviousSplit, top: string[]) {
       devicePatterns: device.patterns, devicePlaces: {},
     } });
   }
-  const retained = history.slice(-100), recent = saved.slice(-50);
-  const taken = retained.length + recent.length + Number(!!move) + Number(Object.keys(pins).length > 0)
+  const retained = history.slice(-100);
+  const taken = retained.length + Number(!!move) + Number(Object.keys(pins).length > 0)
     + Number(Object.values(state).some(map => Object.keys(map).length > 0));
-  return { state, pins, history: retained, saved: recent, move, result: { taken, left } };
+  return { state, pins, history: retained, saved, move, result: { taken, left } };
 }
 
 export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
@@ -158,7 +158,17 @@ export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
       return caller.call(keepPrevious, { part });
     };
     if (Object.keys(data.pins).length) await keep("folders");
-    if (data.saved.length) await keep("snapshots");
+    if (data.saved.length) {
+      const { imported, omitted } = (await keep("snapshots")).out;
+      data.result.taken += imported;
+      if (omitted) data.result.left.push({
+        what: "snapshots",
+        why: {
+          zh: `本机没有更多空间，${omitted} 份较早的快照仍保留在旧版历史中。`,
+          en: `${omitted} older snapshots remain in the previous history because this device's snapshot list is full.`,
+        },
+      });
+    }
     if (data.move) await keep("moves");
     await keep("state");
     return data.result;
@@ -177,7 +187,12 @@ export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
         tx.change(deviceRules, device, { paneFolders: { ...pins, ...current.paneFolders } });
       } else if (part === "snapshots") {
         const panes = engine.readConfiguredPanes(tx);
-        for (const { key, value } of saved) if (!tx.get(snapshots, key)) tx.create(snapshots, { ...value, panes }, { key });
+        const existing = new Set([...tx.all(snapshots)].map(s => s.key));
+        const room = Math.max(0, snapshots.most! - existing.size);
+        const candidates = saved.filter(s => !existing.has(s.key));
+        const omitted = Math.max(0, candidates.length - room);
+        for (const { key, value } of candidates.slice(omitted)) tx.create(snapshots, { ...value, panes }, { key });
+        return { imported: saved.length - omitted, omitted };
       } else if (part === "moves") {
         if (move && !tx.get(moves, move.id)) tx.create(moves, move.value, { key: move.id });
       } else {
@@ -187,7 +202,7 @@ export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
           collapsed: { ...state.collapsed, ...current.collapsed }, oldHistory: history, takenOver: draft.result,
         });
       }
-      return {};
+      return { imported: 0, omitted: 0 };
     },
   };
 }
