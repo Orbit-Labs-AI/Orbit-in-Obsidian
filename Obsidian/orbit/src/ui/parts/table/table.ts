@@ -258,10 +258,10 @@ export const Table = component({
     chosen: ["选了几行", "Some rows are chosen"], long: ["一万行", "Ten thousand rows"], narrow: ["窄处是列表", "A list in a narrow place"], empty: ["没有内容", "Nothing there"],
   },
 }, ui => {
-  const { host } = ui, key = `table:${ui.props.peek().place}`, found = host.keep.read(key);
+  const { host } = ui, place = ui.props.peek().place, ephemeral = place === "" || place.startsWith("visit:"), key = `table:${place}`, found = ephemeral ? null : host.keep.read(key);
   const root = createRef<HTMLElement>(), { em, room, high, watch } = filling(ui, root, LEAST_HIGH);
   const look = state<Look>(isLook(found) ? found : { widths: {}, order: [] }), edges = state<"none" | "start" | "end" | "both">("none");
-  const stay: RowStay = { current: null, top: null, focused: false }, keep = () => { host.keep.write(key, look.peek()); };
+  const stay: RowStay = { current: null, top: null, focused: false }, keep = () => { if (!ephemeral) host.keep.write(key, look.peek()); };
   let begun = false;
   ui.drawn(() => { if (!begun && root.current) { begun = true; watch(); } });
   return props => {

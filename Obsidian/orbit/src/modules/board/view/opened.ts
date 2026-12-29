@@ -128,6 +128,7 @@ export class Opened {
     this.clash.value = null
     if (row) this.view.value = viewOf(row)
   }
+  get visit(): boolean { return this.#visit }
   /** The saved view as this board has last seen it. */
   seen(): BoardView { return this.#seen?.view ?? ALL }
   /** Settles what both have changed: theirs is taken over, or mine stays and is written when the person keeps the view. */
