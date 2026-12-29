@@ -76,7 +76,8 @@ export async function readable({ rows, eye, today, say, comments }: Reading) {
       if (section) groupRows.push(closeFence(section).split(/\r?\n/).map(line => "  " + line).join("\n"));
     }
   }
-  const parts = ["# " + say({ en: "Tasks", zh: "任务" })];
+  const parts: string[] = [];
+  if (!groups.size) parts.push(say({ en: "No open tasks.", zh: "暂无未完成的任务。" }));
   for (const [heading, lines] of groups) parts.push("## " + plain(heading), ...lines);
   if (done.length) parts.push("## " + say({ en: "Finished in the last 30 days", zh: "最近 30 天完成" }), ...done.map(title => "- **" + plain(title) + "**"));
   return parts.join("\n\n");

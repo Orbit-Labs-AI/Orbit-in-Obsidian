@@ -1,5 +1,6 @@
+import { fileRegister, type FileRegister } from "./document.ts";
 import { noteRegions } from "./docmodel.ts";
-import { at as boxAt, noteOperations } from "./task-notes.ts";
+import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, replacePage, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
@@ -422,7 +423,7 @@ export const getTask = operation({
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
     facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])) })),
     tags: page(text(100)), assignees: page(assignee), subtasks: page(line), waiting: page(waiting), dependents: page(line), related: page(tie),
-    files: page(shape({ key: file, name: text(300) })),
+    files: page(shape({ key: file, name: text(1_100) })),
 
     threads: page(shape({ key: key("thread"), open: flag() })), runs: page(shape({ key: key("run"), state: one(["working", "waiting", "failed", "ended"]) })),
     people: orNull(shape({ askedBy: orNull(person), acceptor: person, editing: one(["team", "participants", "asker"]) }, { zh: "个人空间里没有", en: "null in a personal workspace" })),
@@ -515,8 +516,16 @@ export const restored = event({ id: "task.restored", feature: "task.delete", nam
 export class TieSources {
   readonly #sources = new Map<string, TieSource>();
   readonly #changes = new Set<() => void>();
+  #register: FileRegister | undefined;
+  get register() { return this.#register; }
+  present(row: Task) { return !row.home || this.#register?.about(row.home.file).is !== "deleted"; }
 
   constructor(watch: Watch) {
+    watch.items(fileRegister, items => {
+      if (this.#register === items[0]?.code) return;
+      this.#register = items[0]?.code;
+      for (const changed of this.#changes) changed();
+    });
     watch.items(ties, items => {
       this.#sources.clear();
       for (const { data, code } of items) if (code) this.#sources.set(data.kind, code);
@@ -536,6 +545,7 @@ export class TieSources {
     const bind = () => {
       for (const stop of stops) stop();
       stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
+      if (this.#register) stops.push(this.#register.watch(refresh));
       refresh();
     };
     this.#changes.add(bind);
@@ -632,15 +642,20 @@ export const taskModule = contract({
 
   needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
-    updateTask, promoteCheckbox, ...noteOperations,
+    archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
+    listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, replacePage, restoreTask,
+    setAcceptor, setPermission, splitTask, submitTask, takeLine, updateTask, updateCheckbox, writeLine, writePage,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [
 
     beside, ties,
   ],
-  gives: [give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }), give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  gives: [
+    give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
+    command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
+  ],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },

@@ -29,6 +29,24 @@ async function setup() {
   return { one, me: orbit.me, file, rows, promote, at, now, outside };
 }
 
+test("an outside writer wins a race with promotion; the new words are not claimed by the task", { tags: ["task.minimal-rewrite"] }, async () => {
+  const { one, promote, now } = await setup();
+  const replacement = raw.replace("Proofread", "Other words");
+  let changed = false;
+  one.pages.meanwhile = (moment, file) => {
+    if (moment === "decided" && file === path && !changed) {
+      changed = true;
+      one.pages.files.set(path, replacement);
+    }
+  };
+  const { line, task } = await promote();
+  assert.equal(line, "changed");
+  assert.equal(now(), replacement);
+  assert.equal((await one.finish(one.orbit.me.call(writeLine, { task }))).line, "missing-id");
+  assert.equal(now(), replacement);
+  await one.close();
+});
+
 test("adding a day promotes once; the task and its children stay on the same line and a board tick is mirrored", { tags: ["task.checkbox", "task.hand-edit", "task.minimal-rewrite"] }, async () => {
   const { one, me, file, rows, promote, at, now } = await setup();
   const { task } = await promote();

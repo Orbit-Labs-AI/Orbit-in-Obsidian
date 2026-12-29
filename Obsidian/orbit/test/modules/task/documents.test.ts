@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
+import { createTask, getTask, listTasks, promoteCheckbox, tasks, TieSources } from "../../../src/contracts/task.ts";
+import { checkboxes, makeNoteTask, readSource } from "../../../src/contracts/task-notes.ts";
+import { filesChanged } from "../../../src/kernel/index.ts";
+import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
+import { Tasks } from "../../../src/modules/board/tasks.ts";
+import { Desk } from "../docmodel/desk.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { World } from "../../kit/world/world.ts";
+import { taskModules } from "./fixture.ts";
+
+class Team extends Desk {
+  override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Books" } }; }
+}
+
+const path = "Team/Guide.md", other = "New/Manual.md";
+async function setup(body: string) {
+  const bridge = createSignalBridge(), world = new World(), one = new Team(world, undefined, true, [...taskModules, bridge.module]);
+  one.pages.files.set(path, body);
+  await one.open();
+  await world.finish(one.orbit.part("host").start());
+  const me = one.orbit.me;
+  const ensure = async (path: string) => (await one.finish(me.call(ensureFile, { path }))).file;
+  const file = await ensure(path);
+  const taskOf = async () => (await one.finish(me.call(makeNoteTask, { file }))).task;
+  const all = () => one.finish(me.call(listTasks, {}));
+  return { one, bridge, world, me, file, ensure, taskOf, all };
+}
+
+test("a whole note keeps its properties and body, assigns only a line of names and owns its checklist", { tags: ["task.document-task", "task.note-assignment"] }, async () => {
+  for (const [names, expects] of [["@kai, @sam", ["gh-kai", "gh-sam"]], ["Ask @kai tomorrow", []]] as const) {
+    const body = "\ufeff---\r\nplace: Spain\r\n---\r\n\r\n" + names + "\r\n\r\n- [ ] Read\r\n";
+    const { one, file, me, taskOf } = await setup(body);
+    const key = await taskOf();
+    assert.equal(await taskOf(), key);
+    assert.equal(one.pages.files.get(path), body.replace("place: Spain", "orbit_kind: document-task\r\nplace: Spain"));
+    assert.deepEqual(me.get(tasks, key)?.assignees.map(one => one.person).sort(), expects);
+    const [box] = (await one.finish(me.call(checkboxes, { file }))).rows;
+    assert.equal(box?.parent, key);
+    const { task } = await one.finish(me.call(promoteCheckbox, { file, at: box!.at, priority: "high" }));
+    assert.equal(me.get(tasks, task)?.parent, key);
+    await one.close();
+  }
+});
+
+test("a second device gets the same whole-note task and key, including after a restart", { tags: ["task.document-task", "task.documents-follow"] }, async () => {
+  const { one, world, file, taskOf } = await setup("Instructions.\n");
+  const task = await taskOf(), hub = new Hub(world);
+  const other = new Team(world, undefined, true, taskModules);
+  other.pages.files.set(path, one.pages.files.get(path)!);
+  await other.open();
+  for (const device of [one, other]) await world.finish(hub.meet(device, "sync"));
+  await other.close();
+  await other.open();
+  const me = other.orbit.me;
+  const after = await other.finish(me.call(makeNoteTask, { file }));
+  assert.equal(after.task, task);
+  assert.equal((await other.finish(me.call(listTasks, {}))).tasks.length, 1);
+  assert.equal(other.pages.files.get(path), one.pages.files.get(path));
+  await one.close();
+  await other.close();
+});
+
+test("ordered files and a note task follow a rename, never the new occupant; deleting and restoring follows the register", { tags: ["task.documents", "task.documents-follow", "task.follows-page"] }, async () => {
+  const { one, bridge, world, me, file, ensure, taskOf, all } = await setup("Words\n");
+  const key = await taskOf();
+  const ties = new TieSources(me);
+  const board = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: "here", workspace: "team", today: "2026-12-29", ties });
+  const pages = one.pages.files;
+  pages.set("cover.png", "image");
+  const cover = await ensure("cover.png");
+  const { tasks: [linked] } = await one.finish(me.call(createTask, { title: "Linked", files: [cover, file] }));
+  const origin = { is: "other" as const };
+  const words = pages.get(path)!;
+  pages.set(other, words);
+  pages.delete(path);
+  bridge.emit(filesChanged, { files: [], moved: [{ from: path, to: other, folder: false, origin }] });
+  await world.run();
+  pages.set(path, "Replacement");
+  const replacement = await ensure(path);
+  assert.notEqual(file, replacement);
+  assert.equal((await one.finish(me.call(readSource, { task: key }))).path, other);
+  const profile = await one.finish(me.call(getTask, { task: linked! }));
+  assert.deepEqual(profile.files.rows.map(row => row.name), ["cover.png", other]);
+  pages.delete(other);
+  bridge.emit(filesChanged, { files: [{ path: other, is: "deleted", origin }], moved: [] });
+  await world.run();
+  assert.equal(me.get(registeredFiles, file)?.gone, true);
+  assert.deepEqual((await all()).tasks.map(row => row.key), [linked]);
+  assert.deepEqual(board().items.map(row => row.key), [linked]);
+  await assert.rejects(one.finish(me.call(getTask, { task: key })), { code: "missing" });
+  pages.set(other, words);
+  bridge.emit(filesChanged, { files: [{ path: other, is: "created", origin }], moved: [] });
+  await world.run();
+  assert.equal(await ensure(other), file);
+  assert.equal((await all()).tasks.length, 2);
+  assert.equal(board().items.length, 2);
+  await one.close();
+});

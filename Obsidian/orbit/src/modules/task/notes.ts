@@ -1,4 +1,5 @@
 import { managedNotes, type ManagedNotes } from "../../contracts/docmodel.ts";
+import { registerChanged } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
 import { tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
 import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
@@ -30,14 +31,16 @@ export function notes(work: Work): Actions {
     });
   };
   context.items(managedNotes, items => {
+    const prior = provider;
     provider = items[0];
     listed.resolve();
-    if (hasTasks) changed();
+    if (hasTasks && provider?.code !== prior?.code) changed();
   });
   context.live(tasks, {}, rows => {
     if (hasTasks || rows.length) changed();
     hasTasks = rows.length > 0;
   });
+  context.hear(registerChanged, () => { if (hasTasks) changed(); });
   context.live(projects, {}, () => { if (hasTasks) changed(); });
   let stops: Stop[] = [];
   const stop = () => { for (const end of stops) end(); stops = []; };
@@ -51,9 +54,9 @@ export function notes(work: Work): Actions {
     if (hasTasks) changed();
   };
   async function publish(turn: Turn, review?: string) {
-    const notes = await open(), started = generation;
-    const body = await readable({
-      rows: turn.all(tasks), today: work.today, eye: turn, say: words => context.say(words),
+    const notes = await open();
+    const compose = () => readable({
+      rows: work.rows(turn), today: work.today, eye: turn, say: words => context.say(words),
       comments: async keys => {
         const all = new Map<TaskKey, string>();
         for (const source of work.beside) {
@@ -62,6 +65,8 @@ export function notes(work: Work): Actions {
         return all;
       },
     });
+    let started = generation, body = await compose();
+    if (started !== generation) { started = generation; body = await compose(); }
     const check = () => {
       if (started !== generation) throw new Refusal("changed", { en: "Tasks changed while the page was being prepared.", zh: "生成任务页期间任务已有变化。" });
     };

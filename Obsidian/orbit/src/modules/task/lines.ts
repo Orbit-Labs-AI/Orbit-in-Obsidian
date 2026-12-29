@@ -98,7 +98,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>): Actions {
     promoteCheckbox: { async run({ file, at, due, priority, assignees, subtasks }, turn) {
       const source = await (await open()).read({ file }, turn), box = plain(source.text, at);
       if (box.id || box.unclear.length || box.ticked || !box.title || part(box).length > 2_000) throw different();
-      const parent = box.parent ?? [...turn.all(tasks)].find(row => row.home?.as === "note" && work.register?.same(row.home.file, file))?.key;
+      const parent = box.parent ?? work.noteTask(turn, file)?.key;
       const people = assignees ?? (solo ? [] : box.names.map(login => ({ to: "person" as const, person: "gh-" + login })));
       if (!parent && !subtasks?.length && !people.length && !(due || box.due) && (priority ?? box.priority) === "none")
         throw new Refusal("plain", { en: "Choose a day, priority, assignee or subtask first.", zh: "请先设置日期、优先级、负责人或子任务。" });

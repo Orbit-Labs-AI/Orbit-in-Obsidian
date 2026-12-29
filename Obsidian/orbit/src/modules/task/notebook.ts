@@ -1,14 +1,16 @@
 import { getBlocks, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { registeredFiles, registerChanged } from "../../contracts/document.ts";
 import { pageChanged } from "../../contracts/services.ts";
-import { tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
+import { createTask, tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
 import type { listCheckboxes } from "../../contracts/task-notes.ts";
 import { filesChanged, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
+import { parse } from "../../shared/markdown/parser.ts";
+import { readNote } from "./old/note.ts";
 import { boxes, change, different, hasSigns, plain } from "./checkbox.ts";
 import { path as readable } from "./readable.ts";
 import type { Work } from "./work.ts";
 
-type Actions = Pick<Implementation<typeof taskModule>["operations"], "checkboxes" | "listCheckboxes" | "updateCheckbox">;
+type Actions = Pick<Implementation<typeof taskModule>["operations"], "makeNoteTask" | "checkboxes" | "listCheckboxes" | "updateCheckbox">;
 type Row = Of<typeof listCheckboxes.output>["rows"][number];
 type Turn = Speaker & Eye;
 
@@ -49,10 +51,38 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
         if (cost <= 2_000_000) { cache.set(file, entries); weight += cost; }
       }
     }
-    return entries.filter(entry => !marked || hasSigns(entry)).map(entry =>
-      entry.parent && !turn.get(tasks, entry.parent) ? { ...entry, parent: null } : entry);
+    const note = work.noteTask(turn, file)?.key ?? null;
+    return entries.filter(entry => !marked || hasSigns(entry)).map(entry => ({
+      ...entry, parent: entry.parent ? turn.get(tasks, entry.parent) ? entry.parent : null : note,
+    }));
   }
   return {
+    makeNoteTask: { async run({ file }, turn) {
+      const notes = await open(), page = await notes.read({ file }, turn);
+      const existing = work.noteTask(turn, file);
+      if (existing) return { task: existing.key };
+      const { properties } = parse(page.text), start = properties?.body.from ?? 0;
+      if (page.path === readable || !properties && /^---[ \t]*\n/.test(page.text)) throw different();
+      const given = properties?.keys.some(one => one.key.toLowerCase() === "orbit_kind");
+      const insert = given ? "" : properties ? "orbit_kind: document-task\n" : "---\norbit_kind: document-task\n---\n";
+      const next = page.text.slice(0, start) + insert + page.text.slice(start);
+      const read = readNote(page.path, next, "team"), first = read.tasks[0];
+      if (first?.kind !== "document" || read.tasks.length !== 1 || read.remarks.some(one => one.is === "damaged" || one.field === "permission" || one.field === "assignees")) throw different();
+      const input = {
+        title: first.title, home: { file, as: "note" as const, at: "", words: first.title },
+        ...(context.workspace.kind === "team" && { assignees: first.assignees.map(login => ({ to: "person" as const, person: "gh-" + login })) }),
+      };
+      await turn.call(createTask, input, { dry: true });
+      if (insert) await notes.write({
+        file, module: "task", key: turn.key, undo: "own step",
+        make({ text }) {
+          if (text !== page.text) throw different();
+          return [{ from: start, to: start, insert }];
+        },
+      }, turn);
+      const { out } = await turn.call(createTask, input, { key: "document-task:" + (work.register?.canonical(file) ?? file) });
+      return { task: out.tasks[0]! };
+    } },
     checkboxes: { async run({ file, marked, after = 0 }, turn) {
       const all = await rows(file, turn, marked, true);
       const page = all.slice(after, after + 100).map(({ file: _, ...row }) => row);

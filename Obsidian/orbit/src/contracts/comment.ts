@@ -334,7 +334,6 @@ export const commentModule = contract({
   operations: { createComment, deleteComment, deleteThread, openThread, openNew, reopenThread, replyTo, resolveThread, restoreComment, restoreThread },
   events: [deleted, restored],
   gives: [
-    give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: {} }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
@@ -348,6 +347,7 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
+    give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: {} }),
     commentWindowDialog,
   ],
   labels: {
