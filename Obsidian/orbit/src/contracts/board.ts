@@ -3,7 +3,7 @@ import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } f
 import { kinds as componentKinds } from "./component.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
 import { oldKinds, oldWriter } from "./old-records.ts"
-import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
+import { cardLines, GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskFields, taskModule, tasks, updateTask } from "./task.ts"
@@ -556,6 +556,7 @@ export const boardModule = contract({
   points: [kinds, boardLayouts, boardPage],
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
+    give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
     boardLink,
     boardMain,
     give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),

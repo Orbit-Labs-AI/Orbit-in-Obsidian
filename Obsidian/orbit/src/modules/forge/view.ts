@@ -1,6 +1,7 @@
 import { amongOf, openItem } from "../../contracts/detail.ts";
-import { changed, connectGitHub, openGitHub, type Item, type Reading } from "../../contracts/forge.ts";
+import { changed, connectGitHub, openGitHub, retryConnection, type Item, type Problem, type Reading } from "../../contracts/forge.ts";
 import { createIssue, getRepository, refusals } from "../../contracts/forge-act.ts";
+import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
@@ -10,7 +11,7 @@ import {
 } from "../../ui/index.ts";
 import { itemKey, newPullUrl, projectForFolder, select, urlOf } from "./display.ts";
 import {
-  actions, ageOf, detail, lastProject, mark, observe, showBody, status, visible, words,
+  actions, ageOf, detail, lastProject, mark, observe, reasons, showBody, status, visible, words,
 } from "./item/page.ts";
 import { keyOf } from "./once.ts";
 import { createPublishedTab } from "./publish/published.ts";
@@ -30,6 +31,8 @@ interface StoredPrefs {
 }
 
 const extra = {
+  openIdentity: ["打开身份状态", "Open identity status"],
+  waitingIdentity: ["正在等待仓库身份核验就绪，完成前不会连接 GitHub。", "Waiting for verified vault identity before connecting to GitHub."],
   newIssue: ["新建议题", "New issue"],
   newPull: ["新建拉取请求", "New pull request"],
   issueTitle: ["标题", "Title"],
@@ -133,7 +136,6 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
   mount(screen, stay, surface => {
     const { life, ground } = surface;
     surface.title(words.github);
-    void session.opened();
     const all = surface.live<Project>(projects, { where: (row: Project) => !row.archived });
     const parsed = openGitHub.input.check(screen.input ?? {});
     const place = lastProject(ctx);
@@ -214,10 +216,33 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       savePrefs();
     });
 
-    stay.on(changed, ({ reset, repository: changedRepo }) => {
+    const waitingIdentity = state(session.identityGate().waiting);
+    const problemKind = state<Problem | null>(null);
+    const tryAutoConnect = () => {
+      if (session.identityGate().waiting) return;
+      void session.opened().then(result => {
+        if (life.signal.aborted) return;
+        if ("problem" in result && result.problem !== "signed-out") {
+          problemKind.value = result.problem;
+          error.value = reasons[result.problem];
+        } else {
+          problemKind.value = null;
+        }
+      });
+    };
+    stay.on(identityChanged, () => {
+      const wasWaiting = waitingIdentity.peek();
+      const nowWaiting = session.identityGate().waiting;
+      waitingIdentity.value = nowWaiting;
+      if (wasWaiting && !nowWaiting) tryAutoConnect();
+    });
+    stay.on(changed, ({ reset, repository: changedRepo, problem }) => {
       if (reset && !changedRepo) { search.value = ""; health.value = null; }
       else if (changedRepo && changedRepo.toLowerCase() === repo.peek().toLowerCase()) void loadHealth(repo.peek(), "open");
+      if (problem && problem !== "signed-out") problemKind.value = problem;
+      else if (session.login) { problemKind.value = null; error.value = null; }
     });
+    tryAutoConnect();
 
     const refreshAll = async () => {
       if (tab.peek() === "published") {
@@ -229,7 +254,13 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
 
     const disconnect = async ({ event }: From) => {
       error.value = null;
-      await session.change(null, stay, screen.pressed(event));
+      await session.disconnect(stay, screen.pressed(event));
+    };
+
+    const retryNow = async () => {
+      const { out } = await stay.call(retryConnection, { now: true });
+      if (out.status === "connected") { error.value = null; problemKind.value = null; }
+      else error.value = [out.guidance.zh, out.guidance.en];
     };
 
     const add = async () => {
@@ -351,13 +382,22 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
         news: !calm ? told : null,
         foot: (healthStrip || (calm && told)) ? h(FootLine, {}, healthStrip, calm ? told : null) : null,
       },
-      error.value && h(AlertBar, { text: error.value, tone: "warn" }),
+      waitingIdentity.value && h(AlertBar, {
+        text: extra.waitingIdentity,
+        tone: "warn",
+        exits: [{ label: extra.openIdentity, onPress: () => stay.call(openIdentity, {}) }],
+      }),
+      !waitingIdentity.value && error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : activeTab === "published" ? publishedTab.draw() : [
         (!name || adding.value) && [
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
           h(Button, { label: words.add, icon: "plus", onPress: add }),
         ],
-        !!name && !login && reading && h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        !waitingIdentity.value && !!name && !login && reading && [
+          (problemKind.value === "offline" || problemKind.value === "failed" || problemKind.value === "limited") &&
+            h(Button, { label: words.retry, icon: "refresh-cw", onPress: retryNow }),
+          h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        ],
         !!name && !reading && h(LoadingState, {}),
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,

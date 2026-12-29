@@ -82,6 +82,10 @@ describe("diagram full-view shared dialog", () => {
 
       const bar = dialog.querySelector(".orbit-diagrams-zoombar") as HTMLElement | null;
       assert.ok(bar);
+      const barLabel = bar.querySelector(".orbit-sr-only") as HTMLElement | null;
+      assert.equal(bar.getAttribute("role"), "toolbar");
+      assert.equal(bar.getAttribute("aria-labelledby"), barLabel?.id);
+      assert.equal(barLabel?.textContent, "Diagram controls");
       const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button")], [zoomOut, shown, zoomIn, copy, save] = buttons;
       assert.deepEqual(buttons.map(b => b.querySelector("svg")?.getAttribute("data-icon") ?? null), [FULL_VIEW_ICONS.zoomOut, null, FULL_VIEW_ICONS.zoomIn, FULL_VIEW_ICONS.copy, FULL_VIEW_ICONS.save]);
       const percent = async () => { await new Promise(r => setImmediate(r)); env.flushFrames(); return shown!.textContent?.trim(); };
@@ -172,6 +176,7 @@ describe("diagram full-view shared dialog", () => {
       (env.host.language as { value: "zh" | "en" }).value = "zh";
       await new Promise(r => setImmediate(r));
       assert.deepEqual([zoomOut, zoomIn, copy, save].map(one => one!.textContent?.trim()), ["缩小", "放大", "复制图片", "保存图片"]);
+      assert.equal(barLabel?.textContent, "示意图控件");
 
       assert.equal(env.pressKey("Escape"), true);
       if (layer.open) assert.equal(env.pressKey("Escape"), true);
