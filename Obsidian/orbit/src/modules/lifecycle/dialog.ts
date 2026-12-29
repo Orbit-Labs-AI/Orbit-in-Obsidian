@@ -1,4 +1,4 @@
-import { archiveNote, deleteNote, impact, restoreNote, result } from "../../contracts/lifecycle.ts";
+import { actions, archiveNote, deleteNote, impact, restoreNote, result } from "../../contracts/lifecycle.ts";
 import type { Action } from "../../contracts/reference.ts";
 import { Refusal, undo, type Of, type Screen, type Stay } from "../../kernel/index.ts";
 import {
@@ -11,98 +11,70 @@ type Item = Plan["records"][number] | (NonNullable<Plan["attachments"]>[number] 
 type Choice = Item & { readonly take: State<boolean>; readonly fresh: boolean };
 const keyOf = (item: Item) => "id" in item ? `record:${item.id}` : `attachment:${item.path}`;
 
-const kinds: Readonly<Record<string, { readonly counts: readonly [zh: string, one: string, many: string]; readonly all: Words }>> = {
-  task: { counts: ["个任务", "task", "tasks"], all: ["任务", "tasks"] },
-  comment: { counts: ["条讨论", "discussion", "discussions"], all: ["讨论", "discussions"] },
-  decision: { counts: ["个决策", "decision", "decisions"], all: ["决策", "decisions"] },
-  review: { counts: ["次审阅", "review", "reviews"], all: ["审阅", "reviews"] },
-  project: { counts: ["个项目", "project", "projects"], all: ["项目", "projects"] },
-  message: { counts: ["条消息", "message", "messages"], all: ["消息", "messages"] },
-  card: { counts: ["张卡片", "card", "cards"], all: ["卡片", "cards"] },
-  citation: { counts: ["条引用", "citation", "citations"], all: ["引用", "citations"] },
-  attachments: { counts: ["个附件", "attachment", "attachments"], all: ["附件", "attachments"] },
+const kinds: Readonly<Record<string, readonly [measure: string, zh: string, en: string]>> = {
+  task: ["个", "任务", "task"], comment: ["条", "讨论", "discussion"], decision: ["个", "决策", "decision"],
+  review: ["次", "审阅", "review"], project: ["个", "项目", "project"], message: ["条", "消息", "message"],
+  card: ["张", "卡片", "card"], citation: ["条", "引用", "citation"], attachments: ["个", "附件", "attachment"],
 };
-const other: (typeof kinds)[string] = { counts: ["项内容", "item", "items"], all: ["其他内容", "other items"] };
-const kindOf = (id: string) => kinds[id] ?? other;
-const together = (words: readonly Words[]): Words => {
-  const last = words.at(-1)?.[1] ?? "", before = words.slice(0, -1).map(([, en]) => en);
-  return [words.map(([zh]) => zh).join("、"), before.length ? `${before.join(", ")} and ${last}` : last];
-};
-const amount = (rows: readonly Item[]) => together([...Map.groupBy(rows, ({ module }) => module)].map(([module, { length }]) => counted(length, ...kindOf(module).counts)));
-const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+const together = (items: readonly Words[]): Words => [items.map(([zh]) => zh).join("、"), items.map(([, en]) => en).join(", ")];
+const amount = (rows: readonly Item[]) => together([...Map.groupBy(rows, row => row.module)].map(([id, group]) => {
+  const [unit, zh, en] = kinds[id] ?? ["项", "内容", "item"];
+  return counted(group.length, unit + zh, en, en + "s");
+}));
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-const MOST = 56;
-function shortName(name: string) {
-  let wide = 0, end = 0;
+function shortName(path: string) {
+  const name = nameOf(path);
+  let width = 0, end = 0;
   for (const letter of name) {
-    wide += /[\u1100-\uffff]/.test(letter) ? 2 : 1;
-    if (wide > MOST) return name.slice(0, end).replace(/\s+\S{0,14}$/, "").replace(/[\s\p{P}]+$/u, "") + "…";
+    width += /[\u1100-\uffff]/.test(letter) ? 2 : 1;
+    if (width > 56) return name.slice(0, end).trimEnd() + "…";
     end += letter.length;
   }
   return name;
 }
 
-const says = {
-  archive: {
-    title: ["归档“{name}”", "Archive “{name}”"], act: ["归档", "Archive"],
-    done: ["已归档到“{to}”。", "Archived to {to}."], doneWith: ["已归档到“{to}”，连同 {what}。", "Archived to {to} with {what}."],
-    changed: ["笔记在确认后又有更改，因此未移动。", "The note changed after you confirmed, so it was not moved."],
-    half: ["{problem}{what}已归档。", "{problem} {what} went to the archive."],
-  },
-  delete: {
-    title: ["删除“{name}”", "Delete “{name}”"], act: ["删除", "Delete"],
-    done: ["已删除“{name}”。", "Deleted “{name}”."], doneWith: ["已删除“{name}”，连同 {what}。", "Deleted “{name}” with {what}."],
-    changed: ["笔记在确认后又有更改，因此未删除。", "The note changed after you confirmed, so it was not deleted."],
-    half: ["{problem}{what}已删除。", "{problem} Also deleted: {what}."],
-  },
-  restore: { title: ["恢复“{name}”", "Restore “{name}”"], act: ["恢复", "Restore"] },
-} as const satisfies Record<Action, Record<string, Words>>;
 const words = {
+  title: ["{action}“{name}”", "{action} “{name}”"],
+  archived: ["已归档到“{to}”。", "Archived to {to}."], deleted: ["已删除“{name}”。", "Deleted “{name}”."],
+  archivedWith: ["已归档到“{to}”，连同 {what}。", "Archived to {to} with {what}."],
+  deletedWith: ["已删除“{name}”，连同 {what}。", "Deleted “{name}” with {what}."],
+  changed: ["确认后笔记有变，操作已停止。", "The note changed after confirmation. Orbit stopped."],
+  halfArchive: ["{problem}{what}已归档。", "{problem} Archived: {what}."],
+  halfDelete: ["{problem}{what}已删除。", "{problem} Deleted: {what}."],
+  selection: ["{items}（共 {files}）", "{items} ({files})"],
+  archive: ["归档文件夹", "the archive"], original: ["原位置", "their original locations"],
   move: ["将 {note} 移至 {to}。", "Move {note} to {to}."],
-  rename: ["已有同名笔记，{note} 将改名并移至 {to}。", "A note with this name already exists. Rename and move {note} to {to}."],
+  rename: ["已有同名笔记，{note} 将改名并移至 {to}。", "Name taken. Rename and move {note} to {to}."],
   restore: ["将 {note} 恢复到 {to}。", "Restore {note} to {to}."],
   remove: ["删除 {note}（{dest}）。", "Delete {note} ({dest})."],
-  moveMany: ["将 {items}（共 {files}）移至归档。", "Move {items} ({files}) to the archive."],
-  restoreMany: ["将 {items}（共 {files}）恢复到原位置。", "Restore {items} ({files}) to their original locations."],
-  removeMany: ["删除 {items}（共 {files}，{dest}）。", "Delete {items} ({files}, {dest})."],
   system: ["系统回收站", "the system trash"], gone: ["永久删除", "permanent deletion"], vault: ["仓库的 .trash 文件夹", "the vault’s .trash folder"],
-  trash: ["删除的记录在所有设备上隐藏，但仍保留在日志和 Git 历史中。本机会保留文件副本 30 天。", "Deleted records are hidden on all devices but stay in the log and in Git history. This device keeps a copy of the files for 30 days."],
-  uncopied: ["其中 {files} 超过 20 MB，本机不会保留副本，只能从仓库的 .trash 文件夹找回。", "For {files} over 20 MB, this device will not keep a copy. Recover them from the vault’s .trash folder."],
+  trash: ["删除的记录在所有设备上隐藏，但仍保留在日志和 Git 历史中。本机会保留文件副本 30 天。", "Records disappear on all devices but stay in the log and Git history. File copies stay here for 30 days."],
+  uncertain: ["按 Obsidian 的删除设置处理，无法确认是否可恢复", "Obsidian’s deletion setting; recovery is not guaranteed"],
+  uncopied: ["删除的记录会在所有设备上隐藏。本机无法为 {count} 个文件保留副本，撤销无法恢复这些文件。", "Deleted records are hidden on all devices. Files without a local copy: {count}. Undo cannot restore them."],
   links: ["另有 {notes} 链接到这里，链接保持不变。", "Links here from {notes} will not change."],
-  unknown: ["无法核实以下内容，已保留在原处：{items}。", "Orbit could not check these items, so they stay where they are: {items}."],
+  unknown: ["无法核实以下内容，已保留在原处：{items}。", "Unchecked items stay in place: {items}."],
   more: ["随它一起处理的内容", "What goes with it"],
   along: ["连同 {what}", "With {what}"], some: ["连同 {what}，保留 {n} 项", "With {what}, {n} left out"], none: ["不包含关联内容", "Without related items"],
   all: ["全选关联内容", "Select all linked items"], stays: ["保留在原处：{what}", "Staying here: {what}"],
   fresh: ["新增", "New since the last preview"], alongTasks: ["随行子任务：{items}", "Included subtasks: {items}"],
-  newTasks: ["新增。随行子任务：{items}", "New since the last preview. Included subtasks: {items}"],
+  newTasks: ["新增。随行子任务：{items}", "New. Included subtasks: {items}"],
   waits: ["文件正被占用，正在重试。", "The file is in use. Trying again."],
-  renewed: ["内容有变化。预览已更新，新增条目已标出，请重新核对。", "The preview changed. Check it again before confirming. New items are marked."],
+  renewed: ["内容有变化。预览已更新，新增条目已标出，请重新核对。", "Review the updated preview. New items are marked."],
   failed: ["操作失败，请重试。", "Could not complete this action. Please try again."],
-  blocked: ["Obsidian 无法修改此文件，它可能正被其他程序占用，或没有写入权限。", "Obsidian cannot change this file. Another program may be using it, or it is write-protected."],
+  blocked: ["无法修改文件，请检查占用情况和写入权限。", "Check whether the file is in use or write-protected."],
   again: ["再试一次", "Try again"], back: ["恢复 {what}", "Restore {what}"], restored: ["已恢复 {what}。", "Restored {what}."],
   cancel: ["取消", "Cancel"], close: ["关闭", "Close"],
 } as const satisfies Record<string, Words>;
 
-function targetsOf(input: unknown): { readonly path?: string; readonly paths?: readonly string[] } {
-  const raw = (input ?? {}) as { readonly path?: string; readonly paths?: readonly string[] };
-  if (raw.paths?.length) return { paths: raw.paths };
-  if (raw.path) return { path: raw.path };
-  return {};
-}
-
-const files = (n: number) => counted(n, "个文件", "file", "files");
-function summarySentence(action: Action, plan: Plan) {
-  const first = plan.roots[0]!, single = plan.roots.length === 1 && !first.folder;
-  const dest = plan.goes === "system" ? words.system : plan.goes === "gone" ? words.gone : words.vault;
-  if (single) {
-    const note = asWritten(first.path), to = asWritten(first.destination);
-    if (action === "delete") return sentence(words.remove, { note, dest });
-    if (action === "restore") return sentence(words.restore, { note, to });
-    return sentence(nameOf(first.path) === nameOf(first.destination) ? words.move : words.rename, { note, to });
-  }
-  const counts = { items: counted(plan.roots.length, "项", "item", "items"), files: files(plan.roots.reduce((sum, root) => sum + root.files, 0)) };
-  if (action === "delete") return sentence(words.removeMany, { ...counts, dest });
-  return sentence(action === "restore" ? words.restoreMany : words.moveMany, counts);
+function summarySentence(action: Action, { roots, goes }: Plan) {
+  const first = roots[0]!, single = roots.length === 1 && !first.folder;
+  const note = single ? asWritten(first.path) : fill(words.selection, {
+    items: counted(roots.length, "项", "item", "items"),
+    files: counted(roots.reduce((sum, root) => sum + root.files, 0), "个文件", "file", "files"),
+  });
+  if (action === "delete") return sentence(words.remove, { note, dest: goes === "system" || goes === "gone" || goes === "vault" ? words[goes] : words.uncertain });
+  const restoring = action === "restore", to = single ? asWritten(first.destination) : restoring ? words.original : words.archive;
+  return sentence(restoring ? words.restore : single && nameOf(first.path) !== nameOf(first.destination) ? words.rename : words.move, { note, to });
 }
 
 function checkbox(item: Choice) {
@@ -137,7 +109,9 @@ function linked(choices: readonly Choice[]): Fold[] {
 }
 
 export async function show(action: Action, screen: Screen, stay: Stay) {
-  const target = targetsOf(screen.input), say = says[action], deleting = action === "delete";
+  const input = screen.input as Of<typeof impact.input>;
+  const target = input?.paths?.length ? { paths: input.paths } : { path: input?.path };
+  const act = pair(actions.options[action]), deleting = action === "delete";
   const read = async (before?: readonly Choice[]) => {
     const previous = before && new Map(before.map(item => [keyOf(item), item.take.peek()]));
     const { out: plan } = await stay.call(impact, { ...target, action });
@@ -154,7 +128,8 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
 
   mount(screen, stay, surface => {
     const { ground } = surface, { roots } = current.peek().plan;
-    if (roots.length === 1) surface.title(fill(say.title, { name: shortName(nameOf(roots[0]!.path)) }));
+    const name = roots.length === 1 ? shortName(roots[0]!.path) : "";
+    if (name) surface.title(fill(words.title, { action: act, name }));
     const become = (ticket: string) => new Promise<Outcome>(done => {
       stay.answer(result, { ticket }, outcome => {
         waits.value = outcome.state === "retrying";
@@ -175,7 +150,7 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
         const op = deleting ? deleteNote : action === "restore" ? restoreNote : archiveNote;
         const { out } = await stay.call(op, {
           ...target, stamp: plan.stamp,
-          ...(keep.length ? { keep } : {}), ...(stayAtts.length ? { stay: stayAtts } : {}),
+          keep, stay: stayAtts,
         }, { expect: plan.expect, press: screen.pressed(event) });
         tickets = out.tickets;
       } catch (error) {
@@ -191,46 +166,43 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
       const ticket = tickets[0]!, outcome = await become(ticket);
       if (outcome.state !== "applied") { stuck.value = { outcome, taken: taken.filter(item => "id" in item) }; return; }
       screen.close();
-      const done = says[action];
-      toast(ground, { key: ticket, text: fill(taken.length ? done.doneWith : done.done, {
-        name: shortName(nameOf(plan.roots[0]!.path)), to: folderOf(outcome.destination), what: amount(taken),
-      }) });
+      const done = deleting ? (taken.length ? words.deletedWith : words.deleted) : (taken.length ? words.archivedWith : words.archived);
+      toast(ground, { key: ticket, text: fill(done, { name, to: outcome.destination, what: amount(taken) }) });
     };
     const again = async () => { current.value = await read(current.peek().choices); stuck.value = null; };
-    const bringBack = ({ outcome, taken }: NonNullable<typeof stuck.value>) => async ({ event }: From) => {
-      await stay.call(undo, { act: outcome.act }, { press: screen.pressed(event) });
-      screen.close();
-      toast(ground, { key: outcome.act, text: fill(words.restored, { what: amount(taken) }) });
-    };
-
+    const warn = (text: Words) => h(AlertBar, { tone: "warn", text });
+    const button = (label: Words, onPress: (from: From) => void, tone: "quiet" | "main" | "danger" = "quiet") =>
+      h(Button, { key: label[1], label, onPress, tone });
+    const leave = (label: Words) => button(label, () => screen.close());
     return () => {
       const { plan, choices } = current.value, trouble = stuck.value;
       if (trouble) {
-        const away = deleting ? says.delete : says.archive;
-        const { outcome, taken } = trouble, what = amount(taken), problem: Words = outcome.state === "changed" ? away.changed : words.blocked;
+        const { outcome, taken } = trouble, what = amount(taken), problem = outcome.state === "changed" ? words.changed : words.blocked;
         return [
-          h(AlertBar, { tone: "warn", text: taken.length ? fill(away.half, { problem, what }) : problem }),
-          h(ActionRow, { label: say.act, end: [
-            taken.length > 0 && h(Button, { key: "back", label: fill(words.back, { what }), onPress: bringBack(trouble) }),
-            h(Button, { key: "close", label: words.close, onPress: () => screen.close() }),
-            h(Button, { key: "again", label: words.again, tone: "main", onPress: again }),
+          warn(taken.length ? fill(deleting ? words.halfDelete : words.halfArchive, { problem, what }) : problem),
+          h(ActionRow, { label: act, end: [
+            taken.length > 0 && button(fill(words.back, { what }), async ({ event }) => {
+              await stay.call(undo, { act: outcome.act }, { press: screen.pressed(event) });
+              screen.close();
+              toast(ground, { key: outcome.act, text: fill(words.restored, { what }) });
+            }),
+            leave(words.close), button(words.again, again, "main"),
           ] }),
         ];
       }
-      const folds = linked(choices), unknown = plan.unknown.map(id => kinds[id]?.all ?? asWritten(id));
+      const folds = linked(choices);
       return [
         summarySentence(action, plan),
-        renewed.value && h(AlertBar, { tone: "warn", text: words.renewed }),
-        deleting && h(AlertBar, { tone: "warn", text: words.trash }),
-        !!plan.uncopied && h(AlertBar, { tone: "warn", text: fill(words.uncopied, { files: files(plan.uncopied) }) }),
-        unknown.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.unknown, { items: together(unknown) }) }),
+        renewed.value && warn(words.renewed),
+        deleting && warn(plan.uncopied ? fill(words.uncopied, { count: plan.uncopied }) : words.trash),
+        plan.unknown.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.unknown, { items: together(plan.unknown.map(id => {
+          const kind = kinds[id];
+          return kind ? [kind[1], kind[2] + "s"] : asWritten(id);
+        })) }) }),
         !!plan.links && sentence(words.links, { notes: counted(plan.links, "篇笔记", "other note", "other notes") }, "side"),
         folds.length > 0 && h(Disclosure, { label: words.more, place: `lifecycle.${action}`, folds }),
         waits.value && h(AlertBar, { text: words.waits }),
-        h(ActionRow, { label: say.act, end: [
-          h(Button, { key: "cancel", label: words.cancel, onPress: () => screen.close() }),
-          h(Button, { key: "go", label: say.act, tone: deleting ? "danger" : "main", onPress: go }),
-        ] }),
+        h(ActionRow, { label: act, end: [leave(words.cancel), button(act, go, deleting ? "danger" : "main")] }),
       ];
     };
   });
