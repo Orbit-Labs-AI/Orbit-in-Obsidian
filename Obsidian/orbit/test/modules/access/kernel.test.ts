@@ -248,10 +248,11 @@ test("only access guards, and each shared collection is accounted for by its own
   }
   assert.deepEqual(unguarded.sort(), [
     "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.selections",
-    "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot", "editor.drafts",
-    "export.memory", "identity.devices", "identity.known", "inbox.clock", "inbox.marks", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
+    "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.known",
+    "inbox.clock", "inbox.marks", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "ops.questions", "project.projects", "review.reviews", "review.texts",
+    "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
 });
