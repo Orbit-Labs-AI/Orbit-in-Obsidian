@@ -34,7 +34,7 @@ export class WorkingCopy {
     if (entries.some(name => operation.test(name))) throw new Trouble("unfinished");
     const paths = [join(folder, "HEAD"), join(folder, "index"), join(folder, "config.worktree"),
       join(common, "config"), join(common, "packed-refs"), join(common, "refs/heads", this.#branch)];
-    return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s => String(s.ctimeNs), error => {
+    return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s => path === join(folder, "index") ? s.ino + ":" + s.mtimeNs : String(s.ctimeNs), error => {
       if (error.code !== "ENOENT") throw error;
       return "-";
     })))).join("/");

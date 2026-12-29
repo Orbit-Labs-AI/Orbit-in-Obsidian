@@ -12,6 +12,22 @@ const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1) => n
   child.once("exit", (_, signal) => resolve(signal));
 });
 
+for (const boundary of ["planned", "displaced", "installed", "indexed"]) {
+  test("restart recovers a kill at " + boundary + " without a person intervening", { tags: ["sync.exact-commit"], skip: process.platform === "win32" }, async t => {
+    const s = await shared(t, { "work.txt": "base" }), a = await s.add("A"), b = await s.add("B");
+    await Promise.all([a.now(), b.now()]);
+    await b.stop();
+    await a.write("work.txt", "peer");
+    await a.now();
+    assert.equal(await killed(b, boundary), "SIGKILL");
+    const again = await s.open("B");
+    assert.equal((await again.now()).phase, "settled");
+    assert.equal(await again.read("work.txt"), "peer");
+    assert.equal(await again.git("status", "--porcelain"), "");
+    assert.equal(await again.git("rev-parse", "HEAD"), await s.at(s.server, "rev-parse", "main"));
+  });
+}
+
 for (const step of ["displaced", "landed", "pushed"] as const) {
   test("an edit made after a kill at " + step + " survives reopening", { tags: ["sync.exact-commit"], skip: process.platform === "win32" }, async t => {
     const s = await shared(t, { "work.txt": "base" }), a = await s.add("A"), b = await s.add("B");
@@ -26,7 +42,9 @@ for (const step of ["displaced", "landed", "pushed"] as const) {
     const state = await again.now();
     assert.equal(await again.read("work.txt"), "later edit");
     if (step === "displaced") {
-      assert.equal(state.phase, "stopped");
+      assert.equal(state.phase, "settled");
+      assert.equal(again.carrier.place("work.txt")?.why, "uncertain");
+      assert.ok((await readdir(again.root)).some(name => name.includes("Orbit kept")));
       assert.equal(await s.there("work.txt"), "first edit");
     } else {
       assert.equal(state.phase, "settled");

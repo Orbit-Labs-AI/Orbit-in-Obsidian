@@ -53,6 +53,7 @@ export class GitCarrier implements Carrier, Transport {
   #pause: number = pauses.shortest;
   #asked = -Infinity;
   #failures = 0;
+  #busy = 0;
   #holds = 0;
   #round: Promise<void> = Promise.resolve();
 
@@ -124,7 +125,7 @@ export class GitCarrier implements Carrier, Transport {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(pauses.record, { all: true });
     }
-    if (neverMoves(path)) return;
+    if (neverMoves(path) === "hidden") return;
     if (folder) {
       this.#opened?.exchange.invalidate(path);
       this.#tell();
@@ -236,6 +237,8 @@ export class GitCarrier implements Carrier, Transport {
       if (news || ask) this.#asked = clock.now();
       this.#pause = news ? pauses.shortest : ask ? Math.min(this.#pause * 2, pauses.longest) : this.#pause;
       if (exchange.waiting && this.#soon === Infinity && this.#calm === Infinity) this.#arm(pauses.record);
+      if (![...exchange.held.values()].includes("busy")) this.#busy = 0;
+      else if (this.#busy < 3) this.#arm(500 * 2 ** this.#busy++);
       this.#show(this.#says(null));
     } catch (error) {
       if (signal.aborted) return;
