@@ -12,19 +12,25 @@ const stored = (value: string | null) => hand.until("the selected value is saved
 const settled = () => hand.until("the slip is visible", () => !document.getAnimations().some(animation =>
   animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity));
 const clearsGuide = () => hand.run(() => new Promise<boolean>(resolve => {
-  const find = () => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='popover'] button")]
-    .find(node => /^(Skip this guide|跳过引导)$/.test(node.innerText.trim()));
-  const first = find();
-  if (first) {
-    first.click();
-    setTimeout(() => resolve(true), 120);
-    return;
-  }
-  setTimeout(() => {
-    const later = find();
-    if (later) later.click();
-    setTimeout(() => resolve(Boolean(later)), 120);
-  }, 450);
+  const end = performance.now() + 2500;
+  const buttons = () => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='popover'] button")];
+  const look = () => {
+    const all = buttons();
+    const done = all.find(node => /^(Done|完成)$/.test((node.textContent ?? "").trim()));
+    if (done) {
+      done.click();
+      setTimeout(() => resolve(true), 120);
+      return;
+    }
+    const next = all.find(node => /^(Next|下一步)$/.test((node.textContent ?? "").trim()));
+    if (next) next.click();
+    if (performance.now() >= end) {
+      resolve(false);
+      return;
+    }
+    requestAnimationFrame(look);
+  };
+  look();
 }));
 try {
   await session.launch({ enableOrbit: true });
