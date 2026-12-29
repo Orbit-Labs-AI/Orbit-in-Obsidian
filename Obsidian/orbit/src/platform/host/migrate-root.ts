@@ -83,15 +83,33 @@ async function destination(access: Access, target: string) {
 }
 
 export function rootMigration(access: Access) {
+  const receiptPath = orbitFolder + marker;
+  async function receipted() { return await access.type(receiptPath) === "file"; }
+  async function rememberReceipt(collisions: readonly string[], warned: readonly string[], confirm: () => void) {
+    if (await receipted()) return;
+    const body = new TextEncoder().encode(JSON.stringify({ schema: 1, collisions, warned }) + "\n");
+    if (!await access.create(marker, body, confirm) && await access.type(receiptPath) !== "file") {
+      throw new Error("Orbit could not record the completed migration");
+    }
+  }
   async function previousLog(local: Local, path: string) {
-    if (!path.startsWith("log/") || !logChecksum(path) || (await local.read([marker])).has(marker)) return;
+    if (!path.startsWith("log/") || !logChecksum(path)) return;
+    if ((await local.read([marker])).has(marker) || await receipted()) return;
     const source = legacyOrbitFolder + path;
     if (await access.type(source) !== "file") return;
     return decode.decode(await access.read(source));
   }
   async function migrateRoot(local: Local, tell: Tell, confirm: () => void, canCopyPrivate: (target: string) => boolean | Promise<boolean>) {
     const progress = await local.read([marker, pages]);
-    if (progress.has(marker)) return;
+    if (progress.has(marker)) {
+      const saved = progress.get(marker);
+      const info = saved && typeof saved === "object" ? saved as { collisions?: unknown; warned?: unknown } : {};
+      const collisions = Array.isArray(info.collisions) ? info.collisions.filter((item): item is string => typeof item === "string") : [];
+      const warned = Array.isArray(info.warned) ? info.warned.filter((item): item is string => typeof item === "string") : [];
+      await rememberReceipt(collisions, warned, confirm);
+      return;
+    }
+    if (await receipted()) return;
     const done = progress.get(pages);
     const verified = new Set<string>(Array.isArray(done) ? done : []);
     const collisions: string[] = [], warned: string[] = [], unreadable: string[] = [];
@@ -143,6 +161,7 @@ export function rootMigration(access: Access) {
       await local.write(new Map([[pages, [...verified]]]));
       return;
     }
+    await rememberReceipt(collisions, warned, confirm);
     await local.write(new Map([[marker, { collisions, warned }]]), [pages]);
   }
   return { previousLog, migrateRoot };
