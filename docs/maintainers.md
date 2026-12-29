@@ -11,6 +11,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | --- | --- |
 | [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
 | [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
+| [Keep the team space healthy](guide/lead-care.md) | How do I update everybody, and repair what broke? |
 
 ## For maintainers
 
@@ -19,6 +20,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
 | [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
 | [Set something for everybody](guide/lead-settings.md) | How do I share settings, looks and plugins with the team, or lock them? |
+| [Keep the team space healthy](guide/lead-care.md) | How do I update everybody, and repair what broke? |
 
 ## Team guide pages
 
@@ -29,6 +31,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Talk with the others](guide/talk.md) | How do I reach somebody, and where do I read the answer? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
+| [Write in one vault](guide/together.md) | What happens when two of us change the same note, and why may I not edit this one? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 | [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
 | [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |

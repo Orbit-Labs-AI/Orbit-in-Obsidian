@@ -35,6 +35,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [开始使用 Orbit](guide/start.zh-CN.md) | 怎么安装，先试什么？ |
 | [按你的习惯设置 Orbit](guide/settings.zh-CN.md) | 怎么改变它的行为，停用不需要的功能？ |
 | [从旧版本换过来](guide/earlier.zh-CN.md) | 原来的任务、评论和设置会怎样？ |
+| [出了问题](guide/trouble.zh-CN.md) | 不对劲的时候怎么办？ |
 
 ## 写笔记
 
@@ -48,6 +49,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [引用文献](guide/cite.zh-CN.md) | 怎样正确引用一篇文献，并确认它确实存在？ |
 | [从模板开始写笔记](guide/templates.zh-CN.md) | 怎样不用每次都从头写同一类笔记？ |
 | [检查笔记](guide/check-note.zh-CN.md) | 这篇笔记有没有问题，怎样修好？ |
+| [整理笔记属性](guide/properties.zh-CN.md) | Orbit 会在笔记顶部写什么，旧属性怎样整理？ |
 | [导出 PDF、Word 或 Markdown](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
 
 ## 任务和决策

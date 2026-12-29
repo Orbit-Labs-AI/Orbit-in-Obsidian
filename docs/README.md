@@ -35,6 +35,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Start with Orbit](guide/start.md) | How do I install it, and what do I try first? |
 | [Make Orbit fit you](guide/settings.md) | How do I change how it behaves, and switch off what I don't need? |
 | [Come from an earlier Orbit](guide/earlier.md) | What becomes of my tasks, comments and settings? |
+| [When something is wrong](guide/trouble.md) | It doesn't do what it should: what now? |
 
 ## Write
 
@@ -48,6 +49,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Cite sources](guide/cite.md) | How do I cite a work correctly, and how do I know that it exists? |
 | [Begin notes from a template](guide/templates.md) | How do I stop writing the same kind of note from nothing? |
 | [Check a note](guide/check-note.md) | Is anything broken in this note, and how do I mend it? |
+| [Keep properties tidy](guide/properties.md) | What does Orbit write at the top of my notes, and how do I tidy old properties? |
 | [Make a PDF, Word or Markdown file](guide/export.md) | How do I turn a note into a good-looking file? |
 
 ## Tasks and decisions
