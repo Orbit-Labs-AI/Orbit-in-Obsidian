@@ -399,15 +399,19 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
   });
   t.after(() => world.dispose());
 
+  const vaultTarget = {
+    adapter: {
+      list: async () => ({ files: [...vaultWritten.keys()], folders: [] }),
+      exists: async (path: string) => vaultWritten.has(path),
+    },
+    createBinary: async (path: string, data: ArrayBuffer) => { vaultWritten.set(path, new Uint8Array(data)); },
+  };
   const place = createMarkdownPlace(
     async () => ({
       pickFolder: async () => dir,
       pickSavePath: async () => joinPath(dir, "港口.zip"),
     }),
-    {
-      getAbstractFileByPath: path => vaultWritten.has(path) ? {} : null,
-      createBinary: async (path, data) => { vaultWritten.set(path, new Uint8Array(data)); },
-    },
+    vaultTarget,
     archive,
   );
   const mod = new ExportModule(
@@ -506,14 +510,7 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
     execFileSync("unzip", ["-tq", joinPath(dir, "港口.zip")], { timeout: 5000 });
   }
 
-  const mobilePlace = createMarkdownPlace(
-    async () => null,
-    {
-      getAbstractFileByPath: path => vaultWritten.has(path) ? {} : null,
-      createBinary: async (path, data) => { vaultWritten.set(path, new Uint8Array(data)); },
-    },
-    archive,
-  );
+  const mobilePlace = createMarkdownPlace(async () => null, vaultTarget, archive);
   const mobileMod = new ExportModule(
     { ...world.adapter, availability: () => ({ available: false, reason: { zh: "手机", en: "phone" } }) },
     { ...world.word.adapter, isMobile: true },

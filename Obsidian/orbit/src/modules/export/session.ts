@@ -91,17 +91,17 @@ export class ExportSession {
     const key = derived(() => settingsKey(this.options.now.value));
     life.effect(() => { if (key.value !== this.printed.peek()?.key && this.#filled) return life.after(SETTLES_MS, () => { this.draw(); }); });
     life.effect(() => { this.#choose(); });
+    let lastMdKey: string | null = null;
     life.effect(() => {
       const { isWord, isMarkdown } = this;
+      const nextMd = isMarkdown ? this.#mdKey.value : null;
       this.failed.value = null;
       if (isWord && !this.look.peek()) this.draw();
-      if (isMarkdown && this.#mdBundledKey !== this.#mdKey.peek()) this.draw();
-    });
-    life.effect(() => {
-      const next = this.#mdKey.value;
-      if (!this.isMarkdown || next === this.#mdBundledKey) return;
-      this.#mdAbort?.abort();
-      this.draw();
+      if (isMarkdown && nextMd !== this.#mdBundledKey) {
+        if (lastMdKey !== null && lastMdKey !== nextMd) this.#mdAbort?.abort();
+        lastMdKey = nextMd;
+        this.draw();
+      }
     });
   }
 
