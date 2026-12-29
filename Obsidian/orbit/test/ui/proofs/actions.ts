@@ -186,11 +186,14 @@ export const actions: readonly Proof[] = [
   { name: "in an ActionRow every line begins with its sign at the left edge, and a sign alone ends at the right one", async run({ screen }) {
     for (const touch of [false, true]) {
       await screen.size(360, 760, touch);
-      const seen = await screen.run(() => {
+      await screen.run(() => { orbit.clear(); });
+      await screen.run(() => {
         const { createElement: e, ActionRow, Button, UnfoldingAction } = orbit, onPress = () => {};
-        orbit.clear();
         orbit.stand("row-lines", () => e(ActionRow, { label: ["操作", "Actions"], end: [e(Button, { key: "solve", icon: "check", label: ["解决", "Resolve"], onPress }), e(UnfoldingAction, { key: "more", icon: "ellipsis", label: ["更多操作", "More"], words: "icon", onPress })] },
           e(Button, { icon: "arrow-left", label: ["回到这篇笔记的全部讨论", "Back to all discussions"], onPress }), e(Button, { icon: "plus", label: ["补充另一处原文", "Add another passage"], onPress })), "width:320px;margin:0 20px");
+      });
+      await screen.rest(60);
+      const seen = await screen.run(() => {
         const place = document.querySelector("#row-lines")!.getBoundingClientRect(), signs = [...document.querySelectorAll("#row-lines .orbit-action-row > .orbit-button > svg")].map(one => one.getBoundingClientRect());
         return { lines: new Set(signs.map(one => Math.round(one.top))).size, starts: signs.map(one => Math.round(one.left - place.left)), end: Math.round(place.right - document.querySelector("#row-lines .orbit-action-row-end > :last-child svg")!.getBoundingClientRect().right) };
       });
