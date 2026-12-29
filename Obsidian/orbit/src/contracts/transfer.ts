@@ -95,7 +95,7 @@ export interface OldDeviceSeen {
 
 export interface OldVersion {
   /** The old store as its readers see it; null where no old version has been. The module adds what it counts and reports. */
-  records(signal: AbortSignal): Promise<{ readonly store: OldStore; readonly host: Pick<RecordHost, "paths" | "read" | "roster"> } | null>;
+  records(signal: AbortSignal): Promise<{ readonly store: OldStore; readonly host: Pick<RecordHost, "paths" | "read" | "roster" | "device"> } | null>;
   /** A shared file by its place in the newer layout, such as `Collaboration/team/team.json`, wherever this vault keeps it. */
   read(path: string): Promise<string | null>;
   devices(): Promise<readonly OldDeviceSeen[]>;
@@ -266,10 +266,10 @@ export const retry = operation({
 const device = text(64, { zh: "哪台设备", en: "Which device" });
 /** Each device writes its own, when it starts with another build. In a team everybody can read it; it says nothing that the old file did not say. */
 const reportFields = {
-  build: text(80), decisionFormat: whole(1, 1_000), came: maybe(moment()),
+  build: text(80), decisionFormat: whole(1, 1_000), came: maybe(moment()), returned: maybe(moment()),
   old: list(text(64), 8, { zh: "旧记录里这台设备的编号", en: "The IDs of this device in old records" }),
 };
-const fields = ["build", "decisionFormat", "came", "old"] as const;
+const fields = ["build", "decisionFormat", "came", "old", "returned"] as const;
 export const orbitDevices = collection({
   id: "transfer.devices", feature: "transfer.announce-build",
   name: { zh: "各设备运行的 Orbit 版本", en: "Orbit versions by device" },

@@ -2,7 +2,7 @@ import { Refusal } from "../../kernel/index.ts";
 import { devicePlaces, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
 import {
   ActionRow, AlertBar, Button, Disclosure, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
-  type Host, type Life, type Property, type Words,
+  type Host, type Property, type Words,
 } from "../../ui/index.ts";
 import { translateHotkeys } from "./commands.ts";
 import { Switch } from "./engine.ts";
@@ -45,8 +45,6 @@ function versionRows(summary: DeviceSummary): Property[] {
   }
   return rows;
 }
-
-const watching = new WeakSet<Life>();
 
 export function switchSummary(params: {
   readonly sleeping: boolean;
@@ -255,6 +253,10 @@ export function openSwitch(
               tone: "main",
               onPress: () => d.reload(),
             }),
+            h(Button, { label: ["刷新", "Refresh"], tone: "quiet", onPress: async () => {
+              try { await refresh(); }
+              catch (error) { problem.value = wordsOf(error); }
+            } }),
             h(Button, { label: ["关闭", "Close"], tone: "quiet", onPress: () => form.layer.close("done") }),
           ),
         },
@@ -271,17 +273,5 @@ export function openSwitch(
     },
   });
 
-  if (layer && !watching.has(layer.life)) {
-    watching.add(layer.life);
-    let stop: (() => void) | undefined;
-    const schedule = () => {
-      if (layer.life.ended) return;
-      stop = host.clock.after(1000, () => {
-        if (layer.life.ended) return;
-        void refresh().catch(error => { problem.value = wordsOf(error); }).finally(schedule);
-      });
-    };
-    layer.life.own(() => { stop?.(); });
-    void refresh().catch(error => { problem.value = wordsOf(error); }).finally(schedule);
-  }
+  if (layer) void refresh().catch(error => { problem.value = wordsOf(error); });
 }

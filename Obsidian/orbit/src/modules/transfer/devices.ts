@@ -1,4 +1,5 @@
-import { GITHUB_LOGIN } from "../../contracts/identity.ts";
+import { GITHUB_LOGIN, identityReads, personOfLogin } from "../../contracts/identity.ts";
+import { watchPoint } from "../../shared/points.ts";
 import {
   formatRefusals, orbitDevices, personalDevices, transferHost,
   type DeviceFiles, type DeviceInfo, type DeviceSummary, type TeamInfo,
@@ -133,7 +134,35 @@ export function deviceReports(context: Context) {
     if (!source) throw new Refusal("off", transferHost.missing);
     return source;
   };
-  const announce = (tx: Tx) => {
+  const identity = watchPoint(context, identityReads);
+  const owner = (person: string, ids: readonly string[], old: ReadonlyMap<string, DeviceInfo>) => {
+    if (solo) return "";
+    const name = person.replace(/^gh-/, "");
+    if (ids.some(id => old.has(name + "--" + id + ".json"))) return name;
+    const matched = new Set<string>();
+    for (const row of old.values()) {
+      if (!ids.includes(row.device)) continue;
+      for (const label of [row.person, personOfLogin(row.person)]) {
+        const byline = identity.now?.byline({ by: { person: label }, device: null, old: { from: "team" } });
+        if (byline?.person === person) matched.add(row.person);
+      }
+    }
+    return matched.size === 1 ? [...matched][0]! : name;
+  };
+  const returned = async (_: unknown, eye: Eye) => {
+    const prior = eye.get(collection, context.device);
+    if (solo || !prior?.old.length || !prior.$.last.at) return null;
+    const now = context.now(), { old } = await earlier(files(), now, new Set(), new Set());
+    await identity.ready;
+    const person = owner(context.me, prior.old, old);
+    const previous = Date.parse(prior.$.last.at);
+    for (const id of prior.old) {
+      const seen = old.get(person + "--" + id + ".json")?.seen;
+      if (seen && Date.parse(seen) > previous && Date.parse(seen) <= now) return prior.$.revision;
+    }
+    return null;
+  };
+  const announce = (tx: Tx, _: unknown, back: Awaited<ReturnType<typeof returned>>) => {
     const source = files(), device = context.device, prior = tx.get(collection, device);
     if (prior && (prior.$.made.device !== device || prior.$.made.by?.person !== context.me || prior.$.open.length)) {
       throw new Refusal("not-ready", formatRefusals["not-ready"]);
@@ -146,14 +175,15 @@ export function deviceReports(context: Context) {
     }
     const build = source.build, decisionFormat = 2;
     if (!prior) tx.create(collection, { build, decisionFormat, came: new Date(context.now()).toISOString(), old }, { key: device });
-    else if (prior.build !== build || prior.decisionFormat !== decisionFormat || prior.old.length !== old.length) {
+    else if (prior.build !== build || prior.decisionFormat !== decisionFormat || prior.old.length !== old.length || back === prior.$.revision) {
       tx.expect(prior.$.revision);
-      tx.change(collection, device, { build, decisionFormat, old });
+      tx.change(collection, device, { build, decisionFormat, old, ...(back === prior.$.revision && { returned: tx.now }) });
     }
   };
   const summary = async (eye: Eye): Promise<DeviceSummary> => {
     const now = context.now(), problems = new Set<string>(), members = new Set<string>();
     const { team, old } = solo ? { team: null, old: new Map<string, DeviceInfo>() } : await earlier(files(), now, members, problems);
+    await identity.ready;
     const devices: DeviceInfo[] = [];
     for (const row of eye.all(collection)) {
       const { made, last, open } = row.$;
@@ -161,7 +191,7 @@ export function deviceReports(context: Context) {
         problems.add(row.device);
         continue;
       }
-      const person = solo ? "" : made.by.person.replace(/^gh-/, ""), here = row.device === context.device;
+      const person = owner(made.by.person, row.old, old), here = row.device === context.device;
       if (solo && (!here || made.by.person !== context.me)) continue;
       const seen = last.at ?? row.came ?? null;
       let wentBack = false;
@@ -188,7 +218,7 @@ export function deviceReports(context: Context) {
     return { team, devices, problems: [...problems].sort(), storeWaiting, waiting: missing(d => d.is === "moved") };
   };
   return {
-    setDevice: announce,
+    setDevice: { look: returned, do: announce },
     listDevices: (_: unknown, eye: Eye) => summary(eye),
     async checkFormat({ format }: { format: "decision" | "store" }, eye: Eye) {
       const state = await summary(eye);

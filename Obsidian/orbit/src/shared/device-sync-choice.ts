@@ -83,8 +83,6 @@ function validateChoice(raw: unknown): DeviceSyncChoice {
   return choice;
 }
 
-let partSeq = 0;
-
 async function writeAtomic(disk: DeviceSyncDisk, path: string, text: string): Promise<void> {
   if (disk.writeWhole) {
     await disk.writeWhole(path, text);
@@ -92,7 +90,7 @@ async function writeAtomic(disk: DeviceSyncDisk, path: string, text: string): Pr
   }
   const cut = path.lastIndexOf("/") + 1;
   const folder = path.slice(0, Math.max(0, cut - 1));
-  const part = `${path.slice(0, cut)}.${path.slice(cut)}.${++partSeq}.part`;
+  const part = `${path.slice(0, cut)}.${path.slice(cut)}.${crypto.randomUUID()}.part`;
   await disk.write(part, text);
   await disk.flush(part);
   await disk.rename(part, path);

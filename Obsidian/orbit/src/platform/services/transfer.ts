@@ -41,8 +41,8 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     }
     return found;
   };
-  const local: OldDevice = {
-    get edition() { return who()?.team ? "team" as const : "personal" as const; },
+  const forDevice = (edition?: OldDevice["edition"]): OldDevice => ({
+    get edition() { return edition ?? (who()?.team ? "team" : "personal"); },
     get login() {
       const account = who();
       if (!account?.team || !account.me.startsWith("gh-")) return null;
@@ -50,12 +50,14 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       return GITHUB_LOGIN.test(login) ? login : null;
     },
     get ids() {
-      const keys = who()?.team ? ["orbit-identity-device", "orbit-notify-device"] : ["orbit-personal-device", "orbit-notify-device"];
+      const keys = [this.edition === "team" ? "orbit-identity-device" : "orbit-personal-device", "orbit-notify-device-id"];
       return [...new Set(keys.map(key => entries(key)[key]).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
     },
     entries,
     async file(plugin, path) {
-      if (plugin !== "orbit-notify" || !/^delivery\/[0-9a-f-]{36}(?:\/state)?\.json$/.test(path)) throw new Refusal("forbidden", oldDevice.missing);
+      const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
+      const personal = path === "data.json" && this.edition !== "team";
+      if (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!))) throw new Refusal("forbidden", oldDevice.missing);
       const name = vault.configDir + "/plugins/" + plugin + "/" + path;
       const stat = await adapter.stat(name);
       if (!stat) return null;
@@ -71,7 +73,8 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const path = vault.configDir + "/plugins/" + plugin + "/" + folder;
       return await adapter.exists(path) ? (await adapter.list(path)).files : [];
     },
-  };
+  });
+  const local = forDevice();
   const old: OldVersion = {
     read,
     async devices() {
@@ -106,10 +109,8 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
           } else if (/\.md$/i.test(p) && !p.split("/").some(part => part.startsWith("."))) yield p;
         }
       };
-      return {
-        store: team ? personal ? "mixed" : "team" : "personal",
-        host: { paths, roster: people, read: async path => (await read(path)) ?? undefined },
-      };
+      const store = team ? personal ? "mixed" : "team" : "personal";
+      return { store, host: { paths, roster: people, device: forDevice(store), read: async path => (await read(path)) ?? undefined } };
     },
   };
   return [offer(oldVersion, old), offer(oldDevice, local)] as const;

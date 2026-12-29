@@ -75,7 +75,7 @@ export function migration(context: Context) {
       };
       const host: RecordHost = {
         ...source.host, ...trackMoves(source.host), workspace: context.workspace.kind, maintainer: context.role() === "maintainer",
-        device: context.has(oldDevice) ? context.use(oldDevice) : null,
+        device: source.host.device ?? (context.has(oldDevice) ? context.use(oldDevice) : null),
         movedAt: movedAt([...context.all(runs)]) ?? (trial ? null : new Date(context.now()).toISOString()),
         pause: () => context.work.breathe(turn), settled: async () => permitted(store),
         person(login) {

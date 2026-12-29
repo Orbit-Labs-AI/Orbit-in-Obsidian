@@ -32,7 +32,6 @@ export function editingPresence(context: Context, guard: () => Guard | null) {
   const moments = watchPoint(context, noteMoments);
   const pending = new Map<string, Pending>();
   const ui = context.has(screens) ? context.use(screens) : null;
-  const language = context.say({ zh: "zh", en: "en" }) === "zh" ? 0 : 1;
   const visible = (path: string) => /\.md$/i.test(path) && pagePrivacy(context.workspace, path, guard() ?? undefined) === "shared";
   const key = (device: string, agent: string) => digest(JSON.stringify([device, agent]));
   function refresh() { changed.value = changed.peek() + 1; }
@@ -47,7 +46,7 @@ export function editingPresence(context: Context, guard: () => Guard | null) {
     if (Number.isFinite(next)) context.work.at(new Date(next).toISOString(), "editing", expire);
     refresh();
   }
-  context.live(editing, {}, expire);
+  context.defer(context.live(editing, {}, expire));
   context.hear(identityChanged, refresh);
   context.hear(blocksChanged, async ({ path, changes, origin }, caller) => {
     const agent = origin.is === "orbit" && origin.by.person === context.me ? origin.by.agent?.id : undefined;
@@ -100,7 +99,8 @@ export function editingPresence(context: Context, guard: () => Guard | null) {
       const end = ui.host.life.effect(() => {
         changed.value;
         const path = ui.note.value?.path;
-        show({ words: path ? editingWords(recent(path, stay))?.[language] ?? "" : "" });
+        const words = path && editingWords(recent(path, stay));
+        show({ words: words ? stay.say({ zh: words[0], en: words[1] }) : "" });
       });
       stay.leaving(end);
     },

@@ -118,7 +118,7 @@ test("uncertain activity blocks old builds and an unreadable device or settings 
 });
 
 test("the same device can go back to dev.23: recent old activity supersedes a move, but another person's device ID cannot", { tags: ["transfer.announce-build", "transfer.device-readiness"] }, async t => {
-  const { call, report } = await open(t);
+  const { call, report, device, start } = await open(t);
   report("ada", id, 2, "0.1.0-dev.23", 2);
   report("bea", id, 1, "0.0.5", 1);
   const moved = await call(listDevices, {});
@@ -127,4 +127,13 @@ test("the same device can go back to dev.23: recent old activity supersedes a mo
   report("ada", id, -0.01, "0.1.0-dev.23", 2);
   const back = await call(listDevices, {});
   deepStrictEqual(back.waiting, ["ada", "bea"]);
+  await device.close();
+  device.skew += day;
+  const returned = await start();
+  const sameBuild = await returned(listDevices, {});
+  deepStrictEqual(sameBuild.waiting, ["bea"]);
+  equal(sameBuild.devices.filter(row => row.here).length, 1);
+  const next = await returned(setDevice, {});
+  equal(next, undefined);
+  deepStrictEqual(await returned(listDevices, {}), sameBuild);
 });

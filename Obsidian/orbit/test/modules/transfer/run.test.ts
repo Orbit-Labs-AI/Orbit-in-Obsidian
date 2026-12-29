@@ -1,7 +1,8 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { oldKinds, oldWriter, type OldKind } from "../../../src/contracts/old-records.ts";
-import { listRemarks, oldVersion, start, transferModule, transferStatus, updateRemark } from "../../../src/contracts/transfer.ts";
+import { legacyVault } from "../../../src/platform/services/transfer.ts";
+import { listRemarks, oldVersion, start, transferModule, transferStatus, updateRemark, type OldVersion } from "../../../src/contracts/transfer.ts";
 import { collection, contract, give, implement, key, offer, text } from "../../../src/kernel/index.ts";
 import { trackMoves } from "../../../src/modules/transfer/records/moves.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -47,6 +48,28 @@ test("an explicit import preserves the source, retries once per record and keeps
   equal((await world.finish(orbit.me.call(transferStatus, {}))).out.looks, 0);
   ok(!device.disk.names().some(path => device.disk.peek(path)?.includes("not a record")));
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
+});
+
+test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {
+  const files = new Map([
+    ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    [".obsidian/plugins/orbit-notify/data.json", "earlier-notices"],
+  ]);
+  const app = { vault: { configDir: ".obsidian", adapter: {
+    stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
+    read: async (path: string) => files.get(path), exists: async (path: string) => files.has(path),
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const [[, provider]] = legacyVault(app, () => ({ me: "gh-ada", team: true }));
+  const source = provider as OldVersion;
+  const mixed = (await source.records(new AbortController().signal))!.host.device!;
+  equal(mixed.edition, "mixed");
+  equal(await mixed.file("orbit-notify", "data.json"), "earlier-notices");
+  await rejects(mixed.file("orbit-identity", "data.json"), { code: "forbidden" });
+  await rejects(mixed.file("orbit-notify", "../data.json"), { code: "forbidden" });
+  files.delete("Orbit/store.json");
+  const team = (await source.records(new AbortController().signal))!.host.device!;
+  await rejects(team.file("orbit-notify", "data.json"), { code: "forbidden" });
 });
 
 test("old move chains follow the original document, not the new note at its former path", { tags: ["document.move-tracking"] }, async () => {

@@ -65,7 +65,7 @@ export async function controls(context: Context, tell: () => void) {
     }
     tell();
   };
-  context.live(stops, {}, update);
+  context.defer(context.live(stops, {}, update));
   if (native) context.defer(native.watch(tell));
   update();
 
