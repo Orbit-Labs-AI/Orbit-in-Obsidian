@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { packageRelease } from "../../installer/package-release.mjs";
-import { PS1, createInstaller, installerDir, run, supported, tree } from "./helpers/one-step-installer.mjs";
+import { PS1, createInstaller, installerDir, powerShellInstallerFiles, run, supported, tree } from "./helpers/one-step-installer.mjs";
 
 function fixture(t, registry) {
   const { root, vault, install } = createInstaller(t);
@@ -94,7 +94,7 @@ it("PowerShell refuses open NSIS, Store and renderer processes before installing
   }
   const { root, homeDir, target, release, refused, installed } = fixture(t, "");
   const command = [
-    supported ? "Add-Type 'public static class OrbitInstallFiles { public static string DirectoryPath(string p) { return p; } public static void Replace(string src, string dst) { System.IO.File.Move(src, dst, true); } }'" : "",
+    powerShellInstallerFiles,
     "function Get-Process { if ($env:RUNNING) { return $true } }",
     "& $env:INSTALLER -Edition orbit -Offline $env:RELEASE -Vault $env:TARGET -Yes; exit $LASTEXITCODE",
   ].join("\n");
