@@ -100,9 +100,10 @@ export class Session implements Entry {
     if (revision !== this.#sync() || !client || !this.#login) return empty(this.#problem);
     const answer = await client.read(repo, number, mode);
     if (revision !== this.#sync() || client !== this.#client) return empty(this.#problem);
-    if (answer.source === "live") this.#ctx.emit(changed, { reset: false });
+    const point = { repository: repo, ...(number && { number }) };
+    if (answer.source === "live") this.#ctx.emit(changed, { ...point, reset: false });
     else if (answer.source === "none" && answer.problem && ["denied", "missing", "gone", "moved"].includes(answer.problem))
-      this.#ctx.emit(changed, { reset: true, problem: answer.problem });
+      this.#ctx.emit(changed, { ...point, reset: true, problem: answer.problem });
     return answer;
   }
 }

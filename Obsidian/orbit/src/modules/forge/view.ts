@@ -8,7 +8,7 @@ import {
   AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, Segmented, StateMark, Thread, Time, Toolbar,
   asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
-import { empty, lifetime } from "./client.ts";
+import { empty, lifetime, withoutItem } from "./client.ts";
 import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
 import type { Session } from "./session.ts";
 
@@ -48,7 +48,9 @@ const mark = { open: "in-progress", closed: "done", merged: "done" } as const sa
 type Point = { repository: string; number?: number };
 type SurfaceHere = Surface<Screen, Stay>;
 
-export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context["work"], "minute"> }, stay: Stay, signal: AbortSignal, tell: (reading: Reading | undefined) => void) {
+export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context["work"], "minute"> }, stay: Stay, signal: AbortSignal, render: (reading: Reading | undefined) => void) {
+  let shown: Reading | undefined;
+  const tell = (reading: Reading | undefined) => { shown = reading; render(reading); };
   let point: Point | undefined, serial = 0, visible = false, at = 0;
   const show = async (mode: Mode) => {
     const ticket = ++serial, input = point;
@@ -73,8 +75,12 @@ export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context
       if (active()) tell(empty(ctx.has(net) ? ctx.has(secrets) ? "failed" : "storage" : "offline"));
     }
   };
-  stay.on(changed, ({ reset, problem }) => {
-    if (signal.aborted || !reset) return;
+  stay.on(changed, ({ reset, problem, repository, number }) => {
+    if (signal.aborted || !reset || (repository && repository.toLowerCase() !== point?.repository.toLowerCase())) return;
+    if (number && number !== point?.number) {
+      if (!point?.number && shown?.items.some(item => item.number === number)) tell(withoutItem(shown, number));
+      return;
+    }
     serial++;
     tell(problem ? empty(problem) : undefined);
     if (!problem) void show("open");
@@ -161,7 +167,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       search.value = "";
       error.value = null;
     });
-    stay.on(changed, ({ reset }) => { if (reset) { search.value = ""; token.value = ""; } });
+    stay.on(changed, ({ reset, repository }) => { if (reset && !repository) { search.value = ""; token.value = ""; } });
     life.own(() => { token.value = ""; });
     const connect = (disconnect: boolean) => async ({ event }: From) => {
       const secret = token.peek();

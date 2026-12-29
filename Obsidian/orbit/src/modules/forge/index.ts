@@ -43,11 +43,12 @@ export default implement(forgeModule, ctx => {
           throw new Refusal("missing", { zh: "请先重新查看项目中的 GitHub 条目。", en: "Read the GitHub item in this project again first." });
         if (task) {
           const existing = tx.get(tasks, task);
-          if (!existing || !(wait ? existing.prerequisites.includes(key) : linked(existing, key)))
+          if (!existing || existing.archived) throw new Refusal("missing", { zh: "请选择未归档的任务。", en: "Choose a task outside the archive." });
+          if (!(wait ? existing.prerequisites.includes(key) : linked(existing, key)))
             tx.do(updateTask, { tasks: [task], set: wait ? { prerequisites: { add: [key] } } : { related: { add: [key] } } });
           return { task };
         }
-        for (const other of tx.all(tasks)) if (linked(other, key)) return { task: other.key };
+        for (const other of tx.all(tasks)) if (!other.archived && linked(other, key)) return { task: other.key };
         const made = tx.do(createTask, { title: repo + "#" + number, project, ...(wait ? { prerequisites: [key] } : { related: [key] }) });
         return { task: made.tasks[0]! };
       },

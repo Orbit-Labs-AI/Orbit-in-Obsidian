@@ -153,14 +153,18 @@ test("a failed comment refresh preserves old text and the oldest time, not a fre
 for (const [status, problem] of [[401, "rejected"], [403, "denied"], [404, "missing"], [410, "gone"], [301, "moved"]] as const) {
   test("after " + status + " no related private copy passes for a readable record", async () => {
     const { fake, client, refused } = start();
+    fake.items.push(issue(2));
     await client.read(repo);
     await client.read(repo, 1);
+    await client.read(repo, 2);
     fake.intercept = () => response(status, { message: "opaque marker" }, { location: "https://example.org/secret" });
     const failed = await client.read(repo, 1, "refresh");
     assert.equal(failed.problem, problem);
     assert.equal(failed.source, "none");
     assert.ok(!JSON.stringify(failed).includes("marker"));
-    assert.equal((await client.read(repo, 0, "copy")).items.length, 0);
+    assert.deepEqual((await client.read(repo, 0, "copy")).items.map(row => row.number), status === 401 ? [] : [2]);
+    assert.equal(client.find(repo, 1), undefined);
+    assert.equal((await client.read(repo, 2, "copy")).source, status === 401 ? "none" : "copy");
     assert.equal(refused(), status === 401 ? 1 : 0);
     if (status === 401) {
       const before = fake.requests.length;
@@ -169,6 +173,39 @@ for (const [status, problem] of [[401, "rejected"], [403, "denied"], [404, "miss
     }
   });
 }
+
+test("a list already in flight cannot bring back a withdrawn item or lose its neighbours", async () => {
+  const { fake, client } = start();
+  fake.items.push(issue(2));
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  fake.intercept = async (url, _, result) => {
+    if (url.pathname.endsWith("/issues")) { started.resolve(); await release.promise; return result; }
+    return response(410);
+  };
+  const slow = client.read(repo);
+  await started.promise;
+  assert.equal((await client.read(repo, 1)).problem, "gone");
+  release.resolve();
+  assert.deepEqual((await slow).items.map(row => row.number), [2]);
+  assert.equal(client.find(repo, 1), undefined);
+});
+
+for (const same of [true, false]) test("a repository refusal stops only its own reads, same repository: " + same, async () => {
+  const { fake, client } = start();
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  fake.intercept = async (url, _, result) => {
+    if (url.pathname.endsWith("/other/issues")) return response(403);
+    started.resolve();
+    await release.promise;
+    return result;
+  };
+  const held = same ? client.read("Orbit/Other", 1) : client.read(repo);
+  await started.promise;
+  assert.equal((await client.read("Orbit/Other")).problem, "denied");
+  release.resolve();
+  const result = await held;
+  assert.equal(result.problem ?? result.source, same ? "denied" : "live");
+});
 
 for (const [status, delay] of [[429, 3], [403, 120]] as const) {
   test("an earlier success arriving after " + status + " cannot shorten the wait, and retry works at the reported instant", { tags: ["forge.offline"] }, async () => {

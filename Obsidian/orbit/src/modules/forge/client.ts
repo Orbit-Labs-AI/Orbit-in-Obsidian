@@ -89,13 +89,24 @@ function checks(node: unknown, id: string): Item["checks"] {
   }
 }
 
+export function withoutItem(answer: Reading, number: number): Reading {
+  return { ...answer, items: answer.items.filter(item => item.number !== number), partial: true };
+}
+
+function withdraw(copy: Copy, number: number) {
+  if (!copy.byNumber.has(number)) return;
+  copy.answer = withoutItem(copy.answer, number);
+  copy.byNumber = new Map(copy.answer.items.map(item => [item.number, item]));
+  copy.items = [];
+}
+
 export class GitHub {
   readonly #ctx: Timing;
   readonly #net: Net;
   readonly #token: string;
   readonly #rejected: () => void;
   readonly #copies = new Map<string, Copy>();
-  readonly #running = new Map<string, Promise<Reading>>();
+  readonly #running = new Map<string, { reading: Promise<Reading>; stop: AbortController; withdrawn: Set<number> }>();
   #life = new AbortController();
   #until = 0;
   #serial = 0;
@@ -157,6 +168,22 @@ export class GitHub {
     return true;
   }
 
+  #withdraw(repo: string, number: number, why: Problem) {
+    const prefix = repo + "#";
+    if (number) {
+      this.#copies.delete(prefix + number);
+      const list = this.#copies.get(prefix + 0);
+      if (list) withdraw(list, number);
+      this.#running.get(prefix + 0)?.withdrawn.add(number);
+      return;
+    }
+    for (const key of this.#copies.keys()) if (key.startsWith(prefix)) this.#copies.delete(key);
+    for (const [key, job] of this.#running) if (key.startsWith(prefix) && key !== prefix + 0) {
+      this.#running.delete(key);
+      job.stop.abort(why);
+    }
+  }
+
   read(repo: string, number = 0, mode: Mode = "open"): Promise<Reading> {
     if (this.#closed || this.#ctx.signal.aborted) return Promise.resolve(empty("signed-out"));
     if (!repository(repo) || !Number.isSafeInteger(number) || number < 0) return Promise.resolve(empty("failed"));
@@ -167,11 +194,13 @@ export class GitHub {
       return Promise.resolve(saved ? { ...saved.answer, source: "copy", ...(!this.#net.online && { problem: "offline" as const }) } : empty());
     }
     const active = this.#running.get(key);
-    if (active) return active;
-    const { signal } = this.#life, order = ++this.#serial;
+    if (active) return active.reading;
+    const stop = new AbortController(), withdrawn = new Set<number>();
+    const signal = AbortSignal.any([this.#life.signal, stop.signal]), order = ++this.#serial;
     const reading = this.#ctx.work.run({ signal }, caller => this.#load(repo, number, caller.signal, order, saved))
       .then((copy): Reading => {
-        if (signal.aborted) return empty("signed-out");
+        if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
+        for (const number of withdrawn) withdraw(copy, number);
         if (!this.#current(repo, key, copy)) return empty("failed");
         this.#copies.delete(key);
         this.#copies.set(key, copy);
@@ -183,14 +212,14 @@ export class GitHub {
         }
         return copy.answer;
       }).catch((error: unknown): Reading => {
-        if (signal.aborted) return empty("signed-out");
+        if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
         const why = error instanceof Failure ? error.problem : "failed";
         if (why === "rejected") { this.end(); this.#rejected(); }
-        else if (["denied", "missing", "gone", "moved"].includes(why)) this.clear();
+        else if (["denied", "missing", "gone", "moved"].includes(why)) this.#withdraw(repo, number, why);
         else if (saved && this.#copies.get(key) === saved) return { ...saved.answer, source: "copy", problem: why, ...this.#wait() };
         return { ...empty(why), ...this.#wait() };
       }).finally(() => { if (!signal.aborted) this.#running.delete(key); });
-    this.#running.set(key, reading);
+    this.#running.set(key, { reading, stop, withdrawn });
     return reading;
   }
 

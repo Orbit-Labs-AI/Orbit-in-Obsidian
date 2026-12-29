@@ -6,8 +6,8 @@ import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createProject, projects } from "../../../src/contracts/project.ts";
-import { createTask, getTask, tasks } from "../../../src/contracts/task.ts";
-import { forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { archiveTask, createTask, getTask, tasks } from "../../../src/contracts/task.ts";
+import { changed, forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
 import { bound } from "../../../src/modules/forge/display.ts";
 import { observe } from "../../../src/modules/forge/view.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
@@ -124,6 +124,41 @@ test("the opening read runs through the gate even when the project arrives while
   await device.close();
 });
 
+test("one missing issue leaves an open list intact and names the changed repository and number", async () => {
+  const { world, me, device, change } = await start();
+  await world.finish(change("synthetic-first-entry"));
+  const end = new AbortController(), stay = device.orbit.stay(me(), end.signal);
+  const events: string[] = [];
+  stay.on(changed, event => events.push([event.repository?.toLowerCase(), event.number, event.problem].join(":")));
+  let last = "";
+  observe({ now: () => world.now, work: { minute: () => {} }, has: () => true }, stay, end.signal, reading => {
+    last = reading?.problem ?? reading?.items.map(item => item.number).join(",") ?? "";
+  }).start({ repository: repo });
+  await world.run();
+  assert.equal(last, "1");
+  await world.finish(me().call(readGitHub, { repository: repo.toLowerCase(), number: 999 }));
+  await world.run();
+  assert.equal(last, "1");
+  assert.deepEqual(events, ["orbit/tools::", "orbit/tools:999:missing"]);
+  end.abort();
+  await device.close();
+});
+
+test("creating a task skips an archived link but reuses its active replacement", async () => {
+  const { me, world, device, change, read, project } = await start();
+  await world.finish(change("synthetic-first-entry"));
+  await read();
+  const point = { repository: repo, number: 1, project };
+  const create = async () => (await world.finish(me().call(linkItem, point))).out.task;
+  const original = await create();
+  await world.finish(me().call(archiveTask, { tasks: [original] }));
+  const next = await create();
+  assert.notEqual(next, original);
+  assert.equal(next, await create());
+  assert.equal(me().get(tasks, original)?.archived, true);
+  await device.close();
+});
+
 test("the item header offers refresh and the two actions of the verified item", async () => {
   const { me, world, device, change } = await start();
   await world.finish(change("synthetic-first-entry"));
@@ -200,6 +235,8 @@ test("one repository and number create at most one neutral task; a closed or mer
   await read();
   assert.equal(await ready(), true);
   assert.equal(current()?.over, true);
+  await world.finish(me().call(readGitHub, { repository: repo, number: 999 }));
+  assert.equal(await ready(), true);
   await world.finish(change(null));
   assert.equal(await ready(), false);
   assert.ok(!current()?.over);
