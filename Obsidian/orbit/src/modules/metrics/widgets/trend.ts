@@ -1,5 +1,5 @@
-import type { Day } from "../../../kernel/index.ts";
-import { fill, h, sentence, TrendChart, type Words } from "../../../ui/index.ts";
+import { dateColumn, dayChart } from "./days.ts";
+import { pair, fill, h, sentence, type Words } from "../../../ui/index.ts";
 import { eachDay, type Seen, type Widget } from "../widget.ts";
 import { amountOf, dayOf, numberOf } from "../words.ts";
 
@@ -20,11 +20,10 @@ export const trend: Widget = {
   needs: { also: ["days"], metrics: choice },
   heading: ({ choice }) => sentence(["每天的{metric}", "{metric} on each day"], { metric: choice }),
   draw(seen) {
-    const { period, metric, day, choose } = seen, name: Words = [metric.name.zh, metric.name.en];
-    return h(TrendChart, {
-      title: finding(seen), unit: [metric.unit.zh, metric.unit.en], points: period.days!.map(one => ({ key: one, label: dayOf(one), short: short(one) })), series: [{ id: metric.id, name, values: eachDay(period, metric.id), tone: "here" }],
-      onPick: (_, { key }) => choose(key as Day), ...day && { selected: day },
-    });
+    const { period, metric } = seen;
+    return dayChart(seen, finding(seen), pair(metric.unit), [
+      { id: metric.id, name: pair(metric.name), values: eachDay(period, metric.id), tone: "here" },
+    ], short);
   },
-  rows: ({ period, metric }) => { const values = eachDay(period, metric.id); return [[["日期", "Date"], [metric.name.zh, metric.name.en]], ...period.days!.map((day, at) => [day, values[at] ?? null])]; },
+  rows: ({ period, metric }) => { const values = eachDay(period, metric.id); return [[dateColumn, pair(metric.name)], ...period.days!.map((day, at) => [day, values[at] ?? null])]; },
 };

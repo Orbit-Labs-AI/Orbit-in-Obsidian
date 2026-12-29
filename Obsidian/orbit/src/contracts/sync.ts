@@ -33,6 +33,7 @@ export interface CarrierState {
   /** Why it doesn't go on. Each has a way out in modules/sync/ways-out.ts. */
   readonly cause?: StopCause | null;
   readonly ownCommits?: OwnCommits;
+  readonly apart?: boolean;
   readonly way?: AnyOperation;
 }
 
@@ -223,7 +224,7 @@ export const syncNow = operation({
   name: nowName,
   what: { zh: "收取别处的修改，发出这里等待的修改，完成后说明结果。", en: "Brings in what others changed, sends what waits here, and says how it ended." },
   input: shape({}),
-  output: shape({ phase: one(phases), waiting: whole(0, Number.MAX_SAFE_INTEGER), held: whole(0, Number.MAX_SAFE_INTEGER), says }),
+  output: shape({ phase: one(phases), apart: maybe(flag()), waiting: whole(0, Number.MAX_SAFE_INTEGER), held: whole(0, Number.MAX_SAFE_INTEGER), says }),
   says: (_, language) => nowName[language],
   replaces: ["team/orbit-sync/operation/sync.now"],
   example: { input: {} },
@@ -261,7 +262,7 @@ export const syncStatus = operation({
   output: shape({
     paused: maybe(paused), holds: maybe(holds), damaged: maybe(flag()), teamGit: maybe(words),
     by: list(one("git", "obsidian-sync"), 2),
-    phase: one(phases), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
+    phase: one(phases), apart: maybe(flag()), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
     file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),
     held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER), conflicts: maybe(whole(0, Number.MAX_SAFE_INTEGER)),
   }),

@@ -298,8 +298,8 @@ export const recordServerCheck = operation({
 export const localInfo = operation({
   id: "model.local-info", feature: "model.search-models", does: "read", agent: "may", uses: [localEmbeddings],
   name: { zh: "查看本地搜索模型", en: "Check the local search model" },
-  what: { zh: "只查看本机的运行程序、模型大小和可用空间，不联网。", en: "Checks the runtime, model size and free space on this computer without going online." },
-  input: shape({}), output: shape({ supported: flag(), storageBlocked: maybe(flag({ zh: "本机无法在库外安全存放模型文件", en: "This device cannot store the model safely outside the vault" })), free: whole(0, most), bytes: whole(0, most), sha: text(64) }), example: { input: {} },
+  what: { zh: "只查看本机的运行程序、模型大小和可用空间，以及是否有其他成员仍在使用它，不联网。", en: "Checks the runtime, model size and free space on this computer, and whether another member still uses it, without going online." },
+  input: shape({}), output: shape({ supported: flag(), storageBlocked: maybe(flag({ zh: "本机无法在库外安全存放模型文件", en: "This device cannot store the model safely outside the vault" })), free: whole(0, most), bytes: whole(0, most), sha: text(64), usedByOthers: flag({ zh: "这台设备上还有其他成员仍在使用这个模型", en: "Another member on this device still uses this model" }) }), example: { input: {} },
 });
 
 const localActions = {
@@ -310,7 +310,7 @@ const localActions = {
 export const manageLocal = operation({
   id: "model.manage-local", feature: "model.search-models", does: "reach", agent: "never", uses: [localEmbeddings],
   name: { zh: "管理本地搜索模型", en: "Manage the local search model" },
-  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file." },
+  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件；其他成员仍在这台设备上使用时，移除只清除自己的选择。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; while another member on this device still uses it, removing only clears your own choice." },
   input: shape({ action: one(localActions), ticket: maybe(text(80, { zh: "下载确认编号，或要移除的文件的 SHA-256", en: "Download confirmation or SHA-256 of the file to remove" })) }),
   output: orNull(shape({ bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80) })),
   progress: whole(0, most), says: ({ action }, language) => localActions[action][language], example: { input: { action: "review" } },

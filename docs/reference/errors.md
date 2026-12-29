@@ -10,7 +10,7 @@ Refusal codes declared by the kernel and by module operations.
 | --- | --- | ---: |
 | `ask-first` | Confirm the proposed action in Orbit before it runs. | 0 |
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
-| `changed` | The record or the selected version has changed since you reviewed it. | 31 |
+| `changed` | The record or the selected version has changed since you reviewed it. | 37 |
 | `conflict` | Choose between the competing values before approving this record. | 2 |
 | `deleted` | The record has been deleted. | 8 |
 | `erased` | This record was permanently erased and cannot be restored. | 1 |
@@ -30,12 +30,12 @@ Refusal codes declared by the kernel and by module operations.
 | `person` | Only you can perform this action in Orbit, not an agent. | 0 |
 | `person-only` | Only the owner pressing in the window can lend a private record. | 5 |
 | `plan-changed` | The plan changed or expired. Check it again. | 0 |
-| `private` | Orbit cannot check access again. Change the record directly instead of undoing this action. | 21 |
+| `private` | Orbit cannot check access again. Change the record directly instead of undoing this action. | 27 |
 | `read-only` | The store is read-only, so Orbit cannot write the change. | 1 |
 | `reused` | Another request already used this key. | 3 |
 | `stale` | The action no longer matches the current state. Check the latest version and try again. | 11 |
 | `stopped` | The operation stopped before it finished. | 1 |
-| `too-large` | This file is larger than 20 MB and cannot be attached. | 2 |
+| `too-large` | This file is larger than 20 MB and cannot be attached. | 3 |
 | `too-long` | The operation exceeded its time limit. | 3 |
 | `too-many` | This run has reached the limit for private proposals. | 9 |
 | `uncertain` | This may have happened; check before trying again. | 3 |
@@ -89,10 +89,17 @@ Refusal codes declared by the kernel and by module operations.
 | `being-written` | [`agent.view-answer`](agent.md) | This answer is being written |
 | `blanks` | [`template.create-note`](template.md) | A blank that has to be filled in is empty. |
 | `blanks` | [`template.insert`](template.md) | A blank that has to be filled in is empty. |
+| `broken` | [`compose.join`](compose.md) | A note can’t be restored. Fix its formatting or keep the originals. |
 | `broken` | [`docmodel.patch`](docmodel.md) | The text would break the note. |
 | `busy` | [`cite.add-citation`](cite.md) | The note can't be changed at this moment. |
 | `busy` | [`cite.update-bibliography`](cite.md) | The note can't be changed at this moment. |
 | `busy` | [`cite.update-citation`](cite.md) | The note can't be changed at this moment. |
+| `busy` | [`compose.edit-through`](compose.md) | Wait for the current move to finish. |
+| `busy` | [`compose.join`](compose.md) | Wait for the current move to finish. |
+| `busy` | [`compose.move`](compose.md) | Wait for the current move to finish. |
+| `busy` | [`compose.show`](compose.md) | Wait for the current move to finish. |
+| `busy` | [`compose.split`](compose.md) | Wait for the current move to finish. |
+| `busy` | [`compose.take-out`](compose.md) | Wait for the current move to finish. |
 | `busy` | [`docmodel.get`](docmodel.md) | The note cannot be read at this moment. |
 | `busy` | [`docmodel.patch`](docmodel.md) | The note cannot be changed at this moment. |
 | `busy` | [`sync.resolve-conflict`](sync.md) | Finish editing this file and try again. |
@@ -105,6 +112,12 @@ Refusal codes declared by the kernel and by module operations.
 | `changed` | [`cite.update-citation`](cite.md) | The note has changed since it was read. Nothing was written. |
 | `changed` | [`component.add-row`](component.md) | This table has changed. Nothing was written. |
 | `changed` | [`component.to-text`](component.md) | This note changed meanwhile. Nothing was written. |
+| `changed` | [`compose.edit-through`](compose.md) | The blocks changed. Nothing moved. |
+| `changed` | [`compose.join`](compose.md) | The blocks changed. Nothing moved. |
+| `changed` | [`compose.move`](compose.md) | The blocks changed. Nothing moved. |
+| `changed` | [`compose.show`](compose.md) | The blocks changed. Nothing moved. |
+| `changed` | [`compose.split`](compose.md) | The blocks changed. Nothing moved. |
+| `changed` | [`compose.take-out`](compose.md) | The blocks changed. Nothing moved. |
 | `changed` | [`decision.apply`](decision.md) | The record changed. Check it before confirming. |
 | `changed` | [`decision.object`](decision.md) | The record changed. Check it before confirming. |
 | `changed` | [`decision.propose`](decision.md) | The record changed. Check it before confirming. |
@@ -139,6 +152,7 @@ Refusal codes declared by the kernel and by module operations.
 | `circle` | [`task.split`](task.md) | The task would wait for itself |
 | `circle` | [`task.update`](task.md) | The task would wait for itself |
 | `cited` | [`cite.delete-reference`](cite.md) | Notes still cite it. |
+| `closed` | [`search.list-excerpts`](search.md) | This file is in a folder that search leaves out |
 | `closed` | [`task.cancel`](task.md) | The task is closed; reopen it first |
 | `closed` | [`task.create`](task.md) | The task is closed; reopen it first |
 | `closed` | [`task.finish`](task.md) | The task is closed; reopen it first |
@@ -159,6 +173,9 @@ Refusal codes declared by the kernel and by module operations.
 | `conflict` | [`docmodel.patch`](docmodel.md) | It cannot be told whether an earlier attempt was written. |
 | `cross-person` | [`agent.start-part`](agent.md) | A request from another person cannot be split among several agents. |
 | `cut` | [`docmodel.patch`](docmodel.md) | only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen. |
+| `damaged` | [`search.list-excerpts`](search.md) | This file is damaged and can't be read |
+| `day-limit` | [`agent.create-request`](agent.md) | {person}'s device has taken its requests for today; try after local midnight. |
+| `day-limit` | [`agent.receive-request`](agent.md) | {person}'s device has taken its requests for today; try after local midnight. |
 | `deadline` | [`decision.reopen`](decision.md) | Say until when people can vote, or that there is no deadline. |
 | `decided` | [`decision.apply`](decision.md) | This decision has been made. Reopen it before making changes. |
 | `decided` | [`decision.conclude`](decision.md) | This decision has been made. Reopen it before making changes. |
@@ -199,6 +216,12 @@ Refusal codes declared by the kernel and by module operations.
 | `empty` | [`comment.reply`](comment.md) | Nothing is written yet |
 | `empty` | [`component.add-row`](component.md) | Fill in at least one cell first. |
 | `empty` | [`component.to-text`](component.md) | This block has no text to turn into Markdown right now. |
+| `empty` | [`compose.edit-through`](compose.md) | Choose blocks to move. |
+| `empty` | [`compose.join`](compose.md) | Choose blocks to move. |
+| `empty` | [`compose.move`](compose.md) | Choose blocks to move. |
+| `empty` | [`compose.show`](compose.md) | Choose blocks to move. |
+| `empty` | [`compose.split`](compose.md) | Choose blocks to move. |
+| `empty` | [`compose.take-out`](compose.md) | Choose blocks to move. |
 | `empty` | [`document.create`](document.md) | Enter a title. |
 | `empty` | [`guard.hand-over-maintainers`](guard.md) | The maintainer list cannot be empty. Keep at least one maintainer. |
 | `empty` | [`inbox.report`](inbox.md) | Write a summary for the report |
@@ -230,6 +253,7 @@ Refusal codes declared by the kernel and by module operations.
 | `exists` | [`template.create-note`](template.md) | A note of that name exists. |
 | `expired` | [`decision.restore-draft`](decision.md) | The 10-second Undo window for this draft has passed. |
 | `failed` | [`ui.set-look`](ui.md) | The files could not be written, or Obsidian did not put the theme on. Nothing has changed. |
+| `few` | [`compose.join`](compose.md) | It takes two notes at least. |
 | `folder` | [`review.approve`](review.md) | Only notes can be reviewed, not folders. |
 | `folder` | [`review.open`](review.md) | Only notes can be reviewed, not folders. |
 | `folder` | [`review.reopen`](review.md) | Only notes can be reviewed, not folders. |
@@ -253,8 +277,16 @@ Refusal codes declared by the kernel and by module operations.
 | `gone` | [`component.add-row`](component.md) | The table is gone. Nothing was written. |
 | `gone` | [`component.get`](component.md) | The block is no longer in the note. |
 | `gone` | [`component.to-text`](component.md) | The block is no longer in the note. |
+| `gone` | [`compose.edit-through`](compose.md) | The blocks are gone. Nothing moved. |
+| `gone` | [`compose.join`](compose.md) | The blocks are gone. Nothing moved. |
+| `gone` | [`compose.move`](compose.md) | The blocks are gone. Nothing moved. |
+| `gone` | [`compose.show`](compose.md) | The blocks are gone. Nothing moved. |
+| `gone` | [`compose.split`](compose.md) | The blocks are gone. Nothing moved. |
+| `gone` | [`compose.take-out`](compose.md) | The blocks are gone. Nothing moved. |
 | `gone` | [`docmodel.get`](docmodel.md) | The place is no longer in the note. |
 | `gone` | [`docmodel.patch`](docmodel.md) | The block is no longer in the note. |
+| `gone` | [`export.copy-markdown`](export.md) | The place is no longer in the note. |
+| `gone` | [`export.get-markdown`](export.md) | The place is no longer in the note. |
 | `gone` | [`forge.create-comment`](forge.md) | It was deleted on GitHub. |
 | `gone` | [`forge.create-issue`](forge.md) | It was deleted on GitHub. |
 | `gone` | [`forge.merge-pull`](forge.md) | It was deleted on GitHub. |
@@ -316,6 +348,7 @@ Refusal codes declared by the kernel and by module operations.
 | `limited` | [`forge.resolve-thread`](forge.md) | GitHub is limiting requests. Nothing was sent. |
 | `limited` | [`forge.review-pull`](forge.md) | GitHub is limiting requests. Nothing was sent. |
 | `limited` | [`forge.update-item`](forge.md) | GitHub is limiting requests. Nothing was sent. |
+| `locked` | [`search.list-excerpts`](search.md) | This file is locked with a password |
 | `long` | [`document.create`](document.md) | The title is too long. Shorten it. |
 | `look-again` | [`identity.confirm-device`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
 | `look-again` | [`identity.link-records`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
@@ -331,6 +364,12 @@ Refusal codes declared by the kernel and by module operations.
 | `maintainer-first` | [`transfer.start`](transfer.md) | A maintainer brings the team’s old records over, once for everybody. |
 | `maintainer-only` | [`layout.set-startup-views`](layout.md) | Only team maintainers can update the team startup list. |
 | `maintainers-only` | [`board.update-view`](board.md) | A maintainer decides which view the team sees first, and there is none yet |
+| `managed` | [`compose.edit-through`](compose.md) | Move Orbit-managed content on its own page. |
+| `managed` | [`compose.join`](compose.md) | Move Orbit-managed content on its own page. |
+| `managed` | [`compose.move`](compose.md) | Move Orbit-managed content on its own page. |
+| `managed` | [`compose.show`](compose.md) | Move Orbit-managed content on its own page. |
+| `managed` | [`compose.split`](compose.md) | Move Orbit-managed content on its own page. |
+| `managed` | [`compose.take-out`](compose.md) | Move Orbit-managed content on its own page. |
 | `managed` | [`docmodel.patch`](docmodel.md) | Orbit keeps this part of the note by itself. |
 | `missing` | [`board.create-member-note`](board.md) | Specify a member |
 | `missing` | [`board.delete-own-view`](board.md) | This view can't be found |
@@ -372,6 +411,7 @@ Refusal codes declared by the kernel and by module operations.
 | `moved` | [`agent.confirm-answer`](agent.md) | The passage or the answer has changed since you looked; look at what stands there now and decide again |
 | `moved` | [`agent.drop-answer`](agent.md) | The passage or the answer has changed since you looked; look at what stands there now and decide again |
 | `moved` | [`agent.place-answer`](agent.md) | The passage or the answer has changed since you looked; look at what stands there now and decide again |
+| `moved` | [`card.update`](card.md) | The note has changed and no single link fits, so nothing was changed. |
 | `moved` | [`embed.update`](embed.md) | The item no longer stands there. Nothing was changed. |
 | `multiple-offers` | [`layout.apply-team-layout`](layout.md) | Multiple team layout offers are available; choose which one to apply. |
 | `name-is-key` | [`auth.create-account`](auth.md) | The name seems to contain a key, and names are shown. Choose another. |
@@ -392,15 +432,19 @@ Refusal codes declared by the kernel and by module operations.
 | `no-block` | [`component.to-text`](component.md) | There is no interactive block at this place. |
 | `no-block` | [`embed.get`](embed.md) | This kind of item has no live block. |
 | `no-block` | [`embed.update`](embed.md) | This kind of item has no live block. |
+| `no-card` | [`card.open-menu`](card.md) | This line shows no link card. |
+| `no-card` | [`card.update`](card.md) | This line is shown as a plain link, which has no width. |
 | `no-change` | [`board.move-card`](board.md) | It is here already |
 | `no-column` | [`component.add-row`](component.md) | The table has no such column. |
 | `no-destination` | [`forge.publish-note`](forge.md) | Its project has no GitHub repository yet. |
+| `no-file` | [`search.list-excerpts`](search.md) | There is no such file |
 | `no-file` | [`search.open-place`](search.md) | There is no such file |
 | `no-folder` | [`document.create`](document.md) | There is no such folder. |
 | `no-folder` | [`lint.check`](lint.md) | There is no such folder. |
 | `no-footnote` | [`cite.update-citation`](cite.md) | The note has no such footnote. |
 | `no-group` | [`identity.delete-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
 | `no-group` | [`identity.update-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
+| `no-headings` | [`compose.split`](compose.md) | This note has no headings to split at. |
 | `no-home` | [`agent.create-request`](agent.md) | This agent isn’t on this device |
 | `no-home` | [`agent.receive-request`](agent.md) | This agent isn’t on this device |
 | `no-id-place` | [`docmodel.patch`](docmodel.md) | the ID cannot be added or removed here without changing the Markdown. Read one complete block and check its existing ID. |
@@ -412,6 +456,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-kind` | [`board.list`](board.md) | No module that shows it is on |
 | `no-kind` | [`board.open`](board.md) | No module that shows it is on |
 | `no-label` | [`forge.update-item`](forge.md) | The repository has no such label. |
+| `no-link` | [`card.update`](card.md) | This line is not a link that stands alone. |
 | `no-name` | [`auth.create-account`](auth.md) | Give the account a name. |
 | `no-name` | [`auth.update-account`](auth.md) | Give the account a name. |
 | `no-name` | [`memory.create`](memory.md) | Say what it is about |
@@ -419,6 +464,9 @@ Refusal codes declared by the kernel and by module operations.
 | `no-name` | [`memory.replace`](memory.md) | Say what it is about |
 | `no-name` | [`memory.update`](memory.md) | Say what it is about |
 | `no-name` | [`search.save`](search.md) | Give this search a name. |
+| `no-note` | [`card.check`](card.md) | There is no such note. |
+| `no-note` | [`card.refresh`](card.md) | There is no such note. |
+| `no-note` | [`card.update`](card.md) | There is no such note. |
 | `no-note` | [`cite.add-citation`](cite.md) | There is no such note. |
 | `no-note` | [`cite.create-reference`](cite.md) | There is no such note. |
 | `no-note` | [`cite.export-references`](cite.md) | There is no such note. |
@@ -431,6 +479,12 @@ Refusal codes declared by the kernel and by module operations.
 | `no-note` | [`component.check`](component.md) | There is no such note. |
 | `no-note` | [`component.get`](component.md) | There is no such note. |
 | `no-note` | [`component.to-text`](component.md) | There is no such note. |
+| `no-note` | [`compose.edit-through`](compose.md) | There is no such note. |
+| `no-note` | [`compose.join`](compose.md) | There is no such note. |
+| `no-note` | [`compose.move`](compose.md) | There is no such note. |
+| `no-note` | [`compose.show`](compose.md) | There is no such note. |
+| `no-note` | [`compose.split`](compose.md) | There is no such note. |
+| `no-note` | [`compose.take-out`](compose.md) | There is no such note. |
 | `no-note` | [`docmodel.excerpt`](docmodel.md) | There is no such note. |
 | `no-note` | [`docmodel.get`](docmodel.md) | There is no such note. |
 | `no-note` | [`docmodel.get-outline`](docmodel.md) | There is no such note. |
@@ -438,6 +492,8 @@ Refusal codes declared by the kernel and by module operations.
 | `no-note` | [`embed.list`](embed.md) | There is no such note. |
 | `no-note` | [`embed.update`](embed.md) | There is no such note. |
 | `no-note` | [`embed.update-titles`](embed.md) | There is no such note. |
+| `no-note` | [`export.copy-markdown`](export.md) | There is no such note. |
+| `no-note` | [`export.get-markdown`](export.md) | There is no such note. |
 | `no-note` | [`forge.publish-note`](forge.md) | Only Markdown notes can be published. |
 | `no-note` | [`history.get-version`](history.md) | There is no such note. |
 | `no-note` | [`history.list-versions`](history.md) | There is no such note. |
@@ -481,6 +537,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-person` | [`memory.update`](memory.md) | Nobody is known by that ID. For somebody without an account write people/NAME |
 | `no-person` | [`property.hand-over`](property.md) | Nobody is known by that name. Choose a member |
 | `no-person` | [`property.update-people`](property.md) | Nobody is known by that name. Choose a member |
+| `no-picture` | [`card.load`](card.md) | This link card has no such picture. |
 | `no-place` | [`agent.confirm-answer`](agent.md) | There is no certain place for it; you can copy the answer |
 | `no-place` | [`agent.drop-answer`](agent.md) | There is no certain place for it; you can copy the answer |
 | `no-place` | [`agent.place-answer`](agent.md) | There is no certain place for it; you can copy the answer |
@@ -499,6 +556,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-properties` | [`property.undo-tidy`](property.md) | This workspace writes no properties into notes |
 | `no-properties` | [`property.update`](property.md) | This workspace writes no properties into notes |
 | `no-properties` | [`property.update-people`](property.md) | This workspace writes no properties into notes |
+| `no-reader` | [`search.list-excerpts`](search.md) | Orbit can't read this kind of file yet |
 | `no-reason` | [`review.send-back`](review.md) | Say what should change when you request changes. |
 | `no-reference` | [`cite.add-citation`](cite.md) | There is no such reference. |
 | `no-reference` | [`cite.delete-reference`](cite.md) | There is no such reference. |
@@ -524,6 +582,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-template` | [`template.create-note`](template.md) | There is no such template. |
 | `no-template` | [`template.get`](template.md) | There is no such template. |
 | `no-template` | [`template.insert`](template.md) | There is no such template. |
+| `no-text` | [`search.list-excerpts`](search.md) | This file holds pictures only, no words; it may be a scan |
 | `no-time` | [`memory.create`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.rename-subject`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.replace`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
@@ -536,6 +595,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-way-back` | [`property.tidy-all`](property.md) | The way back could not be saved, so no note was changed |
 | `no-way-back` | [`property.undo-tidy`](property.md) | The way back could not be saved, so no note was changed |
 | `no-words` | [`forge.review-pull`](forge.md) | Say what should change. |
+| `no-work` | [`compose.undo`](compose.md) | No record on this device. |
 | `nobody` | [`message.ask-people`](message.md) | No recipient is chosen yet |
 | `nobody` | [`message.create`](message.md) | No recipient is chosen yet |
 | `none` | [`cite.export-references`](cite.md) | There are no references to write. |
@@ -575,6 +635,8 @@ Refusal codes declared by the kernel and by module operations.
 | `not-found` | [`store.cancel-erase`](store.md) | That scheduled erasure was already finished or canceled. |
 | `not-here` | [`message.ask-people`](message.md) | This recipient isn’t in this workspace |
 | `not-here` | [`message.create`](message.md) | This recipient isn’t in this workspace |
+| `not-in-note` | [`card.fetch`](card.md) | An agent can load only a link that stands in the note it names. |
+| `not-in-note` | [`card.get`](card.md) | An agent can load only a link that stands in the note it names. |
 | `not-invited` | [`message.confirm-co-sender`](message.md) | You are not listed as a co-sender on this message |
 | `not-looked` | [`activity.mark-seen`](activity.md) | Only what the person has looked at themselves counts as seen |
 | `not-moved` | [`memory.end-copy`](memory.md) | The other copy isn't written yet, so this one stays |
@@ -582,6 +644,11 @@ Refusal codes declared by the kernel and by module operations.
 | `not-moved` | [`memory.unshare`](memory.md) | The other copy isn't written yet, so this one stays |
 | `not-on-phone` | [`model.create-server`](model.md) | Add a model server of your own on a computer. |
 | `not-owner` | [`decision.apply`](decision.md) | Only the owner can do that. |
+| `not-prepared` | [`anchor.follow-move`](anchor.md) | No verified move is available. |
+| `not-prepared` | [`comment.follow-move`](comment.md) | No verified move is available. |
+| `not-prepared` | [`compose.set-work`](compose.md) | Only work in progress can be recorded. |
+| `not-prepared` | [`compose.tell-moved`](compose.md) | Verify both changes before recording the move. |
+| `not-prepared` | [`task.follow-move`](task.md) | No verified move is available. |
 | `not-ready` | [`transfer.check-format`](transfer.md) | Devices are not ready. Check versions and unreadable files in migration details. |
 | `not-repeating` | [`task.skip`](task.md) | Only a repeating task can skip an occurrence. |
 | `not-running` | [`agent.start-part`](agent.md) | Only an active run can start or stop a part. |
@@ -700,6 +767,12 @@ Refusal codes declared by the kernel and by module operations.
 | `over` | [`tool.allow-steps`](tool.md) | These changes are over; there is nothing left to decide |
 | `over` | [`tool.choose-steps`](tool.md) | These changes are over; there is nothing left to decide |
 | `over` | [`tool.decline-steps`](tool.md) | These changes are over; there is nothing left to decide |
+| `overlap` | [`compose.edit-through`](compose.md) | Some of the selected blocks overlap. |
+| `overlap` | [`compose.join`](compose.md) | Some of the selected blocks overlap. |
+| `overlap` | [`compose.move`](compose.md) | Some of the selected blocks overlap. |
+| `overlap` | [`compose.show`](compose.md) | Some of the selected blocks overlap. |
+| `overlap` | [`compose.split`](compose.md) | Some of the selected blocks overlap. |
+| `overlap` | [`compose.take-out`](compose.md) | Some of the selected blocks overlap. |
 | `overlap` | [`docmodel.patch`](docmodel.md) | Two edits touch the same text. |
 | `own` | [`forge.review-pull`](forge.md) | This is your own pull request. |
 | `own-act` | [`memory.create`](memory.md) | Sharing is up to the person himself |
@@ -736,6 +809,12 @@ Refusal codes declared by the kernel and by module operations.
 | `private` | [`comment.restore`](comment.md) | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
 | `private` | [`comment.restore-thread`](comment.md) | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
 | `private` | [`comment.set-selection`](comment.md) | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | [`compose.edit-through`](compose.md) | This run read private content and can’t write to shared notes. |
+| `private` | [`compose.join`](compose.md) | This run read private content and can’t write to shared notes. |
+| `private` | [`compose.move`](compose.md) | This run read private content and can’t write to shared notes. |
+| `private` | [`compose.show`](compose.md) | This run read private content and can’t write to shared notes. |
+| `private` | [`compose.split`](compose.md) | This run read private content and can’t write to shared notes. |
+| `private` | [`compose.take-out`](compose.md) | This run read private content and can’t write to shared notes. |
 | `private` | [`docmodel.patch`](docmodel.md) | This run has read something private, so it can only write into notes that the same person alone reads. |
 | `private` | [`document.ensure-key`](document.md) | Orbit cannot safely register this file. Check where the file is stored and who shares it. |
 | `private` | [`graph.create-canvas`](graph.md) | Only you can see these, so they can't go into a file that others read |
@@ -778,6 +857,12 @@ Refusal codes declared by the kernel and by module operations.
 | `running` | [`property.undo-tidy`](property.md) | Orbit is tidying already |
 | `running` | [`transfer.start`](transfer.md) | The move is already going on. |
 | `same` | [`cite.merge-references`](cite.md) | Choose two different references. |
+| `same` | [`compose.edit-through`](compose.md) | They stand there already. |
+| `same` | [`compose.join`](compose.md) | They stand there already. |
+| `same` | [`compose.move`](compose.md) | They stand there already. |
+| `same` | [`compose.show`](compose.md) | They stand there already. |
+| `same` | [`compose.split`](compose.md) | They stand there already. |
+| `same` | [`compose.take-out`](compose.md) | They stand there already. |
 | `same-option` | [`decision.correct`](decision.md) | This option is there already |
 | `same-option` | [`decision.create`](decision.md) | This option is there already |
 | `same-option` | [`decision.reword`](decision.md) | This option is there already |
@@ -853,6 +938,7 @@ Refusal codes declared by the kernel and by module operations.
 | `team-only` | [`message.got-it`](message.md) | This is only available in a team workspace |
 | `theirs` | [`identity.take-folder`](identity.md) | This is the folder of another member. |
 | `title` | [`template.create-note`](template.md) | The new note needs a title. |
+| `titled` | [`card.update`](card.md) | This link already has a title of its own, so nothing was changed. |
 | `today` | [`board.create-view`](board.md) | Today is a page of its own and can't be saved as a view; use list, table or columns |
 | `today` | [`board.update-view`](board.md) | Today is a page of its own and can't be saved as a view; use list, table or columns |
 | `too-deep` | [`task.create`](task.md) | Eight levels at most |
@@ -860,6 +946,7 @@ Refusal codes declared by the kernel and by module operations.
 | `too-deep` | [`task.split`](task.md) | Eight levels at most |
 | `too-large` | [`history.get-version`](history.md) | The note is larger than 1 MB, so this version can’t be shown or brought back. |
 | `too-large` | [`history.restore`](history.md) | The note is larger than 1 MB, so this version can’t be shown or brought back. |
+| `too-large` | [`search.list-excerpts`](search.md) | This file is too large to read |
 | `too-long` | [`agent.create-request`](agent.md) | This is too long for the agent |
 | `too-long` | [`agent.receive-request`](agent.md) | This is too long for the agent |
 | `too-long` | [`forge.publish-note`](forge.md) | An issue holds 65,536 characters. Publish it as a pull request. |
@@ -939,11 +1026,19 @@ Refusal codes declared by the kernel and by module operations.
 | `unrelated` | [`decision.apply`](decision.md) | Choose a task related to this decision or waiting for it. |
 | `unrelated` | [`decision.conclude`](decision.md) | Choose a task related to this decision or waiting for it. |
 | `unrelated` | [`decision.propose`](decision.md) | Choose a task related to this decision or waiting for it. |
+| `unsafe` | [`export.copy-markdown`](export.md) | Orbit could not verify what would leave the vault. Nothing was exported. |
+| `unsafe` | [`export.get-markdown`](export.md) | Orbit could not verify what would leave the vault. Nothing was exported. |
 | `unsaved-draft` | [`layout.apply-team-layout`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsaved-draft` | [`layout.open-device-tabs`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsaved-draft` | [`layout.restore-previous-sidebars`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsure` | [`component.add-row`](component.md) | Several tables could be the one that was meant. Nothing was written. |
 | `unsure` | [`component.to-text`](component.md) | Several blocks could be the one that was meant. Nothing was written. |
+| `unsure` | [`compose.edit-through`](compose.md) | The block is ambiguous. Nothing moved. |
+| `unsure` | [`compose.join`](compose.md) | The block is ambiguous. Nothing moved. |
+| `unsure` | [`compose.move`](compose.md) | The block is ambiguous. Nothing moved. |
+| `unsure` | [`compose.show`](compose.md) | The block is ambiguous. Nothing moved. |
+| `unsure` | [`compose.split`](compose.md) | The block is ambiguous. Nothing moved. |
+| `unsure` | [`compose.take-out`](compose.md) | The block is ambiguous. Nothing moved. |
 | `unsure` | [`docmodel.get`](docmodel.md) | The place can no longer be told apart from others. |
 | `unsure` | [`docmodel.patch`](docmodel.md) | It is not certain which block is meant. |
 | `unsure` | [`forge.create-comment`](forge.md) | GitHub didn’t answer, so this may have been done. Trying again looks there first. |

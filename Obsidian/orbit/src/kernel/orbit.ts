@@ -137,6 +137,8 @@ export interface Context extends Watch {
   readonly keptSoloSettings: boolean;
   readonly privateCarried: boolean;
   readonly linked?: string | undefined;
+  /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
+  reread(): Promise<void>;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -192,6 +194,8 @@ export const operationEnded = signal<OperationEnd>("host.operationEnded");
 export const thrown = signal<{ readonly where: string; readonly error: unknown }>("host.thrown");
 type Hear = (value: any, from: Caller) => Promise<void>;
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
+/** Somebody asked that what lies on this device be read again. */
+export const rereading = signal<null>("host.rereading");
 const PATIENCE = 3000;
 const cycle = (path: Iterable<Part>, part: Part): Refusal => {
   const list = [...path], names = [...list.slice(list.indexOf(part)), part].map(one => one.id);
@@ -989,6 +993,7 @@ export class Orbit {
       keptSoloSettings: this.#soloPerson === this.person,
       get privateCarried() { return privateFiles.carried && host.carrier !== undefined && host.carrier.kind !== "none"; },
       linked: this.store.log.linked,
+      reread: () => { living(); return this.reread(); },
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
@@ -1162,6 +1167,12 @@ export class Orbit {
   }
 
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
+
+  async reread(): Promise<void> {
+    await this.store.look();
+    const from = { by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
+    await Promise.all([...this.#hears.get(rereading) ?? []].map(hear => this.work.watch(rereading.id, () => hear(null, from))));
+  }
 
   async leaving(): Promise<void> {
     const value = Object.freeze({ until: new Date(this.host.clock.now() + 3000).toISOString() });
