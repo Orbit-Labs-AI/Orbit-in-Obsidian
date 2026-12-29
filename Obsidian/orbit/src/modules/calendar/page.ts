@@ -138,13 +138,14 @@ export const calendarPage = (dates: Dates): Draw => (screen, stay) => {
         id: key ?? "calendar.all", label, icon: key ? "folder" : "layers", current: key === chosen, onPress: () => { project.value = key; },
       });
       const projectsLines = () => [select(undefined, allProjects), ...all.filter(p => !p.archived).map(p => select(p.key, ui.asWritten(p.name)))];
+      const exportLine = () => exportCalendarLine(stay, chosen ? { scope: "project", project: chosen } : { scope: mine.value ? "mine" : "all" });
       return ui.h(ui.Page, {
         wide: true,
         title: scope ? ui.asWritten(scope.name) : chosen ? ["所选项目", "Selected project"] : all.length ? allProjects : ["日程", "Schedule"],
-        turns: !phone && (all.length > 0 || chosen) ? projectsLines : [],
+        turns: phone ? () => [...projectsLines(), exportLine()] : all.length > 0 || chosen ? projectsLines : [],
         tools: team ? [{ id: "calendar.mine", icon: mine.value ? "check" : "user", label: mine.value ? ["只看我的 · 已开启", "Mine only · On"] : ["只看我的", "Mine only"], onPress: () => { mine.value = !mine.peek(); } }] : [],
         act: { label: ["新建任务", "New task"], icon: "plus", tone: "main", onPress: ({ event }: ui.From) => add(anchor.peek(), event) },
-        more: () => [...(phone && (all.length > 0 || chosen) ? projectsLines() : []), exportCalendarLine(stay, chosen ? { scope: "project", project: chosen } : { scope: mine.value ? "mine" : "all" })],
+        more: phone ? undefined : () => [exportLine()],
         news: problem && ui.h(ui.AlertBar, { tone: "warn", text: problem, exits: [{ label: again, onPress: () => { retry.value++; } }] }),
         foot: unknown && ui.h(ui.AlertBar, { text: unknown }),
       }, ui.h(ui.Schedule, {
