@@ -476,7 +476,7 @@ export class PagesEngine {
         if (panes.some(item => item.isComposing())) continue;
         if (this.#adapter.protection?.excluded(page.path, origin) && !isRenameTurn(page.path, origin)) {
           const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
-          const step = work({ raw, panes: [] });
+          const step = work({ path: page.path, raw, panes: [] });
           if (step.write !== null) this.#adapter.protection.check(page.path, origin);
           return step.then(false);
         }
@@ -495,7 +495,7 @@ export class PagesEngine {
     page.base = undefined;
     const before = plain(disk);
     this.#rest.seedKnown(page.path, before);
-    const step = work({ raw: disk, panes: [] });
+    const step = work({ path: page.path, raw: disk, panes: [] });
     if (ended()) return { answer: () => null };
     const write = step.write === null ? null : bare(step.write);
     if (write === null) return { answer: () => step.then(true) };
@@ -543,7 +543,7 @@ export class PagesEngine {
     try {
       page.turning = true;
       try {
-        step = work({ raw: patchRaw(disk, before), panes: panes.map(item => item.pane) });
+        step = work({ path: page.path, raw: patchRaw(disk, before), panes: panes.map(item => item.pane) });
       } finally {
         page.turning = false;
         for (const item of panes) own.set(item, item.text());

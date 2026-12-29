@@ -225,8 +225,8 @@ export class Notes {
     job.check?.(path)
     const via = !job.quiet && job.check?.requested
     const answer = await this.#usingNote(path, () => pages.turn(path, { is: "orbit", by: job.by, module: job.module, ...(via && { via }) }, now => {
-      job.check?.(path)
-      return work(now, this.#meet(path, now))
+      job.check?.(now.path)
+      return work(now, this.#meet(now.path, now))
     }, signal))
     if (answer !== null) return answer
     const why: Why = signal.aborted ? "stopped" : pages.panes(path).length || exists(path) ? "busy" : "no-note"
@@ -408,7 +408,7 @@ export class Notes {
         permit?.()
         const confirm = () => {
           try {
-            check?.(path)
+            check?.(now.path)
             job.ask?.()
             permit?.()
           } catch (error) {
