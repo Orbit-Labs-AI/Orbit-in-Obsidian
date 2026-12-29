@@ -2,9 +2,11 @@ import { at, isOpen } from "./relations.ts";
 import type { Network } from "./network.ts";
 
 export type WorkingDay = (day: string, signedWorkingDayOffset: number) => string;
+export type MissingYears = (day: string, signedWorkingDayOffset: number) => readonly number[];
 export type GraphOptions = {
   readonly today: string;
   readonly calendar?: WorkingDay;
+  readonly missingYears?: MissingYears;
   readonly due?: string;
   readonly soonThrough?: string;
   readonly deleted?: ReadonlySet<string>;
@@ -12,7 +14,8 @@ export type GraphOptions = {
 
 export type PlanMissing =
   | { readonly code: "estimate" | "unresolved" | "cycle"; readonly ids: readonly string[] }
-  | { readonly code: "calendar" };
+  | { readonly code: "calendar" }
+  | { readonly code: "holidays"; readonly years: readonly number[] };
 export type Timing = { readonly start: string; readonly end: string; readonly slack: number };
 export type Plan = {
   readonly kind: "criticalPath" | "longestOpenChain";
@@ -172,19 +175,25 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
     return dates && start && start > origin && at(tasks, i).state !== "running" ? dates.onOrAfter(start) : undefined;
   });
   const deciding: string[] = [], timing = new Map<string, Timing>();
-  const frozenMissing = Object.freeze(missing);
   if (end < 0) {
     return Object.freeze({
       kind: "longestOpenChain",
       chain: Object.freeze(chain),
       deciding: Object.freeze(deciding),
-      missing: frozenMissing,
+      missing: Object.freeze(missing),
       timing,
     });
   }
 
-  // Addition-only backward pass avoids cancellation error from repeated subtraction off total.
   const total = at(finish, end);
+  const endOffset = Math.max(0, Math.ceil(snapInt(total)) - 1);
+  const missingHolidays = dates && options.missingYears
+    ? [...new Set([...options.missingYears(origin, 0), ...options.missingYears(origin, endOffset)])].sort((a, b) => a - b)
+    : [];
+  if (missingHolidays.length) {
+    missing.push(Object.freeze({ code: "holidays", years: Object.freeze(missingHolidays) }));
+  }
+  const certain = !!dates && !missingHolidays.length;
   const after = new Float64Array(size);
   for (let k = network.order.length - 1; k >= 0; k--) {
     const i = network.order[k]!;
@@ -198,7 +207,7 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
     const rawSlack = total - (value + at(after, i));
     const slack = rawSlack <= tol(total) ? 0 : clean(rawSlack, total);
     if (slack === 0) deciding.push(id);
-    if (dates) {
+    if (certain) {
       timing.set(id, Object.freeze({
         start: dates.day(Math.floor(snapInt(at(begin, i)))),
         end: dates.day(Math.ceil(snapInt(value)) - 1),
@@ -210,21 +219,23 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
   let expectedEnd: string | undefined;
   let due: string | undefined;
   let margin: number | undefined;
-  if (dates) {
-    expectedEnd = dates.day(Math.ceil(snapInt(total)) - 1);
+  if (certain) {
+    expectedEnd = dates.day(endOffset);
     const singleEnd = network.ends.length === 1 ? at(tasks, index.get(network.ends[0]!)!).due : undefined;
     due = target === undefined ? options.due ?? singleEnd : at(tasks, target).due ?? options.due;
     if (due) {
       const offset = dates.onOrAfter(due);
-      const rawMargin = offset + Number(dates.day(offset) === due) - total;
-      margin = clean(rawMargin, Math.max(Math.abs(offset) + 1, total));
+      if (!options.missingYears || !options.missingYears(origin, offset).length) {
+        const rawMargin = offset + Number(dates.day(offset) === due) - total;
+        margin = clean(rawMargin, Math.max(Math.abs(offset) + 1, total));
+      }
     }
   }
   return Object.freeze({
-    kind: dates ? "criticalPath" : "longestOpenChain",
+    kind: certain ? "criticalPath" : "longestOpenChain",
     chain: Object.freeze(chain),
     deciding: Object.freeze(deciding),
-    missing: frozenMissing,
+    missing: Object.freeze(missing),
     timing,
     ...(expectedEnd !== undefined ? { expectedEnd } : {}),
     ...(due !== undefined ? { due } : {}),
