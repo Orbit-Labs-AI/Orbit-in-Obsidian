@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { createElement } from "preact";
 import {
   addDays,
   buildMonthWeeks,
@@ -18,6 +19,9 @@ import {
   type ScheduleGroup,
   type ScheduleItem,
 } from "../../src/ui/parts/schedule/model.ts";
+import { Schedule } from "../../src/ui/parts/schedule/schedule.ts";
+import { mount } from "../../src/ui/mount.ts";
+import { domHost } from "./dom-host.ts";
 
 test("month and week grids respect Monday, Sunday and arbitrary weekStart across turn of year, leap year and DST", () => {
   assert.deepEqual(weekdayOrder(1), [1, 2, 3, 4, 5, 6, 7]);
@@ -260,4 +264,44 @@ test("timeline name column uses shared width sharing and clamps manual resize wi
 
   const clamped = resolveTimelineLeft(1100, 16, 9999, 14);
   assert.equal(clamped.widthPx, clamped.maxPx);
+});
+
+test("the toolbar holds one chip for the overdue entries, and a press shows them", async t => {
+  const env = domHost();
+  t.after(env.dispose);
+  (env.host.language as { value: "zh" | "en" }).value = "zh";
+  const root = env.win.document.createElement("div");
+  env.win.document.body.append(root);
+  const items: readonly ScheduleItem[] = [
+    { id: "late-1", title: "逾期环志核对", due: "2026-12-26", state: "in-progress" },
+    { id: "late-2", title: "逾期照片授权", due: "2026-12-27", state: "todo" },
+    { id: "soon", title: "明天交付", due: "2026-12-30", state: "todo" },
+  ];
+  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); env.flushFrames(); };
+  const draw = async (list: readonly ScheduleItem[]) => {
+    root.replaceChildren();
+    const mounted = mount(env.host, root, () => createElement(Schedule, { label: ["日程", "Schedule"], place: "schedule-chip", items: list, today: "2026-12-29" }));
+    await settle();
+    return mounted;
+  };
+  const chip = () => root.querySelector<HTMLElement>(".orbit-schedule-toolbar .orbit-filter-chip");
+  const shown = () => [...root.querySelectorAll(".orbit-schedule-overdue [data-schedule-item]")].map(row => row.getAttribute("data-schedule-item"));
+
+  const mounted = await draw(items);
+  assert.deepEqual([chip()?.querySelector(".orbit-filter-chip-words")?.textContent, chip()?.querySelector(".orbit-filter-chip-count")?.textContent, root.querySelectorAll(".orbit-schedule-toolbar .orbit-disclosure-word").length, shown()], ["逾期", "2", 0, []]);
+  chip()!.click();
+  await settle();
+  assert.deepEqual([chip()?.getAttribute("aria-pressed"), shown()], ["true", ["late-1", "late-2"]]);
+  mounted.end();
+
+  const again = await draw(items);
+  assert.deepEqual([chip()?.getAttribute("aria-pressed"), shown()], ["true", ["late-1", "late-2"]], "what was opened stays open for the next time");
+  chip()!.click();
+  await settle();
+  assert.deepEqual([chip()?.getAttribute("aria-pressed"), shown()], ["false", []]);
+  again.end();
+
+  const none = await draw(items.filter(item => item.id === "soon"));
+  assert.equal(chip(), null, "without overdue entries there is no chip");
+  none.end();
 });

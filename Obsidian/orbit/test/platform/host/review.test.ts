@@ -734,6 +734,9 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { identityReads } = await import("../../../src/contracts/identity.ts");
   const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
+  const { SigningWorld } = await import("../../kit/world/platform/keys.ts");
+  const { verifiedGit } = await import("../../modules/guard/team-fixtures.ts");
+  const world = await SigningWorld.withPeople(243, ["alice", "bob"]), hub = new Hub(world), owners = new Map<string, string>();
   const idContract = contract({
     id: "identity", fixed: true, name: { en: "Identity", zh: "身份" }, what: { en: "Verified test devices", zh: "已验证测试设备" },
     points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
@@ -745,7 +748,10 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
         gives: {
           "identity.reads": {
             here: () => ({ called: context.me }) as never,
-            author: (wrote: Stamp) => (wrote.device === "device-" + wrote.by?.person ? wrote.by!.person : null),
+            author: (wrote: Stamp) => (owners.get(wrote.device!) === wrote.by?.person ? wrote.by!.person : null),
+            devicesOf: (person: string) => [...owners].flatMap(([device, owner]) => owner === person ? [device] : []),
+            vouches: (key: string, _: string, person: string) => world.vouches(key, person),
+            isHere: () => false,
             mine: () => [context.me],
           } as never,
         },
@@ -753,10 +759,9 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
     }),
   };
   const guard = [...modules.filter(m => m.of.id === "guard"), verifiedIdentity];
-  const world = new World(243), hub = new Hub(world);
   const open = async (person: string) => {
-    const dev = new Device(world, guard, person);
-    dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(person === "alice" && { environment: { role: "maintainer" } }) });
+    const dev = new Device(world, guard, person, { keys: world.keys(person) });
+    dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, services: [verifiedGit("alice")], ...(person === "alice" && { environment: { role: "maintainer" } }) });
     await dev.open();
     t.after(() => dev.close());
     await world.finish(dev.orbit.part("identity").start());
@@ -770,7 +775,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const initial = {
     key: "roster:team",
     record: { from: "orbit-sync", edition: "team" as const, place: "Tools/obsidian/sync.json",
-      values: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } },
+      values: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: "a".repeat(40), source: "old" } },
   };
   for (const outcome of ["taken", "nothing-new"]) {
     const result = await world.finish(alice.orbit.me.call(importMaintainers.team, initial, { press: alice.orbit.press() }));
@@ -785,26 +790,31 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
       await world.finish(dev.orbit.still());
     }
   };
-  const stamp = (person: string): Stamp => ({ act: `act.${world.now}`, n: 1, at: new Date(world.now).toISOString(), device: "device-" + person, by: { person } });
-  const first = stamp("alice");
+  const stamp = async ({ orbit, person }: Device): Promise<Stamp> => {
+    const { act, n, at, by, device } = await world.finish(orbit.store.commit({ by: { person }, op: "test.wrote", via: "window", do: [] }));
+    owners.set(device, person);
+    return { act, n, at, by, device };
+  };
+  const first = await stamp(alice);
   world.now += 60000;
   await world.finish(alice.orbit.me.call(handOverMaintainers, { add: ["bob"] }, { press: alice.orbit.press() }));
   await share();
   assert.equal(bob.orbit.unmet({ role: "maintainer" }), undefined);
   world.now += 60000;
-  const middle = stamp("bob");
+  const middle = await stamp(bob);
   world.now += 60000;
   await world.finish(alice.orbit.me.call(handOverMaintainers, { remove: ["alice"] }, { press: alice.orbit.press() }));
   await share();
   assert.equal(alice.orbit.unmet({ role: "maintainer" }), "role");
   world.now += 60000;
-  const after = stamp("bob");
+  const after = await stamp(bob);
+  await share();
   const disk = phone(vault);
   for (const [path, text] of hub.files) await disk.write(path, text);
   const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
   let restarts = 0;
-  const openHost = () => start(app, guard, {}, () => {}, { version: "0.1.0-dev.24", language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarts++; } });
+  const openHost = () => start(app, guard, { services: [verifiedGit("alice")] }, () => {}, { version: "0.1.0-dev.24", language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarts++; } });
   const initialHost = openHost();
   try {
     const { pendingIdentity } = await initialHost.ready;

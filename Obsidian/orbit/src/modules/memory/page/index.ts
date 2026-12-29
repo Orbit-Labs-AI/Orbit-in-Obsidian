@@ -171,7 +171,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
       if (view.value === "time") {
         const dates = timeline(result.entries), months = [...new Set(dates.map(one => one.month))];
         return list<LineOfTime>({
-          place: "memory.time", label: viewLabel, rows: dates, empty, group: one => one.month,
+          place: "memory.time", label: viewLabel, formatted: true, rows: dates, empty, group: one => one.month,
           groups: months.map(id => ({ id, name: [formatMonthTitle(`${id}-01`, "zh"), formatMonthTitle(`${id}-01`, "en")] })),
           id: one => `${one.row.entry}/${one.ended ? "end" : "start"}`, name: one => one.row.text, sign: one => privacy(one.row),
           facts: [
@@ -182,7 +182,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         });
       }
       return list<EntryShown>({
-        place: "memory.list", label: viewLabel, rows: result.entries, empty, chosen, id: one => one.entry, name: one => one.text, sign: privacy,
+        place: "memory.list", label: viewLabel, formatted: true, rows: result.entries, empty, chosen, id: one => one.entry, name: one => one.text, sign: privacy,
         title: one => one.look ? fill(["{text}（待核对）", "{text} (needs a look)"], { text: one.text }) : one.text,
         facts: [
           { id: "about", name: aboutLabel, width: 152, draw: who },

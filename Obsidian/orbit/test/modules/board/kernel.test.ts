@@ -4,7 +4,7 @@ import { boardModule, listBoard, looks, moveCard, refusals, updateLook } from ".
 import { detailModule, type Act } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, moveTask, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, moveTask, nameOfAssignee, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
@@ -262,6 +262,21 @@ test("#4371: an imported in-review task with unknown acceptor does not credit th
     const line = lineOf({ alone: mode === "solo", stay: me, today: { value: "2026-12-29" }, personOf: (id: string) => id } as unknown as Board, items[0]!)
     strictEqual(line?.label[1], mode === "team" ? "Waits for acceptance; acceptor unknown" : "Waits for you to accept")
   }
+})
+
+test("quality-60: an imported authored team task keeps its asker, acceptor, assignees, and concerns on the board", async () => {
+  const { world, orbit, me } = await desk(Member), key = "task:old-authored" as TaskKey
+  const bob = { to: "person" as const, person: "bob" }
+  const set = { title: "Imported review", status: "in-review", priority: "none", rank: "s", archived: false, askedBy: "ada", [`assignees/${nameOfAssignee(bob)}`]: bob }
+  const sum = await orbit.store.hash(["book.md", "2026-09-01T10:00:00.000Z", { person: "ada" }, null, set])
+  await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", at: "2026-09-01T10:00:00.000Z", by: { person: "ada" }, sum } }] }))
+  const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: "team", today: "2026-12-29" })
+  const item = items[0]!
+  strictEqual(item.askedBy, "ada")
+  strictEqual(item.acceptor, "ada")
+  deepStrictEqual(item.assignees, [{ to: "person", person: "bob" }])
+  deepStrictEqual(item.who, ["bob"])
+  deepStrictEqual([...item.concerns].sort(), ["ada", "bob"])
 })
 
 test("#4379 #4396 #4356: board actions match task steps and fields, offer give-back without full editing, hide actions on damaged rows, and respect stay.may", async () => {
