@@ -1,4 +1,4 @@
-import { canonical, digest, LAST_N, parents, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
 import { writeWhole, type Host } from "./host.ts";
@@ -6,7 +6,7 @@ import { Log } from "./log.ts";
 import { personal, refers, separate } from "./private.ts";
 import { Refusal } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { Table } from "./table.ts";
+import { Table, type DeviceAnswer } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
@@ -141,6 +141,20 @@ export class Store {
   };
   #order = new Order();
   get keys() { return this.#order.keys; }
+  readonly deviceAnswers = new Map<string, DeviceAnswer>();
+  #answersIndexed = false;
+  async indexAnswers(): Promise<void> {
+    if (this.#answersIndexed) return;
+    await this.#work.do([IMAGES], "now", async () => {
+      if (this.#answersIndexed) return;
+      const local = this.#host.local, prefix = "kernel/device.";
+      for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !this.#tables.has(path.slice(prefix.length))) {
+        const text = await local.read(path);
+        if (text?.includes('"answers":')) for (const [key, answer] of JSON.parse(text).answers ?? []) this.deviceAnswers.set(key, answer);
+      }
+      this.#answersIndexed = true;
+    });
+  }
   #n = 0;
   #personalN = 0;
   #index = "";
@@ -295,9 +309,11 @@ export class Store {
     const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
-  commit(what: Write, signal?: AbortSignal, privateOnly = false): Promise<Act> {
-    const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device");
-    if (local && (what.req || what.do.some(c => c.in !== local.in))) throw new Refusal("invalid", "a device change must stay in one device collection without a request");
+  commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false): Promise<Act> {
+    if (!namedAuthor(what.by) || what.do.some(({ old }) => old && [old.by, old.made?.by].some(author => author !== undefined && !namedAuthor(author))))
+      throw new Refusal("invalid", "an author needs a person and, for an agent, its ID");
+    const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device")?.in ?? device;
+    if (local && (this.#tables.get(local)?.of.place !== "device" || what.do.some(c => c.in !== local))) throw new Refusal("invalid", "a device change must stay in one device collection");
     if (this.busy(what.do)) throw new Refusal("stale", "an earlier change is being saved");
     const mine = !local && (privateOnly || this.privateAct(what.cause) || this.privateAct(what.undoes) || what.do.some(c => personal.has(c) || this.privateRecord(c.id)));
     if (mine) {
@@ -306,7 +322,7 @@ export class Store {
     } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
     const n = mine ? this.#personalN = Math.min(LAST_N, Math.max(this.#personalN, this.#n) + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
     const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(mine && this.log.privacy.owner === undefined && { solo: this.log.soloGroup() }) };
-    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local.in, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
+    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
       if (!local) { this.#receive(act, false, mine); this.#tell(); }
       else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
@@ -323,7 +339,9 @@ export class Store {
       for (const change of act.do) next.fold(stampOf(act), change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
       if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
+      if (act.req) next.answers.set(act.req, { op: act.op, sum: act.sum!, out: act.out, targets: act.do.map(({ in: of, id }) => ({ in: of, id })) });
       await writeWhole(this.#host.local, "kernel/device." + name, next.toText());
+      if (act.req) this.deviceAnswers.set(act.req, next.answers.get(act.req)!);
       this.#tables.set(name, next);
       this.#attach(name, next, act);
     }, signal);
@@ -422,6 +440,7 @@ export class Store {
       if (of.place === "device") {
         const path = "kernel/device." + name, text = (await local.list("kernel")).includes(path) ? await local.read(path) : undefined;
         const table = text === undefined ? new Table(of) : Table.from(of, text);
+        for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
         if (table.last) this.#n = Math.max(this.#n, table.last.n);
         return;
@@ -496,7 +515,7 @@ export class Store {
   #attach(name: string, table: Table | undefined, act?: Act): void {
     for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
-  refresh(): void { for (const name of this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
+  refresh(only?: string): void { for (const name of only ? [only] : this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
   #touch(name: string, id: string, act: Act): void {
     for (const live of this.#lives.get(name) ?? []) { live.touch(id, act); this.#show(name, live); }
   }
