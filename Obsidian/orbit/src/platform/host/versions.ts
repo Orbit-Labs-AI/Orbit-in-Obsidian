@@ -37,10 +37,10 @@ async function inventory(local: Local, now: number, list: boolean) {
   return { usage, versions, put, remove };
 }
 
-export async function keepVersion(local: Local, path: string, previous: Uint8Array, reason: Version["reason"], now: number, limit = room): Promise<void> {
+export async function keepVersion(local: Local, path: string, previous: Uint8Array, reason: Version["reason"], now: number, limit = room): Promise<string> {
   const bytes = previous.byteLength, snapshot = bytes <= limit ? new Blob([new Uint8Array(previous)]) : null;
   try {
-    await lock(async () => {
+    return await lock(async () => {
       const { usage, put, remove } = await inventory(local, now, false);
       if (!snapshot || usage.used + bytes > limit || usage.count >= 20_000) throw new Refusal("full", {
         en: "There is no room for another 30-day copy. This file has not been replaced.",
@@ -52,6 +52,7 @@ export async function keepVersion(local: Local, path: string, previous: Uint8Arr
       usage.count++;
       usage.oldest = Math.min(usage.oldest, now);
       await local.write(put.set(index + id, info).set(body + id, snapshot), remove);
+      return id;
     });
   } catch (error) {
     if (error instanceof Refusal) throw error;

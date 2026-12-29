@@ -46,10 +46,21 @@ export const Item = component({
   const { doing } = ui.props.peek(), id = derived(() => ui.props.value.id), title = createRef<HTMLElement>(), whole = state(false), cut = state(false);
   const stop = derived(() => doing.here.value === id.value), chosen = derived(() => doing.chosen.value === id.value), near = derived(() => doing.near.value?.has(id.value) ?? null);
   /** A name is folded only when that saves two lines at least: the word that unfolds it takes one itself. */
-  ui.drawn(() => {
+  const measure = () => {
     const at = title.current;
     if (!at || whole.peek()) return;
-    if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
+    const cs = ui.ground.win.peek().getComputedStyle(at), lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.4;
+    if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * lh) whole.value = true; else cut.value = isCut(at);
+  };
+  let observed: HTMLElement | null = null, stopSize: (() => void) | null = null;
+  ui.drawn(() => {
+    const at = title.current;
+    if (at !== observed) {
+      stopSize?.();
+      observed = at;
+      stopSize = at ? ui.life.size(at, measure) : null;
+    }
+    measure();
   });
   const { at } = doing;
   return ({ id, row, beside, look, column, how, count, now, late, first, outside, port, apart }) => {

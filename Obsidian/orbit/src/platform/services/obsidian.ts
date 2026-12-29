@@ -14,6 +14,7 @@ import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
 import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-copy.ts";
 import {
+  banners,
   clipboard,
   net,
   web,
@@ -199,7 +200,17 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
-  const linksCtrl = createObsidianLinks({ app, clock: time, signal });
+  const linksCtrl = createObsidianLinks({
+    app, clock: time, signal,
+    hasPlace(path, part) {
+      const file = app.vault.getFileByPath(path), cache = file && app.metadataCache.getFileCache(file);
+      return !!cache && obsidian.resolveSubpath(cache, part) !== null;
+    },
+    linkText(path, from) {
+      const file = app.vault.getFileByPath(path);
+      return file ? app.metadataCache.fileToLinktext(file, from, true) : path;
+    },
+  });
 
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
@@ -291,6 +302,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
+  if (desktop) {
+    const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
+    if (service) entries.push(offer(banners, service));
+  }
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));

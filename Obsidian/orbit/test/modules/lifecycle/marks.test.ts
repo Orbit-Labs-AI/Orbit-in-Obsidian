@@ -205,6 +205,8 @@ test("marks clear within a second after archived or deleted notes return, and fo
     complete: true,
     usedBy: () => [],
     uses: () => [],
+    follow: () => null,
+    write: path => path,
     leads(link) {
       const clean = link.split("#")[0]!.split("|")[0]!.trim();
       if (vaultRef.service.get(clean)) return clean;
