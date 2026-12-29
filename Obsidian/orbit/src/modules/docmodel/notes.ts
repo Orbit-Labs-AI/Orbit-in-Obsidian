@@ -187,7 +187,7 @@ export class Notes {
   /** Once the text rests. */
   rested(path: string) {
     const live = this.#live.get(path), panes = this.#host.pages.panes(path)
-    if (live && panes.length) this.#meet(path, { raw: "", panes })
+    if (live && panes.length) this.#meet(path, { path, raw: "", panes })
   }
   /** A file has changed. What went into the open note before may stand in it now, with whatever was changed beside it. */
   async saved(path: string) {
