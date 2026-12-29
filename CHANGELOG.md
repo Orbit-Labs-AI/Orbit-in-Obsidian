@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, and opening a shared project no longer counts as reading private content.
+
 - [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
 
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:

@@ -14,6 +14,10 @@ If another project had this name before, Orbit names that project. **Create it a
 
 ## Give it folders and a repository
 
+Choose a shared folder. Orbit checks that it is shared before looking for it. In a team, only maintainers can link folders or add, remove or reorder GitHub repositories. An agent needs your confirmation for these changes, even when it creates the project.
+
+The first repository is the default. If two projects claim the same folder, or devices disagree about the selected repository, branch or publishing folder, resolve the conflict before publishing there.
+
 Use **Add details** to choose **Folders**. Removing a folder from a project leaves the folder and its notes in place. A project can have up to 50 folders.
 
 A new task in a note takes the project of the deepest folder that contains it, unless you chose a project or a parent task. Moving the note later does not move that task. If you rename a folder while Orbit is closed, its project follows only when the registered notes show the same move.

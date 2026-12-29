@@ -1811,7 +1811,7 @@
             "project.of-file",
             "project.safe-folders"
           ],
-          "says": "The deepest folder determines the project of a new task in a note. Removing a folder keeps the notes."
+          "says": "The deepest folder determines the project of a new task in a note. Removing a folder keeps the notes. Only shared folders qualify. Explain who can change repositories and why conflicting destinations stop publishing."
         },
         {
           "id": "see",

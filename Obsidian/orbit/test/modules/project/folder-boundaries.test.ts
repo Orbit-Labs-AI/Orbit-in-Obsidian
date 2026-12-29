@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
-import { connectProject, createProject, getHome, moveFolder, projects, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
+import { connectProject, createProject, getDestination, getHome, makeProject, moveFolder, openProject, projects, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
-import { Refusal, undo, updateSettings, type Of, type Setup } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, offer, Refusal, undo, updateSettings, type AgentEntry, type Module, type Of, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { folderKey } from "../../../src/shared/home.ts";
+import { screens } from "../../../src/ui/index.ts";
 import { Hub, type Kind } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
@@ -15,8 +16,8 @@ const parts = modules.filter(m => ["access", "anchor", "guard", "project", "task
 
 class Desk extends VaultDevice {
   readonly team: boolean;
-  constructor(t: TestContext, world: World, person = "ada", team = true) {
-    super(world, parts, person);
+  constructor(t: TestContext, world: World, person = "ada", team = true, extra: readonly Module[] = []) {
+    super(world, [...parts, ...extra], person);
     this.team = team;
     t.after(() => this.close());
   }
@@ -100,6 +101,52 @@ test("rival offline claims stay visible on both devices but an already known own
   }
   await assert.rejects(a.bind(outer, ["Guides/Maps"], ["Guides"]), { code: "folder-taken" });
   assert.deepEqual(a.paths(outer), ["Guides"]);
+});
+
+for (const team of [true, false]) test(`${team ? "Team" : "Solo"}: an agent cannot use private folders or distinguish a missing one`, { tags: ["project.safe-folders"] }, async t => {
+  const world = new World(), d = new Desk(t, world, "ada", team), path = team ? "Work/Journals" : "Work/Private";
+  for (const folder of ["Work", path]) d.vault.seedFolder(folder);
+  await d.start();
+  const project = await d.make("Book", ["Work"]), expect = d.row(project).$.revision;
+  const agent = d.orbit.as({ person: "ada", agent: { id: "writer" } }, "agent");
+  assert.equal((await world.finish(agent.call(getHome, { path }))).out.home, null);
+  await assert.rejects(world.finish(agent.call(getDestination, { path })), { code: "private" });
+  for (const folder of [path, path + "/Absent"]) {
+    await assert.rejects(world.finish(agent.call(makeProject, { path: folder })), { code: "private" });
+    await assert.rejects(world.finish(agent.call(createProject, { name: "Leak", folders: [folder] })), { code: "private" });
+  }
+  assert.deepEqual((await world.finish(agent.call(moveFolder, { from: "Work", to: path }, { expect }))).out.projects, []);
+  assert.deepEqual(d.paths(project), ["Work"]);
+  assert.equal([...d.orbit.me.all(projects)].length, 1);
+});
+
+test("looking up and opening shared paths in an own-chat run never reads private content", { tags: ["project.open-from-folder", "project.of-file"] }, async t => {
+  const world = new World(), of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const d = new Desk(t, world, "ada", true, [{ of, load: async () => ({ default: implement(of, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) }]);
+  const setup = d.setup.bind(d);
+  d.setup = () => {
+    const base = setup();
+    return { ...base, services: [...base.services ?? [], offer(screens, { here: { host: { life: { ended: true } } } } as never)] };
+  };
+  const path = "Work/Public.md";
+  d.vault.seed(path, "Shared");
+  d.vault.seedFolder("Work");
+  d.vault.seedFolder("Free");
+  await d.start();
+  const project = await d.make("Book", ["Work"]);
+  await world.finish(d.orbit.part("agent").start());
+  const end = new AbortController();
+  t.after(() => end.abort());
+  const run = entry.open({ from: d.orbit.me, agent: { id: "writer" }, signal: end.signal, answer: { at: "own-chat" }, bounds: () => ({ yes: true }) });
+  assert.equal((await world.finish(run.call(getHome, { path }))).out.home, project);
+  assert.equal(entry.drew(run), false);
+  assert.equal((await world.finish(run.call(openProject, { path }))).out.shown, "offered");
+  assert.equal((await world.finish(run.call(makeProject, { path: "Free" }))).out.shown, "offered");
+  assert.equal(entry.drew(run), false);
 });
 
 test("a missing or fifty-first folder leaves the entire project alone and removing a folder leaves its notes", async t => {

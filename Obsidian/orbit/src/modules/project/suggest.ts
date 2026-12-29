@@ -2,7 +2,7 @@ import { act, type PartCode } from "../../contracts/detail.ts";
 import { connectProject, listSuggestions, projectLimits, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { files, Refusal, type Context, type Eye, type Of } from "../../kernel/index.ts";
 import { plain } from "../../shared/old.ts";
-import { ActionRow, Advanced, AlertBar, Button, h, mount, pair, state, type From, type Words } from "../../ui/index.ts";
+import { ActionRow, Advanced, AlertBar, asWritten, Button, Chip, h, mount, pair, state, type From, type Words } from "../../ui/index.ts";
 import type { bindings } from "./folders.ts";
 import { canBind, saveBinding } from "./repositories.ts";
 
@@ -115,7 +115,7 @@ export const suggestionsPart: PartCode = {
             label: words.take, onPress: ({ event }: From) => save(
               act(connectProject, { project, folders: { add: [folder] } }, [row.$.revision]), event, words.taken),
           }),
-        }, folder, repository));
+        }, h(Chip, { label: asWritten(repository ? `${folder} · ${repository}` : folder) })));
         return Object.keys(row.folders).length ? h(Advanced, { holds: words.folders, place: "project.suggestions" }, choices) : choices;
       };
     });

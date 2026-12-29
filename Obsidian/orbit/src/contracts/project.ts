@@ -71,7 +71,7 @@ const taken: Name = { zh: "已有这个名称的项目", en: "A project has this
 /** Why no project can have a folder. The rule is `whyNoProject` in src/shared/home.ts. */
 export const noFolder = {
   all: { zh: "团队空间里，项目不能占用整个仓库", en: "In a team a project can't have the whole vault" }, hidden: { zh: "隐藏文件夹不能归入项目", en: "A hidden folder can't belong to a project" },
-  kept: { zh: "归档和 Orbit 自己的文件夹不能归入项目", en: "The archive and the folders of Orbit can't belong to a project" }, private: { zh: "私有文件夹不能归入团队的项目", en: "A private folder can't belong to a project of the team" },
+  kept: { zh: "归档和 Orbit 自己的文件夹不能归入项目", en: "The archive and the folders of Orbit can't belong to a project" }, private: { zh: "只能将已确认共享的文件夹归入项目", en: "Only a confirmed shared folder can belong to a project" },
 } as const satisfies Record<string, Name>;
 const folderRefusals = {
   ...noFolder,
@@ -83,7 +83,7 @@ const folderRefusals = {
 export const createProject = operation({
   ...authority("create"), feature: "project.record", does: "write",
   name: { zh: "创建项目", en: "Create a project" },
-  what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights." },
+  what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。团队中仅维护者可绑定文件夹或仓库，智能体须先征得确认。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights. Only maintainers can bind folders or repositories in a team. Agents must ask first." },
   input: shape({
     name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files), repositories: maybe(projects.fields.repositories), folders: maybe(list(folder, projectLimits.folders)),
     again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),
@@ -93,16 +93,6 @@ export const createProject = operation({
   refuses: { ...folderRefusals, "name-taken": taken, "former-name": { zh: "有项目以前叫这个名称", en: "A project had this name before" } },
   says: ({ name, ...more }, language, nameOf) => says({ zh: "新建项目", en: "Make the project" })({ project: name, ...more }, language, nameOf),
   example: { input: { name: "Spring guide" } },
-});
-export const updateProject = operation({
-  ...authority("update"), feature: "project.record", does: "write",
-  name: { zh: "修改项目", en: "Change a project" },
-  what: { zh: "修改名称、说明、说明笔记、其他笔记和供查看的 GitHub 仓库。改名后，以前的名称仍能找到它。", en: "Changes its name, its description, notes and repositories to read on GitHub. After a new name the old one still finds it." },
-  input: shape({ project: which, set: patch(projects, ["name", "about", "note", "files", "repositories"], { zh: "只写要改的", en: "Only what changes" }) }),
-  output: written,
-  writes: [writes(projects, { fields: ["name", "formerNames", "about", "note", "files", "repositories", "branches", "targets"] })],
-  refuses: { "name-taken": taken },
-  says: says({ zh: "修改项目", en: "Change the project" }),
 });
 export const setPeople = operation({
   ...authority("people"), feature: "project.people", does: "write", when: { workspace: "team" },
@@ -174,24 +164,28 @@ export const getHome = operation({
   example: { input: { path: "Guides/Harbour/Tides.md" }, output: { home: null, folder: null, rivals: [], also: [] } },
 });
 
+const relocation = shape({ from: folder, to: folder });
 export const connectProject = operation({
   ...authority("connect"), feature: "project.binding", does: "write",
   name: { zh: "设置项目文件夹和发布位置", en: "Set project folders and publishing destinations" },
-  what: { zh: "将文件夹归入项目，或为已有的仓库指定发布分支和文件夹。填 null 恢复默认值。移出文件夹不删除笔记。团队空间中仅维护者可设置。", en: "Assigns folders to the project or sets a branch and publishing folder for an existing repository. Use null to restore the default. Removing a folder keeps its notes. Only maintainers can do this in a team." },
+  what: { zh: "为项目关联文件夹和仓库、更新移动后的文件夹路径，或指定发布分支和文件夹。填 null 恢复默认值。移出文件夹不删除笔记。团队空间中仅维护者可设置。", en: "Assigns folders and repositories, follows a folder move or sets a branch and publishing folder. Use null to restore the default. Removing a folder keeps its notes. Only maintainers can do this in a team." },
   input: shape({
     project: which, folders: maybe(shape({ add: maybe(list(folder, projectLimits.folders)), remove: maybe(list(folder, projectLimits.folders)) })),
+    move: maybe(relocation), set: maybe(patch(projects, ["repositories"])),
     branches: maybe(named(orNull(text(250)), projectLimits.repositories, perRepository, projects.fields.branches.says)),
     targets: maybe(named(orNull(folder), projectLimits.repositories, perRepository, projects.fields.targets.says)),
   }),
   output: written,
-  writes: [writes(projects, { fields: ["folders", "branches", "targets"] })],
+  writes: [writes(projects, { fields: ["folders", "repositories", "branches", "targets"] })],
   refuses: folderRefusals,
-  says({ project, folders, branches, targets }, language, nameOf) {
+  says({ project, folders, move, set, branches, targets }, language, nameOf) {
     const isZh = language === "zh", all = (paths: readonly string[]) => paths.map(path => isZh ? path ? `“${path}”` : "整个仓库" : path ? `"${path}"` : "the whole vault").join(isZh ? "、" : ", ");
     const { add = [], remove = [] } = folders ?? {}, name = nameOf(project);
     const setting = (label: string, values: Readonly<Record<string, string | null>> = {}) =>
       Object.entries(values).map(([repo, value]) => `${name} · ${repo} · ${label}: ${value ?? (isZh ? "默认" : "default")}`);
     return [
+      ...move ? [isZh ? `项目“${name}”跟随文件夹从“${move.from}”移至“${move.to}”` : `Follow "${move.from}" to "${move.to}" in "${name}"`] : [],
+      ...set?.repositories ? [`${name} · ${projectFields.repositories[language]}: ${JSON.stringify(set.repositories)}`] : [],
       ...add.length ? [isZh ? `把文件夹${all(add)}归入项目“${name}”` : `Add ${all(add)} to the project "${name}"`] : [],
       ...remove.length ? [isZh ? `把文件夹${all(remove)}移出项目“${name}”，文件夹和笔记不变` : `Take ${all(remove)} out of the project "${name}"; folders and notes stay`] : [],
       ...setting(isZh ? "发布分支" : "Branch", branches),
@@ -200,12 +194,22 @@ export const connectProject = operation({
   },
   replaces: ["team/orbit-projects/operation/projects.set", "personal/orbit-projects/operation/projects.set"],
 });
+export const updateProject = operation({
+  ...authority("update"), feature: "project.record", does: "write",
+  name: { zh: "修改项目", en: "Change a project" },
+  what: { zh: "修改名称、说明、说明笔记、其他笔记和 GitHub 仓库。团队中仅维护者可修改仓库，智能体须先征得确认。改名后，以前的名称仍能找到它。", en: "Changes its name, its description, notes and GitHub repositories. Only maintainers can change repositories in a team. Agents must ask before changing repositories. After a new name the old one still finds it." },
+  input: shape({ project: which, set: patch(projects, ["name", "about", "note", "files", "repositories"], { zh: "只写要改的", en: "Only what changes" }) }),
+  output: written,
+  writes: [writes(projects, { fields: ["name", "formerNames", "about", "note", "files"] })], with: [connectProject],
+  refuses: { "name-taken": taken },
+  says: says({ zh: "修改项目", en: "Change the project" }),
+});
 export const moveFolder = operation({
   id: "project.move-folder", feature: "project.follow-folder", does: "write", agent: "may",
   name: { zh: "项目跟随文件夹", en: "Follow a folder" },
   what: { zh: "文件夹改名或移动后，更新项目里的路径。只更新使用者可以修改的项目。", en: "After a folder was renamed or moved, changes its path in the projects that the person may change." },
-  input: shape({ from: folder, to: folder }), output: shape({ projects: list(key("project"), 500) }),
-  writes: [writes(projects, { fields: ["folders"] })],
+  input: relocation, output: shape({ projects: list(key("project"), 500) }),
+  writes: [], with: [connectProject],
   says: ({ from, to }, language) => language === "zh" ? `项目跟随文件夹“${from}”到“${to}”` : `Follow the folder "${from}" to "${to}"`,
 });
 
@@ -233,7 +237,7 @@ export const listSuggestions = operation({
 export const getDestination = operation({
   id: "project.get-destination", feature: "project.binding", does: "read", agent: "may",
   name: { zh: "查询笔记会发布到哪里", en: "Find where a note would be published" },
-  what: { zh: "给出笔记现在对应的仓库，以及设置过的分支和路径。发布前显示一次，写出前再查一次；不一样就停下。", en: "The repository of a note as things stand, with branch and path where they are set. Whoever publishes shows it, asks again before the first byte leaves, and stops when it differs." },
+  what: { zh: "给出笔记现在对应的仓库，以及设置过的分支和路径。如有冲突须先确认。发布前显示一次，写出前再查一次；不一样就停下。", en: "The repository of a note, with branch and path where set. Conflicting destinations require confirmation. Whoever publishes shows it, asks again before the first byte leaves, and stops when it differs." },
   input: shape({ path: at, repository: maybe(perRepository) }),
   output: shape({
     project: key("project"), repository: perRepository, branch: orNull(text(250, { zh: "没有设置时为空，由发布取仓库的默认分支", en: "Empty when none is set; publishing then takes the default branch of the repository" })),

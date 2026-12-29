@@ -1,5 +1,5 @@
 import { maintainers } from "../../contracts/maintainers.ts";
-import { getDestination, projects, repository, type Destination, type Project, type updateProject } from "../../contracts/project.ts";
+import { getDestination, projects, repository, type Destination, type Project, type connectProject } from "../../contracts/project.ts";
 import { Refusal, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { cleaned } from "../../shared/home.ts";
@@ -32,7 +32,7 @@ export function changeDestinations(tx: Tx, row: Project, branches?: Edits, targe
   tx.change(projects, row.key, { branches: checked(branches, validBranch), targets: checked(targets, targetFolder) });
 }
 
-export function removedDestinations(row: Project, patch: Of<typeof updateProject.input>["set"]["repositories"]) {
+export function removedDestinations(row: Project, patch: NonNullable<Of<typeof connectProject.input>["set"]>["repositories"]) {
   if (!patch?.remove?.length) return;
   const added = new Set(patch.add?.map(lower));
   const gone = patch.remove.map(lower).filter(repo => !added.has(repo) && (row.branches[repo] !== undefined || row.targets[repo] !== undefined));
@@ -50,13 +50,25 @@ export function destinations(context: Context, folders: ReturnType<typeof bindin
     if (why) throw refuse(why);
     const register = folders.register.now;
     if (!register || register.privacy(here, eye) !== "shared") throw refuse("private");
-    const { home, folder } = folders.home(here, eye, true);
+    const { home, folder, rivals, also } = folders.home(here, eye, true);
+    if (rivals.length || !home && also.length) throw refuse("unconfirmed");
     const row = home && eye.get(projects, home);
     if (!row || row.archived || row.$.private) throw refuse("no-destination");
     const repo = requested === undefined ? row.repositories[0] : row.repositories.find(name => lower(name) === lower(requested));
     if (!repo || !repository(repo)) throw refuse("no-destination");
     const key = lower(repo), branch = row.branches[key] ?? null, target = row.targets[key] ?? null;
     if (branch !== null && !validBranch(branch) || target !== null && !targetFolder(target)) throw refuse("unconfirmed");
+    const claims = folder === null ? register.keysOf(here, eye).filter(file => row.files.includes(file))
+      : Object.keys(row.folders).filter(id => row.folders[id] === folder);
+    const claim = folder === null ? "files" : "folders";
+    if (row.$.open.some(issue => {
+      if (!("field" in issue)) return true;
+      const { field } = issue;
+      return field === "archived" || field === claim || claims.some(id => field === claim + "/" + id)
+        || field === "repositories" || field === "repositories/" + key
+        || requested === undefined && (field === "$order/repositories" || field.startsWith("repositories/"))
+        || field === "branches" || field === "branches/" + key || field === "targets" || field === "targets/" + key;
+    })) throw refuse("unconfirmed");
     if (team) {
       const confirmed = (field: "repositories" | "folders" | "branches" | "targets" | "files", member: string, optional = false) => {
         const stamp = eye.wrote(projects, row.key, field, member);
@@ -64,9 +76,7 @@ export function destinations(context: Context, folders: ReturnType<typeof bindin
         const by = authorOf(stamp);
         return !!by && roster?.now?.maintains(by.person) === true;
       };
-      const claims = folder === null ? register.keysOf(here, eye).filter(file => row.files.includes(file))
-        : Object.keys(row.folders).filter(id => row.folders[id] === folder);
-      if (!claims.length || !claims.every(id => confirmed(folder === null ? "files" : "folders", id))
+      if (!claims.length || !claims.every(id => confirmed(claim, id))
         || !confirmed("repositories", key) || !confirmed("branches", key, branch === null) || !confirmed("targets", key, target === null)) {
         throw refuse("unconfirmed");
       }

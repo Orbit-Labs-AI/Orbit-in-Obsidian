@@ -1,4 +1,5 @@
-import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { localRights } from "../../contracts/access.ts";
+import { connectProject, createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
 import { changeDestinations, destinations, removedDestinations } from "./destination.ts";
@@ -9,7 +10,7 @@ import { suggestions, suggestionsPart } from "./suggest.ts";
 import { projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 import { page } from "./page.ts";
-import { leadOf, membersOf, projectPermission, type Action } from "./rights.ts";
+import { leadOf, maintainerRequired, membersOf, projectPermission, type Action } from "./rights.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -72,10 +73,15 @@ export default implement(projectModule, context => {
     "project.repositories": repositoriesPart, "project.suggestions": suggestionsPart,
   }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
-    connectProject(tx, { project, folders: patch, branches, targets }) {
+    connectProject(tx, { project, folders: patch, move, set, branches, targets }) {
       const row = check(tx, project, "connect");
       if (patch) folders.connect(tx, row, patch);
-      if (branches || targets) changeDestinations(tx, row, branches, targets);
+      if (move) folders.relocate(tx, tx.need(projects, project), move);
+      if (set?.repositories) {
+        checkRepositories(set.repositories.add);
+        tx.change(projects, project, { repositories: set.repositories, ...removedDestinations(row, set.repositories) });
+      }
+      if (branches || targets) changeDestinations(tx, tx.need(projects, project), branches, targets);
       return { project };
     },
     getHome: ({ path }, eye) => folders.home(path, eye),
@@ -84,17 +90,15 @@ export default implement(projectModule, context => {
     listSuggestions: suggestions(context, folders),
     moveFolder: folders.move,
     createProject(tx, { name, again, about, note, files, repositories, folders: paths }) {
+      if ((paths?.length || repositories?.length) && !localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
       checkRepositories(repositories);
       checkName(tx, name, undefined, again);
       return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], repositories: repositories ?? [], folders: folders.additions(tx, paths ?? [], {}), archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
-      checkRepositories(set.repositories?.add);
-      const { name, ...rest } = set;
-      const removed = removedDestinations(row, set.repositories);
-      if (removed) check(tx, project, "connect");
-      const fields = { ...rest, ...removed };
+      const { name, repositories, ...fields } = set;
+      if (repositories) tx.do(connectProject, { project, set: { repositories } });
       if (name === undefined || name.trim() === row.name) tx.change(projects, project, fields);
       else {
         checkName(tx, name, project);

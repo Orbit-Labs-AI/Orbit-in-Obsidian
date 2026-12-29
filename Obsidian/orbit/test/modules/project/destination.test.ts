@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectProject, createProject, getDestination, projects, sameDestination, updateProject } from "../../../src/contracts/project.ts";
+import { connectProject, createProject, getDestination, getHome, moveFolder, projects, sameDestination, updateProject } from "../../../src/contracts/project.ts";
 import type { OldSource } from "../../../src/contracts/old-records.ts";
 import { oldProjects } from "../../../src/modules/project/old/import.ts";
 import { World } from "../../kit/world/world.ts";
@@ -74,6 +74,66 @@ test("both devices recheck the current rights of the deciding writers, including
   verified.delete("ada");
   await assert.rejects(b.call(getDestination, { path }), { code: "unconfirmed" });
   await assert.rejects(a.call(getDestination, { path: "Notes/Private/Secret.md" }), { code: "private" });
+});
+
+test("a project lead without maintainer rights cannot change even the default repositories", { tags: ["project.binding"] }, async t => {
+  const path = "Work/Public.md", at = await open({ team: true, notes: { "Work/": 0, [path]: 1 }, verified: new Set(["ada"]) });
+  t.after(() => at.device.close());
+  at.orbit.setRole("maintainer");
+  const { project } = (await at.call(createProject, { name: "Book", folders: ["Work"], repositories: ["Lab/Primary", "Lab/Secondary"] })).out;
+  at.orbit.setRole(null);
+  await at.call(updateProject, { project, set: { about: "Still editable" } });
+  for (const repositories of [{ remove: ["Lab/Primary"] }, { add: ["Lab/Other"] }, { order: ["Lab/Secondary", "Lab/Primary"] }]) {
+    await assert.rejects(at.call(updateProject, { project, set: { repositories } }), { code: "not-allowed" });
+  }
+  await assert.rejects(at.call(createProject, { name: "Other", repositories: ["Lab/Other"] }), { code: "not-allowed" });
+  assert.equal((await at.call(getDestination, { path })).out.repository, "Lab/Primary");
+});
+
+for (const team of [true, false]) test(`${team ? "Team" : "Solo"}: agents ask before replacing repositories or shadowing a shared folder`, { tags: ["project.binding"] }, async t => {
+  const at = await open({ team, notes: { "Work/": 0, "Work/Sub/": 0, "Free/": 0 } });
+  t.after(() => at.device.close());
+  if (team) at.orbit.setRole("maintainer");
+  const { project } = (await at.call(createProject, { name: "Book", folders: ["Work"], repositories: ["Lab/Primary"] })).out;
+  await at.call(connectProject, { project, branches: { "Lab/Primary": "release" } });
+  const expect = at.me.get(projects, project)!.$.revision;
+  const agent = at.orbit.as({ person: "ada", agent: { id: "writer" } }, "agent");
+  const repositories = { remove: ["Lab/Primary"], add: ["Other/Repo"] };
+  await assert.rejects(at.world.finish(agent.call(updateProject, { project, set: { repositories } }, { expect })), { code: "ask-first" });
+  for (const binding of [{ folders: ["Work/Sub"] }, { repositories: ["Other/Repo"] }]) {
+    await assert.rejects(at.world.finish(agent.call(createProject, { name: "Shadow", ...binding })), { code: "ask-first" });
+  }
+  await assert.rejects(at.world.finish(agent.call(moveFolder, { from: "Work", to: "Free" }, { expect })), { code: "ask-first" });
+  assert.equal(at.me.get(projects, project)!.$.revision, expect);
+  assert.equal([...at.me.all(projects)].length, 1);
+});
+
+test("two offline claims for the same folder cannot pick a publishing project by key", { tags: ["project.binding"] }, async t => {
+  const world = new World(), notes = { "Book/": 0, "Book/Intro.md": 1 };
+  const a = await open({ world, notes }), b = await open({ world, notes });
+  t.after(async () => { await a.device.close(); await b.device.close(); });
+  for (const [at, name] of [[a, "One"], [b, "Two"]] as const) {
+    await at.call(createProject, { name, folders: ["Book"], repositories: ["Lab/" + name] });
+  }
+  await meet(a, b);
+  const path = "Book/Intro.md";
+  assert.equal((await a.call(getHome, { path })).out.rivals.length, 1);
+  await assert.rejects(a.call(getDestination, { path }), { code: "unconfirmed" });
+});
+
+test("unresolved branches and targets block only the affected destinations", { tags: ["project.binding"] }, async t => {
+  const world = new World(), path = "Book/Intro.md", notes = { "Book/": 0, [path]: 1 };
+  const a = await open({ world, notes }), b = await open({ world, notes });
+  t.after(async () => { await a.device.close(); await b.device.close(); });
+  const { project } = (await a.call(createProject, { name: "Book", folders: ["Book"], repositories: ["lab/a", "lab/b", "lab/c"] })).out;
+  await meet(a, b);
+  for (const [at, value] of [[a, "staging"], [b, "production"]] as const) {
+    await at.call(connectProject, { project, branches: { "lab/a": value }, targets: { "lab/b": value } });
+  }
+  await meet(a, b);
+  await assert.rejects(a.call(getDestination, { path }), { code: "unconfirmed" });
+  await assert.rejects(b.call(getDestination, { path, repository: "LAB/B" }), { code: "unconfirmed" });
+  assert.equal((await a.call(getDestination, { path, repository: "lab/c" })).out.repository, "lab/c");
 });
 
 test("a GitHub destination migrates once, while a different server stays in the import remarks", { tags: ["project.legacy-records", "project.binding"] }, async t => {
