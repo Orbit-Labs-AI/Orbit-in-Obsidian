@@ -1,5 +1,6 @@
 import { short } from "../../../contracts/links.ts";
 import { placeLink, type Span } from "../../../contracts/mention.ts";
+import { shorten } from "../../../shared/old.ts";
 import { linkTo } from "../../../shared/markdown/link.ts";
 import { placeOf, spotOf, type FileKey, type Place } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
@@ -24,7 +25,7 @@ export interface Passage {
   readonly parts: readonly Passage[];
 }
 
-const title = (words: string) => words.trim().replace(/\s+/g, " ").slice(0, 90);
+const title = (words: string) => shorten(words.trim().replace(/\s+/g, " "), 90);
 
 export function paragraph(tree: MarkdownTree, file: FileKey, block: Block, language: string): Passage {
   const { from, to } = tree.locate(block).own, text = tree.text.slice(from, to);
@@ -37,7 +38,7 @@ export function paragraph(tree: MarkdownTree, file: FileKey, block: Block, langu
 }
 
 export function reference(row: Passage, vault?: string): string {
-  const label = row.title.slice(0, 48).replace(/[\\[\]`$*_~<>|]/g, "\\$&");
+  const label = shorten(row.title, 48).replace(/[\\[\]`$*_~<>|]/g, "\\$&");
   const suffix = "&open=" + short(placeLink.id) + (vault ? "&vault=" + encodeURIComponent(vault) : "");
   return "[" + label + "](" + linkTo(row.place) + suffix + ")";
 }
