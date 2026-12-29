@@ -16,6 +16,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
+import { asMaintainer } from "./fixture.ts";
 
 for (const phone of [false, true]) test(`publish preview on ${phone ? "phone" : "desktop"} names the enterprise host, reveals converted links and confirms replacement`, async t => {
   const dom = domHost();
@@ -168,7 +169,7 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
       services: [offer(net, fake.controller.service), offer(secrets, sec), offer(files, vault)],
     }));
     await world.finish(device.orbit.caughtUp());
-    if (first) await world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] }));
+    if (first) await asMaintainer(device.orbit, () => world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] })));
   }
   await open(true);
   t.after(() => device.close());

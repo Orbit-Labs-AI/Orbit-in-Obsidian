@@ -34,7 +34,8 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
   const protection = () => {
     const row = policy();
     const rules = row && { ...row, privateFolder: row.privateFolder ?? "", unproven: row.unproven || !!row.$.open.length };
-    return effectiveProtection(rules ?? null, part.snapshot().verified);
+    const unsure = !row && part.refused().some(({ change }) => change.in === protectedRules.id);
+    return effectiveProtection(rules ?? null, unsure ? null : part.snapshot().verified);
   };
 
   function decide(person: string, agent: boolean, arriving = false) {
@@ -162,6 +163,10 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
         maintainers: roles.people(), diverged: roster.diverged, fallbackActive,
         protection: { paths: rules.paths, allow: rules.allow, topLevel: rules.topLevel, gitHook: rules.gitHook, unproven: !!rules.unproven },
         signerState: signing?.state ?? "missing", signingUnavailable: signing?.signing.unavailable ?? true,
+        refusedWrites: eye.by.agent ? [] : part.refused().slice(-20).map(({ wrote, change }) => ({
+          author: (wrote.by?.person ?? "").slice(0, 200),
+          target: (change.in === "config.settings" ? Object.keys(change.set).map(field => field.split("/").at(-1)).join(", ") : change.in).slice(0, 300),
+        })),
         heldConfigCount: held.length, heldConfig: eye.by.agent ? [] : held.slice(0, 100).flatMap(({ path, reason, at }) =>
           at ? [{ path, reason, at, says: heldConfigReasons[reason] }] : []),
         hookStatus: hook(),

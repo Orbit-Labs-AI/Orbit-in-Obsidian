@@ -1,6 +1,6 @@
-import { looking, Refusal, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
+import { looking, Refusal, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
-  beginTeam, guardGit, handOverMaintainers, maintainerRoster, maintainersChanged, teamOrigin,
+  beginTeam, guardGit, handOverMaintainers, importMaintainers, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
 import { privateFolder } from "../../contracts/guard.ts";
@@ -19,6 +19,7 @@ export interface MaintainersOptions {
 export interface MaintainersPart {
   readonly maintainers: Maintainers;
   readonly snapshot: () => ResolvedRoster;
+  readonly refused: () => readonly TeamWrite[];
   readonly handOver: (tx: Tx, input: Of<typeof handOverMaintainers.input>) => Of<typeof handOverMaintainers.output>;
   readonly refreshGit: () => Promise<void>;
   readonly canBegin: (eye: Eye) => Promise<boolean>;
@@ -106,6 +107,7 @@ export function createMaintainersPart(
   const solo = context.workspace.kind === "solo";
   const listeners = new Set<() => void>();
   let identity: IdentityReads | undefined;
+  let review: TeamReview | undefined;
   let gitSnapshot: GitMaintainerSnapshot | null = null;
   let currentRecord: MaintainerRoster | undefined;
   let gitTerms: readonly MaintainerTermChange[] | null = null;
@@ -144,6 +146,7 @@ export function createMaintainersPart(
       : resolveRoster(currentRecord, gitSnapshot);
 
     state = next;
+    review?.reconsider();
     const fp = fingerprint(next);
     if (fp !== lastFingerprint) {
       lastFingerprint = fp;
@@ -260,6 +263,21 @@ export function createMaintainersPart(
     return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, wrote.at);
   };
 
+  const authorized = ({ role, wrote, operation, local, signedBy, previous, change }: TeamWrite): boolean => {
+    const by = wrote.by;
+    if (!by || by.agent || !wrote.device) return false;
+    if (!local && (!signedBy || !identity?.vouches?.(signedBy, wrote.device, by.person))) return false;
+    if (role === "roster") {
+      if (local && operation === importMaintainers.team.id && change.old) return true;
+      if (operation !== handOverMaintainers.id) return false;
+      const before = resolveRoster(previous as MaintainerRoster | undefined, gitSnapshot);
+      return before.verified === true && (before.administrator === by.person ||
+        !!before.needsAppointment && before.maintainers.includes(by.person) && before.maintainers.includes(String(change.set.administrator)));
+    }
+    return maintained(wrote) === true;
+  };
+  if (!solo) review = context.reviewTeamWrites(authorized);
+
   const people = (): readonly string[] => (state.verified === true ? state.maintainers : []);
 
   const watch = (changed: () => void): (() => void) => {
@@ -357,6 +375,7 @@ export function createMaintainersPart(
   return {
     maintainers: api,
     snapshot: () => state,
+    refused: () => review?.refused() ?? [],
     begin, canBegin,
     handOver,
     refreshGit,

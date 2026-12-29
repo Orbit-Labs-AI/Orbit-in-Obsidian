@@ -41,7 +41,7 @@ interface Content { readonly acts: Act[]; readonly warning: string; readonly tex
 
 export const logChecksum = (path: string) => NAME.exec(path)?.[5];
 
-export async function decodeLog(name: string, raw: string, hash: Host["hash"], accept?: (act: Act, seal: Seal, previous: string) => string | undefined): Promise<Content> {
+export async function decodeLog(name: string, raw: string, hash: Host["hash"], accept?: (act: Act, seal: Seal, previous: string, body: string) => string | undefined): Promise<Content> {
   const shortHash = async (text: string) => (await hash(text)).slice(0, 20);
   const text = raw.replaceAll("\r\n", "\n"), sum = logChecksum(name);
   const damaged = !sum || await shortHash(text) !== sum;
@@ -52,12 +52,14 @@ export async function decodeLog(name: string, raw: string, hash: Host["hash"], a
     if (seal === "newer") newer++;
     if (typeof seal === "string" || !("seal" in seal)) continue;
     const begin = i - seal.of;
-    if (begin < start || await shortHash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
+    if (begin < start) continue;
+    const body = lines.slice(begin, i).join("\n") + "\n";
+    if (await shortHash(body) !== seal.sum) continue;
     for (let j = start; j < begin; j++) broken.add(j + 1);
     for (let j = begin; j < i; j++) {
       const entry = decoded[j]!;
       if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-      const denied = accept?.(entry, seal, foreign);
+      const denied = accept?.(entry, seal, foreign, body);
       if (denied) { foreign = denied; continue; }
       acts.push(entry);
     }
@@ -130,6 +132,9 @@ export class Log {
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
 
+  readonly signers = new WeakMap<Act, string>();
+  readonly justWritten = new WeakSet<Act>();
+  checkWriter?: (act: Act) => boolean;
   readonly #view: (act: Act, mine: boolean) => Act | undefined;
   constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
     this.#view = view;
@@ -217,6 +222,10 @@ export class Log {
         }
         const holds = new Seen();
         holds.add(writer.name, from, to);
+        for (const act of batch) {
+          this.justWritten.add(act);
+          if (keys) this.signers.set(act, keys.id);
+        }
         this.origins.add(writer.name, from, to);
         this.captured.add(sum);
         if (disk === local) this.#local.add(name);
@@ -248,7 +257,15 @@ export class Log {
   }
   async decode(name: string, raw: string, learn = false): Promise<Content> {
     const writer = this.#writer(name);
-    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous) => {
+    const checks = new Map<Seal, Promise<boolean>>(), pending: Promise<void>[] = [];
+    const content = await decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, body) => {
+      const keys = this.#host.keys;
+      if (learn && writer === this.shared && keys && seal.sig && this.checkWriter?.(entry)) {
+        const proof = { ...seal, sig: seal.sig };
+        const valid = keys.authentic ? checks.get(seal) ?? keys.authentic(PURPOSE + body, proof) : keys.check(PURPOSE + body, proof, entry);
+        if (keys.authentic) checks.set(seal, valid);
+        pending.push(valid.then(ok => { if (ok) this.signers.set(entry, seal.seal); }));
+      }
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
       if (learn && seal.sum && this.#markers.has(seal.sum)) {
         if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
@@ -257,6 +274,8 @@ export class Log {
       }
       return undefined;
     });
+    await Promise.all(pending);
+    return content;
   }
 
   #report(name: string, content: Content | string): void {
@@ -350,8 +369,13 @@ export class Log {
     return directory;
   }
 
-  async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
+  async *all(failed?: () => void, collection?: string): AsyncIterable<readonly Act[]> {
     for (const name of [...this.files.keys()]) {
+      const directory = this.files.get(name)?.directory;
+      if (collection && directory) {
+        const rows = await directory.select(this.#host.local, undefined, () => this.reindex(name));
+        if (!rows.some(([, records]) => records.some(([of]) => of === collection))) continue;
+      }
       const content = await this.#read(name);
       if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
       else {

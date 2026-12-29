@@ -8,7 +8,7 @@ import { GONE, same as equal, type Head } from "./store/table.ts";
 import type { Work } from "./work.ts";
 
 const fields = { values: named(json(2_000_000), 10_000) }, sharedFields = { ...fields, locks: named(json(2_000_000), 10_000) }, key = { id: text(300) };
-export const settings = collection({ id: "config.settings", feature: "config.unified-settings", key, fields: sharedFields });
+export const settings = collection({ id: "config.settings", teamRight: "setting", feature: "config.unified-settings", key, fields: sharedFields });
 export const deviceSettings = collection({ id: "config.device-settings", feature: "config.unified-settings", key, fields, place: "device" });
 const layers = one("team", "person", "device");
 const config = [writes(settings, { create: true, fields: ["values", "locks"] }), writes(deviceSettings, { create: true, fields: ["values"] })];

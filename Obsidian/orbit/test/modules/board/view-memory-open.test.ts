@@ -37,7 +37,7 @@ async function rig() {
       lines: () => [], stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(),
     } as never)],
   });
-  orbit = await world.finish(Orbit.open(device.host(), mods, device.setup()));
+  orbit = await world.finish(Orbit.open(device.host(), device.modules, device.setup()));
   orbit.me.items(ways, all => { wayItems.splice(0, wayItems.length, ...all); });
   for (const name of ["project", "task", "detail", "board"]) await world.finish(orbit.part(name).start());
   const drive = async <T>(work: PromiseLike<T>): Promise<T> => {
