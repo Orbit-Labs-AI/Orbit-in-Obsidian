@@ -1,7 +1,7 @@
 import { taskKind, todayParts, type BoardField, type Field, type FilterContext, type Name, type RowSource, type TodayPart, type Value } from "../../contracts/board.ts"
 import type { Seen } from "../../contracts/detail.ts"
 import type { Project, ProjectKey } from "../../contracts/project.ts"
-import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type DeletedPlace, type Status, type Task, type TaskKey, type Waiting } from "../../contracts/task.ts"
+import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type DeletedPlace, type Status, type Task, type TaskKey, type TieSources, type Waiting } from "../../contracts/task.ts"
 import type { Look } from "../../kernel/index.ts"
 import { addDays } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
@@ -38,6 +38,7 @@ export interface Asking {
   readonly device: string
   readonly workspace: "solo" | "team"
   readonly today: string
+  readonly ties?: TieSources
   readonly deleted?: ReadonlyMap<string, DeletedPlace>
 }
 
@@ -46,8 +47,8 @@ export class Tasks {
   readonly index: TaskIndex<Task, DeletedPlace>
   readonly byKey: ReadonlyMap<string, Item>
 
-  constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted }: Asking, before?: Tasks) {
-    const index = this.index = new TaskIndex(rows, { today, deleted: key => deleted?.get(key) }), who = identities(workspace, me, device)
+  constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
+    const index = this.index = new TaskIndex(rows, { today, deleted: key => deleted?.get(key), ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
     const found = rows.map(row => {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
