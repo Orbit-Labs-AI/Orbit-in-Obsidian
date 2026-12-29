@@ -173,18 +173,18 @@ export class Notes {
       ({ tree }, prepareRaw) => checked(tree, make(tree), this.#host.guards().filter(({ owner }) => owner !== module), prepareRaw))
   }
 
-  /** Shows an answer beside its block while it grows. The same request under the same key gives the same answer. */
+  /** Shows an answer beside its block while it grows. It belongs to whoever began it: until it is over, nobody else gets its key. */
   async begin(request: DraftRequest): Promise<Draft | No> {
     const { path, at, since, where, key, by, from } = request, asked = JSON.stringify([at, since, where])
     return this.#turn<Draft | No>(path, { by, module: "docmodel" }, (_, live) => ({ write: null, then: () => {
       const { tree } = live, version = this.#version(live), no = (refused: Omit<Refused, "edit">): No => ({ ok: false, version, refused: [{ edit: 0, ...refused }] })
       if (from?.signal.aborted) return no({ why: "stopped" })
-      const old = [...this.#live.values()].flatMap(({ drafts }) => [...drafts]).find(draft => draft.key === key)
-      if (old) return live.drafts.has(old) && old.asked === asked ? old : no({ why: "reused" })
-      const isAtEnd = !at.includes("/"), found = isAtEnd ? null : this.#prove(live, at, since)
-      if (found && !("at" in found)) return no({ why: found.state, ...(found.state === "unsure" && { candidates: asCandidates(tree, found.candidates) }) })
-      if (found && where === "instead" && found.state !== "same") return no({ why: "changed", now: asCandidates(tree, [found.at])[0]! })
-      const draft: Draft = new Draft(request, asked, tree, found && found.at, {
+      if ([...this.#live.values()].some(({ drafts }) => [...drafts].some(draft => draft.key === key))) return no({ why: "busy" })
+      const receipt = this.#host.intents.get(key), isAnswered = receipt !== undefined && receipt.was !== digestOf(tree)
+      const found = at.includes("/") ? this.#prove(live, at, since) : null, spot = found && "at" in found ? found.at : null
+      if (!isAnswered && found && !("at" in found)) return no({ why: found.state, ...(found.state === "unsure" && { candidates: asCandidates(tree, found.candidates) }) })
+      if (!isAnswered && spot && where === "instead" && found!.state !== "same") return no({ why: "changed", now: asCandidates(tree, [spot])[0]! })
+      const draft: Draft = new Draft(request, tree, spot, {
         lost: this.#host.lost,
         panes: () => this.#host.pages.panes(live.path),
         candidates: (tree, place) => { const near = unproven(tree, place); return near.state === "unsure" ? asCandidates(tree, near.candidates) : [] },

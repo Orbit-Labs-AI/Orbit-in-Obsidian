@@ -4,6 +4,7 @@ import type { ChangeSet, EditorState, Extension, StateEffectType, Text, Transact
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
+import { outlast } from "../../shared/markdown/edits.ts";
 
 const KEPT = 10_000;
 const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
@@ -70,8 +71,8 @@ export interface Growing {
 const show: StateEffectType<Growing> = StateEffect.define<Growing>();
 const hide: StateEffectType<string> = StateEffect.define<string>();
 const taken = ({ docChanged, startState, changes }: Transaction): Growing["mount"][] => (docChanged ? startState.field(answers, false)?.growing ?? [] : [])
-  .filter(({ from, to, isLost }) => !isLost && to > from && changes.mapPos(to, -1) <= changes.mapPos(from, 1)).map(({ mount }) => mount);
-/** The history of the editor keeps this with a deletion, so that its undo can be told from the same words written anew. A change from elsewhere in between takes it away. */
+  .filter(({ from, to, isLost }) => !isLost && to > from && !outlast(changes, { from, to, text: startState.sliceDoc(from, to) })).map(({ mount }) => mount);
+/** The history of the editor keeps this with such a change, so that its undo can be told from the same words written anew. A change from elsewhere in between takes it away. */
 const returned: StateEffectType<Growing["mount"]> = StateEffect.define<Growing["mount"]>({ map: () => undefined });
 const deletions = invertedEffects.of(tr => taken(tr).map(mount => returned.of(mount)));
 
@@ -111,10 +112,10 @@ const answers = StateField.define<Drawn>({
   create: () => ({ growing: [], marks: Decoration.none }),
   update(value, tr) {
     let { growing } = value;
-    if (tr.docChanged && growing.length) growing = growing.map(one => {
-      const from = tr.changes.mapPos(one.from, 1), to = tr.changes.mapPos(one.to, -1);
-      return to > from || one.from === one.to ? { ...one, from: Math.min(from, to), to } : { ...one, from: to, to, isLost: true };
-    });
+    if (tr.docChanged && growing.length) {
+      const lost = taken(tr);
+      growing = growing.map(one => { const to = tr.changes.mapPos(one.to, -1); return { ...one, from: Math.min(tr.changes.mapPos(one.from, 1), to), to, isLost: one.isLost || lost.includes(one.mount) }; });
+    }
     for (const effect of tr.effects) {
       if (effect.is(show)) growing = growing.some(({ key }) => key === effect.value.key) ? growing.map(one => (one.key === effect.value.key ? effect.value : one)) : [...growing, effect.value];
       else if (effect.is(hide)) growing = growing.filter(({ key }) => key !== effect.value);

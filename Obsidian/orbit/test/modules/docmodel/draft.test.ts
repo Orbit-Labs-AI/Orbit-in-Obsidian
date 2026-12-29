@@ -137,9 +137,10 @@ for (const id of ["", " ^q1"]) test("a rewrite begun again after its block was c
     pages.close(pane!)
     pages.outside(PATH, later)
     const service = isRestarted ? notesOn(pages) : notes, again = open(), begun = await service.begin(request("The first", "run:1", { where: "instead" }))
-    if (begun instanceof Draft) {
-      assert.ok(!isDropped && !isRestarted && begun === one, "only the answer that is still there is given back")
-      assert.ok(["changed", "homeless"].includes(refused(await begun.finish()).why))
+    assert.ok(!(begun instanceof Draft))
+    if (!isDropped && !isRestarted) {
+      assert.equal(begun.refused[0]!.why, "busy")
+      assert.ok(["changed", "homeless"].includes(refused(await one.finish()).why))
     } else {
       assert.equal(begun.refused[0]!.why, id ? "changed" : "unsure")
       assert.match(begun.refused[0]!.now?.text ?? begun.refused[0]!.candidates![0]!.text, /EDITED coast/)
@@ -206,6 +207,51 @@ test("what is written where the lost paragraph stood, or where the answer is sho
     assert.equal(one.state, "homeless", how)
     assert.equal(refused(await one.finish()).why, "homeless")
     assert.ok(pane!.text === text && one.text === ANSWER)
+  }
+})
+
+const NOTE = "Top\n\nNorth wind\n\nSouth\n"
+for (const [what, body, holds, ...edits] of [
+  ["other words in one paste", "North wind", false, [[0, 10, "West"]]],
+  ["the same words in one paste", "North wind", false, [[0, 10, "North wind"]]],
+  ["one letter typed over everything", "North wind", false, [[0, 10, "W"]]],
+  ["every word at once, not the space between them", "North wind", false, [[0, 5, "West"], [6, 10, "sea"]]],
+  ["everything behind the bullet", "- North wind", false, [[2, 12, "West"]]],
+  ["everything behind the number and the box", "1. [ ] North wind", false, [[7, 17, "North wind"]]],
+  ["everything behind the #", "## North wind", false, [[3, 13, "West"]]],
+  ["everything between the stars", "**North wind**", false, [[2, 12, "West"]]],
+  ["everything inside the fence", "~~~js\nNorth wind\n~~~", false, [[6, 16, "West"]]],
+  ["a part first, then everything", "North wind", false, [[0, 5, "West"]], [[0, 9, "West wind"]]],
+  ["one word of two", "North wind", true, [[0, 5, "West"]]],
+  ["one word after the other", "North wind", true, [[0, 5, "West"]], [[5, 9, "sea"]]],
+  ["the mark alone", "- North wind", true, [[0, 1, "*"]]],
+  ["nothing: words are typed at both ends", "North wind", true, [[0, 0, "The "], [10, 10, " blows"]]],
+] as const) test("what a person writes in place of a paragraph is a new one, and in place of a part of it is not: " + what, { tags: ["docmodel.drafts", "docmodel.patch"] }, async () => {
+  for (const id of body.startsWith("~~~") ? [""] : ["", " ^n"]) for (const how of ["draft", "patch"]) for (const isRested of [true, false]) {
+    const { notes, panes: [pane], at, version, draft } = await desk(1, NOTE.replace("North wind", body + id)), start = body.split("\n")[0]!, one = how === "draft" ? await draft(start, "one") : null
+    one?.push("New.")
+    for (const changes of edits) {
+      pane!.type(changes.map(([from, to, insert]) => ({ from: 5 + from, to: 5 + to, insert })), { userEvent: "input.paste" })
+      if (isRested) notes.rested(PATH)
+    }
+    const { text } = pane!, done = await (one ? one.finish() : notes.patch({ path: PATH, since: version, edits: [{ do: "insert", at: at(start), where: "after", text: "New." }], by: AGENT })), may = holds || id !== ""
+    assert.equal(!("refused" in done), may, JSON.stringify([how, id, text, done]))
+    assert.equal(pane!.text, may ? text.replace("\n\nSouth", "\n\nNew.\n\nSouth") : text)
+  }
+})
+
+test("the undo of the edit that wrote over a paragraph brings its answer home, and any other edit that puts the words back does not", { tags: ["docmodel.drafts"] }, async () => {
+  for (const isRested of [true, false]) for (const isUndone of [true, false]) {
+    const { notes, panes: [pane], draft } = await desk(1, NOTE), one = await draft("North", "one", { where: "instead" })
+    one.push("New.")
+    pane!.type({ from: 5, to: 15, insert: "West" }, { userEvent: "input.paste" })
+    assert.ok(growingIn(pane!)[0]!.isLost, "the box says so at once")
+    if (isRested) { notes.rested(PATH); assert.equal(one.state, "homeless") }
+    if (isUndone) pane!.undo(); else pane!.type({ from: 5, to: 9, insert: "North wind" }, { userEvent: "input.paste" })
+    assert.equal(pane!.text, NOTE)
+    const done = await one.finish()
+    if (isUndone) written(done); else assert.equal(refused(done).why, "homeless")
+    assert.equal(pane!.text, isUndone ? NOTE.replace("North wind", "New.") : NOTE)
   }
 })
 
@@ -309,24 +355,48 @@ test("nobody writes into a note in which somebody is composing", { tags: ["docmo
   assert.ok(pane!.text.includes("Done."))
 })
 
-test("one key is one answer: the same request gives the same, any other is refused, and closing one editor takes it from no other", { tags: ["docmodel.drafts"] }, async () => {
-  const { pages, notes, panes: [first, second], request, open } = await desk(2), one = await notes.begin(request("@ao", "k")), again = await notes.begin(request("@ao", "k"))
-  assert.ok(one instanceof Draft && one === again)
-  pages.close(first!)
-  assert.equal(growingIn(second!).length, 1)
-  assert.equal(growingIn(open()).length, 1)
-  pages.files.set("Other.md", "Another note.\n")
-  const others = [request("The first", "k"), request("@ao", "k", { where: "instead" }), { ...request("@ao", "k"), path: "Other.md", at: "" as Place }]
-  for (const other of others) { const no = await notes.begin(other); assert.ok(!(no instanceof Draft) && no.refused[0]!.why === "reused") }
-  one.push("Once.")
-  const [a, b] = await Promise.all([one.finish(), one.finish()])
-  assert.equal(a, b)
-  const { text } = second!, late = await notes.begin(others[0]!)
-  assert.equal(text.split("Once.").length, 2)
-  assert.ok(late instanceof Draft)
-  late.push("Once.")
-  assert.equal(refused(await late.finish()).why, "reused")
-  assert.equal(second!.text, text)
+test("an answer has one owner: until it is over its key is refused, also for the same request, and closing one editor takes it from no other", { tags: ["docmodel.drafts"] }, async () => {
+  for (const ending of ["finish", "drop", "end of the caller"]) {
+    const { pages, notes, panes: [first, second], request, open } = await desk(2), stop = new AbortController(), other = new AbortController()
+    const [one, twin] = await Promise.all([stop, other].map(({ signal }) => notes.begin(request("@ao", "k", { from: { signal } as never }))))
+    assert.ok(one instanceof Draft && !(twin instanceof Draft) && twin!.refused[0]!.why === "busy")
+    pages.close(first!)
+    assert.equal(growingIn(second!).length, 1)
+    assert.equal(growingIn(open()).length, 1)
+    pages.files.set("Other.md", "Another note.\n")
+    const others = [request("@ao", "k"), request("The first", "k"), request("@ao", "k", { where: "instead" }), { ...request("@ao", "k"), path: "Other.md", at: "" as Place }]
+    for (const again of others) { const no = await notes.begin(again); assert.ok(!(no instanceof Draft) && no.refused[0]!.why === "busy") }
+    other.abort()
+    one.push("Once.")
+    if (ending === "finish") { const [a, b] = await Promise.all([one.finish(), one.finish()]); written(a); assert.equal(a, b) } else if (ending === "drop") one.drop(); else stop.abort()
+    const { text } = second!
+    assert.equal(text.split("Once.").length, ending === "finish" ? 2 : 1)
+    for (const again of others.slice(0, 2)) {
+      const late = await notes.begin(again)
+      assert.ok(late instanceof Draft && late !== one && late.text === "")
+      if (ending !== "finish") { late.drop(); continue }
+      late.push("Once.")
+      const done = await late.finish()
+      if (again === others[0]) assert.ok("already" in done && done.already); else assert.equal(refused(done).why, "reused")
+    }
+    assert.equal(second!.text, text)
+  }
+})
+
+test("a rewrite that was saved is known by its key after a restart, though its paragraph is gone: the same text is there already, another is refused", { tags: ["docmodel.drafts"] }, async () => {
+  for (const isKnown of [true, false]) for (const words of ["A better one.", "Another one."]) {
+    const { pages, draft, request } = await desk(0), one = await draft("The first", "k", { where: "instead" })
+    one.push("A better one.")
+    if (!isKnown) pages.meanwhile = moment => { if (moment === "replaced") throw new Crash() }
+    if (isKnown) written(await one.finish()); else await assert.rejects(one.finish(), Crash)
+    pages.meanwhile = () => {}
+    const text = pages.files.get(PATH)!, two = await notesOn(pages).begin(request("The first", "k", { where: "instead" }))
+    assert.ok(two instanceof Draft && text.includes("A better one."), JSON.stringify(two))
+    two.push(words)
+    const done = await two.finish()
+    if (words === "A better one.") assert.ok("already" in done && done.already && done.saved); else assert.equal(refused(done).why, "reused")
+    assert.equal(pages.files.get(PATH), text)
+  }
 })
 
 test("a caller that has ended before its answer is shown leaves nothing behind, also when it waited for the note", { tags: ["docmodel.drafts"] }, async () => {

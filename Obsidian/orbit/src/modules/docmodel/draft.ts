@@ -44,8 +44,6 @@ export function ended(text: string): string {
 /** One answer that grows beside its block in every editor of the note, and enters the text once, when it is finished. */
 export class Draft implements GrowingAnswer {
   readonly key: string
-  /** Its place, version and side as they were asked for. */
-  readonly asked: string
   state: GrowingAnswer["state"] = "open"
   readonly #where: DraftRequest["where"]
   readonly #desk: Desk
@@ -57,14 +55,13 @@ export class Draft implements GrowingAnswer {
   #spot: Spot | null
   /** Where it is shown, also when its block is gone. */
   #seat: Span
-  /** Its block, in the text from which a single edit has deleted it. */
+  /** Its block, in the text before the one edit that left none of its words. */
   #left: { readonly tree: MarkdownTree; readonly spot: Spot } | null = null
   #tree: MarkdownTree
   #finishing: Promise<NoteWritten | NoteRefused> | undefined
 
-  constructor({ key, at, where, from }: DraftRequest, asked: string, tree: MarkdownTree, spot: Spot | null, desk: Desk) {
+  constructor({ key, at, where, from }: DraftRequest, tree: MarkdownTree, spot: Spot | null, desk: Desk) {
     this.key = key
-    this.asked = asked
     this.#where = where
     this.#desk = desk
     this.#tree = tree
@@ -99,7 +96,7 @@ export class Draft implements GrowingAnswer {
     this.#desk.soon(() => { for (const drawn of this.#drawn) drawn.draw() })
   }
 
-  /** Home is where every edit led, where its `^id` stands once, or where the undo of exactly the deletion has put it back. What only looks like it may show it, no more. */
+  /** Home is where every edit led, where its `^id` stands once, or where the undo of exactly the edit that took it away has put it back. What only looks like it may show it, no more. */
   follow(before: MarkdownTree, after: MarkdownTree, moves: Moves, isExact: boolean, answers: Edited["answers"]) {
     if (this.isOver) return
     this.#tree = after

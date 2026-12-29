@@ -211,6 +211,24 @@ const steps: [string, () => Promise<void>][] = [
     assert.equal((await finish()).refused, undefined);
     assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nIt has no home now.\n\nThe dam"));
   }],
+  ["a person selects the whole paragraph and types over it: the answer enters nowhere, the undo brings it home, and nobody else gets its key", async () => {
+    const { at, since } = await read("Answer.md", "retreats"), before = (await texts("Answer.md"))[0]!;
+    await begin("Answer.md", at, since, "four");
+    assert.equal(await hand.run(async (at: string, since: string) => {
+      const it = (window as any).check, { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await it.answers.begin({ file: "Answer.md", at, since, where: "after", key: "four" }, orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "tool"))).refused?.[0].why;
+    }, at, since), "busy");
+    await push("Whose is it?");
+    await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), line = cm.state.doc.line(3); cm.focus(); cm.dispatch({ selection: { anchor: line.from, head: line.to } }); });
+    await hand.type("The coast retreats each year.");
+    assert.equal((await texts("Answer.md"))[0], before);
+    await hand.until("it says so", () => document.querySelector(".orbit-growing[data-lost] .orbit-growing-lost"));
+    assert.equal((await finish()).refused[0].why, "homeless");
+    await hand.key("z", "KeyZ", 90, META);
+    assert.equal((await texts("Answer.md"))[0], before);
+    assert.equal((await finish()).refused, undefined);
+    assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nWhose is it?\n\nIt has no home now."));
+  }],
 ];
 const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the answer stands in the width of the note, its table too, and says when it has lost its place", async () => {
   await hand.run(() => { localStorage.setItem("language", "zh"); const { vault } = (window as any).app; vault.setConfig("theme", "obsidian"); return vault.saveConfig?.(); });
