@@ -1,6 +1,21 @@
 import { findTrailingId } from "./inline.ts"
 import { splitsCharacter } from "./text.ts"
-import type { MarkdownTree, Span } from "./tree.ts"
+import type { Inline, MarkdownTree, Span } from "./tree.ts"
+
+const ASCII_PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/
+
+function splitsEscape(text: string, at: number): boolean {
+  if (at <= 0 || at >= text.length || !ASCII_PUNCT.test(text[at]!)) return false
+  let slashes = 0
+  while (at > slashes && text[at - 1 - slashes] === "\\") slashes++
+  return (slashes & 1) === 1
+}
+
+function delimiterWidth(part: Inline): number {
+  if (part.kind === "highlight") return 2
+  if (part.kind === "emphasis") return part.style === "italic" ? 1 : 2
+  return 0
+}
 
 export function insertion(tree: MarkdownTree, from: number, to = from): Span | null {
   const { text } = tree
@@ -31,16 +46,42 @@ export function insertion(tree: MarkdownTree, from: number, to = from): Span | n
   if (id && right === left) return null
   if (from !== to && (from < left || to > right)) return null
 
-  let at = from <= left || from > right ? right : from
-  for (const part of tree.inline(block)) {
-    if (part.kind === "emphasis" || part.kind === "highlight") continue
-    const angle = part.kind === "address" && text[part.from - 1] === "<" && text[part.to] === ">" ? 1 : 0
-    const before = part.from - angle, after = part.to + angle
-    if (before >= to || after <= from) continue
-    if (part.kind === "code" || part.kind === "formula" || part.kind === "comment") return null
-    if (from !== to && (from > before || to < after)) return null
-    at = Math.max(at, after)
+  const parts = tree.inline(block)
+  if (from !== to) {
+    if (splitsEscape(text, from) || splitsEscape(text, to)) return null
+    for (const part of parts) {
+      const width = delimiterWidth(part)
+      if (width) {
+        if (part.from >= to || part.to <= from) continue
+        if ((from < part.from + width || to > part.to - width) && !(from <= part.from && to >= part.to)) return null
+        continue
+      }
+      const angle = part.kind === "address" && text[part.from - 1] === "<" && text[part.to] === ">" ? 1 : 0
+      const before = part.from - angle, after = part.to + angle
+      if (before >= to || after <= from) continue
+      if (part.kind === "code" || part.kind === "formula" || part.kind === "comment") return null
+      if (from > before || to < after) return null
+    }
+    return tree.literals(block).some(s => s.from < to && s.to > from) ? null : { from, to }
   }
-  const target = from === to ? { from: at, to: at } : { from, to }
-  return tree.literals(block).some(s => s.from < target.to && s.to > target.from) ? null : target
+
+  let at = from <= left || from > right ? right : from
+  for (let changed = true; changed; ) {
+    changed = false
+    if (splitsEscape(text, at)) { at += 1; changed = true }
+    for (const part of parts) {
+      const width = delimiterWidth(part)
+      if (width) {
+        if (at > part.from && at < part.from + width) { at = part.from + width; changed = true }
+        else if (at > part.to - width && at < part.to) { at = part.to; changed = true }
+        continue
+      }
+      const angle = part.kind === "address" && text[part.from - 1] === "<" && text[part.to] === ">" ? 1 : 0
+      const before = part.from - angle, after = part.to + angle
+      if (before >= at || after <= at) continue
+      if (part.kind === "code" || part.kind === "formula" || part.kind === "comment") return null
+      if (after > at) { at = after; changed = true }
+    }
+  }
+  return tree.literals(block).some(s => s.from < at && s.to > at) ? null : { from: at, to: at }
 }

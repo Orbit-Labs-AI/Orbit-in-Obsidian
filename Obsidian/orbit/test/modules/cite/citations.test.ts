@@ -33,10 +33,20 @@ test("cite.set keeps block IDs and the syntax around the cursor intact", { tags:
     ["See [[Ti¦de]] here", "See [[Tide]]¦ here"],
     ["See <https://example.org¦> now", "See <https://example.org>¦ now"],
     ["See <https://ex¦ample.org> now", "See <https://example.org>¦ now"],
+    ["¦[Tide\nmore](https://example.org)", "[Tide\nmore](https://example.org)¦"],
+    ["¦> [Tide\n> more](https://example.org)", "> [Tide\n> more](https://example.org)¦"],
+    ["¦Text^[inline\nnote] end", "Text^[inline\nnote]¦ end"],
+    ["*¦*bold**", "**¦bold**"],
+    ["**bold*¦*", "**bold**¦"],
+    ["~¦~no~~", "~~¦no~~"],
+    ["=¦=hi==", "==¦hi=="],
+    ["See \\¦[not link] here", "See \\[¦not link] here"],
   ] as const) assert.ok(cite(before).startsWith(expected.replace("¦", "[^" + work.label + "]")), before);
   for (const text of ["---\nkey: ¦value\n---", "```\nco¦de\n```", "A `co¦de`", "Read <code>wo¦rds</code>", "Text <span cla¦ss=\"note\">name</span>", "A $x¦+1$", "A %%no¦te%%", "[^a]: fo¦otnote"]) {
     assert.throws(() => cite(text), { code: "here" }, text);
   }
+  assert.throws(() => positions(read("A **bold** B"), { from: 0, to: 12 }, undefined, "**bo"), { code: "here" });
+  assert.throws(() => positions(read("See \\[not link] here"), { from: 0, to: 21 }, undefined, "[not"), { code: "here" });
 });
 
 test("cite.look-up: offline until this device opts in, never turn a path or pasted paragraph into a question", { tags: ["cite.look-up"] }, () => {

@@ -122,7 +122,7 @@ export function itemTitle(title: string): string {
 
 export function writeItemMarkdown(item: Key, title: string, form: "link" | "card" = "link"): string {
   const words = itemTitle(title) || "Item";
-  const label = words.replace(/[\\[\]]/g, "\\$&");
+  const label = words.replace(/[\\[\]|]/g, "\\$&");
   const url = writeItemAddress(item);
   if (form === "card") return `[${label}](${url} "card")`;
   return `[${label}](${url})`;
@@ -204,7 +204,7 @@ export function findItemLinks(tree: MarkdownTree, blocks?: Knows): FoundItemLink
         item: parsed.item,
         kind: parsed.kind,
         form,
-        label: part.label.replace(/\\([\\[\]])/g, "$1"),
+        label: part.label.replace(/\\([\\[\]|])/g, "$1"),
         prefix: tree.prefix(block),
         from: part.from,
         to: part.to,

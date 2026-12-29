@@ -257,11 +257,11 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
 
 test("inserting an item respects block IDs and refuses code or a note changed during lookup", { tags: ["embed.insert"] }, async () => {
   const file = "Harbour.md";
-  async function insert(marked: string, changed = false) {
+  async function insert(marked: string, changed = false, title = "Check tide") {
     const before = { path: file, version: "1", text: marked.replace("¦", ""), headings: [] };
     const ui = { notes: { caret: () => marked.indexOf("¦") }, stay: () => ({}) };
     const context = { has: () => true, use: () => ui } as unknown as Context;
-    const known = { snapshot: async () => ({ title: "Check tide" }) } as unknown as KnownItems;
+    const known = { snapshot: async () => ({ title }) } as unknown as KnownItems;
     let result = before.text;
     const notes = {
       read: async () => before,
@@ -280,6 +280,11 @@ test("inserting an item respects block IDs and refuses code or a note changed du
   assert.equal(await insert("See [Tide](htt¦ps://sea.test) now"), "See [Tide](https://sea.test)" + link + " now");
   await assert.rejects(insert("A `co¦de`"), { code: "here" });
   await assert.rejects(insert("Hi¦gh water", true), { code: "changed" });
+  const inTable = await insert("| a¦ | b |\n| - | - |\n| c | d |", false, "Fix A | B");
+  assert.equal(inTable, "| a[Fix A \\| B](obsidian://orbit?task=t1) | b |\n| - | - |\n| c | d |");
+  const parsedTable = parse(inTable);
+  assert.deepEqual([...parsedTable.blocks()].filter(b => b.kind === "row").map(r => r.children.length), [2, 2]);
+  assert.equal(findItemLinks(parsedTable)[0]?.label, "Fix A | B");
 });
 
 const realKinds = [{ ...taskBlockKind.data, ...taskKindCode }, { ...decisionBlockKind.data, ...decisionKindCode }];
