@@ -15,7 +15,7 @@ Product feature lists live beside each module at `Obsidian/orbit/src/modules/<mo
 
 ## Platform coverage (`platforms`)
 
-Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is builder-only and stripped from `main.js` during build.
+Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is for builders: nothing in `src/` imports `features.ts`, so neither reaches `main.js`.
 
 ## Importing the next finished module list
 

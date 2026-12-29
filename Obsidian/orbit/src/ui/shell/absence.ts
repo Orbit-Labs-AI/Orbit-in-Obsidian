@@ -30,12 +30,15 @@ export function absence(orbit: Orbit, module: string, when?: When): Absence | un
   return of && { is: "off", of, change: orbit.me.may(switchModule, { module: of.id, on: true, for: "device" }).yes };
 }
 
+/** It is not for this workspace, or not for somebody who is alone in it: its name is not said either. */
+export const unnamed = (found: Absence | undefined) => found?.is === "elsewhere" && (found.unmet === "workspace" || found.unmet === "alone");
+
 /** For what is not offered any more, or not to this person: it names nothing. */
 export const gone = () => new Refusal("off", { zh: words.gone[0], en: words.gone[1] });
 
 /** One sentence for each reason, and a way out only where the person has one. */
 export function explain(orbit: Orbit, found: Absence, name: Words, pressed: Pressed): { readonly text: Words; readonly out?: { readonly label: Words; onPress(from: From): unknown } } {
-  if (found.is === "elsewhere") return { text: found.unmet === "workspace" ? words.gone : fill(found.unmet === "device" ? words.device : words.elsewhere, { name }) };
+  if (found.is === "elsewhere") return { text: unnamed(found) ? words.gone : fill(found.unmet === "device" ? words.device : words.elsewhere, { name }) };
   const { of: { id, name: called, words: said }, change } = found, text = fill(words.off, { name: called ?? said ? pair((called ?? said)!) : name });
   return change ? { text, out: { label: words.on, onPress: from => orbit.me.call(switchModule, { module: id, on: true, for: "device" }, { press: pressed(from.event) }) } } : { text };
 }

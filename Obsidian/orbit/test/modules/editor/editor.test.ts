@@ -887,7 +887,7 @@ test("drafts keep a real multi-field kernel revision, long vault-path draft key 
   await device.close();
 });
 
-test("a draft is saved in the name of the editor while runs of agents are at work in it", { tags: ["editor.find-drafts"], todo: "context.own may not call set-draft, which calls delete-draft: until then the draft is judged by the rights of the run at work" }, async () => {
+test("a draft is saved in the name of the editor while runs of agents are at work in it", { tags: ["editor.find-drafts"] }, async () => {
   const world = new World(36), agents = contract({ id: "agent", name: { zh: "智能体", en: "Agent" }, uses: [agentEntry] });
   let context: Context | undefined;
   const { device, orbit, fake } = await openDevice(world, [editor, { of: agents, load: async () => ({ default: implement(agents, given => { context = given; return {}; }) }) }]);
