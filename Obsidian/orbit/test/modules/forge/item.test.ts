@@ -31,7 +31,6 @@ async function start() {
     bytes: async path => new TextEncoder().encode(notes.get(path) ?? ""),
     write: async (path, _s, text) => { notes.set(path, text); return true; },
     move: async (from, to) => { const t = notes.get(from); if (t === undefined) return false; notes.delete(from); notes.set(to, t); return true; },
-    folder: async () => true,
     watch: () => () => {},
   };
   const vaultSecrets: Secrets = {
@@ -121,8 +120,12 @@ test("item detail exposes PR metadata lines, contextual steps, merge tool, chang
     privacy: (p: string) => p.includes("/private/") ? "private" as const : "shared" as const,
   };
   const ctxLike = {
-    has: (svc: unknown) => svc === files || svc === fileRegister,
-    use: (svc: unknown) => svc === files ? memFiles : regLike,
+    has: (svc: unknown) => svc === files,
+    use: () => memFiles,
+    items: (point: unknown, cb: (all: readonly { readonly code: unknown }[]) => void) => {
+      if (point === fileRegister) cb([{ code: regLike }]);
+      return () => {};
+    },
     workspace: { kind: "team" as const },
   } as never;
   const backlinks = await world.finish(findBacklinkedNotes(ctxLike, me(), repo, 7, new AbortController().signal));

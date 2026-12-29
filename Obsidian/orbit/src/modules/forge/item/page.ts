@@ -1,5 +1,5 @@
 import { act, openItem, type ItemCode, type ItemTool, type Line, type Mark, type Step } from "../../../contracts/detail.ts";
-import { canRegisterPath, fileRegister, pagePrivacy, type FileRegister } from "../../../contracts/document.ts";
+import { canRegisterPath, pagePrivacy } from "../../../contracts/document.ts";
 import { fields } from "../../../contracts/editor.ts";
 import { changed, copyLink, linkItem, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../../contracts/forge.ts";
 import { updateItem } from "../../../contracts/forge-act.ts";
@@ -12,6 +12,7 @@ import {
 } from "../../../ui/index.ts";
 import { empty, lifetime, withoutItem } from "../client.ts";
 import { address, bound, foreign, linked, noteReferencesItem, urlOf } from "../display.ts";
+import { getFileRegister } from "../publish/records.ts";
 import type { Session } from "../session.ts";
 import { createChangesPart } from "./changes.ts";
 import { openMergeDialog } from "./merge.ts";
@@ -220,7 +221,7 @@ export async function findBacklinkedNotes(
 ): Promise<readonly string[]> {
   if (!ctx.has(files)) return [];
   const store: Files = ctx.use(files);
-  const reg: FileRegister | undefined = ctx.has(fileRegister) ? ctx.use(fileRegister) : undefined;
+  const reg = getFileRegister(ctx);
   const project = bound(stay, repo);
   const folders = project ? Object.values(project.folders).map(f => f.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "")) : [];
   const candidates: string[] = [];
@@ -234,11 +235,11 @@ export async function findBacklinkedNotes(
   const found: string[] = [];
   for (const notePath of candidates) {
     if (signal.aborted) break;
-    const before = reg ? reg.privacy(notePath) : pagePrivacy(ctx.workspace, notePath);
+    const before = reg ? reg.privacy(notePath, stay) : pagePrivacy(ctx.workspace, notePath);
     if (before === "private" || before === "unknown") continue;
     let raw: string;
     try { raw = await store.read(notePath); } catch { continue; }
-    const after = reg ? reg.privacy(notePath) : pagePrivacy(ctx.workspace, notePath);
+    const after = reg ? reg.privacy(notePath, stay) : pagePrivacy(ctx.workspace, notePath);
     if (after === "private" || after === "unknown") continue;
     if (noteReferencesItem(raw, repo, number)) found.push(notePath);
   }

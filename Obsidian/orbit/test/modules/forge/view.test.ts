@@ -49,8 +49,8 @@ test("mine filter, folder-to-project switcher and ribbon/folder entry ways work 
   ];
   assert.deepEqual(select(mineItems, "", "all", "all", true).map(i => i.number), [10]);
   const found = projectForFolder([
-    { key: "project:root", name: "Root", formerNames: [], about: { text: "", revision: "" as never }, folders: { a: "docs" }, files: [], repositories: ["a/b"], branches: {}, targets: {}, archived: false, $: {} as never },
-    { key: "project:deep", name: "Deep", formerNames: [], about: { text: "", revision: "" as never }, folders: { a: "docs/sub" }, files: [], repositories: ["a/c"], branches: {}, targets: {}, archived: false, $: {} as never },
+    { key: "project:root", name: "Root", formerNames: [], about: {} as never, folders: { a: "docs" }, files: [], repositories: ["a/b"], branches: {}, targets: {}, archived: false, $: {} as never },
+    { key: "project:deep", name: "Deep", formerNames: [], about: {} as never, folders: { a: "docs/sub" }, files: [], repositories: ["a/c"], branches: {}, targets: {}, archived: false, $: {} as never },
   ], "docs/sub/page.md");
   assert.equal(found?.key, "project:deep");
   assert.ok(forgeModule.gives?.some(g => g.id === "forge.ribbon"));

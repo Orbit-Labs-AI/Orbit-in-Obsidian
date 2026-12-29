@@ -130,8 +130,10 @@ export function createChangesPart(
       const { out } = await stay.call(getPull, { repository: repo, number, part, mode }, { signal: life.signal });
       applyAnswer(part, out);
       if (part === "files") {
-        const t = await stay.call(getPull, { repository: repo, number, part: "threads", mode }, { signal: life.signal }).catch(() => null);
-        if (t) applyAnswer("threads", t.out);
+        try {
+          const t = await stay.call(getPull, { repository: repo, number, part: "threads", mode }, { signal: life.signal });
+          applyAnswer("threads", t.out);
+        } catch {}
       }
       loaded.add(part);
     } catch {

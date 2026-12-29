@@ -56,7 +56,8 @@ export function openMergeDialog(
     return false;
   };
 
-  let stopWatch: (() => void) | undefined;
+  let watching = false;
+  let closed = false;
 
   openDialog(ui.here, ui.host.life, {
     key: `forge:merge:${repo.toLowerCase()}#${item.number}`,
@@ -64,12 +65,13 @@ export function openMergeDialog(
     width: "small",
     start: {},
     onClose: () => {
-      stopWatch?.();
-      stopWatch = undefined;
+      closed = true;
     },
     draw: form => {
-      if (!stopWatch) {
-        stopWatch = stay.on(changed, ({ repository, number }) => {
+      if (!watching) {
+        watching = true;
+        stay.on(changed, ({ repository, number }) => {
+          if (closed) return;
           if (repository && repository.toLowerCase() !== repo.toLowerCase()) return;
           if (number && number !== item.number) return;
           checkDrift();
