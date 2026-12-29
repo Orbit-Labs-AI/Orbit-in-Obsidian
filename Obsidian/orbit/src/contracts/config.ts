@@ -21,6 +21,8 @@ import {
   whole as count,
   writes,
   give,
+  type Explained,
+  type SettingConflict as KernelSettingConflict,
   type Sample,
   type Type,
 } from "../kernel/index.ts";
@@ -299,22 +301,8 @@ export interface PartData {
   readonly when?: When;
 }
 
-export interface SettingConflict<T = Json> {
-  readonly value: T;
-  readonly locked: boolean;
-  readonly wrote: Stamp;
-}
-
-export interface SettingExplain<T = Json> {
-  readonly value: T;
-  readonly from: "normal" | "team" | "person" | "device";
-  readonly locked: boolean;
-  readonly wrote: Stamp | null;
-  readonly team?: T;
-  readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
-  readonly conflicts?: readonly SettingConflict<T>[];
-  readonly held?: true;
-}
+export type SettingConflict<T = Json> = KernelSettingConflict<T, Stamp>;
+export type SettingExplain<T = Json> = Explained<T, Stamp>;
 
 export interface ModuleState {
   readonly id: string;
