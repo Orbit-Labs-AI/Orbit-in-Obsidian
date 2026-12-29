@@ -27,6 +27,10 @@
     "src/ui/rich-field/ports.ts": 1,
     "src/ui/rich-field/types.ts": 6
   },
+  "circles": {
+    "src/kernel/gate.ts": 1,
+    "src/kernel/own.ts": 1
+  },
   "long": {
     "src/contracts/comment.ts": 4,
     "src/contracts/editor.ts": 1,
