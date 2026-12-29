@@ -290,7 +290,7 @@ export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesCh
 
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
-interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature; readonly agent?: "may" | "asks" }
+interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature; readonly agent: "may" | "asks" }
 export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
@@ -303,7 +303,7 @@ export interface Setting<T = any> extends Meta {
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
   readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
-  readonly agent?: "may" | "asks";
+  readonly agent: "may" | "asks";
 }
 export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type"> & { type: Type<T>; normal: NoInfer<T> } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export function options(of: Contract): [string, Option | Setting][] {
