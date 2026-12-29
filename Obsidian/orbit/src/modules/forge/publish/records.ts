@@ -52,7 +52,7 @@ export function noteDigest(raw: string, ticked?: Ticked, extra?: { readonly alon
 export function findPrior(eye: Look, file: FileKey | undefined, path: string, fileReg: FileRegister | undefined, ctx: Context) {
   let prior: PublicationRow | undefined;
   let sameAs: { readonly publication: PublicationKey; readonly as: "pull" | "issue"; readonly number: number } | null = null;
-  const all = [...eye.all(publications)].sort((a, b) => (b.$.last.at ?? 0) - (a.$.last.at ?? 0));
+  const all = [...eye.all(publications)].sort((a, b) => Date.parse(String(b.$.last.at)) - Date.parse(String(a.$.last.at)));
   for (const row of all) {
     if (file && row.file && (row.file === file || (fileReg && fileReg.same(row.file, file, eye)))) {
       prior ??= row;
@@ -100,7 +100,7 @@ export async function listPublishedNotes(ctx: Context, input: Of<typeof listPubl
   const project = input.project ? eye.get(projects, input.project) : undefined;
   const rows = [...eye.all(publications)]
     .filter(row => !project || (!project.archived && allows(project.repositories, row.repository)))
-    .sort((a, b) => (b.$.last.at ?? 0) - (a.$.last.at ?? 0))
+    .sort((a, b) => Date.parse(String(b.$.last.at)) - Date.parse(String(a.$.last.at)))
     .slice(0, 2_000);
   const store = ctx.has(files) ? ctx.use(files) : undefined;
   const published: Of<typeof listPublished.output>["published"][number][] = [];
@@ -115,7 +115,7 @@ export async function listPublishedNotes(ctx: Context, input: Of<typeof listPubl
         changed = "unknown";
       }
     }
-    const at = new Date(row.$.last.at || 0).toISOString();
+    const at = typeof row.$.last.at === "string" && row.$.last.at ? row.$.last.at : new Date(Number(row.$.last.at) || 0).toISOString();
     published.push({
       publication: row.publication,
       path: currentPath,
