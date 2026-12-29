@@ -3,7 +3,7 @@ import { oldKinds, type ImportCount, type ImportReport, type OldKind, type OldRe
 import { GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
 import { syncModule, syncSettle, withSyncHold } from "../../contracts/sync.ts";
 import {
-  listRemarks, oldDevice, oldVersion, remarkOf, remarks, runs, saveRemarks, saveRun, start, transferChanged,
+  listRemarks, movedAt, oldDevice, oldVersion, remarkOf, remarks, runs, saveRemarks, saveRun, start, transferChanged,
   transferRefusals, transferStatus, updateRemark, type OldStore, type Remark, type Run,
 } from "../../contracts/transfer.ts";
 import { Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
@@ -76,6 +76,7 @@ export function migration(context: Context) {
       const host: RecordHost = {
         ...source.host, ...trackMoves(source.host), workspace: context.workspace.kind, maintainer: context.role() === "maintainer",
         device: context.has(oldDevice) ? context.use(oldDevice) : null,
+        movedAt: movedAt([...context.all(runs)]) ?? (trial ? null : new Date(context.now()).toISOString()),
         pause: () => context.work.breathe(turn), settled: async () => permitted(store),
         person(login) {
           if (login === "me" && store === "personal") return context.me;

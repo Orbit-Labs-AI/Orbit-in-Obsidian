@@ -356,12 +356,12 @@ export const syncModule = contract({
   operations: {
     syncChoose, chooseDevice, endHold, followAgain, syncHeld, syncHold, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
     keepBranch, keepConflictReceipt, listConflicts, markEditing, syncNow, openSync, syncPause, syncPresence, readConflict,
-    recordChoice, recordConflict, recordHold, syncRelease, syncResume, resolveFileConflict, syncSettle, showConflicts, syncStatus,
+    recordChoice, recordConflict, recordHold, syncRelease, resolveFileConflict, syncResume, syncSettle, showConflicts, syncStatus,
   },
   gives: [
     give(syncBoundary, { id: "sync.boundary", feature: "sync.settled-check", data: {} }),
-    conflictNotes, conflictWaiting, conflictAuthority, conflictDialog, ...conflictWays, conflictHistory,
-    editingItem,
+    conflictNotes, conflictWaiting, conflictAuthority, conflictDialog, ...conflictWays,
+    editingItem, conflictHistory,
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncPause, { input: {}, replaces: ["team/orbit-sync/command/pause-sync"] }),
     command(syncResume, { input: {}, replaces: ["team/orbit-sync/command/resume-sync"] }),

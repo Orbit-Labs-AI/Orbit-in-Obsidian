@@ -28,7 +28,6 @@ interface Native {
   on(event: string, fn: () => void): unknown;
   offref(ref: unknown): void;
   setSyncType(type: string, enabled: boolean): unknown;
-  conflictAction?: unknown;
   forceSaveData?(): unknown;
   openSettings(): unknown;
 }
