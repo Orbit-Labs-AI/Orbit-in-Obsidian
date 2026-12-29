@@ -892,10 +892,11 @@ test("solo setup never asks for team rights, even for shared rules, pane edits a
 
 test("granting team settings rights publishes the local legacy file once", { tags: ["split.section-rules"] }, async () => {
   let allowed = false;
-  const { orbit, world } = await openSplit({
+  const { orbit, world, mem } = await openSplit({
     files: { ".split-explorer": "/Notes" }, workspace: { kind: "team", name: "T" }, teamSettings: () => allowed,
   });
   assert.equal(orbit.me.get(vaultRules, "default"), undefined);
+  mem.set(".split-explorer", "/Later");
   allowed = true;
   orbit.rightsChanged();
   await world.run(world.now + 300);

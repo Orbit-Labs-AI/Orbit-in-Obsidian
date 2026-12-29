@@ -8,12 +8,12 @@ import {
 import { digest, files, filesChanged, implement, key, Refusal, resolveConflict, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { policyChanged } from "../../contracts/guard.ts";
-import { mergeLines, mergePatterns, privateRefusal, type PlaceWrite } from "./share.ts";
+import { mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
-import { follow, promotedPlaces, replaceMap } from "./records.ts";
+import { follow, promotedPlaces } from "./records.ts";
 import { hiddenVisibility, revealKey } from "./hidden.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { previousTab, mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
@@ -34,7 +34,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host, privacy);
   const { gate } = engine;
-  const review = { checkUndo: gate.checkUndo, async look() { return context.newest(deviceRules); } };
+  const { review } = gate;
 
   const paneKey = key("pane"), choiceKey = key("choice");
   const dots = host?.dots;
@@ -95,23 +95,16 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   const batch = (moves: readonly { from: string; to: string }[]) => JSON.stringify(moves.map(m => [m.from, m.to]));
 
   const takeoverLegacy = async (caller: Speaker) => {
-    const seen = context.get(deviceState, context.device)?.legacySource;
-    if (seen !== undefined) return;
+    const state = context.get(deviceState, context.device);
+    if (state?.legacySource != null) return;
     const file = LEGACY_VAULT_RULES_FILE;
-    const text = host?.readLegacyRules ? await host.readLegacyRules()
+    const text = state?.legacyLines ? null : host?.readLegacyRules ? await host.readLegacyRules()
       : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
-    if (text === null) return;
-    const all = takeoverLegacyRules(text).patterns;
+    const patterns = state?.legacyLines ?? (text ? takeoverLegacyRules(text).patterns : []);
     const manage = canManage(caller);
-    if (!manage) {
-      engine.localLegacy = all;
-      engine.markDirty();
-      engine.notify("rules");
-      return;
-    }
-    engine.localLegacy = [];
-    if (all.length) await caller.call(importRules, { scope: "vault", patterns: all });
-    await caller.call(importRules, { scope: "device", patterns: all });
+    engine.localLegacy = manage ? [] : patterns;
+    if (manage && patterns.length) await caller.call(importRules, { scope: "vault", patterns });
+    if (!state?.legacyLines || manage) await caller.call(importRules, { scope: "device", patterns });
     engine.markDirty();
     engine.notify("rules");
   };
@@ -195,69 +188,30 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
     });
 
-    if (scope === "device") {
-      const local = engine.ensureDeviceRules(tx);
-      const patch: Record<string, PlaceEntry | null> = {};
-      for (const path of updated) {
-        const folder = vaultFiles?.get(path)?.folder ?? false;
-        const old = local.places[path];
-        const next: { section?: Of<typeof switchSection.input>["section"]; kind?: NonNullable<PlaceEntry["kind"]> } = {
-          ...(old?.section ? { section: old.section } : {}),
-          ...(old?.kind ? { kind: old.kind } : {}),
-        };
-        if ("section" in input) {
-          const { reason } = engine.classifier.explainSection(path, folder);
-          if (reason.by === "store-root") throw blocked(path, reason.root);
-          if (reason.by === "property" && !team) throw blocked(path, reason.key);
-          next.section = input.section;
-        } else {
-          const { kind } = engine.classifier.explainKind(path, folder);
-          if (input.kind === "inherit") delete next.kind;
-          else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
-        }
-        patch[path] = next.section || next.kind ? next : null;
-      }
-      tx.change(deviceRules, context.device, { places: patch, history: engine.pushDeviceHistory(tx, what, local) });
-      engine.markDirty();
-      return { updated };
-    }
-
-    const choice = tx.fresh(choiceKey);
-    const planPlaces = new Map<string, PlaceWrite>();
+    const choice = tx.fresh(choiceKey), writes = new Map<string, PlaceWrite>();
     for (const path of updated) {
       const folder = vaultFiles?.get(path)?.folder ?? false;
-      const own = Boolean(devicePlaces[path]?.[field]);
-      const id = gate.key(path);
-      const old = own ? devicePlaces[path] : tx.get(places, id);
-      const before: PlaceEntry = { ...(old?.section ? { section: old.section } : {}), ...(old?.kind ? { kind: old.kind } : {}) };
-      const next: { section?: Of<typeof switchSection.input>["section"]; kind?: NonNullable<PlaceEntry["kind"]> } = { ...before };
-
+      const own = devicePlaces[path]?.[field] !== undefined;
+      const row = tx.get(places, sharedKey(path));
+      const old = own || scope === "device" ? devicePlaces[path] : row;
+      const before: PlaceEntry = { ...(old?.section && { section: old.section }), ...(old?.kind && { kind: old.kind }) };
+      const keep = row?.alternatives?.filter(r => field === "kind" ? r.section : r.kind);
+      const write: PlaceWrite = { prior: { choice, before }, alternatives: keep?.length ? keep : null, resolve: [field],
+        ...(own && { clearLocal: field }) };
       if ("section" in input) {
         const { reason } = engine.classifier.explainSection(path, folder);
         if (reason.by === "store-root") throw blocked(path, reason.root);
         if (reason.by === "property" && !team) throw blocked(path, reason.key);
-        if (reason.by === "glob" && reason.scope === "device") throw blocked(path, "device rules");
-        if (reason.by === "place" && reason.scope === "device" && !team && input.scope === "vault") throw blocked(path, "device rules");
-        next.section = input.section;
+        if (reason.by === "glob" && reason.scope === "device" && scope !== "device") throw blocked(path, "device rules");
+        write.section = input.section;
       } else {
-        const { kind, reason } = engine.classifier.explainKind(path, folder);
-        if (reason.by === "place" && reason.scope === "device" && !team && input.scope === "vault") throw blocked(path, "device rules");
-        if (input.kind === "inherit") delete next.kind;
-        else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
+        const { kind } = engine.classifier.explainKind(path, folder);
+        write.kind = input.kind === "inherit" ? null : input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
-
-      const row = tx.get(places, id);
-      const keep = row?.alternatives?.filter(r => field === "kind" ? r.section : r.kind);
-      planPlaces.set(path, {
-        ...(field === "section" ? { section: next.section ?? null } : { kind: next.kind ?? null }),
-        prior: { choice, before },
-        alternatives: keep?.length ? keep : null,
-        resolve: [field],
-        ...(own ? { clearLocal: [field] } : {}),
-      });
+      if (own && !team && input.scope === "vault") throw blocked(path, "device rules");
+      writes.set(path, write);
     }
-
-    const { shared } = gate.share(tx, { places: planPlaces, history: what });
+    const { shared } = gate.share(tx, { places: writes, device: scope === "device", history: what });
     engine.markDirty();
     return { updated: shared && team ? updated.filter(p => gate.isShared(p)) : updated };
   };
@@ -273,7 +227,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     } finally {
       retryOnGrant = !canManage(caller);
       await takeoverLegacy(caller);
-      if (team && canManage(caller) && !context.get(deviceState, context.device)?.teamMigrated && gate.needsReconcile(context)) {
+      if (team && canManage(caller) && !context.get(deviceState, context.device)?.teamMigrated) {
         await followChanges(caller, [], [], true);
       }
     }
@@ -378,28 +332,20 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
                 patterns: rec.vaultPatterns,
                 ...(rec.vaultHidden ? { hiddenExceptions: rec.vaultHidden } : {}),
                 alternatives: null,
-                resolveRivals: true,
               },
               skipLocal: true,
             });
           } else if (stage === "rules") {
             const old = engine.ensureDeviceRules(tx);
-            const privatePlaces: Record<string, PlaceEntry> = {};
-            for (const [path, entry] of Object.entries(rec.vaultPlaces)) {
-              if (!gate.isShared(path)) privatePlaces[path] = entry;
-            }
-            const privatePatterns = rec.vaultPatterns.filter(r => !gate.isShared(r.pattern));
-            const privateHidden = (rec.vaultHidden ?? []).filter(l => !gate.isSharedHidden(l));
-            const privatePaneFolders: Record<string, readonly FolderEntry[]> = {};
-            for (const pane of rec.panes) {
-              const mine = pane.folders.filter(f => !gate.isShared(f.path));
-              if (mine.length) privatePaneFolders[pane.id] = mine;
-            }
+            const { kept } = gate.partitionDeviceRules({
+              places: rec.vaultPlaces, patterns: rec.vaultPatterns, hiddenExceptions: rec.vaultHidden ?? [],
+              paneFolders: Object.fromEntries(rec.panes.map(p => [p.id, p.folders])),
+            });
             tx.change(deviceRules, id, {
-              patterns: mergePatterns(rec.devicePatterns, privatePatterns, true),
-              places: replaceMap(old.places, { ...privatePlaces, ...rec.devicePlaces }),
-              hiddenExceptions: mergeLines(privateHidden, rec.deviceHidden ?? old.hiddenExceptions),
-              paneFolders: replaceMap(old.paneFolders, privatePaneFolders),
+              patterns: mergePatterns(rec.devicePatterns, kept.patterns, true),
+              places: replaceMap(old.places, { ...kept.places, ...rec.devicePlaces }),
+              hiddenExceptions: mergeLines(kept.hiddenExceptions, rec.deviceHidden ?? old.hiddenExceptions),
+              paneFolders: replaceMap(old.paneFolders, kept.paneFolders),
             });
           } else if (stage === "finish") {
             const layout = rec.layout;
@@ -482,7 +428,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         do(tx, { patterns, scope }) {
           if (scope === "device") {
             engine.ensureDeviceState(tx);
-            tx.change(deviceState, context.device, { legacySource: digest(JSON.stringify(patterns)), legacyLines: patterns });
+            tx.change(deviceState, context.device, { legacySource: canManage(owner) ? digest(JSON.stringify(patterns)) : null, legacyLines: patterns });
             return {};
           }
           checkTeam(tx);
@@ -491,7 +437,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           const current = rules && legacyUnion(rules);
           const before = state?.legacyLines ?? (state?.legacySource === current?.source ? current?.patterns ?? [] : []);
           const legacy = { source: digest(JSON.stringify(patterns)), patterns: importDifference(current, before, patterns) };
-          gate.share(tx, { rules: { legacy, resolveRivals: true }, prependPatterns: true });
+          gate.share(tx, { rules: { legacy } });
           engine.markDirty();
           return {};
         },
@@ -810,9 +756,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
               ...p, folders: p.folders.filter(f => !assigned.has(f.path.toLowerCase())),
             });
           }
-          const { shared } = gate.share(tx, { panes: { next, ...(pane && { settle: pane }) }, replacePaneFolders: true });
+          const { shared, publicPanes } = gate.share(tx, { panes: { next, ...(pane && { settle: pane }) }, replacePaneFolders: true });
           engine.markDirty();
-          return { panes: shared && team ? next.map(p => ({ ...p, folders: p.folders.filter(f => gate.isShared(f.path)) })) : next };
+          return { panes: shared ? publicPanes! : next };
         },
       },
 
@@ -838,7 +784,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
                 patterns,
                 ...(hiddenExceptions !== undefined ? { hiddenExceptions } : {}),
                 alternatives: null,
-                resolveRivals: true,
               },
               ...(placeWrites ? { places: placeWrites } : {}),
               history: { zh: "保存本机分区规则", en: "Save device section rules" },

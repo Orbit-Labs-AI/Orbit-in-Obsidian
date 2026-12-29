@@ -1,12 +1,10 @@
 import type { pagePrivacy } from "../../contracts/document.ts";
 import {
   deviceRules, legacyShape, paneConfigShape, panes, places, saveLocalRules, vaultRules,
-  type DeviceHistoryEntry, type FileSection, type FolderEntry, type GlobRule, type PaneConfig, type PlaceEntry,
+  type FileSection, type FolderEntry, type GlobRule, type PaneConfig, type PlaceEntry,
 } from "../../contracts/split.ts";
-import {
-  digest, Refusal, shape,
-  type Act, type Change, type Context, type Difference, type Eye, type Look, type Rec, type Stamp, type Tx,
-} from "../../kernel/index.ts";
+import { digest, Refusal, type Act, type Change, type Difference, type Eye, type Rec, type Stamp, type Tx } from "../../kernel/index.ts";
+import type { SplitEngine } from "./engine.ts";
 import { defaultPanes } from "./panes.ts";
 import { CONFLICT_MARKER, lineToGlobRule } from "./rules.ts";
 
@@ -14,783 +12,350 @@ export const privateRefusal = {
   code: "private-in-vault",
   says: { zh: "只有确认可共享的路径才能保存到仓库。", en: "Only paths confirmed as shared can be saved in the vault." },
 } as const;
-
 export const sharedKey = (path: string) => "split:" + digest(path);
 export const isKey = (id: string) => /^split:[0-9a-z]{20}$/.test(id);
-
-export function cleanPath(raw: string): string {
-  let s = raw.replaceAll("\\", "/").trim();
-  for (;;) {
-    const next = s.replace(/^(?:(?:record|audit):|!+|\/+)\s*/i, "");
-    if (next === s) break;
-    s = next;
-  }
-  return s.replace(/\/+$/g, "").trim();
-}
-
-export type LegacyPattern = GlobRule & { readonly original?: string };
-
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const collections = [places, panes, vaultRules] as const;
+type Shared = typeof collections[number];
+type Place = Rec<typeof places>;
+type Legacy = NonNullable<Rec<typeof vaultRules>["legacy"]>;
+type Rules = Omit<Rec<typeof deviceRules>, "device" | "$">;
+type Local = Pick<Rules, "patterns" | "hiddenExceptions" | "places" | "paneFolders">;
+type Update = (base: Rules, saving?: Tx) => Rules;
+type Staged = { keys: Set<string>; before: string | undefined; update: Update };
 export interface PlaceWrite {
-  readonly section?: FileSection | null;
-  readonly kind?: PlaceEntry["kind"] | null;
-  readonly prior?: Rec<typeof places>["prior"];
-  readonly alternatives?: readonly PlaceEntry[] | null;
-  readonly resolve?: readonly ("section" | "kind" | "file" | "prior" | "alternatives")[];
-  readonly retire?: true;
-  readonly clearLocal?: readonly ("section" | "kind")[];
+  section?: FileSection | null;
+  kind?: PlaceEntry["kind"] | null;
+  prior?: Place["prior"];
+  alternatives?: Place["alternatives"];
+  resolve?: readonly string[];
+  retire?: true;
+  clearLocal?: "kind" | "section";
 }
-
 export interface SharePlan {
-  readonly places?: ReadonlyMap<string, PlaceWrite>;
-  readonly replacePlaces?: boolean;
-  readonly panes?: {
-    readonly next: readonly PaneConfig[];
-    readonly settle?: string;
-    readonly alternatives?: readonly PaneConfig[];
-    readonly dropAlternatives?: boolean;
-  };
-  readonly rules?: {
-    readonly patterns?: readonly GlobRule[];
-    readonly hiddenExceptions?: readonly string[];
-    readonly legacy?: { readonly source: string; readonly patterns: readonly LegacyPattern[] } | null;
-    readonly alternatives?: readonly (readonly GlobRule[])[] | null;
-    readonly resolveRivals?: boolean;
-  };
-  readonly history?: { readonly zh: string; readonly en: string };
-  readonly keepExistingPlaces?: boolean;
-  readonly prependPatterns?: boolean;
-  readonly replacePaneFolders?: boolean;
-  readonly skipLocal?: boolean;
+  places?: ReadonlyMap<string, PlaceWrite>;
+  panes?: { next: readonly PaneConfig[]; settle?: string; alternatives?: readonly PaneConfig[] };
+  rules?: { patterns?: readonly GlobRule[]; hiddenExceptions?: readonly string[]; legacy?: Legacy; alternatives?: Rec<typeof vaultRules>["alternatives"] };
+  history?: { zh: string; en: string };
+  replacePlaces?: boolean;
+  replacePaneFolders?: boolean;
+  following?: boolean;
+  policy?: boolean;
+  skipLocal?: boolean;
+  device?: boolean;
 }
 
-export interface LocalDelta {
-  readonly places?: Readonly<Record<string, PlaceEntry | null>>;
-  readonly keepExistingPlaces?: boolean;
-  readonly patterns?: readonly GlobRule[];
-  readonly prependPatterns?: boolean;
-  readonly hiddenExceptions?: readonly string[];
-  readonly paneFolders?: Readonly<Record<string, readonly FolderEntry[] | null>>;
-  readonly replacePaneFolders?: boolean;
-  readonly history?: { readonly zh: string; readonly en: string };
+export function replaceMap<T>(old: Readonly<Record<string, T>>, next: Readonly<Record<string, T>>) {
+  const patch: Record<string, T | null> = { ...next };
+  for (const path of Object.keys(old)) if (!Object.hasOwn(next, path)) patch[path] = null;
+  return patch;
 }
-
-type DeviceRulesValue = Omit<Rec<typeof deviceRules>, "device" | "$">;
-const emptyDeviceRules = shape(deviceRules.fields).empty;
-const ruleKey = (r: GlobRule) => JSON.stringify([r.pattern, r.target, r.negated, r.foldersOnly]);
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-function mergeFolders(existing: readonly FolderEntry[], incoming: readonly FolderEntry[]): FolderEntry[] {
-  const seen = new Set(existing.map(f => f.path.toLowerCase()));
-  return [...existing, ...incoming.filter(f => !seen.has(f.path.toLowerCase()))];
+export function mergePatterns(base: readonly GlobRule[], added: readonly GlobRule[], first = false) {
+  const key = (r: GlobRule) => JSON.stringify([r.pattern, r.target, r.negated, r.foldersOnly]);
+  const unique = new Map(added.map(r => [key(r), r]));
+  for (const rule of base) unique.delete(key(rule));
+  return first ? [...unique.values(), ...base] : [...base, ...unique.values()];
 }
-
-export function mergePatterns(existing: readonly GlobRule[], incoming: readonly GlobRule[], prepend = false): GlobRule[] {
-  const seen = new Set(existing.map(ruleKey));
-  const added = incoming.filter(r => {
-    const k = ruleKey(r);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-  return prepend ? [...added, ...existing] : [...existing, ...added];
+export const mergeLines = (a: readonly string[], b: readonly string[]) => [...new Set([...a, ...b])];
+function split<T>(items: readonly T[], allows: (item: T) => boolean): [T[], T[]] {
+  const shared: T[] = [], mine: T[] = [];
+  for (const item of items) (allows(item) ? shared : mine).push(item);
+  return [shared, mine];
 }
-
-export function mergeLines(existing: readonly string[], incoming: readonly string[]): string[] {
-  const seen = new Set(existing);
-  return [...existing, ...incoming.filter(line => !seen.has(line))];
-}
-
-function applyDeltaToValue(base: DeviceRulesValue, delta: LocalDelta): DeviceRulesValue {
-  let nextPlaces = base.places;
-  if (delta.places) {
-    const copy: Record<string, PlaceEntry> = { ...base.places };
-    for (const [path, entry] of Object.entries(delta.places)) {
-      if (entry === null) delete copy[path];
-      else if (delta.keepExistingPlaces && copy[path]) {
-        copy[path] = { ...entry, ...copy[path] };
-      } else copy[path] = entry;
-    }
-    nextPlaces = copy;
-  }
-  const nextPatterns = delta.patterns?.length ? mergePatterns(base.patterns, delta.patterns, delta.prependPatterns) : base.patterns;
-  const nextHidden = delta.hiddenExceptions?.length ? mergeLines(base.hiddenExceptions, delta.hiddenExceptions) : base.hiddenExceptions;
-  let nextPaneFolders = base.paneFolders;
-  if (delta.paneFolders) {
-    const copy: Record<string, readonly FolderEntry[]> = delta.replacePaneFolders ? {} : { ...base.paneFolders };
-    if (delta.replacePaneFolders) {
-      for (const [id, list] of Object.entries(delta.paneFolders)) {
-        if (list?.length) copy[id] = list;
-      }
-    } else {
-      for (const [id, list] of Object.entries(delta.paneFolders)) {
-        if (list === null) delete copy[id];
-        else if (list.length) copy[id] = mergeFolders(copy[id] ?? [], list);
-      }
-    }
-    nextPaneFolders = copy;
-  }
-  return {
-    places: nextPlaces,
-    patterns: nextPatterns,
-    hiddenExceptions: nextHidden,
-    paneFolders: nextPaneFolders,
-    history: base.history,
-  };
-}
-
-function hasEffectiveDelta(base: DeviceRulesValue, delta: LocalDelta): boolean {
-  const after = applyDeltaToValue(base, delta);
-  return !sameJson(base.places, after.places)
-    || !sameJson(base.patterns, after.patterns)
-    || !sameJson(base.hiddenExceptions, after.hiddenExceptions)
-    || !sameJson(base.paneFolders, after.paneFolders);
-}
-
-interface StagedLocal {
-  readonly id: number;
-  readonly keysByCol: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly beforeAct: ReadonlyMap<string, string | undefined>;
-  readonly fingerprint: string;
-  readonly delta: LocalDelta;
+function without(entry: PlaceEntry, field: "section" | "kind") {
+  const left = { ...entry };
+  delete left[field];
+  return left.section || left.kind ? left : null;
 }
 
 export class ShareGate {
   readonly team: boolean;
-  readonly #context: Context;
+  readonly #engine: SplitEngine;
   readonly #privacy: typeof pagePrivacy;
-  readonly #pushHistory: (tx: Tx, summary: { readonly zh: string; readonly en: string }, before: DeviceRulesValue) => readonly DeviceHistoryEntry[];
-  readonly #onLocalPending: () => void;
-  readonly #staged: StagedLocal[] = [];
-  readonly #pending: { readonly id: number; readonly delta: LocalDelta }[] = [];
-  #seq = 0;
+  readonly #staged = new Map<string, Staged>();
+  readonly #pending: Update[] = [];
+  #saving: Promise<unknown> | undefined;
 
-  constructor(
-    context: Context,
-    privacy: typeof pagePrivacy,
-    pushHistory: (tx: Tx, summary: { readonly zh: string; readonly en: string }, before: DeviceRulesValue) => readonly DeviceHistoryEntry[],
-    onLocalPending: () => void,
-  ) {
-    this.#context = context;
+  constructor(engine: SplitEngine, privacy: typeof pagePrivacy) {
+    this.#engine = engine;
     this.#privacy = privacy;
-    this.#pushHistory = pushHistory;
-    this.#onLocalPending = onLocalPending;
-    this.team = context.workspace?.kind !== "solo";
+    this.team = engine.context.workspace.kind !== "solo";
   }
 
   isShared(raw: string): boolean {
     if (!this.team) return true;
-    const workspace = this.#context.workspace;
-    if (!workspace) return false;
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith("#") || CONFLICT_MARKER.test(trimmed)) return false;
-    const clean = cleanPath(trimmed);
-    if (!clean) return false;
-    return this.#privacy(workspace, clean) === "shared"
-      && this.#privacy(workspace, clean + "/_") === "shared";
+    const path = raw.replaceAll("\\", "/").trim().replace(/^(?:(?:(?:record|audit):|!|\/)\s*)+/i, "").replace(/\/+$/, "").trim();
+    if (!path || path.startsWith("#") || CONFLICT_MARKER.test(path)) return false;
+    const workspace = this.#engine.context.workspace;
+    const file = this.#privacy(workspace, path), folder = this.#privacy(workspace, path + "/_");
+    return file === "shared" && folder === "shared";
   }
 
-  isSharedHidden(line: string): boolean {
+  #line = (line: string) => {
     if (!this.team) return true;
     const parsed = lineToGlobRule(line);
     return parsed.ok && this.isShared(line) && this.isShared(parsed.rule.pattern);
-  }
+  };
+  #rule = (r: GlobRule) => this.isShared(r.pattern);
+  #folder = (f: FolderEntry) => this.isShared(f.path);
 
-  key(path: string): string {
-    return sharedKey(path);
-  }
-
-  #paneHasPrivate(value: unknown): boolean {
-    const parsed = paneConfigShape.check(value);
-    return !parsed.ok || parsed.value.folders.some(f => !this.isShared(f.path));
-  }
-
-  #panesHavePrivate(value: unknown): boolean {
-    return !Array.isArray(value) || value.some(p => this.#paneHasPrivate(p));
-  }
-
-  #rulesHavePrivate(value: unknown): boolean {
-    return !Array.isArray(value) || value.some(r => !r || typeof r !== "object" || typeof (r as GlobRule).pattern !== "string" || !this.isShared((r as GlobRule).pattern));
-  }
-
-  #legacyHasPrivate(value: unknown): boolean {
-    const parsed = legacyShape.check(value);
-    if (!parsed.ok) return true;
-    return parsed.value.patterns.some(r => !this.isShared(r.pattern) || (r.original !== undefined && !this.isShared(r.original)));
-  }
-
-  #alternativesHavePrivate(value: unknown): boolean {
-    return !Array.isArray(value) || value.some(group => this.#rulesHavePrivate(group));
-  }
-
-  #recordHasPrivate(colId: string, row: Record<string, unknown>): boolean {
-    if (colId === places.id) {
-      const id = String(row.path ?? "");
-      const file = row.file as string | undefined;
-      const live = Boolean(file || row.section || row.kind || row.prior || row.alternatives);
-      if (!live) return false;
-      if (!isKey(id)) return true;
-      const prior = row.prior as { origin?: string } | undefined;
-      if (prior?.origin && !isKey(prior.origin) && !this.isShared(prior.origin)) return true;
-      return typeof file !== "string" || !this.isShared(file) || sharedKey(file) !== id;
-    }
-    if (colId === panes.id) {
-      return this.#panesHavePrivate(row.panes)
-        || (row.alternatives !== undefined && this.#panesHavePrivate(row.alternatives));
-    }
-    if (colId === vaultRules.id) {
-      const hidden = (row.hiddenExceptions as readonly string[] | undefined) ?? [];
-      return this.#rulesHavePrivate(row.patterns ?? [])
-        || hidden.some(line => !this.isSharedHidden(line))
-        || (row.legacy !== undefined && this.#legacyHasPrivate(row.legacy))
-        || (row.alternatives !== undefined && this.#alternativesHavePrivate(row.alternatives));
-    }
-    return false;
-  }
-
-  needsReconcile(look: Look): boolean {
-    if (!this.team) return false;
-    for (const row of look.all(places)) {
-      const live = row.file != null || row.section != null || row.kind != null || row.prior != null || row.alternatives != null || row.$.open.length > 0;
-      if (!live) continue;
-      if (!isKey(row.path)) return true;
-      if (row.file && !this.isShared(row.file)) return true;
-      if (row.prior?.origin && (!isKey(row.prior.origin) || (() => { const f = look.get(places, row.prior!.origin!)?.file; return f != null && !this.isShared(f); })())) return true;
-      if (row.$.open.some(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string" && !this.isShared(o.value))) return true;
-    }
-    const paneRow = look.get(panes, "default");
-    if (paneRow) {
-      if (this.#recordHasPrivate(panes.id, paneRow as unknown as Record<string, unknown>)) return true;
-      if (paneRow.$.open.some(o => o.is === "other-value" && (o.field.startsWith("panes/") ? this.#paneHasPrivate(o.value) : o.field === "alternatives" && this.#panesHavePrivate(o.value)))) return true;
-    }
-    const ruleRow = look.get(vaultRules, "default");
-    if (ruleRow) {
-      if (this.#recordHasPrivate(vaultRules.id, ruleRow as unknown as Record<string, unknown>)) return true;
-      if (ruleRow.$.open.some(o => o.is === "other-value" && (
-        o.field === "patterns" && this.#rulesHavePrivate(o.value)
-        || o.field === "legacy" && this.#legacyHasPrivate(o.value)
-        || o.field === "alternatives" && this.#alternativesHavePrivate(o.value)
-        || o.field.startsWith("hiddenExceptions/") && (typeof o.value !== "string" || !this.isSharedHidden(o.value))
-      ))) return true;
-    }
-    return false;
-  }
-
-  partitionDeviceRules(dRec: DeviceRulesValue) {
-    const sharedPlaces: Record<string, PlaceEntry> = {}, keptPlaces: Record<string, PlaceEntry> = {};
-    for (const [path, entry] of Object.entries(dRec.places)) {
-      if (this.isShared(path)) sharedPlaces[path] = entry;
-      else keptPlaces[path] = entry;
-    }
-    const sharedPatterns = dRec.patterns.filter(r => this.isShared(r.pattern));
-    const keptPatterns = dRec.patterns.filter(r => !this.isShared(r.pattern));
-    const sharedHidden = dRec.hiddenExceptions.filter(l => this.isSharedHidden(l));
-    const keptHidden = dRec.hiddenExceptions.filter(l => !this.isSharedHidden(l));
-    const sharedPaneFolders: Record<string, FolderEntry[]> = {}, keptPaneFolders: Record<string, FolderEntry[]> = {};
-    for (const [paneId, folders] of Object.entries(dRec.paneFolders)) {
-      const s = folders.filter(f => this.isShared(f.path));
-      const k = folders.filter(f => !this.isShared(f.path));
-      if (s.length) sharedPaneFolders[paneId] = s;
-      if (k.length) keptPaneFolders[paneId] = k;
-    }
-    return {
-      shared: { places: sharedPlaces, patterns: sharedPatterns, hiddenExceptions: sharedHidden, paneFolders: sharedPaneFolders },
-      kept: { places: keptPlaces, patterns: keptPatterns, hiddenExceptions: keptHidden, paneFolders: keptPaneFolders },
-    };
-  }
-
-  overlay(base: DeviceRulesValue): DeviceRulesValue {
-    let cur = base;
-    for (const item of this.#pending) cur = applyDeltaToValue(cur, item.delta);
-    return cur;
-  }
-
-  applyLocal(tx: Tx, delta: LocalDelta): void {
-    const device = this.#context.device;
-    const existing = tx.get(deviceRules, device);
-    const base: DeviceRulesValue = existing ?? emptyDeviceRules;
-    const next = applyDeltaToValue(base, delta);
-    if (!hasEffectiveDelta(base, delta)) return;
-    if (!existing) tx.create(deviceRules, emptyDeviceRules, { key: device });
-    const patch: Record<string, unknown> = {};
-    if (!sameJson(base.places, next.places)) {
-      const p: Record<string, PlaceEntry | null> = { ...next.places };
-      for (const key of Object.keys(base.places)) if (!Object.hasOwn(next.places, key)) p[key] = null;
-      patch.places = p;
-    }
-    if (!sameJson(base.patterns, next.patterns)) patch.patterns = next.patterns;
-    if (!sameJson(base.hiddenExceptions, next.hiddenExceptions)) patch.hiddenExceptions = next.hiddenExceptions;
-    if (!sameJson(base.paneFolders, next.paneFolders)) {
-      const p: Record<string, readonly FolderEntry[] | null> = { ...next.paneFolders };
-      for (const key of Object.keys(base.paneFolders)) if (!Object.hasOwn(next.paneFolders, key)) p[key] = null;
-      patch.paneFolders = p;
-    }
-    if (delta.history) patch.history = this.#pushHistory(tx, delta.history, base);
-    tx.change(deviceRules, device, patch);
-  }
-
-  drainPending(tx: Tx): void {
-    if (!this.#pending.length) return;
-    const items = this.#pending.splice(0);
-    for (const item of items) this.applyLocal(tx, item.delta);
-  }
-
-  onSharedCommit(colId: string, change: Difference<string>, stamp: Stamp | undefined): void {
-    if (!this.#staged.length || !stamp || stamp.device !== this.#context.device) return;
-    const touched = "all" in change ? null : new Set([...change.came, ...change.changed, ...change.went].map(String));
-    const matched: StagedLocal[] = [];
-    for (let i = 0; i < this.#staged.length; ) {
-      const entry = this.#staged[i]!;
-      const expected = entry.keysByCol.get(colId);
-      if (expected && stamp.act !== entry.beforeAct.get(colId) && (!touched || [...expected].every(id => touched.has(id)))) {
-        matched.push(entry);
-        this.#staged.splice(i, 1);
-      } else {
-        i++;
-      }
-    }
-    if (!matched.length) return;
-    for (const item of matched) this.#pending.push({ id: item.id, delta: item.delta });
-    this.#onLocalPending();
-    void this.#context.work.run({ keys: ["split-local"], lane: "now", from: this.#context.own }, async caller => {
-      await caller.call(saveLocalRules, {});
+  partitionDeviceRules(value: Local) {
+    const assignments = split(Object.entries(value.places), ([p]) => this.isShared(p));
+    const patterns = split(value.patterns, this.#rule), hidden = split(value.hiddenExceptions, this.#line);
+    const folders = Object.entries(value.paneFolders).map(([key, items]) => [key, split(items, this.#folder)] as const);
+    const part = (i: 0 | 1): Local => ({
+      places: Object.fromEntries(assignments[i]), patterns: patterns[i], hiddenExceptions: hidden[i],
+      paneFolders: Object.fromEntries(folders.flatMap(([id, p]) => p[i].length ? [[id, p[i]]] : [])),
     });
+    return { shared: part(0), kept: part(1) };
   }
 
-  checkUndo = async (act: Act, eye: Eye): Promise<void> => {
-    if (act.via === "automatic") {
-      throw new Refusal("forbidden", {
-        zh: "自动执行的变更不能撤销。",
-        en: "Automatic changes cannot be undone.",
-      });
+  #blocked(col: string, field: string, value: unknown): boolean {
+    if (value == null) return false;
+    const pane = (v: unknown) => {
+      const parsed = paneConfigShape.check(v);
+      return !parsed.ok || !parsed.value.folders.every(this.#folder);
+    };
+    const rules = (v: unknown) => !Array.isArray(v) || v.some(r => typeof r?.pattern !== "string" || !this.#rule(r));
+    if (col === places.id) {
+      if (field === "file") return typeof value !== "string" || !this.isShared(value);
+      const origin = field === "prior" && (value as Place["prior"])?.origin;
+      return !!origin && !isKey(origin);
     }
-    if (!this.team) return;
-    for (const change of act.do) {
-      const col = change.in === places.id ? places : change.in === panes.id ? panes : change.in === vaultRules.id ? vaultRules : undefined;
-      if (!col) continue;
-      const parentsToCheck = new Set<string>();
-      for (const parents of Object.values(change.over ?? {})) {
-        if (parents.length > 1) for (const parent of parents) parentsToCheck.add(parent);
-      }
-      if (change.set.$gone === true) {
-        for (const parent of change.seen) parentsToCheck.add(parent);
-      }
-      for (const parent of parentsToCheck) {
-        const prior = await eye.asOf(col as never, change.id as never, parent);
-        if (!prior || this.#recordHasPrivate(col.id, prior as unknown as Record<string, unknown>)) {
-          throw new Refusal(privateRefusal.code, privateRefusal.says);
+    if (col === panes.id) return field.startsWith("panes/") ? pane(value)
+      : (field === "panes" || field === "alternatives") && (!Array.isArray(value) || value.some(pane));
+    if (field === "patterns") return rules(value);
+    if (field === "alternatives") return !Array.isArray(value) || value.some(rules);
+    if (field === "legacy") {
+      const parsed = legacyShape.check(value);
+      return !parsed.ok || parsed.value.patterns.some(r => !this.#rule(r) || !!r.original && !this.isShared(r.original));
+    }
+    if (field === "hiddenExceptions") return !Array.isArray(value) || !value.every(this.#line);
+    return field.startsWith("hiddenExceptions/") && (typeof value !== "string" || !this.#line(value));
+  }
+
+  #unsafeRecord(col: Shared, id: string, row: object | undefined) {
+    if (!row) return true;
+    if (col === places) {
+      const { file } = row as Place;
+      if (!file || id !== sharedKey(file)) return true;
+    }
+    return Object.entries(row).some(([key, value]) => this.#blocked(col.id, key, value));
+  }
+
+  readonly review = {
+    look: async () => { await this.#saving; },
+    checkUndo: async (act: Act, eye: Eye) => {
+      if (act.via === "automatic") throw new Refusal("forbidden", { zh: "自动执行的变更不能撤销。", en: "Automatic changes cannot be undone." });
+      if (!this.team) return;
+      for (const change of act.do) {
+        const col = collections.find(c => c.id === change.in);
+        if (!col) continue;
+        const parents = Object.values(change.over ?? {}).flatMap(ids => ids.length > 1 ? ids : []);
+        if (change.set.$gone === true) parents.push(...change.seen);
+        for (const parent of new Set(parents)) {
+          if (this.#unsafeRecord(col, change.id, await eye.asOf(col, change.id, parent)))
+            throw new Refusal(privateRefusal.code, privateRefusal.says);
         }
       }
-    }
+    },
   };
 
-  blockedChange(change: Change): boolean {
-    if (!this.team) return false;
-    const col = change.in === places.id ? places : change.in === panes.id ? panes : change.in === vaultRules.id ? vaultRules : undefined;
+  blockedChange({ in: name, id, set }: Change): boolean {
+    const col = collections.find(c => c.id === name);
     if (!col) return false;
-    if (Object.hasOwn(change.set, "$gone")) {
-      if (change.set.$gone === true && Object.entries(change.set).every(([k, v]) => k === "$gone" || v === null)) return false;
-      if (change.set.$gone === null) {
-        const live = this.#context.get(col as never, change.id as never) ?? this.#context.deleted(col as never, change.id as never);
-        return !live || this.#recordHasPrivate(col.id, live as unknown as Record<string, unknown>);
-      }
-    } else if (Object.values(change.set).every(value => value === null)) {
-      return false;
+    const ctx = this.#engine.context;
+    if (set.$gone === null) return this.#unsafeRecord(col, id, ctx.get(col, id) ?? ctx.deleted(col, id));
+    if (set.$gone === true || Object.values(set).every(v => v === null)) return false;
+    if (col === places) {
+      const path = set.file ?? ctx.get(places, id)?.file;
+      if (typeof path !== "string" || !this.isShared(path) || sharedKey(path) !== id) return true;
     }
-    if (change.in === places.id) {
-      if (!isKey(change.id)) return true;
-      const prior = change.set.prior as { origin?: string } | null | undefined;
-      if (prior?.origin && !isKey(prior.origin) && !this.isShared(prior.origin)) return true;
-      const file = change.set.file ?? this.#context.get(places, change.id)?.file;
-      return typeof file !== "string" || !this.isShared(file) || sharedKey(file) !== change.id;
-    }
-    for (const [field, value] of Object.entries(change.set)) {
-      if (!value || field.startsWith("$")) continue;
-      if (change.in === panes.id) {
-        if (field.startsWith("panes/") && this.#paneHasPrivate(value)) return true;
-        if (field === "alternatives" && this.#panesHavePrivate(value)) return true;
-      }
-      if (change.in === vaultRules.id) {
-        if (field.startsWith("hiddenExceptions/") && (typeof value !== "string" || !this.isSharedHidden(value))) return true;
-        if (field === "patterns" && this.#rulesHavePrivate(value)) return true;
-        if (field === "legacy" && this.#legacyHasPrivate(value)) return true;
-        if (field === "alternatives" && this.#alternativesHavePrivate(value)) return true;
-      }
-    }
-    return false;
+    return Object.entries(set).some(([key, value]) => this.#blocked(name, key, value));
   }
 
-  share(tx: Tx, plan: SharePlan): { readonly shared: boolean } {
-    const currentDevice = this.overlay(tx.get(deviceRules, this.#context.device) ?? emptyDeviceRules);
-    const sharedWrites: (() => void)[] = [];
-    const keysByCol = new Map<string, Set<string>>();
-    const markKey = (colId: string, id: string) => {
-      let set = keysByCol.get(colId);
-      if (!set) { set = new Set(); keysByCol.set(colId, set); }
-      set.add(id);
+  overlay(base: Rules) { return this.#pending.reduce((value, apply) => apply(value), base); }
+  #save(tx: Tx, update: Update) {
+    const before = this.#engine.ensureDeviceRules(tx), next = update(before, tx);
+    tx.change(deviceRules, this.#engine.context.device, {
+      places: replaceMap(before.places, next.places), paneFolders: replaceMap(before.paneFolders, next.paneFolders),
+      patterns: next.patterns, hiddenExceptions: next.hiddenExceptions, history: next.history,
+    });
+  }
+  drainPending(tx: Tx) {
+    for (const update of this.#pending.splice(0)) this.#save(tx, update);
+  }
+  onSharedCommit(col: string, diff: Difference<string>, stamp: Stamp | undefined) {
+    const ctx = this.#engine.context;
+    if (!this.#staged.size || !stamp || stamp.device !== ctx.device) return;
+    const touched = "all" in diff ? null : new Set([...diff.came, ...diff.changed, ...diff.went]);
+    let added = false;
+    for (const [key, entry] of this.#staged) {
+      if (!key.startsWith(col + ":") || stamp.act === entry.before || touched && ![...entry.keys].every(id => touched.has(id))) continue;
+      this.#staged.delete(key);
+      this.#pending.push(entry.update);
+      added = true;
+    }
+    if (!added) return;
+    this.#engine.markDirty();
+    this.#engine.notify("rules");
+    this.#saving = ctx.work.run({ keys: ["split-local"], lane: "now", from: ctx.own }, async caller => { await caller.call(saveLocalRules, {}); });
+  }
+
+  share(tx: Tx, plan: SharePlan) {
+    const base = this.#engine.readDeviceRules(tx), local: Record<string, PlaceEntry | null> = {};
+    const pins: Record<string, FolderEntry[]> = {}, patterns: GlobRule[] = [], hidden: string[] = [];
+    let witness: Shared | undefined;
+    const keys = new Set<string>();
+    const wrote = (of: Shared, id: string) => {
+      witness ??= of;
+      if (of === witness) keys.add(id);
     };
-
-    const localPlaces: Record<string, PlaceEntry | null> = {};
-    const localPatterns: GlobRule[] = [];
-    const localHidden: string[] = [];
-    let localPaneFolders: Record<string, readonly FolderEntry[] | null> | undefined;
-
-    if (plan.places || plan.replacePlaces) {
-      const liveTargets = new Set<string>(), origins = new Set<string>();
-      const retireRows = new Set<string>();
-
-      if (plan.replacePlaces) {
-        for (const row of [...tx.all(places)]) {
-          const logical = row.file ?? row.path;
-          if (!plan.places?.has(logical) || (this.team && !isKey(row.path))) retireRows.add(row.path);
-        }
+    const revive = (of: Shared, id: string) => {
+      const gone = tx.deleted(of, id);
+      if (!gone) return false;
+      tx.expect(gone.$.revision);
+      tx.restore(of, id);
+      return true;
+    };
+    const retire = new Set<string>(), live = new Set<string>(), origins = new Set<string>();
+    if (plan.replacePlaces) for (const row of tx.all(places)) retire.add(row.path);
+    for (const [path, write] of plan.places ?? []) {
+      if (write.retire) { retire.add(path); continue; }
+      const id = sharedKey(path), old = tx.get(places, id);
+      if (!plan.device && tx.get(places, path)) retire.add(path);
+      const own = base.places[path];
+      if (plan.device || !this.isShared(path)) {
+        const section = write.section === undefined ? own?.section : write.section;
+        const kind = write.kind === undefined ? own?.kind : write.kind;
+        local[path] = section || kind ? { ...(section && { section }), ...(kind && { kind }) } : null;
+        if (old && !plan.device) retire.add(id);
+        continue;
       }
-
-      for (const [rawKey, write] of plan.places ?? []) {
-        if (write.retire) {
-          retireRows.add(rawKey);
-          continue;
-        }
-        const path = rawKey;
-        if (this.isShared(path)) {
-          const id = this.key(path);
-          if (path !== id && tx.get(places, path)) retireRows.add(path);
-          const old = tx.get(places, id);
-          const nextSection = write.section === undefined ? (plan.replacePlaces ? undefined : old?.section) : (write.section ?? undefined);
-          const nextKind = write.kind === undefined ? (plan.replacePlaces ? undefined : old?.kind) : (write.kind ?? undefined);
-
-          let prior = write.prior === undefined ? (plan.replacePlaces ? null : old?.prior ?? null) : write.prior;
-          if (this.team && prior?.origin) {
-            if (isKey(prior.origin)) {
-              const originFile = tx.get(places, prior.origin)?.file;
-              if (originFile != null && !this.isShared(originFile)) prior = { choice: prior.choice, before: prior.before };
-            } else if (this.isShared(prior.origin)) {
-              prior = { choice: prior.choice, before: prior.before, origin: sharedKey(prior.origin) };
-            } else {
-              prior = { choice: prior.choice, before: prior.before };
-            }
-          }
-
-          if (write.clearLocal?.length && currentDevice.places[path]) {
-            const existingLocal = currentDevice.places[path]!;
-            const nextLocalSection = write.clearLocal.includes("section") ? undefined : existingLocal.section;
-            const nextLocalKind = write.clearLocal.includes("kind") ? undefined : existingLocal.kind;
-            localPlaces[path] = nextLocalSection || nextLocalKind
-              ? { ...(nextLocalSection ? { section: nextLocalSection } : {}), ...(nextLocalKind ? { kind: nextLocalKind } : {}) }
-              : null;
-          }
-
-          if (prior?.origin) origins.add(prior.origin);
-          if (!nextSection && !nextKind && !prior) {
-            if (old) retireRows.add(id);
-            continue;
-          }
-
-          liveTargets.add(id);
-          const nextAlts = write.alternatives === undefined ? null : (write.alternatives?.length ? write.alternatives : null);
-
-          if (!old) {
-            const payload = {
-              file: path,
-              ...(nextSection ? { section: nextSection } : {}),
-              ...(nextKind ? { kind: nextKind } : {}),
-              ...(prior ? { prior } : {}),
-              ...(nextAlts ? { alternatives: nextAlts } : {}),
-            };
-            sharedWrites.push(() => {
-              const gone = tx.deleted(places, id);
-              if (!gone) tx.create(places, payload, { key: id });
-              else {
-                tx.expect(gone.$.revision);
-                tx.restore(places, id);
-                tx.change(places, id, { file: path, section: nextSection ?? null, kind: nextKind ?? null, prior, alternatives: nextAlts });
-              }
-            });
-            markKey(places.id, id);
-          } else {
-            const resolveFields = new Set<string>(write.resolve ?? []);
-            for (const rival of old.$.open) {
-              if (rival.is !== "other-value") continue;
-              if (rival.field === "file" && typeof rival.value === "string" && !this.isShared(rival.value)) resolveFields.add("file");
-              if (rival.field === "prior") {
-                const origin = (rival.value as { origin?: string } | null)?.origin;
-                if (origin && !isKey(origin) && !this.isShared(origin)) resolveFields.add("prior");
-              }
-            }
-            const rivalsToResolve = new Set<string>();
-            for (const rival of old.$.open) {
-              if (rival.is === "other-value" && resolveFields.has(rival.field)) rivalsToResolve.add(rival.field);
-            }
-            const changed = old.file !== path
-              || old.section !== nextSection
-              || old.kind !== nextKind
-              || !sameJson(old.prior ?? null, prior)
-              || !sameJson(old.alternatives ?? null, nextAlts)
-              || rivalsToResolve.size > 0;
-            if (changed) {
-              sharedWrites.push(() => {
-                tx.expect(old.$.revision);
-                for (const field of rivalsToResolve) {
-                  const val = field === "file" ? path
-                    : field === "section" ? (nextSection ?? null)
-                    : field === "kind" ? (nextKind ?? null)
-                    : field === "prior" ? prior
-                    : nextAlts;
-                  tx.resolve(places, id, field as never, val as never, old.$.revision);
-                }
-                const patch: Record<string, unknown> = {};
-                if (old.file !== path) patch.file = path;
-                if (old.section !== nextSection) patch.section = nextSection ?? null;
-                if (old.kind !== nextKind) patch.kind = nextKind ?? null;
-                if (!sameJson(old.prior ?? null, prior)) patch.prior = prior;
-                if (!sameJson(old.alternatives ?? null, nextAlts)) patch.alternatives = nextAlts;
-                if (Object.keys(patch).length) tx.change(places, id, patch);
-              });
-              markKey(places.id, id);
-            }
-          }
-        } else {
-          const existingLocal = currentDevice.places[path];
-          const nextSection = write.section === undefined ? existingLocal?.section : (write.section ?? undefined);
-          const nextKind = write.kind === undefined ? existingLocal?.kind : (write.kind ?? undefined);
-          localPlaces[path] = nextSection || nextKind
-            ? { ...(nextSection ? { section: nextSection } : {}), ...(nextKind ? { kind: nextKind } : {}) }
-            : null;
-          if (tx.get(places, sharedKey(path))) retireRows.add(sharedKey(path));
-          if (tx.get(places, path)) retireRows.add(path);
-        }
+      if (write.clearLocal && own) local[path] = without(own, write.clearLocal);
+      const previous = plan.replacePlaces ? undefined : old;
+      const section = write.section === undefined ? previous?.section ?? null : write.section;
+      const kind = write.kind === undefined ? previous?.kind ?? null : write.kind;
+      let prior = write.prior === undefined ? previous?.prior ?? null : write.prior;
+      if (prior?.origin) {
+        const { origin, choice, before } = prior;
+        const file = isKey(origin) ? tx.get(places, origin)?.file : origin;
+        prior = file && !this.isShared(file) ? { choice, before } : { choice, before, origin: isKey(origin) ? origin : sharedKey(origin) };
+        if (prior.origin) origins.add(prior.origin);
       }
-
-      for (const rowId of retireRows) {
-        if (liveTargets.has(rowId)) continue;
-        const row = tx.get(places, rowId);
-        if (!row) continue;
-        const live = row.file != null || row.section != null || row.kind != null || row.prior != null || row.alternatives != null || row.$.open.length > 0;
-        if (!live) continue;
-        sharedWrites.push(() => {
-          tx.expect(row.$.revision);
-          const seenFields = new Set<string>();
-          for (const rival of row.$.open) {
-            if (rival.is === "other-value" && !seenFields.has(rival.field)) {
-              seenFields.add(rival.field);
-              tx.resolve(places, row.path, rival.field as never, null as never, row.$.revision);
-            }
-          }
-          const patch: Record<string, null> = {};
-          if (row.file != null) patch.file = null;
-          if (row.section != null) patch.section = null;
-          if (row.kind != null) patch.kind = null;
-          if (row.prior && !origins.has(rowId)) patch.prior = null;
-          if (row.alternatives != null) patch.alternatives = null;
-          if (Object.keys(patch).length) tx.change(places, row.path, patch);
-        });
-        markKey(places.id, row.path);
+      if (!section && !kind && !prior) { retire.add(id); continue; }
+      live.add(id);
+      const alternatives = write.alternatives?.length ? write.alternatives : null;
+      const patch = { section, kind, prior, alternatives, file: path };
+      const rivals = old?.$.open.flatMap(r => r.is === "other-value" &&
+        (write.resolve?.includes(r.field) || this.#blocked(places.id, r.field, r.value)) ? [r.field] : []) ?? [];
+      if (old && !rivals.length && Object.entries(patch).every(([field, v]) => same(v, old[field as keyof Place]))) continue;
+      if (!old && !revive(places, id)) {
+        tx.create(places, { file: path, ...(section && { section }), ...(kind && { kind }), ...(prior && { prior }),
+          ...(alternatives && { alternatives }) }, { key: id });
+      } else {
+        if (old) tx.expect(old.$.revision);
+        for (const field of new Set(rivals)) tx.resolve(places, id, field, patch[field as keyof typeof patch], old!.$.revision);
+        tx.change(places, id, patch);
       }
+      wrote(places, id);
+    }
+    for (const id of retire) {
+      const row = tx.get(places, id);
+      if (!row || live.has(id)) continue;
+      const keep = origins.has(id);
+      if (!row.file && !row.kind && !row.section && !row.alternatives && (!row.prior || keep) && !row.$.open.length) continue;
+      tx.expect(row.$.revision);
+      for (const r of row.$.open) if (r.is === "other-value") tx.resolve(places, id, r.field, null, row.$.revision);
+      tx.change(places, id, { file: null, section: null, kind: null, alternatives: null, ...(!keep && { prior: null }) });
+      wrote(places, id);
     }
 
-    if (plan.panes) {
-      const old = tx.get(panes, "default");
-      const sharedPanes = plan.panes.next.map(p => ({ ...p, folders: p.folders.filter(f => this.isShared(f.path)) }));
-      const paneLocal: Record<string, readonly FolderEntry[] | null> = {};
-      for (const p of plan.panes.next) {
-        const mine = p.folders.filter(f => !this.isShared(f.path));
-        if (plan.replacePaneFolders) paneLocal[p.id] = mine.length ? mine : null;
-        else if (mine.length) paneLocal[p.id] = mine;
-      }
-      if (plan.replacePaneFolders) {
-        for (const oldId of Object.keys(currentDevice.paneFolders)) {
-          if (!Object.hasOwn(paneLocal, oldId)) paneLocal[oldId] = null;
+    const pin = (p: PaneConfig) => {
+      const [folders, privatePins] = split(p.folders, this.#folder);
+      if (privatePins.length) (pins[p.id] ??= []).push(...privatePins);
+      return { ...p, folders };
+    };
+    const publicPanes = plan.panes?.next.map(pin);
+    if (plan.panes && publicPanes) {
+      const old = tx.get(panes, "default"), { settle, alternatives } = plan.panes;
+      const other = (alternatives ?? old?.alternatives?.filter(p => settle !== "all" && p.id !== settle) ?? []).map(pin);
+      const kept = other.length && !plan.policy ? other : null;
+      const rivals = old?.$.open.flatMap(r => r.is === "other-value" && (alternatives || settle === "all" ||
+        r.field === "panes/" + settle || this.#blocked(panes.id, r.field, r.value)) ? [r.field] : []) ?? [];
+      if (rivals.length || !same(old?.alternatives, kept) || !same(publicPanes, old?.panes ?? defaultPanes(this.#engine.context.workspace.kind, true))) {
+        if (!old && !revive(panes, "default")) tx.create(panes, { panes: publicPanes, ...(kept && { alternatives: kept }) }, { key: "default" });
+        else {
+          if (old) tx.expect(old.$.revision);
+          for (const field of new Set(rivals)) tx.resolve(panes, "default", field, field === "alternatives" ? kept
+            : publicPanes.find(p => field === "panes/" + p.id) ?? null, old!.$.revision);
+          tx.change(panes, "default", { panes: { remove: old?.panes ?? tx.deleted(panes, "default")!.panes, add: publicPanes, order: publicPanes }, alternatives: kept });
         }
-      }
-      if (Object.keys(paneLocal).length) localPaneFolders = paneLocal;
-
-      const rawAlts = plan.panes.dropAlternatives
-        ? []
-        : (plan.panes.alternatives ?? old?.alternatives?.filter(p => plan.panes!.settle !== "all" && p.id !== plan.panes!.settle) ?? []);
-      const cleanAlts = rawAlts.map(p => ({ ...p, folders: p.folders.filter(f => this.isShared(f.path)) }));
-
-      if (!old) {
-        const defaults = defaultPanes(this.#context.workspace.kind, true);
-        if (!this.team || !sameJson(sharedPanes, defaults)) {
-          sharedWrites.push(() => { tx.create(panes, { panes: sharedPanes }, { key: "default" }); });
-          markKey(panes.id, "default");
-        }
-      } else {
-        const resolveFields = new Set<string>();
-        for (const rival of old.$.open) {
-          if (rival.is !== "other-value") continue;
-          if (rival.field.startsWith("panes/")) {
-            const id = rival.field.slice("panes/".length);
-            if (plan.panes.dropAlternatives || plan.panes.alternatives !== undefined || plan.panes.settle === "all" || id === plan.panes.settle || this.#paneHasPrivate(rival.value)) {
-              resolveFields.add(rival.field);
-            }
-          } else if (rival.field === "alternatives") {
-            if (plan.panes.dropAlternatives || plan.panes.alternatives !== undefined || plan.panes.settle === "all" || this.#panesHavePrivate(rival.value)) {
-              resolveFields.add(rival.field);
-            }
-          }
-        }
-        const changed = !sameJson(old.panes, sharedPanes)
-          || !sameJson(old.alternatives ?? [], cleanAlts)
-          || resolveFields.size > 0;
-        if (changed) {
-          const remove = old.panes.filter(p => !sharedPanes.some(n => n.id === p.id));
-          sharedWrites.push(() => {
-            tx.expect(old.$.revision);
-            for (const field of resolveFields) {
-              if (field === "alternatives") {
-                tx.resolve(panes, "default", "alternatives", cleanAlts.length ? cleanAlts : null, old.$.revision);
-              } else {
-                const id = field.slice("panes/".length);
-                tx.resolve(panes, "default", field as never, (sharedPanes.find(p => p.id === id) ?? null) as never, old.$.revision);
-              }
-            }
-            tx.change(panes, "default", {
-              panes: { remove, add: sharedPanes, order: sharedPanes },
-              ...((cleanAlts.length || old.alternatives) ? { alternatives: cleanAlts.length ? cleanAlts : null } : {}),
-            });
-          });
-          markKey(panes.id, "default");
-        }
+        wrote(panes, "default");
       }
     }
 
     if (plan.rules) {
-      const old = tx.get(vaultRules, "default");
-      const sharedPatterns = plan.rules.patterns?.filter(r => this.isShared(r.pattern));
-      if (plan.rules.patterns) localPatterns.push(...plan.rules.patterns.filter(r => !this.isShared(r.pattern)));
-
-      const sharedHidden = plan.rules.hiddenExceptions?.filter(l => this.isSharedHidden(l));
-      if (plan.rules.hiddenExceptions) localHidden.push(...plan.rules.hiddenExceptions.filter(l => !this.isSharedHidden(l)));
-
-      let sharedLegacy: { readonly source: string; readonly patterns: readonly LegacyPattern[] } | null | undefined;
-      if (plan.rules.legacy !== undefined) {
-        if (plan.rules.legacy === null) {
-          sharedLegacy = null;
-        } else {
-          const kept: LegacyPattern[] = [];
-          for (const rule of plan.rules.legacy.patterns) {
-            if (this.isShared(rule.pattern)) {
-              if (rule.original !== undefined && !this.isShared(rule.original)) {
-                kept.push({ pattern: rule.pattern, target: rule.target, negated: rule.negated, foldersOnly: rule.foldersOnly });
-              } else {
-                kept.push(rule);
-              }
-            } else {
-              localPatterns.push({ pattern: rule.pattern, target: rule.target, negated: rule.negated, foldersOnly: rule.foldersOnly });
-            }
-          }
-          if (kept.length > 0) sharedLegacy = { source: plan.rules.legacy.source, patterns: kept };
-          else if (old?.legacy) sharedLegacy = { source: plan.rules.legacy.source, patterns: [] };
+      const old = tx.get(vaultRules, "default"), rules = plan.rules;
+      const select = (list: readonly GlobRule[]) => {
+        const [shared, mine] = split(list, this.#rule);
+        patterns.push(...mine);
+        return shared;
+      };
+      const next = select(rules.patterns ?? old?.patterns ?? []);
+      const [lines, mine] = split(rules.hiddenExceptions ?? old?.hiddenExceptions ?? [], this.#line);
+      hidden.push(...mine);
+      const source = rules.legacy ?? old?.legacy;
+      const kept = source?.patterns.flatMap(({ original, ...r }) => {
+        if (!this.#rule(r)) { patterns.push(r); return []; }
+        return [original && this.isShared(original) ? { ...r, original } : r];
+      });
+      const legacy = source && (kept?.length || old?.legacy) ? { source: source.source, patterns: kept ?? [] } : null;
+      const groups = (rules.alternatives === undefined ? old?.alternatives : rules.alternatives)?.map(select).filter(g => g.length);
+      const alternatives = groups?.length && !plan.policy ? groups : null;
+      const rivals = old?.$.open.flatMap(r => r.is === "other-value" ? [r.field] : []) ?? [];
+      const fields = { patterns: next, legacy, alternatives };
+      const changed = !same(old?.patterns ?? [], next) || !same(old?.legacy, legacy) || !same(old?.alternatives, alternatives);
+      if (changed || !same(old?.hiddenExceptions ?? [], lines) || rivals.length) {
+        if (!old && !revive(vaultRules, "default")) tx.create(vaultRules, { patterns: next, hiddenExceptions: lines,
+          ...(legacy && { legacy }), ...(alternatives && { alternatives }) }, { key: "default" });
+        else {
+          if (old) tx.expect(old.$.revision);
+          for (const field of new Set(rivals)) tx.resolve(vaultRules, "default", field, field.startsWith("hiddenExceptions/")
+            ? lines.find(line => field === "hiddenExceptions/" + digest(line)) ?? null : fields[field as keyof typeof fields], old!.$.revision);
+          tx.change(vaultRules, "default", { ...fields, hiddenExceptions: {
+            remove: old?.hiddenExceptions ?? tx.deleted(vaultRules, "default")!.hiddenExceptions, add: lines, order: lines,
+          } });
         }
-      }
-
-      let sharedAlts: readonly (readonly GlobRule[])[] | null | undefined;
-      if (plan.rules.alternatives !== undefined) {
-        if (plan.rules.alternatives === null) {
-          sharedAlts = null;
-        } else {
-          const filtered = plan.rules.alternatives
-            .map(group => group.filter(r => this.isShared(r.pattern)))
-            .filter(group => group.length > 0);
-          sharedAlts = filtered.length ? filtered : null;
-        }
-      }
-
-      if (!old) {
-        const hasAny = (sharedPatterns?.length ?? 0) > 0 || (sharedHidden?.length ?? 0) > 0 || (sharedLegacy != null);
-        if (hasAny) {
-          sharedWrites.push(() => {
-            tx.create(vaultRules, {
-              patterns: sharedPatterns ? [...sharedPatterns] : [],
-              hiddenExceptions: sharedHidden ? [...sharedHidden] : [],
-              ...(sharedLegacy ? { legacy: sharedLegacy } : {}),
-            }, { key: "default" });
-          });
-          markKey(vaultRules.id, "default");
-        }
-      } else {
-        const resolveFields = new Set<string>();
-        for (const rival of old.$.open) {
-          if (rival.is !== "other-value") continue;
-          if (rival.field === "patterns" && (plan.rules.resolveRivals || sharedPatterns !== undefined || this.#rulesHavePrivate(rival.value))) {
-            resolveFields.add("patterns");
-          } else if (rival.field === "legacy" && (plan.rules.resolveRivals || sharedLegacy !== undefined || this.#legacyHasPrivate(rival.value))) {
-            resolveFields.add("legacy");
-          } else if (rival.field === "alternatives" && (plan.rules.resolveRivals || sharedAlts !== undefined || this.#alternativesHavePrivate(rival.value))) {
-            resolveFields.add("alternatives");
-          } else if (rival.field.startsWith("hiddenExceptions/") && (plan.rules.resolveRivals || sharedHidden !== undefined || typeof rival.value !== "string" || !this.isSharedHidden(rival.value))) {
-            resolveFields.add(rival.field);
-          }
-        }
-        const nextPatterns = sharedPatterns ?? old.patterns;
-        const nextHidden = sharedHidden ?? old.hiddenExceptions;
-        const nextLegacy = sharedLegacy === undefined ? old.legacy : (sharedLegacy ?? undefined);
-        const nextAlts = sharedAlts === undefined ? old.alternatives : (sharedAlts ?? undefined);
-
-        const patternsChanged = sharedPatterns !== undefined && !sameJson(old.patterns, sharedPatterns);
-        const hiddenChanged = sharedHidden !== undefined && !sameJson(old.hiddenExceptions, sharedHidden);
-        const legacyChanged = sharedLegacy !== undefined && !sameJson(old.legacy ?? null, sharedLegacy);
-        const altsChanged = sharedAlts !== undefined && !sameJson(old.alternatives ?? null, sharedAlts);
-
-        if (patternsChanged || hiddenChanged || legacyChanged || altsChanged || resolveFields.size > 0) {
-          sharedWrites.push(() => {
-            tx.expect(old.$.revision);
-            for (const field of resolveFields) {
-              if (field === "patterns") tx.resolve(vaultRules, "default", "patterns", [...nextPatterns], old.$.revision);
-              else if (field === "legacy") tx.resolve(vaultRules, "default", "legacy", nextLegacy ?? null, old.$.revision);
-              else if (field === "alternatives") tx.resolve(vaultRules, "default", "alternatives", nextAlts ? [...nextAlts] : null, old.$.revision);
-              else if (field.startsWith("hiddenExceptions/")) {
-                const keptLine = nextHidden.find(l => field === "hiddenExceptions/" + digest(l)) ?? null;
-                tx.resolve(vaultRules, "default", field as never, keptLine as never, old.$.revision);
-              }
-            }
-            const patch: Record<string, unknown> = {};
-            if (patternsChanged || resolveFields.has("patterns")) patch.patterns = [...nextPatterns];
-            if (hiddenChanged) patch.hiddenExceptions = { remove: old.hiddenExceptions, add: nextHidden, order: nextHidden };
-            if (legacyChanged || resolveFields.has("legacy")) patch.legacy = nextLegacy ?? null;
-            if (altsChanged || resolveFields.has("alternatives")) patch.alternatives = nextAlts ? [...nextAlts] : null;
-            if (Object.keys(patch).length) tx.change(vaultRules, "default", patch);
-          });
-          markKey(vaultRules.id, "default");
-        }
+        wrote(vaultRules, "default");
       }
     }
 
-    const delta: LocalDelta = {
-      ...(Object.keys(localPlaces).length ? { places: localPlaces } : {}),
-      ...(plan.keepExistingPlaces ? { keepExistingPlaces: true } : {}),
-      ...(localPatterns.length ? { patterns: localPatterns } : {}),
-      ...(plan.prependPatterns ? { prependPatterns: true } : {}),
-      ...(localHidden.length ? { hiddenExceptions: localHidden } : {}),
-      ...(localPaneFolders ? { paneFolders: localPaneFolders } : {}),
-      ...(plan.replacePaneFolders ? { replacePaneFolders: true } : {}),
-      ...(plan.history ? { history: plan.history } : {}),
+    const update: Update = (before, saving) => {
+      const assignments = { ...before.places }, paneFolders = plan.replacePaneFolders ? {} as Record<string, readonly FolderEntry[]> : { ...before.paneFolders };
+      for (const [path, entry] of Object.entries(local)) {
+        if (entry) assignments[path] = plan.following ? { ...entry, ...assignments[path] } : entry;
+        else delete assignments[path];
+      }
+      for (const [id, entries] of Object.entries(pins)) {
+        const list = [...paneFolders[id] ?? [], ...entries];
+        paneFolders[id] = [...new Map(list.map(f => [f.path.toLowerCase(), f])).values()];
+      }
+      return {
+        places: assignments, paneFolders, patterns: mergePatterns(before.patterns, patterns, plan.following || !!plan.rules?.legacy),
+        hiddenExceptions: mergeLines(before.hiddenExceptions, hidden),
+        history: saving && plan.history ? this.#engine.pushDeviceHistory(saving, plan.history, before) : before.history,
+      };
     };
-
-    const hasLocal = !plan.skipLocal && hasEffectiveDelta(currentDevice, delta);
-    const hasShared = sharedWrites.length > 0;
-
-    const fingerprint = [...keysByCol.entries()]
-      .sort(([a], [b]) => a < b ? -1 : 1)
-      .map(([col, set]) => col + ":" + [...set].sort().join(","))
-      .join("|");
-    for (let i = this.#staged.length - 1; i >= 0; i--) {
-      if (this.#staged[i]!.fingerprint === fingerprint) this.#staged.splice(i, 1);
-    }
-
-    if (hasShared) {
-      const beforeAct = new Map<string, string | undefined>();
-      for (const col of [places, panes, vaultRules] as const) {
-        if (keysByCol.has(col.id)) beforeAct.set(col.id, this.#context.newest(col)?.act);
+    const key = witness && witness.id + ":" + [...keys].sort().join(",");
+    if (key) this.#staged.delete(key);
+    if (!plan.skipLocal && (Object.keys(local).length || patterns.length || hidden.length || Object.keys(pins).length || plan.replacePaneFolders)) {
+      const next = update(base);
+      if (!same(base.places, next.places) || !same(base.patterns, next.patterns) || !same(base.hiddenExceptions, next.hiddenExceptions) || !same(base.paneFolders, next.paneFolders)) {
+        if (key && witness) this.#staged.set(key, { keys, before: this.#engine.context.newest(witness)?.act, update });
+        else this.#save(tx, update);
       }
-      for (const write of sharedWrites) write();
-      if (hasLocal) {
-        this.#staged.push({ id: ++this.#seq, keysByCol, beforeAct, fingerprint, delta });
-        if (this.#staged.length > 32) this.#staged.splice(0, this.#staged.length - 32);
-      }
-    } else if (hasLocal) {
-      this.applyLocal(tx, delta);
     }
-    return { shared: hasShared };
+    return { shared: !!witness, publicPanes };
   }
 }

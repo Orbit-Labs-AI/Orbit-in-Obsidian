@@ -252,6 +252,8 @@ export const splitChangedSignal = signal<{ readonly reason: "panes" | "rules" | 
 });
 
 const emptyInput = shape({});
+const writePanes = writes(panes, { create: true, restore: true, fields: ["panes", "alternatives"] });
+const writeRules = writes(vaultRules, { create: true, restore: true, fields: ["patterns", "hiddenExceptions", "legacy", "alternatives"] });
 const writePlaces = writes(places, { create: true, restore: true, fields: ["file", "section", "kind", "prior", "alternatives"] });
 
 export const restoreStep = operation({
@@ -261,9 +263,9 @@ export const restoreStep = operation({
   input: shape({ snapshot: key("split-snapshot"), stage: one(["begin", "vault", "rules", "finish"]) }),
   output: shape({ token: key("restore") }),
   writes: [
-    writes(panes, { create: true, fields: ["panes", "alternatives"] }),
+    writePanes,
     writePlaces,
-    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
+    writeRules,
     writes(deviceRules, { create: true, fields: ["patterns", "places", "hiddenExceptions", "paneFolders"] }),
     writes(deviceState, { create: true, fields: ["pending", ...Object.keys(layoutFields) as (keyof typeof layoutFields)[]] }),
   ],
@@ -521,7 +523,7 @@ export const updatePane = operation({
   }),
   output: shape({ panes: list(paneConfigShape, 8) }),
   writes: [
-    writes(panes, { create: true, fields: ["panes", "alternatives"] }),
+    writePanes,
     writes(deviceState, { create: true, fields: ["localHidden"] }),
     writes(deviceRules, { create: true, fields: ["paneFolders", "history"] }),
   ],
@@ -536,9 +538,9 @@ export const followPaths = operation({
   input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
   output: shape({}),
   writes: [
-    writes(panes, { create: true, fields: ["panes", "alternatives"] }),
+    writePanes,
     writePlaces,
-    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy", "alternatives"] }),
+    writeRules,
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "paneFolders", "history"] }),
     writes(deviceState, { create: true, fields: ["scope", "reveals", "teamMigrated"] }),
     writes(snapshots, { fields: ["layout", "panes", "vaultPlaces", "devicePlaces", "vaultPatterns", "devicePatterns", "vaultHidden", "deviceHidden"] }),
@@ -554,7 +556,7 @@ export const importRules = operation({
   what: { zh: "在接管时读取一次旧版文件中的规则。", en: "Read rules from .split-explorer once at takeover." },
   input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
   writes: [
-    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy"] }),
+    writeRules,
     writes(deviceState, { create: true, fields: ["legacySource", "legacyLines"] }),
     writes(deviceRules, { create: true, fields: ["patterns", "history"] }),
   ],
@@ -584,7 +586,7 @@ export const updateRules = operation({
   }),
   output: shape({ count: whole(0, 500) }),
   writes: [
-    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
+    writeRules,
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "paneFolders", "history"] }),
     writePlaces,
   ],

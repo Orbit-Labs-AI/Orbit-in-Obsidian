@@ -5,17 +5,11 @@ import {
 import type { Rec, Tx } from "../../kernel/index.ts";
 import { compileRules, ruleSection } from "./rules.ts";
 import { legacyUnion } from "./legacy.ts";
-import { isKey, type PlaceWrite, type SharePlan } from "./share.ts";
+import { isKey, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import type { SplitEngine } from "./engine.ts";
 
 type Places = Readonly<Record<string, PlaceEntry>>;
 type Move = { from: string; to: string };
-
-export function replaceMap<T>(old: Readonly<Record<string, T>>, next: Readonly<Record<string, T>>) {
-  const patch: Record<string, T | null> = { ...next };
-  for (const path of Object.keys(old)) if (!Object.hasOwn(next, path)) patch[path] = null;
-  return patch;
-}
 
 export function alternatePanes(row: Rec<typeof panes>) {
   return [...row.alternatives ?? [], ...row.$.open.flatMap(item => {
@@ -99,53 +93,29 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
     return;
   }
 
-  const placeWrites = new Map<string, PlaceWrite>();
-  const retiredIds = new Set<string>();
+  const writes = new Map<string, PlaceWrite>(), retired = new Set<string>();
   for (const row of tx.all(places)) {
-    const openFiles = row.$.open
-      .flatMap(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string" ? [o.value] : []);
-    const hasOpenPrivateFile = gate.team && openFiles.some(f => !gate.isShared(f));
-    const hasContent = row.file != null || row.section != null || row.kind != null;
-    if (!hasContent && !row.prior && !row.alternatives && !row.$.open.length) continue;
-
-    const hasPrivateOrigin = gate.team && Boolean(row.prior?.origin && (!isKey(row.prior.origin) || (() => {
-      const originFile = tx.get(places, row.prior!.origin!)?.file;
-      return originFile != null && !gate.isShared(originFile);
-    })()));
-    const from = row.file ?? (gate.team && isKey(row.path) ? openFiles[0] : row.path);
-    if (!from) {
-      if (policy || hasOpenPrivateFile || hasPrivateOrigin || (gate.team && !isKey(row.path))) retiredIds.add(row.path);
+    const open = row.$.open.flatMap(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string" ? [o.value] : []);
+    const from = row.file ?? (isKey(row.path) ? open[0] : row.path);
+    if (!from || !row.section && !row.kind) {
+      if (row.file || row.$.open.length || row.prior && !isKey(row.path)) retired.add(row.path);
       continue;
     }
     const to = rename(from);
-    const needsMigration = gate.team && (!isKey(row.path) || !gate.isShared(from) || !gate.isShared(to) || hasOpenPrivateFile || hasPrivateOrigin);
-    if (to === from && !needsMigration) continue;
-
-    if (!row.section && !row.kind) {
-      retiredIds.add(row.path);
-      continue;
-    }
-
+    if (!policy && to === from && row.path === sharedKey(to) && !open.length) continue;
+    if (row.path !== sharedKey(to)) retired.add(row.path);
     const prior = row.prior && tx.wrote(places, row.path, "prior")?.act === row.$.last.act
-      ? { ...row.prior, origin: row.prior.origin ?? row.path } : null;
-    const other = policy ? [] : alternatePlaces(row);
-    if (to !== from || row.path !== gate.key(to)) retiredIds.add(row.path);
-    placeWrites.set(to, {
-      section: row.section ?? null,
-      kind: row.kind ?? null,
-      prior,
-      alternatives: other.length ? other : null,
-      resolve: hasOpenPrivateFile ? ["file", "section", "kind", "prior", "alternatives"] : [],
-    });
+      ? to === from ? row.prior : { ...row.prior, origin: row.prior.origin ?? row.path } : null;
+    const alternatives = alternatePlaces(row);
+    writes.set(to, { section: row.section ?? null, kind: row.kind ?? null, prior,
+      alternatives: alternatives.length ? alternatives : null, ...(open.length && { resolve: Object.keys(places.fields) }) });
   }
-  for (const rowId of retiredIds) {
-    if (!placeWrites.has(rowId)) placeWrites.set(rowId, { retire: true });
-  }
+  for (const id of retired) if (!writes.has(id)) writes.set(id, { retire: true });
 
   const configs = tx.get(panes, "default");
   const shared = tx.get(vaultRules, "default");
   const legacy = shared && legacyUnion(shared);
-  const rulesAlts = shared && !policy
+  const rulesAlts = shared
     ? [...shared.alternatives ?? [], ...shared.$.open.flatMap(r => {
       if (r.is !== "other-value" || r.field !== "patterns") return [];
       const parsed = vaultRules.fields.patterns.check(r.value);
@@ -153,35 +123,17 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
     })].map(group => patterns(group))
     : null;
 
-  const plan: SharePlan = {
-    ...(placeWrites.size ? { places: placeWrites } : {}),
-    ...(configs ? {
-      panes: {
-        next: arranged(configs.panes),
-        ...(policy ? { dropAlternatives: true } : { alternatives: arranged(alternatePanes(configs)) }),
-      },
-    } : {}),
-    ...(shared ? {
-      rules: {
-        patterns: patterns(shared.patterns),
-        hiddenExceptions: hidden(shared.hiddenExceptions),
-        ...(legacy ? {
-          legacy: {
-            source: legacy.source,
-            patterns: legacy.patterns.map(rule => {
-              const pattern = relocate(rule.pattern);
-              return pattern === rule.pattern ? rule : { ...rule, original: rule.original ?? rule.pattern, pattern };
-            }),
-          },
-        } : {}),
-        alternatives: rulesAlts,
-        resolveRivals: true,
-      },
-    } : {}),
-    keepExistingPlaces: true,
-    prependPatterns: true,
-  };
-  gate.share(tx, plan);
+  gate.share(tx, {
+    places: writes, following: true, policy,
+    ...(configs && { panes: { next: arranged(configs.panes), alternatives: arranged(alternatePanes(configs)) } }),
+    ...(shared && { rules: {
+      patterns: patterns(shared.patterns), hiddenExceptions: hidden(shared.hiddenExceptions), alternatives: rulesAlts,
+      ...(legacy && { legacy: { source: legacy.source, patterns: legacy.patterns.map(rule => {
+        const pattern = relocate(rule.pattern);
+        return pattern === rule.pattern ? rule : { ...rule, original: rule.original ?? rule.pattern, pattern };
+      }) } }),
+    } }),
+  });
 }
 
 export function promotedPlaces(engine: SplitEngine, local: Places, rules: readonly GlobRule[]) {

@@ -35,12 +35,7 @@ export class SplitEngine {
     this.context = context;
     this.files = files;
     this.#host = host;
-    this.gate = new ShareGate(
-      context,
-      privacy,
-      (tx, summary, before) => this.pushDeviceHistory(tx, summary, before),
-      () => { this.markDirty(); this.notify("rules"); },
-    );
+    this.gate = new ShareGate(this, privacy);
     context.defer(context.settings([settingSectionProperty, settingHiddenSection, settingDeviceRules], () => this.markDirty()));
     context.defer(context.rights(() => this.markDirty()));
     this.classifier = new Classifier({

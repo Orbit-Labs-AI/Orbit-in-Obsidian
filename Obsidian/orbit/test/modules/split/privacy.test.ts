@@ -170,6 +170,9 @@ test("competing rules and folder pins are filtered on a policy change, including
   await world.run(world.now + 500);
   await meet();
   assert.ok(!edits().includes(loser));
+  const device = [...ann.orbit.me.all(deviceRules)][0];
+  assert.ok(device?.patterns.some(r => r.pattern === "/" + loser));
+  assert.ok(device?.paneFolders.upper?.some(f => f.path === loser));
   for (const live of [ben.orbit.me.get(panes, "default")!, ben.orbit.me.get(vaultRules, "default")!]) {
     assert.ok(!JSON.stringify(live.alternatives ?? []).includes(loser));
     assert.ok(!JSON.stringify(live.$.open).includes(loser));
