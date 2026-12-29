@@ -259,7 +259,9 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     ".obsidian/snippets/ann-only.css": ".ann { color: green; }\n",
   });
 
+  const authority = { maintained: (stamp: { readonly by?: { readonly person: string } }) => stamp.by?.person === "lin", watch: () => () => {} };
   const maintSync = new ObsidianConfigSync({
+    authority,
     stay: maint.orbit.me,
     files: maintFiles,
     role: () => "maintainer",
@@ -267,6 +269,7 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     report: (w, e) => maint.orbit.report(w, e),
   });
   const memberSync = new ObsidianConfigSync({
+    authority,
     stay: member.orbit.me,
     files: memberFiles,
     role: () => "member",
