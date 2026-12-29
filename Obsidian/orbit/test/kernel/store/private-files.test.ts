@@ -157,6 +157,7 @@ async function openApp(options: {
   privacy?: Host["privacy"];
   device?: Host["device"];
   extra?: Module[];
+  older?: Module;
   startChat?: boolean;
 } = {}) {
   const disk = options.disk ?? new Disk();
@@ -238,7 +239,7 @@ async function openApp(options: {
       ...options.privacy,
     },
   };
-  orbit = await Orbit.open(host, [chatModule, agentModule, ...(options.extra ?? [])], {
+  orbit = await Orbit.open(host, [options.older ?? chatModule, agentModule, ...(options.extra ?? [])], {
     person: options.person ?? "ann",
     workspace: { kind: options.team ? "team" : "solo", name: "" },
     services: [offer(privateFiles, createPrivateFiles(() => orbit?.store))],
@@ -807,4 +808,144 @@ test("competing rival heads on a privateFile field keep both attachments past 30
   assert.ok(diskA.binaries.has("private/files/" + rivalB + ".bin"));
   assert.equal(diskA.binaries.has("private/files/" + baseName + ".bin"), false);
   await merged.orbit.close();
+});
+
+const synced = () => ({ disk: new Disk(), local: new Disk(), clock: new Time(), carrier: carrierOf("obsidian-sync") });
+const pathOf = (file: string) => "private/files/" + file + ".bin";
+
+test("Undo a one-day-old attachment edit after an idle restart", async () => {
+  const env = synced(), a = await openApp(env);
+  const bytes = encode("original drawing");
+  const file = await a.chatFiles.put(bytes);
+  const { out: id } = await a.me.call(createChat, { title: "Plans", secret: true, file });
+  env.clock.advance(35 * DAY);
+  const edit = await a.me.call(editChat, { id, file: null });
+  await a.orbit.close();
+  env.clock.advance(DAY);
+  const b = await openApp(env);
+  try {
+    await b.orbit.still();
+    await b.me.call(undo, { act: edit.act! });
+    assert.equal(b.me.get(chats, id)!.file, file, "Undo should restore the reference");
+    assert.deepEqual(await b.chatFiles.get(file), bytes, "Undo restored the reference, but the original drawing disappeared");
+  } finally { await b.orbit.close(); }
+});
+
+test("New device receives an older file before its private record", async () => {
+  const env = synced(), a = await openApp(env);
+  const file = await a.chatFiles.put(encode("photo from last month"));
+  const { out: id } = await a.me.call(createChat, { title: "Trip", secret: true, file });
+  await a.orbit.close();
+  env.clock.advance(35 * DAY);
+  const second = { ...env, disk: new Disk(), local: new Disk() };
+  second.disk.binaries = env.disk.fork().binaries;
+  assert.ok(second.disk.binaries.has(pathOf(file)));
+  const b = await openApp(second);
+  await b.orbit.still();
+  assert.ok(second.disk.binaries.has(pathOf(file)), "An old mtime is not the arrival date on this device");
+  await b.orbit.close();
+  env.clock.advance(29 * DAY);
+  second.disk.data = new Map(env.disk.data);
+  const c = await openApp(second);
+  try {
+    await c.orbit.still();
+    assert.equal(c.me.get(chats, id)!.file, file);
+    env.clock.advance(2 * DAY);
+    const trigger = await c.me.call(createChat, { title: "Another chat", secret: true });
+    await del(c.me, trigger.out);
+    await c.orbit.still();
+    assert.deepEqual(await c.chatFiles.get(file), encode("photo from last month"));
+  } finally { await c.orbit.close(); }
+});
+
+for (const missing of ["collection", "field"] as const) {
+  test("An older build must not sweep with an unknown private " + missing, async () => {
+    const env = synced(), a = await openApp(env);
+    const bytes = encode("scan of sources"), file = await a.chatFiles.put(bytes);
+    const { out: id } = await a.me.call(createChat, { title: "Sources", secret: true, tags: [file] });
+    await a.orbit.close();
+    const legacy = collection({
+      id: missing === "collection" ? "chat.drafts" : "chat.messages",
+      key: { id: key("chat") },
+      fields: { title: text(200), file: maybe(privateFile()), files: list(attachment, 20) },
+      shownAs: "title", feature,
+    });
+    const old = contract({ id: "chat", name: words, collections: [legacy] });
+    const older = { of: old, load: async () => ({ default: implement(old, () => ({})) }) };
+    env.clock.advance(35 * DAY);
+    const local = missing === "collection" ? new Disk() : env.local;
+    for (const days of [0, 31]) {
+      env.clock.advance(days * DAY);
+      const b = await openApp({ ...env, local, older, startChat: false });
+      await b.orbit.still();
+      await b.orbit.close();
+      assert.ok(env.disk.binaries.has(pathOf(file)), "Unknown data still owns the scan");
+    }
+    const c = await openApp(env);
+    try {
+      assert.deepEqual(c.me.get(chats, id)!.tags, [file]);
+      assert.deepEqual(await c.chatFiles.get(file), bytes);
+    } finally { await c.orbit.close(); }
+  });
+}
+
+test("Undo after a transient forward clock jump during a restart", async () => {
+  const env = synced(), a = await openApp(env);
+  const bytes = encode("just attached");
+  const file = await a.chatFiles.put(bytes);
+  const { out: id } = await a.me.call(createChat, { title: "Draft", secret: true, file });
+  env.clock.advance(DAY);
+  const gone = await del(a.me, id);
+  await a.orbit.close();
+  env.clock.advance(DAY);
+  const correct = env.clock.now();
+  assert.ok(env.disk.binaries.has(pathOf(file)));
+  env.clock.advance(45 * DAY);
+  const b = await openApp(env);
+  await b.orbit.still();
+  assert.ok(env.disk.binaries.has(pathOf(file)), "One boot with a fast clock must not empty the trash");
+  await b.orbit.close();
+  env.clock.date = correct;
+  const c = await openApp(env);
+  try {
+    await c.me.call(undo, { act: gone.act! });
+    assert.equal(c.me.get(chats, id)!.file, file);
+    assert.deepEqual(await c.chatFiles.get(file), bytes);
+  } finally { await c.orbit.close(); }
+});
+
+test("A replacement starts the Undo window when the last reference changes, not at upload", async () => {
+  const env = synced(), a = await openApp(env);
+  const bytes = encode("first version"), file = await a.chatFiles.put(bytes);
+  const { out: id } = await a.me.call(createChat, { title: "Design", secret: true, file });
+  env.clock.advance(35 * DAY);
+  const next = await a.chatFiles.put(encode("second version"));
+  await a.me.call(editChat, { id, file: next });
+  await a.orbit.close();
+  env.clock.advance(29 * DAY);
+  const b = await openApp(env);
+  try {
+    await b.orbit.still();
+    assert.deepEqual(await b.chatFiles.get(file), bytes);
+    env.clock.advance(2 * DAY);
+    const trigger = await b.me.call(createChat, { title: "Another chat", secret: true });
+    await del(b.me, trigger.out);
+    await b.orbit.still();
+    assert.equal(await b.chatFiles.get(file), undefined);
+    assert.deepEqual(await b.chatFiles.get(next), encode("second version"));
+  } finally { await b.orbit.close(); }
+});
+
+test("An old file arriving without its log gets one local grace period across restarts", async () => {
+  const env = synced(), a = await openApp(env);
+  const file = await a.chatFiles.put(encode("no record yet"));
+  await a.orbit.close();
+  const second = { ...env, local: new Disk(), disk: env.disk.fork() };
+  for (const [days, kept] of [[35, true], [29, true], [2, false]] as const) {
+    env.clock.advance(days * DAY);
+    const b = await openApp(second);
+    await b.orbit.still();
+    await b.orbit.close();
+    assert.equal(second.disk.binaries.has(pathOf(file)), kept);
+  }
 });

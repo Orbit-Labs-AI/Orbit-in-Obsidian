@@ -141,7 +141,7 @@ test("computer() stores real Orbit/private/files/<hash>.bin files and real Git t
   await orbit.close();
 });
 
-test("phone() reads and writes binary private files atomically over Obsidian DataAdapter and maps ENOSPC through guarded()", async () => {
+test("phone() reads and writes binary private files atomically over Obsidian DataAdapter and maps ENOSPC through guarded()", async t => {
   const dirs = new Set<string>();
   const textFiles = new Map<string, string>();
   const binFiles = new Map<string, { data: ArrayBuffer; mtime: number }>();
@@ -242,6 +242,44 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
   await assert.rejects(rawStorage.writeBytes!(existingPath, new Uint8Array([1, 1, 1])), /ENOSPC/);
   failRename = false;
   assert.deepEqual(await svc.get(name), new Uint8Array([10, 20, 30, 40]));
+
+
+  await t.test("Refreshing a still-referenced attachment on a phone never risks the readable copy", async () => {
+    const bytes = new Uint8Array([3, 4, 5]);
+    const file = await svc.put(bytes);
+    await orbit.me.call(save, { title: "Field notes", secret: true, file });
+    const path = "private/files/" + file + ".bin", target = "Orbit/" + path;
+    clock.advance(26 * 86_400_000);
+    now = clock.now();
+    const rename = adapter.rename;
+    let replacements = 0;
+    adapter.rename = async (from, to) => {
+      await rename(from, to);
+      if (to === target && from.endsWith(".part")) {
+        replacements++;
+        binFiles.set(to, { data: new ArrayBuffer(0), mtime: now });
+      }
+    };
+    try {
+      assert.equal(await svc.put(bytes), file);
+      assert.deepEqual(await svc.get(file), bytes);
+      assert.equal(replacements, 0);
+    } finally { adapter.rename = rename; }
+  });
+
+  await t.test("A resolved rename that leaves an empty binary restores the previous phone file", async () => {
+    const path = "private/files/" + name + ".bin";
+    const rename = adapter.rename;
+    adapter.rename = async (from, to) => {
+      await rename(from, to);
+      if (to === "Orbit/" + path && from.endsWith(".part")) binFiles.set(to, { data: new ArrayBuffer(0), mtime: now });
+    };
+    try {
+      await assert.rejects(rawStorage.writeBytes!(path, new Uint8Array([1, 2, 3])));
+      assert.deepEqual(await svc.get(name), payload);
+      assert.ok(![...binFiles.keys()].some(key => key.includes(".old.") || key.endsWith(".part")));
+    } finally { adapter.rename = rename; }
+  });
 
   const teamHost: KernelHost = kernel({ ...host, local: memoryLocal() });
   let teamSvc!: PrivateFiles;
