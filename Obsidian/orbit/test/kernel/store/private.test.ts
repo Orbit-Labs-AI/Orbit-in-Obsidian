@@ -221,6 +221,20 @@ test("stopping a wait for a private parent keeps its missing ID out of the share
   await second.orbit.close();
 });
 
+test("the newest change follows this table's reading order without raising the shared counter", async () => {
+  const { me, orbit } = await start();
+  await me.call(write, secret);
+  const table = orbit.store.table(notes);
+  const mine = await me.call(write, secret);
+  assert.equal(table.last?.act, mine.act);
+  const shared = await me.call(write, common);
+  assert.equal(table.last?.act, shared.act);
+  assert.equal(table.last?.n, 1);
+  await me.call(write, secret);
+  assert.equal(table.newest("shared")?.act, shared.act);
+  await orbit.close();
+});
+
 test("undo of a shared copy does not need the original source", async () => {
   const { me, orbit } = await start();
   const { out: id } = await me.call(write, common);

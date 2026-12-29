@@ -24,7 +24,7 @@ import {
   type Speaker,
   type Tx,
 } from "../../kernel/index.ts";
-import { RegisterIndex, type FileRecord } from "./index-state.ts";
+import { moreRecent, RegisterIndex, type FileRecord } from "./index-state.ts";
 import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath, samePath } from "./paths.ts";
 import {
   canRestore,
@@ -78,7 +78,7 @@ export default implement(documentModule, context => {
   const ensureBroadcast = (): Map<FileKey, FileRecord> => (broadcastRows ??= index.cloneRows());
 
   let snapshotDirty = false;
-  let lastIndexedAct = context.newest(registeredFiles)?.act;
+  let lastIndexed = context.newest(registeredFiles);
   let initialLiveSeen = false;
   let pendingBaseClean = false;
   const pendingKeys = new Set<FileKey>();
@@ -101,14 +101,14 @@ export default implement(documentModule, context => {
 
   const noteTxTouch = (key: FileKey): void => {
     if (pendingKeys.size === 0) {
-      pendingBaseClean = context.newest(registeredFiles)?.act === lastIndexedAct;
+      pendingBaseClean = context.newest(registeredFiles) === lastIndexed;
     }
     pendingKeys.add(key);
   };
 
   const syncIndexFromStore = (): void => {
-    const newest = context.newest(registeredFiles)?.act;
-    if (newest === lastIndexedAct) {
+    const newest = context.newest(registeredFiles);
+    if (newest === lastIndexed) {
       if (pendingKeys.size > 0) {
         pendingKeys.clear();
         pendingBaseClean = false;
@@ -124,7 +124,7 @@ export default implement(documentModule, context => {
         const row = context.get(registeredFiles, k);
         if (row) {
           rowsToUpsert.push(row);
-          if (row.$.last.act === newest) matchedNewest = true;
+          if (row.$.last.act === newest?.act) matchedNewest = true;
         } else if (index.rowOf(k)) {
           keysToRemove.push(k);
         } else {
@@ -134,10 +134,10 @@ export default implement(documentModule, context => {
       }
       pendingKeys.clear();
       pendingBaseClean = false;
-      if (allValid && matchedNewest) {
+      if (allValid && matchedNewest && newest?.read === (lastIndexed?.read ?? 0) + rowsToUpsert.length + keysToRemove.length) {
         ensureBroadcast();
         index.apply(rowsToUpsert, keysToRemove);
-        lastIndexedAct = newest;
+        lastIndexed = newest;
         return;
       }
     } else {
@@ -146,7 +146,7 @@ export default implement(documentModule, context => {
     }
     ensureBroadcast();
     index.rebuild(context.all(registeredFiles));
-    lastIndexedAct = newest;
+    lastIndexed = newest;
   };
 
   const refreshSnapshotFor = (key: FileKey): void => {
@@ -339,10 +339,10 @@ export default implement(documentModule, context => {
   };
 
   context.live(registeredFiles, {}, (rows, diff) => {
-    const newest = context.newest(registeredFiles)?.act;
+    const newest = context.newest(registeredFiles);
     if (!initialLiveSeen) {
       initialLiveSeen = true;
-      if ("all" in diff && newest === lastIndexedAct && rows.length === index.size) {
+      if ("all" in diff && newest === lastIndexed && rows.length === index.size) {
         return;
       }
     }
@@ -359,7 +359,7 @@ export default implement(documentModule, context => {
       removed = diff.went;
       index.apply(changed, removed);
     }
-    lastIndexedAct = newest;
+    lastIndexed = newest;
     pendingKeys.clear();
     pendingBaseClean = false;
     for (const key of removed) {
@@ -396,7 +396,7 @@ export default implement(documentModule, context => {
     context.work.run({ keys: [RECONCILE, "snapshot"], lane: "now", from }, flushSnapshot));
 
   const startupPlan = planStartupReconciliation(index, snapshot, vault, context.device);
-  const startupActAtPlan = lastIndexedAct;
+  const startupAtPlan = lastIndexed;
   const startupHasWrites =
     startupPlan.moved.length > 0
     || startupPlan.deleted.length > 0
@@ -407,7 +407,7 @@ export default implement(documentModule, context => {
   if (startupHasWrites) {
     void context.work.once(RECONCILE, "now", async speaker => {
       syncIndexFromStore();
-      const plan = context.newest(registeredFiles)?.act === startupActAtPlan
+      const plan = context.newest(registeredFiles) === startupAtPlan
         ? startupPlan
         : planStartupReconciliation(index, snapshot, vault, context.device);
       await applyPlan(plan, speaker);
@@ -431,7 +431,7 @@ export default implement(documentModule, context => {
       const row = tx.get(registeredFiles, indexed);
       if (row && !row.gone && samePath(row.path, clean)) return indexed;
     }
-    if (context.newest(registeredFiles)?.act !== lastIndexedAct) {
+    if (context.newest(registeredFiles) !== lastIndexed) {
       for (const row of tx.all(registeredFiles, privacy(clean) === "private" ? undefined : "shared")) {
         if (!row.gone && samePath(row.path, clean)) return index.canonical(row.file);
       }
@@ -445,11 +445,11 @@ export default implement(documentModule, context => {
       const row = tx.get(registeredFiles, indexed);
       if (row && row.gone && samePath(row.path, clean)) return indexed;
     }
-    if (context.newest(registeredFiles)?.act !== lastIndexedAct) {
+    if (context.newest(registeredFiles) !== lastIndexed) {
       let best: FileRecord | undefined;
       for (const row of tx.all(registeredFiles, privacy(clean) === "private" ? undefined : "shared")) {
         if (row.gone && samePath(row.path, clean)) {
-          if (!best || row.$.last.n > best.$.last.n) best = row;
+          if (!best || moreRecent(row, best)) best = row;
         }
       }
       if (best) return index.canonical(best.file);

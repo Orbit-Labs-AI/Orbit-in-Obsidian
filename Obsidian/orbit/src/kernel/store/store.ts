@@ -48,7 +48,7 @@ class Live {
   attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
   #key = (row: Rec<any>): string => row.id as string;
-  #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
+  #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || Number(a.$.private) - Number(b.$.private) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
   #at(row: Rec<any>): number {
     let lo = 0, hi = this.#rows.length;
     while (lo < hi) {
@@ -328,7 +328,7 @@ export class Store {
       if (what.by.person !== this.person || what.do.some(c => !c.made && !this.privateRecord(c.id))) separate();
       for (const c of what.do) this.#pendingIds.add(c.id);
     } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
-    const n = mine ? this.#personalN = Math.min(LAST_N, Math.max(this.#personalN, this.#n) + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
+    const n = mine ? this.#personalN = Math.min(LAST_N, this.#personalN + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
     const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(mine && this.log.privacy.owner === undefined && { solo: this.log.soloGroup() }) };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
@@ -610,7 +610,7 @@ export class Store {
   async history(of: AnyCollection, id: string): Promise<Act[]> {
     const acts: Act[] = [];
     for await (const batch of this.log.all()) for (const act of batch) if (act.do.some(c => c.in === of.id && c.id === id)) acts.push(act);
-    return [...this.#order.replay(acts)].sort(created);
+    return [...this.#order.replay(acts)].sort(this.#order.compare);
   }
   state(): string {
     return digest([...this.#tables].sort(([a], [b]) => a < b ? -1 : 1).map(([name, table]) => JSON.stringify([name, [...table.all()]])).join());
