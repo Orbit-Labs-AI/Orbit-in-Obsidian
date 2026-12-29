@@ -261,9 +261,17 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     for (const group of page.groups) {
       const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language, drawn, features);
       if (rows.length === 0) continue;
+      const place = `${page.id}/${group.id}`;
+      const partFeature = (part: SettingsPartItem): string | undefined => (part.data as { readonly feature?: string }).feature;
+      const groupFeatures = [...new Set([
+        ...(settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env)).map(s => s.feature),
+        ...(group.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p && matchesWhen(p.data.when, env))).map(partFeature),
+        ...(partsByPlace.get(place) ?? []).filter(p => matchesWhen(p.data.when, env)).map(partFeature),
+      ].filter((id): id is string => Boolean(id)))];
       const tabGroup: TabGroup = {
-        id: `${page.id}/${group.id}`,
+        id: place,
         ...(group.name ? { heading: sayName(group.name, language) } : {}),
+        ...(group.name && groupFeatures.length ? { features: groupFeatures } : {}),
         rows,
       };
       if (group.level === "advanced") {

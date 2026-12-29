@@ -32,8 +32,8 @@
   .orbit-page-head {
     grid-area: head;
     display: flex;
-    align-items: baseline;
-    gap: 12px;
+    align-items: center;
+    gap: 8px;
     min-inline-size: 0;
   }
 

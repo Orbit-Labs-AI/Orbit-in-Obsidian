@@ -2,6 +2,7 @@ import { collection, contract, dialog, give, list, maybe, moment, one, operation
 import { startsWithOrbit } from "./config.ts";
 import { clipboard } from "./services.ts";
 import { careContract } from "./system-care.ts";
+import { readerContract } from "./system-reader.ts";
 
 const health = "system.health-indicator", log = "system.diagnostics-log", query = "system.diagnostics-query";
 const name = { zh: "诊断与维护", en: "Diagnostics and maintenance" };
@@ -71,14 +72,13 @@ export const copyReport = operation({
 
 export const problems = dialog({ id: "system.problems", name, icon: "activity", feature: health, size: "small" });
 export const logDialog = dialog({ id: "system.device-report", name: deviceLog.name!, icon: "scroll-text", feature: log, size: "medium" });
-const { operations: { cleanDevice }, gives: [care, rebuild] } = careContract;
 
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
   collections: [deviceLog], signals: [diagnostic],
-  operations: { cleanDevice, copyReport, flush, recent, stats },
+  operations: { ...careContract.operations, ...readerContract.operations, copyReport, flush, recent, stats },
   gives: [
-    care, rebuild, logDialog,
+    ...careContract.gives, ...readerContract.gives, logDialog,
     give(startsWithOrbit, { id: "system.listen", feature: log, data: null }),
     settingsPart({ id: "system.log", feature: log, name: logDialog.name, icon: logDialog.icon, at: "maintenance/tools" }),
     problems,

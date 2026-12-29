@@ -41,7 +41,7 @@ export const PAGES: readonly Page[] = [
         "of": [
           "system.guide"
         ],
-        "zh": "新手指南",
+        "zh": "指南",
         "en": "the guide"
       }
     ],

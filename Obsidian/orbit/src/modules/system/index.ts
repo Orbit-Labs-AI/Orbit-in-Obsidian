@@ -3,9 +3,11 @@ import { diagnostic, diagnosticFields, flush, logDialog, problems, recordHealth,
 import { implement, leaving } from "../../kernel/index.ts";
 import { careHandlers } from "./care/index.ts";
 import { DeviceLog } from "./log.ts";
+import { readerHandlers } from "./reader/index.ts";
 
 export default implement(systemModule, (context, caller) => {
   const care = careHandlers(context, caller);
+  const reader = readerHandlers(context, caller);
   const log = new DeviceLog(context);
   context.hear(diagnostic, (entry, from) => {
     if (log.record(entry, Math.floor(context.now()))) context.work.once("save-log", "idle", async caller => { await caller.call(flush, {}); }, from);
@@ -19,6 +21,7 @@ export default implement(systemModule, (context, caller) => {
   return {
     operations: {
       ...care.operations,
+      ...reader.operations,
       recent: filter => log.recent(filter),
       stats: (_, eye) => log.stats(eye),
       flush: tx => log.save(tx),
@@ -28,6 +31,7 @@ export default implement(systemModule, (context, caller) => {
     },
     gives: {
       ...care.gives,
+      ...reader.gives,
       "system.status": (stay, show) => {
         const stop = log.watch(() => show({ words: log.aside ? stay.say({ zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
         stay.signal.addEventListener("abort", stop, { once: true });
