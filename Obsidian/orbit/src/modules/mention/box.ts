@@ -23,7 +23,11 @@ const words = {
   discard: ["放弃", "Discard"],
 } as const;
 
-const reason = (error: unknown): Name => error instanceof Refusal && error.code !== "failed" ? error.says : whyNot("unavailable");
+const reason = (error: unknown): Name => {
+  if (error instanceof Refusal) return error.says;
+  const text = error instanceof Error ? error.message : String(error);
+  return { zh: text, en: text };
+};
 const original = (item: Key): Handle => ({ on: { to: "item", item }, seen: null, words: null, why: "here" });
 const local = (to: Recipient, me: string): boolean => !to.wish?.at && to.agent.person === me;
 const norm = (to: Recipient | null): Recipient | null => to && { agent: { person: to.agent.person, agent: to.agent.agent }, wish: to.wish ?? noWish };
@@ -242,6 +246,13 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
           h(Button, { label: words.discard, onPress: () => act(key, () => asker.discard(key)) })),
         h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => {
           own.own(asker.line(open, place));
+          own.frame(() => {
+            const body = place.closest<HTMLElement>(".orbit-dialog[data-short] .orbit-dialog-inside") ?? place.closest<HTMLElement>(".orbit-dialog-body");
+            const foot = place.closest(".orbit-thread")?.querySelector<HTMLElement>(".orbit-thread-foot");
+            if (!body || !foot) return;
+            const line = place.getBoundingClientRect(), edge = foot.getBoundingClientRect().top;
+            if (line.bottom > edge && line.top < body.getBoundingClientRect().bottom) body.scrollTop += line.bottom - edge;
+          });
         } })];
       });
       return () => { box.end(); if (!--watching) end?.(); };

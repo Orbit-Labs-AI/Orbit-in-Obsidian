@@ -7,7 +7,7 @@ import {
   type NotePlace,
 } from "../../../src/contracts/component.ts";
 import {
-  createDecision, decisionLimits, getDecision, listDecisions, reword, startVote, updateDecision, vote,
+  createDecision, decisionLimits, decisionList, getDecision, keepDecisionDraft, listDecisions, reword, startVote, updateDecision, vote,
   type DecisionKey,
 } from "../../../src/contracts/decision.ts";
 import { archivedPath } from "../../../src/contracts/document.ts";
@@ -95,7 +95,6 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
   const pages = new MemoryPages();
   for (const [k, v] of Object.entries(notes)) pages.files.set(k, v);
   const agent = hands();
-  let runningOrbit: Awaited<ReturnType<Desk["open"]>> | null = null;
 
   const uiScreens: Screens = {
     host: ui.host,
@@ -109,8 +108,8 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
       cursor: () => null,
       show: async () => "shown" as const,
     },
-    pressed: () => runningOrbit ? runningOrbit.press() : undefined,
-    stay: signal => runningOrbit!.stay(runningOrbit!.me, signal),
+    pressed: () => device.orbit.press(),
+    stay: signal => device.orbit.stay(device.orbit.me, signal),
     open: async () => {},
   };
 
@@ -135,7 +134,6 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
   }
   const device = new BenchDevice();
   const orbit = await device.open();
-  runningOrbit = orbit;
   await world.finish(orbit.part("access").start());
   await world.finish(orbit.part("document").start());
   await world.finish(orbit.part("docmodel").start());
@@ -481,6 +479,150 @@ test("decision priority orders open decisions across all five steps and shows on
     const card = await bench.mountFence({ fence: "orbit", text: body, path: notePath });
     assert.match(card.el.textContent ?? "", /Urgent priority/);
     card.unmount();
+  } finally {
+    bench.ui.dispose();
+  }
+});
+
+test("note vote Undo is isolated to the original actor and resulting ballot so voting elsewhere keeps the newer ballot intact", { tags: ["component.decision-block", "decision.card"] }, async () => {
+  const bench = await openBench("team", "en");
+  try {
+    const made = await bench.call(createDecision, {
+      question: "Pick ink colour?",
+      options: [{ words: "Cobalt" }, { words: "Ochre" }],
+      voters: ["ada", "bob"],
+    });
+    const key = made.out.decisions[0]!;
+    await bench.call(startVote, { decision: key });
+
+    const notePath = "Notes/Ink.md";
+    const orbitBody = `decision: Pick ink colour?\nid: ${key}`;
+    bench.pages.files.set(notePath, `\`\`\`orbit\n${orbitBody}\n\`\`\`\n`);
+
+    const card = await bench.mountFence({ fence: "orbit", text: orbitBody, path: notePath });
+    const radios = [...card.el.querySelectorAll<HTMLButtonElement>("[role=radio]")];
+    assert.equal(radios.length, 2);
+
+    radios[0]!.click();
+    await settle(bench.world, bench.ui.flushFrames);
+
+    let got = (await bench.call(getDecision, { decision: key })).out;
+    const optA = got.options[0]!.id;
+    const optB = got.options[1]!.id;
+    assert.equal(got.poll!.ballots.length, 1);
+    assert.deepEqual(got.poll!.ballots[0]!.options, [optA]);
+
+    const undoA = bench.ui.win.document.querySelector<HTMLButtonElement>(".orbit-toast button");
+    assert.ok(undoA, "expected Undo button after voting A in note");
+
+    await bench.call(vote, { decision: key, wording: got.wording, options: [optB] }, { expect: got.revision });
+    await settle(bench.world, bench.ui.flushFrames);
+
+    got = (await bench.call(getDecision, { decision: key })).out;
+    assert.equal(got.poll!.ballots.length, 1);
+    assert.deepEqual(got.poll!.ballots[0]!.options, [optB]);
+
+    undoA.click();
+    await settle(bench.world, bench.ui.flushFrames);
+
+    got = (await bench.call(getDecision, { decision: key })).out;
+    assert.equal(got.poll!.ballots.length, 1, "stale Undo from vote A must not withdraw newer ballot B");
+    assert.deepEqual(got.poll!.ballots[0]!.options, [optB], "newer ballot B must stay intact");
+
+    const withdrawBtn = [...card.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Withdraw"));
+    assert.ok(withdrawBtn, "expected Withdraw vote button");
+    withdrawBtn.click();
+    await settle(bench.world, bench.ui.flushFrames);
+
+    got = (await bench.call(getDecision, { decision: key })).out;
+    assert.equal(got.poll!.ballots.length, 0);
+
+    const undoWithdraw = bench.ui.win.document.querySelector<HTMLButtonElement>(".orbit-toast button");
+    assert.ok(undoWithdraw, "expected Undo button after withdrawing vote");
+
+    await bench.call(vote, { decision: key, wording: got.wording, options: [optA] }, { expect: got.revision });
+    await settle(bench.world, bench.ui.flushFrames);
+
+    undoWithdraw.click();
+    await settle(bench.world, bench.ui.flushFrames);
+
+    got = (await bench.call(getDecision, { decision: key })).out;
+    assert.equal(got.poll!.ballots.length, 1);
+    assert.deepEqual(got.poll!.ballots[0]!.options, [optA], "stale Undo from Withdraw must not overwrite newer ballot A");
+
+    card.unmount();
+  } finally {
+    bench.ui.dispose();
+  }
+});
+
+test("decision.list keeps Trash in More, reopens trash look as current, returns on Escape or Back, and shows drafts live without calling agent:never list-drafts", { tags: ["decision.unsaved"] }, async () => {
+  const bench = await openBench("solo", "en");
+  try {
+    await bench.call(keepDecisionDraft, {
+      question: "Draft banner check",
+      options: ["Yes", "No"],
+      background: "Draft background text",
+    });
+
+    let viewDraw: ((screen: Screen, stay: ReturnType<typeof bench.orbit.stay>) => void) | undefined;
+    let viewItem: { readonly id: string; readonly code?: typeof viewDraw; load(): Promise<NonNullable<typeof viewDraw>> } | undefined;
+    const stop = bench.orbit.me.items(decisionList.to, items => {
+      const found = items.find(one => one.id === decisionList.id);
+      if (found) viewItem = found as unknown as typeof viewItem;
+    });
+    stop();
+    viewDraw = viewItem!.code ?? await viewItem!.load();
+
+    const el = bench.ui.win.document.createElement("div");
+    bench.ui.win.document.body.append(el);
+    const ending = new AbortController();
+    const keptLooks: unknown[] = [];
+    const screen: Screen & { readonly host?: Host } = {
+      el,
+      input: undefined,
+      look: { tab: "trash" },
+      keep: value => { keptLooks.push(value); },
+      host: bench.ui.host,
+      signal: ending.signal,
+      pressed: () => bench.orbit.press(),
+      title() {},
+      close() {},
+    };
+    viewDraw(screen, bench.orbit.stay(bench.orbit.me, ending.signal));
+    await settle(bench.world, bench.ui.flushFrames);
+
+    assert.equal(bench.ui.errors.length, 0, `expected zero UI errors: ${bench.ui.errors.map(String).join("; ")}`);
+    assert.match(el.textContent ?? "", /Draft banner check/, "draft banner renders from live collection");
+    assert.equal(el.querySelectorAll(".orbit-alert-bar").length, 1, "at most one AlertBar in news");
+
+    const viewTabs = [...el.querySelectorAll<HTMLElement>("[role=tab], [role=radio]")].map(n => n.textContent?.trim() ?? "");
+    assert.deepEqual(viewTabs, ["Current", "Archive"], "views contain only Current and Archive");
+
+    const moreBtn = el.querySelector<HTMLButtonElement>(".orbit-page-more button");
+    assert.ok(moreBtn, "expected More button");
+    moreBtn.click();
+    await settle(bench.world, bench.ui.flushFrames);
+
+    const trashItem = [...bench.ui.win.document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(n => n.textContent?.includes("Trash"));
+    assert.ok(trashItem, "expected Trash in More menu");
+    trashItem.click();
+    await settle(bench.world, bench.ui.flushFrames);
+
+    assert.match(el.textContent ?? "", /Back to decisions/, "Trash view shows Back to decisions act");
+    assert.equal(el.querySelectorAll("[role=tab], [role=radio]").length, 0, "Trash view hides views selector");
+
+    el.dispatchEvent(new bench.ui.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle(bench.world, bench.ui.flushFrames);
+
+    assert.match(el.textContent ?? "", /New decision/, "Escape returns from Trash to Decisions");
+    assert.deepEqual(
+      [...el.querySelectorAll<HTMLElement>("[role=tab], [role=radio]")].map(n => n.textContent?.trim() ?? ""),
+      ["Current", "Archive"],
+    );
+
+    ending.abort();
+    el.remove();
   } finally {
     bench.ui.dispose();
   }

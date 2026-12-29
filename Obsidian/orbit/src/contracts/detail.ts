@@ -205,7 +205,7 @@ interface Shown {
   readonly lines: readonly Line[];
 }
 export type ItemNow =
-  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; /** Fields and parts that this person can't change now; "every" for an item that is over. */ readonly mayNot: readonly string[] | "every"; readonly whyNot?: Readonly<Record<string, Name>>; readonly open: readonly Open[] }
+  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; /** Fields and parts that this person can't change now; "every" for an item that is over. */ readonly mayNot: readonly string[] | "every"; readonly whyNot?: Readonly<Record<string, Name>>; readonly open: readonly Open[]; readonly settles?: boolean }
   | Shown & { readonly fate: "damaged" }
   | Shown & { readonly fate: "deleted"; readonly steps: readonly Step[] }
   | { readonly fate: "on-its-way" | "unknown" };

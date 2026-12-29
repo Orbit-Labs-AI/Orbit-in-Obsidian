@@ -6,7 +6,6 @@ import {
 } from "../../../contracts/document.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
 import type { Context, Eye, Key, Look, Rec } from "../../../kernel/index.ts";
-import type { PrivacyCheck } from "../privacy.ts";
 import type { CommentIdentity } from "../rules.ts";
 import { normalizePath, noteNameOf, samePath, sliceSafe, type PrivateGate } from "./scope.ts";
 
@@ -21,7 +20,6 @@ export interface ResolvedTarget {
 export interface ReadEnv {
   readonly context: Context;
   readonly former: ReadonlyMap<string, FileKey>;
-  readonly privacy?: PrivacyCheck | undefined;
   readonly same: (a: Key, b: Key, eye: Look) => boolean;
   readonly identityOption?: CommentIdentity | undefined;
   readonly identity: () => Promise<IdentityReads | undefined>;
@@ -47,13 +45,17 @@ function safeNameOf(eye: Eye, on: Key): string {
   return found && found !== on ? sliceSafe(found, 1_000) : "";
 }
 
-function followSharedAlias(eye: Eye, start: Rec<typeof registeredFiles>): Rec<typeof registeredFiles> {
+function sharedRow(row: Rec<typeof registeredFiles> | undefined, register: FileRegister | undefined, eye: Look, env: ReadEnv) {
+  return !!row && !row.$.private && pathScope(register, env.context.workspace, row.path, eye) === "shared";
+}
+
+function followSharedAlias(eye: Eye, start: Rec<typeof registeredFiles>, register: FileRegister | undefined, env: ReadEnv, gate: PrivateGate) {
   let current = start;
   const visited = new Set<FileKey>([current.file]);
-  while (current.sameAs && !visited.has(current.sameAs)) {
-    visited.add(current.sameAs);
+  while (current.sameAs) {
     const next = eye.get(registeredFiles, current.sameAs);
-    if (!next || next.$.private) break;
+    if (!next || visited.has(next.file) || !sharedRow(next, register, eye, env)) return gate.check() ? current : null;
+    visited.add(next.file);
     current = next;
   }
   return current;
@@ -94,15 +96,12 @@ export async function resolveTarget(
   if (on.startsWith("file:")) {
     const file = on as FileKey;
     const direct = eye.get(registeredFiles, file);
-    const isPrivateFile = Boolean(direct?.$.private)
-      || (direct !== undefined && pathScope(register, env.context.workspace, direct.path, eye) === "private");
+    const shared = sharedRow(direct, register, eye, env);
+    if (!shared && !gate.check()) return null;
 
-    if (isPrivateFile && !gate.check()) return null;
-
-    if (direct && !isPrivateFile) {
-      const canon = followSharedAlias(eye, direct);
-      const canonPrivate = pathScope(register, env.context.workspace, canon.path, eye) === "private";
-      if (canonPrivate && !gate.check()) return null;
+    if (direct && shared) {
+      const canon = followSharedAlias(eye, direct, register, env, gate);
+      if (!canon) return null;
       if (canon.gone) {
         if (register && gate.listScope === undefined && gate.check()) {
           const mapped = registerFileTarget(on, register.about(file, eye), canon.path);
@@ -112,25 +111,15 @@ export async function resolveTarget(
       }
       if (register) {
         const info = register.about(canon.file, eye);
-        if (info.is === "here") {
-          const infoPrivate = info.private
-            || pathScope(register, env.context.workspace, info.path, eye) === "private"
-            || Boolean(eye.get(registeredFiles, info.key)?.$.private);
-          if (infoPrivate && !gate.check()) return null;
-          return fileTarget(on, info.path, "here");
-        }
-        if (info.is === "deleted" || info.is === "on-its-way") {
-          const p = info.path && (pathScope(register, env.context.workspace, info.path, eye) !== "private" || gate.check())
-            ? info.path
-            : canon.path;
-          return fileTarget(on, p, info.is);
-        }
-        return fileTarget(on, canon.path, "unknown");
+        if (info.is === "unknown") return gate.check() ? fileTarget(on, canon.path, "unknown") : null;
+        if ((info.private || !info.path || pathScope(register, env.context.workspace, info.path, eye) !== "shared"
+          || !sharedRow(eye.get(registeredFiles, info.key), register, eye, env)) && !gate.check()) return null;
+        return registerFileTarget(on, info, canon.path);
       }
       return fileTarget(on, canon.path, "here");
     }
 
-    if (direct && isPrivateFile) {
+    if (direct) {
       if (register) {
         const mapped = registerFileTarget(on, register.about(file, eye));
         if (mapped) return mapped;
@@ -145,7 +134,6 @@ export async function resolveTarget(
 
     const fate = eye.fate(registeredFiles, file);
     if (fate === "deleted" || fate === "on-its-way") return fileTarget(on, null, fate);
-    if (!register && env.privacy && await env.privacy(on, eye) === "private" && !gate.check()) return null;
     return { on, title: safeNameOf(eye, on), path: null, is: "unknown", canReadPassages: false };
   }
 
@@ -170,10 +158,7 @@ export async function resolveOnKeys(
 
   const addFileKeys = (candidate: FileKey) => {
     const row = eye.get(registeredFiles, candidate);
-    if (!row && register && gate.listScope === "shared") return;
-    const isPrivate = Boolean(row?.$.private)
-      || (row !== undefined && pathScope(register, env.context.workspace, row.path, eye) === "private");
-    if (isPrivate) {
+    if (!sharedRow(row, register, eye, env)) {
       if (!gate.check()) return;
       allShared = false;
     }
@@ -185,20 +170,7 @@ export async function resolveOnKeys(
     if (entry.startsWith("file:")) {
       const file = entry as FileKey;
       const direct = eye.get(registeredFiles, file);
-      if (!direct) {
-        if (register) {
-          if (gate.listScope === "shared" || !gate.check()) {
-            const fate = eye.fate(registeredFiles, file);
-            if (fate === "deleted" || fate === "on-its-way") keys.add(file);
-            continue;
-          }
-          allShared = false;
-        } else {
-          keys.add(file);
-          continue;
-        }
-      }
-      if (direct?.$.private || (direct && pathScope(register, env.context.workspace, direct.path, eye) === "private")) {
+      if (!sharedRow(direct, register, eye, env)) {
         if (!gate.check()) continue;
         allShared = false;
       }
@@ -216,7 +188,7 @@ export async function resolveOnKeys(
     const clean = normalizePath(entry);
     const scope = pathScope(register, env.context.workspace, clean, eye);
     if (scope === "unknown") continue;
-    if (scope === "private") {
+    if (scope !== "shared") {
       if (!gate.check()) continue;
       allShared = false;
     }
@@ -232,8 +204,7 @@ export async function resolveOnKeys(
   if (unresolvedPaths.length > 0) {
     const visibleFiles: Rec<typeof registeredFiles>[] = [];
     for (const row of eye.all(registeredFiles, allShared ? "shared" : gate.listScope)) {
-      if (!gate.canRead(row)) continue;
-      visibleFiles.push(row);
+      if (sharedRow(row, register, eye, env) || gate.check()) visibleFiles.push(row);
     }
     const addGroup = (file: FileKey) => {
       const group = register ? register.keysOf(file, eye) : [file];
@@ -243,7 +214,6 @@ export async function resolveOnKeys(
     for (const target of unresolvedPaths) {
       let matched = false;
       for (const row of visibleFiles) {
-        if (pathScope(register, env.context.workspace, row.path, eye) === "private" && !gate.check()) continue;
         if (samePath(row.path, target) || (row.missingAt && samePath(row.missingAt, target))) {
           matched = true;
           addGroup(row.file);
@@ -254,7 +224,6 @@ export async function resolveOnKeys(
     if (remaining.length > 0) {
       for (const row of visibleFiles) {
         if (row.$.made.act === row.$.last.act) continue;
-        if (pathScope(register, env.context.workspace, row.path, eye) === "private" && !gate.check()) continue;
         const initial = await eye.asOf(registeredFiles, row.file, row.$.made.act);
         if (initial && remaining.some(target => samePath(initial.path, target))) addGroup(row.file);
       }

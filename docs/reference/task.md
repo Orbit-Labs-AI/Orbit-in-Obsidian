@@ -7,14 +7,15 @@ Tasks with state, day, subtasks and what they wait for.
 | Property | Value |
 | --- | --- |
 | Module | `task` |
-| Needs | [`detail`](detail.md) |
+| Needs | [`anchor`](anchor.md), [`detail`](detail.md) |
 | Availability | Can be switched off |
-| Platforms | 52 not stated |
+| Platforms | 51 all, 1 different ([details](platforms.md)) |
 
 ## Commands
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
+| `task.from-selection` | Create a task from selection | — | `task.from-selection` | A note is open |
 | `task.new` | New task | — | `detail.open-new` | — |
 
 ## Settings
@@ -36,6 +37,39 @@ Days ahead used as the default due date when creating a task without one, editab
 | `7` | A new task is due after 7 days. |
 
 ## Operations
+
+### Add passages to a task (`task.add-passages`)
+
+Attach one or more selected or existing passages to an existing task; creating anchors and updating the task commit and undo together.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `task.open-source` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | Which task |
+| `passages` | `array<object> (<= 100)` | Yes | Existing passages or a selection and the version you saw |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | — |
+| `anchors` | `array<key(anchor)> (<= 100)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `anchors-off` | Passages can’t be read or kept now. Nothing was written. |
+| `closed` | The task is closed; reopen it first |
+| `invalid` | Select at least one passage. |
+| `private` | A passage from a private note can’t go into a shared task. |
 
 ### Archive a task (`task.archive`)
 
@@ -122,9 +156,54 @@ Canceling ends a repeat. To skip just one occurrence, use task.skip.
 | --- | --- |
 | `closed` | The task is closed; reopen it first |
 
+### Check a tick made in a note (`task.check-line`)
+
+A new tick submits the task. Never accept, reopen or retitle it automatically.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.hand-edit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | The lasting key of the note |
+
+#### Answer
+
+No output.
+
+### Read checkboxes in a note (`task.checkboxes`)
+
+List plain checkboxes in note order, excluding task lines.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.checkbox-signs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | The lasting key of the note |
+| `marked` | `boolean` | No | — |
+| `after` | `integer (0..1000000)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `rows` | `array<object> (<= 100)` | Yes | — |
+| `more` | `integer (1..1000000) \| null` | Yes | — |
+
 ### Create a task (`task.create`)
 
-Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention, whoever wrote the mention has.
+Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention or passage, whoever wrote the first passage has.
 
 | Property | Value |
 | --- | --- |
@@ -157,6 +236,8 @@ Makes a task, with its subtasks if you like. Whoever makes it has asked for it; 
 | `parent` | `key(task)` | No | What it is a part of |
 | `rank` | `string (<= 200)` | No | Order by hand |
 | `home` | `object` | No | — |
+| `passages` | `array<object> (<= 100)` | No | Existing passages or a selection and the version you saw |
+| `mention` | `key(anchor)` | No | Anchor key of the converted mention so two devices create one task and union passages |
 | `subtasks` | `array<object> (<= 100)` | No | Without a permission of their own they have that of this task |
 
 #### Answer
@@ -171,10 +252,14 @@ Makes a task, with its subtasks if you like. Whoever makes it has asked for it; 
 
 | Code | Meaning |
 | --- | --- |
+| `anchors-off` | Passages can’t be read or kept now. Nothing was written. |
 | `circle` | The task would wait for itself |
 | `closed` | The task is closed; reopen it first |
 | `hidden` | A task that only you can see can't be part or prerequisite of one that the team sees |
+| `mention-missing` | The mention anchor must be included in passages. |
 | `off` | Private storage isn't available yet. Nothing was written. |
+| `private` | A passage from a private note can’t go into a shared task. |
+| `taken` | This mention already points to another task you can’t see. |
 | `too-deep` | Eight levels at most |
 | `unknown-person` | Nobody is known by that name. Choose a member. |
 | `untitled` | It needs a title |
@@ -299,6 +384,67 @@ Finish only the tasks shown, with expect for each. Other open subtasks are named
 | `closed` | The task is closed; reopen it first |
 | `open-below` | Review the open subtasks before finishing. |
 
+### Move tasks with their passage (`task.follow-move`)
+
+Updates positions only for verified moves, without notifying anyone.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `task.follows-page` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `move` | `key(move)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | `integer (0..100000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-prepared` | No verified move is available. |
+
+### Create a task from selection (`task.from-selection`)
+
+Opens a dialog to turn one or more selected passages into a new task or attach them to an existing task; a checkbox line delegates to checkbox promotion.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `task.open-source` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | No | Attach to this task |
+| `path` | `string (<= 1000)` | No | Path of the open note |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `anchors-off` | Passages can’t be read or kept now. Nothing was written. |
+| `checkbox-line` | This line is a plain checkbox. Use “Turn a checkbox into a task”. |
+| `no-note` | Open a note first |
+| `no-selection` | Select a passage in the note first |
+| `private` | A passage from a private note can’t go into a shared task. |
+
 ### Get a task (`task.get`)
 
 Everything about a task in one answer: fields, place, relations, notes, threads and what can be done now. Notes and threads come as keys, to be read with their own operations.
@@ -314,7 +460,7 @@ Everything about a task in one answer: fields, place, relations, notes, threads 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `task` | `key(task)` | Yes | Which task |
-| `part` | `enum (9)` | No | Go on with this part only |
+| `part` | `enum (10)` | No | Go on with this part only |
 | `after` | `string (<= 2600)` | No | Goes on from the last answer |
 
 #### Answer
@@ -324,6 +470,7 @@ Everything about a task in one answer: fields, place, relations, notes, threads 
 | `task` | `key(task)` | Yes | — |
 | `revision` | `string (<= 1600)` | Yes | What was seen; give it back as expect with a change |
 | `fields` | `object \| null` | Yes | — |
+| `said` | `object \| null` | Yes | The report or reason for the current status. In a personal workspace only agents are named. |
 | `project` | `object \| null` | Yes | — |
 | `parents` | `array<object> (<= 8)` | Yes | — |
 | `facts` | `object \| null` | Yes | — |
@@ -334,6 +481,7 @@ Everything about a task in one answer: fields, place, relations, notes, threads 
 | `dependents` | `object` | Yes | — |
 | `related` | `object` | Yes | — |
 | `files` | `object` | Yes | — |
+| `passages` | `object` | Yes | — |
 | `threads` | `object` | Yes | — |
 | `runs` | `object` | Yes | — |
 | `people` | `object \| null` | Yes | null in a personal workspace |
@@ -463,6 +611,32 @@ Finds tasks by words and by any field.
 }
 ```
 
+### List checkboxes in registered notes (`task.list-checkboxes`)
+
+Read one bounded page. Even on an empty page, a non-null more means there are notes left to read.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.checkbox` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `marked` | `boolean` | No | — |
+| `after` | `string (<= 300)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `rows` | `array<object> (<= 100)` | Yes | — |
+| `more` | `string (<= 300) \| null` | Yes | — |
+| `read` | `integer (0..1000000)` | Yes | How many notes have been read up to this page |
+| `notes` | `integer (0..1000000)` | Yes | How many there are |
+
 ### List deleted tasks (`task.list-deleted`)
 
 The deleted tasks, the latest first, with when and by whom. Tasks that were deleted together are never split between two pages, so a page may hold more or fewer than limit.
@@ -486,6 +660,28 @@ The deleted tasks, the latest first, with when and by whom. Tasks that were dele
 | --- | --- | --- | --- |
 | `tasks` | `array<object> (<= 5000)` | Yes | — |
 | `more` | `string (<= 2600) \| null` | Yes | — |
+
+### Make the whole note a task (`task.make-note`)
+
+Keep the body and properties, adding only the task marker. The checkboxes in the body remain its checklist.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.document-task` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | The lasting key of the note |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | — |
 
 ### Move a task (`task.move`)
 
@@ -522,6 +718,61 @@ Changes parent, project or order; everything below goes along. Below a parent it
 | `hidden` | A task that only you can see can't be part or prerequisite of one that the team sees |
 | `too-deep` | Eight levels at most |
 
+### Show the original passage of a task (`task.open-source`)
+
+Find the note by its key. If the line is gone and the note remains readable, show the original words.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.open-source` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `at` | `string (<= 40) \| null` | Yes | Fingerprint of the line as read |
+| `path` | `string (<= 1100) \| null` | Yes | — |
+| `line` | `integer (0..10000000) \| null` | Yes | — |
+| `words` | `string (<= 2000)` | Yes | — |
+| `state` | `enum: here \| changed \| missing-id \| duplicate-id \| gone` | Yes | — |
+
+### Turn a checkbox into a task (`task.promote-checkbox`)
+
+Give a plain checkbox a date, priority, assignee or subtask. Mark its original line with the task ID.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.checkbox` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | — |
+| `at` | `string (<= 40)` | Yes | Fingerprint of the line as read |
+| `due` | `date \| null` | No | The day by which it should be done; omitted uses the default, null sets none |
+| `priority` | `enum: none \| low \| medium \| high \| urgent` | No | What comes first when there is not time for all |
+| `assignees` | `array<object> (<= 100)` | No | Who does it |
+| `subtasks` | `array<object> (<= 100)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | — |
+| `line` | `enum: written` | Yes | — |
+| `undo` | `string (<= 100)` | Yes | — |
+
 ### Reopen a task (`task.reopen`)
 
 Returns a done or canceled task to Todo and keeps the earlier completion in history. Only a person can reopen accepted work.
@@ -538,6 +789,7 @@ Returns a done or canceled task to Todo and keeps the earlier completion in hist
 | --- | --- | --- | --- |
 | `tasks` | `array<key(task)> (<= 1000)` | Yes | Which tasks; nothing goes along that isn't named |
 | `reason` | `string (<= 20000)` | No | The reason, kept in the history |
+| `title` | `string (<= 300)` | No | What is to be done |
 
 #### Answer
 
@@ -730,7 +982,6 @@ Makes several subtasks in one step. Priority, permission and a single assignee a
 | `circle` | The task would wait for itself |
 | `closed` | The task is closed; reopen it first |
 | `hidden` | A task that only you can see can't be part or prerequisite of one that the team sees |
-| `off` | Private storage isn't available yet. Nothing was written. |
 | `step-changed` | The checklist line is missing or ambiguous |
 | `too-deep` | Eight levels at most |
 | `unknown-person` | Nobody is known by that name. Choose a member. |
@@ -752,6 +1003,7 @@ Says that the work is finished and may be accepted. This is as far as an agent c
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `tasks` | `array<key(task)> (<= 1000)` | Yes | Which tasks; nothing goes along that isn't named |
+| `title` | `string (<= 300)` | No | What is to be done |
 | `report` | `string (<= 20000)` | No | What was done and how to check it |
 | `files` | `array<string> (<= 100)` | No | The results |
 
@@ -768,6 +1020,28 @@ Says that the work is finished and may be accepted. This is as far as an agent c
 | --- | --- |
 | `already-submitted` | It already awaits acceptance, so this report wasn't saved. Send it back first, then submit it again. |
 | `closed` | The task is closed; reopen it first |
+
+### Use the changes from the note (`task.take-line`)
+
+Confirm the new title or an untick after checking the changed line.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only |
+| Feature | `task.hand-edit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | — |
+| `at` | `string (<= 40)` | Yes | Fingerprint of the line as read |
+| `revision` | `string (<= 1600)` | Yes | — |
+
+#### Answer
+
+No output.
 
 ### Change a task (`task.update`)
 
@@ -808,9 +1082,74 @@ Changes fields, or plans, starts, puts off or sends back. Replacing a descriptio
 | `untitled` | It needs a title |
 | `waiting` | The task still waits |
 
+### Change a checkbox (`task.update-checkbox`)
+
+Tick or reword one plain checkbox. The Tasks plugin alone handles repetition.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.checkbox` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | The lasting key of the note |
+| `at` | `string (<= 40)` | Yes | Fingerprint of the line as read |
+| `position` | `integer (0..1000000000)` | No | Start of the line in the note |
+| `ticked` | `boolean` | No | — |
+| `words` | `string (<= 2000)` | No | — |
+
+#### Answer
+
+No output.
+
+### Update the task line (`task.write-line`)
+
+Only write a unique task line whose previous text still matches.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.minimal-rewrite` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `key(task)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `line` | `enum: written \| missing-id \| duplicate-id \| changed` | Yes | — |
+
+### Update the readable task page (`task.write-page`)
+
+Update shared tasks and comments between the marks in Orbit/Tasks.md.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `task.readable-copy` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+No output.
+
 ## Plain features
 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
+| `task.minimal-rewrite` | Only the line of a task is rewritten | `task.write-line` | Only write a unique task line whose previous text still matches. |
 | `task.profile` | The whole task for an agent | `task.get` | Everything about a task in one answer: fields, place, relations, notes, threads and what can be done now. Notes and threads come as keys, to be read with their own operations. |
 | `task.query` | List tasks | `task.list` | Finds tasks by words and by any field. |

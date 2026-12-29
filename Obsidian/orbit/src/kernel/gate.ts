@@ -1065,36 +1065,55 @@ export class Gate {
       await this.#openRules([{ in: of }]);
       if (!this.sees(by, collection, key) || observe(of, key) === false) throw privateRead();
     }
-    const inspect = async (home: Home, living: Living, look: NonNullable<Doing["look"]>, value: unknown) => {
-      const signal = AbortSignal.any([call.signal, living.signal]);
+    const stillOn = (owner: Home, instance: Living) => {
+      if (owner.living !== instance || instance.signal.aborted) throw new Refusal("off", `"${owner.id}" was switched off`, { module: owner.id });
+    };
+    const inspect = async (owner: Home, instance: Living, look: NonNullable<Doing["look"]>, value: unknown, used?: Operation) => {
+      const signal = AbortSignal.any(used ? [call.signal, living.signal, instance.signal] : [call.signal, instance.signal]);
       let last = this.#host.clock.now(), seen: unknown;
       try {
         seen = await this.#work.limit(60_000, signal, async turn => {
           const active = { ...caller, observe, signal: turn, pressed: press };
-          await this.#enter(living.signal, active);
+          await this.#enter(instance.signal, active);
           stopped();
+          if (used) {
+            stillOn(home, living);
+            stillOn(owner, instance);
+          }
           allow(this.may(caller, operation, input));
-          const eye = Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => home.owns(of)), may: (other: Operation) => this.may(caller, other) });
+          if (used) allow(this.may(stepCaller(caller), used, value));
+          const eye = Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => owner.owns(of)), may: (other: Operation) => this.may(caller, other) });
           this.#inspections.set(eye, active);
           return this.#look(look(value, eye), call, () => { last = this.#host.clock.now(); });
         }, () => last);
       }
-      catch (error) { stopped(); if (living.signal.aborted) throw new Refusal("off", `"${home.id}" was switched off`); step(() => { throw error; }); }
+      catch (error) {
+        stopped();
+        if (used) stillOn(home, living);
+        if (instance.signal.aborted) throw new Refusal("off", `"${owner.id}" was switched off`);
+        step(() => { throw error; });
+      }
       stopped();
-      if (home.living !== living) throw new Refusal("off", `"${home.id}" was switched off`, { module: home.id });
+      stillOn(owner, instance);
       return seen;
     };
     const seen = doing.look ? await inspect(home, living, doing.look.bind(doing), input) : undefined;
-    const plan = doing.prepare?.(input);
-    let prepared: { active: Living; given: unknown; seen: unknown } | undefined;
-    if (plan) {
-      const used = plan.operation, entry = this.#homes.get(used.id), active = entry?.home.living;
+    const ahead = step(() => {
+      const plan = doing.prepare?.(input);
+      return plan && { used: plan.operation, input: plan.input };
+    });
+    let prepared: { used: Operation; active: Living; given: unknown; seen: unknown } | undefined;
+    if (ahead) {
+      const { used } = ahead, entry = this.#homes.get(used.id), active = entry?.home.living;
       const action = active?.doing.get(used.id);
       if (!operation.with?.includes(used) || used.does !== "write" || entry?.operation !== used || !active || !action?.look) throw new Refusal("failed", `${operation.id} cannot prepare ${used.id}`);
-      const given = freeze(used.input.check(plan.input, ""));
+      const given = freeze(used.input.check(ahead.input, ""));
       requirePlan(used, options);
       allow(this.may(stepCaller(caller), used, given));
-      prepared = { active, given, seen: await inspect(entry.home, active, action.look.bind(action), given) };
+      if (!pressed && !options.dry && personOnly(used, caller)) throw new Refusal("person-only", "a personal confirmation is required");
+      const inspected = await inspect(entry.home, active, action.look.bind(action), given, used);
+      stillOn(home, living);
+      prepared = { used, active, given, seen: inspected };
     }
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
@@ -1168,7 +1187,7 @@ export class Gate {
         const given = freeze(used.input.check(value, ""));
         let inspected: unknown;
         if (doing.look && !doing.direct?.(given)) {
-          if (outer !== operation || used !== plan?.operation || !prepared || prepared.active !== found?.home.living || !same(prepared.given, given)) throw new Refusal("failed", `${used.id} needs a matching inspection`);
+          if (outer !== operation || !prepared || used !== prepared.used || prepared.active !== found?.home.living || !same(prepared.given, given)) throw new Refusal("failed", `${used.id} needs a matching inspection`);
           inspected = prepared.seen;
           prepared = undefined;
         }
@@ -1272,6 +1291,7 @@ export class Gate {
       const says = { en: say("en"), zh: say("zh") };
       const owner = caller.run?.id ?? this.#session;
       const seal = [now, salt, owner, await this.#store.hash([this.#store.device, owner, now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null, ...shown.map(([op, value]) => [op.id, value])])].join(".");
+      if (ahead && options.dry) stillOn(home, living);
       if (options.plan !== undefined && (options.plan !== seal || expired(now, this.#host.clock.now()))) throw changedPlan();
       const creates = changes.some(c => c.made);
       if (creates && !options.plan) {

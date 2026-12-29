@@ -18,6 +18,7 @@ export const decisionDrafts = collection({
   feature: "decision.unsaved",
   name: { zh: "未保存的决策草稿", en: "Unsaved decision drafts" },
   place: "device",
+  personOnly: true,
   most: 100,
   key: { key: draftKey },
   shownAs: "question",
@@ -88,7 +89,7 @@ export const listDecisionDrafts = operation({
   id: "decision.list-drafts",
   feature: "decision.unsaved",
   does: "read",
-  agent: "may",
+  agent: "never",
   name: { zh: "列出未保存的决策草稿", en: "List unsaved decision drafts" },
   what: {
     zh: "列出当前账号与工作空间在这台设备上保留的未保存决策草稿（含从 dev.23 或 Personal 导入的草稿）。",
@@ -106,7 +107,7 @@ export const discardDecisionDraft = operation({
   feature: "decision.unsaved",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "never",
   name: { zh: "丢弃未保存的决策草稿", en: "Discard an unsaved decision draft" },
   what: {
     zh: "丢弃一份未保存的决策草稿；10 秒内可通过撤销找回，超时后自动清除。",
@@ -132,7 +133,10 @@ export const purgeDecisionDraft = operation({
     en: "By the module itself: permanently removes a discarded decision draft once its 10-second Undo window has expired.",
   },
   input: shape({ draft: draftKey }),
-  writes: [writes(decisionDrafts, { delete: true })],
+  writes: [writes(decisionDrafts, {
+    delete: true,
+    fields: ["target", "question", "options", "background", "reason", "ownWords", "closes", "priority"],
+  })],
 });
 
 export const restoreDecisionDraft = operation({

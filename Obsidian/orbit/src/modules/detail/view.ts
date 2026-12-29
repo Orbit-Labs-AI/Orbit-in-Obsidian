@@ -257,11 +257,11 @@ export class PageView extends View {
     return value === true ? words.yes : asWritten(text(value));
   }
   rivals(): Child {
-    const { page, screen } = this;
+    const { page, screen } = this, now = page.now.value, settles = now?.fate === "here" ? now.settles : undefined;
     return page.rivals.value.map(rival => {
       const { path, field, long, here, other } = rival, name = pair(rival.name), stamps = { name, mine: this.wrote(here.wrote), theirs: this.wrote(other.wrote) }, ready = !long || other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
       const first = this.version(rival, here), second = this.version(rival, other);
-      const free = ready && (long || first !== words.unreadable && second !== words.unreadable) && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
+      const free = ready && (long || first !== words.unreadable && second !== words.unreadable) && (settles ?? (!page.data.fields[field]?.write || page.may(field))), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
       return [
         h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: first, other: second }),
           ...(free && { exits: [{ label: words.keep, onPress: settle("this") }, { label: words.takeOther, onPress: settle("other") }] as const }) }),
@@ -509,23 +509,8 @@ export class PageView extends View {
     const inner = (seen?: { draft: DraftTarget | null }) => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { all: [value as Seen] }, event), close, { multiple: true, ...(seen && { seen }), ...(can.typed ? { make: (typed, event, key) => page.add(name, { words: typed, ...(key && { key }) }, event) } : {}) });
     if (!can.typed) return inner();
     return h(Opened, {
-      hold: () => {
-        const next = new Set(this.openSlips.peek());
-        next.add(slot);
-        this.openSlips.value = next;
-        const held = this.hold(name);
-        const existing = this.drafts.get(slot);
-        if (existing) {
-          held.draft = { revision: existing.revision, text: existing.text };
-          if (!this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
-        }
-        return held;
-      },
-      onLeave: () => {
-        const next = new Set(this.openSlips.peek());
-        next.delete(slot);
-        this.openSlips.value = next;
-      },
+      hold: () => this.holdSlip(name, slot, "part"),
+      onLeave: () => this.leaveSlip(slot),
       draw: held => this.captureSlip(slot, null, "", true, inner(held), this.asked[name], held),
     });
   }
