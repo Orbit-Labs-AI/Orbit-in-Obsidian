@@ -44,6 +44,8 @@ const marked = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-
 const pageStands = () => hand.until("the first page stands with both pictures", () => document.querySelectorAll(".orbit-setting-sheet .orbit-window-sample").length === 2);
 const pageGone = () => hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 const tile = (label: string) => hand.reach(label, label => [...document.querySelectorAll<HTMLElement>(".orbit-segmented-option")].find(one => one.innerText.trim() === label)?.querySelector(".orbit-window-sample"), label);
+/** The window in which the walk is, for the picture of what went wrong. */
+let front = hand;
 /** What has the focus, and where a key of the keyboard goes. */
 const focused = () => hand.run(() => { const one = document.activeElement as HTMLElement; return one.innerText.trim(); });
 const enter = () => hand.key("Enter", "Enter", 13);
@@ -53,7 +55,11 @@ const general = async () => {
   await openGeneral();
 };
 const rest = () => new Promise(done => setTimeout(done, 700));
-const says = (sentence: string, at = hand) => at.until("it says: " + sentence, sentence => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").trim().includes(sentence)), sentence);
+/** The sentence stands where a person can read and press it: Obsidian's settings slide in, and a page on its way is there already. */
+const says = (sentence: string, at = hand) => at.until("it says: " + sentence, sentence => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => {
+  const { left, top, width, height } = one.getBoundingClientRect();
+  return one.innerText.replace(/\s+/g, " ").trim().includes(sentence) && one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}), sentence);
 const closeSettings = () => hand.run(() => { (window as any).app.setting.close(); });
 const file = async (name: string) => (await session.readVaultFile(".obsidian/themes/Orbit/" + name)).text;
 /** Obsidian writes its configuration a second after a change; whoever reloads it before gets the old one. */
@@ -110,7 +116,7 @@ if (scenario === "first") {
     assert.equal(await theme(), "");
   });
   step("the page General says what the window wears, and its word changes it, in the window of their own that Obsidian gives its settings", async () => {
-    const pane = await otherWindow(session, openGeneral, shots && join(shots, scenario + "-"));
+    const pane = front = await otherWindow(session, openGeneral, shots && join(shots, scenario + "-"));
     await says(words.wears.own, pane);
     await pane.press("the word", words.own);
     await pane.press("the other look", words.orbit);
@@ -119,6 +125,7 @@ if (scenario === "first") {
     await rest();
     await pane.picture("general");
     await closeSettings();
+    front = hand;
   });
   step("the look is there from the first moment after a restart, and stays when Orbit is switched off", async () => {
     await saved("Orbit");
@@ -311,7 +318,7 @@ try {
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-    catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1500)}`); await hand.picture("wrong-" + failed).catch(() => {}); break; }
+    catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1500)}`); await front.picture("wrong-" + failed).catch(() => {}); break; }
   }
   /** Obsidian 1.16.2 itself, on an emulated iPhone: loading any theme asks for the size of a workspace that doesn't stand yet. It says so without Orbit too. */
   const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, errors = session.host.consoleErrors.filter(error => !scenario.startsWith("looks-") || !itsOwn.test(error));
