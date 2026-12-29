@@ -29,6 +29,13 @@ test("natural-language dates parse Chinese and English phrases, roll forward cle
 test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat rules format in both languages", () => {
   assert.equal(CN_HOLIDAYS["2026-10-01"]?.kind, "holiday");
   assert.equal(CN_HOLIDAYS["2026-10-10"]?.kind, "workday");
+  assert.equal(CN_HOLIDAYS["2027-02-05"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-02-13"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-02-14"]?.kind, "workday");
+  assert.equal(CN_HOLIDAYS["2027-06-09"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-09-15"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-10-01"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-10-09"]?.kind, "workday");
   const friQuicks = quickDateChoices("2026-10-09");
   assert.equal(new Set(friQuicks.map(q => q.day)).size, friQuicks.length);
   assert.deepEqual(parseRepeat("every 3 days"), { kind: "every", n: 3, unit: "days" });
