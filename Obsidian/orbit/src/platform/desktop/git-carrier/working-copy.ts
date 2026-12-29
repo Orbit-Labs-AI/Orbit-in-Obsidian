@@ -13,6 +13,8 @@ type Points = { shared: string; common: string; track: string };
 
 export class WorkingCopy {
   readonly removed = new Map<string, string>();
+  readonly checkouts = new Map<string, string | null>();
+  previousHead: string | undefined;
   readonly #repo: GitRepository;
   readonly #file: string;
   readonly #alone: () => Promise<void>;
@@ -95,6 +97,8 @@ export class WorkingCopy {
       this.pending = id.pending;
       this.#blocked = id.kept;
       this.#saving = id.saving;
+      this.previousHead = id.previousHead;
+      for (const [path, version] of id.checkouts ?? []) this.checkouts.set(path, version);
     }
     if (id?.refs === this.#refs) for (const [path, version] of id.removed) this.removed.set(path, version);
     for await (const { name, oid } of this.#repo.refs(signal)) if (name.startsWith(this.#refs)) {
@@ -160,6 +164,7 @@ export class WorkingCopy {
     if (!this.#saving) return false;
     const { from, to } = this.#saving;
     if (this.#head === from && this.points.shared === to) await this.follow(signal, mode);
+    if (this.#head === to) this.previousHead = from;
     this.#saving = undefined;
     await this.save();
     return this.#head === to;
@@ -188,6 +193,7 @@ export class WorkingCopy {
   async save() {
     const part = this.#file + ".part";
     await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending,
+      checkouts: [...this.checkouts], previousHead: this.previousHead,
       kept: this.#blocked?.kept ? this.#blocked : undefined, saving: this.#saving }), { mode: 0o600 });
     await rename(part, this.#file);
   }

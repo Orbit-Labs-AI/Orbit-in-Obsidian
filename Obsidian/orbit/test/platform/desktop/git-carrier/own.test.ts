@@ -114,6 +114,33 @@ test("keep stays listed across restart; follow saves the private branch, not one
   assert.equal(again.carrier.state.ownCommits, undefined);
 });
 
+test("even a discard not yet scanned at Follow again waits for a version-bound answer after restart", { tags }, async t => {
+  const s = await shared(t), a = await s.add("A", { guard }), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await a.write("Private.md", "local only");
+  const hand = await commit(a, "unshared");
+  await b.write("Plan.md", "peer");
+  await b.write("Peer.md", "new");
+  await b.now();
+  await a.now();
+  await a.git("restore", "Plan.md");
+  await a.remove("Peer.md");
+  assert.equal(await a.carrier.followAgain(hand, t.signal), true);
+  await a.stop();
+  const again = await s.open("A", { guard });
+  await again.now();
+  await again.now();
+  assert.equal(await s.there("Plan.md"), "peer");
+  assert.equal(await s.there("Peer.md"), "new");
+  for (const path of ["Plan.md", "Peer.md"]) {
+    assert.equal(again.carrier.place(path)?.why, "checkout");
+    const choice = again.carrier.choices(path)!;
+    assert.equal(await again.carrier.choose(path, choice.version, "take", t.signal), true);
+  }
+  assert.equal(await again.read("Plan.md"), "peer");
+  assert.equal(await again.read("Peer.md"), "new");
+});
+
 test("an interruption after installing the index recovers the reviewed tip and saves the original commit", { tags }, async t => {
   const s = await shared(t), a = await s.add("A", { guard });
   await a.now();

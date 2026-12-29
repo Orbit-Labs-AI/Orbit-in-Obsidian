@@ -143,7 +143,7 @@ export class Exchange {
         const touched = [...this.#touched], policy = folder.policy;
         this.#touched.clear();
         try {
-          for (const path of await folder.look(all || this.#refresh ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
+          for (const path of await folder.look(all || this.#refresh || copy.previousHead ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
             this.#open.add(path);
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
@@ -298,6 +298,41 @@ export class Exchange {
     }
   }
 
+  async #checkouts(signal: AbortSignal) {
+    const { repo, copy, folder } = this.#is;
+    const versions = copy.checkouts;
+    let changed = !!copy.previousHead;
+    for (const [path, expected] of versions) {
+      if (folder.blocked.has(path) || this.#touched.has(path)) continue;
+      if (expected !== (folder.files.get(path)?.oid ?? null) || expected === (this.#there.get(path) ?? null)) {
+        versions.delete(path);
+        changed = true;
+      }
+    }
+    for (const head of [copy.previousHead, this.apart ? copy.head : undefined]) {
+      if (!head) continue;
+      const paths = this.#list("out");
+      const base = paths.length && await repo.mergeBase(head, this.#tip, signal);
+      if (!base || base === this.#tip) continue;
+      const specs = paths.flatMap(path => [{ oid: head, path }, { oid: base, path }]);
+      let i = 0, checkout: string | undefined;
+      for await (const item of repo.objects(specs, { signal, check: true })) {
+        const path = paths[i >> 1]!;
+        if (i++ % 2 === 0) checkout = item?.oid;
+        else if (checkout === folder.files.get(path)?.oid && item?.oid !== this.#there.get(path) && !versions.has(path)) {
+          versions.set(path, checkout ?? null);
+          changed = true;
+        }
+      }
+    }
+    for (const path of versions.keys()) if (this.#open.has(path) && !this.held.has(path)
+      && this.#picks.get(path)?.version !== this.#version(path)) this.held.set(path, "checkout");
+    if (changed) {
+      copy.previousHead = undefined;
+      await copy.save();
+    }
+  }
+
   async #plan(signal: AbortSignal) {
     this.#localEnds.clear();
     this.#remoteEnds.clear();
@@ -349,20 +384,7 @@ export class Exchange {
         !eligible ? "name" : null);
       if (why) this.held.set(path, why);
     }
-    if (this.apart) {
-      const { repo, copy } = this.#is, paths = this.#list("out");
-      const base = paths.length && await repo.mergeBase(copy.head, this.#tip, signal);
-      if (base && base !== this.#tip) {
-        const specs = paths.flatMap(path => [{ oid: copy.head, path }, { oid: base, path }]);
-        let i = 0, checkout: string | undefined;
-        for await (const item of repo.objects(specs, { signal, check: true })) {
-          const path = paths[i >> 1]!;
-          if (i++ % 2 === 0) checkout = item?.oid;
-          else if (checkout === folder.files.get(path)?.oid && item?.oid !== this.#there.get(path) && this.#picks.get(path)?.version !== this.#version(path))
-            this.held.set(path, "checkout");
-        }
-      }
-    }
+    await this.#checkouts(signal);
     await this.#inspect(signal);
     const current = await this.#readLog(signal);
     await this.#judge("coming", this.#list("in"), signal);
