@@ -29,6 +29,8 @@ interface Pane {
 }
 
 const BESIDE_PX = 8, EDGE_PX = 2;
+/** Obsidian's status bar or the home bar of a phone lies over the last lines. */
+const COVERED_PX = 48;
 const lineOf = (text: string, at: number) => { let line = 0; for (let next = text.indexOf("\n"); next >= 0 && next < at; next = text.indexOf("\n", next + 1)) line += 1; return line; };
 const startOf = (text: string, line: number) => { let at = 0; for (let left = line; left > 0; left -= 1) at = text.indexOf("\n", at) + 1; return at; };
 
@@ -110,8 +112,15 @@ export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sec
   if (held !== null) scroller.style.position = "relative";
   scroller.append(frame);
   view.contentEl.before(strip);
+  /** A cursor that stays in the text would still take what is dictated or comes from the keyboard of a phone. The editor sets its own again. */
+  const marked = page.getSelection(), kept = mode === "preview" && marked?.rangeCount ? marked.getRangeAt(0).cloneRange() : null;
+  strip.focus({ preventScroll: true });
+  marked?.removeAllRanges();
   life.own(() => {
-    if (strip.contains(page.activeElement)) (mode === "source" ? column : scroller).focus({ preventScroll: true });
+    if (strip.contains(page.activeElement)) {
+      if (mode === "source") view.editor.focus(); else scroller.focus({ preventScroll: true });
+      if (kept?.startContainer.isConnected) marked!.addRange(kept);
+    }
     frame.remove();
     strip.remove();
     if (held !== null) scroller.style.position = held;
@@ -146,8 +155,10 @@ export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sec
       framed = span;
       const extent = lay();
       if (!span || !reveal) return;
-      const top = scroller.scrollTop, seen = extent && extent.top >= top && Math.min(extent.bottom, extent.top + scroller.clientHeight / 2) <= top + scroller.clientHeight;
-      if (!seen) { pane.scrollTo(text.peek(), span); soon(); }
+      const { scrollTop: top, clientHeight: high } = scroller, low = extent && Math.min(extent.bottom, extent.top + high / 2);
+      const by = low === null ? Infinity : extent!.top < top + BESIDE_PX ? extent!.top - top - COVERED_PX : Math.max(0, low - top - high + COVERED_PX);
+      if (Math.abs(by) < high) scroller.scrollTop += by; else pane.scrollTo(text.peek(), span);
+      soon();
     },
     at: event => pane.at(text.peek(), event),
   };

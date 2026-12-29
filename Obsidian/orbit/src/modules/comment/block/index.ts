@@ -3,7 +3,7 @@ import type { Name } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { minimalChange, type Block, type Span } from "../../../shared/markdown/tree.ts";
 import {
-  ActionRow, Button, counted, fill, h, mount, sentence, state, Toolbar, UnfoldingAction,
+  ActionRow, Button, counted, fill, h, mount, sentence, state, UnfoldingAction,
   type Child, type Host, type NotePointing, type Words,
 } from "../../../ui/index.ts";
 import { Blocks, type Chosen, type Step } from "./choose.ts";
@@ -70,15 +70,12 @@ export function chooseBlock(host: Host, pointing: NotePointing, take: (text: str
       end: [h(Button, { key: "take", label: words.take, tone: "main", onPress: go }), h(UnfoldingAction, { key: "leave", icon: "x", label: words.leave, toward: "start", onPress: () => { life.end(); } })],
     },
       sentence(["{name}", "{name}"], { name: nameOf(chosen.value) }),
-      h(Toolbar, { key: "steps", label: words.pick, edge: "start", actions: [
-        { id: "larger", icon: "maximize-2", label: words.larger, onPress: () => step("out") },
-        { id: "smaller", icon: "minimize-2", label: words.smaller, onPress: () => step("in") },
-        { id: "more", icon: "list-plus", label: words.more, onPress: () => show(blocks.step(blocks.ordered(chosen.peek()!), "next", true), true) },
-      ] })),
+      h(UnfoldingAction, { key: "larger", icon: "maximize-2", words: "shown", label: words.larger, onPress: () => step("out") }),
+      h(UnfoldingAction, { key: "smaller", icon: "minimize-2", words: "shown", label: words.smaller, onPress: () => step("in") }),
+      h(UnfoldingAction, { key: "more", icon: "list-plus", words: "shown", label: words.more, onPress: () => show(blocks.step(blocks.ordered(chosen.peek()!), "next", true), true) })),
     host.home.win.value.matchMedia("(hover: hover)").matches && sentence(words.keys, {}, "side"),
   ]);
   life.own(() => { strips.end(); });
-  strip.focus({ preventScroll: true });
 
   life.on(strip, "keydown", event => {
     if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;

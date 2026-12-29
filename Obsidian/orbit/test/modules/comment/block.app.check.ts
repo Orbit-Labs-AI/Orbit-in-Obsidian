@@ -19,7 +19,7 @@ const cursor = () => hand.run(() => { const { editor } = (window as any).app.wor
 const says = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-note-strip .orbit-sentence-pattern")?.innerText ?? "");
 const chosen = (words: string) => until("it is " + words, words => document.querySelector<HTMLElement>(".orbit-note-strip .orbit-sentence-pattern")?.innerText === words, words);
 const begin = async () => { await command("comment.open-on-block"); await until("somebody chooses", () => document.activeElement?.classList.contains("orbit-note-strip")); };
-const key = (name: string, shift = false) => hand.key(name, name, ({ ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, End: 35 } as Record<string, number>)[name], shift ? 8 : 0);
+const key = (name: string, shift = false) => hand.key(name, name, ({ ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, End: 35, Home: 36 } as Record<string, number>)[name], shift ? 8 : 0);
 const down = async (to: string) => { for (let at = 0; at < 20 && !(await says()).startsWith(to); at += 1) await key("ArrowDown"); if (!(await says()).startsWith(to)) throw new Error("no " + to + " below: " + await says()); };
 /** The frame lies around these drawn elements and around nothing else. */
 const framed = (label: string, selector: string, words: readonly string[] = [""]) => until("the frame lies around " + label, (selector, words) => {
@@ -36,20 +36,22 @@ const box = async (words: readonly string[], picture?: string) => {
   await key("Escape");
   await until("the box is closed", () => !document.querySelector(".orbit-dialog"));
 };
-const unchanged = async () => same("the note", (await session.readVaultFile(NOTE)).text, BODY);
+/** Obsidian saves later, so what stands in the window counts as well. */
+const unchanged = async () => { same("the note in the window", await hand.run(() => (window as any).app.workspace.getLeavesOfType("markdown")[0].view.getViewData()), BODY); same("the note", (await session.readVaultFile(NOTE)).text, BODY); };
+const fromTheTop = async () => { await begin(); await key("Home"); };
 const byKey = async (drawn: { readonly table: string; readonly formula: string; readonly item: string; readonly picture: string }) => {
-  await begin();
+  await fromTheTop();
   await down("Table");
   await framed("the table", drawn.table);
   await hand.picture(drawn.picture + "-table");
   await key("Enter");
   await box(["Anna", "40"]);
-  await begin();
+  await fromTheTop();
   await down("Formula");
   await framed("the formula", drawn.formula);
   await key("Enter");
   await box(["a^2 + b^2"]);
-  await begin();
+  await fromTheTop();
   await down("List item");
   await key("ArrowDown");
   await key("ArrowDown");
@@ -60,7 +62,7 @@ const byKey = async (drawn: { readonly table: string; readonly formula: string; 
   await hand.picture(drawn.picture + "-items");
   await key("Enter");
   await box(["two boats", "three boats"], drawn.picture + "-box");
-  await begin();
+  await fromTheTop();
   await down("Table");
   await key("ArrowLeft");
   await chosen("Section · Harbour");
@@ -112,7 +114,7 @@ await walk(session, hand, "comment-block", async () => { await until("Obsidian s
     await framed("the callout", ".callout");
     await hand.reach("an item", () => [...document.querySelectorAll(".markdown-preview-view li")].find(one => (one as HTMLElement).innerText === "in winter"));
     await chosen("List item · Harbour › Fees");
-    await framed("the inner item", "li", ["in winter"]);
+    await framed("the inner item", "li li", ["in winter"]);
     await key("Enter");
     await box(["in winter"]);
     await mode("live");
