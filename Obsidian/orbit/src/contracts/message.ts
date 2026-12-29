@@ -119,7 +119,7 @@ export const createMessage = operation({
   writes: [writes(messages, { create: true })], with: [ensureFile],
   refuses: refuses("empty", "nobody", "too-many", "not-here", "no-item", "private", "taken"),
   says: ({ title, text }, language) => language === "zh" ? `写消息：“${start(title || text)}”` : `Write a message: "${start(title || text)}"`,
-  replaces: ["team/orbit-notify/operation/notify.notice", "personal/orbit-notify/operation/notify.review"],
+  replaces: ["team/orbit-notify/operation/notify.notice"],
   example: { input: { title: "Anchors checked", text: "All 214 links in the harbour guide lead somewhere again.", notes: ["Docs/Harbour guide.md"] } },
 });
 
