@@ -198,6 +198,17 @@ export class Store {
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined);
   }
 
+  async verified(head: Head | undefined): Promise<Head | undefined> {
+    if (!head?.personal) return head;
+    const text = await this.#host.local.read(head.personal.ids);
+    if (text === undefined) return;
+    let ids: unknown;
+    try { ids = JSON.parse(text); } catch { return; }
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) return;
+    this.#order.privateIds = new Set(ids);
+    return head;
+  }
+
   async open(head: Head | undefined, more: () => unknown): Promise<void> {
     this.#more = more;
     if (!head) return this.saveNow();
@@ -208,13 +219,10 @@ export class Store {
     this.log.shared.mine = head.mine;
     if (head.personal) {
       for (const group of head.personal.groups ?? []) this.log.groups.add(group);
-      const ids = await this.#host.local.read(head.personal.ids);
-      if (ids === undefined) return;
       order.personal = Seen.from(head.personal.acts);
       this.log.personal.mine = head.personal.mine;
       this.#personalN = head.personal.n;
       this.#index = head.personal.ids;
-      for (const id of JSON.parse(ids)) this.#privateIds.add(id);
       this.#indexed = this.#privateIds.size;
     }
     order.seen = Seen.from(head.seen);

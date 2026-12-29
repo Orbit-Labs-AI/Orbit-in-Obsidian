@@ -415,12 +415,12 @@ test("solo devices witness each other only in private acts and an unknown profil
   await stranger.orbit.close();
 });
 
-test("a missing private index is rebuilt without starting a new device or exposing its records", async () => {
+for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, async () => {
   const { me, orbit, local, disk } = await start();
   const item = await me.call(write, secret);
   await orbit.close();
   const head = JSON.parse(local.data.get("kernel/head.json")!);
-  local.data.delete(head.personal.ids);
+  if (bad === undefined) local.data.delete(head.personal.ids); else local.data.set(head.personal.ids, bad);
   const restored = await start({ disk, local });
   assert.equal(restored.orbit.store.device, head.device);
   assert.equal(restored.me.get(notes, item.out)?.$.private, true);

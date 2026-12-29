@@ -258,7 +258,7 @@ export class Orbit {
       }
       const orbit = new Orbit(host, device, modules, setup);
       orbit.store.log.linked = linked;
-      try { await orbit.#open(head); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
+      try { await orbit.#open(await orbit.store.verified(head)); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
     const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
     if (orbit.#closing) { await orbit.#closing; return Orbit.open(host, modules, setup); }
