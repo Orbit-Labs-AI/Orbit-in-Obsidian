@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, dialog, flag, give, json, key, list, maybe, one, operation, orNull, point, setting, settingsPart, shape, text, way, whole, writes, type Json, type Setting,
+  collection, command, contract, dialog, flag, give, json, key, list, maybe, one, operation, orNull, point, setting, settingsPart, shape, text, way, whole, writes, type Json, type Setting, type Words,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
@@ -60,7 +60,26 @@ const cacheFields = { refId: text(300), url: text(4_000), kind: one(["x", "githu
 const failureFields = { refId: text(300), state: one(["error", "gone", "connect", "refused", "clear"]), at: whole(0, MAX_TIME), count: whole(1, 10_000), reason: maybe(one(refusalReasons)) };
 const clampOld = (min: number, max: number) => (old: Json) => typeof old === "number" && Number.isFinite(old) ? Math.round(Math.min(max, Math.max(min, old))) : undefined;
 const asFlag = (old: Json) => typeof old === "boolean" ? old : undefined;
-const oneOf = <const T extends string>(...options: readonly T[]) => (old: Json) => options.find(option => option === old);
+type CardOption<T> = Pick<Setting<T>, "id" | "feature" | "order" | "name" | "short" | "what" | "words" | "says">;
+
+function rangeOption<const S extends CardOption<number> & Pick<Setting<number>, "at" | "normal">>(
+  legacy: string, min: number, max: number, step: number, unit: Words, spec: S,
+) {
+  return setting({
+    ...spec, agent: "may", for: "device", level: "advanced", type: { ...whole(min, max), step, unit },
+    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: clampOld(min, max) }],
+  });
+}
+
+function lookOption<const Key extends string, const S extends Omit<CardOption<Key>, "feature"> & Pick<Setting<Key>, "for" | "normal">>(
+  legacy: string, options: Readonly<Record<Key, Words>>, spec: S,
+) {
+  const known = (value: Json): value is Key => typeof value === "string" && Object.hasOwn(options, value);
+  return setting({
+    ...spec, feature: "card.look", agent: "may", level: "advanced", at: "writing/card-look", type: one(options),
+    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: (old: Json) => known(old) ? old : undefined }],
+  });
+}
 export const invertOffline = (old: Json): boolean | undefined => old === null || old === false || old === "false" ? true : old === true || old === "true" || old === "1" ? false : undefined;
 export const readShowIn = (livePreview?: Json, readingView?: Json): "both" | "reading" | "preview" | "off" | undefined => {
   const hasLive = typeof livePreview === "boolean", hasRead = typeof readingView === "boolean";
@@ -78,12 +97,10 @@ export const cardFailures = collection({
   id: "card.failures", feature: "card.load-policy", name: { zh: "链接卡片重试记录", en: "Link card retry state" },
   place: "device", most: 500, key: { card: key("card") }, fields: failureFields,
 });
-export const cacheLimit = setting({
-  id: "card.cache-limit", agent: "may", feature: "card.cache", type: { ...whole(0, 1_000), step: 50, unit: { zh: "张", en: "cards" } },
-  normal: 300, for: "device", level: "advanced", at: "writing/card-load", order: 40,
+export const cacheLimit = rangeOption("cacheSize", 0, 1_000, 50, { zh: "张", en: "cards" }, {
+  id: "card.cache-limit", feature: "card.cache", normal: 300, at: "writing/card-load", order: 40,
   name: { zh: "本地缓存链接卡片限额", en: "Offline link card cache limit" }, what: { zh: "设为 0 就不保存。", en: "With 0 nothing is kept." },
   words: [{ zh: "缓存 上限 空间 离线 清理", en: "cache size limit offline storage disk" }, { zh: "离线时有些卡片打不开", en: "some cards missing offline" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/cacheSize", read: clampOld(0, 1_000) }],
   says: {
     none: { zh: "这台设备{不保存链接卡片}，断网时看不到。", en: "This device {keeps no link cards}, so there are none offline." },
     some: { zh: "这台设备最多保存 {<n> 张链接卡片}，断网时也能看。", en: "This device keeps up to {<n> link cards} for reading offline." },
@@ -109,12 +126,10 @@ export const namedLinks = setting({
     off: { zh: "单独成行、带标题的链接{保持为文字链接}。", en: "A named link on a line of its own {stays a text link}." },
   },
 });
-export const refreshHours = setting({
-  id: "card.refresh-hours", agent: "may", feature: "card.refresh", type: { ...whole(1, 168), step: 1, unit: { zh: "小时", en: "hours" } },
-  normal: 12, for: "device", level: "advanced", at: "writing/card-load", order: 30,
+export const refreshHours = rangeOption("refreshHours", 1, 168, 1, { zh: "小时", en: "hours" }, {
+  id: "card.refresh-hours", feature: "card.refresh", normal: 12, at: "writing/card-load", order: 30,
   name: { zh: "链接卡片缓存刷新间隔", en: "Link card refresh interval" }, what: { zh: "到时间后，下次看到卡片时才更新。", en: "A card is renewed the next time you see it after that." },
   words: [{ zh: "刷新 缓存 过期 过期时间 小时 更新慢", en: "refresh cache ttl hours stale outdated card" }, { zh: "卡片内容还是旧的没更新", en: "link card shows outdated content" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/refreshHours", read: clampOld(1, 168) }],
   says: { some: { zh: "这台设备上的链接卡片每 {<n> 小时}更新一次。", en: "On this device, link cards are renewed every {<n|hour|hours>}." } },
 });
 export const showInArchive = setting({
@@ -156,70 +171,58 @@ export const showIn = setting({
     off: { zh: "链接{不显示为卡片}。", en: "Links {don't appear as cards}." },
   },
 });
-export const density = setting({
-  id: "card.density", agent: "may", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 20, normal: "comfortable",
-  type: one({ comfortable: { zh: "宽松", en: "Comfortable" }, compact: { zh: "紧凑", en: "Compact" } }),
+export const density = lookOption("density", { comfortable: { zh: "宽松", en: "Comfortable" }, compact: { zh: "紧凑", en: "Compact" } }, {
+  id: "card.density", for: "person", order: 20, normal: "comfortable",
   name: { zh: "链接卡片的疏密", en: "Link card density" }, short: { zh: "疏密", en: "Spacing" }, what: { zh: "紧凑时一屏能看到更多卡片。", en: "Compact shows more cards at once." },
   words: [{ zh: "紧凑 舒展 宽松 大小 卡片太占地方", en: "compact comfortable density card size" }, { zh: "卡片占的篇幅太大", en: "link cards take too much vertical space" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/density", read: oneOf("comfortable", "compact") }],
   says: {
     comfortable: { zh: "链接卡片排得{宽松}。", en: "Link cards are laid out {comfortably}." },
     compact: { zh: "链接卡片排得{紧凑}。", en: "Link cards are laid out {compactly}." },
   },
 });
-export const cardWidth = setting({
-  id: "card.width", agent: "may", feature: "card.width", type: { ...whole(320, 800), step: 10, unit: { zh: "像素", en: "px" } }, normal: 550,
-  for: "device", level: "advanced", at: "writing/card-look", order: 30,
+export const cardWidth = rangeOption("width", 320, 800, 10, { zh: "像素", en: "px" }, {
+  id: "card.width", feature: "card.width", normal: 550,
+  at: "writing/card-look", order: 30,
   name: { zh: "链接卡片默认宽度", en: "Default link card width" }, short: { zh: "宽度", en: "Width" }, what: { zh: "单独设过宽度的卡片不受影响。", en: "Cards with a width of their own keep it." },
   words: [{ zh: "卡片宽度 尺寸 太宽 太窄 像素", en: "card width size pixels narrow wide" }, { zh: "网页卡片太窄了", en: "link cards look too narrow" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/width", read: clampOld(320, 800) }],
   says: { some: { zh: "这台设备上的链接卡片宽 {<n> 像素}。", en: "On this device, link cards are {<n> px} wide." } },
 });
-export const mediaHeight = setting({
-  id: "card.media-height", agent: "may", feature: "card.look", type: { ...whole(160, 900), step: 20, unit: { zh: "像素", en: "px" } }, normal: 440,
-  for: "device", level: "advanced", at: "writing/card-look", order: 40,
+export const mediaHeight = rangeOption("mediaHeight", 160, 900, 20, { zh: "像素", en: "px" }, {
+  id: "card.media-height", feature: "card.look", normal: 440,
+  at: "writing/card-look", order: 40,
   name: { zh: "链接卡片图片最大高度", en: "Link card media max height" }, short: { zh: "图片和视频最高", en: "Images and videos up to" }, what: { zh: "避免长图占满屏幕。", en: "Keeps tall images from filling the screen." },
   words: [{ zh: "图片高度 视频 太大 截断 裁剪", en: "media height photo video tall image crop" }, { zh: "卡片里的图片太高了", en: "card images are too tall" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/mediaHeight", read: clampOld(160, 900) }],
   says: { some: { zh: "这台设备上，链接卡片里的图片和视频最高 {<n> 像素}。", en: "On this device, images and videos in link cards are at most {<n> px} high." } },
 });
-export const align = setting({
-  id: "card.align", agent: "may", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 50, normal: "left",
-  type: one({ left: { zh: "靠左", en: "Left" }, center: { zh: "居中", en: "Centered" } }),
+export const align = lookOption("align", { left: { zh: "靠左", en: "Left" }, center: { zh: "居中", en: "Centered" } }, {
+  id: "card.align", for: "person", order: 50, normal: "left",
   name: { zh: "链接卡片对齐方式", en: "Link card alignment" }, short: { zh: "位置", en: "Position" }, what: { zh: "卡片比正文窄时才看得出区别。", en: "You see it only where a card is narrower than the text." },
   words: [{ zh: "对齐 居中 左对齐 排版", en: "align left center layout card" }, { zh: "想让卡片居中显示", en: "center link cards in notes" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/align", read: oneOf("left", "center") }],
   says: {
     left: { zh: "链接卡片{靠左}。", en: "Link cards stand {on the left}." },
     center: { zh: "链接卡片{居中}。", en: "Link cards stand {in the center}." },
   },
 });
-export const colorScheme = setting({
-  id: "card.color-scheme", agent: "may", feature: "card.look", for: "device", level: "advanced", at: "writing/card-look", order: 60, normal: "auto",
-  type: one({ auto: { zh: "跟随当前主题", en: "Follow current theme" }, light: { zh: "始终浅色", en: "Always light" }, dark: { zh: "始终深色", en: "Always dark" } }),
+export const colorScheme = lookOption("scheme", { auto: { zh: "跟随当前主题", en: "Follow current theme" }, light: { zh: "始终浅色", en: "Always light" }, dark: { zh: "始终深色", en: "Always dark" } }, {
+  id: "card.color-scheme", for: "device", order: 60, normal: "auto",
   name: { zh: "链接卡片深浅外观", en: "Link card color scheme" }, short: { zh: "深浅", en: "Light or dark" }, what: { zh: "跟随时，卡片随主题在浅色和深色之间切换。", en: "When they follow, cards switch between light and dark with the theme." },
   words: [{ zh: "深色 浅色 暗黑 主题 卡片颜色", en: "dark light theme scheme card colors" }, { zh: "深色模式下卡片太刺眼", en: "link cards too bright in dark mode" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/scheme", read: oneOf("auto", "light", "dark") }],
   says: {
     auto: { zh: "这台设备上的链接卡片{跟随当前主题的深浅}。", en: "On this device, link cards {follow the theme}." },
     light: { zh: "这台设备上的链接卡片{始终浅色}。", en: "On this device, link cards {are always light}." },
     dark: { zh: "这台设备上的链接卡片{始终深色}。", en: "On this device, link cards {are always dark}." },
   },
 });
-export const dateFormat = setting({
-  id: "card.date-format", agent: "may", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 70, normal: "datetime",
-  type: one({ datetime: { zh: "日期与时间", en: "Date and time" }, date: { zh: "仅显示日期", en: "Date only" } }),
+export const dateFormat = lookOption("dateStyle", { datetime: { zh: "日期与时间", en: "Date and time" }, date: { zh: "仅显示日期", en: "Date only" } }, {
+  id: "card.date-format", for: "person", order: 70, normal: "datetime",
   name: { zh: "链接卡片日期格式", en: "Link card date format" }, short: { zh: "日期", en: "Date" }, what: { zh: "指卡片底部的发布时间。", en: "This is the time of publication at the foot of a card." },
   words: [{ zh: "日期 时间 格式 发布时间", en: "date time timestamp format card" }, { zh: "卡片不想显示具体几点", en: "hide clock time on link cards" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/dateStyle", read: oneOf("datetime", "date") }],
   says: {
     datetime: { zh: "链接卡片显示{日期和时间}。", en: "Link cards show {the date and the time}." },
     date: { zh: "链接卡片{只显示日期}。", en: "Link cards show {only the date}." },
   },
 });
-type PostOption = Pick<Setting<boolean>, "id" | "feature" | "order" | "name" | "short" | "what" | "words" | "says">;
-
-function postOption<const S extends PostOption>(legacy: string, spec: S) {
+function postOption<const S extends CardOption<boolean>>(legacy: string, spec: S) {
   return setting({
     ...spec, agent: "may", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x",
     replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: asFlag }],
