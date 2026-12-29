@@ -67,8 +67,9 @@ function guard(context: Context): Guard {
       if (checked?.changes === changes && checked.by === by) return checked.answer;
       try {
         const answer = check(by, changes, operation === undo || operation === resolveConflict);
-        checked = { changes, by, answer };
-        queueMicrotask(() => { checked = undefined; });
+        const entry = { changes, by, answer };
+        checked = entry;
+        void Promise.resolve().then(() => { if (checked === entry) checked = undefined; });
         return answer;
       } catch (error) {
         report(error);

@@ -26,7 +26,7 @@ export function waitingReviews(context: Context, reads: Reviews): WaitingSource 
           entry: `review/${review}`, round: state === "changed" ? `${round}:${version ?? ""}` : `${round}:${request?.id ?? state}`, kind: "review", item: review,
           title: clip(one.title, limits.title), line: state === "changed" ? context.say(reviewStates.changed) : one.note ? clip(one.note, limits.line) : null, where: clip(one.path, limits.title),
           since: one.since, due: one.due, from: one.askedBy, revision: one.revision,
-          private: Boolean(row?.$.private) || filePrivate,
+          private: !row || Boolean(row.$.private) || filePrivate,
         });
       }
       return { entries };

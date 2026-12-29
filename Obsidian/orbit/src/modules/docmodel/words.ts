@@ -1,16 +1,22 @@
-import { absentNote, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
+import { absentNote, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
 import { Refusal } from "../../kernel/index.ts"
+import { limitedTo, type Place } from "../../shared/markdown/place.ts"
 import type { Words } from "../../kernel/index.ts"
 
 const SHOWN = 600
-const quoted = (text: string) => (text.length > SHOWN ? text.slice(0, SHOWN).toWellFormed() + "…" : text)
-const list = ({ candidates = [] }: NoteRefusal) => candidates.map(({ at, text }) => "\n" + at + "\n" + quoted(text)).join("\n")
-const block = ({ now }: NoteRefusal) => (now ? "\n" + now.at + "\n" + quoted(now.text) : "")
+function quoted({ at, text }: { readonly at: string; readonly text: string }) {
+  if (text.length <= SHOWN) return "\n" + at + "\n" + text
+  const prefix = text.slice(0, SHOWN - Number((text.charCodeAt(SHOWN) & 0xfc00) === 0xdc00))
+  return "\n" + limitedTo(at as Place, prefix) + "\n" + prefix + "…"
+}
+const list = ({ candidates = [] }: NoteRefusal) => candidates.map(quoted).join("\n")
+const block = ({ now }: NoteRefusal) => now ? quoted(now) : ""
 
 /** What stands in the way of one edit, and what to pass next. */
 function reason(one: NoteRefusal, version: string | null): Words {
   const since = 'since "' + version + '"'
   switch (one.why) {
+    case "cut": return incompleteRead
     case "changed": return {
       en: "the block was changed after you read it. It is now:" + block(one) + "\nDecide again with this text, then call once more with " + since + " and this place.",
       zh: "读取之后这个块已有修改，现在是：" + block(one) + "\n请根据这段文字重新判断，再用 " + since + " 和这个位置调用一次。",

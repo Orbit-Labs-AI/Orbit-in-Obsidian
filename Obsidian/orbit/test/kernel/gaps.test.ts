@@ -144,6 +144,10 @@ test("declarations carry stable register kinds, own way IDs, bilingual collectio
     id: "sample.write", feature: "sample.main", does: "reach", agent: "may", name: zh("Write", "写入"), what: zh("Write note", "写入笔记"),
     input: shape({ delta: whole(-10, 10) }), properties: [prop], says: ({ delta }) => String(delta),
   });
+  const readOp = operation({
+    id: "sample.read", feature: "sample.main", does: "read", agent: "may", name: zh("Read", "读取"), what: zh("Read note", "读取笔记"),
+    input: shape({ delta: whole(-10, 10) }),
+  });
   const sig = signal<{ readonly count: number }>({ id: "sample.changed", feature: "sample.main", name: zh("Changed", "已变化") });
   const pt = point<{ readonly key: string }, () => string>({ id: "sample.pt", feature: "sample.main", eager: true });
 
@@ -154,7 +158,7 @@ test("declarations carry stable register kinds, own way IDs, bilingual collectio
   const cmdDefault = command(act);
   const cmdWider = command(act, { id: "sample.wider", input: { delta: 5 }, name: zh("Wider", "调宽"), replaces: ["team/orbit-identity/command/text-width-wider"] });
   const cmdNarrower = command(act, { id: "sample.narrower", input: { delta: -5 }, name: zh("Narrower", "调窄"), replaces: ["team/orbit-identity/command/text-width-narrower"] });
-  const linkWay = way("link", act, { id: "sample.open", replaces: ["team/orbit-board/link/task"] });
+  const linkWay = way("link", readOp, { id: "sample.open", replaces: ["team/orbit-board/link/task"] });
   const menuWay = way("menu", act, { id: "sample.menu", at: "note", group: "change", order: 10 });
   const ribbonWay = way("ribbon", act, { id: "sample.ribbon", icon: "sliders", order: 20 });
   const given = give(pt, { id: "sample.one", feature: "sample.main", data: { key: "k" }, order: 5, replaces: ["personal/orbit-personal/command/tidy-properties"] });

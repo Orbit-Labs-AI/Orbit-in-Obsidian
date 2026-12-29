@@ -27,7 +27,7 @@ export function dayWords(day: string, today: string): Words {
   const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4)
   if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })]
   const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at)
-  return [say("zh-CN"), say("en")]
+  return [say("zh-CN"), say("en-GB")]
 }
 
 const LONG = 60

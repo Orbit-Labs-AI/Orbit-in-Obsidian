@@ -226,7 +226,6 @@ test("final decisions require a person with a press; agents cannot approve, send
   assert.equal(resubmitted.round, 2);
 
   assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
-  assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
   assert.equal(mayChangeReview("requests", { person: a.me.me, agent: { id: "alphaino" } }).yes, true);
 });
 

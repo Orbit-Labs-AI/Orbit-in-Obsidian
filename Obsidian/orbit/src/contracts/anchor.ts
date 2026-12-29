@@ -311,7 +311,7 @@ export const moveAnchor = operation({
   id: "anchor.move",
   feature: "anchor.choose-again",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "重新选择原文", en: "Choose the passage again" },
   what: {
     zh: "让评论或任务指向同一篇笔记里的另一处；最初的原文和每次选择都留在记录中。",

@@ -128,6 +128,7 @@ export default implement(authModule, context => {
     },
     gives: {
       "auth.model-accounts": {
+        accountsBlocked: blocked(),
         accounts: look => staying(look).map(({ key: account, provider, label, method, state, revision }) => ({ account, provider, label, method, state: state as Exclude<typeof state, "leaving">, revision })),
       },
       "auth.keychain": entry, "auth.connect": drawEntry, "auth.new-key": drawEntry, "auth.rename": drawRename, "auth.remove": drawRemove,

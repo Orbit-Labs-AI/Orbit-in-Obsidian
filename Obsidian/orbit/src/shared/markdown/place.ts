@@ -174,7 +174,20 @@ export function climbQuotes(tree: MarkdownTree, block: Block, depth: number): Bl
   }
   return at
 }
+export function limitedTo(place: Place, shown: string): Place {
+  const start = place.indexOf("/") + 1
+  return `${place.slice(0, start)}+${shown.length.toString(36)}.${hash(shown)}.${place.slice(start)}` as Place
+}
+
+export function limitOf(place: Place) {
+  const start = place.indexOf("/") + 1
+  if (!start || place[start] !== "+") return null
+  const match = /^\+([0-9a-z]+)\.([0-9a-z]{8})\./.exec(place.slice(start))
+  return match ? { length: parseInt(match[1]!, 36), proof: match[2]!, place: (place.slice(0, start) + place.slice(start + match[0].length)) as Place } : null
+}
+
 export function read(place: Place): Written | null {
+  place = limitOf(place)?.place ?? place
   const slash = place.indexOf("/")
   if (slash < 0) return { file: place, first: null, last: null, cell: null, wrap: 0, whole: null, words: null }
   const parts = /^([^!*:]+)(?::(q\d*|@[^!*]*))?(?:\*([0-9a-z]{8}))?(?:!([0-9a-z]{5})([0-9a-z]+))?$/.exec(place.slice(slash + 1))

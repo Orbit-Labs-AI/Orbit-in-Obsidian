@@ -3,6 +3,7 @@ import {
   collection,
   command,
   contract,
+  deviceSettings,
   each,
   either,
   files,
@@ -17,7 +18,9 @@ import {
   orNull,
   point,
   Refusal,
+  service,
   setting,
+  settings,
   shape,
   dialog,
   signal,
@@ -26,14 +29,20 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Look, Of } from "../kernel/index.ts";
+import { privacy } from "./context-privacy.ts";
+import { managedNotes } from "./docmodel.ts";
+import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
 import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
-export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+export function canRegisterPath(path: string): boolean {
   const parts = path.replaceAll("\\", "/").split("/");
-  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
+  return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
+}
+
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+  if (!canRegisterPath(path)) return "unknown";
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
@@ -118,7 +127,7 @@ export const registerChanged = signal<RegisterChange>({
 const fileAnswer = either(
   shape({
     is: one(["here"]),
-    key: fileKey,
+    key: orNull(fileKey),
     private: maybe(flag()),
     path: filePath,
     keys: list(fileKey, 100),
@@ -128,14 +137,14 @@ const fileAnswer = either(
   }),
   shape({
     is: one(["on-its-way"]),
-    key: fileKey,
+    key: orNull(fileKey),
     private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
   shape({
     is: one(["deleted"]),
-    key: fileKey,
+    key: orNull(fileKey),
     private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
@@ -248,7 +257,7 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
-  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 20,
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
@@ -262,7 +271,7 @@ export const excludedFolders = setting({
 });
 
 export const watchedFolders = setting({
-  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 10,
+  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 10,
   type: folderList, normal: [],
   name: { zh: "扫描的文件夹", en: "Scanned folders" },
   what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },
@@ -276,7 +285,7 @@ export const watchedFolders = setting({
     { zh: "笔记里的任务没出现在看板上", en: "note tasks do not appear on board" },
   ],
   replaces: ["team/orbit-board", "personal/orbit-personal"].map(old => ({
-    key: old + "/setting/scope.watchedFolders",
+    key: old + "/setting/watchedFolders",
     read: (kept: unknown) => Array.isArray(kept) && !kept.includes("") ? kept.filter((one): one is string => typeof one === "string") : [],
   })),
 });
@@ -295,6 +304,15 @@ export interface NoteScope {
   /** The setting or the archive changed; what was read before may count no longer. */
   watch(listener: () => void): () => void;
 }
+export interface VaultIgnores {
+  ignored(path: string): boolean;
+  watch(listener: () => void): Stop;
+}
+export const vaultIgnores = service<VaultIgnores>("vault.ignores", {
+  en: "Obsidian's excluded files cannot be read on this device.",
+  zh: "此设备无法读取 Obsidian 的已排除文件列表。",
+}, ["document"]);
+
 export const noteScope = point<Record<never, never>, NoteScope>({
   id: "document.scope", feature: "document.scan-scope", name: { zh: "扫描哪些笔记", en: "Notes that Orbit reads" }, eager: true,
 });
@@ -350,17 +368,6 @@ export const newNoteDialog = dialog({
   id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
   main: createNote, input: shape({ path: maybe(where) }),
 });
-/** Joins documentModule with the piece that builds each: a declaration without its handler does not compile. */
-export const notesToBuild = {
-  operations: { checkName, checkNote, createNote }, settings: [watchedFolders], points: [noteScope],
-  gives: [
-    newNoteDialog,
-    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
-    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
-    give(noteScope, { id: "document.scope", feature: "document.scan-scope", data: {} }),
-  ],
-} as const;
-
 export const documentModule = contract({
   id: "document",
   fixed: true,
@@ -370,21 +377,32 @@ export const documentModule = contract({
     en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",
     zh: "为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。",
   },
+  reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
-  settings: [excludedFolders],
-  operations: { ensureFile, getFile, saveSnapshot, updateRegister },
+  settings: [excludedFolders, watchedFolders],
+  operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
-  points: [fileRegister],
+  points: [fileRegister, noteScope],
   gives: [
+    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
+    newNoteDialog,
+    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
+    give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
+    give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {
       id: "document.register",
       feature: "document.move-tracking",
       data: {},
     }),
+    give(noteScope, {
+      id: "document.scope",
+      feature: "document.scan-scope",
+      data: {},
+    }),
   ],
   skill: {
-    en: "Use document.get-key to look up a file key or resolve a key to its current path. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet.",
-    zh: "查询文件编号或由编号解析当前路径时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）。",
+    en: "Preview a title with document.check-name. Call document.create with a key for safe retries, then use its version with docmodel.patch. Report any missed co-authors. Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
+    zh: "用 document.check-name 预览路径。调用 document.create 时传入 key 可安全重试；修改正文时将返回的版本传给 docmodel.patch。告知用户哪些合著者未能添加。查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
   },
 });
 

@@ -6,7 +6,7 @@ import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
-import { listsModels } from "../../kit/models.ts";
+import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -15,13 +15,14 @@ import { neon } from "./pi.ts";
 const real = own.filter(({ of }) => of === authModule || of === modelModule), google: string = sampleKeys.google, second = "AIza-sample-0002-not-a-key";
 
 /** The part as the page of the settings has it, on the real modules. */
-async function open(device: "computer" | "phone" = "computer") {
+async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys = true) {
+  const device = form === "computer" ? "computer" : "phone";
   const world = new World(11), here = new Device(world, real), end = new AbortController(), providers = new StandInProviders(), raw = new Map<string, string>();
   providers.accepted.add(second);
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) }), fake = createFakeWorkers({ signal: end.signal });
   fake.register("alphaino", listsModels);
   const keychain = { get: async (name: string) => raw.get(name), set: async (name: string, value: string | null) => { if (value === null) raw.delete(name); else raw.set(name, value); } };
-  const orbit = here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service)] }));
+  const orbit = here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, form)] }));
   await world.finish(orbit.caughtUp());
   let lines: readonly Line[] = [], entry: KeyEntry | undefined;
   const settle = async () => { for (let turn = 0; turn < 20; turn++) { await world.run(); await new Promise(setImmediate); } };
@@ -49,8 +50,8 @@ async function open(device: "computer" | "phone" = "computer") {
   };
 }
 
-test("the page leads from nothing to an answer, one thing to do at a time", { tags: ["model.why-not", "model.choose"] }, async () => {
-  const it = await open();
+for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a ${form} leads from nothing to an answer, one thing to do at a time`, { tags: ["model.why-not", "model.choose"] }, async () => {
+  const it = await open(form);
   match(it.says()!, /No model account is connected yet/);
   const [first] = it.ways();
   ok(first && "opens" in first && first.opens === connecting);
@@ -104,14 +105,14 @@ test("a refused key and a check without a network each say what to do next", { t
   match(blind.says()!, /You have to agree first/);
 });
 
-test("no line of the page holds a key, and a phone gets one sentence with where it works", { tags: ["auth.api-key"] }, async () => {
+test("no line of the page holds a key, and without secure storage the only line explains why", { tags: ["auth.api-key"] }, async () => {
   const it = await open();
   await it.connect("Work");
   strictEqual(it.orbit.me.all(accounts)[Symbol.iterator]().next().done, false);
   ok(!JSON.stringify(it.lines()).includes(google));
-  const phone = await open("phone");
-  deepStrictEqual(phone.sentences(), ["model.elsewhere"]);
-  strictEqual(phone.lines().length, 1);
+  const phone = await open("phone", false);
+  match(phone.says()!, /can't keep a key safely/);
+  deepStrictEqual([phone.lines().length, phone.names(), phone.providers.asked.length], [1, [], 0]);
 });
 
 test("the row of an account can be used by its name, and choosing a model opens its dialog", { tags: ["model.account-in-use"] }, async () => {

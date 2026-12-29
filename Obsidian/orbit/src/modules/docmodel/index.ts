@@ -4,7 +4,7 @@ import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
 import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
-import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
+import { limitOf, placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
@@ -64,7 +64,10 @@ export default implement(docmodelModule, context => {
     },
   }) : undefined
   if (notes) context.defer(() => notes.end())
-  if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own) }))
+  if (notes) context.defer(onNoteEditor(pane => {
+    arrived.add(pane)
+    context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own)
+  }, () => notes.released()))
   context.hear(filesChanged, async ({ files: changed, moved }) => {
     for (const { from, to } of moved) notes?.renamed(from, to)
     for (const { path } of changed) await notes?.saved(path)
@@ -152,6 +155,7 @@ export default implement(docmodelModule, context => {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
           const note = await writable(file, caller, lasting(caller))
+          if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
           const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
@@ -170,17 +174,19 @@ export default implement(docmodelModule, context => {
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
         const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(note, at!, 0) : rest!
-        let part: Parameters<typeof readPage>[1] = {}, place = ""
+        let part: Parameters<typeof readPage>[1] = {}, place = "", section = false
         if (asked) {
           const found = from === undefined ? notes!.where(path, asked as Place, (since ?? version) as Version) : proveInSource(tree, asked as Place)
           if ("refused" in found) throw refuse([found.refused], version, "read")
           if ("candidates" in found || "near" in found) throw stale()
           const spot = "at" in found ? found.at : found
           place = placeOf(tree, HERE, spot)
+          section = spot.section
           part = spot.section || spot.blocks.length > 1 ? { within: spanOf(tree, spot) } : { only: spot.blocks[0] }
         }
         const { blocks, left, next } = readPage(tree, { ...part, words, budget, after: offset === undefined ? null : parseInt(offset, 36) })
-        return { path, version, blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
+        const whole = section && after === undefined && words === undefined && next === null && !blocks.some(block => block.cut)
+        return { path, version, ...(whole && { section: place }), blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
       },
       patchNote: {
         async run(input, turn) {

@@ -20,7 +20,7 @@ export const noteEdit = shape({
     insert: { en: "Put `text` beside the block; without `at` at the end of the note", zh: "在块旁边加入 text；不写 at 就加在笔记末尾" },
     move: { en: "Move the block beside the block `to`", zh: "把这个块移到 to 旁边" },
   }, { en: "What happens", zh: "做什么" }),
-  at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. A place of a heading from the outline means its whole section", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；大纲中标题的位置代表整个章节" })),
+  at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. To replace or remove a section, use section from a complete read", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；替换或删除整节时，用完整读取后返回的 section" })),
   text: maybe(text(TEXT, { en: "Markdown as if the block stood alone: no `> ` of a quote around it, no indent of a list around it", zh: "按这个块单独存在来写 Markdown，不带外层引用的 > 和外层列表的缩进" })),
   find: maybe(text(TEXT, { en: "For `words`: letters that stand in the block exactly once", zh: "用于 words：在块中恰好出现一次的原文" })),
   to: maybe(place({ en: "For `move`: the block beside which it goes", zh: "用于 move：移到哪个块旁边" })),
@@ -84,6 +84,7 @@ export const getBlocks = operation({
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
     version: version(),
+    section: maybe(place({ en: "Use this place for the whole section. Only given when all of it was shown.", zh: "修改整个章节时用这个位置。只在完整显示该章节时提供。" })),
     blocks: list(shape({
       at: place({ en: "The place of the block in this version", zh: "块在这个版本中的位置" }),
       kind: text(40, { en: "Kind of block, such as paragraph, item, table", zh: "块的类型，如 paragraph、item、table" }),
@@ -111,6 +112,11 @@ const receipt = one({
   pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
   saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
 }, { en: "How far it got", zh: "写到哪一步" });
+
+export const incompleteRead = {
+  en: "only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen.",
+  zh: "只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。",
+};
 
 export const patchNote = operation({
   id: "docmodel.patch",
@@ -145,6 +151,7 @@ export const patchNote = operation({
   },
   refuses: {
     invalid: { en: "An edit lacks something or says too much.", zh: "有一处修改缺少内容或写错。" },
+    cut: incompleteRead,
     changed: { en: "The block was changed after it was read.", zh: "读取之后这个块已有修改。" },
     unsure: { en: "It is not certain which block is meant.", zh: "无法确定是哪个块。" },
     gone: { en: "The block is no longer in the note.", zh: "笔记中已没有这个块。" },
@@ -215,7 +222,7 @@ export const dropIntent = operation({
 });
 
 export type NoteWhy =
-  | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
+  | "cut" | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
   | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
 export interface NoteCandidate { readonly at: string; readonly text: string }
 export interface NoteRefusal {

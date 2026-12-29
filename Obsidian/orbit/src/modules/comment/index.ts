@@ -1,19 +1,22 @@
 import { localRights } from "../../contracts/access.ts";
-import { oldCommentsWriter, oldThreadsWriter } from "../../contracts/comment.ts";
-import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
+import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
-import type { FileKey } from "../../contracts/document.ts";
 import type { Place } from "../../contracts/detail.ts";
+import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { NoteMarksCode } from "../../contracts/editor.ts";
+import { identityReads } from "../../contracts/identity.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
-import { implement, Refusal, type By, type Draw, type Eye, type Key, type Look, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { implement, Refusal, type By, type Draw, type Eye, type Item, type Key, type Look, type Of, type Point, type Tx, type Words } from "../../kernel/index.ts";
 import { commentRules } from "./access.ts";
 import { oldComments, oldThreads } from "./old.ts";
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
+import { readOneThread } from "./read/get.ts";
+import { readThreadList } from "./read/list.ts";
+import { formerPaths, type ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
 import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck, type TaskCheck } from "./privacy.ts";
@@ -42,6 +45,7 @@ export interface CommentOptions {
   readonly passages?: CommentPassages;
   readonly marks?: NoteMarksCode;
   readonly nameOf?: NameOfTarget;
+  readonly register?: () => FileRegister | undefined | Promise<FileRegister | undefined>;
 }
 
 interface About extends Destination { readonly reads: readonly Evidence[] }
@@ -81,6 +85,26 @@ export function createCommentModule(options: CommentOptions = {}) {
     const creditOf = (by: By) => creditFor(by, context.device, resolveIdentity(options.identity), localRights(context, by).maintains);
     const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy, "content", options.checkTask);
     const visibility = destinations(options.privacy, options.currentPrivacy, "visibility", options.checkTask);
+    const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
+      let current: readonly Item<Data, Code>[] = [];
+      context.defer(context.items(point, items => { current = items; }));
+      return async (matches?: (data: Data) => boolean): Promise<Code | undefined> => {
+        const item = matches ? current.find(one => matches(one.data)) : current[0];
+        return item?.code ?? item?.load();
+      };
+    };
+    const itemRule = watchPoint(itemRules);
+    const readEnv: ReadEnv = {
+      context,
+      former: formerPaths(context),
+      privacy: options.privacy,
+      same,
+      get identityOption() { return resolveIdentity(options.identity); },
+      identity: watchPoint(identityReads),
+      register: options.register ?? watchPoint(fileRegister),
+      anchors: options.anchors ?? watchPoint(anchorsPoint),
+      itemRule: kind => itemRule(data => data.kind === kind),
+    };
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -296,6 +320,8 @@ export function createCommentModule(options: CommentOptions = {}) {
         const row = tx.get(selections, selection);
         if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
       },
+      getThread: (input, eye) => readOneThread(input, eye, readEnv),
+      listThreads: (input, eye) => readThreadList(input, eye, readEnv),
       resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: true });
       }),
@@ -327,7 +353,8 @@ export function createCommentModule(options: CommentOptions = {}) {
           const { item, at } = screen.input as Place;
           const comment = at?.startsWith("comments/comment:") ? at.slice("comments/".length) as CommentKey : null;
           const thread = comment && stay.get(comments, comment)?.thread;
-          const here = thread && stay.get(threads, thread)?.on === item ? { thread, comment } : {};
+          const found = thread && stay.get(threads, thread)?.on === item;
+          const here = found ? { thread, comment } : comment ? { missingComment: true as const } : {};
           return draw({ ...screen, input: { on: item, embedded: true, ...here } }, stay);
         },
       },

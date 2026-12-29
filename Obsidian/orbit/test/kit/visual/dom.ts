@@ -192,6 +192,23 @@ export function safeClosest(el: Element, selector: string): Element | null {
   }
 }
 
+function isZeroAreaClipPath(clipPath: string): boolean {
+  const match = /^inset\(([^)]+)\)/.exec(clipPath.trim());
+  if (!match) return false;
+  const body = match[1]!.split(/\bround\b/i)[0]!.trim();
+  if (!body) return false;
+  const parts = body.split(/\s+/).map(token => {
+    const pct = /^(-?[0-9.]+)%$/.exec(token);
+    return pct ? Number.parseFloat(pct[1]!) : 0;
+  });
+  if (parts.length === 0 || parts.length > 4) return false;
+  const top = parts[0]!;
+  const right = parts[1] ?? top;
+  const bottom = parts[2] ?? top;
+  const left = parts[3] ?? right;
+  return top + bottom >= 100 || left + right >= 100;
+}
+
 export function isSrHidden(el: Element, ctx: InspectContext): boolean {
   const cached = ctx.srHiddenCache.get(el);
   if (cached !== undefined) return cached;
@@ -203,7 +220,7 @@ export function isSrHidden(el: Element, ctx: InspectContext): boolean {
       hidden = true;
       break;
     }
-    if (cs.clipPath && /inset\(\s*(?:50|100)%/.test(cs.clipPath)) {
+    if (cs.clipPath && isZeroAreaClipPath(cs.clipPath)) {
       hidden = true;
       break;
     }
@@ -258,13 +275,9 @@ export function isHidden(el: Element, ctx: InspectContext): boolean {
   return hidden;
 }
 
-export function paintsBox(cs: CSSStyleDeclaration): boolean {
-  const bg = cs.backgroundColor;
-  if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") {
-    const alphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i.exec(bg);
-    if (!alphaMatch || Number.parseFloat(alphaMatch[1] ?? "1") > 0.05) return true;
-  }
+function hasVisibleBoxEdge(cs: CSSStyleDeclaration): boolean {
   if (cs.boxShadow && cs.boxShadow !== "none") return true;
+  if (cs.backgroundImage && cs.backgroundImage !== "none") return true;
   const sides: readonly [string, string][] = [
     [cs.borderTopWidth, cs.borderTopStyle],
     [cs.borderRightWidth, cs.borderRightStyle],
@@ -272,6 +285,31 @@ export function paintsBox(cs: CSSStyleDeclaration): boolean {
     [cs.borderLeftWidth, cs.borderLeftStyle],
   ];
   return sides.some(([w, s]) => (Number.parseFloat(w) || 0) > 0 && s !== "none" && s !== "hidden");
+}
+
+function hasPaintedBackground(cs: CSSStyleDeclaration): boolean {
+  const bg = cs.backgroundColor;
+  if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
+  const alphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i.exec(bg);
+  if (alphaMatch) return Number.parseFloat(alphaMatch[1] ?? "0") > 0.05;
+  const slash = /\/\s*([0-9.]+)(%?)\s*\)/.exec(bg);
+  if (slash) {
+    const val = Number.parseFloat(slash[1] ?? "0");
+    return (slash[2] === "%" ? val / 100 : val) > 0.05;
+  }
+  return true;
+}
+
+function inheritedBackgroundOf(el: Element, ctx: InspectContext): string | null {
+  for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    const cs = styleOf(cur, ctx);
+    if (hasPaintedBackground(cs)) return cs.backgroundColor;
+  }
+  return null;
+}
+
+export function paintsBox(cs: CSSStyleDeclaration): boolean {
+  return hasPaintedBackground(cs) || hasVisibleBoxEdge(cs);
 }
 
 export function nearestPaintedBox(el: Element, ctx: InspectContext): Element | null {
@@ -282,9 +320,16 @@ export function nearestPaintedBox(el: Element, ctx: InspectContext): Element | n
     if (isSvg(cur)) break;
     const cs = styleOf(cur, ctx);
     if (cs.display === "inline" || cs.display === "contents") continue;
-    if (paintsBox(cs)) {
+    if (hasVisibleBoxEdge(cs)) {
       found = cur;
       break;
+    }
+    if (hasPaintedBackground(cs)) {
+      const behind = inheritedBackgroundOf(cur, ctx);
+      if (behind === null || behind !== cs.backgroundColor) {
+        found = cur;
+        break;
+      }
     }
   }
   ctx.boxCache.set(el, found);
@@ -318,16 +363,29 @@ export function overlayLayerOf(el: Element, ctx: InspectContext): Element | null
 
 export function scrolledStickyOf(el: Element, ctx: InspectContext): Element | null {
   let sticky: Element | null = null;
+  let stickyStyle: CSSStyleDeclaration | null = null;
+  let opaque = false;
+  const docScroll = ctx.doc.scrollingElement ?? ctx.doc.documentElement;
   for (let cur: Element | null = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
     const cs = styleOf(cur, ctx);
     if (!sticky) {
-      if (cs.position === "sticky" && paintsOpaqueBackground(cs)) sticky = cur;
+      if (paintsOpaqueBackground(cs)) opaque = true;
+      if (cs.position === "sticky" && opaque) {
+        sticky = cur;
+        stickyStyle = cs;
+      }
+      if (cur === ctx.rootEl) break;
     } else {
-      const scrollsY = (cs.overflowY === "auto" || cs.overflowY === "scroll") && cur.scrollTop > 0;
-      const scrollsX = (cs.overflowX === "auto" || cs.overflowX === "scroll") && cur.scrollLeft > 0;
+      const isDocScroller = cur === docScroll || cur === ctx.doc.documentElement;
+      const canScrollY = isDocScroller || cs.overflowY === "auto" || cs.overflowY === "scroll";
+      const canScrollX = isDocScroller || cs.overflowX === "auto" || cs.overflowX === "scroll";
+      const sticksBottom = Boolean(stickyStyle && stickyStyle.bottom && stickyStyle.bottom !== "auto");
+      const sticksRight = Boolean(stickyStyle && stickyStyle.right && stickyStyle.right !== "auto");
+      const scrollsY = canScrollY && (cur.scrollTop > 0 || (sticksBottom && cur.clientHeight > 0 && cur.scrollTop + cur.clientHeight < cur.scrollHeight - 1));
+      const scrollsX = canScrollX && (cur.scrollLeft > 0 || (sticksRight && cur.clientWidth > 0 && cur.scrollLeft + cur.clientWidth < cur.scrollWidth - 1));
       if (scrollsY || scrollsX) return sticky;
+      if (canScrollY || canScrollX) return null;
     }
-    if (cur === ctx.rootEl) break;
   }
   return null;
 }

@@ -34,3 +34,5 @@ export {
   type UpdateLinksOptions,
   type UpdateLinksResult,
 } from "./link-guard.ts";
+export { createPrivateFiles, isDefaultPrivateFiles } from "./private-files.ts";
+export { createObsidianLinks, extractCanvasLinks, extractExtraLinks, resolveLinkPath, type LinksAppLike, type ObsidianLinksController } from "./links.ts";

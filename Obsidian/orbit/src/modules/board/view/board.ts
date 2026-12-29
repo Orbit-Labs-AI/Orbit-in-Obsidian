@@ -1,4 +1,4 @@
-import { boardLayouts, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
+import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
@@ -10,6 +10,7 @@ import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
+import { BoardCache, sameDeleted } from "../cache.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { builtins } from "../views.ts"
@@ -92,14 +93,14 @@ export class Board {
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
 
-  constructor(surface: Surface<Screen, Stay>, device: string, ui: Around) {
+  constructor(surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache) {
     this.surface = surface
     this.#device = device
     this.ui = ui
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
+    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
@@ -124,6 +125,10 @@ export class Board {
       for (const [box, value] of late) box.value = value as never
       late.clear()
     })
+    const shared = cache && cache.canUse(stay.by) ? cache : undefined
+    const actorKey = `${stay.workspace.kind}|${stay.me}|${stay.by?.agent?.id ?? ""}`
+    const cachedDeleted = shared?.deleted(actorKey)
+    if (cachedDeleted) this.deleted.value = cachedDeleted
     const clearFail = () => { if (this.loadFailed.peek()) this.loadFailed.value = null }
     const watchInbox = () => {
       this.#stopInbox?.()
@@ -131,13 +136,19 @@ export class Board {
       if (!this.#inboxOn) { this.inboxWaiting.value = 0; return }
       this.#stopInbox = stay.answer(inboxCountWaiting, {}, ({ count }) => show(this.inboxWaiting, count), () => show(this.inboxWaiting, 0))
     }
+    shared?.attach()
     this.#watch = () => {
       for (const stop of this.#watchStops) stop()
       this.#watchStops = [
         stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }),
         stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) }),
         stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) }),
-        stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) }), () => {}),
+        stay.answer(deletedPlaces, {}, ({ all, places }) => {
+          const next = { all, places: new Map(places.map(one => [one.key, one])) }
+          shared?.rememberDeleted(actorKey, next)
+          const current = this.deleted.peek()
+          if (current.all !== next.all || !sameDeleted(current.places, next.places)) show(this.deleted, next)
+        }, () => {}),
         stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }),
       ]
       if (this.#inboxOn) watchInbox()
@@ -157,7 +168,7 @@ export class Board {
       if (limit) return stay.answer(listDeleted, { limit }, found => { this.inTrash.value = found })
       this.inTrash.value = null
     })
-    life.own(stay.rights(() => { this.#now = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
+    life.own(stay.rights(() => { this.#now = new WeakMap(); shared?.bumpRights(); show(this.#rights, this.#rights.peek() + 1) }))
     if (typeof stay.items === "function") {
       life.own(stay.items(identityReads, all => {
         const item = all[0]
@@ -175,41 +186,59 @@ export class Board {
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
 
-    const ties = new TieSources(stay), changed = state(0)
-    life.own(ties.watch(stay, () => show(changed, changed.peek() + 1)))
+    const ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
+    life.own(shared ? shared.onTies(() => show(changed, changed.peek() + 1)) : ties.watch(stay, () => show(changed, changed.peek() + 1)))
     let before: Tasks | undefined
     this.tasks = derived(() => {
       this.#rights.value
       changed.value
-      this.#projects.value
+      const rawProjects = this.#projects.value
       const rows = this.rows.value
-      return rows && (before = new Tasks(rows, { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }, before))
+      if (!rows) return null
+      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }
+      if (shared && rawProjects) return before = shared.tasks(rows, rawProjects, asking, before)
+      return before = new Tasks(rows, asking, before)
     })
     let named: readonly Project[] = []
     this.projects = derived(() => {
-      const used = new Set(this.tasks.value?.items.map(item => item.project)), now = (this.#projects.value ?? []).filter(one => !one.archived || used.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
+      const currentTasks = this.tasks.value, raw = this.#projects.value
+      if (shared && currentTasks && raw) return named = shared.projects(currentTasks, raw, host.language.value)
+      const used = new Set(currentTasks?.items.map(item => item.project)), now = (raw ?? []).filter(one => !one.archived || used.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
       return now.length === named.length && now.every((one, at) => one === named[at]) ? named : named = now
     })
-    this.known = derived(() => knownIn(this.tasks.value?.items ?? [], stay.me, stay.workspace.kind))
+    this.known = derived(() => {
+      const currentTasks = this.tasks.value
+      if (!currentTasks) return []
+      return shared ? shared.known(currentTasks, stay.me, stay.workspace.kind) : knownIn(currentTasks.items, stay.me, stay.workspace.kind)
+    })
     this.#sharedNames = derived(() => [...sharedNames(this.known.value)].sort().join("\n"))
     this.source = derived(() => {
-      const language = host.language.value
+      const language = host.language.value, currentTasks = this.tasks.value, projects = this.projects.value, known = this.known.value, code = this.code.value
       void this.#identity.value
       void this.#identityTick.value
-      return sourceOf({ say: name => name[language], person: one => this.person(one), personOf: id => this.personOf(id), fileOf: key => this.fileName(key), items: this.tasks.value?.items ?? [], projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
+      const naming = { say: (name: Name) => name[language], person: (one: Assignee) => this.person(one), personOf: (id: string) => this.personOf(id), fileOf: (key: string) => this.fileName(key), items: currentTasks?.items ?? [], projects, known }
+      const ask = { me: stay.me, today: this.today.value, workspace: stay.workspace.kind }
+      return shared && currentTasks ? shared.source(currentTasks, projects, known, language, ask, code, naming) : sourceOf(naming, ask)
     })
     this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value))
     let fields: readonly BoardField[] = []
     this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value); return same(now, fields) ? fields : fields = now })
     let drawn: BoardRows<Item> | undefined
-    this.shown = derived(() => this.#projects.value && this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
+    this.shown = derived(() => {
+      const raw = this.#projects.value, currentTasks = this.tasks.value
+      if (!raw || !currentTasks) return null
+      return drawn = shared ? shared.shown(currentTasks, this.source.value, this.asked.value, drawn) : boardRows(currentTasks.items, this.source.value, this.asked.value, drawn)
+    })
     this.counts = derived(() => {
-      const base = ["status", "when", "project", "priority", "assignees", "tags"], group = this.asked.value.group
+      const currentTasks = this.tasks.value, base = ["status", "when", "project", "priority", "assignees", "tags"], group = this.asked.value.group
       const chipSpecs = Object.fromEntries([
         ...this.chips().map(([id, chip]) => [id, chip.filters] as const),
         ...this.alone ? [] : [["related", { concerns: [{ ref: "me" as const }] }] as const],
       ])
-      return tally(this.tasks.value?.items ?? [], this.source.value, askedOf(this.view.value, guests.value), { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base })
+      const view = askedOf(this.view.value, guests.value)
+      const ask = { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base }
+      if (!currentTasks) return tally([], this.source.value, view, ask)
+      return shared ? shared.counts(currentTasks, this.source.value, view, ask) : tally(currentTasks.items, this.source.value, view, ask)
     })
 
     stay.on(showing, ({ item, open }) => {
@@ -367,6 +396,9 @@ export class Board {
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
     return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
+  }
+  copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
+    return this.#call({ by: copyViewLink, input }, event)
   }
   /** What is known already, such as from the heading where it is begun, stands on the empty page. */
   create(known: Readonly<Record<string, unknown>> = {}) {

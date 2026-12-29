@@ -1,8 +1,13 @@
 import type { ModelAnswer, WorkerModelSend } from "../../src/contracts/door.ts";
 import { supplies, type AccountFacts } from "../../src/contracts/model.ts";
-import { collection, contract, flag, give, implement, key, maybe, one, operation, shape, text, whole, writes, type Module } from "../../src/kernel/index.ts";
+import { surroundings, type Surroundings } from "../../src/contracts/services.ts";
+import { collection, contract, flag, give, implement, key, maybe, offer, one, operation, shape, text, whole, writes, type Module } from "../../src/kernel/index.ts";
 import { createWorker } from "../../src/workers/alphaino/owner.ts";
 import type { FakeWorkerBehavior } from "./services/workers.ts";
+import { createFakeSurroundings } from "./services/surroundings.ts";
+
+export const modelHost = (signal: AbortSignal, form: Surroundings["form"]) =>
+  offer(surroundings, createFakeSurroundings({ initial: { form }, emit: () => {}, signal }).service);
 
 const words = (en: string) => ({ en, zh: en }), account = key("account");
 const rows = collection({

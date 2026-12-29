@@ -154,9 +154,23 @@ test("thinking at Google needs room for an answer, and a limit without it is ref
   strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
 });
 
-test("a model without a known address releases nothing", { tags: ["model.disclosure"] }, () => {
-  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "somewhere-else" })) }));
-  strictEqual(why({ catalogue: { ...catalogue, providers } }), "unsupported-provider");
+test("the same catalogue omits computer-only Bedrock routes on a phone and tablet", { tags: ["model.choose"] }, () => {
+  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "bedrock-converse-stream" })) }));
+  const listed = (form: Facts["form"]) => selection(facts({ form, catalogue: { ...catalogue, providers } })).models();
+  ok(listed("computer").length);
+  deepStrictEqual(listed("phone"), []);
+  deepStrictEqual(listed("tablet"), []);
+});
+
+test("a model needs a known address and one route matching provider, API and payment method together", { tags: ["model.disclosure", "model.why-not"] }, () => {
+  const routes: Facts["routes"] = [
+    { provider: "google", api: "anthropic-messages", methods: ["api-key"] },
+    { provider: "anthropic", api: "google-generative-ai", methods: ["api-key"] },
+    { provider: "anthropic", api: "anthropic-messages", methods: ["plan"] },
+  ];
+  strictEqual(why({ routes }), "unsupported-provider");
+  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "google-generative-ai" })) }));
+  strictEqual(why({ catalogue: { ...catalogue, providers }, routes }), "unsupported-provider");
 });
 
 test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {

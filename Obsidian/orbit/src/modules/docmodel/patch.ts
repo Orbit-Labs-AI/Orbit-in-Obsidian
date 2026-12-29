@@ -1,15 +1,16 @@
 import { Edits } from "../../shared/markdown/edits.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
-import { between, climbQuotes, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
+import { between, climbQuotes, limitOf, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
 import type { Place, Spot } from "../../shared/markdown/place.ts"
 import { cellByColumn, columnOf } from "../../shared/markdown/table.ts"
 import { areSafeChanges, splitsCharacter } from "../../shared/markdown/text.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
-import { dress, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
+import { dress, hash, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
-export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly raw?: string }
+interface FileWrite { readonly raw: string; readonly undo?: readonly Change[] }
+export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly file?: FileWrite }
 
 class Refused extends Error { readonly refusal: Refusal; constructor(refusal: Refusal) { super(refusal.why); this.refusal = refusal } }
 
@@ -112,6 +113,8 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
 
 function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
   const edit = asked.do === "words" ? { ...asked, find: unix(asked.find), text: unix(asked.text) } : "text" in asked ? { ...asked, text: unix(asked.text) } : asked
+  const limit = limitOf(edit.at)
+  if (limit && (edit.do === "replace" || edit.do === "remove")) throw new Refused({ edit: index, why: "cut" })
   const target = (at: Place, exact: boolean) => (at.includes("/") ? targetOf(tree, resolve, at, index, exact) : null)
   const beside = (after: MarkdownTree, moves: Edits, at: { block: Block; where: Where } | null): { at: Place; where: Where } => {
     if (!at) return { at: HERE as string as Place, where: "end" }
@@ -174,6 +177,10 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
     const [hit, more] = hits
     if (!edit.find || !hit || more) throw new Refused({ edit: index, why: "words", now: { at: placeOf(tree, HERE, spot), text: tree.text.slice(shownSpan.from, shownSpan.to) } })
     const { from, wanted, written, prefix, named } = hit
+    if (limit) {
+      const start = spanOf(tree, spot).from, end = start + limit.length
+      if (from + wanted.length > end || hash(tree.text.slice(start, end)) !== limit.proof) throw new Refused({ edit: index, why: "cut" })
+    }
     if (splitsCharacter(tree.text, from) || splitsCharacter(tree.text, from + wanted.length)) throw new Refused({ edit: index, why: "broken" })
     const change = { from, to: from + wanted.length, insert: written }
     return {
@@ -320,7 +327,7 @@ function reads(after: MarkdownTree, landed: Landed, fresh: Step["fresh"]): boole
   })
 }
 
-export type PrepareRaw = (changes: readonly Change[], afterText: string) => string | null
+export type PrepareRaw = (changes: readonly Change[], afterText: string) => FileWrite | null
 
 interface VerifyExtra {
   readonly named?: readonly Span[]
@@ -384,18 +391,18 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
       return { refused: [{ edit: 0, why: "spills" }] }
   }
 
-  let raw: string | undefined
+  let file: FileWrite | undefined
   if (extra.prepareRaw) {
     const built = extra.prepareRaw(sorted, after.text)
     if (built === null) return { refused: [{ edit: 0, why: "broken" }] }
-    raw = built
+    file = built
   }
   const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
   if (extra.steps && !extra.skipBackCheck && back.length) {
     const check = planInternal(after, back, place => proveInSource(after, place), guards, undefined, true)
     if ("refused" in check) return { refused: [{ edit: 0, why: "spills" }] }
   }
-  return { changes: sorted, moves, after, back, ...(raw !== undefined && { raw }) }
+  return { changes: sorted, moves, after, back, ...(file && { file }) }
 }
 
 function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {

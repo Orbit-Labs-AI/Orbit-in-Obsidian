@@ -1,9 +1,14 @@
 import {
-  collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
-  type Gesture,
+  collection, command, contract, dialog, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, property, shape, text, way, whole, writes,
+  type Contract, type Gesture, type Key, type Of, type Rec, type Revision, type Words,
 } from "../kernel/index.ts";
-import { comments, threads } from "./comment.ts";
-import { notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
+import { createAnchor } from "./anchor.ts";
+import { comments, createComment, threads } from "./comment.ts";
+import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
+import { waiting as inboxWaiting } from "./inbox.ts";
+import { createTask, priorities, tasks, updateTask } from "./task.ts";
+import { registeredFiles } from "./document.ts";
+import { readLink } from "./links.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
 
@@ -208,7 +213,9 @@ function stands<Block extends { readonly kind: string }>(pick: Picked, agent: Ag
   const parts = syntax.inline(block).filter(part => overlap(part, name)), literals = syntax.literals(block).filter(span => overlap(span, name));
   if (written.startsWith("[")) {
     const link = parts.find(part => part.kind === "link" && !part.embed && part.from === name.from && part.to === name.to);
-    return link?.address === linkTo({ to: "agent", ...agent }) && literals.every(span => within(span, name))
+    if (!link?.address) return false;
+    const wanted = { to: "agent" as const, ...agent }, target = readLink(mentionLink, link.address)?.target;
+    return (target ? sameAddress(target, wanted) : link.address === linkTo(wanted)) && literals.every(span => within(span, name))
       && parts.every(part => part === link || part.kind === "emphasis" || part.kind === "highlight" || part.kind === "footnote");
   }
   const before = syntax.text.slice(Math.max(0, name.from - 2), name.from), after = syntax.text.slice(name.to, name.to + 3);
@@ -340,9 +347,9 @@ export const stops = {
 const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);
 const toFile = shape({ to: one(["file"]), file: key("file") }), toPlace = shape({ to: one(["place"]), place: text(4_000) });
 const toItem = shape({ to: one(["item"]), item: text<Key>(400) }), toTool = shape({ to: one(["tool"]), tool: text(400) });
-const toAgent = shape({ to: one(["agent"]), person: id, agent: id });
+const toAgent = shape({ to: one(["agent"]), person: id, agent: id }), toPerson = shape({ to: one(["person"]), person: id });
 const target = either(
-  toFile, toPlace, toItem, toTool, toAgent, shape({ to: one(["person"]), person: id }), shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
+  toFile, toPlace, toItem, toTool, toAgent, toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
 );
 export const asked = shape({
   request: key("request"),
@@ -392,7 +399,7 @@ export const storeSending = operation({
   feature: "mention.unasked",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "存下将要发出的请求", en: "Store the requests that are about to leave" },
   what: { zh: "在文字发出之前，把原样请求存到这台设备；已经存下的不能改写，文字或请求已经发出后也不再存。", en: "Keep the exact requests on this device before the words leave; what is stored is never rewritten, and nothing is stored once the words or a request have left." },
   input: shape({
@@ -411,7 +418,7 @@ export const settleSending = operation({
   feature: "mention.unasked",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "清除已有结果的发送", en: "Clear a sending that is settled" },
   what: { zh: "只清除每个请求都已有结果，或文字确定没有发出的记录。", en: "Clear a record only when every request is known, or its words certainly never left." },
   input: shape({ key: sendingKey }),
@@ -424,24 +431,471 @@ export const putAwayRequest = operation({
   feature: "mention.ask-here",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "收起笔记里的请求", en: "Put a request away in its note" },
   what: { zh: "一个已经结束的请求不再显示在它的笔记里；保留的回答仍在这台设备上。", en: "A request that has ended is no longer shown in its note; an answer that was kept stays on this device." },
   input: shape({ request: key("request"), at: text(40) }),
   writes: [writes(putAway, { create: true })],
 });
 
+export const showRequest = operation({
+  id: "mention.show-request",
+  feature: "mention.ask-here",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "重新显示收起的请求", en: "Show a hidden request again" },
+  what: { zh: "让收起的请求回到原来的笔记里，不重新发送。", en: "Show a hidden request in its note without sending it again." },
+  input: shape({ request: key("request") }),
+  writes: [writes(putAway, { delete: true })],
+});
+
+export type UnclearWhy = "several" | "unknown" | "gone" | "coming" | "broken";
+export interface Unclear extends Span { readonly words: string; readonly why: UnclearWhy; readonly could: readonly Address[] }
+export interface Named extends Name { readonly quoted: boolean }
+export type Meant = Readonly<Record<string, Address>>;
+export type MentionKind = "agent" | "person" | "group" | "everyone" | "file" | "place" | "item" | "tool";
+
+/** Key for append-only name maps such as task.names: binds a written spelling to one target without offsets. */
+export const meantKey = (words: string, target: Address): string =>
+  `${words} ${sha256(JSON.stringify([
+    target.to,
+    "person" in target ? target.person : null,
+    "agent" in target ? target.agent : null,
+    "group" in target ? target.group : null,
+  ])).slice(0, 8)}`;
+
+/** Deterministic key per mention source and recipient so concurrent conversions stay separate per person and idempotent per holder. */
+export const mentionLinkKey = (source: string, person: string): string =>
+  `ml:${sha256(canonical([source, person])).slice(0, 24)}`;
+
+/** Synchronous/in-memory reading and writing of mentions, shared by notes, comments, tasks, decisions, inbox and lint. */
+export interface MentionReads {
+  names(text: string): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
+  written(target: Address, everyone?: string): string;
+  writeInto(target: Address, meant: Meant, everyone?: string): { readonly text: string; readonly add: Meant };
+  readWith(text: string, meant: Meant): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
+  open(target: Address, event?: Event): void;
+}
+export const mentionReads = point<Record<never, never>, MentionReads>({
+  id: "mention.reads",
+  feature: "mention.names",
+  eager: true,
+  name: { zh: "读取与写出提及", en: "Read and write mentions" },
+});
+
+export interface MentionEntry {
+  readonly target: Taken;
+  readonly kind: MentionKind;
+  readonly name: string;
+  readonly where: string | null;
+  readonly also: readonly string[];
+  readonly cannot: CannotAsk | null;
+  readonly into: boolean;
+  /** Where an external tool sends data when an agent uses it; null if it stays inside Orbit. */
+  readonly outside: string | null;
+  readonly icon?: string;
+  readonly label?: string;
+  readonly data?: unknown;
+}
+export interface MentionLooking {
+  readonly query: string;
+  readonly inside: readonly MentionEntry[];
+  readonly at: string | null;
+  readonly sends: boolean;
+  readonly signal: AbortSignal;
+}
+export interface MentionSource {
+  find(looking: MentionLooking): readonly MentionEntry[] | Promise<readonly MentionEntry[]>;
+}
+export const mentionSources = point<{ readonly kinds: readonly MentionKind[]; readonly order?: number }, MentionSource>({
+  id: "mention.source",
+  feature: "mention.choose",
+  name: { zh: "@ 列表候选来源", en: "Sources for the @ list" },
+});
+
+export const mentionLinks = collection({
+  id: "mention.links",
+  feature: "mention.convert",
+  name: { zh: "提及与任务的对应", en: "Mentions taken care of by a task" },
+  key: { link: text(64) },
+  fields: {
+    source: text(400),
+    file: maybe(key("file")),
+    person: text(80),
+    task: maybe(key("task")),
+    anchor: maybe(key("anchor")),
+    words: text(2_000),
+  },
+});
+export type MentionLink = Rec<typeof mentionLinks>;
+
+export const notifyRewrites = property({
+  id: "orbit_notify_rewrites",
+  feature: "mention.called",
+  name: { zh: "改写后不再通知", en: "Tell nobody again after a rewrite" },
+  type: flag({ zh: "设为 false 时，修改已提及某人的段落不再重复通知", en: "When false, rewriting a block that already named someone does not tell them again" }),
+  replaces: ["team/orbit-identity/property/orbit_notify_rewrites"],
+});
+export const notifyRound = property({
+  id: "orbit_notify_round",
+  feature: "mention.resend",
+  name: { zh: "旧版再次通知次数（仅读取）", en: "Earlier rounds of telling again (read only)" },
+  type: whole(0, 1_000_000, { zh: "旧版 Orbit 的重发轮次，新版本只读不写", en: "Legacy resend round counter, read only" }),
+  replaces: ["team/orbit-identity/property/orbit_notify_round"],
+});
+export const notifySenders = property({
+  id: "orbit_notify_senders",
+  feature: "mention.resend",
+  name: { zh: "允许再次通知的成员", en: "Who else may tell again" },
+  type: list(text(80), 100, { zh: "除作者、贡献者和维护者外，可再次通知本页提及的成员", en: "Additional people who may resend mentions on this note" }),
+  replaces: ["team/orbit-identity/property/orbit_notify_senders"],
+});
+
+const addressShape = either(
+  shape({ to: one(["person"]), person: id }),
+  toAgent,
+  shape({ to: one(["group"]), group: id }),
+  shape({ to: one(["everyone"]) }),
+);
+const kindShape = one(["agent", "person", "group", "everyone", "file", "place", "item", "tool"]);
+const namedPlace = shape({
+  id: text(200),
+  file: orNull(key("file")),
+  path: text(1_100),
+  at: text(4_000),
+  words: text(4_000),
+  direct: flag(),
+  names: list(shape({ from: offset, to: offset, target }), 1_000),
+  by: orNull(id),
+  since: orNull(moment()),
+  task: orNull(key("task")),
+});
+export type NamedPlace = Of<typeof namedPlace>;
+
+export const askAgents = operation({
+  id: "mention.ask",
+  feature: "mention.ask",
+  does: "reach",
+  agent: "asks",
+  name: { zh: "向 Agent 发起请求", en: "Ask an agent" },
+  what: { zh: "针对笔记段落、评论、任务或留言向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
+  input: either(
+    shape({
+      sending: sendingKey,
+    }),
+    shape({
+      key: sendingKey,
+      to: list(shape({ agent: shape({ person: id, agent: id }), wish: maybe(shape({ model: orNull(text(400)), thinking: orNull(text(80)) })) }), 20),
+      words,
+      about: list(shape({ on: either(toFile, toPlace, toItem, toTool), seen: orNull(text(4_000)), words: orNull(words), why: one(["here", "chosen"]) }), 100),
+      answer: one(["reply", "below", "instead"]),
+      source: maybe(orNull(text<Key>(400))),
+    }),
+  ),
+  output: shape({
+    asked: list(key("request"), 20),
+    open: list(shape({ request: key("request"), to: toAgent, why: text(80) }), 20),
+  }),
+  refuses: { ...refusals, unavailable: { zh: "无法请求该 Agent", en: "This agent can’t be asked" } },
+  says: (_, language) => language === "zh" ? "向 Agent 发起请求" : "Ask an agent",
+});
+
+export const openAskBox = operation({
+  id: "mention.open",
+  feature: "mention.ask-here",
+  does: "read",
+  agent: "may",
+  name: { zh: "就此处向 Agent 提问", en: "Ask an agent here" },
+  what: { zh: "不改动笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place or as a comment." },
+  input: shape({
+    path: maybe(text(1_100)),
+    at: maybe(text(4_000)),
+    agent: maybe(shape({ person: id, agent: id })),
+    answer: maybe(one(["below", "instead", "reply"])),
+  }),
+});
+
+export const listTargets = operation({
+  id: "mention.list-targets",
+  feature: "mention.choose",
+  does: "read",
+  agent: "may",
+  name: { zh: "列出可 @ 的对象", en: "List what @ can name" },
+  what: { zh: "按搜索词列出此刻 @ 菜单中的人、Agent、笔记、段落、句子、条目和工具。", en: "Lists the people, agents, notes, passages, sentences, items and tools that @ would show." },
+  input: shape({
+    query: maybe(text(200)),
+    kinds: maybe(list(kindShape, 10)),
+    inside: maybe(either(toFile, toPlace)),
+    limit: maybe(whole(1, 100)),
+  }),
+  output: shape({
+    entries: list(shape({
+      target,
+      kind: kindShape,
+      name: text(300),
+      where: orNull(text(400)),
+      cannot: orNull(text(40)),
+      into: flag(),
+      outside: orNull(text(200)),
+    }), 100),
+  }),
+});
+
+export const listPlaces = operation({
+  id: "mention.list",
+  feature: "mention.places",
+  does: "read",
+  agent: "may",
+  name: { zh: "列出提到某人的位置", en: "List where someone is named" },
+  what: { zh: "按需查找仓库笔记里提到指定成员、Agent 或所有人的段落、列表项和表格单元格，并附带已关联的任务。", en: "Finds paragraphs, list items and table cells in notes where a person, agent or everyone is named, with any linked task." },
+  input: shape({
+    who: maybe(addressShape),
+    file: maybe(key("file")),
+    unconverted: maybe(flag()),
+    limit: maybe(whole(1, 500)),
+  }),
+  output: shape({ places: list(namedPlace, 500), scanned: whole(0, 100_000) }),
+});
+
+export const listSendings = operation({
+  id: "mention.list-sendings",
+  feature: "mention.unasked",
+  does: "read",
+  agent: "may",
+  name: { zh: "列出尚未发出的请求", en: "List requests not asked yet" },
+  what: { zh: "列出这台设备上由当前人发出、但 Agent 尚未收到的请求。", en: "Lists unfinished sendings made by the current person on this device." },
+  input: shape({ source: maybe(text<Key>(400)) }),
+  output: shape({
+    sendings: list(shape({
+      key: sendingKey,
+      source: orNull(text<Key>(400)),
+      at: moment(),
+      until: moment(),
+      open: allAsked,
+    }), 200),
+  }),
+});
+
+export const deleteSending = operation({
+  id: "mention.delete-sending",
+  feature: "mention.unasked",
+  does: "write",
+  agent: "never",
+  name: { zh: "放弃尚未发出的请求", en: "Discard a request that wasn’t sent" },
+  what: { zh: "停止仍未开始的请求并清除本地记录；不会改动已发出的文字。", en: "Stops any missing requests so none begins later and removes the device record without changing sent words." },
+  input: shape({ key: sendingKey }),
+  writes: [writes(sendings, { delete: true })],
+  refuses: { open: refusals.open, unsure: refusals.unsure, "other-person": refusals["other-person"] },
+  says: (_, language) => language === "zh" ? "放弃未发出的请求" : "Discard unasked request",
+});
+
+export const convertMention = operation({
+  id: "mention.convert",
+  feature: "mention.convert",
+  does: "write",
+  agent: "asks",
+  when: { workspace: "team" },
+  name: { zh: "把提及变成任务", en: "Make a task of a mention" },
+  what: { zh: "由一处提及创建或复用任务，或关联到已有任务并校验版本；保留原文位置，不改写笔记正文。", en: "Creates or reuses a task for a mention, or links an existing task by revision; keeps the passage without editing the note." },
+  input: shape({
+    source: text(400),
+    file: maybe(key("file")),
+    words: text(2_000),
+    person: maybe(id),
+    mode: either(
+      shape({
+        kind: one(["create"]),
+        title: text(300),
+        description: maybe(text(200_000)),
+        priority: maybe(one(priorities)),
+        due: maybe(text(10)),
+        project: maybe(key("project")),
+        assignees: maybe(list(either(shape({ to: one(["person"]), person: id }), toAgent), 50)),
+      }),
+      shape({
+        kind: one(["link"]),
+        task: key("task"),
+        expect: text<Revision>(1_600),
+      }),
+    ),
+  }),
+  output: shape({ link: text(64), task: key("task"), reused: flag(), pinned: flag() }),
+  writes: [writes(mentionLinks, { create: true, fields: ["task", "anchor", "words"] })],
+  with: [createTask, updateTask, createAnchor],
+  refuses: {
+    "not-found": { zh: "找不到该任务或已被删除", en: "That task can’t be found or was deleted" },
+    changed: { zh: "任务内容已有变化，请核对后再关联", en: "The task changed meanwhile; check it before linking" },
+    duplicate: { zh: "此处提及已关联其他任务", en: "This mention is already linked to another task" },
+  },
+  replaces: ["team/orbit-identity/operation/task.accept"],
+  says: (_, language) => language === "zh" ? "把提及转为或关联到任务" : "Turn a mention into a task",
+});
+
+export const unlinkMention = operation({
+  id: "mention.unlink",
+  feature: "mention.convert",
+  does: "write",
+  agent: "asks",
+  when: { workspace: "team" },
+  name: { zh: "取消提及与任务的关联", en: "Unlink a mention from its task" },
+  what: { zh: "移除提及与任务的关联，使该提及回到待处理提醒中。", en: "Removes the link between a mention and a task, restoring the pending mention reminder." },
+  input: shape({ link: text(64) }),
+  writes: [writes(mentionLinks, { delete: true })],
+  says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
+});
+
+export const resendMentions = operation({
+  id: "mention.resend",
+  feature: "mention.resend",
+  does: "reach",
+  agent: "asks",
+  when: { workspace: "team" },
+  name: { zh: "重新发送本页提及", en: "Send mentions again" },
+  what: { zh: "检查编辑与重发权限后，向本页提到的所有成员（不含本人）发一条整页评论，不修改笔记属性。", en: "After checking edit and resend rights, posts one whole-note comment naming the distinct people mentioned on the page (excluding self) without editing note properties." },
+  input: shape({
+    file: key("file"),
+    seenVersion: maybe(text(80)),
+  }),
+  output: shape({
+    told: list(addressShape, 500),
+    comment: orNull(key("comment")),
+  }),
+  with: [createComment],
+  refuses: {
+    "not-allowed": { zh: "你没有权限重新发送本页提及", en: "You don’t have permission to send mentions on this note again" },
+    changed: { zh: "笔记刚刚有变化，请再看一次后发送", en: "The note changed meanwhile; review it and send again" },
+    nobody: { zh: "这篇笔记里没有可通知的其他人", en: "Nobody else is named in this note" },
+    "other-person": stops["other-person"],
+  },
+  replaces: ["team/orbit-notify/operation/notify.resend"],
+  says: (_, language) => language === "zh" ? "重新发送本页提及" : "Send mentions again",
+});
+
+export const askBoxDialog = dialog({
+  id: "mention.ask-box",
+  feature: "mention.ask-here",
+  name: { zh: "就这段内容提问", en: "Ask about this passage" },
+  icon: "at-sign",
+  size: "small",
+  input: shape({
+    path: maybe(text(1_100)),
+    at: maybe(text(4_000)),
+    agent: maybe(shape({ person: id, agent: id })),
+    answer: maybe(one(["below", "instead", "reply"])),
+  }),
+});
+
+export const convertDialog = dialog({
+  id: "mention.convert-dialog",
+  feature: "mention.convert",
+  name: { zh: "把提及变成任务", en: "Make a task of a mention" },
+  icon: "check-square",
+  size: "medium",
+  when: { workspace: "team" },
+  input: shape({
+    source: text(400),
+    file: maybe(key("file")),
+    words: text(2_000),
+  }),
+});
+
+export const openMention = operation({
+  id: "mention.open-name", feature: "mention.name-button", does: "read", agent: "may",
+  name: { zh: "打开提及的身份", en: "Open a mentioned identity" },
+  what: { zh: "在身份与设备中查看自己或这台设备上的 Agent，不发出请求。", en: "Show me or a local agent in Identity and devices without asking the agent." },
+  input: shape({ target: either(toPerson, toAgent) }),
+  refuses: { missing: { zh: "这里找不到这个名字。", en: "This name is no longer available here." } },
+});
+export const mentionLink = way("link", openMention, { id: "mention.link" });
+
+export const showPlace = operation({
+  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may",
+  name: { zh: "打开引用的段落或句子", en: "Open a referenced paragraph or sentence" },
+  what: { zh: "按笔记中的原文定位，不会修改笔记。", en: "Find the quoted words without changing the note." },
+  input: shape({ block: text(1024) }),
+  refuses: { missing: { zh: "找不到这段原文。", en: "The original passage could not be found." } },
+});
+export const placeLink = way("link", showPlace, { id: "mention.place" });
+
 export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
-  what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
-  collections: [putAway, sendings],
-  reads: [comments, threads],
-  operations: { putAwayRequest, settleSending, storeSending },
-  points: [asking],
+  what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
+  collections: [mentionLinks, putAway, sendings],
+  reads: [comments, registeredFiles, tasks, threads],
+  operations: { listPlaces, openMention, putAwayRequest, settleSending, showPlace, showRequest, storeSending },
+  points: [asking, mentionReads],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
+    give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
+    mentionLink,
+    placeLink,
+    give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
+  labels: {
+    ask: { zh: "提问", en: "Ask" },
+    "ask-now": { zh: "现在请求", en: "Ask now" },
+    discard: { zh: "放弃", en: "Discard" },
+    "save-and-ask": { zh: "保存并请求", en: "Save and ask" },
+    tells: { zh: "通知", en: "Tells", feature: "mention.called" },
+    asks: { zh: "请求", en: "Asks" },
+    "only-named": { zh: "只是被提到", en: "only named" },
+    everyone: { zh: "所有人", en: "Everyone", feature: "mention.everyone" },
+    "open-card": { zh: "查看详情", en: "Open details" },
+    "ask-passage": { zh: "就这段内容提问", en: "Ask about this passage" },
+    "answer-below": { zh: "写在下方", en: "Put below" },
+    "answer-instead": { zh: "替换原文", en: "Replace passage" },
+    "answer-reply": { zh: "作为评论", en: "As a comment" },
+    "convert-create": { zh: "新建任务", en: "Create task", feature: "mention.convert" },
+    "convert-link": { zh: "关联已有任务", en: "Attach to a task", feature: "mention.convert" },
+    unlink: { zh: "取消关联", en: "Detach mention", feature: "mention.convert" },
+    resend: { zh: "重新发送本页提及", en: "Send mentions again", feature: "mention.resend" },
+    "unclear-several": { zh: "对应多个对象", en: "Matches several targets" },
+    "unclear-unknown": { zh: "找不到对应的对象", en: "Unknown target" },
+    "unclear-gone": { zh: "指向的内容已删除", en: "Points to something deleted" },
+    "unclear-coming": { zh: "指向的内容尚未同步到这台设备", en: "Not on this device yet" },
+    "unclear-broken": { zh: "无法识别的 Orbit 链接", en: "Broken Orbit link" },
+  },
+  skill: {
+    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent；需要其他 Agent 回答时用 mention.ask（先经本人同意）。查某人在哪些笔记里被提到用 mention.list，查当前可 @ 的对象用 mention.list-targets。在团队里可用 mention.convert 把提及转为或关联到任务，用 mention.resend 重发本页提及，两者都需要本人确认。",
+    en: "Writing an @ name only names someone and never starts an agent; use mention.ask (with the person’s yes) to ask another agent. Use mention.list to find where someone is named in notes and mention.list-targets to list what @ can name. In a team, mention.convert turns or links a mention to a task and mention.resend sends a page’s mentions again; both need the person’s yes.",
+  },
 });
+
+/**
+ * What is still to build, by piece (library/talk/design/mention.md).
+ * Each piece moves its own block from here into mentionModule and registers its handlers; the last piece removes this.
+ */
+export const toBuild = {
+  sources: {
+    points: [mentionSources],
+    operations: { listTargets },
+  },
+  fields: {
+    operations: { askAgents, deleteSending, listSendings },
+  },
+  "note-box": {
+    operations: { openAskBox },
+    gives: [
+      askBoxDialog,
+      command(openAskBox, { needs: "note", icon: "at-sign" }),
+      way("menu", openAskBox, { id: "mention.ask-here-menu", at: "editor", group: "open", icon: "at-sign" }),
+    ],
+  },
+  "team-notify": {
+    operations: { resendMentions },
+    properties: [notifyRewrites, notifyRound, notifySenders],
+    gives: [
+      give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", data: {} }),
+      command(resendMentions, { needs: "note", icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
+      way("menu", resendMentions, { id: "mention.resend-menu", at: "file", group: "change", icon: "bell" }),
+    ],
+  },
+  convert: {
+    operations: { convertMention, unlinkMention },
+    gives: [convertDialog],
+  },
+} as const satisfies Readonly<Record<string, Partial<Contract>>>;
