@@ -1,43 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { offer, Orbit, type Gesture } from "../../../src/kernel/index.ts";
-import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
-import { Device, World } from "../../kit/world/world.ts";
-import { taskModules } from "../task/fixture.ts";
+import type { Gesture } from "../../../src/kernel/index.ts";
+import { start } from "./fixture.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createProject, projects } from "../../../src/contracts/project.ts";
 import { archiveTask, createTask, getTask, tasks, ties } from "../../../src/contracts/task.ts";
-import { changed, forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { changed, linkItem, readGitHub } from "../../../src/contracts/forge.ts";
 import { bound } from "../../../src/modules/forge/display.ts";
 import { observe } from "../../../src/modules/forge/view.ts";
-import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
-
-async function start() {
-  const world = new World(), modules = [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
-  const device = new Device(world, modules, "ada");
-  const fake = new FakeGitHub(), raw = new Map<string, string>();
-  const vault: Secrets = {
-    get: async key => raw.get(key),
-    set: async (key, value) => { if (value === null) raw.delete(key); else raw.set(key, value); },
-  };
-  const begin = async () => {
-    device.orbit = await world.finish(Orbit.open(device.host(), modules, {
-      ...device.setup(), services: [offer(net, fake.controller.service), offer(secrets, vault)],
-    }));
-    await world.finish(device.orbit.caughtUp());
-  };
-  await begin();
-  const me = () => device.orbit.me;
-  const { out: { project } } = await world.finish(me().call(createProject, { name: "Tools", repositories: [repo] }));
-  let load: (() => Promise<Entry>) | undefined;
-  const stop = me().items(gitHubEntry, items => { load = items[0]?.load; });
-  await world.run();
-  stop();
-  const entry = await world.finish(load!());
-  const change = (token: string | null, press: Gesture = device.orbit.press()) => entry.change(token, me(), press).then(result => "login" in result ? result.login : result.problem);
-  const read = async (name = repo) => (await world.finish(me().call(readGitHub, { repository: name, mode: "refresh" }))).out;
-  return { device, world, me, fake, raw, vault, change, project, begin, read };
-}
+import { issue, repo, response } from "./fake-github.ts";
 
 test("connecting needs a press, only the device keychain holds the key, and only a bound project is read", { tags: ["forge.account-pinned"] }, async () => {
   const { world, device, raw, change, read, fake, begin } = await start();
